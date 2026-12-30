@@ -124,8 +124,6 @@ function Results({
   const refresh = () => void query.refetch();
   const heading = useRef<HTMLHeadingElement>(null);
   const shownGap = useRef(gap);
-  // The button that filters the records leaves the page with its view, so focus
-  // follows to the records. A view chosen in the tabs keeps focus on its tab.
   useEffect(() => {
     if (shownGap.current === gap) return;
     shownGap.current = gap;

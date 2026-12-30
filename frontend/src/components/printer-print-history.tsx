@@ -157,6 +157,68 @@ function PrintJobDialog({
   );
 }
 
+function HistoryJobRow({
+  job,
+  printerId,
+  occurredAt,
+  currency,
+  asks,
+  onOpen,
+  onSaved,
+}: {
+  job: PrinterPrintHistoryJob;
+  printerId: number;
+  occurredAt: string;
+  currency: string | null;
+  asks: boolean;
+  onOpen: () => void;
+  onSaved: () => void;
+}) {
+  return (
+    <tr className="border-t align-middle hover:bg-muted/50">
+      <td className="py-2.5 pl-4 pr-2 wrap-anywhere">
+        <PrintPhoto
+          photo={finishPhotoOf({ ...job, finished_at: job.occurred_at }, printerId, job.filename)}
+          className="float-right ml-3"
+        />
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          className="rounded-sm text-start hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={onOpen}
+        >
+          {job.filename}
+        </button>{" "}
+        <span className="font-mono text-xs text-muted-foreground">#{job.id}</span>
+      </td>
+      <td className="px-2 wrap-anywhere">{revisionLabel(job.revision)}</td>
+      <td className="whitespace-nowrap px-2 font-mono text-xs tabular-nums">{occurredAt}</td>
+      <td className="px-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Chip tone={STATE_TONE[job.state]}>{stateLabel(job.state)}</Chip>
+          {(job.review || asks) && <PrintReviewControl job={job} modelId={null} variant="prompt" />}
+          {job.failure_category && !job.review && (
+            <PrintFailureCategoryControl
+              jobId={job.id}
+              category={job.failure_category}
+              onSaved={onSaved}
+            />
+          )}
+        </div>
+      </td>
+      <td className="pl-2 pr-4 text-right font-mono tabular-nums">
+        <span
+          aria-hidden
+          className="font-sans text-xs text-muted-foreground @min-[44rem]/history:hidden"
+        >
+          {uiText("Filament cost")}{" "}
+        </span>
+        {job.state === "completed" ? costLabel(job.cost, currency) : "—"}
+      </td>
+    </tr>
+  );
+}
+
 type JobFilter = { revision: number | "unknown"; label: string } | null;
 
 function HistoryJobs({
@@ -285,55 +347,16 @@ function HistoryJobs({
                 </thead>
                 <tbody>
                   {result.data.items.map((job, index) => (
-                    <tr key={job.id} className="border-t align-middle hover:bg-muted/50">
-                      <td className="py-2.5 pl-4 pr-2 wrap-anywhere">
-                        <PrintPhoto
-                          photo={finishPhotoOf(
-                            { ...job, finished_at: job.occurred_at },
-                            printerId,
-                            job.filename,
-                          )}
-                          className="float-right ml-3"
-                        />
-                        <button
-                          type="button"
-                          aria-haspopup="dialog"
-                          className="rounded-sm text-start hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                          onClick={() => setOpenId(job.id)}
-                        >
-                          {job.filename}
-                        </button>{" "}
-                        <span className="font-mono text-xs text-muted-foreground">#{job.id}</span>
-                      </td>
-                      <td className="px-2 wrap-anywhere">{revisionLabel(job.revision)}</td>
-                      <td className="whitespace-nowrap px-2 font-mono text-xs tabular-nums">
-                        {date.format(new Date(job.occurred_at))}
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Chip tone={STATE_TONE[job.state]}>{stateLabel(job.state)}</Chip>
-                          {(job.review || (offset === 0 && index === 0)) && (
-                            <PrintReviewControl job={job} modelId={null} variant="prompt" />
-                          )}
-                          {job.failure_category && !job.review && (
-                            <PrintFailureCategoryControl
-                              jobId={job.id}
-                              category={job.failure_category}
-                              onSaved={() => void result.refetch()}
-                            />
-                          )}
-                        </div>
-                      </td>
-                      <td className="pl-2 pr-4 text-right font-mono tabular-nums">
-                        <span
-                          aria-hidden
-                          className="font-sans text-xs text-muted-foreground @min-[44rem]/history:hidden"
-                        >
-                          {uiText("Filament cost")}{" "}
-                        </span>
-                        {job.state === "completed" ? costLabel(job.cost, currency) : "—"}
-                      </td>
-                    </tr>
+                    <HistoryJobRow
+                      key={job.id}
+                      job={job}
+                      printerId={printerId}
+                      occurredAt={date.format(new Date(job.occurred_at))}
+                      currency={currency}
+                      asks={offset === 0 && index === 0}
+                      onOpen={() => setOpenId(job.id)}
+                      onSaved={() => void result.refetch()}
+                    />
                   ))}
                 </tbody>
               </table>

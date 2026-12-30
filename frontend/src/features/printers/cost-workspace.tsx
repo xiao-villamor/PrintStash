@@ -39,8 +39,6 @@ export function CostWorkspace({ currency }: { currency: string | null }) {
   if (!user?.is_superuser) return null;
   const active = costView(params);
   return (
-    // The report's views and the ledgers are one row of sections, so each is one press from
-    // any other and none is left through a Back button.
     <section className="@container/costs min-w-0" aria-label={t("costs.tab")}>
       <div className="border-b">
         <TabBar
