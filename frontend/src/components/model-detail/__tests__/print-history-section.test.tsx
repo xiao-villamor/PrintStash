@@ -134,7 +134,6 @@ function renderHistory(
   return { ...result, onJobCreated };
 }
 
-/** Open one print of the list; its technical record is in the dialog. */
 async function openPrint(name: RegExp = / Voron/) {
   await userEvent.click(await screen.findByRole("button", { name }));
   return within(await screen.findByRole("dialog", { name }));

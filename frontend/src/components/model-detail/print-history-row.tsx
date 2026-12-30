@@ -11,7 +11,6 @@ import { jobInstant } from "./presentation";
 import { printJobErrorText, printTitle } from "./print-job-text";
 import { PrintStateDot } from "./print-state-badge";
 
-/** Why a print ended badly, when there is anything to say about it. */
 function endReason(job: ModelPrintJobRead): string | null {
   if (job.review) return printReviewLabel(job.review);
   if (job.state !== "failed" && job.state !== "cancelled") return null;

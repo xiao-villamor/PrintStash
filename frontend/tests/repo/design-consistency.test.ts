@@ -65,6 +65,37 @@ describe("design consistency", () => {
     expect(offenders(/\bz-(30|40|50|60|\[\d+\])\b/)).toEqual([]);
   });
 
+  describe("side stripes", () => {
+    const stripe =
+      /\bborder-[lrse]-(?:[2-9]|\[)|border-(?:left|right|inline-start|inline-end):\s*[2-9]px|(?:before|after):w-\[[2-9]px\]/;
+
+    it("puts no thick bar on one side of anything but a quotation", () => {
+      const striped = [root, uiPackage]
+        .flatMap((dir) => [".tsx", ".ts", ".css"].flatMap((ext) => sourceFiles(dir, ext)))
+        .flatMap((file) =>
+          fs
+            .readFileSync(file, "utf8")
+            .split("\n")
+            .filter((line) => stripe.test(line) && !line.includes("blockquote"))
+            .map((line) => `${path.relative(root, file)}: ${line.trim()}`),
+        );
+      expect(striped).toEqual([]);
+    });
+
+    it.each([
+      "border-s-2 border-foreground",
+      "border-l-[3px]",
+      "border-inline-start: 3px solid var(--warning);",
+      "before:w-[3px] before:bg-primary",
+    ])("recognizes %j", (source) => {
+      expect(source).toMatch(stripe);
+    });
+
+    it("allows a hairline divider", () => {
+      expect("border-l border-border").not.toMatch(stripe);
+    });
+  });
+
   it("does not hand-size chrome with arbitrary pixel heights", () => {
     expect(offenders(/\bh-\[(30|34|38|57)px\]/)).toEqual([]);
   });
