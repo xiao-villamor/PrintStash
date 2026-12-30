@@ -52,6 +52,10 @@ def pr(gate):
         {**deepcopy(gate), "name": name, "conclusion": conclusion}
         for name, conclusion in [
             ("Select jobs", "SUCCESS"),
+            ("Static checks (Python)", "SUCCESS"),
+            ("Static checks (web)", "SUCCESS"),
+            ("First tests (python)", "SUCCESS"),
+            ("First tests (web)", "SUCCESS"),
             ("Backend quick (repository)", "SUCCESS"),
             ("Printer core quick", "SKIPPED"),
             ("Native kernels", "SKIPPED"),

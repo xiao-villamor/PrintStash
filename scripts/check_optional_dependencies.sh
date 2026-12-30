@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Keep optional database drivers out of the core dependency set. Runs from backend/.
 set -euo pipefail
 
 core_dependencies=$(uv export --no-dev --frozen) || exit $?
