@@ -32,12 +32,6 @@ import { adminSession, memberSession, json, renderApp } from "@/test-support/ren
 import { queryKeys } from "@/lib/query-client";
 import type { FleetSummary, PrinterRead, PrintJobRead } from "@/types";
 
-// The panel takes its fleet mutations through an optional `deps` prop, so
-// those are stubbed by passing them in. The queue panel's reads are the real
-// `useFleetQueue`/`useFleetSummary` hooks, driven by the pre-seeded
-// `QueryClient` cache `renderQueuePanel` renders them under.
-// Toasts are left as the real thing — sonner is happy without a mounted
-// `<Toaster />` and nothing here asserts on them.
 const deleteJob = vi.fn<FleetQueueDeps["deleteJob"]>();
 const updateJob = vi.fn<FleetQueueDeps["updateJob"]>();
 const retryJob = vi.fn<FleetQueueDeps["retryJob"]>();

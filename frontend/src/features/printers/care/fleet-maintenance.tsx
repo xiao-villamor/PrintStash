@@ -30,7 +30,6 @@ type CareDialog =
   | { kind: "intervals"; intervals: readonly CareInterval[] }
   | { kind: "history"; printerId: number | null };
 
-/** The dialog last asked for. It stays in place while it closes, and starts afresh each time. */
 function useCareDialog() {
   const [state, setState] = useState<{ dialog: CareDialog; open: boolean; opened: number } | null>(
     null,

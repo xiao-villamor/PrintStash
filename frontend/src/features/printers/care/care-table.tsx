@@ -14,12 +14,11 @@ import {
 } from "./care";
 import { routingHoldText, type RoutingAction } from "./routing";
 
-/** From here on a bar stands out before the care falls due. */
-const SOON = 0.88;
+const SOON_SHARE = 0.88;
 
 function barTone(share: number): string {
   if (share >= 1) return "bg-warning";
-  return share >= SOON ? "bg-foreground/80" : "bg-muted-foreground/60";
+  return share >= SOON_SHARE ? "bg-foreground/80" : "bg-muted-foreground/60";
 }
 
 function everyText(interval: number): string {

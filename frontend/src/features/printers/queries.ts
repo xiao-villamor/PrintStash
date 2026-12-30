@@ -81,7 +81,6 @@ function maintenanceLogOptions(id: number) {
   });
 }
 
-/** Read again after the event stream lost its place. */
 function useMaintenanceResync(enabled: boolean) {
   const client = useQueryClient();
   useEffect(() => {
@@ -162,7 +161,6 @@ type MaintenanceChange =
   | { kind: "intervals"; printHours: Parameters<typeof updateCareIntervals>[0] }
   | { kind: "routing"; printerId: number; payload: Parameters<typeof updatePrinterRouting>[1] };
 
-/** Send one change and name the reads it makes old. */
 async function sendMaintenanceChange(
   change: MaintenanceChange,
 ): Promise<readonly (readonly unknown[])[]> {

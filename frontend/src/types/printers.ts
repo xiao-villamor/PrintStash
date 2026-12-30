@@ -926,7 +926,6 @@ export interface PrinterCare {
 export interface PrinterCares {
   printer_id: number;
   print_hours: number;
-  /** A kind of care nobody has recorded on the printer is left out. */
   cares: PrinterCare[];
 }
 

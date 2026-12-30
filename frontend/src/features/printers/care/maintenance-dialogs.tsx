@@ -16,7 +16,6 @@ import { CARES, careLabel } from "./care";
 
 type Change = Parameters<ReturnType<typeof useMaintenanceMutation>["mutateAsync"]>[0];
 
-/** Save a change, then close. A refused one keeps what was written. */
 function useSaved(onClose: () => void) {
   const mutation = useMaintenanceMutation();
   async function save(change: Change) {

@@ -22,7 +22,6 @@ export function careLabel(category: string): string {
 export interface CareStatus {
   care: MaintenanceCare;
   interval: number;
-  /** Null while nobody has recorded this care, so nothing says when it is due. */
   progress: { lastDoneAt: string; hoursLeft: number; share: number } | null;
 }
 
