@@ -1,12 +1,13 @@
 """Download which backend tests run which code, as the last run on `main` recorded it.
 
     python3 scripts/test_map.py
-    cd backend && ./scripts/test.sh affected -q
+    cd backend && uv sync --locked --extra dev --extra full
+    ./scripts/test.sh affected tests/unit tests/integration -q
 
 The `affected` lane selects tests by the code they executed last time, and without a record
 the first run is the complete suite. The workflow **Test map** records it on `main` once a
 day. A test the record does not know runs, and so does every test when the installed
-packages differ from the ones of the record.
+packages differ from the ones of the record, which are those of both extras.
 """
 
 from __future__ import annotations
@@ -63,7 +64,8 @@ def main() -> int:
     if not found:
         print("No run on main has recorded a test map yet.", file=sys.stderr)
         return 1
-    print("Now run: cd backend && ./scripts/test.sh affected -q")
+    print("It selects with the packages of: uv sync --locked --extra dev --extra full")
+    print("Now run: ./scripts/test.sh affected tests/unit tests/integration -q")
     return 0
 
 
