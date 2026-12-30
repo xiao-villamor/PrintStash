@@ -2228,6 +2228,18 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/telegram/bot") {
+    sendJson(res, { bot: null });
+    return;
+  }
+  if (url.pathname === "/api/v1/telegram/me") {
+    sendJson(res, { bot_username: null, linked_at: null });
+    return;
+  }
+  if (/^\/api\/v1\/fleet\/printers\/\d+\/maintenance-(log|windows)$/.test(url.pathname)) {
+    sendJson(res, []);
+    return;
+  }
   if (url.pathname === "/api/v1/fleet/maintenance") {
     sendJson(res, aFleetCare({ printers: [printerCares(printer.id, {})] }));
     return;

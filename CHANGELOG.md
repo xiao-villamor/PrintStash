@@ -62,6 +62,7 @@
 
 ### Fixed
 
+- **Retry in your language.** The Retry button of a failed read is translated on every screen.
 - **Printer screens.** Fleet, Home and Status show the filament loaded in Klipper, Snapmaker, Creality and Elegoo stations. A failed print says why in the queue and the history. A printer that takes no jobs says the reason and what to do, and waiting jobs say what they wait for.
 - **Prints that end unseen.** A print whose end was missed is closed when the printer begins the next one. Sending the same file twice no longer skips the second print. An Elegoo Centauri print keeps its duration, its failure and a single record. Found with simulated printers of ten brands.
 - **Files sent without a start.** A file that was only sent to a printer, or whose upload failed, no longer counts as a print in statistics, filters and model pages. Reports are worked out again once after the update.

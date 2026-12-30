@@ -99,7 +99,7 @@ export function BottomNavBar({ canBrowsePrinters = false }: { canBrowsePrinters?
   return (
     <nav
       aria-label={t("Navigation")}
-      className="shell-bottom-nav relative z-nav grid w-full shrink-0 grid-cols-5 bg-card pb-safe text-xs before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:border-t before:border-border min-[375px]:text-xs md:hidden"
+      className="shell-bottom-nav relative z-nav grid w-full shrink-0 grid-cols-5 bg-card pb-safe text-xs before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:border-t before:border-border md:hidden"
     >
       {tabs.map((item) => {
         const href = item.href === "/" ? libraryHref : item.href;
