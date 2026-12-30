@@ -661,7 +661,7 @@ test.describe("an installation in trouble", () => {
     }
   });
 
-  test("is not reset while backend/.env could redirect it", async () => {
+  test("is not reset while backend/.env could redirect it", { tag: "@alone" }, async () => {
     const outside = join(scratch, "outside.sqlite");
     dotenv = strayDotenv(BACKEND, outside);
     try {
@@ -837,7 +837,7 @@ test.describe("clean", () => {
 
   test("ends the services of a directory that was replaced under them", async ({ home }) => {
     const ports = portsOf(await start(home, { admin: ADMIN }));
-    execFileSync("rm", ["-rf", home]);
+    rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     mkdirSync(home);
     writeFileSync(join(home, "written-later"), "");
     try {

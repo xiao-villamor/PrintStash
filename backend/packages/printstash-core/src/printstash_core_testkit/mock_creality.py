@@ -7,9 +7,9 @@ transitional state at once, and the state they lead to when the test advances.
 
 ``files`` lets it list and start a file, ``unindexed`` hides them from that many
 listings, ``cfs`` connects a filament station and ``boxes`` is what it says when asked, None for
-no answer at all, ``heartbeat_seconds`` closes a
-connection whose last heartbeat got no answer, and ``drops_hurried_starts`` loses a
-start whose connection closes right behind it.
+no answer at all, ``heartbeat_seconds`` is the time between heartbeats, and
+``drops_hurried_starts`` loses a start whose connection closes right behind it. A
+heartbeat without an answer after ``heartbeat_patience_seconds`` closes its connection.
 
 ``history`` lets it answer a history request with its prints, the newest first. A
 request during a print gets no answer, and neither does any request without it.
@@ -94,6 +94,7 @@ class CrealityDevice:
     boxes: list[_Fields] | None = field(default_factory=cfs_boxes)
     cfs_questions: int = 0
     heartbeat_seconds: float | None = None
+    heartbeat_patience_seconds: float = 5
     heartbeats_answered: int = 0
     dropped: int = 0
     drops_hurried_starts: bool = False
@@ -313,6 +314,7 @@ def create_app(trace: str = "finish") -> tuple[FastAPI, CrealityDevice]:
         device.broadcasts.append({"connectionCount": device.connected})
         answered = True
         next_heartbeat = asyncio.get_running_loop().time()
+        patience_ends = next_heartbeat
         if trace == "hi":
             await socket.send_json({"connectionCount": 1})
         await socket.send_json(device.greeting(sent))
@@ -327,14 +329,19 @@ def create_app(trace: str = "finish") -> tuple[FastAPI, CrealityDevice]:
                 sent += 1
                 await socket.send_json(device.frames[sent])
             now = asyncio.get_running_loop().time()
-            if device.heartbeat_seconds is not None and now >= next_heartbeat:
-                if not answered:
-                    device.dropped += 1
-                    await socket.close(code=1001)
-                    return
+            if not answered and now >= patience_ends:
+                device.dropped += 1
+                await socket.close(code=1001)
+                return
+            if (
+                device.heartbeat_seconds is not None
+                and answered
+                and now >= next_heartbeat
+            ):
                 await socket.send_json({"ModeCode": "heart_beat"})
                 answered = False
                 next_heartbeat = now + device.heartbeat_seconds
+                patience_ends = now + device.heartbeat_patience_seconds
             try:
                 async with asyncio.timeout(0.05):
                     message = await socket.receive()

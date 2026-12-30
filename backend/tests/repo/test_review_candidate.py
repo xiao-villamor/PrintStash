@@ -52,6 +52,10 @@ def pr(gate):
         {**deepcopy(gate), "name": name, "conclusion": conclusion}
         for name, conclusion in [
             ("Select jobs", "SUCCESS"),
+            ("Static checks (Python)", "SUCCESS"),
+            ("Static checks (web)", "SUCCESS"),
+            ("First tests (python)", "SUCCESS"),
+            ("First tests (web)", "SUCCESS"),
             ("Backend quick (repository)", "SUCCESS"),
             ("Printer core quick", "SKIPPED"),
             ("Native kernels", "SKIPPED"),
@@ -61,7 +65,8 @@ def pr(gate):
             ("Real-browser smoke", "SUCCESS"),
             ("Viewer in a real browser", "SUCCESS"),
             ("Installation harness", "SKIPPED"),
-            ("Restore between installations", "SUCCESS"),
+            ("Restore between installations (1/2)", "SUCCESS"),
+            ("Restore between installations (2/2)", "SUCCESS"),
             ("Browser extension", "SKIPPED"),
         ]
     ]

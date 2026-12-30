@@ -125,6 +125,7 @@ class TestPassedTargets:
             )
             for job, name in ((job, jobs[job]["name"]) for job in jobs)
             if job not in {"select", "gate", "backend", "frontend"}
+            and "needs" in jobs[job]
         }
 
         assert proven.JOB_NAMES == declared

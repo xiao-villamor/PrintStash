@@ -103,6 +103,24 @@ uv run --locked python scripts/check_pyright.py
 uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
 ```
 
+### What CI answers first
+
+Three jobs start at once and usually finish long before the suites: the static
+checks of each side, and the tests your change edits together with the
+repository rules of the frontend. The complete suites run beside them and still
+decide `PR gate`.
+
+From the repository root, after committing, run the same checks with:
+
+```bash
+python3 scripts/ci_checks.py python --base origin/main
+python3 scripts/ci_checks.py web
+python3 scripts/ci_first_tests.py web --base origin/main
+```
+
+The checks run in parallel. Each failure prints its output and the command that
+repeats it. Add a static check to the table in `scripts/ci_checks.py`, not to a job.
+
 ### Backend dependencies
 
 Run `uv run python scripts/architecture.py` from `backend/` to check the

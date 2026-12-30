@@ -17,8 +17,19 @@ LIBRARY_JOBS = {
     "frontend-tests": ("Frontend tests (1/2)", "Frontend tests (2/2)"),
     "browser-smoke": ("Real-browser smoke",),
     "browser-viewer": ("Viewer in a real browser",),
-    "installations": ("Restore between installations",),
+    "installations": (
+        "Restore between installations (1/2)",
+        "Restore between installations (2/2)",
+    ),
 }
+ALWAYS_JOBS = (
+    "Select jobs",
+    "Static checks (Python)",
+    "Static checks (web)",
+    "First tests (python)",
+    "First tests (web)",
+    "PR gate",
+)
 UNSELECTED = {
     "printer-core": "Printer core quick",
     "native-kernels": "Native kernels",
@@ -122,7 +133,7 @@ def verified_checks(checks: list[dict], workflow: int) -> bool:
         return False
     if set(JOBS) - {"backend"} - selected != UNSELECTED.keys():
         return False
-    expected = {"Select jobs": "SUCCESS", "PR gate": "SUCCESS"}
+    expected = dict.fromkeys(ALWAYS_JOBS, "SUCCESS")
     for names in LIBRARY_JOBS.values():
         expected.update(dict.fromkeys(names, "SUCCESS"))
     expected.update(dict.fromkeys(UNSELECTED.values(), "SKIPPED"))
