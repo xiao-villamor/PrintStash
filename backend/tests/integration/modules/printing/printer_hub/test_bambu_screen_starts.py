@@ -96,6 +96,7 @@ def delivered(file, *, digest=SHA[:12], ending=".3mf"):
     return f"My-cube.gcode-plate-1__vault-f{file.id}-{digest}{ending}"
 
 
+@pytest.mark.usefixtures("threaded_hub_db")
 class TestScreenStart:
     @FAMILIES
     @pytest.mark.asyncio
