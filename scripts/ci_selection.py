@@ -50,6 +50,7 @@ BACKEND_SUITES = {
     "e2e-b": "tests/e2e/test_[in-z]*.py tests/e2e/scripts",
     "integration-api-routes": (
         "tests/integration/api/test_*.py tests/integration/api/v1/test_*.py"
+        " tests/integration/modules/search tests/integration/modules/similarity"
     ),
     "integration-api-domains": (
         "tests/integration/api/v1/auth tests/integration/api/v1/config"
@@ -89,7 +90,6 @@ BACKEND_SUITES = {
     ),
     "integration-domains-b": (
         "tests/integration/modules/notifications tests/integration/modules/printing"
-        " tests/integration/modules/search tests/integration/modules/similarity"
         " tests/integration/modules/sources tests/integration/modules/storage"
         " tests/integration/modules/telegram"
         " tests/integration/modules/work"

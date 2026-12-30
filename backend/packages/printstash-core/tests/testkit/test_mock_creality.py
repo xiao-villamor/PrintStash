@@ -20,27 +20,27 @@ def _until_heartbeat(socket: WebSocketTestSession) -> None:
         pass
 
 
-def test_a_late_answer_keeps_the_connection() -> None:
-    emulator, device = create_app()
-    device.heartbeat_seconds = 0.01
+class TestHeartbeatPatience:
+    def test_a_late_answer_keeps_the_connection(self) -> None:
+        emulator, device = create_app()
+        device.heartbeat_seconds = 0.01
 
-    with TestClient(emulator).websocket_connect("/") as socket:
-        _until_heartbeat(socket)
-        time.sleep(0.2)
-        socket.send_text("ok")
-        _until_heartbeat(socket)
-
-    assert (device.heartbeats_answered, device.dropped) == (1, 0)
-
-
-def test_a_silent_client_loses_its_connection() -> None:
-    emulator, device = create_app()
-    device.heartbeat_seconds = 0.01
-    device.heartbeat_patience_seconds = 0.1
-
-    with TestClient(emulator).websocket_connect("/") as socket:
-        _until_heartbeat(socket)
-        with pytest.raises(WebSocketDisconnect):
+        with TestClient(emulator).websocket_connect("/") as socket:
+            _until_heartbeat(socket)
+            time.sleep(0.2)
+            socket.send_text("ok")
             _until_heartbeat(socket)
 
-    assert device.dropped == 1
+        assert (device.heartbeats_answered, device.dropped) == (1, 0)
+
+    def test_a_silent_client_loses_its_connection(self) -> None:
+        emulator, device = create_app()
+        device.heartbeat_seconds = 0.01
+        device.heartbeat_patience_seconds = 0.1
+
+        with TestClient(emulator).websocket_connect("/") as socket:
+            _until_heartbeat(socket)
+            with pytest.raises(WebSocketDisconnect):
+                _until_heartbeat(socket)
+
+        assert device.dropped == 1
