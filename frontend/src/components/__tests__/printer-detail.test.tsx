@@ -570,7 +570,7 @@ describe("PrinterDetailPage", () => {
         await screen.findByRole("tab", { name: "Materials & maintenance", selected: true }),
       ).toBeVisible();
       expect(
-        within(screen.getByRole("region", { name: "Maintenance" })).getByRole("button", {
+        await within(screen.getByRole("region", { name: "Maintenance" })).findByRole("button", {
           name: "Plan maintenance",
         }),
       ).toBeVisible();
