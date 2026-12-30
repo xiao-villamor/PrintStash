@@ -134,6 +134,17 @@ describe("ModelPrintSummary", () => {
     expect(screen.getByTestId("latest-print")).toHaveTextContent("Came out badly");
   });
 
+  it("takes a file that was only sent for no print", () => {
+    const revision = aRevision({ revision_status: "needs_test" });
+    renderSummary({
+      revision,
+      jobs: [aModelPrintJob({ file_id: revision.id, state: "completed", only_sent: true })],
+      onMarkKnownGood: () => {},
+    });
+    expect(screen.getByTestId("latest-print")).toHaveTextContent(/^None recorded yet/);
+    expect(screen.queryByRole("button", { name: "Mark known good" })).not.toBeInTheDocument();
+  });
+
   it("offers a path to printing an unsliced Model", async () => {
     const user = userEvent.setup();
     const add = vi.fn<() => void>();

@@ -34,6 +34,7 @@ from app.db.models import (
     ProductionAttempt,
 )
 from tests.factories import (
+    a_gcode_artifact,
     build_design_version,
     build_filament_profile,
     build_print_job,
@@ -214,6 +215,38 @@ class TestListModelPrintJobs:
 
         assert response.json()[0]["printer_name"] == "Ender"
         assert response.json()[0]["state"] == "completed"
+
+    @pytest.mark.parametrize(
+        ("job", "only_sent"),
+        [
+            pytest.param({}, True, id="only-uploaded"),
+            pytest.param({"started_at": utcnow()}, False, id="printed"),
+            pytest.param({"start_requested_at": utcnow()}, False, id="told-by-hand"),
+            pytest.param({"state": PrintJobState.FAILED}, False, id="failed"),
+            pytest.param({"source": "manual"}, False, id="recorded-by-hand"),
+        ],
+    )
+    def test_tells_a_sent_file_from_a_print(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        job: dict,
+        only_sent: bool,
+    ) -> None:
+        artifact = a_gcode_artifact(db_session)
+        build_print_job(
+            db_session,
+            artifact,
+            printer=build_printer(db_session),
+            **{"state": PrintJobState.COMPLETED, **job},
+        )
+
+        history = client.get(
+            f"/api/v1/models/{artifact.model_id}/print-jobs", headers=auth_headers
+        )
+
+        assert [row["only_sent"] for row in history.json()] == [only_sent]
 
     def test_carries_the_revision_the_job_printed(
         self,

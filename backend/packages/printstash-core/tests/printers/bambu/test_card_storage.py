@@ -310,6 +310,11 @@ class SlowCard(FakeFtpsClient):
         self.files[destination] = self.files.pop(source)
         self._fail_once("rename-answer")
 
+    def delete(self, path):
+        self.calls.append(("delete", path))
+        if self.files.pop(path, None) is None:
+            raise error_perm("550 no such file")
+
     @property
     def uploads(self):
         return len([call for call in self.calls if call[0] == "storbinary"])
@@ -350,7 +355,7 @@ class TestUnconfirmedUpload:
         with pytest.raises(ProviderError) as refused:
             await _client(card).upload(source_file, "cube.gcode")
         assert refused.value.action_code == "bambu_ftps_server_rejected"
-        assert "cache/cube.gcode" not in card.files
+        assert card.files == {}
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("step", ["rename", "rename-answer"])
@@ -382,3 +387,66 @@ class TestUnconfirmedUpload:
         with pytest.raises(ProviderError) as refused:
             await _client(card).upload(source_file, "cube.gcode")
         assert refused.value.action_code == "bambu_ftps_server_rejected"
+
+
+class TestRefusedUpload:
+    """A printer that says no keeps no part of the file and says why."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reply", "code"),
+        [
+            pytest.param(
+                error_temp("452 no space"), "bambu_ftps_storage_full", id="452"
+            ),
+            pytest.param(
+                error_perm("552 no space"), "bambu_ftps_storage_full", id="552"
+            ),
+            pytest.param(
+                error_perm("550 cannot open"),
+                "bambu_ftps_storage_unavailable",
+                id="no-folder",
+            ),
+            pytest.param(
+                error_perm("553 cannot create"),
+                "bambu_ftps_storage_unavailable",
+                id="no-usb-drive",
+            ),
+            pytest.param(
+                error_temp("451 local error"), "bambu_ftps_server_rejected", id="451"
+            ),
+            pytest.param(
+                error_perm("530 log in first"),
+                "bambu_ftps_authentication_failed",
+                id="access-code",
+            ),
+        ],
+    )
+    async def test_names_the_reason_once_the_part_is_gone(
+        self, reply, code, source_file
+    ):
+        card = SlowCard("store", reply, kept=2)
+        with pytest.raises(ProviderError) as refused:
+            await _client(card).upload(source_file, "cube.gcode")
+        assert refused.value.action_code == code
+        assert (card.files, card.uploads) == ({}, 1)
+
+    @pytest.mark.asyncio
+    async def test_keeps_the_file_sent_before(self, source_file):
+        card = SlowCard("store", error_temp("452 no space"), kept=2)
+        card.files["cache/cube.gcode"] = CONTENT
+        with pytest.raises(ProviderError):
+            await _client(card).upload(source_file, "cube.gcode")
+        assert card.files == {"cache/cube.gcode": CONTENT}
+
+    @pytest.mark.asyncio
+    async def test_reports_the_refusal_when_the_part_stays(self, source_file):
+        class Stubborn(SlowCard):
+            def delete(self, path):
+                raise EOFError
+
+        card = Stubborn("store", error_temp("452 no space"), kept=2)
+        with pytest.raises(ProviderError) as refused:
+            await _client(card).upload(source_file, "cube.gcode")
+        assert refused.value.action_code == "bambu_ftps_storage_full"
+        assert "cache/cube.gcode" not in card.files

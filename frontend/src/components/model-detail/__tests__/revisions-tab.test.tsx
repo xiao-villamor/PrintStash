@@ -194,6 +194,16 @@ describe("RevisionsTab", () => {
     expect(screen.getByText("Workshop · Print outcome unknown: 2")).toBeVisible();
   });
 
+  it("counts no print for a file that was only sent", () => {
+    const revision = aRevision();
+    const job = (id: number, only_sent: boolean) =>
+      aModelPrintJob({ id, file_id: revision.id, state: "completed", only_sent });
+    renderRevisions({ revisions: [revision], jobs: [job(1, false), job(2, true), job(3, true)] });
+
+    expect(screen.getByText("Workshop · 1 successful print")).toBeVisible();
+    expect(screen.getByText(/^1 print ·/)).toBeVisible();
+  });
+
   describe("keyboard revision selection", () => {
     it("moves revision focus with the arrow selection", async () => {
       const user = userEvent.setup();

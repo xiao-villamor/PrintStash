@@ -280,6 +280,7 @@ export function PrintHistorySection({
                         {job.filament_cost != null && job.production_cost == null
                           ? ` · ${formatCost(job.filament_cost)}`
                           : ""}
+                        {job.only_sent ? ` · ${uiText("No print start recorded")}` : ""}
                       </p>
                       {job.source === "external" && (
                         <p className="text-xs uppercase tracking-wider text-muted-foreground">

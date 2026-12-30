@@ -24,6 +24,7 @@ from app.modules.analytics.print_facts import projected_failure_category
 from app.modules.printing import costing, print_photos, print_reviews, print_spools
 from app.modules.printing.printer_faults import recorded_fault
 from app.modules.printing.printer_jobs import reproducibility_payload
+from app.modules.printing.sent_files import only_sent
 from app.schemas.models import (
     ModelPrinterFileRead,
     ModelPrintJobRead,
@@ -166,6 +167,7 @@ def recent_jobs(session: Session, model_id: int) -> list[ModelPrintJobRead]:
             batch_id=job.batch_id,
             finish_photo_id=photos.get(stored_id(job)),
             **reviews[stored_id(job)],
+            only_sent=only_sent(job),
             started_at=job.started_at,
             finished_at=job.finished_at,
             created_at=job.created_at,

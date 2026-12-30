@@ -63,7 +63,7 @@ from .bambu_feeds import (
 )
 from .bambu_nozzles import NozzleReader
 from .bambu_reports import OrderedReports, Step
-from .bambu_run_start import RunStart, ShownRun
+from .bambu_run_start import RunStart, ShownRun, run_facts
 from .bambu_run_state import (
     FAILURE_GRACE_S,
     RunEnding,
@@ -849,12 +849,7 @@ class BambuClient:
             value = print_report.get(source)
             if value is not None and value != "":
                 print_stats[target] = value
-        # The printer's own start of the current run (epoch seconds). Unlike
-        # task_id, which is 0 for plain G-code started on the LAN, it differs
-        # between two runs of the same file.
-        started = telemetry_number(print_report.get("gcode_start_time"))
-        if started is not None and started > 0 and started.is_integer():
-            print_stats["run_started_at"] = int(started)
+        print_stats |= run_facts(print_report)
         for source, target in _PRINT_COUNTERS.items():
             count = telemetry_counter(print_report.get(source))
             if count is not None:

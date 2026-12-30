@@ -123,7 +123,7 @@
   "remedy.provider_authentication_failed": "保存済みのパスワードまたはキーをプリンターが拒否しました。プリンター設定に現在のものを入力してください。",
   "remedy.bambu_access_code": "プリンターがアクセスコードを拒否しました。プリンターの画面のネットワーク設定で現在のコードを確認し、ここのプリンター設定に入力してください。",
   "remedy.bambu_serial_mismatch": "このアドレスでは別のプリンターが応答しています。プリンター設定のシリアル番号とアドレスを確認してください。",
-  "remedy.bambu_developer_mode_off": "PrintStash はこのプリンターを閲覧できますが、印刷は送れません。PrintStash から印刷するには、プリンターで LAN Only と Developer Mode を有効にしてください。",
+  "remedy.bambu_developer_mode_off": "PrintStash はこのプリンターを閲覧できますが、印刷は開始できません。プリンターで LAN Only と Developer Mode を有効にするか、ファイルを送信してプリンターの画面で開始してください。",
   "remedy.provider_timeout": "プリンターの応答に時間がかかりすぎました。電波状況を確認して、もう一度チェックしてください。",
   "remedy.provider_transport_error": "プリンターが応答する前に接続が切れました。電源とアドレスを確認して、もう一度チェックしてください。",
   "remedy.provider_invalid_response": "この種類のプリンターの応答ではありません。接続の種類とアドレスを確認してください。",

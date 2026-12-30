@@ -95,17 +95,22 @@ def display_name(job: PrintJob, file: JobFile | None) -> str:
     A job without a delivery name of ours, such as one started at the printer,
     keeps the name the printer gave its print, or else its file.
     """
-    marker = VaultMarker.read(job.remote_filename)
+    remote = job.remote_filename
+    marker = VaultMarker.read(remote)
+    if marker is None and (print_name := _bambu_print_name(job)) is not None:
+        remote, marker = print_name, VaultMarker.read(print_name)
     if (
         marker is None
         or marker.file_id != job.file_id
         or file is None
         or file.name is None
     ):
-        print_name = _bambu_print_name(job) if marker is None else None
-        return reported_name(print_name or job.remote_filename)
+        return reported_name(remote)
+    suffix = delivered_suffix(remote)
+    if not suffix:
+        return file.name
     plate = f"-plate-{job.plate_index}" if job.plate_index is not None else ""
-    stem, suffix = PurePosixPath(file.name).stem, delivered_suffix(job.remote_filename)
+    stem = PurePosixPath(file.name).stem
     if suffix.lower() == ".gcode.3mf" and stem.lower().endswith(".gcode"):
         stem = PurePosixPath(stem).stem
     return f"{stem}{plate}{suffix}"
