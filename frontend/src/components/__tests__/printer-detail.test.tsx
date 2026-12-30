@@ -239,27 +239,32 @@ describe("PrinterDetailPage", () => {
       ).toBeVisible();
     });
 
-    it("lists the provider's limits in diagnostics only", async () => {
-      const user = userEvent.setup();
-      const note = "Raw G-code controls and measured filament consumption are unavailable.";
-      renderPrinter({
-        printer: aPrinter({
-          id: 4,
-          provider: "bambu_lan",
-          capabilities: printerCapabilities({
-            support_notes: [note],
-            can_send_gcode: false,
+    it.each(["bambu_lan", "octoprint"] as const)(
+      "lists the limits of %s in diagnostics only",
+      async (provider) => {
+        const user = userEvent.setup();
+        const note = "Raw G-code controls and measured filament consumption are unavailable.";
+        renderPrinter({
+          printer: aPrinter({
+            id: 4,
+            provider,
+            capabilities: printerCapabilities({
+              support_notes: [note],
+              can_send_gcode: false,
+            }),
           }),
-        }),
-      });
+        });
 
-      await user.click(await screen.findByRole("tab", { name: "Settings" }));
-      expect(screen.queryByText(note)).not.toBeInTheDocument();
-      await user.click(screen.getByRole("tab", { name: "Diagnostics" }));
-      expect(
-        within(await screen.findByRole("region", { name: "Provider support" })).getByText(note),
-      ).toBeVisible();
-    });
+        for (const tab of ["Settings", "Files"]) {
+          await user.click(await screen.findByRole("tab", { name: tab }));
+          expect(screen.queryByText(note)).not.toBeInTheDocument();
+        }
+        await user.click(screen.getByRole("tab", { name: "Diagnostics" }));
+        expect(
+          within(await screen.findByRole("region", { name: "Provider support" })).getByText(note),
+        ).toBeVisible();
+      },
+    );
 
     it("replaces raw file transport text with recovery guidance", async () => {
       const user = userEvent.setup();
@@ -679,6 +684,32 @@ describe("PrinterDetailPage", () => {
           "PrintStash can't resolve this name. Check the spelling, or enter the printer's IP address instead.",
         ),
       ).toBeVisible();
+    });
+
+    it("prints a code once and names only the limits its table leaves out", async () => {
+      renderPrinter({
+        at: "/?tab=diagnostics",
+        routes: {
+          "GET /api/v1/printers/4/diagnostics": json(
+            aPrinterDiagnostics({
+              ok: false,
+              unsupported_actions: ["send_gcode", "emergency_stop"],
+              checks: [
+                {
+                  name: "developer_mode",
+                  ok: false,
+                  detail: "bambu_developer_mode_off",
+                  code: "bambu_developer_mode_off",
+                },
+              ],
+            }),
+          ),
+        },
+      });
+
+      expect(await screen.findAllByText("bambu_developer_mode_off")).toHaveLength(1);
+      const support = within(await screen.findByRole("region", { name: "Provider support" }));
+      expect(support.getByText("Unavailable · emergency stop")).toBeVisible();
     });
 
     it("retries diagnostics after a failed request", async () => {
@@ -1891,8 +1922,8 @@ describe("PrinterDetailPage", () => {
     }
 
     it.each([
-      ["Provider material sync", "provider_material_sync_enabled"],
-      ["Require operator release", "operator_release_required"],
+      ["Read the loaded filament from the printer", "provider_material_sync_enabled"],
+      ["Wait until the bed is released", "operator_release_required"],
     ])("saves %s only when the operator submits settings", async (label, key) => {
       const user = userEvent.setup();
       const before = aPrinter({
@@ -1926,7 +1957,7 @@ describe("PrinterDetailPage", () => {
       const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
       expect(nav.queryByRole("img", { name: "Unsaved changes" })).not.toBeInTheDocument();
 
-      await user.click(screen.getByRole("switch", { name: "Require operator release" }));
+      await user.click(screen.getByRole("switch", { name: "Wait until the bed is released" }));
 
       expect(
         within(nav.getByRole("button", { name: /Scheduling & release/ })).getByRole("img", {

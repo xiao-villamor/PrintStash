@@ -503,6 +503,21 @@ describe("FleetQueuePanel", () => {
     expect(screen.getByText("The queue is empty")).toBeInTheDocument();
   });
 
+  it.each([
+    ["offline", "Waiting for the printer to come back online"],
+    ["printing", "Waiting for the current print to end"],
+    ["error", "Waiting for the printer to accept work"],
+  ] as const)("says what a job waits for when its printer is %s", (status, words) => {
+    const printer = makePrinter({ status });
+    renderQueuePanel({
+      printers: [printer],
+      jobs: [makeJob({ printer_id: printer.id, blocked_reason: "printer_unavailable" })],
+    });
+
+    const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(list.getByText(words)).toBeVisible();
+  });
+
   it("clears an empty printer filter from the queue", async () => {
     renderQueuePanel({
       jobs: [makeJob({ remote_filename: "bracket.gcode", blocked_reason: "printer_unavailable" })],
@@ -1248,7 +1263,7 @@ describe("FleetMaintenancePanel", () => {
     expect(screen.getByText("Read-only")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Set default" })).toBeNull();
     expect(screen.queryByRole("button", { name: /More actions for/ })).toBeNull();
-    expect(screen.queryByText("Accepting scheduled work")).toBeNull();
+    expect(screen.queryByText("Takes prints from the queue")).toBeNull();
   });
 
   it("keeps service records available on a monitor", async () => {
@@ -1276,7 +1291,7 @@ describe("FleetMaintenancePanel", () => {
     );
 
     expect(screen.getByRole("button", { name: "Unset default" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Soft drain" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop new jobs" })).toBeNull();
   });
 
   it("says why a printer takes no work instead of calling it read-only", () => {
@@ -1310,7 +1325,7 @@ describe("FleetMaintenancePanel", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /^More actions for/ }));
     expect(screen.getByRole("menuitem", { name: "Set default" })).toBeEnabled();
-    await userEvent.click(screen.getByRole("menuitem", { name: "Soft drain" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Stop new jobs" }));
 
     await waitFor(() =>
       expect(updateRouting).toHaveBeenCalledWith(1, {
@@ -1322,7 +1337,7 @@ describe("FleetMaintenancePanel", () => {
   });
 
   it.each([
-    ["Manual soft drain", "Auftragszuweisung manuell pausiert"],
+    ["Manual soft drain", "Neue Aufträge wurden hier von Hand gesperrt"],
     ["Operator hold after job 1042", "Durch Bedienperson nach Druckauftrag 1042 pausiert"],
     [
       "bambu_commands_unauthorized",
@@ -1368,7 +1383,7 @@ describe("FleetMaintenancePanel", () => {
     );
 
     await userEvent.click(screen.getByRole("button", { name: /^More actions for/ }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Resume routing" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Take new jobs" }));
 
     await waitFor(() =>
       expect(updateRouting).toHaveBeenCalledWith(1, {

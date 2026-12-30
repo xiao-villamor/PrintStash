@@ -93,10 +93,8 @@ export function PrinterMaterialSyncToggle({
   return (
     <PrinterSettingToggle
       compact={compact}
-      title={uiText("Provider material sync")}
-      description={uiText(
-        "Import supported AMS or active-Spoolman state. Turn off to use manual state exclusively.",
-      )}
+      title={uiText("printers.materialSync")}
+      description={uiText("printers.materialSyncHelp")}
       checked={draft.providerMaterialSync}
       onChange={(providerMaterialSync) => edit({ providerMaterialSync })}
       disabled={disabled}
@@ -143,7 +141,7 @@ export function PrinterSchedulingSection({
       compact={compact}
       id="scheduling"
       title={uiText("Scheduling & release")}
-      description={uiText("Control when the dispatcher may send new work here.")}
+      description={uiText("printers.schedulingHelp")}
       action={
         !compact &&
         onMaintenance && (
@@ -157,10 +155,8 @@ export function PrinterSchedulingSection({
       {compact && <PrinterMaterialSyncToggle {...fields} />}
       <PrinterSettingToggle
         compact={compact}
-        title={uiText("Require operator release")}
-        description={uiText(
-          "After a print completes, fails or is cancelled, also one started at the printer, block scheduling until an operator releases or holds the printer.",
-        )}
+        title={uiText("printers.waitForBed")}
+        description={uiText("printers.waitForBedHelp")}
         checked={draft.operatorReleaseRequired}
         onChange={(operatorReleaseRequired) => edit({ operatorReleaseRequired })}
         disabled={disabled}

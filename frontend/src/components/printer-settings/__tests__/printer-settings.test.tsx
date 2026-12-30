@@ -62,8 +62,8 @@ describe("PrinterSettings", () => {
   ])("omits scheduling from monitoring-only settings for $provider", (printer) => {
     const { requests } = showSettings({}, printer);
     expect(screen.queryByText("Scheduling & release")).toBeNull();
-    expect(screen.queryByText("Require operator release")).toBeNull();
-    expect(screen.queryByText("Provider material sync")).toBeNull();
+    expect(screen.queryByText("Wait until the bed is released")).toBeNull();
+    expect(screen.queryByText("Read the loaded filament from the printer")).toBeNull();
     expect(screen.getByLabelText("Notes")).toBeEnabled();
     expect(requests().every(({ method }) => method === "GET")).toBe(true);
   });
@@ -87,7 +87,7 @@ describe("PrinterSettings", () => {
 
     expect(await screen.findByRole("heading", { name: "Scheduling & release" })).toBeVisible();
     expect(screen.getByLabelText("Notes")).toHaveValue("Vent fan");
-    expect(screen.getByRole("switch", { name: "Require operator release" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Wait until the bed is released" })).toBeChecked();
     expect(
       within(screen.getByRole("navigation", { name: "Settings sections" })).getAllByRole("img", {
         name: "Unsaved changes",
@@ -95,7 +95,31 @@ describe("PrinterSettings", () => {
     ).toHaveLength(1);
   });
 
-  it("keeps the save bar after the cards that save by themselves", () => {
+  it("shows the save bar only while something differs", async () => {
+    showSettings();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+
+    await userEvent.type(screen.getByLabelText("Notes"), "belt");
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(screen.getByText("Changes discarded")).toBeVisible();
+  });
+
+  it("orders its sections as its navigation does", () => {
+    showSettings();
+    const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
+    const listed = nav.getAllByRole("button").map((button) => button.textContent ?? "");
+    const shown = screen
+      .getAllByRole("heading")
+      .map((heading) => heading.textContent ?? "")
+      .filter((heading) => listed.includes(heading));
+
+    expect(shown.length).toBeGreaterThan(3);
+    expect(shown).toEqual(listed.filter((name) => shown.includes(name)));
+  });
+
+  it("keeps the save bar after the cards that save by themselves", async () => {
     renderApp(
       <PrinterSettings
         printer={aPrinter({ id: 7 })}
@@ -105,6 +129,7 @@ describe("PrinterSettings", () => {
       { routes: { "GET /api/v1/printer-profiles": json([]) } },
     );
 
+    await userEvent.type(screen.getByLabelText("Notes"), "belt");
     const card = screen.getByRole("heading", { name: "Failure alerts" });
     const save = screen.getByRole("button", { name: "Save changes" });
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
@@ -426,7 +451,7 @@ describe("PrinterSettings", () => {
       showSettings({}, aPrinter({ provider_variant: "generic" }));
 
       expect(choice()).toHaveDisplayValue("Moonraker / Klipper");
-      expect(screen.getByText("No unsaved changes")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     });
 
     it("locks the choice while the save is running", async () => {
@@ -576,7 +601,7 @@ describe("PrinterSettings", () => {
     expect(review.getByText("http://192.168.1.52:8898")).toBeVisible();
     expect(review.getByText("Configured")).toBeVisible();
     expect(review.queryByText("12345678")).toBeNull();
-    expect(review.queryByText("Provider material sync")).toBeNull();
+    expect(review.queryByText("Read the loaded filament from the printer")).toBeNull();
     expect(code).toHaveValue("12345678");
     await userEvent.click(review.getByRole("button", { name: "Use current values" }));
     expect(code).toHaveValue("");

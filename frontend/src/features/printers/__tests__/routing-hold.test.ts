@@ -2,7 +2,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { drainReasonText, routingHold } from "@/features/printers/routing-hold";
+import { blockedReasonText, drainReasonText, routingHold } from "@/features/printers/routing-hold";
 
 describe("routingHold", () => {
   it.each([
@@ -15,10 +15,22 @@ describe("routingHold", () => {
   });
 });
 
+describe("blockedReasonText", () => {
+  it.each([
+    ["printer_unavailable", "offline", "Waiting for the printer to come back online"],
+    ["printer_unavailable", "printing", "Waiting for the current print to end"],
+    ["printer_unavailable", "paused", "Waiting for the current print to end"],
+    ["printer_unavailable", undefined, "Waiting for the printer to accept work"],
+    ["bed_release_required", "offline", "Waiting for someone to release the bed"],
+  ] as const)("puts %s of a printer that is %s in words", (reason, status, words) => {
+    expect(blockedReasonText(reason, status)).toBe(words);
+  });
+});
+
 describe("drainReasonText", () => {
   it.each([
-    [null, "Soft drain active"],
-    ["Manual soft drain", "Manual soft drain"],
+    [null, "No new jobs"],
+    ["Manual soft drain", "Someone stopped new jobs here"],
     ["Operator hold after job 7", /7/],
     ["bambu_commands_unauthorized", /Developer Mode/],
     ["belt is loose", "belt is loose"],

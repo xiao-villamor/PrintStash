@@ -11,15 +11,16 @@ import { upcomingStart, waitsForStart } from "@/features/printers/start-schedule
 import { knownUiText, uiText } from "@/lib/locale";
 import { isFileRefusal, queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
 import { hasUnknownOutcome } from "@/lib/print-outcome";
+import { blockedReasonText } from "@/features/printers/routing-hold";
 import type { visibleQueue } from "@/lib/queue-lanes";
-import type { PrintJobRead } from "@/types";
+import type { PrinterRead, PrintJobRead } from "@/types";
 
 /** The waiting jobs. Live progress of an active print must not redraw them. */
 export const WaitingJobs = memo(function WaitingJobs({
   emptyState,
   emptyAction,
   queue,
-  printerNames,
+  printers,
   busy,
   releaseAction,
   startAction,
@@ -32,7 +33,7 @@ export const WaitingJobs = memo(function WaitingJobs({
   emptyState: string;
   emptyAction: React.ReactNode;
   queue: ReturnType<typeof visibleQueue>;
-  printerNames: Map<number, string>;
+  printers: Map<number, PrinterRead>;
   busy: number | null;
   releaseAction: (job: PrintJobRead) => React.ReactNode;
   startAction: (job: PrintJobRead) => React.ReactNode;
@@ -53,7 +54,7 @@ export const WaitingJobs = memo(function WaitingJobs({
       emptyAction={emptyAction}
       title={uiText("Queued")}
       jobs={queue.jobs}
-      printerNames={printerNames}
+      printers={printers}
       busy={busy}
       batchAction={startAction}
       position={(index) => queue.indices[index] + 1}
@@ -138,12 +139,56 @@ export function StartNowButton({
   );
 }
 
+function QueueJobState({ job, printer }: { job: PrintJobRead; printer: PrinterRead | undefined }) {
+  return (
+    <div
+      className="queue-register-state"
+      data-state={
+        job.stock_held ||
+        job.hold_reason ||
+        job.blocked_reason ||
+        job.operator_gate_state === "pending"
+          ? "held"
+          : job.state
+      }
+    >
+      <strong>
+        <i />
+        <span className="first-letter:uppercase">
+          {hasUnknownOutcome(job) ? uiText("Print outcome unknown") : knownUiText(job.state)}
+        </span>
+      </strong>
+      {job.state === "queued" && upcomingStart(job.scheduled_start_at) && (
+        <small>{upcomingStart(job.scheduled_start_at)}</small>
+      )}
+      {job.stock_held && <small>{uiText("fleet.reservations.held")}</small>}
+      {job.hold_reason && <small>{queueHoldLabel(job.hold_reason)}</small>}
+      {job.blocked_reason && (
+        <small>{blockedReasonText(job.blocked_reason, printer?.status)}</small>
+      )}
+      {job.error && (job.state === "failed" || isFileRefusal(job.error)) && (
+        <small className="wrap-anywhere">{printErrorText(job.error)}</small>
+      )}
+      {job.feed_assignment?.some((feed) => feed.spool_replaced) && (
+        <small>{uiText("Spool replaced")}</small>
+      )}
+      {job.operator_gate_state === "pending" && <small>{uiText("printers.hold.part")}</small>}
+      {["printing", "paused"].includes(job.state) && (
+        <div className="queue-register-progress">
+          <progress aria-label={uiText("Progress")} max={1} value={job.progress} />
+          <span>{Math.round(job.progress * 100)}%</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function QueueSection({
   title,
   emptyState,
   emptyAction,
   jobs,
-  printerNames,
+  printers,
   busy,
   actions,
   batchAction,
@@ -154,11 +199,10 @@ export function QueueSection({
   emptyState: string;
   emptyAction: React.ReactNode;
   jobs: PrintJobRead[];
-  printerNames: Map<number, string>;
+  printers: Map<number, PrinterRead>;
   busy: number | null;
   actions?: (job: PrintJobRead, index: number) => React.ReactNode;
   batchAction?: (firstWaiting: PrintJobRead) => React.ReactNode;
-  /** The turn of each waiting job. Without it the jobs carry their number. */
   position?: (index: number) => number;
   focusRow?: (element: HTMLDivElement | null) => void;
 }) {
@@ -204,7 +248,7 @@ export function QueueSection({
         <div>
           <strong>
             {job.printer_id
-              ? (printerNames.get(job.printer_id) ??
+              ? (printers.get(job.printer_id)?.name ??
                 uiText("Printer {value1}", { value1: String(job.printer_id) }))
               : uiText("Unassigned")}
           </strong>
@@ -218,43 +262,10 @@ export function QueueSection({
           </small>
         </div>
       </div>
-      <div
-        className="queue-register-state"
-        data-state={
-          job.stock_held ||
-          job.hold_reason ||
-          job.blocked_reason ||
-          job.operator_gate_state === "pending"
-            ? "held"
-            : job.state
-        }
-      >
-        <strong>
-          <i />
-          <span className="first-letter:uppercase">
-            {hasUnknownOutcome(job) ? uiText("Print outcome unknown") : knownUiText(job.state)}
-          </span>
-        </strong>
-        {job.state === "queued" && upcomingStart(job.scheduled_start_at) && (
-          <small>{upcomingStart(job.scheduled_start_at)}</small>
-        )}
-        {job.stock_held && <small>{uiText("fleet.reservations.held")}</small>}
-        {job.hold_reason && <small>{queueHoldLabel(job.hold_reason)}</small>}
-        {job.blocked_reason && <small>{knownUiText(job.blocked_reason)}</small>}
-        {job.error && (job.state === "failed" || isFileRefusal(job.error)) && (
-          <small className="wrap-anywhere">{printErrorText(job.error)}</small>
-        )}
-        {job.feed_assignment?.some((feed) => feed.spool_replaced) && (
-          <small>{uiText("Spool replaced")}</small>
-        )}
-        {job.operator_gate_state === "pending" && <small>{uiText("printers.hold.part")}</small>}
-        {["printing", "paused"].includes(job.state) && (
-          <div className="queue-register-progress">
-            <progress aria-label={uiText("Progress")} max={1} value={job.progress} />
-            <span>{Math.round(job.progress * 100)}%</span>
-          </div>
-        )}
-      </div>
+      <QueueJobState
+        job={job}
+        printer={job.printer_id == null ? undefined : printers.get(job.printer_id)}
+      />
       <div
         className={
           job.stock_held ||

@@ -305,9 +305,7 @@ function JobAttempts({
       retry={() => void query.refetch()}
     >
       {attempts.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {text("No physical attempts recorded for this job.")}
-        </p>
+        <p className="text-sm text-muted-foreground">{text("attempts.none")}</p>
       ) : (
         <div className="grid gap-5 lg:grid-cols-4">
           <div className="grid content-start gap-3">

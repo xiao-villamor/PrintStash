@@ -38,7 +38,6 @@ export function QueueEditForm({
   job: PrintJobRead;
   draft: QueueEditDraft;
   destinations: PrinterRead[];
-  /** The printer the job is on, which may not take queued prints. */
   assigned: PrinterRead | undefined;
   feedFields: ReactNode;
   start: StartSchedule;

@@ -85,7 +85,12 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
 import { lanePosition, visibleQueue } from "@/lib/queue-lanes";
-import { drainReasonText, MANUAL_SOFT_DRAIN, routingHold } from "@/features/printers/routing-hold";
+import {
+  blockedReasonText,
+  drainReasonText,
+  MANUAL_SOFT_DRAIN,
+  routingHold,
+} from "@/features/printers/routing-hold";
 import { useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
 import "./fleet-queue-workspace.css";
@@ -240,7 +245,7 @@ function FarmDispatchBoard({
                           knownUiText(row.next_priority),
                         upcomingStart(row.next_start_at),
                         depth > 1 && uiText("{value1} queued", { value1: depth }),
-                        next?.blocked_reason && knownUiText(next.blocked_reason),
+                        next?.blocked_reason && blockedReasonText(next.blocked_reason, row.status),
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -419,8 +424,8 @@ export function FleetQueuePanel({
     didFocus.current = true;
     if (document.activeElement === document.body) element.focus();
   }, []);
-  const printerNames = useMemo(
-    () => new Map(printers.map((printer) => [printer.id, printer.name])),
+  const printerById = useMemo(
+    () => new Map(printers.map((printer) => [printer.id, printer])),
     [printers],
   );
   const destinations = useMemo(() => printers.filter(isDispatchDestination), [printers]);
@@ -997,7 +1002,7 @@ export function FleetQueuePanel({
                 editTarget.display_name,
                 draftPlate ?? null,
                 [editReview.mismatch],
-                (id) => printerNames.get(id),
+                (id) => printerById.get(id)?.name,
               ).map(({ key, text }) => (
                 <li key={key}>{text}</li>
               ))}
@@ -1022,7 +1027,7 @@ export function FleetQueuePanel({
                 emptyState={uiText("workshop.focusGone")}
                 emptyAction={null}
                 jobs={jobs}
-                printerNames={printerNames}
+                printers={printerById}
                 busy={busy}
                 focusRow={focusRow}
                 actions={(job) =>
@@ -1199,7 +1204,7 @@ export function FleetQueuePanel({
                   emptyState={emptyState}
                   emptyAction={visible.jobs.length ? null : emptyAction}
                   queue={visible}
-                  printerNames={printerNames}
+                  printers={printerById}
                   busy={busy}
                   releaseAction={restoredReleaseAction}
                   startAction={startNowAction}
@@ -1216,7 +1221,7 @@ export function FleetQueuePanel({
                   emptyAction={emptyAction}
                   title={uiText("Active")}
                   jobs={active.filter(matchesFilters)}
-                  printerNames={printerNames}
+                  printers={printerById}
                   busy={busy}
                   actions={(job) =>
                     job.printer_id != null &&
@@ -1239,7 +1244,7 @@ export function FleetQueuePanel({
                   emptyAction={emptyAction}
                   title={uiText("Recent")}
                   jobs={recent.filter(matchesFilters)}
-                  printerNames={printerNames}
+                  printers={printerById}
                   busy={busy}
                   actions={recentActions}
                 />
@@ -1642,7 +1647,9 @@ export function FleetMaintenancePanel({
               }
               if (schedulable || printer.drain_mode) {
                 routingActions.push({
-                  label: uiText(printer.drain_mode ? "Resume routing" : "Soft drain"),
+                  label: uiText(
+                    printer.drain_mode ? "printers.takeNewJobs" : "printers.stopNewJobs",
+                  ),
                   onSelect: () => void toggleRouting(printer, "drain"),
                 });
               }
@@ -1670,7 +1677,7 @@ export function FleetMaintenancePanel({
                           ? drainReasonText(printer.drain_reason)
                           : printer.start_block
                             ? knownUiText(printer.start_block)
-                            : uiText(schedulable ? "Accepting scheduled work" : "Read-only")}
+                            : uiText(schedulable ? "printers.takesQueuedPrints" : "Read-only")}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -1819,11 +1826,7 @@ export function FleetMaintenancePanel({
           </section>
         )}
         <p className="text-xs leading-relaxed text-muted-foreground">
-          {uiText(
-            compact
-              ? "Scheduled windows and soft drain affect new assignments only. The current print keeps running."
-              : "Drain stops assigning new jobs. It does not interrupt an active print.",
-          )}
+          {uiText(compact ? "printers.maintenanceHelp" : "printers.stopNewJobsHelp")}
         </p>
       </div>
     </Localized>

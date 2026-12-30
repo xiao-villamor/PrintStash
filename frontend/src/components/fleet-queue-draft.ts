@@ -10,7 +10,6 @@ export interface QueueEditDraft {
   compatibilityPolicy: CompatibilityPolicy;
   reselectedOverride?: boolean;
   queuePosition: string;
-  /** The place it had when the edit began. Saving it unchanged moves nothing. */
   startedAt: number;
 }
 

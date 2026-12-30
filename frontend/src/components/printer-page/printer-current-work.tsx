@@ -183,7 +183,6 @@ function LastPrint({
   );
 }
 
-/** Why the queue starts nothing on this printer now, and where to change it. */
 function StartHold({ printer, unreleased }: { printer: PrinterRead; unreleased: boolean }) {
   if (unreleased) {
     return (
@@ -203,7 +202,6 @@ function StartHold({ printer, unreleased }: { printer: PrinterRead; unreleased: 
   return reason && <p className="break-words text-xs text-muted-foreground">{reason}</p>;
 }
 
-/** The job that ended last and, when it failed, why. */
 function LastJob({ job, title }: { job: PrintJobRead; title: string }) {
   return (
     <>

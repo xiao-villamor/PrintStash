@@ -33,13 +33,13 @@ test.describe("Printer service workspace", () => {
       );
       await expect(materials.getByRole("button", { name: "Add feed" })).toBeVisible();
       await expect(maintenance.getByRole("button", { name: "Schedule window" })).toBeVisible();
-      await maintenance.getByRole("button", { name: "Soft drain", exact: true }).click();
+      await maintenance.getByRole("button", { name: "Stop new jobs", exact: true }).click();
       await expect(
-        maintenance.getByRole("button", { name: "Resume routing", exact: true }),
+        maintenance.getByRole("button", { name: "Take new jobs", exact: true }),
       ).toBeVisible();
       await page.reload();
       await expect(
-        maintenance.getByRole("button", { name: "Resume routing", exact: true }),
+        maintenance.getByRole("button", { name: "Take new jobs", exact: true }),
       ).toBeVisible();
       await expect(materials.getByRole("button", { name: "Add feed" })).toBeVisible();
       await expect(maintenance.getByText("No service entries recorded.")).toBeVisible();
@@ -71,7 +71,7 @@ test.describe("Printer service workspace", () => {
       await expect(notes).toHaveValue("Service inspection passed");
       await page.getByRole("button", { name: "Manage maintenance", exact: true }).click();
       await expect(
-        maintenance.getByRole("button", { name: "Resume routing", exact: true }),
+        maintenance.getByRole("button", { name: "Take new jobs", exact: true }),
       ).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         1920,

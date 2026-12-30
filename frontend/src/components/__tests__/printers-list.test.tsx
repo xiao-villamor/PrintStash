@@ -1457,8 +1457,8 @@ describe("PrintersPage", () => {
     expect(settings.getByLabelText("Printer serial")).toHaveValue("TEST-AD5X");
     expect(settings.getByLabelText("Check code")).toHaveValue("");
     expect(settings.getByLabelText("Notes")).toBeEnabled();
-    expect(settings.queryByText("Provider material sync")).toBeNull();
-    expect(settings.queryByText("Require operator release")).toBeNull();
+    expect(settings.queryByText("Read the loaded filament from the printer")).toBeNull();
+    expect(settings.queryByText("Wait until the bed is released")).toBeNull();
     expect(requestsWithMethod("POST")).toHaveLength(0);
     expect(requestsWithMethod("PATCH")).toHaveLength(0);
   });

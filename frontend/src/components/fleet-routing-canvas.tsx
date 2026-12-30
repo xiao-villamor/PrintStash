@@ -1,4 +1,4 @@
-import { routingHold } from "@/features/printers/routing-hold";
+import { blockedReasonText, routingHold } from "@/features/printers/routing-hold";
 import { queueHoldLabel } from "@/lib/queue-holds";
 import { routingLayout, type StationKind } from "./fleet-routing-layout";
 import { candidates, isRunning, routes, turn } from "./fleet-routing-edges";
@@ -331,7 +331,10 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
       detail: job.hold_reason
         ? queueHoldLabel(job.hold_reason)
         : job.blocked_reason
-          ? knownUiText(job.blocked_reason)
+          ? blockedReasonText(
+              job.blocked_reason,
+              printers.find((printer) => printer.id === job.printer_id)?.status,
+            )
           : [job.target_group || uiText("All groups"), scope(candidates(job, rows).length)]
               .filter(Boolean)
               .join(" · "),
@@ -551,7 +554,10 @@ function RoutingMap({ rows, printers, jobs, onEdit, onAdd, onJobs }: Props) {
                     <dd>
                       {selectedJob.hold_reason
                         ? queueHoldLabel(selectedJob.hold_reason)
-                        : knownUiText(selectedJob.blocked_reason ?? "")}
+                        : blockedReasonText(
+                            selectedJob.blocked_reason ?? "",
+                            selectedMachine?.status,
+                          )}
                     </dd>
                   </>
                 )}

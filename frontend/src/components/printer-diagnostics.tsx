@@ -76,6 +76,9 @@ export function PrinterDiagnosticsPanel({
   const t = useObservedText();
   const showDetail = result?.checks.some((check) => check.detail?.trim() || check.code?.trim());
   const capabilities = result?.capabilities ?? printer.capabilities;
+  const unlisted = (result?.unsupported_actions ?? []).filter(
+    (action) => action === "delete_file" || action === "emergency_stop",
+  );
   const notes = [...new Set([...printer.capabilities.support_notes, ...(result?.notes ?? [])])];
   return (
     <div className="printer-sections-split">
@@ -158,7 +161,7 @@ export function PrinterDiagnosticsPanel({
                           {check.code && t && (
                             <span className="block">{t(remedy(check.code, printer.provider))}</span>
                           )}
-                          {check.detail}
+                          {check.detail !== check.code && check.detail}
                           {check.code && (
                             <code className="block text-xs text-muted-foreground">
                               {check.code}
@@ -202,7 +205,7 @@ export function PrinterDiagnosticsPanel({
             </dl>
           </div>
         ))}
-        {(notes.length > 0 || !!result?.unsupported_actions.length) && (
+        {(notes.length > 0 || unlisted.length > 0) && (
           <section
             aria-label={uiText("Provider support")}
             className="printer-sections-body space-y-2 text-xs text-muted-foreground"
@@ -211,10 +214,10 @@ export function PrinterDiagnosticsPanel({
             {notes.map((note) => (
               <p key={note}>{knownUiText(note)}</p>
             ))}
-            {!!result?.unsupported_actions.length && (
+            {unlisted.length > 0 && (
               <p>
                 {uiText("Unavailable")} ·{" "}
-                {result.unsupported_actions.map((action) => knownUiText(action)).join(" · ")}
+                {unlisted.map((action) => knownUiText(action)).join(" · ")}
               </p>
             )}
           </section>

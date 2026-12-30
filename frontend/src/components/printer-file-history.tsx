@@ -554,9 +554,7 @@ export function PrinterFiles({
       {notes}
       {!printer.capabilities.can_list_files ? (
         <div className="printer-explorer-unsupported">
-          <p className="text-sm text-muted-foreground">
-            {uiText("Printer file inventory is not supported by this provider.")}
-          </p>
+          <p className="text-sm text-muted-foreground">{uiText("printers.filesNotListed")}</p>
           <p className="text-sm">{uiText("Files you send appear in Jobs.")}</p>
           <Button size="sm" variant="outline" onClick={onOpenJobs}>
             {uiText("Open in Jobs")}

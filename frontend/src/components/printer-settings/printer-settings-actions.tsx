@@ -9,7 +9,7 @@ function savingState({ saving, dirty, discarded, saved }: PrinterSettingsForm) {
   if (saving) return "Saving…";
   if (dirty) return "Unsaved changes";
   if (discarded) return "Changes discarded";
-  return saved ? "Saved" : "No unsaved changes";
+  return saved ? "Saved" : null;
 }
 
 /** Save and discard: in the bar under the form, or in the footer of the dialog around it. */
@@ -26,6 +26,7 @@ export function PrinterSettingsActions({
   onCancel: (() => void) | undefined;
   onRemove: (() => void) | undefined;
 }) {
+  const state = savingState(form);
   const buttons = (
     <>
       {onRemove && (
@@ -53,6 +54,7 @@ export function PrinterSettingsActions({
     </>
   );
   if (modalActions) return modalActions.target && createPortal(buttons, modalActions.target);
+  if (!state && !onRemove) return null;
   return (
     <div className="printer-settings-bar">
       <span role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -63,7 +65,7 @@ export function PrinterSettingsActions({
             form.dirty ? "bg-primary" : "bg-muted-foreground/40",
           )}
         />
-        {uiText(savingState(form))}
+        {state && uiText(state)}
       </span>
       <div className="flex flex-wrap gap-2">{buttons}</div>
     </div>
