@@ -965,6 +965,34 @@ history, because the printer already says it is ready. This usually takes second
 If the read fails, the queue goes on at once. If the read never ends, the queue
 goes on after 5 minutes. This was tested against simulators, not tried on a printer.
 
+### Bed label
+
+A printer that waits for a clear bed has a **Bed label** in its settings. Select
+**Create label**, print it and stick it next to the printer. Whoever takes the part off
+scans it with a phone and selects **The bed is clear**.
+
+Choose who can use it. You can change this later without printing another label:
+
+- **Anyone with the label**: the code carries a random key for this printer alone, and
+  nobody signs in.
+- **Only people who sign in**: the phone asks for an account that can print on this
+  printer, and the decision is recorded in its name.
+
+The label opens one screen for that printer: its state, the prints on its bed, the
+current print and the next one. There a person can say how a print came out and confirm
+the bed. Scanning alone changes nothing. The label cannot pause or cancel a print, show
+the camera or open anything else, and it never replaces what somebody already said about
+a print.
+
+With **Anyone with the label**, a photo of it works too if the phone reaches PrintStash.
+Where strangers could confirm a bed that still holds a part, ask for an account. **New
+label** and **Remove label**, in the menu of the dialog, stop the printed one from working.
+
+The code holds the address PrintStash was open at when you printed it. Open
+PrintStash at an address that phones can reach first, and print the label again if
+that address changes. Behind your own reverse proxy, set `FORWARDED_ALLOW_IPS` to its
+address, or all phones share one limit of requests. It has not been tried with a paper label and a phone camera.
+
 ## Uncertain print starts
 
 For Moonraker, OctoPrint and PrusaLink, a lost or unreadable reply or an
@@ -1391,7 +1419,8 @@ Safety rules:
   the outcome is unknown.
 - When a queued start is refused for missing permission or not accepted, that job
   fails and routing to the printer pauses with the reason. Turn on LAN Only and
-  Developer Mode, choose **Resume routing**, then retry the job.
+  Developer Mode, choose **Resume routing**, then retry the job. To print without
+  them, [send the file and start it at the printer](#send-a-file-and-start-it-at-the-printer).
 - A print cancelled at the printer is recorded as cancelled. The printer can report
   a failure first and name the cancellation seconds later, so PrintStash waits up
   to 20 seconds before it records a failure that has no error code. A failure with
@@ -1404,6 +1433,52 @@ Safety rules:
   **Start print immediately** in the send dialog to run it.
 - Upload and start have no entry in the [Hardware Validation Log](#hardware-validation-log) yet. Supervise the first
   print on a new printer or firmware.
+
+### Send a file and start it at the printer
+
+A printer without Developer Mode refuses a start from PrintStash. It can still
+take the file, and you start it on the printer's screen. This was not tried on a
+printer.
+
+1. Open **Send** on a sliced file and leave **Start after upload** off, or choose
+   **Files → Upload from library** on the printer page. The printer must be idle.
+2. On the printer's screen, open the files of the memory card or USB drive, then
+   the `cache` folder, and start the file. The name is the Library name without
+   spaces, the plate, and a marker such as `__vault-f12-3fa9c1d20b77`.
+
+P2S and H2 printers need a USB drive for this. If the file is not listed, open the
+file list again, or take the card out and put it back.
+
+PrintStash reports the file as sent, never as started. The file holds no queue
+place, bed or spool. When the printer reports the print, PrintStash reads the
+marker and digest in the name and records a print started at the printer, of the
+revision you sent. A file renamed on the card stays an external print of unknown
+file. So does a print of a titled project on an X or H printer when PrintStash was
+not connected as it began. X and H printers name the plate. P1 and A1 printers
+may not, and the plate then stays unknown.
+
+A file is published on the card only when its size is right. A full card or a lost
+connection gives an error, and PrintStash removes the unfinished part when the
+printer allows it. Sending the same plate again replaces the file.
+
+Sources agree less than the text above suggests, so check your own printer first:
+
+| Printer | File transfer with Developer Mode off | Source |
+| --- | --- | --- |
+| A1 | Upload works, and the file was then started from Bambu Handy | [Test by a client's author](https://github.com/Hustilin-Y/bambu-mcp/pull/11) |
+| P1S 01.10.00.00 | Upload works and reads back identical | [Validation notes](https://github.com/danielyaa5/bambu-headless/blob/main/docs/validation.md) |
+| H2D | Upload works and reads back identical | The same validation notes |
+| X1 Carbon | Listing and download work with LAN Only off. Upload was not tried | [Owner's report](https://github.com/LordEisenfaust/bambu-twitch-liveview/issues/13#issuecomment-7385752223) |
+| P1 and A1 series | The access code is enough, LAN Only is not needed. New files can stay unlisted until the card is put back | [Owners' thread](https://forum.bambulab.com/t/we-can-now-connect-to-ftp-on-the-p1-and-a1-series/6464) |
+| P2S and H2 series | Only the USB drive can be written. Without one every upload is refused | [H2 report](https://github.com/maziggy/bambuddy/issues/2762), [P2S report](https://github.com/gccammelli/pandy/issues/47) |
+| A2L | Uploads can stop with an error after 128 KB | [Report to Bambu Lab](https://github.com/bambulab/BambuStudio/issues/13718) |
+| X1, X1E, P1P, A1 mini, X2D, H2C | No report found of an upload with Developer Mode off | |
+
+Bambu Lab says the opposite: its wiki describes FTP as [opened by Developer
+Mode](https://wiki.bambulab.com/en/knowledge-sharing/enable-developer-mode) and
+lists port 990 [for LAN mode](https://wiki.bambulab.com/en/general/printer-network-ports).
+Owners' tests contradict it for the models above. Firmware can change this at any
+time.
 
 ### Light, speed, start options and memory card
 
@@ -1757,6 +1832,10 @@ everything, with the old values nothing has replaced yet.
 | `IDLE` with IDs of `0` and no name after a power cut | The P1S message logs above |
 | A print resumed after a power cut under its file name, first paused and then running | [A1 mini 01.08.01.00 log](https://github.com/kainpl/bamdude/issues/115). The layer went on from 25 to 26. The log does not show the IDs |
 | A file left on the card printed again from the start after a power cycle | [Owner's report from several A1](https://github.com/maziggy/bambuddy/issues/1542) |
+| A file started on the screen of a P1 or A1 is named by its file, without IDs | [P1S report](https://github.com/vena/bambino/issues/630) and [a plain 3MF](https://github.com/maziggy/bambuddy/issues/3009) |
+| A file started on the screen of an X2 or H2 is announced by a `project_file` with its address and no name. The status then shows the project's title, or the file's name without a title | [X2D research notes](https://github.com/ClusterM/open-bamboo-networking/blob/master/research/13.05-cloud-print.md) and [H2S report](https://github.com/maziggy/bambuddy/issues/1820) |
+| Files sent over FTPS are in a `cache` folder on the screen | [P1S owner's observation](https://github.com/vena/bambino/issues/637) |
+| A full card answers `452`, a missing drive `553` | `553` from the [H2 report](https://github.com/maziggy/bambuddy/issues/2762). `452` is the standard FTP reply, no recording |
 | A start given up while the state stays the same | No recording. The simulator uses the code of the H2D Pro log |
 
 The A1 mini follows the P1S messages, and the X1C and P2S follow the H2 ones. Only

@@ -62,6 +62,7 @@ from app.modules.printing import (
     prusalink_endings,
     run_continuity,
     run_matching,
+    sent_files,
     spool_consumption,
 )
 from app.modules.printing.attempt_shares import Counter
@@ -421,7 +422,7 @@ def _reconcile_report(
         if report.provider in MONITORING_PROVIDERS:
             _stage_disappeared_jobs(session, report.printer_id, superseded=True)
         job = interrupted_runs.resume(session, report) or _record_external_run(
-            session, report
+            session, report, print_stats
         )
     assert job.id is not None
     job_id = job.id
@@ -904,19 +905,24 @@ def _stage_disappeared_jobs(
     return True
 
 
-def _record_external_run(session: Session, report: RunReport) -> PrintJob:
+def _record_external_run(
+    session: Session, report: RunReport, print_stats: dict[str, object]
+) -> PrintJob:
     """Flush a run nobody dispatched for its ID, leaving the commit to its state."""
-    sentinel_file_id, sentinel_model_id = ensure_unattributed_artifact(session)
+    sent = sent_files.printed(session, print_stats) if report.bambu else None
+    file_id, model_id = (
+        (sent.file_id, sent.model_id) if sent else ensure_unattributed_artifact(session)
+    )
     job = PrintJob(
         printer_id=report.printer_id,
-        file_id=sentinel_file_id,
-        model_id=sentinel_model_id,
+        file_id=file_id,
+        model_id=model_id,
         remote_filename=report.filename,
         state=PrintJobState.STARTED,
         source="external",
         provider_job_id=report.provider_job_id or report.run.run_id,
         provider_started_at=report.run.started_at,
-        artifact_evidence="metadata_only",
+        artifact_evidence=sent_files.evidence(sent) if sent else "metadata_only",
     )
     session.add(job)
     session.flush()

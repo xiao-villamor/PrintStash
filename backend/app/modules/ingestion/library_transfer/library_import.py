@@ -154,6 +154,11 @@ def _import_print_jobs(
                 actual_duration_s=job_data.get("actual_duration_s"),
                 cost=job_data.get("cost"),
                 filament_g_effective=job_data.get("filament_g_effective"),
+                start_requested_at=(
+                    datetime.fromisoformat(job_data["start_requested_at"])
+                    if job_data.get("start_requested_at")
+                    else None
+                ),
                 started_at=started_at,
                 finished_at=(
                     datetime.fromisoformat(job_data["finished_at"])

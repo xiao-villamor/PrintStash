@@ -10,6 +10,7 @@ from app.api.v1 import (
     attempt_receipts,
     auth,
     backup,
+    bed_labels,
     config,
     cost_lots,
     cost_reports,
@@ -152,5 +153,7 @@ api_router.include_router(share.router)
 api_router.include_router(share.admin_router)
 api_router.include_router(shared_collections.router)
 api_router.include_router(shared_collections.admin_router)
+api_router.include_router(bed_labels.router)
+api_router.include_router(bed_labels.admin_router)
 api_router.include_router(print_requests.public_router)
 api_router.include_router(print_requests.router)

@@ -20,9 +20,10 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
-from app.modules.analytics.print_facts import counts_as
+from app.modules.analytics.print_facts import TERMINAL_STATES, counts_as
 from app.modules.derivatives.kinds import MESH_TYPES
 from app.modules.library import library_search
+from app.modules.printing.sent_files import is_print
 from app.schemas.models import (
     ModelFilters,
 )
@@ -197,7 +198,7 @@ def _apply_structured_filters(
         # NOT EXISTS also handles captured jobs that have no attached Model.
         any_job = (
             select(PrintJob.id)
-            .where(PrintJob.model_id == Model.id, live(PrintJob))
+            .where(PrintJob.model_id == Model.id, live(PrintJob), is_print())
             .exists()
         )
         stmt = stmt.where(~any_job)
@@ -219,8 +220,11 @@ def _apply_structured_filters(
 
 
 def print_job_predicates(filters: ModelFilters):
-    """Date, outcome and real duration describe the same live PrintJob."""
-    predicates = [live(PrintJob)]
+    """Date, outcome and real duration describe the same live print."""
+    counted = is_print()
+    if waiting := set(filters.print_outcome).difference(TERMINAL_STATES):
+        counted |= col(PrintJob.state).in_(waiting)
+    predicates = [live(PrintJob), counted]
     if filters.print_outcome:
         predicates.append(counts_as(filters.print_outcome))
     if filters.printed_after is not None:

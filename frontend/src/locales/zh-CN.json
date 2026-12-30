@@ -1,7 +1,13 @@
 {
   "bambu_several_nozzles_unsupported": "PrintStash 暂时无法在多喷嘴的 Bambu Lab 打印机上启动打印。",
   "bambu_model_unknown": "PrintStash 无法识别此 Bambu Lab 型号，因此无法在其上启动打印。请检查序列号。",
-  "bambu_commands_unauthorized": "打印机拒绝了该命令。请在打印机上开启仅局域网模式和开发者模式，然后重试。",
+  "bambu_commands_unauthorized": "打印机拒绝了该命令。请在打印机上开启仅局域网模式和开发者模式，然后重试。如不开启，也可以发送文件，再在打印机屏幕上开始打印。",
+  "bambu_ftps_storage_full": "打印机没有空间存放此文件。请在其存储卡或 U 盘上腾出空间，然后重新发送。",
+  "bambu_ftps_storage_unavailable": "打印机无法保存文件。请确认已插入存储卡或 U 盘，然后重试。",
+  "bambu_ftps_connection_lost": "传输过程中与打印机的连接已断开。请检查打印机，然后重试。",
+  "bambu_ftps_server_rejected": "打印机未完成传输。请检查其存储卡或 U 盘，然后重试。",
+  "bambu_ftps_authentication_failed": "打印机拒绝了访问码。请在打印机屏幕上和此处的打印机设置中核对。",
+  "printers.startOnItsScreen": "请在打印机屏幕上开始打印。",
   "bambu_command_not_accepted": "打印机未接受该命令。请确认仅局域网模式和开发者模式已开启，然后重试。",
   "bambu_command_outcome_unknown": "打印机未确认该命令。请先查看打印机，再重试。",
   "printer_command_in_progress": "打印机仍在执行另一条命令。请等待其完成。",
@@ -10,7 +16,7 @@
   "printer_file_list_too_large": "打印机中的文件过多，PrintStash 无法读取列表，因此没有开始打印。请在打印机上删除旧文件，然后重试。",
   "printer_file_list_timeout": "打印机列出文件的时间过长，因此此处的列表没有变化。请重试，或减少打印机上的文件夹。",
   "bambu_state_unknown": "打印机尚未报告状态，因此未发送任何命令。请稍后重试。",
-  "bambu_developer_mode_off": "打印机未开启开发者模式，因此 PrintStash 无法控制其打印和文件。",
+  "bambu_developer_mode_off": "打印机未开启开发者模式，因此 PrintStash 无法控制其打印，也无法删除其文件。",
   "bambu_not_printing": "打印机未在打印，因此未发送任何命令。",
   "bambu_printing": "打印机正在打印。请在打印完成后再删除文件。",
   "bambu_light_not_reported": "打印机未报告机箱灯。",
@@ -9578,5 +9584,6 @@
   "alertReach.send": "发送到 {channel}",
   "workshop.setup.backups": "每晚备份",
   "workshop.setup.backupsHelp": "资料库的副本保存在这台电脑上。可在设置中添加其他位置。",
-  "workshop.setup.backupsAction": "开启"
+  "workshop.setup.backupsAction": "开启",
+  "printer.bedLabel": "热床标签"
 }

@@ -175,6 +175,7 @@ def _fleet(
             finished_at=utcnow() - timedelta(hours=1),
         )
     )
+    f.build_printer_bed_label(session, printers[0], token=share_token(6))
     for index, printer in enumerate(printers[:3]):
         f.build_printer_file(session, printer, file=files[index])
         f.build_printer_maintenance_window(session, printer)

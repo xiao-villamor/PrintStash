@@ -21,9 +21,11 @@ from typing import Any
 from printstash_core.printers.discovery import DiscoveryMethod
 from sqlmodel import Session
 
+from app.core.opaque_tokens import token_digest
 from app.core.time import utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
+    BedLabelAccess,
     DiscoveredPrinter,
     File,
     MaterialSource,
@@ -32,6 +34,7 @@ from app.db.models import (
     NotificationEventType,
     OctoPrintKeyRequest,
     Printer,
+    PrinterBedLabel,
     PrinterDispatchGrant,
     PrinterFile,
     PrinterHistorySync,
@@ -52,6 +55,10 @@ from tests.factories._support import nth, reject_aliases, save
 # Per-provider connection details. Keyed by the same enum the app dispatches on,
 # so adding a provider to `PrinterProvider` without adding it here is a KeyError
 # in the builder rather than a printer row that silently cannot connect.
+_ENDED = frozenset(
+    {PrintJobState.COMPLETED, PrintJobState.FAILED, PrintJobState.CANCELLED}
+)
+
 _PROVIDER_FIELDS: dict[PrinterProvider, dict[str, Any]] = {
     PrinterProvider.MOONRAKER: {
         "moonraker_url": "http://printer.invalid:7125",
@@ -242,6 +249,25 @@ def build_octoprint_key_request(
     )
 
 
+def build_printer_bed_label(
+    session: Session, printer: Printer, *, token: str | None = None, **overrides: Any
+) -> PrinterBedLabel:
+    """The label that works on *printer*. `token` is what its QR code carries."""
+    reject_aliases(overrides, {"token_hash": "token"})
+    token = token or f"bed-label-{nth('printer_bed_label')}"
+    overrides.setdefault("created_by", None)
+    overrides.setdefault("access", BedLabelAccess.LABEL)
+    return save(
+        session,
+        PrinterBedLabel(
+            printer_id=printer.id,
+            token=token,
+            token_hash=token_digest(token),
+            **overrides,
+        ),
+    )
+
+
 def build_printer_file(
     session: Session,
     printer: Printer,
@@ -286,6 +312,11 @@ def build_history_sync(
     return save(session, PrinterHistorySync(printer_id=stored_id(printer), **overrides))
 
 
+def _ask_to_start(state: PrintJobState, overrides: dict[str, Any]) -> None:
+    if state in _ENDED and overrides.get("source", "vault") == "vault":
+        overrides.setdefault("start_requested_at", utcnow())
+
+
 def print_job_config(
     file: File | None = None,
     *,
@@ -300,6 +331,7 @@ def print_job_config(
     database. Giving those a session would invent persistence they do not use,
     while the row still has to be shaped the way a real one is.
     """
+    _ask_to_start(state, overrides)
     if printer is not None:
         overrides.setdefault("printer_id", printer.id)
         overrides.setdefault("printer_name", printer.name)
@@ -325,7 +357,11 @@ def build_print_job(
     model does not own its file is a state the app cannot produce, and a test that
     accidentally builds one gets confusing results from every read path that
     joins the two.
+
+    One that ended was asked to start, so it counts as a print. Pass
+    ``start_requested_at=None`` for a file that was only sent, or could not be.
     """
+    _ask_to_start(state, overrides)
     if printer is not None:
         overrides.setdefault("printer_id", printer.id)
         overrides.setdefault("printer_name", printer.name)

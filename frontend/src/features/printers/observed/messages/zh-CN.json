@@ -123,7 +123,7 @@
   "remedy.provider_authentication_failed": "打印机拒绝了已保存的密码或密钥。请在打印机设置中输入当前的密码或密钥。",
   "remedy.bambu_access_code": "打印机拒绝了访问码。请在打印机屏幕的网络设置中查看当前访问码，并在此处的打印机设置中输入。",
   "remedy.bambu_serial_mismatch": "此地址响应的是另一台打印机。请检查打印机设置中的序列号和地址。",
-  "remedy.bambu_developer_mode_off": "PrintStash 可以查看此打印机，但不能向其发送打印。要从 PrintStash 打印，请在打印机上开启 LAN Only 和 Developer Mode。",
+  "remedy.bambu_developer_mode_off": "PrintStash 可以查看此打印机，但不能在其上开始打印。请在打印机上开启仅局域网模式和开发者模式，或发送文件后在打印机屏幕上开始打印。",
   "remedy.provider_timeout": "打印机响应超时。请检查其网络信号，然后重新检查。",
   "remedy.provider_transport_error": "打印机响应之前连接中断。请检查打印机是否开机以及地址是否正确，然后重新检查。",
   "remedy.provider_invalid_response": "收到的响应与此类打印机不符。请检查连接类型和地址。",

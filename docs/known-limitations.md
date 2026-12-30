@@ -21,6 +21,9 @@ for published builds.
   bed only if the printer keeps a history PrintStash can read. On PrusaLink, or if
   that read fails, the queue may start the next print on top of the part. See
   [waiting for the bed](provider-support.md#waiting-for-the-bed).
+- A [bed label](provider-support.md#bed-label) holds the address PrintStash was
+  open at when you printed it. Print it again if that address changes. Unless
+  it asks for an account, whoever has the label or a photo of it can confirm that bed.
 - Until a Creality CFS reconnects after a restart, the queue cannot see it and
   may start a file with several filaments.
 - PrintStash does not start prints on a stock Creality printer with a CFS
@@ -86,6 +89,9 @@ for published builds.
   sending projects in clear text.
 - A filament cannot be assigned to an AMS HT tray. Assigning normal AMS trays
   beside one has not been tried on a printer.
+- A file sent to a Bambu printer and renamed on its card prints as an unknown
+  external print. So does a titled project on an X or H printer when PrintStash was
+  not connected as it began. P1 and A1 printers may not name the plate.
 - Bambu internal memory, manual motion and measured filament consumption are not
   supported.
 - A [3MF export](multipart-builds.md#export-a-set-as-one-3mf) fills one bed and holds geometry only.

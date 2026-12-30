@@ -1,0 +1,74 @@
+.bed-label {
+  display: grid;
+  justify-items: center;
+  gap: 1mm;
+  width: 62mm;
+  padding: 4mm 4mm 3mm;
+  border: 0.25mm solid currentColor;
+  border-radius: 3mm;
+  background: var(--paper);
+  color: var(--ink-on-light);
+  text-align: center;
+}
+
+.bed-label-name {
+  display: -webkit-box;
+  overflow: hidden;
+  max-width: 100%;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  font-size: 13pt;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.bed-label-code {
+  width: 50mm;
+  height: 50mm;
+}
+
+.bed-label-hint {
+  text-wrap: balance;
+  font-size: 10pt;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.bed-label-brand {
+  display: flex;
+  align-items: center;
+  gap: 1mm;
+  margin-top: 1.5mm;
+  font-size: 7pt;
+  font-weight: 500;
+}
+
+.bed-label-mark {
+  width: 3mm;
+  height: 3mm;
+}
+
+.bed-label-sheet {
+  display: none;
+}
+
+@page bed-label {
+  margin: 5mm;
+}
+
+@media print {
+  body:has(> .bed-label-sheet) {
+    background: var(--paper);
+  }
+
+  body:has(> .bed-label-sheet) > :not(.bed-label-sheet) {
+    display: none !important;
+  }
+
+  .bed-label-sheet {
+    display: block;
+    page: bed-label;
+  }
+}

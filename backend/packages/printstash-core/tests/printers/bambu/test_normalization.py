@@ -139,6 +139,31 @@ class TestNormalizeStatus:
         )
         assert status == {"print_stats": {"external_total_layers": 120}}
 
+    @pytest.mark.parametrize(
+        ("reported", "plate"),
+        [
+            pytest.param({"gcode_file": "/data/Metadata/plate_2.gcode"}, 2, id="path"),
+            pytest.param(
+                {"gcode_file": "/data/Metadata/plate_2.gcode", "plate_num": 3},
+                3,
+                id="told-apart",
+            ),
+            pytest.param({"gcode_file": "/cache/plate_2.gcode"}, None, id="own-file"),
+            pytest.param({"gcode_file": "cube.gcode.3mf"}, None, id="project"),
+            pytest.param(
+                {"gcode_file": "/data/Metadata/plate_99999999999.gcode"},
+                None,
+                id="out-of-range",
+            ),
+        ],
+    )
+    def test_reads_the_plate_from_the_file_it_was_taken_from(
+        self, reported: dict[str, Any], plate: int | None
+    ) -> None:
+        status = make_client()._normalize_status({"print": reported})
+
+        assert status["print_stats"].get("external_plate_index") == plate
+
     @pytest.mark.parametrize("value", [-1, 3.5, "invalid", True])
     def test_ignores_invalid_layer_totals(self, value: Any) -> None:
         status = make_client()._normalize_status(

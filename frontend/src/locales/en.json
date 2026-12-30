@@ -1,7 +1,13 @@
 {
   "bambu_several_nozzles_unsupported": "PrintStash cannot start prints on Bambu Lab printers with several nozzles yet.",
   "bambu_model_unknown": "PrintStash does not recognize this Bambu Lab model, so it cannot start prints on it. Check the serial number.",
-  "bambu_commands_unauthorized": "The printer refused the command. Turn on LAN Only and Developer Mode on the printer, then try again.",
+  "bambu_commands_unauthorized": "The printer refused the command. Turn on LAN Only and Developer Mode on the printer and try again. To print without them, send the file and start it on the printer’s screen.",
+  "bambu_ftps_storage_full": "The printer has no space left for this file. Free some on its memory card or USB drive, then send the file again.",
+  "bambu_ftps_storage_unavailable": "The printer could not save the file. Check that its memory card or USB drive is inserted, then try again.",
+  "bambu_ftps_connection_lost": "The connection to the printer was lost during the transfer. Check the printer, then try again.",
+  "bambu_ftps_server_rejected": "The printer did not complete the transfer. Check its memory card or USB drive, then try again.",
+  "bambu_ftps_authentication_failed": "The printer refused the access code. Check it on the printer’s screen and in the printer’s settings here.",
+  "printers.startOnItsScreen": "Start the print on the printer’s screen.",
   "bambu_command_not_accepted": "The printer did not accept the command. Check that LAN Only and Developer Mode are on, then try again.",
   "bambu_command_outcome_unknown": "The printer did not confirm the command. Check the printer before you try again.",
   "printer_command_in_progress": "The printer is still working on another command. Wait for it to finish.",
@@ -10,7 +16,7 @@
   "printer_file_list_too_large": "The printer holds too many files for PrintStash to read its list, so nothing was started. Delete old files on the printer, then try again.",
   "printer_file_list_timeout": "The printer took too long to list its files, so the list here did not change. Try again, or leave fewer folders on the printer.",
   "bambu_state_unknown": "The printer has not reported its state, so nothing was sent. Try again in a moment.",
-  "bambu_developer_mode_off": "Developer Mode is off on the printer, so PrintStash cannot control its prints or files.",
+  "bambu_developer_mode_off": "Developer Mode is off on the printer, so PrintStash cannot control its prints or delete its files.",
   "bambu_not_printing": "The printer is not printing, so nothing was sent.",
   "bambu_printing": "The printer is printing. Delete the file when it has finished.",
   "bambu_light_not_reported": "The printer does not report a chamber light.",
@@ -9701,5 +9707,6 @@
   "alertReach.send": "Send it to {channel}",
   "workshop.setup.backups": "Back up every night",
   "workshop.setup.backupsHelp": "A copy of the library is kept on this computer. Settings can add another place.",
-  "workshop.setup.backupsAction": "Turn on"
+  "workshop.setup.backupsAction": "Turn on",
+  "printer.bedLabel": "Bed label"
 }

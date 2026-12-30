@@ -19,7 +19,7 @@ import { useOverflow } from "@/lib/use-overflow";
 import { usePageScroll } from "@/lib/use-page-scroll";
 import { cn } from "@/lib/utils";
 import type { SharedCollectionRead, SharedCover, SharedModelSummary } from "@/types/sharing";
-import { PublicImage } from "./public-image";
+import { PublicImage } from "@/components/public-image";
 import { useSharedSearch } from "./use-shared-search";
 
 const README_HEIGHT = 192;

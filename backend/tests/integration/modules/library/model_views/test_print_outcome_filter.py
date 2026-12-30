@@ -134,11 +134,13 @@ FILTERED = [
     ),
     pytest.param(
         {"printed": True},
-        PRINTED,
+        PRINTED - {"queued"},
         id="printed",
     ),
     pytest.param(
-        {"printed": False}, {"never", "job-trashed", "job-absorbed"}, id="unprinted"
+        {"printed": False},
+        {"never", "queued", "sent", "refused", "job-trashed", "job-absorbed"},
+        id="unprinted",
     ),
 ]
 
@@ -165,6 +167,8 @@ def workshop(db_session: Session, shared: Collection) -> None:
     printed("failed", (FAILED, {}))
     printed("cancelled", (CANCELLED, {}))
     printed("queued", (QUEUED, {"finished_at": None, "actual_duration_s": None}))
+    printed("sent", (COMPLETED, {"start_requested_at": None}))
+    printed("refused", (FAILED, {"start_requested_at": None}))
     printed("mixed", (COMPLETED, {"finished_at": JULY}), (FAILED, {}))
     printed("twice", (COMPLETED, {}), (COMPLETED, {"actual_duration_s": 900}))
     printed("job-trashed", (COMPLETED, {"deleted_at": utcnow()}))

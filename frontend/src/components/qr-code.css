@@ -1,0 +1,5 @@
+.qr-code {
+  background: var(--paper);
+  color: var(--ink-on-light);
+  shape-rendering: crispEdges;
+}

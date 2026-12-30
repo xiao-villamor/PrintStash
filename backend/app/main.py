@@ -147,6 +147,12 @@ def _request_id(request: Request) -> str:
     return getattr(request.state, "request_id", None) or uuid.uuid4().hex[:12]
 
 
+def _logged_path(request: Request) -> str:
+    """The path without the token that lets somebody in without an account."""
+    path, token = request.url.path, request.path_params.get("token")
+    return path.replace(token, "[token]") if token else path
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     # The traceback is what turns a reported failure into a fix. The response
@@ -155,7 +161,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     logger.error(
         "unhandled request error method=%s path=%s request_id=%s",
         request.method,
-        request.url.path,
+        _logged_path(request),
         request_id,
         exc_info=exc,
     )
@@ -239,6 +245,7 @@ async def log_requests(request: Request, call_next):
                 observe_request(
                     request.method, path_label, status_code, duration_ms / 1000.0
                 )
+            shown_path = _logged_path(request)
             if request.url.path == "/api/v1/health" and status_code < 500:
                 log_fn = logger.debug
             elif status_code >= 500:
@@ -250,7 +257,7 @@ async def log_requests(request: Request, call_next):
             log_fn(
                 "request method=%s path=%s status=%s duration_ms=%.1f request_id=%s",
                 request.method,
-                request.url.path,
+                shown_path,
                 status_code,
                 duration_ms,
                 request_id,
@@ -260,7 +267,7 @@ async def log_requests(request: Request, call_next):
                     "slow request method=%s path=%s status=%s duration_ms=%.1f "
                     "sql_count=%s sql_ms=%.1f request_id=%s",
                     request.method,
-                    request.url.path,
+                    shown_path,
                     status_code,
                     duration_ms,
                     sql_stats.statement_count,
