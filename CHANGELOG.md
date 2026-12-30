@@ -28,6 +28,7 @@
 - **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
 - **More material stations.** The printer page shows the slots of a QIDI Box, Creality CFS on stock firmware, Elegoo Canvas, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
 - **Bambu printers with two nozzles.** Both temperatures are shown, and upkeep requests appear under Maintenance instead of as faults. Not tried on a printer.
+- **Printer care.** **Maintenance** shows how many print hours are left until each printer needs lubrication, belts or a nozzle, with the most pressing first. You set the intervals. The page also shows what is planned and what was done. [Look after your printers](docs/printer-maintenance.md)
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
 - **MakerWorld China.** The browser extension saves designs from makerworld.com.cn. [Chinese guide](docs/zh-cn.md)

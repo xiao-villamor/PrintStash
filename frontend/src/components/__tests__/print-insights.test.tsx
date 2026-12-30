@@ -5,8 +5,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrintInsights } from "@/components/print-insights";
+import { careKeys } from "@/features/printers/queries";
 import type { Locale } from "@/lib/locale";
 import type { ComparisonInsight, DurationInsight, OperationalInsight } from "@/lib/api/insights";
+import { queryClient } from "@/lib/query-client";
+import { aFleetCare } from "@/test-support/factories";
 import { givePlotsRoom } from "@/test-support/plots";
 import { json, memberSession, renderApp, type RouteTable } from "@/test-support/render";
 
@@ -464,6 +467,8 @@ describe("PrintInsights", () => {
       { "PUT /api/v1/analytics/insights/11/maintenance": json({ id: 4, printer_id: 3 }) },
     );
 
+    queryClient.setQueryData(careKeys.overview, aFleetCare());
+
     const menu = await openActions("Belts");
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Schedule maintenance" }));
     await userEvent.click(await screen.findByRole("button", { name: "Schedule window" }));
@@ -476,6 +481,7 @@ describe("PrintInsights", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Schedule window" })).toBeNull(),
     );
+    expect(queryClient.getQueryState(careKeys.overview)?.isInvalidated).toBe(true);
   });
 
   it("keeps the schedule action off once a window exists", async () => {

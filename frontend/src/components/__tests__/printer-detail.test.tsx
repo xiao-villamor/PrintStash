@@ -565,7 +565,7 @@ describe("PrinterDetailPage", () => {
       ).toBeVisible();
       expect(
         within(screen.getByRole("region", { name: "Maintenance" })).getByRole("button", {
-          name: "Schedule window",
+          name: "Plan maintenance",
         }),
       ).toBeVisible();
       expect(screen.getByRole("region", { name: "Materials & tools" })).toBeVisible();

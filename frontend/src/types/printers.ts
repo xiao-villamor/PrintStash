@@ -902,9 +902,41 @@ export interface MaintenanceLog {
   printer_id: number;
   performed_at: string;
   category: string;
-  note: string;
+  note: string | null;
   counter_value: number | null;
   counter_unit: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** The kinds of care PrintStash counts print hours for. */
+export type MaintenanceCare = "lubrication" | "belts" | "nozzle";
+
+export interface CareInterval {
+  care: MaintenanceCare;
+  print_hours: number;
+}
+
+export interface PrinterCare {
+  care: MaintenanceCare;
+  last_done_at: string;
+  print_hours_since: number;
+}
+
+export interface PrinterCares {
+  printer_id: number;
+  print_hours: number;
+  /** A kind of care nobody has recorded on the printer is left out. */
+  cares: PrinterCare[];
+}
+
+export interface FleetCare {
+  intervals: CareInterval[];
+  printers: PrinterCares[];
+  planned: MaintenanceWindow[];
+}
+
+export interface ServicePage {
+  items: MaintenanceLog[];
+  total: number;
 }

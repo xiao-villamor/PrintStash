@@ -77,7 +77,10 @@ test.describe("fleet queue", () => {
 
     // Maintenance: soft-drain the printer, then resume routing.
     await page.getByRole("tab", { name: "Maintenance" }).click();
-    const maintenanceCard = page.locator("section").filter({ hasText: printerName });
+    const maintenanceCard = page
+      .getByRole("region", { name: "What each printer needs" })
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("heading", { name: printerName, exact: true }) });
     await expect(maintenanceCard).toBeVisible();
     await maintenanceCard.getByRole("button", { name: /^More actions for/ }).click();
     await page.getByRole("menuitem", { name: "Soft drain" }).click();
@@ -192,14 +195,22 @@ test.describe("fleet queue", () => {
     await expect(recentJob.getByText(`${modelName}.gcode`, { exact: true })).toBeVisible();
 
     await page.getByRole("tab", { name: "Maintenance" }).click();
-    const windows = page.getByRole("combobox", { name: "Windows" });
-    await expect(windows).toHaveCSS("display", /^(?:inline-)?flex$/);
-    await expect(windows).toHaveCSS("align-items", "center");
-    await windows.press("Space");
-    await expect.poll(() => windows.evaluate((select) => select.matches(":open"))).toBe(true);
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Enter");
-    await expect(windows).toHaveValue("all");
+    const care = page
+      .getByRole("region", { name: "What each printer needs" })
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("heading", { name: printerName, exact: true }) });
+    await expect(care.getByText("No record yet")).toHaveCount(3);
+    await care.getByRole("button", { name: `Log service on ${printerName}` }).click();
+    const service = page.getByRole("dialog", { name: "Log service" });
+    await service.getByRole("checkbox", { name: "Nozzle" }).check();
+    await service.getByRole("textbox", { name: /Service notes/ }).fill("Hardened 0.4");
+    await service.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(service).toHaveCount(0);
+    await page.reload();
+    await expect(care.getByText("in 300 h", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Done" }).getByText("Hardened 0.4", { exact: true }),
+    ).toBeVisible();
 
     // ── Clean up the fixture records ──
     await page.getByRole("tab", { name: "Fleet", exact: true }).click();
@@ -257,6 +268,7 @@ test.describe("Klipper printer dashboard", () => {
       // ── Heat, move filament, then verify the cold interlock from fresh telemetry ──
       const feed = page.getByRole("button", { name: "Feed 5 mm", exact: true });
       await expect(feed).toBeDisabled();
+      await page.getByRole("radio", { name: /^PLA/ }).check();
       await page.getByRole("button", { name: "Preheat", exact: true }).click();
       await expect(feed).toBeEnabled();
       const receipt = page.waitForResponse(

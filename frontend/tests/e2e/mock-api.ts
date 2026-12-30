@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
+  aFleetCare,
   aLibrarySelectionPage,
   aVaultConfig,
   aPrinter,
   aRevision,
+  printerCares,
 } from "../../src/test-support/factories";
 import { NO_PREVIEWS } from "../../src/types/previews";
 import type { CompatibilityRead, VaultConfigUpdate, PrinterUpdate } from "../../src/types";
@@ -2220,6 +2222,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       attention_jobs: 0,
       printers: [],
     });
+    return;
+  }
+  if (url.pathname === "/api/v1/fleet/maintenance") {
+    sendJson(res, aFleetCare({ printers: [printerCares(printer.id, {})] }));
+    return;
+  }
+  if (url.pathname === "/api/v1/fleet/maintenance/services") {
+    sendJson(res, { items: [], total: 0 });
     return;
   }
   if (url.pathname === "/api/v1/fleet/compatibility" && req.method === "POST") {

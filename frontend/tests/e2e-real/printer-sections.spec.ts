@@ -32,7 +32,7 @@ test.describe("Printer service workspace", () => {
         "true",
       );
       await expect(materials.getByRole("button", { name: "Add feed" })).toBeVisible();
-      await expect(maintenance.getByRole("button", { name: "Schedule window" })).toBeVisible();
+      await expect(maintenance.getByRole("button", { name: "Plan maintenance" })).toBeVisible();
       await maintenance.getByRole("button", { name: "Soft drain", exact: true }).click();
       await expect(
         maintenance.getByRole("button", { name: "Resume routing", exact: true }),

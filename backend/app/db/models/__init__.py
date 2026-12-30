@@ -252,6 +252,8 @@ from .library import (
 from .library import (
     Tag as Tag,
 )
+from .maintenance import MaintenanceCare as MaintenanceCare
+from .maintenance import MaintenanceInterval as MaintenanceInterval
 from .media import (
     ArtifactDerivative as ArtifactDerivative,
 )

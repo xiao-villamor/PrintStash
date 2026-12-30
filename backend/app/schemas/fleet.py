@@ -237,7 +237,7 @@ class MaintenanceLogRead(BaseModel):
     printer_id: int
     performed_at: UtcInstant
     category: str
-    note: str
+    note: Optional[str] = None
     counter_value: Optional[float] = None
     counter_unit: Optional[str] = None
     created_at: UtcInstant

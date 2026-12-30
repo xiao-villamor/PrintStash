@@ -144,12 +144,14 @@ test.describe("Fleet navigation", () => {
     await expect(strip.getByRole("tab")).toHaveCount(4);
     expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await strip.getByRole("tab", { name: "Maintenance" }).click();
-    const windows = page.getByRole("combobox", { name: "Windows", exact: true });
-    await windows.scrollIntoViewIfNeeded();
-    await expect(windows).toBeInViewport({ ratio: 1 });
-    expect(await windows.evaluate((el) => el.clientWidth)).toBeGreaterThan(200);
-    await windows.selectOption("all");
-    await expect(windows).toHaveValue("all");
+    const nozzle = page
+      .getByRole("region", { name: "What each printer needs" })
+      .getByText("Nozzle · every 300 print hours", { exact: true });
+    await nozzle.scrollIntoViewIfNeeded();
+    await expect(nozzle).toBeInViewport({ ratio: 1 });
+    expect(
+      await page.getByRole("main").evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
   });
 
   test("fits Spanish routing choices inside the phone queue dialog", async ({ page }) => {

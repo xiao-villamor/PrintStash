@@ -31,7 +31,7 @@ beforeEach(() => setEventSocketFactory(async () => new Socket()));
 afterEach(() => vi.unstubAllGlobals());
 
 function Probe({ routing = false }: { routing?: boolean }) {
-  const reads = usePrinterMaintenance([1]);
+  const reads = usePrinterMaintenance(1);
   const mutation = useMaintenanceMutation();
   return (
     <>
@@ -48,9 +48,9 @@ function Probe({ routing = false }: { routing?: boolean }) {
               routing
                 ? { kind: "routing", printerId: 1, payload: { drain_mode: true } }
                 : {
-                    kind: "create-log",
+                    kind: "record",
                     printerId: 1,
-                    payload: { category: "service", note: "Fresh" },
+                    payload: { done: ["service"], note: "Fresh" },
                   },
             )
             .catch(() => {})
@@ -75,7 +75,7 @@ describe("printer Query ownership", () => {
             ? obsolete.promise
             : json([aMaintenanceLog({ note: "Fresh" })]);
         },
-        "POST /api/v1/fleet/printers/1/maintenance-log": json(aMaintenanceLog({ note: "Fresh" })),
+        "POST /api/v1/fleet/printers/1/services": json([aMaintenanceLog({ note: "Fresh" })]),
       },
     });
     await waitFor(() => expect(signals).toHaveLength(1));
@@ -138,7 +138,7 @@ describe("printer Query ownership", () => {
       routes: {
         "GET /api/v1/fleet/printers/1/maintenance-windows": json([]),
         "GET /api/v1/fleet/printers/1/maintenance-log": json([]),
-        "POST /api/v1/fleet/printers/1/maintenance-log": json({ detail: "session_expired" }, 401),
+        "POST /api/v1/fleet/printers/1/services": json({ detail: "session_expired" }, 401),
       },
     });
     await userEvent.click(screen.getByRole("button", { name: "Change" }));

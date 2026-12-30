@@ -11,7 +11,13 @@
  */
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 import type { FleetSummary, PrinterRead, PrinterSnapshot, PrinterStatus } from "@/types";
-import { aFlashforgePrinter, aPrinter } from "../../src/test-support/factories";
+import {
+  aFlashforgePrinter,
+  aFleetCare,
+  aMaintenanceLog,
+  aPrinter,
+  printerCares,
+} from "../../src/test-support/factories";
 
 import { collectPageProblems, useMockApi } from "./_setup";
 import { collapseNavigationSidebar } from "../e2e-real/util";
@@ -1647,4 +1653,46 @@ test.describe("printer workbench", () => {
     );
     expect(problems).toEqual([]);
   });
+});
+
+test("records the care a printer needs", async ({ page }) => {
+  let done: string[] = [];
+  await page.route("**/api/v1/printers", (route) =>
+    route.fulfill({
+      json: [aPrinter({ id: 3, name: "Voron" }), aPrinter({ id: 4, name: "Prusa" })],
+    }),
+  );
+  await page.route("**/api/v1/fleet/maintenance", (route) =>
+    route.fulfill({
+      json: aFleetCare({
+        printers: [
+          printerCares(3, { belts: 200 }),
+          printerCares(4, { nozzle: done.includes("nozzle") ? 0 : 420 }),
+        ],
+      }),
+    }),
+  );
+  await page.route("**/api/v1/fleet/maintenance/services?**", (route) => {
+    const items = done.map((category, id) =>
+      aMaintenanceLog({ id, printer_id: 4, category, note: "Hardened 0.4" }),
+    );
+    return route.fulfill({ json: { items, total: items.length } });
+  });
+  await page.route("**/api/v1/fleet/printers/4/services", (route) => {
+    done = route.request().postDataJSON().done;
+    return route.fulfill({ status: 201, json: [] });
+  });
+
+  await page.goto("/printers?tab=maintenance");
+  const needs = page.getByRole("region", { name: "What each printer needs" });
+  await expect(needs.getByRole("listitem").first()).toContainText("120 h overdue");
+  await needs.getByRole("button", { name: "Log service on Prusa" }).click();
+  const dialog = page.getByRole("dialog", { name: "Log service" });
+  await expect(dialog.getByRole("checkbox", { name: "Nozzle" })).toBeChecked();
+  await dialog.getByRole("textbox", { name: /Service notes/ }).fill("Hardened 0.4");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(needs.getByRole("listitem").last()).toContainText("in 300 h");
+  await expect(page.getByRole("region", { name: "Done" })).toContainText("Hardened 0.4");
 });

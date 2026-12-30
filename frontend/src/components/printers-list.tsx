@@ -65,11 +65,8 @@ import { TabBar } from "@/components/ui/tabs";
 import { Localized } from "@/components/ui/localized";
 import { useOptionalI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
-import {
-  FleetMaintenancePanel,
-  FleetQueuePanel,
-  type FleetQueueView,
-} from "@/components/fleet-panels";
+import { FleetQueuePanel, type FleetQueueView } from "@/components/fleet-panels";
+import { FleetMaintenance } from "@/features/printers/care";
 import { usePrinterArtworkPreference } from "@/lib/printer-card-display";
 import { formatNumber } from "@/lib/format";
 import { FleetPrinterCard } from "@/components/fleet-printer-card";
@@ -337,7 +334,7 @@ export function PrintersPage() {
               activeView === "queue"
                 ? "Route saved G-code and follow jobs across the fleet."
                 : activeView === "maintenance"
-                  ? "Routing, scheduled maintenance windows and service records for each printer."
+                  ? "care.subtitle"
                   : "Live activity, queued work and maintenance in one place.",
             )}
             actions={
@@ -527,7 +524,7 @@ export function PrintersPage() {
             <FleetQueuePanel initialView={queueView} onAdd={addJob} printers={printers} />
           )}
           {activeView === "maintenance" && (
-            <FleetMaintenancePanel
+            <FleetMaintenance
               printers={manageablePrinters}
               onPrintersChanged={() => {
                 void printersQuery.refetch();
