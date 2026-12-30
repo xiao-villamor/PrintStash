@@ -1,10 +1,14 @@
 /** The models picked for a new multipart set, shown above the browser that picks them. */
-import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Cover } from "@/components/multipart-model-presentation";
 import type { ModelListItem } from "@/types";
+
+function showNewestPart(part: HTMLLIElement | null) {
+  const row = part?.parentElement;
+  if (row) row.scrollLeft = row.scrollWidth;
+}
 
 export function MultipartPartsSummary({
   models,
@@ -18,13 +22,6 @@ export function MultipartPartsSummary({
   onRemove: (modelId: number) => void;
 }) {
   const { t } = useI18n();
-  const row = useRef<HTMLUListElement>(null);
-  const shown = useRef(models.length);
-  useEffect(() => {
-    const list = row.current;
-    if (list && models.length > shown.current) list.scrollLeft = list.scrollWidth;
-    shown.current = models.length;
-  }, [models.length]);
   return (
     <section
       aria-labelledby="multipart-parts-summary"
@@ -43,10 +40,11 @@ export function MultipartPartsSummary({
           {t("multipart.noPartsPicked")}
         </p>
       ) : (
-        <ul ref={row} className="flex h-21 items-start gap-2 overflow-x-auto overflow-y-hidden p-2">
+        <ul className="flex h-21 items-start gap-2 overflow-x-auto overflow-y-hidden p-2">
           {models.map((model) => (
             <li
               key={model.id}
+              ref={showNewestPart}
               className="flex w-60 shrink-0 items-center gap-2 rounded-lg border border-border bg-card p-1.5 pr-1"
             >
               <span className="library-preview h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-border">
