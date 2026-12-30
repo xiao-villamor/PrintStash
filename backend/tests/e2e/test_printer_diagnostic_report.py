@@ -61,9 +61,14 @@ def printer(e2e_db, monkeypatch):
     )
 
 
+def _knows_the_printer(hub, printer_id):
+    device = (hub.snapshots.get(printer_id) or {}).get("device") or {}
+    return {"firmware", "wifi_dbm"} <= device.keys()
+
+
 async def _until_heard(hub, printer_id):
     async with asyncio.timeout(10):
-        while len(hub.messages(printer_id) or ()) < 3:
+        while not _knows_the_printer(hub, printer_id):
             await asyncio.sleep(0.01)
 
 
