@@ -1999,8 +1999,9 @@ duration that Klipper measured.
 
 A print that a Creality or Snapmaker printer resumes after a power cut stays one
 job, with an attempt for each part. PrintStash recognizes it by the elapsed time
-that these printers restore. The last attempt's duration and filament therefore
-include the earlier parts. The print stays two jobs when nothing links its parts:
+that these printers restore. The job holds the duration and filament of the whole
+print, and each attempt only what it added. The job shows measured energy when
+every part has it. The print stays two jobs when nothing links its parts:
 when the printer counts from zero or prints a generated file, as QIDI and the
 `plr-klipper` plugin do, when the printer sat idle after the cut for longer than
 it had printed, or when the job had a verified spool selection. This was not
