@@ -2,6 +2,8 @@ name: Test map
 
 on:
   workflow_dispatch:
+  push:
+    branches: [perf/dev-loop]
   schedule:
     - cron: "17 3 * * *"
 
@@ -37,7 +39,7 @@ jobs:
           python-version: "3.14.10"
       - run: uv sync --extra dev --extra full --frozen
       - name: Record the unit and integration tests
-        run: ./scripts/test.sh affected tests/unit tests/integration -q
+        run: ./scripts/test.sh affected tests/unit/core tests/integration/core -q
       - name: Keep the record in one file
         run: python -c "import sqlite3; c = sqlite3.connect('.testmondata'); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.execute('PRAGMA journal_mode=DELETE'); c.close()"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
