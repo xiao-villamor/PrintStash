@@ -6,6 +6,7 @@ import { Localized } from "@/components/ui/localized";
 import { Printer3D } from "@/components/ui/printer-3d";
 import type { updateFleetJob } from "@/lib/api";
 import { useUiLocale } from "@/lib/i18n";
+import { printErrorText } from "@/features/printers/print-error";
 import { upcomingStart, waitsForStart } from "@/features/printers/start-schedule";
 import { knownUiText, uiText } from "@/lib/locale";
 import { isFileRefusal, queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
@@ -230,7 +231,9 @@ export function QueueSection({
         {job.stock_held && <small>{uiText("fleet.reservations.held")}</small>}
         {job.hold_reason && <small>{queueHoldLabel(job.hold_reason)}</small>}
         {job.blocked_reason && <small>{knownUiText(job.blocked_reason)}</small>}
-        {job.error && isFileRefusal(job.error) && <small>{knownUiText(job.error)}</small>}
+        {job.error && (job.state === "failed" || isFileRefusal(job.error)) && (
+          <small className="wrap-anywhere">{printErrorText(job.error)}</small>
+        )}
         {job.feed_assignment?.some((feed) => feed.spool_replaced) && (
           <small>{uiText("Spool replaced")}</small>
         )}

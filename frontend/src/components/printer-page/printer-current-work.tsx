@@ -14,6 +14,7 @@ import {
   PrintStageLine,
   useObservedText,
 } from "@/features/printers/observed";
+import { printErrorText } from "@/features/printers/print-error";
 import { SkipObject, SkippedObjects } from "@/features/printers/objects";
 import { finiteReading } from "@/features/printers/telemetry";
 import { formatDuration, formatNumber } from "@/lib/format";
@@ -248,6 +249,11 @@ export function PrinterCurrentWork({
           {finished && (
             <p className="break-words text-xs text-muted-foreground">
               {uiText("Last job")} · {lastTitle} · {knownUiText(finished.state)}
+            </p>
+          )}
+          {finished?.state === "failed" && finished.error && (
+            <p className="text-xs text-muted-foreground wrap-anywhere">
+              {printErrorText(finished.error)}
             </p>
           )}
         </div>

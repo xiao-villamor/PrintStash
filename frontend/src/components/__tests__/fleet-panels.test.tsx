@@ -529,6 +529,17 @@ describe("FleetQueuePanel", () => {
     expect(screen.queryByText("failed")).toBeNull();
   });
 
+  it.each([
+    ["provider_error", "The printer integration reported an error."],
+    ["bambu_commands_unauthorized", /Turn on LAN Only and Developer Mode/],
+    ["Nozzle too cold", "Nozzle too cold"],
+  ])("says why a print failed with %s", async (error, reason) => {
+    renderQueuePanel({ jobs: [makeJob({ state: "failed", error })] });
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    expect(screen.getByText(reason)).toBeVisible();
+  });
+
   it("skips queued labels when a print starts", async () => {
     const job = makeJob();
     const label = vi.fn<() => string>(() => "bracket.gcode");

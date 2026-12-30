@@ -450,6 +450,14 @@ describe("Printer Jobs", () => {
     expect(row.queryByText("Failed")).toBeNull();
   });
 
+  it("says why the selected run failed", () => {
+    const refused = { ...external, error: "provider_error" };
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[refused]} />);
+
+    const detail = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(detail.getByText("The printer integration reported an error.")).toBeVisible();
+  });
+
   it("selects a run from its result cell", async () => {
     const user = userEvent.setup();
     renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[completed, external]} />);

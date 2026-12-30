@@ -101,6 +101,19 @@ def effective_physical_slots(
     ]
 
 
+def reported_station_slots(
+    printer: Printer, rows: Iterable[PrinterMaterialSlot]
+) -> list[PrinterMaterialSlot]:
+    """What a station says it holds now: to show, never to match a print."""
+    if not _reports_now(printer):
+        return []
+    return [
+        row
+        for row in rows
+        if row.source in materials.STATION_SOURCES and row.observed_at is not None
+    ]
+
+
 def effective_tools(printer: Printer, rows: Iterable[PrinterTool]) -> list[PrinterTool]:
     """The tools to believe: a current provider report replaces the manual entry."""
     provider_current = _reports_now(printer)

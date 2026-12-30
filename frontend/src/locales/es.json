@@ -6618,7 +6618,6 @@
   "Stale": "Desactualizado",
   "Loading material setup…": "Cargando la configuración de materiales…",
   "Material setup unavailable.": "Configuración de materiales no disponible.",
-  "No material slots reported.": "No se han detectado ranuras de material.",
   "This request already created a document. Check your documents before saving again.": "Esta petición ya creó un documento. Revisa tus documentos antes de guardar de nuevo.",
   "This request was already used for another job. Check the queue before adding it again.": "Esta petición ya se usó para otro trabajo. Revisa la cola antes de añadirlo de nuevo.",
   "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.": "Hay un inicio de impresión sin resolver en esta impresora. Espera a que termine o resuélvelo en la cola y después cambia la integración.",
@@ -8926,7 +8925,7 @@
   "workshop.nextJob": "Siguiente: {value1}",
   "workshop.noJob": "Sin trabajo",
   "workshop.timeLeft": "Quedan {value1}",
-  "workshop.noFilament": "Nada cargado",
+  "workshop.noFilament": "Sin datos",
   "workshop.storageLegend.vault": "PrintStash",
   "workshop.storageLegend.other": "Otros archivos",
   "workshop.storageLegend.free": "Libre",
@@ -9707,5 +9706,7 @@
   "alertReach.send": "Enviarlo a {channel}",
   "workshop.setup.backups": "Haz una copia cada noche",
   "workshop.setup.backupsHelp": "Se guarda una copia de la biblioteca en este equipo. En Ajustes puedes añadir otro lugar.",
-  "workshop.setup.backupsAction": "Activar"
+  "workshop.setup.backupsAction": "Activar",
+  "printers.noFilamentReported": "Sin filamento indicado",
+  "printers.connecting": "Conectando…"
 }

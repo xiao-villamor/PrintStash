@@ -6618,7 +6618,6 @@
   "Stale": "Périmé",
   "Loading material setup…": "Chargement de la configuration des matériaux…",
   "Material setup unavailable.": "Configuration des matériaux indisponible.",
-  "No material slots reported.": "Aucun emplacement de matériau signalé.",
   "This request already created a document. Check your documents before saving again.": "Cette demande a déjà créé un document. Vérifiez vos documents avant d’enregistrer à nouveau.",
   "This request was already used for another job. Check the queue before adding it again.": "Cette demande a déjà servi pour une autre impression. Vérifiez la file d’attente avant de l’ajouter à nouveau.",
   "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.": "Un démarrage d’impression n’est pas encore réglé sur cette imprimante. Attendez-le ou réglez-le dans la file d’attente, puis changez l’intégration.",
@@ -8926,7 +8925,7 @@
   "workshop.nextJob": "Ensuite : {value1}",
   "workshop.noJob": "Aucune tâche",
   "workshop.timeLeft": "Reste {value1}",
-  "workshop.noFilament": "Rien de chargé",
+  "workshop.noFilament": "Non signalé",
   "workshop.storageLegend.vault": "PrintStash",
   "workshop.storageLegend.other": "Autres fichiers",
   "workshop.storageLegend.free": "Libre",
@@ -9707,5 +9706,7 @@
   "alertReach.send": "L’envoyer à {channel}",
   "workshop.setup.backups": "Sauvegardez chaque nuit",
   "workshop.setup.backupsHelp": "Une copie de la bibliothèque est gardée sur cet ordinateur. Les réglages permettent d’ajouter un autre emplacement.",
-  "workshop.setup.backupsAction": "Activer"
+  "workshop.setup.backupsAction": "Activer",
+  "printers.noFilamentReported": "Aucun filament signalé",
+  "printers.connecting": "Connexion…"
 }

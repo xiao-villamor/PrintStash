@@ -87,10 +87,8 @@
     --preview-image-matte: var(--tierra-neutral-100);
     /* Printed pages are white in either theme. */
     --paper: var(--tierra-neutral-0);
-    /* Text over a colour the user chose (a filament swatch): the darkest and
-       lightest inks, the same in both themes. */
+    /* Text over a light colour the user chose, the same ink in both themes. */
     --ink-on-light: var(--tierra-neutral-950);
-    --ink-on-dark: var(--tierra-neutral-0);
     --overlay-scrim: color-mix(in srgb, var(--tierra-neutral-950) 28%, transparent);
     --dialog-shadow: color-mix(in srgb, var(--tierra-neutral-950) 12%, transparent);
     --menu-shadow: color-mix(in srgb, var(--tierra-neutral-1000) 10%, transparent);

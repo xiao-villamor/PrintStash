@@ -6618,7 +6618,6 @@
   "Stale": "Stale",
   "Loading material setup…": "Loading material setup…",
   "Material setup unavailable.": "Material setup unavailable.",
-  "No material slots reported.": "No material slots reported.",
   "This request already created a document. Check your documents before saving again.": "This request already created a document. Check your documents before saving again.",
   "This request was already used for another job. Check the queue before adding it again.": "This request was already used for another job. Check the queue before adding it again.",
   "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.": "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.",
@@ -8926,7 +8925,7 @@
   "workshop.nextJob": "Next: {value1}",
   "workshop.noJob": "No job",
   "workshop.timeLeft": "{value1} left",
-  "workshop.noFilament": "None loaded",
+  "workshop.noFilament": "Not reported",
   "workshop.storageLegend.vault": "PrintStash",
   "workshop.storageLegend.other": "Other files",
   "workshop.storageLegend.free": "Free",
@@ -9707,5 +9706,7 @@
   "alertReach.send": "Send it to {channel}",
   "workshop.setup.backups": "Back up every night",
   "workshop.setup.backupsHelp": "A copy of the library is kept on this computer. Settings can add another place.",
-  "workshop.setup.backupsAction": "Turn on"
+  "workshop.setup.backupsAction": "Turn on",
+  "printers.noFilamentReported": "No filament reported",
+  "printers.connecting": "Connecting…"
 }

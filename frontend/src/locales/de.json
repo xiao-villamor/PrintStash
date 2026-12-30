@@ -6618,7 +6618,6 @@
   "Stale": "Veraltet",
   "Loading material setup…": "Materialbestückung wird geladen …",
   "Material setup unavailable.": "Materialbestückung nicht verfügbar.",
-  "No material slots reported.": "Keine Filamentplätze gemeldet.",
   "This request already created a document. Check your documents before saving again.": "Diese Anfrage hat bereits ein Dokument erstellt. Prüfe deine Dokumente, bevor du erneut speicherst.",
   "This request was already used for another job. Check the queue before adding it again.": "Diese Anfrage wurde bereits für einen anderen Auftrag verwendet. Prüfe die Warteschlange, bevor du ihn erneut hinzufügst.",
   "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.": "Ein Druckstart auf diesem Drucker ist noch nicht geklärt. Warte ihn ab oder kläre ihn in der Warteschlange und ändere dann die Integration.",
@@ -8926,7 +8925,7 @@
   "workshop.nextJob": "Als Nächstes: {value1}",
   "workshop.noJob": "Kein Auftrag",
   "workshop.timeLeft": "Noch {value1}",
-  "workshop.noFilament": "Nichts geladen",
+  "workshop.noFilament": "Nicht gemeldet",
   "workshop.storageLegend.vault": "PrintStash",
   "workshop.storageLegend.other": "Andere Dateien",
   "workshop.storageLegend.free": "Frei",
@@ -9707,5 +9706,7 @@
   "alertReach.send": "An {channel} senden",
   "workshop.setup.backups": "Jede Nacht sichern",
   "workshop.setup.backupsHelp": "Eine Kopie der Bibliothek bleibt auf diesem Computer. In den Einstellungen kannst du einen weiteren Ort hinzufügen.",
-  "workshop.setup.backupsAction": "Einschalten"
+  "workshop.setup.backupsAction": "Einschalten",
+  "printers.noFilamentReported": "Kein Filament gemeldet",
+  "printers.connecting": "Verbindung wird aufgebaut …"
 }

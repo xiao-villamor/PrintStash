@@ -1065,8 +1065,8 @@ describe("PrinterCard", () => {
     const card = screen
       .getAllByRole("article")
       .find((article) => within(article).queryByRole("link", { name: "Monitor" }));
-    expect(within(card!).getByText("No material slots reported.")).toBeVisible();
-    expect(screen.getAllByText("No material slots reported.")).toHaveLength(1);
+    expect(within(card!).getByText("No filament reported")).toBeVisible();
+    expect(screen.getAllByText("No filament reported")).toHaveLength(1);
   });
 
   it.each([
@@ -1082,7 +1082,7 @@ describe("PrinterCard", () => {
     });
 
     expect(screen.getAllByRole("article")).toHaveLength(2);
-    expect(screen.queryByText("No material slots reported.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No filament reported")).not.toBeInTheDocument();
   });
 
   it("opens a feed's details with a link to change its spool", async () => {

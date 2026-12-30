@@ -26,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearLogin, isLoggedIn, retirePrivateSessionScope, storeLogin } from "@/lib/auth-store";
 import { PrinterDetailPage } from "@/components/printer-detail";
 import {
+  aMaterialSlot,
   aDuetPrinter,
   aFlashforgePrinter,
   aPrinter,
@@ -2470,6 +2471,14 @@ describe("PrinterDetailPage", () => {
       },
     );
 
+    it("says it is connecting until the printer has answered once", async () => {
+      renderPrinter();
+      await screen.findByRole("tab", { name: "Status" });
+
+      expect(printerHeading().getByText(/Connecting…/)).toBeVisible();
+      expect(screen.queryByText(/Reconnecting…/)).not.toBeInTheDocument();
+    });
+
     it.each(["printing", "offline"] as const)(
       "clears the heading on socket loss despite a saved %s status",
       async (status) => {
@@ -2618,6 +2627,25 @@ describe("PrinterDetailPage", () => {
       await pushSnapshot({ print_stats: { state: "printing", print_duration: 0 } });
       expect(job.queryByText("Elapsed")).not.toBeInTheDocument();
       expect(job.getByText("Print time").parentElement).toHaveTextContent("0s");
+    });
+
+    it("says why the last print failed", async () => {
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/jobs": json([
+            aPrintJob({
+              id: 5,
+              printer_id: 4,
+              state: "failed",
+              error: "provider_error",
+              finished_at: "2026-01-01T00:01:00Z",
+            }),
+          ]),
+        },
+      });
+      const current = within(await screen.findByRole("region", { name: "Current job" }));
+      await pushSnapshot(READY);
+      expect(await current.findByText("The printer integration reported an error.")).toBeVisible();
     });
 
     it("names the exact repeated Revision after a filename-less Moonraker transition", async () => {
@@ -3067,6 +3095,36 @@ describe("PrinterDetailPage", () => {
       },
     );
 
+    it("lists what a Klipper printer's own station holds, without its empty places", async () => {
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/material-state": json({
+            tools: [],
+            slots: [
+              aMaterialSlot({
+                slot_key: "snapmaker_u1:0:1",
+                source: "snapmaker_u1",
+                material_type: "TPU",
+                state: "loaded",
+              }),
+              aMaterialSlot({
+                slot_key: "snapmaker_u1:0:2",
+                source: "snapmaker_u1",
+                material_type: null,
+                state: "empty",
+              }),
+            ],
+          }),
+        },
+      });
+      await pushSnapshot(READY);
+      const filament = within(screen.getByRole("region", { name: "Filament" }));
+      expect(await filament.findByText("TPU")).toBeVisible();
+      expect(filament.getAllByRole("listitem")).toHaveLength(1);
+      expect(filament.getByText("Toolhead 1 · Loaded")).toBeVisible();
+      expect(filament.queryByText("No filament reported")).not.toBeInTheDocument();
+    });
+
     it("keeps the Klipper feed summary read-only for viewers without reported slots", async () => {
       renderPrinter({
         printer: aPrinter({
@@ -3076,7 +3134,7 @@ describe("PrinterDetailPage", () => {
       });
       await pushSnapshot(READY);
       const filament = within(screen.getByRole("region", { name: "Filament" }));
-      expect(await filament.findByText("No material slots reported.")).toBeVisible();
+      expect(await filament.findByText("No filament reported")).toBeVisible();
       expect(filament.getByRole("button", { name: "Retract 5 mm" })).toBeDisabled();
       expect(filament.queryByRole("link")).not.toBeInTheDocument();
     });

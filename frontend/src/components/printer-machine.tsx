@@ -5,7 +5,12 @@ import { stationSpoolReference } from "@/features/printers/spool-display";
 import { Button } from "@/components/ui/button";
 import type { useMachineSetup } from "@/features/printers/materials";
 import { AmsCondition } from "@/features/printers/observed";
-import { externalSpoolLabel, groupSlots, reportedSlots } from "@/features/printers/slot-banks";
+import {
+  externalSpoolLabel,
+  groupSlots,
+  loadedSlotName,
+  reportedSlots,
+} from "@/features/printers/slot-banks";
 import { formatNumber } from "@/lib/format";
 import { knownUiText, uiText } from "@/lib/locale";
 import { printerArtwork } from "@/lib/orca-printer-images";
@@ -203,7 +208,7 @@ export function MachineMaterials({
               ? uiText("Loading material setup…")
               : setup.isError
                 ? uiText("Material setup unavailable.")
-                : uiText("No material slots reported.")}
+                : uiText("printers.noFilamentReported")}
           </p>
         )
       )}
@@ -212,10 +217,8 @@ export function MachineMaterials({
 }
 
 export function PrinterFeedRows({ setup }: { setup: ReturnType<typeof useMachineSetup> }) {
-  const feeds = setup.slots.filter(
-    (slot) =>
-      slot.source === "manual" ||
-      (slot.source === "moonraker_spoolman" && slot.external_spool_id != null),
+  const feeds = reportedSlots(setup.slots).filter(
+    (slot) => slot.state !== "empty" || slot.source === "manual",
   );
 
   if (feeds.length === 0) {
@@ -225,7 +228,7 @@ export function PrinterFeedRows({ setup }: { setup: ReturnType<typeof useMachine
           ? uiText("Loading material setup…")
           : setup.isError
             ? uiText("Material setup unavailable.")
-            : uiText("No material slots reported.")}
+            : uiText("printers.noFilamentReported")}
       </p>
     );
   }
@@ -234,7 +237,7 @@ export function PrinterFeedRows({ setup }: { setup: ReturnType<typeof useMachine
     <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
       {feeds.map((feed) => (
         <li key={`${feed.source}:${feed.slot_key}`} className="min-w-0">
-          <MaterialSlot slot={feed} label={feed.label} feed />
+          <MaterialSlot slot={feed} label={loadedSlotName(feed).full} feed />
         </li>
       ))}
     </ul>

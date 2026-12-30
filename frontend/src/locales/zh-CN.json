@@ -6544,7 +6544,6 @@
   "Stale": "数据已过时",
   "Loading material setup…": "正在加载耗材设置…",
   "Material setup unavailable.": "耗材设置不可用。",
-  "No material slots reported.": "打印机未报告料槽信息。",
   "This request already created a document. Check your documents before saving again.": "此请求已创建了一个文档。请先查看您的文档，再重新保存。",
   "This request was already used for another job. Check the queue before adding it again.": "此请求已用于另一个任务。请先查看队列，再重新添加。",
   "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.": "此打印机有一次尚未确定结果的打印启动。请等待其完成，或在队列中确认结果，然后再更改集成。",
@@ -8814,7 +8813,7 @@
   "workshop.nextJob": "下一个：{value1}",
   "workshop.noJob": "无任务",
   "workshop.timeLeft": "剩余 {value1}",
-  "workshop.noFilament": "未装载",
+  "workshop.noFilament": "未报告",
   "workshop.storageLegend.vault": "PrintStash",
   "workshop.storageLegend.other": "其他文件",
   "workshop.storageLegend.free": "可用",
@@ -9584,5 +9583,7 @@
   "alertReach.send": "发送到 {channel}",
   "workshop.setup.backups": "每晚备份",
   "workshop.setup.backupsHelp": "资料库的副本保存在这台电脑上。可在设置中添加其他位置。",
-  "workshop.setup.backupsAction": "开启"
+  "workshop.setup.backupsAction": "开启",
+  "printers.noFilamentReported": "未报告耗材",
+  "printers.connecting": "正在连接…"
 }

@@ -47,6 +47,7 @@ import {
   PrintReviewControl,
   printReviewLabel,
 } from "@/features/printers/outcomes";
+import { printErrorText } from "@/features/printers/print-error";
 import { printerJobOptions, printerKeys } from "@/features/printers/queries";
 import { formatBytes, formatDuration, formatNumber, parseApiInstant } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
@@ -1064,6 +1065,9 @@ export function PrinterJobHistory({
               <Details
                 fields={[
                   [uiText("Result"), <JobOutcome key="result" job={selected.job} />],
+                  ...(selected.job.state === "failed" && selected.job.error
+                    ? [[uiText("Reason"), printErrorText(selected.job.error)] as const]
+                    : []),
                   ...(selected.job.feed_assignment?.some((feed) => feed.spool_replaced)
                     ? [[uiText("Filament feeds"), uiText("Spool replaced")] as const]
                     : []),

@@ -6544,7 +6544,6 @@
   "Stale": "古い情報",
   "Loading material setup…": "素材設定を読み込んでいます…",
   "Material setup unavailable.": "素材設定を利用できません。",
-  "No material slots reported.": "報告された素材スロットはありません。",
   "This request already created a document. Check your documents before saving again.": "このリクエストではすでにドキュメントが作成されています。ドキュメントを確認してから保存し直してください。",
   "This request was already used for another job. Check the queue before adding it again.": "このリクエストは別のジョブで使用済みです。キューを確認してから追加し直してください。",
   "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.": "このプリンターには、まだ確定していないプリント開始があります。完了を待つか、キューで結果を確定してから、連携を変更してください。",
@@ -8814,7 +8813,7 @@
   "workshop.nextJob": "次: {value1}",
   "workshop.noJob": "ジョブなし",
   "workshop.timeLeft": "残り {value1}",
-  "workshop.noFilament": "未装填",
+  "workshop.noFilament": "報告なし",
   "workshop.storageLegend.vault": "PrintStash",
   "workshop.storageLegend.other": "その他のファイル",
   "workshop.storageLegend.free": "空き",
@@ -9584,5 +9583,7 @@
   "alertReach.send": "{channel} に送信",
   "workshop.setup.backups": "毎晩バックアップする",
   "workshop.setup.backupsHelp": "ライブラリのコピーをこのコンピューターに保存します。設定で別の保存先を追加できます。",
-  "workshop.setup.backupsAction": "オンにする"
+  "workshop.setup.backupsAction": "オンにする",
+  "printers.noFilamentReported": "フィラメントの報告なし",
+  "printers.connecting": "接続中…"
 }
