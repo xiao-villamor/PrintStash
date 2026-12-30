@@ -2505,6 +2505,7 @@
   "materials.filamentLanes": "Filament lanes",
   "materials.lane": "Lane {number}",
   "materials.materialStation": "Material station",
+  "materials.canvasUnit": "Canvas {number}",
   "materials.slotInUse": "In use",
   "materials.noSensorReading": "No sensor reading",
   "materials.spoolmanSpoolReference": "Spoolman #{number} (unverified)",

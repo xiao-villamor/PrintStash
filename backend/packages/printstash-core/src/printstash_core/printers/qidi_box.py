@@ -33,15 +33,15 @@ from .station_slots import (
     reported_spool,
 )
 
-_SLOTS_PER_BOX = 4
-_MAX_BOXES = 4
+SLOTS_PER_BOX = 4
+MAX_BOXES = 4
 
 QIDI_BOX_OBJECTS: dict[str, list[str] | None] = {
     "multi_color_controller": ["box_count", "box", "extra"],
     "save_variables": ["variables"],
     **{
         f"box_stepper slot{index}": ["runout_button"]
-        for index in range(_MAX_BOXES * _SLOTS_PER_BOX)
+        for index in range(MAX_BOXES * SLOTS_PER_BOX)
     },
 }
 
@@ -106,6 +106,32 @@ def _named(names: Mapping[int, str], number: object) -> str | None:
     return names.get(number) if type(number) is int else None
 
 
+def saved_contents(
+    variables: Mapping[str, Any], filaments: QidiFilaments | None, index: int
+) -> Slot:
+    """What the saved numbers of one slot mean, or just its saved color."""
+    color = variables.get(f"color_slot{index}")
+    if type(color) is int:
+        color = filaments and filaments.colors.get(color)
+    else:
+        color = entry(color, 0)
+    material = brand = None
+    if filaments is not None:
+        material = _named(filaments.materials, variables.get(f"filament_slot{index}"))
+        brand = _named(filaments.vendors, variables.get(f"vendor_slot{index}"))
+    return {
+        "material_type": material,
+        "material_brand": brand if material is not None else None,
+        "color_hex": reported_color(color),
+    }
+
+
+def saved_variables(status: Mapping[str, Any]) -> Mapping[str, Any]:
+    saved = status.get("save_variables")
+    variables = saved.get("variables") if isinstance(saved, Mapping) else None
+    return variables if isinstance(variables, Mapping) else {}
+
+
 def _contents(
     box: Mapping[str, Any],
     variables: Mapping[str, Any],
@@ -113,27 +139,15 @@ def _contents(
     unit: int,
     position: int,
 ) -> Slot:
-    index = unit * _SLOTS_PER_BOX + position
-    saved = variables.get(f"filament_slot{index}")
-    color = variables.get(f"color_slot{index}")
-    if isinstance(saved, str):
+    index = unit * SLOTS_PER_BOX + position
+    contents = saved_contents(variables, filaments, index)
+    if isinstance(variables.get(f"filament_slot{index}"), str):
         prefix = f"box{unit}_filament_info_{position}_"
         material = reported_name(box.get(f"{prefix}filament_type"))
         brand = reported_name(box.get(f"{prefix}vendor_str"))
-    elif filaments is not None:
-        material = _named(filaments.materials, saved)
-        brand = _named(filaments.vendors, variables.get(f"vendor_slot{index}"))
-    else:
-        material = brand = None
-    if type(color) is int:
-        color = filaments and filaments.colors.get(color)
-    else:
-        color = entry(color, 0)
-    return {
-        "material_type": material,
-        "material_brand": brand if material is not None else None,
-        "color_hex": reported_color(color),
-    }
+        contents["material_type"] = material
+        contents["material_brand"] = brand if material is not None else None
+    return contents
 
 
 def _external_spool(controller: Mapping[str, Any]) -> list[Slot]:
@@ -172,19 +186,16 @@ def qidi_box_material_slots(
     ):
         return None
     box, count = controller.get("box"), controller.get("box_count")
-    if type(count) is not int or not 0 <= count <= _MAX_BOXES:
+    if type(count) is not int or not 0 <= count <= MAX_BOXES:
         raise StationUnreadable("qidi_box_count")
     if count == 0:
         return _external_spool(controller)
     if not isinstance(box, Mapping):
         raise StationUnreadable("qidi_box_slots")
-    saved = status.get("save_variables")
-    variables = saved.get("variables") if isinstance(saved, Mapping) else None
-    if not isinstance(variables, Mapping):
-        variables = {}
+    variables = saved_variables(status)
     slots: list[Slot] = []
-    for index in range(count * _SLOTS_PER_BOX):
-        unit, position = divmod(index, _SLOTS_PER_BOX)
+    for index in range(count * SLOTS_PER_BOX):
+        unit, position = divmod(index, SLOTS_PER_BOX)
         state = _presence(box, unit, position, status.get(f"box_stepper slot{index}"))
         online = box.get(f"box{unit}_is_online") == 1
         slot: Slot = {

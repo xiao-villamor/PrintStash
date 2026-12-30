@@ -479,6 +479,7 @@ class MaterialSource(str, Enum):
     HAPPY_HARE = "happy_hare"
     MOONRAKER_LANES = "moonraker_lanes"
     FLASHFORGE_STATION = "flashforge_station"
+    ELEGOO_CANVAS = "elegoo_canvas"
 
 
 class MaterialPresenceBasis(str, Enum):

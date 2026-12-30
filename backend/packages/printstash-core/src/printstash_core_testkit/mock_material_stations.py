@@ -69,6 +69,50 @@ def _qidi_box(units: int, *, saves_names: bool) -> dict[str, dict[str, Any]]:
     }
 
 
+def _qidi_box_extras() -> dict[str, dict[str, Any]]:
+    """One Box: a spool, an empty slot with an old record, another and a silent one."""
+
+    def record(material: str, brand: str, color: str) -> dict[str, Any]:
+        return {
+            "vendor_str": brand,
+            "filament_str": "Sample",
+            "filament_type": material,
+            "color_rgb_str": [color],
+            "min_temp": 200,
+            "max_temp": 240,
+        }
+
+    return {
+        "box_extras": {
+            "loaded_slot": "slot2",
+            "last_load_slot": "slot2",
+            "boxes": [
+                {
+                    "aht20_humidity": 31,
+                    "aht20_temp": 27,
+                    "filament_info": [
+                        record("PLA", "QIDI", "#1F6FEB"),
+                        record("ABS", "QIDI", "#2B8A3E"),
+                        record("PETG-CF", "Sample Maker", "#E8590C"),
+                        {},
+                    ],
+                }
+            ],
+        },
+        "save_variables": {
+            "variables": {
+                "filament_slot3": 8,
+                "color_slot3": 5,
+                "vendor_slot3": 1,
+            }
+        },
+        "box_stepper slot0": {"runout_button": 0},
+        "box_stepper slot1": {"runout_button": 1},
+        "box_stepper slot2": {"runout_button": 0},
+        "box_stepper slot3": {"runout_button": None},
+    }
+
+
 def _mmu(gates: int, *, spoolman: str) -> dict[str, dict[str, Any]]:
     """Gates that repeat: available, empty, buffered and unknown."""
 
@@ -145,6 +189,7 @@ def _lanes(*, changer: bool) -> dict[str, dict[str, Any]]:
 class StationScene(StrEnum):
     QIDI_BOX = "qidi_box"
     QIDI_BOX_NAMES = "qidi_box_names"
+    QIDI_BOX_EXTRAS = "qidi_box_extras"
     HAPPY_HARE = "happy_hare"
     HAPPY_HARE_LARGE = "happy_hare_large"
     ACE = "ace"
@@ -158,6 +203,8 @@ class StationScene(StrEnum):
                 return _qidi_box(1, saves_names=False)
             case StationScene.QIDI_BOX_NAMES:
                 return _qidi_box(4, saves_names=True)
+            case StationScene.QIDI_BOX_EXTRAS:
+                return _qidi_box_extras()
             case StationScene.HAPPY_HARE:
                 return _mmu(8, spoolman="readonly")
             case StationScene.HAPPY_HARE_LARGE:
@@ -195,6 +242,6 @@ class StationScene(StrEnum):
                 return None
 
     def config_files(self) -> dict[str, bytes]:
-        if self is StationScene.QIDI_BOX:
+        if self in (StationScene.QIDI_BOX, StationScene.QIDI_BOX_EXTRAS):
             return {QIDI_FILAMENTS_FILE: _QIDI_FILAMENTS.encode()}
         return {}

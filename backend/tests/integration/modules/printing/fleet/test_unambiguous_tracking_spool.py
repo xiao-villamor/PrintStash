@@ -117,6 +117,7 @@ class TestUnambiguousTrackingSpool:
             MaterialSource.HAPPY_HARE,
             MaterialSource.MOONRAKER_LANES,
             MaterialSource.FLASHFORGE_STATION,
+            MaterialSource.ELEGOO_CANVAS,
         ],
     )
     @pytest.mark.parametrize("manual", [False, True])

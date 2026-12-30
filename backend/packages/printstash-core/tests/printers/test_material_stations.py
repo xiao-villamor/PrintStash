@@ -102,6 +102,29 @@ class TestStationTracker:
         assert _report(tracker, _READY) == NoStation()
 
 
+class TestStationTrackerQidiExtras:
+    """A QIDI Q2 names no slot while its Box is off."""
+
+    @pytest.mark.parametrize(
+        "extras", [{}, {"boxes": None}, {"boxes": []}], ids=["empty", "null", "none"]
+    )
+    def test_a_silent_box_is_unread(self, extras: dict[str, Any]) -> None:
+        report = _report(_tracker("box_extras"), {**_READY, "box_extras": extras})
+
+        assert report == StationUnread()
+
+    def test_gives_way_to_another_station_while_silent(self) -> None:
+        report = _report(
+            _tracker("box_extras", "mmu"), {**_READY, "box_extras": {}, "mmu": _MMU}
+        )
+
+        assert isinstance(report, StationSlots)
+        assert report.station is MaterialStation.HAPPY_HARE
+
+    def test_asks_for_the_printers_filament_list(self) -> None:
+        assert _tracker("box_extras").may_have_qidi_box
+
+
 class TestStationTrackerLanes:
     """``lane_data`` speaks only for a printer without a station object."""
 
@@ -217,6 +240,11 @@ class TestStationTrackerWithoutAList:
                 {"multi_color_controller": {"box_count": 1, "box": {}}},
                 MaterialStation.QIDI_BOX,
                 id="qidi-box",
+            ),
+            pytest.param(
+                {"box_extras": {"boxes": [{"filament_info": []}]}},
+                MaterialStation.QIDI_BOX,
+                id="qidi-box-extras",
             ),
             pytest.param(
                 {"box": {"T1": {"state": "connect"}}},

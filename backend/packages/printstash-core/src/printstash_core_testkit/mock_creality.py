@@ -6,7 +6,8 @@ its own. A start shows in the status a moment later. Pause, resume and stop show
 transitional state at once, and the state they lead to when the test advances.
 
 ``files`` lets it list and start a file, ``unindexed`` hides them from that many
-listings, ``cfs`` connects a filament station, ``heartbeat_seconds`` closes a
+listings, ``cfs`` connects a filament station and ``boxes`` is what it says when asked, None for
+no answer at all, ``heartbeat_seconds`` closes a
 connection whose last heartbeat got no answer, and ``drops_hurried_starts`` loses a
 start whose connection closes right behind it.
 
@@ -31,6 +32,54 @@ _GCODE_ROOT = "/usr/data/printer_data/gcodes"
 _HURRIED_S = 0.1
 _START_STEP_S = 0.05
 
+_Fields = dict[str, object]
+
+
+def _material(position: int, state: int, *told: str, percent: int = 100) -> _Fields:
+    """One slot: ``told`` is its material, brand and color, or nothing."""
+    material, brand, color = told or ("", "", "")
+    return {
+        "id": position,
+        "vendor": brand,
+        "type": material,
+        "name": f"{brand} {material}".strip(),
+        "rfid": "",
+        "color": color,
+        "percent": percent,
+        "state": state,
+        "selected": 0,
+        "editStatus": 0 if state == 2 else 1,
+        "minTemp": 190,
+        "maxTemp": 240,
+        "pressure": 0.04,
+    }
+
+
+def cfs_boxes() -> list[_Fields]:
+    """The spool holder, then one unit: tagged, empty, typed in and unrecognised."""
+    return [
+        {
+            "id": 0,
+            "state": 0,
+            "type": 1,
+            "materials": [_material(0, 1, "TPU", "Sample Maker", "#02b8a3e")],
+        },
+        {
+            "id": 1,
+            "state": 1,
+            "type": 0,
+            "temp": 27,
+            "humidity": 34,
+            "sn": "SAMPLE-UNIT",
+            "materials": [
+                _material(0, 2, "PLA", "Creality", "#01f6feb", percent=64),
+                _material(1, 0, "ABS", "Creality", "#0ffffff", percent=0),
+                _material(2, 1, "PETG", "Sample Maker", "#0e8590c"),
+                _material(3, 1),
+            ],
+        },
+    ]
+
 
 @dataclass
 class CrealityDevice:
@@ -42,6 +91,8 @@ class CrealityDevice:
     files: list[str] | None = None
     unindexed: int = 0
     cfs: bool = False
+    boxes: list[_Fields] | None = field(default_factory=cfs_boxes)
+    cfs_questions: int = 0
     heartbeat_seconds: float | None = None
     heartbeats_answered: int = 0
     dropped: int = 0
@@ -119,6 +170,23 @@ class CrealityDevice:
             }
         )
 
+    def describe_cfs(self) -> None:
+        self.cfs_questions += 1
+        if self.boxes is not None:
+            self.broadcasts.append(
+                {"boxsInfo": {"enable": 1, "materialBoxs": self.boxes}}
+            )
+
+    def change_slot(self, unit: int, position: int, *, state: int) -> None:
+        """Change one slot and mention it to every client, as the firmware does."""
+        for box in self.boxes or ():
+            materials = box["materials"]
+            if box["id"] == unit and isinstance(materials, list):
+                materials[position]["state"] = state
+        self.broadcasts.append(
+            {"materialState": {"boxId": unit, "materialId": position, "state": state}}
+        )
+
     def printed(
         self,
         name: str,
@@ -190,6 +258,9 @@ class CrealityDevice:
         params = command["params"]
         if self.files is not None and params.get("reqGcodeFile"):
             self.list_files()
+            return None
+        if self.cfs and params.get("boxsInfo"):
+            self.describe_cfs()
             return None
         if params.get("reqHistory"):
             self._list_history()
@@ -300,7 +371,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=9999)
     parser.add_argument("--trace", choices=CREALITY_TRACES, default="finish")
     parser.add_argument("--file", action="append", help="printer path it can start")
-    parser.add_argument("--cfs", action="store_true")
+    parser.add_argument("--cfs", action="store_true", help="connect a CFS")
     parser.add_argument("--history", action="store_true", help="keep three past prints")
     parser.add_argument("--heartbeat", type=float, help="seconds between heartbeats")
     args = parser.parse_args()

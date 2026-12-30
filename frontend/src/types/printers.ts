@@ -772,7 +772,8 @@ export type MaterialSource =
   | "snapmaker_u1"
   | "happy_hare"
   | "moonraker_lanes"
-  | "flashforge_station";
+  | "flashforge_station"
+  | "elegoo_canvas";
 
 /** What a slot's state rests on. Mirrors the backend enum. */
 export type MaterialPresenceBasis = "sensor" | "tag" | "declared" | "unknown";
