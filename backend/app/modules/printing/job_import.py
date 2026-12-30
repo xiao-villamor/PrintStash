@@ -723,9 +723,9 @@ def _complete_recorded(
             )
         )
         changed = True
-    if job.energy_kwh is None and reported.energy_kwh is not None:
-        job.energy_kwh = reported.energy_kwh
-        changed = True
+    if job.energy_kwh is None:
+        job.energy_kwh = attempt_shares.whole_energy(earlier, reported.energy_kwh)
+        changed |= job.energy_kwh is not None
     unknown_dispatch = job.error == dispatch_leases.OUTCOME_UNKNOWN
     unresolved = (
         _history_can_finish(job)
