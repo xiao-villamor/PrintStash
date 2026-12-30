@@ -30,6 +30,7 @@ from app.db.scopes import live
 from app.modules.analytics.print_facts import print_outcome
 from app.modules.identity import rbac
 from app.modules.library.design_versions import SLICED_TYPES
+from app.modules.printing.sent_files import is_print
 from app.schemas.design_versions import (
     DesignVersionDimensionsRead,
     DesignVersionPage,
@@ -232,7 +233,7 @@ def _print_facts(
             func.sum(case((state == PrintJobState.FAILED, 1), else_=0)),
             func.max(col(PrintJob.finished_at)),
         )
-        .where(col(PrintJob.file_id).in_(list(version_of)), live(PrintJob))
+        .where(col(PrintJob.file_id).in_(list(version_of)), live(PrintJob), is_print())
         .group_by(col(PrintJob.file_id))
     ).all():
         entry = totals.setdefault(version_of[file_id], DesignVersionPrintsRead())

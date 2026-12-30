@@ -280,7 +280,9 @@ export function PrintHistorySection({
                         {job.filament_cost != null && job.production_cost == null
                           ? ` · ${formatCost(job.filament_cost)}`
                           : ""}
-                        {job.only_sent ? ` · ${uiText("No print start recorded")}` : ""}
+                        {!job.is_print && job.finished_at !== null
+                          ? ` · ${uiText("No print start recorded")}`
+                          : ""}
                       </p>
                       {job.source === "external" && (
                         <p className="text-xs uppercase tracking-wider text-muted-foreground">
@@ -297,7 +299,7 @@ export function PrintHistorySection({
                       <div className="self-start empty:hidden">
                         <PrintReviewControl job={job} modelId={modelId} variant="compact" />
                       </div>
-                      {job.failure_category && !job.review && (
+                      {job.is_print && job.failure_category && !job.review && (
                         <PrintFailureCategoryControl
                           jobId={job.id}
                           category={job.failure_category}

@@ -217,13 +217,24 @@ class TestListModelPrintJobs:
         assert response.json()[0]["state"] == "completed"
 
     @pytest.mark.parametrize(
-        ("job", "only_sent"),
+        ("job", "is_print"),
         [
-            pytest.param({}, True, id="only-uploaded"),
-            pytest.param({"started_at": utcnow()}, False, id="printed"),
-            pytest.param({"start_requested_at": utcnow()}, False, id="told-by-hand"),
-            pytest.param({"state": PrintJobState.FAILED}, False, id="failed"),
-            pytest.param({"source": "manual"}, False, id="recorded-by-hand"),
+            pytest.param({}, False, id="only-uploaded"),
+            pytest.param({"state": PrintJobState.FAILED}, False, id="upload-failed"),
+            pytest.param({"state": PrintJobState.CANCELLED}, False, id="never-sent"),
+            pytest.param({"started_at": utcnow()}, True, id="printed"),
+            pytest.param({"start_requested_at": utcnow()}, True, id="told-by-hand"),
+            pytest.param(
+                {"state": PrintJobState.FAILED, "start_requested_at": utcnow()},
+                True,
+                id="start-failed",
+            ),
+            pytest.param(
+                {"provider_started_at": utcnow()}, True, id="printer-names-start"
+            ),
+            pytest.param({"progress": 1.0}, True, id="resolved-as-printed"),
+            pytest.param({"source": "manual"}, True, id="recorded-by-hand"),
+            pytest.param({"source": "external"}, True, id="seen-at-the-printer"),
         ],
     )
     def test_tells_a_sent_file_from_a_print(
@@ -232,21 +243,25 @@ class TestListModelPrintJobs:
         db_session: Session,
         auth_headers: dict[str, str],
         job: dict,
-        only_sent: bool,
+        is_print: bool,
     ) -> None:
         artifact = a_gcode_artifact(db_session)
         build_print_job(
             db_session,
             artifact,
             printer=build_printer(db_session),
-            **{"state": PrintJobState.COMPLETED, **job},
+            **{
+                "state": PrintJobState.COMPLETED,
+                "start_requested_at": None,
+                **job,
+            },
         )
 
         history = client.get(
             f"/api/v1/models/{artifact.model_id}/print-jobs", headers=auth_headers
         )
 
-        assert [row["only_sent"] for row in history.json()] == [only_sent]
+        assert [row["is_print"] for row in history.json()] == [is_print]
 
     def test_carries_the_revision_the_job_printed(
         self,

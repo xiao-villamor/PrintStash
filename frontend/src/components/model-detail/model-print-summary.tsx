@@ -32,7 +32,7 @@ const REVISION_STATUS_DOT = {
 function latestRevisionJob(jobs: ModelPrintJobRead[], fileId: number): ModelPrintJobRead | null {
   let latest: ModelPrintJobRead | null = null;
   for (const job of jobs) {
-    if (job.file_id !== fileId || job.only_sent) continue;
+    if (job.file_id !== fileId || !job.is_print) continue;
     if (latest === null || Date.parse(jobInstant(job)) > Date.parse(jobInstant(latest)))
       latest = job;
   }
@@ -271,9 +271,7 @@ export function ModelPrintSummary({
         )}
         {untested &&
           onMarkKnownGood &&
-          jobs?.some(
-            (job) => job.file_id === revision.id && cameOutWell(job) && !job.only_sent,
-          ) && (
+          jobs?.some((job) => job.file_id === revision.id && cameOutWell(job) && job.is_print) && (
             <div className="flex flex-wrap items-center gap-3 border-t border-border px-3.5 py-2.5 text-sm">
               <span className="min-w-0 flex-1 basis-36 text-muted-foreground">
                 {uiText("Successful print recorded. Is Rev {value1} ready to reuse?", {

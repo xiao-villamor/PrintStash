@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.core.time import utcnow
 from app.db.models import (
     CollectionRole,
     DesignVersion,
@@ -1231,7 +1232,12 @@ class TestBrowseCardRevisions:
         """The Library reads its cards again when the browse revision moves."""
         model = make_model()
         file = make_file(model, filename="a.gcode", recommended=True)
-        job = make_print_job(file, state=PrintJobState.PRINTING, printer_name="Shop")
+        job = make_print_job(
+            file,
+            state=PrintJobState.PRINTING,
+            printer_name="Shop",
+            started_at=utcnow(),
+        )
         before = client.get(BROWSE + "/revision", headers=auth_headers).json()
         assert self.read(client, auth_headers, model)[0]["outcomes"] == [
             {"state": "printing", "printer_name": "Shop", "count": 1}

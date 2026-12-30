@@ -183,7 +183,8 @@ class TestArtifactOutcomes:
         self, db_session, make_model, make_file, make_print_job, job, prints
     ):
         file = make_file(make_model())
-        make_print_job(file, **{"state": PrintJobState.COMPLETED, **job})
+        sent = {"state": PrintJobState.COMPLETED, "start_requested_at": None}
+        make_print_job(file, **(sent | job))
 
         [row] = artifact_outcomes(db_session, file.model_id, [file.id])
 

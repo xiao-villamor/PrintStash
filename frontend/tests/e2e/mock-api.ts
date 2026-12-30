@@ -1924,7 +1924,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
           file_id: file.id,
           remote_filename: file.original_filename,
           source: "manual",
-          only_sent: false,
+          is_print: true,
           external_display_name: null,
           artifact_evidence: "vault",
           reproducibility_level: "exact",

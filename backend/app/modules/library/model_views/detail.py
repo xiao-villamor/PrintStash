@@ -34,7 +34,7 @@ from app.modules.analytics.print_facts import print_outcome
 from app.modules.derivatives import records as derivative_records
 from app.modules.identity import rbac
 from app.modules.library import collection_tree, provenance
-from app.modules.printing.sent_files import asked_for_a_print
+from app.modules.printing.sent_files import is_print
 from app.schemas.models import (
     ModelLibrarySourceRead,
     ModelRead,
@@ -294,7 +294,7 @@ def artifact_outcomes(
         ).where(
             col(PrintJob.model_id) == model_id,
             col(PrintJob.file_id).in_(ids),
-            asked_for_a_print(),
+            is_print(),
             live(PrintJob),
         )
     ).all()

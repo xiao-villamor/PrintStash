@@ -289,7 +289,7 @@ export interface ModelPrintJobRead extends PrintOutcomeFields {
   reported_spools: ReportedSpoolRead[];
   plate_index: number | null;
   batch_id: number | null;
-  only_sent: boolean;
+  is_print: boolean;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;

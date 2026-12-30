@@ -134,11 +134,11 @@ describe("ModelPrintSummary", () => {
     expect(screen.getByTestId("latest-print")).toHaveTextContent("Came out badly");
   });
 
-  it("takes a file that was only sent for no print", () => {
+  it.each(["completed", "failed"] as const)("takes a sent file for no print: %s", (state) => {
     const revision = aRevision({ revision_status: "needs_test" });
     renderSummary({
       revision,
-      jobs: [aModelPrintJob({ file_id: revision.id, state: "completed", only_sent: true })],
+      jobs: [aModelPrintJob({ file_id: revision.id, state, is_print: false })],
       onMarkKnownGood: () => {},
     });
     expect(screen.getByTestId("latest-print")).toHaveTextContent(/^None recorded yet/);

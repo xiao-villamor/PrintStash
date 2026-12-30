@@ -643,7 +643,7 @@ export function aModelPrintJob(
     reported_spools: [],
     plate_index: null,
     batch_id: null,
-    only_sent: false,
+    is_print: true,
     ...override,
   };
 }

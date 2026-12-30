@@ -26316,6 +26316,11 @@
           "identity": {
             "$ref": "#/components/schemas/PrintJobIdentityRead"
           },
+          "is_print": {
+            "description": "Whether a start was requested or observed. A job whose file was only sent, or whose upload failed, is not a print.",
+            "title": "Is Print",
+            "type": "boolean"
+          },
           "material_type": {
             "anyOf": [
               {
@@ -26329,12 +26334,6 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/PrintJobReportedMetadataRead"
-          },
-          "only_sent": {
-            "default": false,
-            "description": "The file went to the printer and this job never asked for a print.",
-            "title": "Only Sent",
-            "type": "boolean"
           },
           "planned_spools": {
             "items": {
@@ -26488,6 +26487,7 @@
           "reported_spools",
           "plate_index",
           "batch_id",
+          "is_print",
           "created_at"
         ],
         "title": "ModelPrintJobRead",

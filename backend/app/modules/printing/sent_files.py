@@ -1,4 +1,4 @@
-"""Files that wait at a printer, and the print a person starts from one.
+"""Files sent to a printer: which jobs are prints, and what a screen start prints.
 
 PrintStash sends a file under a name that carries its revision and digest. The
 print stays one started at the printer: only its file is no longer unknown, so
@@ -7,37 +7,49 @@ the copy on the card is not fetched into the Library a second time.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from printstash_core.printers.bambu_run_start import extracted_plate
-from sqlalchemy import ColumnElement
+from sqlalchemy import ColumnElement, NotNullable, exists, or_
 from sqlmodel import Session, col, select
 
-from app.db.models import Model, PrintJob, PrintJobState
+from app.db.models import Model, PrintJob, PrintReview, ProductionAttempt
 from app.db.scopes import live
 from app.modules.media.sliced_gcode import is_sliced_filename
 from app.modules.printing.printer_reports import reported_text
 from app.modules.printing.revision_names import LibraryRevision, marked_revisions
 
 
-def only_sent(job: PrintJob) -> bool:
-    """Whether a completed job is a transfer that never asked for a print."""
-    return (
-        job.source == "vault"
-        and job.state is PrintJobState.COMPLETED
-        and job.started_at is None
-        and job.start_requested_at is None
+def is_print() -> ColumnElement[bool]:
+    """Whether a job counts as a print: its start was requested or observed.
+
+    A file that was only sent, or whose upload failed, is a job without a print.
+    Before 0.18 a job did not keep that its start was requested. Progress, an
+    earlier attempt and a person's verdict also show that something printed. They
+    cost a lookup, so they come last.
+    """
+    earlier = exists().where(
+        col(ProductionAttempt.job_id) == col(PrintJob.id),
+        ~col(ProductionAttempt.is_current),
+    )
+    judged = exists().where(col(PrintReview.job_id) == col(PrintJob.id))
+    return or_(
+        col(PrintJob.source) != "vault",
+        col(PrintJob.started_at).is_not(None),
+        col(PrintJob.start_requested_at).is_not(None),
+        col(PrintJob.provider_started_at).is_not(None),
+        col(PrintJob.progress) > 0,
+        earlier.correlate(PrintJob),
+        judged.correlate(PrintJob),
     )
 
 
-def asked_for_a_print() -> ColumnElement[bool]:
-    """The jobs ``only_sent`` leaves, for a query that counts prints."""
-    return (
-        (col(PrintJob.source) != "vault")
-        | (col(PrintJob.state) != PrintJobState.COMPLETED)
-        | col(PrintJob.started_at).is_not(None)
-        | col(PrintJob.start_requested_at).is_not(None)
-    )
+def prints_among(session: Session, job_ids: Collection[int]) -> set[int]:
+    """The listed jobs that count as a print."""
+    if not job_ids:
+        return set()
+    listed = select(NotNullable(col(PrintJob.id))).where(col(PrintJob.id).in_(job_ids))
+    return set(session.exec(listed.where(is_print())))
 
 
 def _printed_file(print_stats: Mapping[str, object]) -> str | None:

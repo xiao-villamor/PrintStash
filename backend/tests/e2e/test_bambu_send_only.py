@@ -134,7 +134,7 @@ class TestStartOnTheScreen:
         [upload] = await bench.prints()
         assert upload["started_at"] is None
         [history] = await bench.read(f"/api/v1/models/{cube.model_id}/print-jobs")
-        assert history["only_sent"] is True
+        assert history["is_print"] is False
         assert upload["operator_gate_state"] == "not_required"
         assert {job["state"] for job in await bench.read("/api/v1/fleet/queue")} == {
             "completed"
@@ -151,9 +151,9 @@ class TestStartOnTheScreen:
         [printed] = [job for job in await bench.prints() if job["source"] == "external"]
         assert (printed["file_id"], printed["display_name"]) == (cube.id, NAME)
         history = await bench.read(f"/api/v1/models/{cube.model_id}/print-jobs")
-        assert {(job["source"], job["only_sent"]) for job in history} == {
-            ("vault", True),
-            ("external", False),
+        assert {(job["source"], job["is_print"]) for job in history} == {
+            ("vault", False),
+            ("external", True),
         }
         models = await bench.read("/api/v1/models")
         assert [model["name"] for model in models] == ["Cube"]

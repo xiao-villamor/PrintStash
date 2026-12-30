@@ -20,6 +20,7 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.transactions import read_snapshot
 from app.modules.identity import rbac
+from app.modules.printing.sent_files import is_print
 from app.schemas.library_browse import (
     BrowseCardRevision,
     BrowseCardRevisionsRead,
@@ -147,6 +148,7 @@ def _print_outcomes(
             col(PrintJob.model_id).in_(files),
             col(PrintJob.file_id).in_(files.values()),
             live(PrintJob),
+            is_print(),
         )
         .group_by(col(PrintJob.file_id), col(PrintJob.state), printer_name)
         .order_by(func.max(col(PrintJob.created_at)).desc(), func.min(col(PrintJob.id)))

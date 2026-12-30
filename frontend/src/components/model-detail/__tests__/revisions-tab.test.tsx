@@ -194,11 +194,14 @@ describe("RevisionsTab", () => {
     expect(screen.getByText("Workshop · Print outcome unknown: 2")).toBeVisible();
   });
 
-  it("counts no print for a file that was only sent", () => {
+  it("counts no print for a file that was sent or could not be", () => {
     const revision = aRevision();
-    const job = (id: number, only_sent: boolean) =>
-      aModelPrintJob({ id, file_id: revision.id, state: "completed", only_sent });
-    renderRevisions({ revisions: [revision], jobs: [job(1, false), job(2, true), job(3, true)] });
+    const job = (id: number, state: "completed" | "failed", is_print: boolean) =>
+      aModelPrintJob({ id, file_id: revision.id, state, is_print });
+    renderRevisions({
+      revisions: [revision],
+      jobs: [job(1, "completed", true), job(2, "completed", false), job(3, "failed", false)],
+    });
 
     expect(screen.getByText("Workshop · 1 successful print")).toBeVisible();
     expect(screen.getByText(/^1 print ·/)).toBeVisible();

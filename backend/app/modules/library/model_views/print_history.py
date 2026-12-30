@@ -24,7 +24,7 @@ from app.modules.analytics.print_facts import projected_failure_category
 from app.modules.printing import costing, print_photos, print_reviews, print_spools
 from app.modules.printing.printer_faults import recorded_fault
 from app.modules.printing.printer_jobs import reproducibility_payload
-from app.modules.printing.sent_files import only_sent
+from app.modules.printing.sent_files import is_print
 from app.schemas.models import (
     ModelPrinterFileRead,
     ModelPrintJobRead,
@@ -97,7 +97,14 @@ def gcode_revision_numbers(session: Session, model_id: int) -> dict[int, int]:
 
 def _recent_print_jobs(session: SASession, model_id: int):
     return session.execute(
-        sa_select(PrintJob, Printer, File, Metadata, projected_failure_category())
+        sa_select(
+            PrintJob,
+            Printer,
+            File,
+            Metadata,
+            projected_failure_category(),
+            is_print(),
+        )
         .outerjoin(Printer, col(Printer.id) == PrintJob.printer_id)
         .join(File, col(File.id) == PrintJob.file_id)
         .outerjoin(PrintFailure, col(PrintFailure.job_id) == col(PrintJob.id))
@@ -167,7 +174,7 @@ def recent_jobs(session: Session, model_id: int) -> list[ModelPrintJobRead]:
             batch_id=job.batch_id,
             finish_photo_id=photos.get(stored_id(job)),
             **reviews[stored_id(job)],
-            only_sent=only_sent(job),
+            is_print=printed,
             started_at=job.started_at,
             finished_at=job.finished_at,
             created_at=job.created_at,
@@ -182,5 +189,5 @@ def recent_jobs(session: Session, model_id: int) -> list[ModelPrintJobRead]:
                 ),
             ),
         )
-        for job, printer, file, md, failure_category in rows
+        for job, printer, file, md, failure_category, printed in rows
     ]
