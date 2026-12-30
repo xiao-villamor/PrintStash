@@ -176,6 +176,7 @@ class TestPush:
             "print_stats": {
                 "state": "cancelled",
                 "filename": "cube.gcode",
+                "message": "",
                 "remaining_minutes": None,
             }
         }
@@ -208,6 +209,7 @@ class TestPush:
             "print_stats": {
                 "state": state,
                 "filename": "a.gcode",
+                "message": "",
                 "remaining_minutes": None,
             }
         }

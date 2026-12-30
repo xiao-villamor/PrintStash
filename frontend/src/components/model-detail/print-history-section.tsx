@@ -12,7 +12,7 @@ import type { FileRead, ModelPrintJobRead } from "@/types";
 import { PrintFailureCategoryControl } from "@/components/print-failure-category";
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
-import { useObservedText } from "@/features/printers/observed";
+import { useObservedText } from "@/features/printers/observed/text";
 import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
 import { PrintJobCost } from "@/components/print-job-cost";
 import { PrintJobSpools } from "@/components/print-job-spools";
