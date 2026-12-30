@@ -65,7 +65,8 @@ def pr(gate):
             ("Real-browser smoke", "SUCCESS"),
             ("Viewer in a real browser", "SUCCESS"),
             ("Installation harness", "SKIPPED"),
-            ("Restore between installations", "SUCCESS"),
+            ("Restore between installations (1/2)", "SUCCESS"),
+            ("Restore between installations (2/2)", "SUCCESS"),
             ("Browser extension", "SKIPPED"),
         ]
     ]

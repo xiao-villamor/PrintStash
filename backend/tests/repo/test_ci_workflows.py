@@ -782,6 +782,11 @@ class TestQuickGate:
         ):
             assert command in step["run"]
 
+    def test_restore_partitions_cover_every_shard_once(self) -> None:
+        job = _workflow("ci.yml")["jobs"]["installations"]
+
+        assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
+
     def test_frontend_app_partitions_cover_every_shard_once(self) -> None:
         job = _workflow("ci.yml")["jobs"]["frontend-tests"]
         commands = _commands(job)
@@ -789,7 +794,7 @@ class TestQuickGate:
         assert job["strategy"]["matrix"] == {"shard": [1, 2]}
         assert [
             step["run"] for step in job["steps"] if "vitest run" in step.get("run", "")
-        ] == ["pnpm exec vitest run --shard=${{ matrix.shard }}/2"]
+        ] == ["pnpm exec vitest run --shard=${{ matrix.shard }}/2 --maxWorkers=100%"]
         assert commands.count("vitest run") == 1
         assert not any(
             option in commands
@@ -971,8 +976,9 @@ class TestQuickGate:
             if item.get("run", "").split()[:2] == ["pnpm", script]
         ]
         assert step["working-directory"] == "frontend"
+        shard = " --shard=${{ matrix.shard }}/2" if "strategy" in job else ""
         assert step["run"] == (
-            f"pnpm {script} --fail-on-flaky-tests --output=test-results/{folder}"
+            f"pnpm {script} --fail-on-flaky-tests --output=test-results/{folder}{shard}"
         )
         assert (
             step["env"]["PLAYWRIGHT_HTML_OUTPUT_DIR"] == f"playwright-report/{folder}"

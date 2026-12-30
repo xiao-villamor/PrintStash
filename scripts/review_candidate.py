@@ -17,7 +17,10 @@ LIBRARY_JOBS = {
     "frontend-tests": ("Frontend tests (1/2)", "Frontend tests (2/2)"),
     "browser-smoke": ("Real-browser smoke",),
     "browser-viewer": ("Viewer in a real browser",),
-    "installations": ("Restore between installations",),
+    "installations": (
+        "Restore between installations (1/2)",
+        "Restore between installations (2/2)",
+    ),
 }
 ALWAYS_JOBS = (
     "Select jobs",

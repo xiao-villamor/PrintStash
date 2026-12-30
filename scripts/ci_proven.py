@@ -35,7 +35,10 @@ JOB_NAMES = {
     "browser-smoke": ("Real-browser smoke",),
     "browser-viewer": ("Viewer in a real browser",),
     "browser-harness": ("Installation harness",),
-    "installations": ("Restore between installations",),
+    "installations": (
+        "Restore between installations (1/2)",
+        "Restore between installations (2/2)",
+    ),
     "browser-extension": ("Browser extension",),
 }
 """The names GitHub reports for each job a push may leave out.
