@@ -220,13 +220,11 @@ export function MultipartCreationBrowser({
   }
   return (
     <div className="flex min-h-88 flex-col gap-3">
-      <div className="matched-fields">
-        <SelectionBrowserSearch
-          query={query}
-          onQueryChange={setQuery}
-          searchLabel={t("multipart.searchModels")}
-        />
-      </div>
+      <SelectionBrowserSearch
+        query={query}
+        onQueryChange={setQuery}
+        searchLabel={t("multipart.searchModels")}
+      />
       {folderError && (
         <p role="alert" className="text-sm text-destructive">
           {folderError}

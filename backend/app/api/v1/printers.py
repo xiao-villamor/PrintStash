@@ -1386,7 +1386,7 @@ def list_jobs(
     return [
         PrintJobRead(
             **outcomes[stored_id(j)],
-            display_name=job_names.display_name(j, file),
+            **job_names.shown_names(j, file),
             feed_assignment=[
                 FeedAssignmentRead(**row.model_dump())
                 for row in assignments.get(stored_id(j), [])

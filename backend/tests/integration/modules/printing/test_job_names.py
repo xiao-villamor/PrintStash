@@ -86,7 +86,7 @@ class TestDisplayName:
     def test_names_the_file_it_delivered(
         self, make_job, remote, plate, original, expected
     ) -> None:
-        file = JobFile(FileType.GCODE, original)
+        file = JobFile(FileType.GCODE, original, None)
 
         assert display_name(make_job(remote, plate), file) == expected
 
@@ -170,7 +170,9 @@ class TestDisplayName:
         for field, value in told.items():
             setattr(job, field, value.format(own=artifact.id))
 
-        assert display_name(job, JobFile(FileType.GCODE, "花盆.gcode.3mf")) == expected
+        file = JobFile(FileType.GCODE, "花盆.gcode.3mf", None)
+
+        assert display_name(job, file) == expected
 
 
 class TestReportedName:

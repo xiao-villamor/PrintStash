@@ -219,12 +219,12 @@
   font-size: 13px;
 }
 .upload-dialog-standard .upload-field:not(:is(select, .dropdown-field)) {
-  border: 1px solid var(--input);
+  border: 1px solid var(--field-edge);
   border-radius: var(--radius);
   background: var(--field-surface);
 }
 .upload-dialog-standard .upload-field:not(:is(select, .dropdown-field)):hover {
-  border-color: var(--border-strong);
+  border-color: var(--input);
 }
 .upload-dialog-standard .upload-field:not(:is(select, .dropdown-field)):focus-within {
   outline: 2px solid var(--ring);

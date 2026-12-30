@@ -631,14 +631,10 @@
   "Awaiting progress": "En attente de progression",
   "Available capacity": "Capacité disponible",
   "{count} queued": "{count} en attente",
-  "Manual assignment": "Attribution manuelle",
-  "Queue input": "Entrée de la file",
   "No queued jobs": "Aucune tâche en attente",
   "Add a saved Revision": "Ajouter une révision enregistrée",
   "Farm dispatcher": "Répartiteur du parc",
   "Waiting for queued work": "En attente de tâches à envoyer",
-  "Queued job": "Tâche en file",
-  "Routing rule": "Règle de routage",
   "Canvas controls": "Commandes du canevas",
   "Fit map": "Ajuster la carte",
   "Previous": "Précédent",
@@ -9690,5 +9686,12 @@
   "queue.groupHint": "L’imprimante la moins occupée prend l’impression.",
   "queue.chooseModelPlaceholder": "Choisir un modèle",
   "queue.chooseModel": "Choisissez un modèle pour continuer.",
-  "queue.copiesOneSpool": "Les copies partagent une bobine. Choisissez une seule copie pour utiliser une bobine par outil."
+  "queue.copiesOneSpool": "Les copies partagent une bobine. Choisissez une seule copie pour utiliser une bobine par outil.",
+  "queue.firstInLine": "Prochaine à imprimer",
+  "queue.waitingFor": "En attente de {printer}",
+  "queue.printerAway": "Hors ligne. Imprime à son retour",
+  "queue.printerBusy": "Une autre impression est en cours",
+  "queue.goesTo": "Va sur {printer}",
+  "queue.waitsTurn": "Attend son tour",
+  "queue.chosenByHand": "Choisie à la main"
 }

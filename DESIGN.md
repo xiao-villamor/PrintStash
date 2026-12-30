@@ -33,11 +33,13 @@ the feature. Add a reusable token or primitive only when none fits.
   height ramp. A nested theme preview sets `data-preview-theme`.
 - Pair `background`, `card`, `popover`, `muted`, `primary`, `accent` and
   `destructive-action` with their foregrounds. Use `surface-*`, `on-surface*`
-  and `outline*` for layers, `field-surface` for text entry and `input` for
-  field edges. Reserve `brand` and `brand-fold` for the mark. Keep
+  and `outline*` for layers. Reserve `brand` and `brand-fold` for the mark. Keep
   `preview-image-matte` neutral across themes.
-- Where text and choice fields share a form row, wrap them in `matched-fields` so
-  that all of them get the same fill and edge.
+- Text and choice fields look alike everywhere: `field-surface` fills them and
+  `field-edge` draws their edge. Take both from `inputClasses` or
+  `dropdown-field`. An input inside a composite field stays transparent.
+- The queue map keeps its text at reading size. It grows with the printers up to
+  a limit and scrolls after that. It never shrinks to fit them.
 - Hover uses `bg-muted`, a text lift on tabs or `bg-popover-hover` in a menu.
   Selection uses
   `bg-accent text-accent-foreground`. Keep selected controls free of colored

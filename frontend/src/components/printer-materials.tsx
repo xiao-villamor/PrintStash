@@ -743,7 +743,7 @@ function MaterialEditor({
                 </label>
                 <label className="field-label">
                   {uiText("Color")}
-                  <div className="flex h-10 items-center gap-3 rounded-md border border-input bg-field-surface px-3">
+                  <div className="flex h-10 items-center gap-3 rounded-md border border-field-edge bg-field-surface px-3">
                     <input
                       type="color"
                       aria-label={uiText("Color")}

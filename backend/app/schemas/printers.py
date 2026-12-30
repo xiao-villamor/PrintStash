@@ -534,6 +534,9 @@ class PrintJobRead(BaseModel):
     display_name: str = Field(
         description="The Library name of the printed file, or the name the printer gave."
     )
+    model_name: Optional[str] = Field(
+        description="The Model of the printed file; null when the reader cannot see it."
+    )
     remote_filename: str
     state: PrintJobState
     progress: float

@@ -705,6 +705,7 @@ class TestJobNames:
         (row,) = client.get("/api/v1/fleet/queue", headers=auth_headers).json()
 
         assert row["display_name"] == "窄边花盆_最终版.gcode"
+        assert row["model_name"] == db_session.get_one(Model, job.model_id).name
         assert row["remote_filename"] == job.remote_filename
 
     def test_a_new_job_answers_with_its_name(
@@ -730,13 +731,14 @@ class TestJobNames:
         self, client: TestClient, auth_headers, db_session: Session, named_job
     ) -> None:
         printer = build_printer(db_session)
-        named_job(printer, state=PrintJobState.COMPLETED)
+        job = named_job(printer, state=PrintJobState.COMPLETED)
 
         (row,) = client.get(
             f"/api/v1/printers/{printer.id}/jobs", headers=auth_headers
         ).json()
 
         assert row["display_name"] == "窄边花盆_最终版.gcode"
+        assert row["model_name"] == db_session.get_one(Model, job.model_id).name
 
     def test_summary_names_jobs_after_their_files(
         self, client: TestClient, auth_headers, db_session: Session, named_job
@@ -784,6 +786,7 @@ class TestJobNames:
         (row,) = client.get("/api/v1/fleet/summary", headers=headers).json()["printers"]
 
         assert job["display_name"] == "PLA.gcode"
+        assert job["model_name"] is None
         assert row["next_job_name"] == "PLA.gcode"
 
     def test_a_reader_of_the_collection_gets_the_file_name(
@@ -809,6 +812,7 @@ class TestJobNames:
         ).json()
 
         assert job["display_name"] == "花盆 PLA.gcode"
+        assert job["model_name"] == model.name
 
     def test_summary_reads_names_by_batch(
         self,

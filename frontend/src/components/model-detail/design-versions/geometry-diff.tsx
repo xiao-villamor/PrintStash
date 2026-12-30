@@ -123,7 +123,7 @@ export function GeometryDiffPanel({
             <select
               value={pair?.key}
               onChange={(event) => setChosen(event.target.value)}
-              className="h-9 max-w-80 rounded-md border border-input bg-field-surface px-3 text-sm"
+              className="h-9 max-w-80 rounded-md border border-field-edge bg-field-surface px-3 text-sm"
             >
               {pairs.map((entry) => (
                 <option key={entry.key} value={entry.key}>
@@ -526,7 +526,7 @@ function ToleranceSelect({
           const chosen = Number(event.target.value);
           if (isDeviationTolerance(chosen)) onChange(chosen);
         }}
-        className="h-9 rounded-md border border-input bg-field-surface px-3 text-sm text-foreground"
+        className="h-9 rounded-md border border-field-edge bg-field-surface px-3 text-sm text-foreground"
       >
         {DEVIATION_TOLERANCES.map((value) => (
           <option key={value} value={value}>

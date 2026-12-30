@@ -1777,7 +1777,7 @@ test.describe("model detail route", () => {
     await selectModelDetailTab(page, "Print settings");
     const settings = page.getByRole("tabpanel", { name: "Print settings" });
     const previous = settings.getByRole("button", { name: /^Rev 1\b/ });
-    await expect(previous).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(previous).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
     await previous.click();
     const picker = page.getByRole("menu", { name: "Inspect revision" });
     await expect(picker.getByRole("menuitemradio", { name: /^Rev 1\b/ })).toBeChecked();

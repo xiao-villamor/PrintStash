@@ -57,7 +57,13 @@ import { inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Localized } from "@/components/ui/localized";
-import { FleetRoutingCanvas } from "./fleet-routing-canvas";
+import { jobTitle, reportedTitle } from "@/lib/queue-job-name";
+import {
+  readQueueOverview,
+  rememberQueueOverview,
+  type QueueOverview,
+} from "@/lib/queue-map-preference";
+import { RoutingMap } from "./fleet-routing-canvas";
 import { FleetReservationReview } from "./fleet-reservation-review";
 import { editDraft, type QueueEditDraft } from "./fleet-queue-draft";
 import { QueueEditForm } from "./fleet-queue-edit";
@@ -66,7 +72,7 @@ import { DURATION, useMountTransition } from "@printstash/ui";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
-import { lanePosition, visibleQueue } from "@/lib/queue-lanes";
+import { lanePosition, placeInLine, visibleQueue } from "@/lib/queue-lanes";
 import { blockedReasonText, routingHold } from "@/features/printers/routing-hold";
 import { useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
@@ -106,18 +112,19 @@ export type FleetQueueView = "queued" | "active" | "recent";
 function FarmDispatchBoard({
   rows,
   queued,
+  jobs,
   selected,
   onSelect,
 }: {
   rows: FleetSummary["printers"];
   queued: PrintJobRead[];
+  jobs: ReadonlyMap<number, PrintJobRead>;
   selected: string;
   onSelect: (id: string, view?: FleetQueueView) => void;
 }) {
   if (!rows.length) return null;
   const printing = rows.filter((row) => row.status === "printing").length;
   const laneCounts = new Map<number, number>();
-  const queuedById = new Map(queued.map((job) => [job.id, job]));
   for (const job of queued) {
     if (job.printer_id != null)
       laneCounts.set(job.printer_id, (laneCounts.get(job.printer_id) ?? 0) + 1);
@@ -152,7 +159,7 @@ function FarmDispatchBoard({
           {rows.map((row) => {
             const id = String(row.printer_id);
             const hold = routingHold(row);
-            const next = row.next_job_id != null ? queuedById.get(row.next_job_id) : null;
+            const next = row.next_job_id != null ? jobs.get(row.next_job_id) : null;
             const depth = laneCounts.get(row.printer_id) ?? 0;
             const running = row.status === "printing" || row.status === "paused";
             const review = !running && row.current_job_id != null;
@@ -178,7 +185,9 @@ function FarmDispatchBoard({
                     className={row.current_job_name ? "farm-job-name" : "text-muted-foreground"}
                   >
                     {row.current_job_name ? (
-                      <span title={row.current_job_name}>{row.current_job_name}</span>
+                      <span title={row.current_job_name}>
+                        {reportedTitle(jobs, row.current_job_id, row.current_job_name)}
+                      </span>
                     ) : (
                       uiText("No active print")
                     )}
@@ -209,7 +218,9 @@ function FarmDispatchBoard({
                 <td data-label={uiText("Next job")}>
                   <span className={row.next_job_name ? "farm-job-name" : "text-muted-foreground"}>
                     {row.next_job_name ? (
-                      <span title={row.next_job_name}>{row.next_job_name}</span>
+                      <span title={row.next_job_name}>
+                        {reportedTitle(jobs, row.next_job_id, row.next_job_name)}
+                      </span>
                     ) : (
                       uiText("No queued job")
                     )}
@@ -279,8 +290,12 @@ export function FleetQueuePanel({
   // Fitting the full map on a phone makes the stations too small to read or tap.
   // An explicit choice stays in effect through rotation.
   const phone = useMediaQuery("(max-width: 767px)");
-  const [selectedMapView, setMapView] = useState<boolean | null>(null);
-  const mapView = selectedMapView ?? !phone;
+  const [chosenOverview, setChosenOverview] = useState(readQueueOverview);
+  const mapView = (chosenOverview ?? (phone ? "table" : "map")) === "map";
+  function showOverview(view: QueueOverview) {
+    setChosenOverview(view);
+    rememberQueueOverview(view);
+  }
   const [queueView, setQueueView] = useState<FleetQueueView>(initialView);
   const [printerFilter, setPrinterFilter] = useState("all");
   const [groupFilter, setGroupFilter] = useState("all");
@@ -339,7 +354,7 @@ export function FleetQueuePanel({
     (job: PrintJobRead) => {
       if (!canReviewStock || !job.stock_held) return null;
       const label = uiText("fleet.reservations.reviewFor", {
-        name: job.display_name,
+        name: jobTitle(job),
       });
       return (
         <Button
@@ -730,7 +745,7 @@ export function FleetQueuePanel({
         <Button
           variant="outline"
           size="sm"
-          aria-label={uiText("Release {value1}", { value1: job.display_name })}
+          aria-label={uiText("Release {value1}", { value1: jobTitle(job) })}
           disabled={busy === job.id}
           onClick={() => void mutate(job.id, () => decideOperatorGate(job.id, "release"))}
         >
@@ -783,6 +798,9 @@ export function FleetQueuePanel({
   }
 
   const visible = useMemo(() => visibleQueue(queued, matchesFilters), [queued, matchesFilters]);
+  const jobById = new Map(jobs.map((job) => [job.id, job]));
+  const placeOf = (job: PrintJobRead) =>
+    placeInLine(lanePosition(queued, job), job.id === visible.first);
 
   // A fresh job or printer read can withdraw a control while its dialog is open.
   if (focusMode) {
@@ -846,7 +864,7 @@ export function FleetQueuePanel({
             resolveTarget &&
             uiText(
               "Use this only when the printer is no longer running {value1}. This updates PrintStash history; it does not send a command to the printer.",
-              { value1: resolveTarget.display_name },
+              { value1: jobTitle(resolveTarget) },
             )
           }
           footer={
@@ -1043,7 +1061,7 @@ export function FleetQueuePanel({
                       size="sm"
                       variant="ghost"
                       aria-pressed={mapView}
-                      onClick={() => setMapView(true)}
+                      onClick={() => showOverview("map")}
                     >
                       <Network />
                       {uiText("Map")}
@@ -1052,7 +1070,7 @@ export function FleetQueuePanel({
                       size="sm"
                       variant="ghost"
                       aria-pressed={!mapView}
-                      onClick={() => setMapView(false)}
+                      onClick={() => showOverview("table")}
                     >
                       <Table2 />
                       {uiText("Table")}
@@ -1060,10 +1078,12 @@ export function FleetQueuePanel({
                   </div>
                 </header>
                 {mapView ? (
-                  <FleetRoutingCanvas
+                  <RoutingMap
                     rows={farmRows}
                     printers={destinations}
                     jobs={visible.jobs}
+                    listed={jobById}
+                    placeOf={placeOf}
                     onEdit={beginEdit}
                     onAdd={onAdd}
                     onJobs={(id, running) => showPrinterJobs(id, running ? "active" : "queued")}
@@ -1071,6 +1091,7 @@ export function FleetQueuePanel({
                 ) : (
                   <FarmDispatchBoard
                     queued={queued}
+                    jobs={jobById}
                     rows={farmRows}
                     selected={printerFilter}
                     onSelect={showPrinterJobs}

@@ -166,7 +166,7 @@ export function NewMultipartModelModal({
     >
       <form onSubmit={submit} className="flex min-h-0 flex-col">
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-(--dialog-inset)">
-          <div className="matched-fields grid shrink-0 gap-3 sm:grid-cols-2">
+          <div className="grid shrink-0 gap-3 sm:grid-cols-2">
             <FormField label={t("multipart.name")} htmlFor="multipart-name">
               <Input
                 id="multipart-name"

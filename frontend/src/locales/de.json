@@ -631,14 +631,10 @@
   "Awaiting progress": "Warten auf Fortschritt",
   "Available capacity": "Verfügbare Kapazität",
   "{count} queued": "{count} in der Warteschlange",
-  "Manual assignment": "Manuelle Zuweisung",
-  "Queue input": "Eingang der Warteschlange",
   "No queued jobs": "Keine Aufträge in der Warteschlange",
   "Add a saved Revision": "Gespeicherte Revision hinzufügen",
   "Farm dispatcher": "Auftragsverteilung",
   "Waiting for queued work": "Warten auf Aufträge in der Warteschlange",
-  "Queued job": "Auftrag in der Warteschlange",
-  "Routing rule": "Weiterleitungsregel",
   "Canvas controls": "Canvas-Steuerung",
   "Fit map": "Karte an Fenster anpassen",
   "Previous": "Zurück",
@@ -9690,5 +9686,12 @@
   "queue.groupHint": "Der am wenigsten ausgelastete Drucker übernimmt den Druck.",
   "queue.chooseModelPlaceholder": "Modell auswählen",
   "queue.chooseModel": "Wähle ein Modell, um fortzufahren.",
-  "queue.copiesOneSpool": "Kopien teilen sich eine Spule. Wähle eine Kopie, um je Werkzeug eine Spule zu verwenden."
+  "queue.copiesOneSpool": "Kopien teilen sich eine Spule. Wähle eine Kopie, um je Werkzeug eine Spule zu verwenden.",
+  "queue.firstInLine": "Als Nächstes dran",
+  "queue.waitingFor": "Wartet auf {printer}",
+  "queue.printerAway": "Offline. Druckt, sobald er zurück ist",
+  "queue.printerBusy": "Dort läuft ein anderer Druck",
+  "queue.goesTo": "Geht an {printer}",
+  "queue.waitsTurn": "Wartet, bis er dran ist",
+  "queue.chosenByHand": "Von Hand gewählt"
 }

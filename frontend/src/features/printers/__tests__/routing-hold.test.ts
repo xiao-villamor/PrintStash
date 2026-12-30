@@ -2,7 +2,12 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { blockedReasonText, drainReasonText, routingHold } from "@/features/printers/routing-hold";
+import {
+  blockedReasonText,
+  drainReasonText,
+  routingHold,
+  waitingForPrinter,
+} from "@/features/printers/routing-hold";
 
 describe("routingHold", () => {
   it.each([
@@ -24,6 +29,28 @@ describe("blockedReasonText", () => {
     ["bed_release_required", "offline", "Waiting for someone to release the bed"],
   ] as const)("puts %s of a printer that is %s in words", (reason, status, words) => {
     expect(blockedReasonText(reason, status)).toBe(words);
+  });
+});
+
+describe("waitingForPrinter", () => {
+  it.each([
+    ["offline", "Offline. Prints when it is back"],
+    ["printing", "Another print is running"],
+    ["paused", "Another print is running"],
+  ])("names a printer that is %s and says why it cannot print yet", (status, detail) => {
+    expect(waitingForPrinter("printer_unavailable", { name: "Rack 4", status })).toEqual({
+      title: "Waiting for Rack 4",
+      detail,
+    });
+  });
+
+  it.each([
+    ["the printer is ready", "printer_unavailable", { name: "Rack 4", status: "ready" }],
+    ["no printer is assigned", "printer_unavailable", undefined],
+    ["something else holds the job", "bed_release_required", { name: "Rack 4", status: "offline" }],
+    ["nothing holds the job", null, { name: "Rack 4", status: "offline" }],
+  ])("names no printer when %s", (_, reason, printer) => {
+    expect(waitingForPrinter(reason, printer)).toBeNull();
   });
 });
 

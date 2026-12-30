@@ -50,7 +50,7 @@ function StartupField({ userId, layout }: { userId: number; layout: "settings" |
         <select
           id="startup-page"
           value={page}
-          className="h-9 rounded-md border border-input bg-card px-3 text-field focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="h-9 px-3 text-field"
           onChange={(event) => save(event.target.value === "/home" ? "/home" : "/")}
         >
           <option value="/home">{t("workshop.home")}</option>

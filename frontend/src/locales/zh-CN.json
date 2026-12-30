@@ -619,14 +619,10 @@
   "Awaiting progress": "等待打印机报告进度",
   "Available capacity": "可接单的打印机",
   "{count} queued": "{count} 个任务排队中",
-  "Manual assignment": "手动分配",
-  "Queue input": "队列入口",
   "No queued jobs": "没有排队中的任务",
   "Add a saved Revision": "添加已保存的修订版",
   "Farm dispatcher": "打印机群调度",
   "Waiting for queued work": "等待队列中的打印任务",
-  "Queued job": "排队任务",
-  "Routing rule": "分配规则",
   "Canvas controls": "画布控件",
   "Fit map": "缩放至全图",
   "Previous": "上一个",
@@ -9570,5 +9566,12 @@
   "queue.groupHint": "由最空闲的打印机执行打印。",
   "queue.chooseModelPlaceholder": "选择模型",
   "queue.chooseModel": "请选择模型以继续。",
-  "queue.copiesOneSpool": "多份打印共用一个料盘。要为每个工具使用一个料盘，请只选一份。"
+  "queue.copiesOneSpool": "多份打印共用一个料盘。要为每个工具使用一个料盘，请只选一份。",
+  "queue.firstInLine": "下一个打印",
+  "queue.waitingFor": "正在等待 {printer}",
+  "queue.printerAway": "离线，恢复后开始打印",
+  "queue.printerBusy": "正在打印其他任务",
+  "queue.goesTo": "将发送到 {printer}",
+  "queue.waitsTurn": "等待轮到它",
+  "queue.chosenByHand": "手动选择"
 }
