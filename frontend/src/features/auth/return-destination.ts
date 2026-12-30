@@ -16,6 +16,7 @@ const pages = new Set([
 ]);
 const detailPath =
   /^\/(?:models|multipart-models|documents|inbox|printers|builds|library\/similar)\/[1-9]\d*\/?$/;
+const bedLabelPath = /^\/bed\/[\w-]{16,64}$/;
 const actionParams = new Set(["upload", "newcollection", "redirect", "mcp_request"]);
 
 /** Only restorable, read-only app destinations can survive authentication. */
@@ -24,7 +25,7 @@ export function signInReturn(href: string | null): string | null {
   // oxlint-disable-next-line eslint/no-control-regex -- URL normalization can discard control characters.
   if (/[\\\u0000-\u0020\u007f]/.test(href)) return null;
   const rawPath = href.split(/[?#]/, 1)[0]!;
-  if (!pages.has(rawPath) && !detailPath.test(rawPath)) return null;
+  if (!pages.has(rawPath) && !detailPath.test(rawPath) && !bedLabelPath.test(rawPath)) return null;
   const target = new URL(href, window.location.origin);
   if (target.origin !== window.location.origin) return null;
   for (const key of target.searchParams.keys()) {

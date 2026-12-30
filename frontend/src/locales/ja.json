@@ -9578,5 +9578,6 @@
   "alertReach.send": "{channel} に送信",
   "workshop.setup.backups": "毎晩バックアップする",
   "workshop.setup.backupsHelp": "ライブラリのコピーをこのコンピューターに保存します。設定で別の保存先を追加できます。",
-  "workshop.setup.backupsAction": "オンにする"
+  "workshop.setup.backupsAction": "オンにする",
+  "printer.bedLabel": "ベッド用ラベル"
 }

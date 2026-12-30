@@ -9701,5 +9701,6 @@
   "alertReach.send": "L’envoyer à {channel}",
   "workshop.setup.backups": "Sauvegardez chaque nuit",
   "workshop.setup.backupsHelp": "Une copie de la bibliothèque est gardée sur cet ordinateur. Les réglages permettent d’ajouter un autre emplacement.",
-  "workshop.setup.backupsAction": "Activer"
+  "workshop.setup.backupsAction": "Activer",
+  "printer.bedLabel": "Étiquette du plateau"
 }

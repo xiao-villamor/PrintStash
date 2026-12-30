@@ -9578,5 +9578,6 @@
   "alertReach.send": "发送到 {channel}",
   "workshop.setup.backups": "每晚备份",
   "workshop.setup.backupsHelp": "资料库的副本保存在这台电脑上。可在设置中添加其他位置。",
-  "workshop.setup.backupsAction": "开启"
+  "workshop.setup.backupsAction": "开启",
+  "printer.bedLabel": "热床标签"
 }

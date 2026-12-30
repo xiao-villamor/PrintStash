@@ -557,6 +557,11 @@
     "app/schemas/spool_consumption.py",
     "app/schemas/start_options.py",
     "app/schemas/telegram.py",
-    "app/schemas/vault_migration.py"
+    "app/schemas/vault_migration.py",
+    "app/api/public_images.py",
+    "app/api/v1/bed_labels.py",
+    "app/db/models/bed_labels.py",
+    "app/modules/printing/bed_labels.py",
+    "app/schemas/bed_labels.py"
   ]
 }

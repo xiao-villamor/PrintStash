@@ -1174,6 +1174,16 @@ def create_batch(
     return batch, jobs
 
 
+def release_bed(job: PrintJob, *, by: int | None) -> None:
+    """Let the queue go on after *job*. No one signed in when its label was used."""
+    now = utcnow()
+    job.operator_gate_state = OperatorGateState.RELEASED
+    job.operator_decided_by = by
+    job.operator_decided_at = now
+    job.updated_by = by
+    job.updated_at = now
+
+
 def operator_decision(
     session: Session,
     job_id: int,
@@ -1194,7 +1204,7 @@ def operator_decision(
     printer = require_printer(session, job.printer_id)
     now = utcnow()
     if action == "release":
-        job.operator_gate_state = OperatorGateState.RELEASED
+        release_bed(job, by=current_user.id)
     elif action == "hold":
         job.operator_gate_state = OperatorGateState.HELD
         printer.drain_mode = True
@@ -1203,12 +1213,12 @@ def operator_decision(
         printer.updated_by = current_user.id
         printer.updated_at = now
         session.add(printer)
+        job.operator_decided_by = current_user.id
+        job.operator_decided_at = now
+        job.updated_by = current_user.id
+        job.updated_at = now
     else:
         raise FleetError("operator_decision_invalid")
-    job.operator_decided_by = current_user.id
-    job.operator_decided_at = now
-    job.updated_by = current_user.id
-    job.updated_at = now
     session.add(job)
     session.commit()
     session.refresh(job)

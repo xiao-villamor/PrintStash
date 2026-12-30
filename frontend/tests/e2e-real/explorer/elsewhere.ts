@@ -46,6 +46,13 @@ export const ELSEWHERE = {
     "addSampleCollection",
     "chooseSetupSamples",
   ),
+  "bed-labels": of(
+    "printer settings",
+    "createBedLabel",
+    "changeBedLabel",
+    "removeBedLabel",
+    "clearBed",
+  ),
   "cost-lots": of("costs", "previewCostLot", "writeCostLot"),
   dashboards: of(
     "statistics",

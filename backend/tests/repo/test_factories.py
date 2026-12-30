@@ -609,6 +609,18 @@ class TestBuildOctoPrintKeyRequest:
         )
 
 
+class TestBuildPrinterBedLabel:
+    def test_opens_the_bed_of_its_printer(self, db_session: Session) -> None:
+        from app.modules.printing import bed_labels
+
+        printer = factories.build_printer(db_session)
+        label = factories.build_printer_bed_label(db_session, printer)
+
+        visit = bed_labels.visit(db_session, label.token, None)
+
+        assert visit.printer.id == printer.id
+
+
 class TestBuildPrinterFile:
     @pytest.mark.parametrize("plate", [None, 10])
     def test_preserves_selected_plate(self, db_session: Session, plate) -> None:

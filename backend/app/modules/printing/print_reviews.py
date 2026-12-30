@@ -26,6 +26,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write
 from app.modules.administration.runtime_config import auto_mark_known_good_enabled
 from app.modules.analytics.jobs import nudge_projection
@@ -117,7 +118,7 @@ def _reviewable(session: Session, user: User, job_id: int) -> PrintJob:
 
 def _record(
     session: Session,
-    user: User,
+    user: User | None,
     job: PrintJob,
     verdict: PrintVerdict,
     category: FailureCategory | None,
@@ -128,7 +129,7 @@ def _record(
             job_id=job.id,
             verdict=verdict,
             failure_category=category,
-            reviewed_by=user.id,
+            reviewed_by=None if user is None else user.id,
             reviewed_at=utcnow(),
         )
     )
@@ -163,6 +164,24 @@ def set_review(
     session.commit()
     published(model_id)
     return review
+
+
+def record_first(
+    session: Session, user: User | None, job: PrintJob, verdict: PrintVerdict
+) -> bool:
+    """Record what a person at the printer said, unless somebody judged it before.
+
+    Nobody signed in when *user* is None.
+
+    Part of the caller's transaction, which locked the job. Call ``published`` after
+    it commits.
+    """
+    job_id = stored_id(job)
+    [fields] = for_jobs(session, {job_id: Run.of(job)}).values()
+    if fields["review"] is not None or not fields["can_review"]:
+        return False
+    _record(session, user, job, verdict, None)
+    return True
 
 
 def clear_review(session: Session, user: User, job_id: int) -> None:
