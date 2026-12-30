@@ -50,7 +50,7 @@ function namedByModel(label: string): { name: string; place: string } | null {
 
 function bankPosition({ source, slot_key, label }: MaterialSlotRead): BankPosition | null {
   const [, unit, position] =
-    /^(?:ams|qidi_box|creality_cfs|snapmaker_u1|happy_hare|moonraker_lanes|flashforge_station):([^:]+):([^:]+)$/.exec(
+    /^(?:ams|qidi_box|creality_cfs|snapmaker_u1|happy_hare|moonraker_lanes|flashforge_station|elegoo_canvas):([^:]+):([^:]+)$/.exec(
       slot_key,
     ) ?? [];
   if (!unit || !position) return null;
@@ -116,6 +116,14 @@ function bankPosition({ source, slot_key, label }: MaterialSlotRead): BankPositi
         position,
         label: uiText("Slot {value1}", { value1: position }),
       };
+    case "elegoo_canvas":
+      return {
+        bank,
+        unit,
+        name: uiText("materials.canvasUnit", { number: String(Number(unit) + 1) }),
+        position,
+        label: uiText("Slot {value1}", { value1: position }),
+      };
     case "manual":
     case "moonraker_spoolman":
       return null;
@@ -153,6 +161,7 @@ export function groupSlots(slots: readonly MaterialSlotRead[]): SlotBanks {
       banks.set(place.bank, bank);
     } else if (
       slot.slot_key === "qidi_box:external" ||
+      slot.slot_key === "creality_cfs:external" ||
       (slot.source === "bambu_ams" &&
         (slot.slot_key === "external" || slot.slot_key === "external:254"))
     ) {

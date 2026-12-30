@@ -52,6 +52,7 @@ from printstash_core.printers.catalog import PROVIDER_DEFINITIONS, SETUP_OPTIONS
 from printstash_core.printers.creality_lan import CrealityLanClient
 from printstash_core.printers.dialing import use_local_names
 from printstash_core.printers.duet import DuetClient
+from printstash_core.printers.elegoo_sharing import SharedConnections
 from printstash_core.printers.flashforge import FlashForgeClient
 from printstash_core.printers.moonraker_spoolman import SpoolmanObservation
 from printstash_core.printers.native_queue import NativeQueue
@@ -844,6 +845,7 @@ class PrinterProviderRegistry(ProviderRegistry):
         self, adapters: Mapping[PrinterProvider, type[DeclaresProvider]]
     ) -> None:
         self._adapters = dict(adapters)
+        self._elegoo_connections = SharedConnections()
         super().__init__(
             _ProductProviderFactory(ProviderId(provider.value), adapter)
             for provider, adapter in self._adapters.items()
@@ -858,6 +860,8 @@ class PrinterProviderRegistry(ProviderRegistry):
     def build_for_printer(self, printer: Printer) -> PrinterClient:
         config = self.config_for_printer(printer)
         client = self.build(printer.provider.value, config)
+        if isinstance(client, ElegooCentauriProvider) and printer.id is not None:
+            client.client.share(self._elegoo_connections.of(printer.id, config))
         permission = authorization(printer)
         if (
             permission is not None

@@ -26,7 +26,7 @@
 - **Sending to printers PrintStash only watched.** Allow it in the settings of a Creality K1, Flashforge 5M or 5M Pro, Duet 3 or Raise3D Pro2. Not tried on a printer. [Allow sending](docs/provider-support.md#native-lan-queues)
 - **Skip an object.** Leave out one failed part of a Klipper print and finish the rest. Not tried on a printer.
 - **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
-- **More material stations.** The printer page shows the slots of a QIDI Box, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
+- **More material stations.** The printer page shows the slots of a QIDI Box, Creality CFS on stock firmware, Elegoo Canvas, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
 - **Bambu printers with two nozzles.** Both temperatures are shown, and upkeep requests appear under Maintenance instead of as faults. Not tried on a printer.
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
@@ -52,6 +52,7 @@
   - **Prusa.** Prints on a MINI, MK4, XL or CORE One complete the job that started them, and file sync reads folders. Files are listed under their full names.
   - **OctoPrint.** Queued jobs wait while its printer is off, and a print in a folder is recorded once.
   - **Elegoo.** A failed print on a Centauri Carbon 2 is no longer recorded as cancelled, and a filament change no longer shows as a pause. A Centauri with too many connections says so.
+  - **Elegoo Centauri connections.** Pause, resume, cancel, status checks and most history reads use the connection PrintStash already has open, so they work when the printer accepts no more clients. A cancel the printer does not accept no longer closes the job.
   - **Creality LAN and Duet.** A cancelled print stays one job and ends when the printer has stopped. Duet starts are confirmed and running prints can be cancelled.
   - **UltiMaker.** Pause, resume and cancel work. A print that takes a while to stop is no longer recorded twice.
   - **Raise3D.** A start waits, without uploading, until the printer leaves the screen of its last print.

@@ -1,5 +1,5 @@
 /**
- * The printer page shows the material station a Flashforge printer reports.
+ * The printer page shows the material station that only some printers of a provider have.
  *
  * The same provider serves models without one, and their page may not gain an empty list
  * or feeds it did not show before.
@@ -12,7 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrinterDetailPage } from "@/components/printer-detail";
 import type { PrinterFailureAlerts } from "@/lib/api/failure-alerts";
 import { setEventSocketFactory } from "@/lib/events";
-import { aFlashforgePrinter, aMaterialSlot, printerAccess } from "@/test-support/factories";
+import {
+  aCrealityPrinter,
+  aFlashforgePrinter,
+  aMaterialSlot,
+  aPrinter,
+  printerAccess,
+} from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 import type { MaterialSlotRead, PrinterMaterialStateRead, PrinterRead } from "@/types";
 
@@ -88,8 +94,8 @@ async function openPage(slots: MaterialSlotRead[], override: Partial<PrinterRead
   return app;
 }
 
-const stationTexts = async () =>
-  within(await screen.findByRole("region", { name: "Material station" }))
+const stationTexts = async (name = "Material station") =>
+  within(await screen.findByRole("region", { name }))
     .getAllByRole("listitem")
     .map((slot) => slot.textContent);
 
@@ -140,3 +146,43 @@ describe("PrinterDetailPage with a Flashforge printer", () => {
     expect(setup).toHaveTextContent(/^Materials & toolsOpen materials$/);
   });
 });
+
+describe.each([
+  {
+    printer: aCrealityPrinter({ id: 4 }),
+    source: "creality_cfs" as const,
+    slot: "1:A",
+    unit: "CFS 1",
+    text: "Slot APLA",
+  },
+  {
+    printer: aPrinter({ id: 4, provider: "elegoo_centauri" }),
+    source: "elegoo_canvas" as const,
+    slot: "0:1",
+    unit: "Canvas 1",
+    text: "Slot 1PLA",
+  },
+])(
+  "PrinterDetailPage with a $printer.provider printer",
+  ({ printer, source, slot, unit, text }) => {
+    const loaded = aMaterialSlot({
+      slot_key: `${source}:${slot}`,
+      source,
+      presence_basis: "unknown",
+      material_type: "PLA",
+    });
+
+    it("shows its station on the status tab", async () => {
+      await openPage([loaded], printer);
+
+      expect(await stationTexts(unit)).toEqual([text]);
+    });
+
+    it("adds nothing to the status tab without a station", async () => {
+      await openPage([shelf], printer);
+
+      const setup = await screen.findByRole("region", { name: "Material setup" });
+      expect(setup).toHaveTextContent(/^Materials & toolsOpen materials$/);
+    });
+  },
+);

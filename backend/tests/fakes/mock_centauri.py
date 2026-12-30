@@ -7,8 +7,15 @@ pycentauri's registration, request, reply and timeout code over
 ``FakeCentauriConnection`` replaces the whole connection. The recordings the
 frames follow are listed in ``docs/provider-support.md``.
 
+A printer given a ``MockCanvas`` has one: the Carbon 1 says so in its status and
+answers command 324, and the Carbon 2 answers method 2005 and pushes every change.
+
 ``start_faults`` decides what happens to the first start commands, one fault each,
 so a test can retry against a printer that answers normally afterwards.
+``control_faults`` does the same for a pause, resume and cancel together.
+
+Both models accept a limited number of clients and count the ones they serve in
+``clients``. ``history`` is what each of them lists as its finished tasks.
 """
 
 from __future__ import annotations
@@ -17,7 +24,7 @@ import asyncio
 import json
 import threading
 from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from http import HTTPStatus
 from types import SimpleNamespace
@@ -77,6 +84,44 @@ def _fault_of_next(
     return faults[len(starts)] if len(starts) < len(faults) else None
 
 
+@dataclass
+class ClientCount:
+    """The clients the printer serves now, the most at once, and all it ever served."""
+
+    now: int = 0
+    most: int = 0
+    ever: int = 0
+
+    def enter(self) -> None:
+        self.now += 1
+        self.ever += 1
+        self.most = max(self.most, self.now)
+
+    def leave(self) -> None:
+        self.now -= 1
+
+
+CC1_HISTORY: tuple[dict[str, Any], ...] = (
+    {
+        "TaskId": TASK_ID,
+        "TaskName": "/local/earlier.gcode",
+        "TaskStatus": 1,
+        "BeginTime": 1_700_000_000,
+        "EndTime": 1_700_003_600,
+    },
+)
+CC2_HISTORY: tuple[dict[str, Any], ...] = (
+    {
+        "task_id": TASK_ID,
+        "task_name": "earlier.gcode",
+        "task_status": 1,
+        "begin_time": 1_700_000_000,
+        "end_time": 1_700_003_600,
+    },
+)
+"""The same finished task as each model lists it."""
+
+
 class FirstPush(Enum):
     """When a Carbon sends status by itself after a subscription."""
 
@@ -86,6 +131,72 @@ class FirstPush(Enum):
 
 
 _FULL_PUSH_PERIOD_S = 5.0
+
+_CC1_CONTROLS = {
+    int(sdcp.Cmd.PAUSE_PRINT): "pause",
+    int(sdcp.Cmd.RESUME_PRINT): "resume",
+    int(sdcp.Cmd.STOP_PRINT): "cancel",
+}
+_CC2_CONTROLS = {1021: "pause", 1022: "cancel", 1023: "resume"}
+_CC2_HISTORY_METHOD = 1036
+
+CC1_CANVAS_STATUS = 324
+CC2_CANVAS_STATUS = 2005
+
+
+def _tray(number: int, status: int, *told: str) -> dict[str, Any]:
+    material, brand, color = told
+    return {
+        "tray_id": number,
+        "brand": brand,
+        "filament_type": material,
+        "filament_name": f"{material} Sample",
+        "filament_code": "0x0000",
+        "filament_color": color,
+        "min_nozzle_temp": 200,
+        "max_nozzle_temp": 240,
+        "status": status,
+    }
+
+
+@dataclass
+class MockCanvas:
+    """One unit: a spool, an empty tray with an old record, one in use, a new tray.
+
+    The new tray was never set up, so its names are leftovers of memory.
+    """
+
+    connected: bool = True
+    answers: bool = True
+    questions: int = 0
+    trays: list[dict[str, Any]] = field(
+        default_factory=lambda: [
+            _tray(0, 1, "PLA", "ELEGOO", "#1F6FEB"),
+            _tray(1, 0, "ABS", "ELEGOO", "#2B8A3E"),
+            _tray(2, 2, "PETG-CF", "Sample Maker", "#E8590C"),
+            _tray(3, 1, "\ufffd\x01q", "\x7f", "#000000")
+            | {"min_nozzle_temp": 0, "max_nozzle_temp": 0},
+        ]
+    )
+
+    def described(self) -> dict[str, Any]:
+        return {
+            "auto_refill": False,
+            "active_canvas_id": 0,
+            "active_tray_id": 2,
+            "canvas_list": [
+                {
+                    "canvas_id": 0,
+                    "connected": int(self.connected),
+                    "tray_list": [dict(tray) for tray in self.trays],
+                }
+            ],
+        }
+
+    def answer(self) -> dict[str, Any] | None:
+        """What it says when asked, or None when no reply is sent."""
+        self.questions += 1
+        return self.described() if self.answers else None
 
 
 def _status_payload(sim: PrintSim) -> dict[str, Any]:
@@ -115,6 +226,10 @@ def _status_payload(sim: PrintSim) -> dict[str, Any]:
 class RunningCentauriServer:
     port: int
     starts: list[str]
+    controls: list[str]
+    clients: ClientCount
+    drop_clients: Callable[[], None]
+    """Hang up on every client, as a printer that restarts its network does."""
     _stop: threading.Event
     _thread: threading.Thread
 
@@ -139,10 +254,13 @@ def start_cc1_server(
     sim: PrintSim,
     *,
     start_faults: Sequence[StartFault] = (),
+    control_faults: Sequence[StartFault] = (),
+    history: Sequence[Mapping[str, Any]] = (),
     after_answer: list[Callable[[], None]] | None = None,
     first_push: FirstPush = FirstPush.AT_ONCE,
     print_info: Mapping[str, object] | None = None,
     max_clients: int = CC1_MAX_CLIENTS,
+    canvas: MockCanvas | None = None,
 ) -> RunningCentauriServer:
     """Run SDCP v3 over a real loopback WebSocket for CC1 tests.
 
@@ -155,6 +273,10 @@ def start_cc1_server(
     """
     steps = [] if after_answer is None else after_answer
     starts: list[str] = []
+    controls: list[str] = []
+    clients = ClientCount()
+    serving: list[Any] = []
+    loops: list[asyncio.AbstractEventLoop] = []
     ready = threading.Event()
     stop = threading.Event()
     bound_port: list[int] = []
@@ -165,6 +287,8 @@ def start_cc1_server(
             steps.pop()()
         status = _status_payload(sim)
         status["PrintInfo"].update(print_info or {})
+        if canvas is not None:
+            status["AmsConnectStatus"] = int(canvas.connected)
         await ws.send(_cc1_push("Status", status))
 
     async def push(ws, period: float) -> None:  # noqa: ANN001
@@ -176,9 +300,13 @@ def start_cc1_server(
 
     async def handler(ws) -> None:  # noqa: ANN001
         pushing: list[asyncio.Task[None]] = []
+        clients.enter()
+        serving.append(ws)
         try:
             await answer(ws, pushing)
         finally:
+            serving.remove(ws)
+            clients.leave()
             for task in pushing:
                 task.cancel()
             await asyncio.gather(*pushing, return_exceptions=True)
@@ -190,15 +318,15 @@ def start_cc1_server(
             data = message.get("Data", {})
             cmd = int(data.get("Cmd", -1))
             command_data = data.get("Data", {})
-            ack = 0
+            content: dict[str, Any] = {"Ack": 0}
             if cmd == int(sdcp.Cmd.START_PRINT):
                 fault = _fault_of_next(start_faults, starts)
                 sim.progress()
                 starts.append(sim.state)
                 if fault is StartFault.REFUSE:
-                    ack = 1
+                    content["Ack"] = 1
                 elif fault is StartFault.FILE_NOT_FOUND:
-                    ack = 2
+                    content["Ack"] = 2
                 else:
                     sim.start(command_data["Filename"])
                 if fault is StartFault.CLOSE:
@@ -206,12 +334,32 @@ def start_cc1_server(
                     return
                 if fault is StartFault.SILENCE:
                     continue
-            elif cmd == int(sdcp.Cmd.PAUSE_PRINT):
-                sim.pause()
-            elif cmd == int(sdcp.Cmd.RESUME_PRINT):
-                sim.resume()
-            elif cmd == int(sdcp.Cmd.STOP_PRINT):
-                sim.cancel()
+            elif cmd in _CC1_CONTROLS:
+                name = _CC1_CONTROLS[cmd]
+                fault = _fault_of_next(control_faults, controls)
+                controls.append(name)
+                if fault is StartFault.REFUSE:
+                    content["Ack"] = 1
+                else:
+                    getattr(sim, name)()
+                if fault is StartFault.CLOSE:
+                    await ws.close()
+                    return
+                if fault is StartFault.SILENCE:
+                    continue
+            elif cmd == int(sdcp.Cmd.GET_PRINT_HISTORY):
+                content["HistoryData"] = [task["TaskId"] for task in history]
+            elif cmd == int(sdcp.Cmd.GET_PRINT_HISTORY_DETAIL):
+                content["HistoryDetailList"] = [
+                    dict(task)
+                    for task in history
+                    if task["TaskId"] in command_data["Id"]
+                ]
+            elif cmd == CC1_CANVAS_STATUS:
+                described = None if canvas is None else canvas.answer()
+                if described is None:
+                    continue
+                content = described
             await ws.send(
                 json.dumps(
                     {
@@ -221,7 +369,7 @@ def start_cc1_server(
                             "Cmd": cmd,
                             "RequestID": data.get("RequestID"),
                             "MainboardID": MAINBOARD_ID,
-                            "Data": {"Ack": ack},
+                            "Data": content,
                         },
                     }
                 )
@@ -237,7 +385,15 @@ def start_cc1_server(
             return None
         return connection.respond(HTTPStatus.INTERNAL_SERVER_ERROR, "too many client\n")
 
+    def drop_clients() -> None:
+        async def hang_up() -> None:
+            for ws in list(serving):
+                await ws.close()
+
+        asyncio.run_coroutine_threadsafe(hang_up(), loops[0]).result(10)
+
     async def run() -> None:
+        loops.append(asyncio.get_running_loop())
         try:
             async with serve(
                 handler, "127.0.0.1", 0, compression=None, process_request=admit
@@ -263,7 +419,13 @@ def start_cc1_server(
             "mock Centauri WebSocket failed to start"
         ) from startup_error[0]
     return RunningCentauriServer(
-        port=bound_port[0], starts=starts, _stop=stop, _thread=thread
+        port=bound_port[0],
+        starts=starts,
+        controls=controls,
+        clients=clients,
+        drop_clients=drop_clients,
+        _stop=stop,
+        _thread=thread,
     )
 
 
@@ -317,8 +479,9 @@ CC2_CANCELS: tuple[dict[str, Any], ...] = (
 class SimulatedCC2Broker:
     """The printer behind the broker: takes each publish and answers its topic.
 
-    ``full`` is a printer that already serves all the clients it accepts. It
-    lets another one connect and refuses its registration. ``step`` replaces the
+    ``full`` is a printer that already serves all the clients it accepts, and
+    ``max_clients`` one that fills up. It lets another one connect and refuses its
+    registration. ``step`` replaces the
     usual sub-status, and ``exceptions`` lists the codes of the problems it reports.
     """
 
@@ -329,11 +492,21 @@ class SimulatedCC2Broker:
         start_faults: Sequence[StartFault] = (),
         access_code: str = "mock",
         full: bool = False,
+        max_clients: int | None = None,
+        control_faults: Sequence[StartFault] = (),
+        history: Sequence[Mapping[str, Any]] = (),
+        canvas: MockCanvas | None = None,
     ) -> None:
         self.sim = sim
+        self.canvas = canvas
         self.start_faults = start_faults
         self.access_code = access_code
         self.full = full
+        self.max_clients = max_clients
+        self.control_faults = control_faults
+        self.history = history
+        self.controls: list[str] = []
+        self.clients = ClientCount()
         self.starts: list[str] = []
         self.sessions: list[_CC2Session] = []
         self.step: int | None = None
@@ -356,6 +529,17 @@ class SimulatedCC2Broker:
         monkeypatch.setattr(cc2_transport, "mqtt", library)
         monkeypatch.setattr(cc2_transport, "_fetch_serial", serial)
 
+    def drop_clients(self) -> None:
+        """Lose every client. Each keeps its own idea of being connected."""
+        for session in list(self.sessions):
+            session.disconnect()
+            session.on_disconnect(session)
+
+    def forget_clients(self) -> None:
+        """Answer none of them any more, though they stay on the broker and hear it."""
+        for session in self.sessions:
+            session.forget()
+
     def push(self, *deltas: dict[str, Any]) -> None:
         """Send each partial status to every client, as the firmware does."""
         for session in self.sessions:
@@ -364,6 +548,11 @@ class SimulatedCC2Broker:
                     f"elegoo/{MAINBOARD_ID}/api_status",
                     {"method": 6000, "result": delta},
                 )
+
+    def push_canvas(self) -> None:
+        """Every change of the Canvas is pushed with its whole description."""
+        if self.canvas is not None:
+            self.push({"canvas_info": self.canvas.described()})
 
     def handle(self, method: int, params: dict[str, Any]) -> dict[str, Any] | None:
         """The result of one request, or None when no reply is sent."""
@@ -396,6 +585,27 @@ class SimulatedCC2Broker:
             self.sim.start(params["filename"])
             if fault is not None:
                 return None
+        if method in _CC2_CONTROLS:
+            name = _CC2_CONTROLS[method]
+            fault = _fault_of_next(self.control_faults, self.controls)
+            self.controls.append(name)
+            if fault is StartFault.REFUSE:
+                return {"error_code": 1010}
+            getattr(self.sim, name)()
+            if fault is StartFault.CLOSE:
+                self.drop_clients()
+            if fault is not None:
+                return None
+        if method == _CC2_HISTORY_METHOD:
+            return {
+                "error_code": 0,
+                "history_task_list": [dict(task) for task in self.history],
+            }
+        if method == CC2_CANVAS_STATUS and self.canvas is not None:
+            described = self.canvas.answer()
+            if described is None:
+                return None
+            return {"error_code": 0, "canvas_info": described}
         return {"error_code": 0}
 
 
@@ -409,6 +619,7 @@ class _CC2Session:
     def __init__(self, broker: SimulatedCC2Broker) -> None:
         self._broker = broker
         self._code = ""
+        self._admitted = False
 
     def username_pw_set(self, _username: str, password: str) -> None:
         self._code = password
@@ -426,12 +637,13 @@ class _CC2Session:
     def publish(self, topic: str, body: str, qos: int = 0) -> None:
         request = json.loads(body)
         if topic.endswith("/api_register"):
-            refusal = "too many clients" if self._broker.full else "ok"
+            self._register()
+            refusal = "ok" if self._admitted else "too many clients"
             reply = {"client_id": request["client_id"], "error": refusal}
             serial = topic.removesuffix("/api_register")
             self.deliver(f"{serial}/{request['request_id']}/register_response", reply)
             return
-        if self._broker.full or "method" not in request:
+        if not self._admitted or "method" not in request:
             return
         result = self._broker.handle(request["method"], request["params"])
         if result is None:
@@ -441,6 +653,13 @@ class _CC2Session:
             {"id": request["id"], "method": request["method"], "result": result},
         )
 
+    def _register(self) -> None:
+        limit = self._broker.max_clients
+        room = limit is None or self._broker.clients.now < limit
+        if room and not self._broker.full and not self._admitted:
+            self._admitted = True
+            self._broker.clients.enter()
+
     def deliver(self, topic: str, message: dict[str, Any]) -> None:
         sent = SimpleNamespace(topic=topic, payload=json.dumps(message))
         self.on_message(self, None, sent)
@@ -448,9 +667,20 @@ class _CC2Session:
     def disconnect(self) -> None:
         if self in self._broker.sessions:
             self._broker.sessions.remove(self)
+        self.forget()
+
+    def forget(self) -> None:
+        if self._admitted:
+            self._admitted = False
+            self._broker.clients.leave()
 
     def loop_stop(self) -> None:
         return None
+
+
+_CC1_ACCEPTED = sdcp.parse_message(
+    {"Topic": f"sdcp/response/{MAINBOARD_ID}", "Data": {"Data": {"Ack": 0}}}
+)
 
 
 class FakeCentauriConnection:
@@ -478,24 +708,22 @@ class FakeCentauriConnection:
     async def start_print(self, filename: str, **kwargs: Any) -> Any:
         self.calls.append(("start_print", (filename, kwargs)))
         self.sim.start(filename)
-        return sdcp.parse_message(
-            {"Topic": f"sdcp/response/{MAINBOARD_ID}", "Data": {"Data": {"Ack": 0}}}
-        )
+        return _CC1_ACCEPTED
 
     async def pause(self) -> Any:
         self.calls.append(("pause", None))
         self.sim.pause()
-        return {}
+        return _CC1_ACCEPTED
 
     async def resume(self) -> Any:
         self.calls.append(("resume", None))
         self.sim.resume()
-        return {}
+        return _CC1_ACCEPTED
 
     async def stop(self) -> Any:
         self.calls.append(("stop", None))
         self.sim.cancel()
-        return {}
+        return _CC1_ACCEPTED
 
     async def close(self) -> None:
         self.closed = True

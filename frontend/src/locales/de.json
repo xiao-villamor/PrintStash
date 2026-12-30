@@ -2504,6 +2504,7 @@
   "materials.filamentLanes": "Filamentspuren",
   "materials.lane": "Spur {number}",
   "materials.materialStation": "Materialstation",
+  "materials.canvasUnit": "Canvas {number}",
   "materials.slotInUse": "Aktiv",
   "materials.noSensorReading": "Kein Sensorwert",
   "materials.spoolmanSpoolReference": "Spoolman Nr. {number} (nicht verifiziert)",

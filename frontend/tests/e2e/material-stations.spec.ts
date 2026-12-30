@@ -124,6 +124,37 @@ test.describe("Material stations", () => {
     ).toHaveText([/Slot 1\s*PLA/, /Slot 2\s*empty/, /Slot 3\s*Loaded/, /Slot 4\s*unknown/]);
   });
 
+  test("shows a CFS beside its external spool", async ({ page }) => {
+    await openMaterials(page, "creality_cfs", [
+      { key: "1:A", basis: "tag", material: "PLA", brand: "Creality", color: "#1F6FEB" },
+      { key: "1:B", basis: "unknown", state: "empty" },
+      { key: "1:C", basis: "unknown" },
+      { key: "external", state: "unknown", basis: "declared", material: "TPU" },
+    ]);
+
+    await expect(page.getByRole("region", { name: "CFS 1" }).getByRole("listitem")).toHaveText([
+      /Slot A\s*PLA\s*Creality/,
+      /Slot B\s*empty/,
+      /Slot C\s*Loaded/,
+    ]);
+    await expect(page.getByText("External spool", { exact: true })).toBeVisible();
+    await expect(page.getByText("unknown · TPU")).toBeVisible();
+  });
+
+  test("shows each slot of a Canvas", async ({ page }) => {
+    await openMaterials(page, "elegoo_canvas", [
+      { key: "0:1", basis: "unknown", material: "PLA", brand: "ELEGOO", color: "#1F6FEB" },
+      { key: "0:2", basis: "unknown", state: "empty" },
+      { key: "0:3", basis: "unknown", state: "unknown", material: "PETG", stale: true },
+    ]);
+
+    await expect(page.getByRole("region", { name: "Canvas 1" }).getByRole("listitem")).toHaveText([
+      /Slot 1\s*PLA\s*ELEGOO/,
+      /Slot 2\s*empty/,
+      /Slot 3\s*unknown · PETG · Stale/,
+    ]);
+  });
+
   test("fits a station with 64 long-named slots", async ({ page }) => {
     await openMaterials(
       page,

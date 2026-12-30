@@ -50,9 +50,18 @@ describe("groupSlots", () => {
     ]);
   });
 
-  it("keeps a QIDI Box's external spool out of its bank", () => {
-    const box = aMaterialSlot({ slot_key: "qidi_box:0:1", source: "qidi_box" });
-    const outside = aMaterialSlot({ slot_key: "qidi_box:external", source: "qidi_box" });
+  it("numbers the units of a Canvas from one", () => {
+    const slot = aMaterialSlot({ slot_key: "elegoo_canvas:1:3", source: "elegoo_canvas" });
+    const [bank] = groupSlots([slot]).banks;
+    expect([bank.name, bank.slots[0].label]).toEqual(["Canvas 2", "Slot 3"]);
+  });
+
+  it.each([
+    ["QIDI Box", "qidi_box"],
+    ["CFS", "creality_cfs"],
+  ] as const)("keeps the external spool beside a %s out of its bank", (_name, source) => {
+    const box = aMaterialSlot({ slot_key: `${source}:1:1`, source });
+    const outside = aMaterialSlot({ slot_key: `${source}:external`, source });
     const { banks, external } = groupSlots([outside, box]);
     expect([banks.map(({ slots }) => slots.length), external]).toEqual([[1], [outside]]);
   });

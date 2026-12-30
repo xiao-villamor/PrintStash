@@ -2504,6 +2504,7 @@
   "materials.filamentLanes": "Carriles de filamento",
   "materials.lane": "Carril {number}",
   "materials.materialStation": "Estación de material",
+  "materials.canvasUnit": "Canvas {number}",
   "materials.slotInUse": "En uso",
   "materials.noSensorReading": "Sin lectura de sensor",
   "materials.spoolmanSpoolReference": "Spoolman n.º {number} (sin verificar)",
