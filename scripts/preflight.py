@@ -42,9 +42,11 @@ RULES = (
 PYTHON_RULES = (
     "tests/repo/test_forbidden_imports.py",
     "tests/repo/test_frontend_enums.py",
-    "tests/repo/test_test_hygiene.py",
 )
 """Rules that only Python code can break."""
+
+TEST_RULES = ("tests/repo/test_test_hygiene.py",)
+"""Rules over the text of every backend test."""
 
 MAP_RULES = ("tests/repo/test_first_test.py",)
 """Rules over the workflows that `APP-MAP.md` lists."""
@@ -88,6 +90,8 @@ def plan(changed: list[str], *, types: bool = False, root: Path = ROOT) -> list[
     rules = [*RULES]
     if python:
         rules += PYTHON_RULES
+    if any(path.startswith("backend/tests/") for path in changed):
+        rules += TEST_RULES
     if "APP-MAP.md" in changed:
         rules += MAP_RULES
     checks.append(

@@ -81,6 +81,8 @@ def main() -> int:
         parser.error("--done and --failed read --log")
     if arguments.pid is None and not arguments.done and not arguments.url:
         parser.error("name what ends the wait: --pid, --done or --url")
+    if arguments.url and not arguments.url.startswith(("http://", "https://")):
+        parser.error("--url needs a complete address, such as http://127.0.0.1:8000/")
     if arguments.done and arguments.url:
         parser.error("--done and --url are two different waits")
     deadline = time.monotonic() + arguments.timeout

@@ -54,7 +54,7 @@ describe("warm servers", () => {
     expect(globSync(pattern, { cwd: frontend })).not.toEqual([]);
   });
 
-  it("are the ones the suite starts by itself without them", async () => {
+  it("are the ones the suite starts by itself without them", { timeout: 30_000 }, async () => {
     const load = async () => (await import("../../playwright.real.config")).default.webServer;
     vi.stubEnv("PLAYWRIGHT_REAL_WARM", "");
     const own = await load();

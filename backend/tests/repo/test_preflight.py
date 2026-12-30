@@ -59,6 +59,8 @@ class TestPlan:
 
         assert "test_first_test.py" in rules("APP-MAP.md")
         assert "test_first_test.py" not in rules("docs/README.md")
+        assert "test_test_hygiene.py" in rules("backend/tests/unit/test_new.py")
+        assert "test_test_hygiene.py" not in rules("backend/app/main.py")
         assert "test_forbidden_imports.py" in rules("backend/app/main.py")
         assert "test_forbidden_imports.py" not in rules("frontend/src/main.tsx")
 
@@ -81,7 +83,12 @@ class TestDeclarations:
         [
             (
                 BACKEND_DIR,
-                preflight.RULES + preflight.PYTHON_RULES + preflight.MAP_RULES,
+                [
+                    *preflight.RULES,
+                    *preflight.PYTHON_RULES,
+                    *preflight.TEST_RULES,
+                    *preflight.MAP_RULES,
+                ],
             ),
             (REPO_ROOT / "frontend", preflight.FRONTEND_RULES),
         ],

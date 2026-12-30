@@ -72,8 +72,8 @@ class TestWait:
 
     @pytest.mark.parametrize(
         "arguments",
-        [(), ("--done", "x"), ("--timeout", "1")],
-        ids=["nothing", "no-log", "only-a-limit"],
+        [(), ("--done", "x"), ("--timeout", "1"), ("--url", "localhost/")],
+        ids=["nothing", "no-log", "only-a-limit", "no-address"],
     )
     def test_refuses_a_wait_without_an_end(self, arguments):
         assert _wait(*arguments).returncode == 2
