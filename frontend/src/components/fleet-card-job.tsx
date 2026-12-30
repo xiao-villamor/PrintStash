@@ -21,7 +21,10 @@ export function FleetCardJob({
   return (
     <div className="min-w-0 flex-1 space-y-0.5">
       <p className="text-muted-foreground">{uiText("Current job")}</p>
-      <p className="truncate text-sm font-semibold" title={row?.current_job_name ?? undefined}>
+      <p
+        className="truncate text-sm font-semibold @max-sm/printer-card:line-clamp-2 @max-sm/printer-card:whitespace-normal wrap-anywhere"
+        title={row?.current_job_name ?? undefined}
+      >
         {name}
       </p>
       {(row?.progress != null || finish) && (

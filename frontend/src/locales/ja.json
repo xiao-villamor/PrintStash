@@ -693,7 +693,6 @@
   "Probe heights in millimetres": "プローブ高さ（mm）",
   "Y ↑ / X → (mm)": "Y ↑ / X →（mm）",
   "Z height (mm) · stronger tint marks higher points": "Z高さ（mm） · 色が濃い点ほど高い",
-  "Bed surface": "ビルドプレート表面",
   "Refresh bed mesh": "ベッドメッシュを更新",
   "Measure bed": "ビルドプレートを測定",
   "Measuring bed…": "ビルドプレートを測定中…",
@@ -9592,5 +9591,12 @@
   "fleetCard.moreFilaments": {
     "other": "他{count}本のフィラメント"
   },
-  "fleetCard.next": "次"
+  "fleetCard.next": "次",
+  "thermal.heatingTo": "現在 {hotend} / {bed} °C",
+  "macros.onlyFilamentChange": "印刷中に選べるのは M600（フィラメント交換）だけです。",
+  "macros.waitForPrint": "マクロは印刷の一時停止中または終了後に選べます。",
+  "printer.cancelPrint": "印刷を中止…",
+  "bedMesh.unevenBy": "高低差 {value} mm",
+  "bedMesh.view": "メッシュを表示",
+  "Bed mesh": "ベッドメッシュ"
 }

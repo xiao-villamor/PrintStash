@@ -705,7 +705,6 @@
   "Probe heights in millimetres": "Alturas de sondeo en milímetros",
   "Y ↑ / X → (mm)": "Y ↑ / X → (mm)",
   "Z height (mm) · stronger tint marks higher points": "Altura en Z (mm) · un color más intenso indica puntos más altos",
-  "Bed surface": "Superficie de la cama",
   "Refresh bed mesh": "Actualizar malla de la cama",
   "Measure bed": "Medir la cama",
   "Measuring bed…": "Midiendo la cama…",
@@ -9712,5 +9711,12 @@
     "one": "{count} filamento más",
     "other": "{count} filamentos más"
   },
-  "fleetCard.next": "Siguiente"
+  "fleetCard.next": "Siguiente",
+  "thermal.heatingTo": "Ahora {hotend} / {bed} °C",
+  "macros.onlyFilamentChange": "Mientras imprime solo se puede elegir M600 (cambio de filamento).",
+  "macros.waitForPrint": "Las macros se pueden elegir cuando la impresión se pausa o termina.",
+  "printer.cancelPrint": "Cancelar impresión…",
+  "bedMesh.unevenBy": "Desnivel de {value} mm",
+  "bedMesh.view": "Ver malla",
+  "Bed mesh": "Malla de la cama"
 }

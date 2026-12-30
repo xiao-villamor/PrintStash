@@ -18,6 +18,11 @@
   padding: 18px 20px;
 }
 
+.printer-desk-fill {
+  display: flex;
+  flex-direction: column;
+}
+
 .printer-desk-heading {
   display: flex;
   flex-wrap: wrap;
@@ -150,8 +155,7 @@
   border-bottom: 1px solid var(--border);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
-  .printer-workbench-column {
+.printer-workbench:is([data-layout="bambu"], [data-layout="telemetry"]) .printer-workbench-column {
   gap: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-popover);
@@ -159,13 +163,12 @@
   background: var(--card);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
-  .printer-desk-section {
+.printer-workbench:is([data-layout="bambu"], [data-layout="telemetry"]) .printer-desk-section {
   border: 0;
   background: transparent;
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
+.printer-workbench:is([data-layout="bambu"], [data-layout="telemetry"])
   .printer-desk-section
   + .printer-desk-section {
   border-top: 1px solid var(--border);
@@ -175,6 +178,10 @@
   .printer-desk-heading {
   min-height: 42px;
   background: color-mix(in srgb, var(--muted) 45%, var(--card));
+}
+
+.printer-workbench[data-layout="klipper"] .printer-desk-heading {
+  padding-block: 4px;
 }
 
 .printer-tuning-row {
@@ -261,19 +268,73 @@
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   }
 
-  .printer-workbench[data-layout="klipper"] > :last-child {
-    grid-column: 1 / -1;
+  .printer-workbench[data-layout="klipper"] {
+    align-items: stretch;
+    grid-template-areas:
+      "job toolhead"
+      "temperatures tuning"
+      "temperatures filament"
+      "machine machine";
+  }
+
+  .printer-workbench[data-layout="klipper"]:has(> [data-panel="macros"]) {
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-areas:
+      "job toolhead"
+      "temperatures tuning"
+      "temperatures filament"
+      "temperatures macros"
+      "console machine";
+  }
+
+  .printer-workbench > [data-panel="job"] {
+    grid-area: job;
+  }
+
+  .printer-workbench > [data-panel="toolhead"] {
+    grid-area: toolhead;
+  }
+
+  .printer-workbench > [data-panel="temperatures"] {
+    grid-area: temperatures;
+  }
+
+  .printer-workbench > [data-panel="tuning"] {
+    grid-area: tuning;
+  }
+
+  .printer-workbench > [data-panel="filament"] {
+    grid-area: filament;
+  }
+
+  .printer-workbench > [data-panel="macros"] {
+    grid-area: macros;
+  }
+
+  .printer-workbench > [data-panel="console"] {
+    grid-area: console;
+  }
+
+  .printer-workbench > [data-panel="machine"] {
+    grid-area: machine;
   }
 }
 
 @container page (min-width: 1440px) {
   .printer-workbench[data-layout="klipper"] {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.67fr);
+    grid-template-areas:
+      "job toolhead machine"
+      "temperatures tuning machine"
+      "temperatures filament machine";
   }
 
-  .printer-workbench[data-layout="klipper"] > :last-child {
-    grid-column: auto;
-    grid-template-columns: minmax(0, 1fr);
+  .printer-workbench[data-layout="klipper"]:has(> [data-panel="macros"]) {
+    grid-template-areas:
+      "job toolhead machine"
+      "temperatures tuning console"
+      "temperatures filament console"
+      "temperatures macros console";
   }
 
   .printer-workbench[data-layout="overview"] {

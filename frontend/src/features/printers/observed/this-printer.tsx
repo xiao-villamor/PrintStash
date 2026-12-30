@@ -33,6 +33,26 @@ function Fact({ label, value, copy }: { label: string; value: string; copy?: Obs
   );
 }
 
+export function PrinterAddress({ printer }: { printer: PrinterRead }) {
+  const t = useObservedText();
+  if (!t) return null;
+  const address = providerAddress(printer);
+  return (
+    <span className="flex items-center gap-1">
+      <span className="min-w-0 wrap-anywhere">{address.replace(/^https?:\/\//, "")}</span>
+      <Button
+        size="icon-sm"
+        className="size-6"
+        variant="ghost"
+        aria-label={t("device.copy", { label: t("device.address") })}
+        onClick={() => void copyValue(address)}
+      >
+        <Copy className="size-4" aria-hidden="true" />
+      </Button>
+    </span>
+  );
+}
+
 /** What someone needs at hand about this machine when it misbehaves or is set up again. */
 export function ThisPrinter({
   printer,

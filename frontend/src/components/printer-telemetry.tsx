@@ -72,14 +72,14 @@ export function HeaterChart({
   const ticks = [max, (max + min) / 2, min];
 
   return (
-    <figure aria-label={uiText("Heater history")} className="space-y-2">
+    <figure aria-label={uiText("Heater history")} className="flex flex-1 flex-col gap-2">
       {series.map((entry) => {
         const id = `${plotId}-${entry.id}`;
         const current = finiteReading(entry.readings?.temperature);
         const target = finiteReading(entry.readings?.target);
         const last = entry.observed.at(-1);
         return (
-          <div key={entry.id} className="printer-heater-lane border-b border-border pb-2">
+          <div key={entry.id} className="printer-heater-lane flex-1 border-b border-border pb-2">
             <dl className="min-w-0 space-y-0.5">
               <dt>
                 <button
@@ -113,7 +113,12 @@ export function HeaterChart({
               )}
               {renderTarget && <dd className="pt-1">{renderTarget(entry.id)}</dd>}
             </dl>
-            <div id={id} role="group" aria-label={entry.label} className="printer-heater-plot h-16">
+            <div
+              id={id}
+              role="group"
+              aria-label={entry.label}
+              className="printer-heater-plot min-h-16 self-stretch"
+            >
               <div
                 aria-hidden="true"
                 className="flex flex-col justify-between text-end font-mono text-xs text-muted-foreground"

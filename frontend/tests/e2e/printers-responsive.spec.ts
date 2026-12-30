@@ -405,7 +405,7 @@ test.describe("Touch fleet", () => {
     await page.evaluate(() => document.fonts.ready);
     for (const width of [768, 1024, 412, 320]) {
       await page.setViewportSize({ width, height: 1024 });
-      for (const name of ["Trabajo actual", "Ventilador de capa"]) {
+      for (const name of ["Trabajo actual", "Ventilador"]) {
         const label = card.getByText(name, { exact: true });
         await expect(label).toBeVisible();
         expect(await label.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(

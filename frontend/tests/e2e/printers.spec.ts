@@ -1428,6 +1428,23 @@ test.describe("printer workbench", () => {
     expect(problems).toEqual([]);
 
     await page.screenshot({ path: test.info().outputPath("klipper-workbench.png") });
+    const edges = async (name: string) => {
+      const { y, bottom, x, right } = await boxOf(page.getByRole("region", { name, exact: true }));
+      return { top: Math.round(y), bottom: Math.round(bottom), left: x, right };
+    };
+    const [current, toolhead, machine] = await Promise.all(
+      ["Current job", "Toolhead", "Machine"].map(edges),
+    );
+    const [heat, tuned, macros, output] = await Promise.all(
+      ["Temperatures", "Print tuning", "Macros", "Console"].map(edges),
+    );
+    const span = ({ top, bottom }: typeof current) => ({ top, bottom });
+    expect([span(toolhead), span(machine)]).toEqual([span(current), span(current)]);
+    expect([tuned.top, output.top]).toEqual([heat.top, heat.top]);
+    expect([macros.bottom, output.bottom]).toEqual([heat.bottom, heat.bottom]);
+    const pause = await boxOf(job.getByRole("button", { name: "Pause", exact: true }));
+    const cancel = await boxOf(job.getByRole("button", { name: "Cancel print…" }));
+    expect(cancel.x - pause.right).toBeGreaterThan(300);
     update({ print_stats: { state: "standby" } });
     const presets = thermal.getByRole("group", { name: "Material preset" });
     const petg = presets.getByRole("radio", { name: "PETG 240 / 80 °C" });
@@ -1615,7 +1632,7 @@ test.describe("printer workbench", () => {
       "transform",
       "matrix(-0.707107, 0.707107, -0.707107, -0.707107, 0, 0)",
     );
-    for (const panel of ["Toolhead", "Print tuning", "Bed surface"]) {
+    for (const panel of ["Toolhead", "Print tuning", "Bed mesh"]) {
       await expect(page.getByRole("region", { name: panel })).toHaveCount(0);
     }
     await expect(page.getByRole("spinbutton", { name: "Hotend target" })).toHaveCount(0);

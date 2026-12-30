@@ -96,7 +96,7 @@ export function FleetPrinterCard({
             <div className="flex min-w-0 flex-1 flex-col gap-2 px-4 py-3.5 text-xs">
               <div className="min-w-0 space-y-0.5">
                 <div className="flex min-w-0 items-center justify-between gap-3">
-                  <Heading className="min-w-0 truncate text-lg leading-tight font-semibold tracking-tight">
+                  <Heading className="min-w-0 truncate @max-sm/printer-card:line-clamp-2 @max-sm/printer-card:whitespace-normal text-lg leading-tight font-semibold tracking-tight">
                     <Link
                       href={`/printers/${printer.id}`}
                       title={printer.name}

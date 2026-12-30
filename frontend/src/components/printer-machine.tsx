@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { MoonrakerSpoolReference } from "@/components/printer-material-observation";
 import { stationSpoolReference } from "@/features/printers/spool-display";
@@ -40,16 +40,24 @@ export function MachineIdentity({
   printer,
   status,
   nozzle,
+  address,
   summary,
+  children,
 }: {
   printer: PrinterRead;
   status: string;
   nozzle: number | null | undefined;
+  address?: ReactNode;
   summary?: { live: boolean; chamber?: number; cardPresent?: boolean; openSettings?: () => void };
+  children?: ReactNode;
 }) {
   const model = printer.model_name || printer.detected_model;
   return (
-    <section className="printer-desk-section" aria-label={uiText("Machine")}>
+    <section
+      className="printer-desk-section content-start"
+      data-panel="machine"
+      aria-label={uiText("Machine")}
+    >
       <div className="printer-desk-heading">
         <h2>{uiText("Machine")}</h2>
         {summary && (
@@ -77,6 +85,7 @@ export function MachineIdentity({
                 <span>{uiText("{value1} mm", { value1: formatNumber(nozzle) })}</span>
               </>
             )}
+            {address}
           </div>
         </div>
         {summary?.openSettings && (
@@ -114,6 +123,7 @@ export function MachineIdentity({
           )}
         </dl>
       )}
+      {children}
     </section>
   );
 }

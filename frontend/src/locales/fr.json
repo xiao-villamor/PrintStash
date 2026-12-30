@@ -705,7 +705,6 @@
   "Probe heights in millimetres": "Hauteurs de palpage en millimètres",
   "Y ↑ / X → (mm)": "Y ↑ / X → (mm)",
   "Z height (mm) · stronger tint marks higher points": "Hauteur Z (mm) · une teinte plus soutenue indique un point plus haut",
-  "Bed surface": "Surface du plateau",
   "Refresh bed mesh": "Actualiser le maillage du plateau",
   "Measure bed": "Mesurer le plateau",
   "Measuring bed…": "Mesure du plateau…",
@@ -9712,5 +9711,12 @@
     "one": "{count} autre filament",
     "other": "{count} autres filaments"
   },
-  "fleetCard.next": "Suivant"
+  "fleetCard.next": "Suivant",
+  "thermal.heatingTo": "Actuellement {hotend} / {bed} °C",
+  "macros.onlyFilamentChange": "Pendant l’impression, seul M600 (changement de filament) est disponible.",
+  "macros.waitForPrint": "Les macros sont disponibles quand l’impression est en pause ou terminée.",
+  "printer.cancelPrint": "Annuler l’impression…",
+  "bedMesh.unevenBy": "Écart de hauteur de {value} mm",
+  "bedMesh.view": "Voir le maillage",
+  "Bed mesh": "Maillage du plateau"
 }

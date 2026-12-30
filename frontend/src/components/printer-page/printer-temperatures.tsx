@@ -2,6 +2,7 @@ import { HeaterTarget, ThermalPresets } from "@/components/printer-controls";
 import { HeaterChart, PartCoolingFan } from "@/components/printer-telemetry";
 import type { printerControlAvailability } from "@/features/printers/controls";
 import { NozzleReadings } from "@/features/printers/observed";
+import { finiteReading } from "@/features/printers/telemetry";
 import { uiText } from "@/lib/locale";
 import type { PrinterRead } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
@@ -23,7 +24,11 @@ export function PrinterTemperatures({
 }) {
   const heats = availability.moonraker && printer.access.can_control;
   return (
-    <section className="printer-desk-section" aria-label={uiText("Temperatures")}>
+    <section
+      className="printer-desk-section printer-desk-fill"
+      data-panel="temperatures"
+      aria-label={uiText("Temperatures")}
+    >
       <div className="printer-desk-heading">
         <h2>{uiText("Temperatures")}</h2>
         {printer.provider === "bambu_lan" && (
@@ -64,6 +69,10 @@ export function PrinterTemperatures({
         <ThermalPresets
           disabled={!availability.idle || commands.busy}
           activePrint={printing}
+          targets={{
+            hotend: finiteReading(snapshot.extruder?.target),
+            bed: finiteReading(snapshot.heater_bed?.target),
+          }}
           preheat={commands.preheat}
           cooldown={commands.cooldown}
           pending={commands.pending === "thermal-presets"}

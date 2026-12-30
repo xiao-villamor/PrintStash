@@ -1,10 +1,11 @@
+import { PrinterConsole } from "@/components/printer-console";
 import { PrinterControls } from "@/components/printer-controls";
 import { PrinterRecentRuns } from "@/components/printer-file-history";
 import { printerControlAvailability } from "@/features/printers/controls";
 import { PrintFailureNotice } from "@/features/printers/failure-alerts";
 import type { PrinterRead } from "@/types";
 import { PrinterCurrentWork } from "./printer-current-work";
-import { PrinterStatusRail } from "./printer-status-rail";
+import { PrinterMachinePanel, PrinterStatusRail } from "./printer-status-rail";
 import { PrinterTemperatures } from "./printer-temperatures";
 import type { PrinterCameras } from "./use-printer-cameras";
 import type { PrinterCommands } from "./use-printer-commands";
@@ -35,56 +36,39 @@ export function PrinterStatusTab({
 }) {
   const availability = printerControlAvailability(printer, telemetry.snapshot, telemetry.live);
   const bambu = printer.provider === "bambu_lan";
-  const rail = (
-    <PrinterStatusRail
+  const currentWork = (
+    <PrinterCurrentWork
       printer={printer}
       telemetry={telemetry}
-      machine={machine}
+      work={work}
       commands={commands}
+      availability={availability}
       tabs={tabs}
+      onAddJob={onAddJob}
+      notice={
+        <PrintFailureNotice
+          printer={printer}
+          printing={work.hasActivePrint}
+          canDismiss={printer.access.can_control}
+          onOpenCamera={cameras.canView ? () => tabs.open("cameras") : undefined}
+        />
+      }
     />
   );
-  return (
-    <div
-      className="printer-workbench"
-      data-layout={bambu ? "bambu" : availability.moonraker ? "klipper" : "overview"}
-    >
-      {bambu && rail}
-      <div className="printer-workbench-column">
-        <PrinterCurrentWork
-          printer={printer}
-          telemetry={telemetry}
-          work={work}
-          commands={commands}
-          availability={availability}
-          tabs={tabs}
-          onAddJob={onAddJob}
-          notice={
-            <PrintFailureNotice
-              printer={printer}
-              printing={work.hasActivePrint}
-              canDismiss={printer.access.can_control}
-              onOpenCamera={cameras.canView ? () => tabs.open("cameras") : undefined}
-            />
-          }
-        />
-        <PrinterTemperatures
-          printer={printer}
-          telemetry={telemetry}
-          commands={commands}
-          availability={availability}
-          printing={work.activeState !== null}
-        />
-        {bambu && (
-          <PrinterRecentRuns
-            printerId={printer.id}
-            jobs={work.jobs}
-            inventory={work.inventory}
-            jobsHref={tabs.hrefFor("jobs")}
-          />
-        )}
-      </div>
-      {availability.moonraker && (
+  const temperatures = (
+    <PrinterTemperatures
+      printer={printer}
+      telemetry={telemetry}
+      commands={commands}
+      availability={availability}
+      printing={work.activeState !== null}
+    />
+  );
+  if (availability.moonraker)
+    return (
+      <div className="printer-workbench" data-layout="klipper">
+        {currentWork}
+        {temperatures}
         <PrinterControls
           printer={printer}
           snapshot={telemetry.snapshot}
@@ -100,7 +84,48 @@ export function PrinterStatusTab({
           }
           run={commands.run}
         />
-      )}
+        {printer.access.can_admin && (
+          <PrinterConsole
+            key={printer.id}
+            printerId={printer.id}
+            live={telemetry.live}
+            busy={commands.busy}
+            printing={work.activeState === "printing"}
+          />
+        )}
+        <PrinterMachinePanel
+          printer={printer}
+          telemetry={telemetry}
+          machine={machine}
+          commands={commands}
+          tabs={tabs}
+        />
+      </div>
+    );
+  const rail = (
+    <PrinterStatusRail
+      printer={printer}
+      telemetry={telemetry}
+      machine={machine}
+      commands={commands}
+      tabs={tabs}
+    />
+  );
+  return (
+    <div className="printer-workbench" data-layout={bambu ? "bambu" : "overview"}>
+      {bambu && rail}
+      <div className="printer-workbench-column">
+        {currentWork}
+        {temperatures}
+        {bambu && (
+          <PrinterRecentRuns
+            printerId={printer.id}
+            jobs={work.jobs}
+            inventory={work.inventory}
+            jobsHref={tabs.hrefFor("jobs")}
+          />
+        )}
+      </div>
       {!bambu && rail}
     </div>
   );

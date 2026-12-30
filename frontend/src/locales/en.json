@@ -705,7 +705,6 @@
   "Probe heights in millimetres": "Probe heights in millimetres",
   "Y ↑ / X → (mm)": "Y ↑ / X → (mm)",
   "Z height (mm) · stronger tint marks higher points": "Z height (mm) · stronger tint marks higher points",
-  "Bed surface": "Bed surface",
   "Refresh bed mesh": "Refresh bed mesh",
   "Measure bed": "Measure bed",
   "Measuring bed…": "Measuring bed…",
@@ -9712,5 +9711,12 @@
     "one": "{count} more filament",
     "other": "{count} more filaments"
   },
-  "fleetCard.next": "Next"
+  "fleetCard.next": "Next",
+  "thermal.heatingTo": "Now {hotend} / {bed} °C",
+  "macros.onlyFilamentChange": "While it prints, only M600 (filament change) can be chosen.",
+  "macros.waitForPrint": "Macros can be chosen when the print pauses or ends.",
+  "printer.cancelPrint": "Cancel print…",
+  "bedMesh.unevenBy": "Uneven by {value} mm",
+  "bedMesh.view": "View mesh",
+  "Bed mesh": "Bed mesh"
 }

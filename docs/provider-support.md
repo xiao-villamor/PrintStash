@@ -1096,7 +1096,7 @@ missing. A dedicated chamber sensor takes priority over a chamber heater,
 including at 0 °C. SV08, SV08 MAX and Zero use the part cooling channel
 `fan0` when the standard fan is absent.
 
-Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. **Refresh macros** reloads the list after a Klipper configuration change.
+Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. While the printer prints, only `M600` can be chosen from the list. The others come back when the print pauses or ends. **Refresh macros** reloads the list after a Klipper configuration change.
 
 Support level: stable.
 
@@ -1115,8 +1115,8 @@ Current behavior:
 - part-cooling fan (0–100%), print speed (50–150%) and extrusion flow
   (50–150%) tuning on ready, printing, and paused machines. Fan tuning
   requires a configured Klipper `fan`.
-- Bed surface inspection on the printer dashboard when Klipper reports
-  an active mesh, including the probe grid, profile, extents and height variation
+- how uneven the bed is, on the printer dashboard, when Klipper reports an
+  active mesh. **View mesh** opens the probe grid, profile and extents
 - Measure bed for Control operators on a ready, idle printer with X, Y and Z
   homed, a configured Klipper bed mesh and an automatic probe. Clear the bed
   before confirming. The measured mesh becomes active for the current firmware

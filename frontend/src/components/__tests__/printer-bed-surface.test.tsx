@@ -62,12 +62,17 @@ async function openMeasurement() {
   return screen.getByRole("dialog", { name: "Measure bed" });
 }
 
+async function openMesh() {
+  await userEvent.click(await screen.findByRole("button", { name: "View mesh" }));
+}
+
 describe("printer bed surface", () => {
   it("reads the real mesh as a numeric top view", async () => {
     renderApp(<PrinterBedSurface printerId={8} />, {
       routes: { [bedMeshPath]: () => json(activeMesh) },
     });
-    const table = await screen.findByRole("table", { name: "Probe heights in millimetres" });
+    await openMesh();
+    const table = screen.getByRole("table", { name: "Probe heights in millimetres" });
     const [header, back, front] = within(table).getAllByRole("row");
 
     expect(
@@ -118,7 +123,7 @@ describe("printer bed surface", () => {
     refresh.focus();
     await userEvent.keyboard("{Enter}");
 
-    expect(await screen.findByRole("table")).toBeInTheDocument();
+    expect(await screen.findByText("Uneven by 0.09 mm")).toBeInTheDocument();
     expect(
       app.requestsWithMethod("GET").filter(({ url }) => url.endsWith("/bed-mesh")),
     ).toHaveLength(2);
@@ -139,7 +144,7 @@ describe("printer bed surface", () => {
       routes: automaticBed,
     });
 
-    const section = within(screen.getByRole("region", { name: "Bed surface" }));
+    const section = within(screen.getByRole("region", { name: "Bed mesh" }));
     expect(await section.findByText("No active bed mesh.")).toBeInTheDocument();
     expect(await section.findByRole("button", { name: "Measure bed" })).toBeEnabled();
     expect(section.getByRole("button", { name: "Refresh bed mesh" })).toBeEnabled();
@@ -244,7 +249,7 @@ describe("printer bed surface", () => {
       routes: { ...automaticBed, [measurementPost]: () => receipt.promise },
     });
 
-    const section = within(screen.getByRole("region", { name: "Bed surface" }));
+    const section = within(screen.getByRole("region", { name: "Bed mesh" }));
     const dialog = await openMeasurement();
     await userEvent.click(within(dialog).getByRole("button", { name: "Measure bed" }));
 
@@ -258,10 +263,7 @@ describe("printer bed surface", () => {
     });
     expect(app.requestsWithMethod("POST")).toHaveLength(1);
     receipt.resolve(json(activeMesh));
-    expect(
-      await screen.findByRole("table", { name: "Probe heights in millimetres" }),
-    ).toBeVisible();
-    expect(screen.getByText("0.09 mm")).toBeVisible();
+    expect(await section.findByText("Uneven by 0.09 mm")).toBeVisible();
     expect(section.getByText("Bed measured")).toBeVisible();
     expect(screen.queryByText("Measuring bed…")).not.toBeInTheDocument();
   });
@@ -288,7 +290,7 @@ describe("printer bed surface", () => {
       routes: { ...automaticBed, [measurementPost]: fail },
     });
 
-    const section = within(screen.getByRole("region", { name: "Bed surface" }));
+    const section = within(screen.getByRole("region", { name: "Bed mesh" }));
     const dialog = await openMeasurement();
     await userEvent.click(within(dialog).getByRole("button", { name: "Measure bed" }));
 
@@ -299,7 +301,7 @@ describe("printer bed surface", () => {
     app.route({ [bedMeshPath]: () => json(activeMesh) });
     await userEvent.click(section.getByRole("button", { name: "Refresh bed mesh" }));
 
-    expect(await screen.findByRole("table")).toBeVisible();
+    expect(await section.findByText("Uneven by 0.09 mm")).toBeVisible();
     await waitFor(() => expect(section.getByRole("button", { name: "Measure bed" })).toBeEnabled());
     expect(app.requestsWithMethod("POST")).toHaveLength(1);
   });

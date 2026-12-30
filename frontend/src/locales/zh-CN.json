@@ -693,7 +693,6 @@
   "Probe heights in millimetres": "探测高度（mm）",
   "Y ↑ / X → (mm)": "Y ↑ / X →（mm）",
   "Z height (mm) · stronger tint marks higher points": "Z 高度（mm）· 颜色越深，测点越高",
-  "Bed surface": "热床表面",
   "Refresh bed mesh": "刷新热床网格",
   "Measure bed": "测量热床",
   "Measuring bed…": "正在测量热床…",
@@ -9592,5 +9591,12 @@
   "fleetCard.moreFilaments": {
     "other": "另外 {count} 种耗材"
   },
-  "fleetCard.next": "下一个"
+  "fleetCard.next": "下一个",
+  "thermal.heatingTo": "当前 {hotend} / {bed} °C",
+  "macros.onlyFilamentChange": "打印时只能选择 M600（更换耗材）。",
+  "macros.waitForPrint": "打印暂停或结束后才能选择宏。",
+  "printer.cancelPrint": "取消打印…",
+  "bedMesh.unevenBy": "高低差 {value} mm",
+  "bedMesh.view": "查看网格",
+  "Bed mesh": "热床网格"
 }

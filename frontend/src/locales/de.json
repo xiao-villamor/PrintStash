@@ -705,7 +705,6 @@
   "Probe heights in millimetres": "Messhöhen in Millimetern",
   "Y ↑ / X → (mm)": "Y ↑ / X → (mm)",
   "Z height (mm) · stronger tint marks higher points": "Z-Höhe (mm) · kräftigere Färbung kennzeichnet höhere Punkte",
-  "Bed surface": "Druckbettoberfläche",
   "Refresh bed mesh": "Druckbett-Messraster aktualisieren",
   "Measure bed": "Druckbett vermessen",
   "Measuring bed…": "Druckbett wird vermessen …",
@@ -9712,5 +9711,12 @@
     "one": "{count} weiteres Filament",
     "other": "{count} weitere Filamente"
   },
-  "fleetCard.next": "Als Nächstes"
+  "fleetCard.next": "Als Nächstes",
+  "thermal.heatingTo": "Jetzt {hotend} / {bed} °C",
+  "macros.onlyFilamentChange": "Während des Drucks ist nur M600 (Filamentwechsel) wählbar.",
+  "macros.waitForPrint": "Makros sind wählbar, wenn der Druck pausiert oder endet.",
+  "printer.cancelPrint": "Druck abbrechen…",
+  "bedMesh.unevenBy": "{value} mm Höhenunterschied",
+  "bedMesh.view": "Raster ansehen",
+  "Bed mesh": "Druckbett-Messraster"
 }

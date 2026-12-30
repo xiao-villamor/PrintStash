@@ -119,6 +119,9 @@ independent task, table or editable group. Never wrap each row in a shadowed
   in `src/components/printer-detail.css`. Keep the reading or job next to the
   relevant controls. Give sibling sections equal treatment. Keep live state
   visible while changing the time window.
+  The Klipper layout gives each section a `data-panel` area, so sections in a
+  row start and end on the same lines. Mark the one that takes the spare height
+  with `printer-desk-fill`.
 - **Inspector.** Use `InspectorSection` and `PropertyList` from
   `src/components/model-detail/inspector-section.tsx`. Align labels and values.
   Keep a missing editable property in place with the action that fills it.
