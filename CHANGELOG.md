@@ -36,6 +36,7 @@
 
 ### Fixed
 
+- **Files sent without a start.** A file that was only sent to a printer, or whose upload failed, no longer counts as a print in statistics, filters and model pages. Reports are worked out again once after the update.
 - **Notifications after a network cut.** A notification sent while the network was down is tried again later. Before, PrintStash discarded it if it could not look up the address.
 - **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed. Without Developer Mode a start is refused before the file is sent.
 - **Part fan of a Sovol SV08 or Zero.** PrintStash showed the fan and refused to change its speed.
