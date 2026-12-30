@@ -55,5 +55,7 @@
   "denied.title": "Votre compte ne peut pas confirmer ce plateau",
   "denied.how": "Demandez l’autorisation d’imprimer sur cette imprimante.",
   "unreachable.title": "Pas de connexion à PrintStash",
-  "unreachable.how": "Vérifiez le réseau du téléphone. L’écran se met à jour au retour de la connexion."
+  "unreachable.how": "Vérifiez le réseau du téléphone. L’écran se met à jour au retour de la connexion.",
+  "limited.title": "Trop de requêtes",
+  "limited.how": "L’écran réessaie tout seul dans un instant."
 }

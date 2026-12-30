@@ -35,6 +35,7 @@ from app.modules.identity.printer_rbac import (
     require_printer_role,
     role_allows,
 )
+from app.modules.identity.rbac import accessible_live_model_ids_stmt
 from app.modules.printing import fleet, job_names, observations, print_reviews
 from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
 from app.modules.printing.fleet_summary import fleet_summary
@@ -140,19 +141,26 @@ class Visit:
 
     printer: Printer
     user: User | None
+    reader: User | None
+    """Whose Library access decides what is shown. An open label shows it to anybody."""
 
 
-def visit(session: Session, token: str, user: User | None) -> Visit:
+def visit(
+    session: Session, token: str, user: User | None, *, writes: bool = False
+) -> Visit:
     """Let the holder of a label in. A label that does not work is always a 404.
 
     A signed-in person who may not print there uses an open label like anybody else,
     so what they do is not recorded as theirs.
     """
-    found = session.exec(
+    label = (
         select(PrinterBedLabel.access, Printer)
         .join(Printer, col(PrinterBedLabel.printer_id) == col(Printer.id))
         .where(PrinterBedLabel.token_hash == token_digest(token), live(Printer))
-    ).first()
+    )
+    if writes:
+        label = label.with_for_update(of=PrinterBedLabel)
+    found = session.exec(label).first()
     if found is None:
         raise _not_found()
     access, printer = found
@@ -163,7 +171,28 @@ def visit(session: Session, token: str, user: User | None) -> Visit:
         if user is None:
             raise SignInRequired
         raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
-    return Visit(printer, user if may_print else None)
+    asks = access is BedLabelAccess.ACCOUNT
+    return Visit(printer, user if may_print else None, user if asks else None)
+
+
+def _visit_to_write(session: Session, token: str, user: User | None) -> Visit:
+    """Decide again inside the write: the label or the account may have ended since.
+
+    The label stays locked, so it cannot be withdrawn before the confirmation counts.
+    """
+    signed_in = None if user is None else (stored_id(user), user.auth_version)
+    begin_write(session, immediate=True)
+    session.expire_all()
+    if signed_in is None:
+        return visit(session, token, None, writes=True)
+    account = session.get(User, signed_in[0])
+    works = (
+        account is not None
+        and account.is_active
+        and account.deleted_at is None
+        and account.auth_version == signed_in[1]
+    )
+    return visit(session, token, account if works else None, writes=True)
 
 
 def _on_the_bed(session: Session, printer: Printer) -> list[PrintJob]:
@@ -189,23 +218,31 @@ def _ended(job: PrintJob) -> BedPrintEnd:
     return BedPrintEnd.UNKNOWN if job.error in _UNSEEN_ENDS else BedPrintEnd.FAILED
 
 
-def _images(session: Session, jobs: Iterable[PrintJob]) -> dict[int, Model]:
-    """The Models that have a picture, by ID."""
-    models = session.exec(
-        select(Model).where(
-            col(Model.id).in_({job.model_id for job in jobs}),
-            live(Model),
-            col(Model.cover_filename).is_not(None)
-            | col(Model.thumbnail_file_id).is_not(None),
-        )
+def _images(
+    session: Session, reader: User | None, jobs: Iterable[PrintJob]
+) -> dict[int, Model]:
+    """The Models with a picture that *reader* may see, by ID. No reader sees all."""
+    models = select(Model).where(
+        col(Model.id).in_({job.model_id for job in jobs}),
+        live(Model),
+        col(Model.cover_filename).is_not(None)
+        | col(Model.thumbnail_file_id).is_not(None),
     )
-    return {stored_id(model): model for model in models}
+    if reader is not None:
+        models = models.where(
+            col(Model.id).in_(accessible_live_model_ids_stmt(session, reader))
+        )
+    return {stored_id(model): model for model in session.exec(models)}
 
 
-def describe(session: Session, printer: Printer) -> BedRead:
+def describe(session: Session, visitor: Visit) -> BedRead:
+    printer, reader = visitor.printer, visitor.reader
     printer_id = stored_id(printer)
     summary = fleet_summary(
-        session, {printer_id}, snapshots=observations.snapshots(session, {printer_id})
+        session,
+        {printer_id},
+        snapshots=observations.snapshots(session, {printer_id}),
+        reader=reader,
     )
     [board] = FleetSummary.model_validate(summary).printers
     ended = _on_the_bed(session, printer)
@@ -215,7 +252,7 @@ def describe(session: Session, printer: Printer) -> BedRead:
         else session.get_one(PrintJob, board.next_job_id)
     )
     shown = ended if upcoming is None else [*ended, upcoming]
-    images = _images(session, shown)
+    images = _images(session, reader, shown)
     return BedRead(
         printer_name=printer.name,
         status=printer.status,
@@ -225,15 +262,18 @@ def describe(session: Session, printer: Printer) -> BedRead:
         remaining_minutes=board.remaining_minutes,
         paused_queue=board.drain_mode,
         maintenance=board.maintenance,
-        prints=_prints(session, ended, images),
+        prints=_prints(session, reader, ended, images),
         next_print=_next(board, upcoming, images),
     )
 
 
 def _prints(
-    session: Session, ended: list[PrintJob], images: Mapping[int, Model]
+    session: Session,
+    reader: User | None,
+    ended: list[PrintJob],
+    images: Mapping[int, Model],
 ) -> list[BedPrint]:
-    files = job_names.job_files(session, None, ended)
+    files = job_names.job_files(session, reader, ended)
     reviews = print_reviews.for_jobs(
         session, {stored_id(job): print_reviews.Run.of(job) for job in ended}
     )
@@ -269,33 +309,37 @@ def _next(
     )
 
 
-def pictured(session: Session, printer: Printer, job_id: int) -> Model:
+def pictured(session: Session, visitor: Visit, job_id: int) -> Model:
     """The Model of a print on the bed or in this printer's queue."""
     job = session.get(PrintJob, job_id)
     if (
         job is None
         or job.deleted_at is not None
-        or job.printer_id != printer.id
+        or job.printer_id != visitor.printer.id
         or not (
             job.operator_gate_state is OperatorGateState.PENDING
             or job.state is PrintJobState.QUEUED
         )
     ):
         raise _not_found()
-    model = _images(session, [job]).get(job.model_id)
+    model = _images(session, visitor.reader, [job]).get(job.model_id)
     if model is None:
         raise _not_found()
     return model
 
 
-def clear(session: Session, visitor: Visit, prints: list[ClearedPrint]) -> bool:
+def clear(
+    session: Session, token: str, user: User | None, prints: list[ClearedPrint]
+) -> bool:
     """Confirm the bed for the prints that still wait. False if none did.
 
     A verdict somebody already gave stays as it is.
     """
+    visitor = _visit_to_write(session, token, user)
     printer_id = stored_id(visitor.printer)
     by = None if visitor.user is None else stored_id(visitor.user)
-    begin_write(session, immediate=True)
+    _, address = audit.current_audit_context()
+    audit.set_audit_context(actor_id=by, ip=address)
     verdicts = {item.id: item.verdict for item in prints}
     waiting = session.exec(
         select(PrintJob)

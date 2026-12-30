@@ -9,6 +9,7 @@ reasoning is in docs/adr/0007-restored-access.md.
 """
 
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import batched
 
@@ -18,6 +19,7 @@ from sqlmodel import Session, col, select
 from app.core.time import utcnow
 from app.db.models import (
     ApiKey,
+    BedLabelAccess,
     BrowserDevice,
     BrowserPairingCode,
     Collection,
@@ -54,7 +56,7 @@ class UsableCredentials:
     share_links: frozenset[str]
     mcp_grants: mcp_oauth.LiveGrants
     telegram_chats: frozenset[tuple[int, int, str | None]]
-    bed_labels: frozenset[str]
+    bed_labels: Mapping[str, BedLabelAccess]
 
 
 @dataclass(frozen=True)
@@ -115,13 +117,14 @@ def read_live(session: Session) -> UsableCredentials:
             (chat.bot_id, chat.chat_id, username)
             for chat, username in _linked_chats(session)
         ),
-        bed_labels=frozenset(
-            session.exec(
-                select(PrinterBedLabel.token_hash)
+        bed_labels={
+            digest: access
+            for digest, access in session.exec(
+                select(PrinterBedLabel.token_hash, PrinterBedLabel.access)
                 .join(Printer, col(Printer.id) == col(PrinterBedLabel.printer_id))
                 .where(live(Printer))
             )
-        ),
+        },
     )
 
 
@@ -159,7 +162,7 @@ def close(session: Session, replaced: UsableCredentials) -> ClosedAccess:
     )
     grants = mcp_oauth.carry_over_grants(session, replaced.mcp_grants, generation)
     chats = _unlink_unknown_chats(session, replaced.telegram_chats)
-    labels = _drop_unknown_bed_labels(session, replaced.bed_labels)
+    labels = _close_bed_labels(session, replaced.bed_labels)
     return ClosedAccess(
         accounts_signed_out=accounts,
         refresh_tokens=refresh_tokens,
@@ -216,14 +219,21 @@ def _unlink_unknown_chats(
     return mcp_oauth.Survivors(kept=len(kept), revoked=len(unknown))
 
 
-def _drop_unknown_bed_labels(
-    session: Session, known: frozenset[str]
+def _close_bed_labels(
+    session: Session, known: Mapping[str, BedLabelAccess]
 ) -> mcp_oauth.Survivors:
+    """Drop the unknown ones. Who may use the others is what was last decided."""
     labels = session.exec(select(PrinterBedLabel.token_hash)).all()
     unknown = [digest for digest in labels if digest not in known]
     for digests in batched(unknown, _BATCH, strict=False):
         session.exec(
             delete(PrinterBedLabel).where(col(PrinterBedLabel.token_hash).in_(digests))
+        )
+    for digest in set(labels) - set(unknown):
+        session.exec(
+            update(PrinterBedLabel)
+            .where(col(PrinterBedLabel.token_hash) == digest)
+            .values(access=known[digest])
         )
     return mcp_oauth.Survivors(kept=len(labels) - len(unknown), revoked=len(unknown))
 

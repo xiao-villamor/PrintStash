@@ -5,6 +5,7 @@ import {
   CircleCheck,
   CircleSlash,
   CircleQuestionMark,
+  Hourglass,
   LockKeyhole,
   QrCode as LabelIcon,
   ThumbsDown,
@@ -358,14 +359,17 @@ function BedContent({
   token,
   bed,
   answer: { confirmation, pending, error, confirm },
+  verdicts,
+  onVerdicts,
   text,
 }: {
   token: string;
   bed: Bed;
   answer: ReturnType<typeof useBedConfirmation>;
+  verdicts: Verdicts;
+  onVerdicts: (verdicts: Verdicts) => void;
   text: BedText;
 }) {
-  const [verdicts, setVerdicts] = useState<Verdicts>(() => new Map());
   useDocumentTitle(bed.printer_name);
   const view = bedView(bed);
   if (confirmation && view.kind === "free")
@@ -380,7 +384,7 @@ function BedContent({
     const judged = new Map(verdicts);
     if (verdict === null) judged.delete(print);
     else judged.set(print, verdict);
-    setVerdicts(judged);
+    onVerdicts(judged);
   }
 
   const action = waiting && (
@@ -476,6 +480,7 @@ export function BedScreen({ token }: { token: string }) {
   const text = useBedText();
   const read = useBed(token);
   const answer = useBedConfirmation(token, read);
+  const [verdicts, setVerdicts] = useState<Verdicts>(() => new Map());
   if (!text || read.status === "loading")
     return (
       <Screen>
@@ -505,6 +510,14 @@ export function BedScreen({ token }: { token: string }) {
           </Message>
         </Screen>
       );
+    case "limited":
+      return (
+        <Screen>
+          <Message icon={Hourglass} title={text("limited.title")}>
+            {text("limited.how")}
+          </Message>
+        </Screen>
+      );
     case "unreachable":
       return (
         <Screen
@@ -520,6 +533,15 @@ export function BedScreen({ token }: { token: string }) {
         </Screen>
       );
     case "ready":
-      return <BedContent token={token} bed={read.bed} answer={answer} text={text} />;
+      return (
+        <BedContent
+          token={token}
+          bed={read.bed}
+          answer={answer}
+          verdicts={verdicts}
+          onVerdicts={setVerdicts}
+          text={text}
+        />
+      );
   }
 }

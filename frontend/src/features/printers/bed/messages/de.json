@@ -55,5 +55,7 @@
   "denied.title": "Dein Konto kann dieses Druckbett nicht bestätigen",
   "denied.how": "Bitte um die Erlaubnis, auf diesem Drucker zu drucken.",
   "unreachable.title": "Keine Verbindung zu PrintStash",
-  "unreachable.how": "Prüfe das Netzwerk des Handys. Die Anzeige aktualisiert sich, sobald die Verbindung wieder da ist."
+  "unreachable.how": "Prüfe das Netzwerk des Handys. Die Anzeige aktualisiert sich, sobald die Verbindung wieder da ist.",
+  "limited.title": "Zu viele Anfragen",
+  "limited.how": "Die Anzeige versucht es gleich von selbst noch einmal."
 }

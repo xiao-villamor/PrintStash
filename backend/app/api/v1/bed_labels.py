@@ -5,6 +5,8 @@ lets them in first, with an account if the label asks for one, and stays with th
 ``admin_router`` is where the printer's administrators make and withdraw the label.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response, status
@@ -55,15 +57,22 @@ def _writer(
     return user if writes else None
 
 
-def _visit(
-    token: str, session: SessionDep, user: Annotated[User | None, Depends(_writer)]
-) -> bed_labels.Visit:
+Writer = Annotated[User | None, Depends(_writer)]
+
+
+@contextmanager
+def _asking_for_an_account() -> Iterator[None]:
     try:
-        return bed_labels.visit(session, token, user)
+        yield
     except bed_labels.SignInRequired:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="not_authenticated"
         ) from None
+
+
+def _visit(token: str, session: SessionDep, user: Writer) -> bed_labels.Visit:
+    with _asking_for_an_account():
+        return bed_labels.visit(session, token, user)
 
 
 Visitor = Annotated[bed_labels.Visit, Depends(_visit)]
@@ -72,14 +81,14 @@ Visitor = Annotated[bed_labels.Visit, Depends(_visit)]
 @router.get("", summary="The bed of the printer whose label was scanned")
 def read_bed(visitor: Visitor, session: SessionDep, response: Response) -> BedRead:
     response.headers["Cache-Control"] = PRIVATE_NO_STORE
-    return bed_labels.describe(session, visitor.printer)
+    return bed_labels.describe(session, visitor)
 
 
 @router.get("/prints/{job_id}/image", summary="Picture of a print the label shows")
 def read_bed_print_image(
     job_id: StoredID, visitor: Visitor, request: Request, session: SessionDep
 ) -> Response:
-    model = bed_labels.pictured(session, visitor.printer, job_id)
+    model = bed_labels.pictured(session, visitor, job_id)
     return model_image_response(model, model.thumbnail_file_id, request)
 
 
@@ -89,9 +98,12 @@ def read_bed_print_image(
     summary="Say that the bed is clear, and how each print came out",
 )
 def clear_bed(
-    payload: BedClear, visitor: Visitor, session: SessionDep
+    token: str, payload: BedClear, user: Writer, session: SessionDep
 ) -> BedClearReceipt:
-    return BedClearReceipt(confirmed=bed_labels.clear(session, visitor, payload.prints))
+    with _asking_for_an_account():
+        return BedClearReceipt(
+            confirmed=bed_labels.clear(session, token, user, payload.prints)
+        )
 
 
 @admin_router.get("", summary="Read the label of a printer")

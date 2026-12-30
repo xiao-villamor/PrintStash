@@ -361,6 +361,31 @@ describe("BedScreen", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("keeps the answer through a read that fails", async () => {
+    const { requestsWithMethod, route } = openScreen({ prints: [plate] });
+    await userEvent.click(await screen.findByRole("button", { name: "Badly" }));
+    act(() => onlineManager.setOnline(false));
+    act(() => onlineManager.setOnline(true));
+    route({ ...clears(true) });
+
+    expect(await screen.findByRole("button", { name: "Badly" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await userEvent.click(screen.getByRole("button", CONFIRM));
+
+    await waitFor(() =>
+      expect(requestsWithMethod("POST")).toEqual([answer({ id: 5, verdict: "bad" })]),
+    );
+  });
+
+  it("says that it waits when there were too many requests", async () => {
+    openScreen({}, { [BED]: json({ detail: "rate_limited" }, 429) });
+
+    expect(await screen.findByRole("heading", { name: "Too many requests" })).toBeVisible();
+    expect(screen.queryByRole("button", CONFIRM)).toBeNull();
+  });
+
   it("withdraws the button when a read fails", async () => {
     const { route } = openScreen({}, { [BED]: json({}, 503) });
     expect(

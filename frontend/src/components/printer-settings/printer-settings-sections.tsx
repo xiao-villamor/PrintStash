@@ -167,7 +167,7 @@ export function PrinterSchedulingSection({
         onChange={(operatorReleaseRequired) => edit({ operatorReleaseRequired })}
         disabled={disabled}
       />
-      {!compact && printer.operator_release_required && <BedLabelSetting printer={printer} />}
+      {!compact && <BedLabelSetting printer={printer} />}
     </PrinterSettingsSection>
   );
 }

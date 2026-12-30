@@ -55,5 +55,7 @@
   "denied.title": "Your account cannot confirm this bed",
   "denied.how": "Ask for permission to print on this printer.",
   "unreachable.title": "No connection to PrintStash",
-  "unreachable.how": "Check this phone’s network. The screen updates once the connection is back."
+  "unreachable.how": "Check this phone’s network. The screen updates once the connection is back.",
+  "limited.title": "Too many requests",
+  "limited.how": "The screen tries again by itself in a moment."
 }

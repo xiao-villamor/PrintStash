@@ -239,6 +239,10 @@ async def log_requests(request: Request, call_next):
                 observe_request(
                     request.method, path_label, status_code, duration_ms / 1000.0
                 )
+            token = request.path_params.get("token")
+            shown_path = request.url.path
+            if token:
+                shown_path = shown_path.replace(token, "[token]")
             if request.url.path == "/api/v1/health" and status_code < 500:
                 log_fn = logger.debug
             elif status_code >= 500:
@@ -250,7 +254,7 @@ async def log_requests(request: Request, call_next):
             log_fn(
                 "request method=%s path=%s status=%s duration_ms=%.1f request_id=%s",
                 request.method,
-                request.url.path,
+                shown_path,
                 status_code,
                 duration_ms,
                 request_id,
@@ -260,7 +264,7 @@ async def log_requests(request: Request, call_next):
                     "slow request method=%s path=%s status=%s duration_ms=%.1f "
                     "sql_count=%s sql_ms=%.1f request_id=%s",
                     request.method,
-                    request.url.path,
+                    shown_path,
                     status_code,
                     duration_ms,
                     sql_stats.statement_count,

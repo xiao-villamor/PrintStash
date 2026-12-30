@@ -55,5 +55,7 @@
   "denied.title": "Tu cuenta no puede confirmar esta cama",
   "denied.how": "Pide permiso para imprimir en esta impresora.",
   "unreachable.title": "Sin conexión con PrintStash",
-  "unreachable.how": "Comprueba la red del móvil. La pantalla se actualiza al recuperar la conexión."
+  "unreachable.how": "Comprueba la red del móvil. La pantalla se actualiza al recuperar la conexión.",
+  "limited.title": "Demasiadas solicitudes",
+  "limited.how": "La pantalla vuelve a intentarlo sola en un momento."
 }

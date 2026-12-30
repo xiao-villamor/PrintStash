@@ -55,5 +55,7 @@
   "denied.title": "你的账户无法确认此热床",
   "denied.how": "请申请使用这台打印机打印的权限。",
   "unreachable.title": "无法连接 PrintStash",
-  "unreachable.how": "请检查手机网络。恢复连接后，屏幕会自动更新。"
+  "unreachable.how": "请检查手机网络。恢复连接后，屏幕会自动更新。",
+  "limited.title": "请求过多",
+  "limited.how": "屏幕稍后会自动重试。"
 }

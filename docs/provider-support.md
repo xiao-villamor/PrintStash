@@ -984,7 +984,8 @@ label** and **Remove label**, in the menu of the dialog, stop the printed one fr
 
 The code holds the address PrintStash was open at when you printed it. Open
 PrintStash at an address that phones can reach first, and print the label again if
-that address changes. It has not been tried with a paper label and a phone camera.
+that address changes. Behind your own reverse proxy, set `FORWARDED_ALLOW_IPS` to its
+address, or all phones share one limit of requests. It has not been tried with a paper label and a phone camera.
 
 ## Uncertain print starts
 

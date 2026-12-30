@@ -7,7 +7,7 @@ import { bedView } from "./view";
 
 export type BedRead =
   | { status: "loading" }
-  | { status: "gone" | "signedOut" | "denied" }
+  | { status: "gone" | "signedOut" | "denied" | "limited" }
   | { status: "unreachable"; retry: () => void }
   | { status: "ready"; bed: Bed };
 
@@ -38,6 +38,8 @@ export function useBed(token: string): BedRead {
   });
   const refused = refusal(read.error);
   if (refused) return { status: refused };
+  if (online && read.error instanceof ApiError && read.error.status === 429)
+    return { status: "limited" };
   if (!online || read.isError) return { status: "unreachable", retry: () => void read.refetch() };
   return read.data ? { status: "ready", bed: read.data } : { status: "loading" };
 }

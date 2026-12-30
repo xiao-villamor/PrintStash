@@ -10,7 +10,7 @@ import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import "../label-dialog";
 import { BedLabelSetting } from "../label-setting";
 
-const PRINTER = { id: 8, name: "Bench printer" };
+const PRINTER = { id: 8, name: "Bench printer", operator_release_required: true };
 const LABEL = "/api/v1/printers/8/bed-label";
 const made = (path: string, access: BedLabelAccess = "label") =>
   json({ path, access, created_at: "2026-12-29T10:00:00Z" } satisfies BedLabel);
@@ -38,6 +38,21 @@ describe("BedLabelSetting", () => {
     renderApp(<BedLabelSetting printer={PRINTER} />);
 
     expect(await screen.findByText(/scans the label with a phone/)).toBeVisible();
+  });
+
+  it.each([
+    { left: "a label that still works", answer: made("/bed/k3y"), offered: 1 },
+    { left: "no label", answer: json(null), offered: 0 },
+  ])("a printer that stopped waiting with $left offers it $offered times", async (printer) => {
+    const { requests } = renderApp(
+      <BedLabelSetting printer={{ ...PRINTER, operator_release_required: false }} />,
+      { routes: { [`GET ${LABEL}`]: printer.answer } },
+    );
+    await waitFor(() => expect(requests()).toHaveLength(1));
+
+    await waitFor(() =>
+      expect(screen.queryAllByRole("button", { name: "Bed label" })).toHaveLength(printer.offered),
+    );
   });
 
   it("makes no label until somebody asks for it", async () => {

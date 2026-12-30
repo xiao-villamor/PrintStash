@@ -529,6 +529,24 @@ class TestRestoredCredentials:
 
         assert not credential.works()
 
+    def test_a_bed_label_keeps_asking_for_an_account(self, vault: Vault) -> None:
+        label = _bed_label(vault, vault.admin)
+        backup = creation.create_backup()
+        path = _ok(vault.client().get("/api/v1/printers", headers=vault.admin))
+        printer_id = path[0]["id"]
+        _ok(
+            vault.client().patch(
+                f"/api/v1/printers/{printer_id}/bed-label",
+                headers=vault.admin,
+                json={"access": "account"},
+            )
+        )
+
+        assert vault.restore(backup.id) == 200
+
+        response = vault.client().get(f"/api/v1/bed-labels/{label.secret}")
+        assert response.status_code == 401
+
     def test_stays_the_same_when_restored_again(self, vault: Vault) -> None:
         kept, revoked = (_account_key(vault, vault.admin) for _ in range(2))
         backup = creation.create_backup()
