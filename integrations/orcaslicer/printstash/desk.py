@@ -24,11 +24,14 @@ from .orca_text import join_values, split_values
 from .outbox import Export, State
 from .page import notice, render
 from .server import Problem, ServerError, parse_address
-from .service import Service, Settings
+from .service import MOST_FOUND, Service, Settings
 from .shelf import Part
 
 if TYPE_CHECKING:
     from . import PrintStashPage
+
+type Tell = Callable[[dict[str, object]], None]
+"""Sends a message to the tab, or to the panel: whichever asked."""
 
 NAME = "PrintStash"
 STEP_NAME = "Save to PrintStash"
@@ -52,7 +55,7 @@ class Desk:
         self.language = "en"
         self._plate: dict[str, object] = {"state": "empty"}
         self._asked = 0
-        self._searched = 0
+        self._searched: dict[Tell, int] = {}
         self._pictures: dict[str, str] = {}
         self._errands: dict[str, tuple[float, Callable[[], object]]] = {}
 
@@ -104,7 +107,12 @@ class Desk:
         self.tell_panel({"type": "note", "label": "", "notes": ""})
 
     def _show_note(self, service: Service) -> None:
-        note = {**asdict(service.note), "saving": service.settings.saving}
+        settings = service.settings
+        note = {
+            **asdict(service.note),
+            "saving": settings.saving,
+            "tip": settings.tip,
+        }
         self.tell_panel({"type": "note", **note})
 
     def _notify(
@@ -271,7 +279,7 @@ class Desk:
         if service is None:
             return
         parts = _parts_on_plate()
-        if parts == service.parts and (self.panel is not None or not parts):
+        if parts == service.parts and self.panel is not None:
             return
         service.parts = parts
         self.look_up()
@@ -282,8 +290,6 @@ class Desk:
         if service is None or not (
             service.settings.connected and service.settings.panel
         ):
-            return
-        if self.panel is None and not service.parts:
             return
         if self.panel is None:
             self.panel = orca.host.ui.create_dock_panel(
@@ -339,8 +345,7 @@ class Desk:
         service = self.service
         if service is None or not isinstance(request, dict):
             return
-        number = request.get("id")
-        number = number if isinstance(number, int) else 0
+        number = _number(request, "id")
         match request.get("type"):
             case "refresh":
                 self._show_note(service)
@@ -348,8 +353,17 @@ class Desk:
             case "retry":
                 self.allow(service.settings.url)
                 self.look_up()
+            case "tip":
+                service.switch("tip", False)
             case "note":
                 service.set_note(_text(request, "label"), _text(request, "notes"))
+            case "models":
+                self.allow(service.settings.url)
+                count = _number(request, "count")
+                self.find_models(_text(request, "query"), count, self.tell_panel)
+            case "add":
+                self.allow(service.settings.url)
+                self.add_to_plate(number, _number(request, "file"), self.tell_panel)
             case "view":
                 self.view(number)
             case "project":
@@ -362,20 +376,19 @@ class Desk:
             case "errand":
                 self.run_errand(_text(request, "token"))
 
-    def find_models(self, query: str) -> None:
+    def find_models(self, query: str, count: int, tell: Tell) -> None:
         """Post the Models first and their pictures as they arrive."""
         service = self.service
         if service is None:
             return
-        self._searched += 1
-        searched = self._searched
+        searched = self._searched[tell] = self._searched.get(tell, 0) + 1
 
         def search() -> None:
             answer: dict[str, object] = {"type": "models", "query": query}
             try:
-                found, total = service.find_models(query)
+                found, total = service.find_models(query, count)
             except ServerError as error:
-                self.tell_page({**answer, "problem": error.problem})
+                tell({**answer, "problem": error.problem})
                 return
             items = [
                 {
@@ -387,16 +400,18 @@ class Desk:
                 }
                 for model in found
             ]
-            self.tell_page({**answer, "items": items, "total": total})
+            tell({**answer, "items": items, "total": total, "most": MOST_FOUND})
             for model in found:
-                if searched != self._searched:
+                if searched != self._searched[tell]:
                     return
                 if model.thumbnail and model.thumbnail not in self._pictures:
-                    self._show_picture(service, model.id, model.thumbnail)
+                    self._show_picture(service, model.id, model.thumbnail, tell)
 
         launch.in_background(search)
 
-    def _show_picture(self, service: Service, model_id: int, url: str) -> None:
+    def _show_picture(
+        self, service: Service, model_id: int, url: str, tell: Tell
+    ) -> None:
         """The page gets the picture itself, never the key that opens it."""
         try:
             content = service.server().thumbnail(url)
@@ -406,9 +421,9 @@ class Desk:
             return
         picture = f"data:image/webp;base64,{base64.b64encode(content).decode()}"
         self._pictures[url] = picture
-        self.tell_page({"type": "picture", "id": model_id, "data": picture})
+        tell({"type": "picture", "id": model_id, "data": picture})
 
-    def add_to_plate(self, model_id: int, file_id: int) -> None:
+    def add_to_plate(self, model_id: int, file_id: int, tell: Tell) -> None:
         """Without a file, the only one of the Model, or let the user choose."""
         service = self.service
         if service is None:
@@ -419,21 +434,21 @@ class Desk:
             try:
                 files = service.server().sources(model_id)
             except ServerError as error:
-                self.tell_page({**about, "state": "failed", "problem": error.problem})
+                tell({**about, "state": "failed", "problem": error.problem})
                 return
             wanted = [f for f in files if file_id in {0, f.id}]
             if len(wanted) == 1:
-                self._open(self.tell_page, about, lambda: service.fetch(wanted[0]))
+                self._open(tell, about, lambda: service.fetch(wanted[0]))
                 return
             listed = [{"id": f.id, "name": f.name, "size": f.size} for f in wanted]
             state = "choose" if wanted else "nothing"
-            self.tell_page({**about, "state": state, "files": listed})
+            tell({**about, "state": state, "files": listed})
 
         launch.in_background(choose)
 
     def _open(
         self,
-        tell: Callable[[dict[str, object]], None],
+        tell: Tell,
         about: dict[str, object],
         fetch: Callable[[], Path],
     ) -> None:
@@ -469,6 +484,11 @@ class Desk:
 def _text(request: dict[str, object], name: str) -> str:
     value = request.get(name)
     return value.strip() if isinstance(value, str) else ""
+
+
+def _number(request: dict[str, object], name: str) -> int:
+    value = request.get(name)
+    return value if isinstance(value, int) else 0
 
 
 def _write_project(target: Path) -> None:

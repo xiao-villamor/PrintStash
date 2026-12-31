@@ -27,8 +27,11 @@ stays; OrcaSlicer asks for its permissions again.
 
 ## Add a Model from the library
 
-The tab shows your newest Models. Search for another one and press **Add to plate**.
-If its current design has several files, choose one. OrcaSlicer opens STL, 3MF, OBJ and
+Type in **Add from your library** at the top of the panel beside the plate and press
+Enter to add the first match, or choose another one with the arrow keys or the mouse.
+Over an empty plate the panel offers your newest Models. The **PrintStash** tab shows
+more of them at once, with bigger pictures: select one to add it.
+If the current design of a Model has several files, choose one. OrcaSlicer opens STL, 3MF, OBJ and
 STEP files. It places each part in the middle of the plate: press **Arrange** when you add
 several.
 
@@ -42,7 +45,7 @@ removes every limit OrcaSlicer puts on the plugin, not only this one.
 
 ## See what worked before
 
-A panel opens beside the plate with the first part. For each Model on the plate it shows
+For each Model on the plate the panel shows
 the most useful Revision: the recommended one first, then the ones that printed well.
 You see its settings, its notes and how many prints went well or failed. Choose another
 Revision in the list to compare. Only administrators see the print counts, as in
@@ -50,13 +53,13 @@ PrintStash.
 
 Parts you load from your own folders are found by their file name.
 
-Close the panel to keep it closed. **History beside the plate** in the tab opens it
+Close the panel to keep it closed. **Panel beside the plate** in the tab opens it
 again.
 
 ## Label and notes
 
-Write a **Label** and **Notes** at the bottom of the panel. They go with the next G-code
-you save, and the fields empty themselves. A new Revision is always **Needs test**. Mark
+Write a **Label** at the bottom of the panel. **Notes** appears once you start. Both go
+with the next G-code you save, and the fields empty themselves. A new Revision is always **Needs test**. Mark
 it as known good or failed in PrintStash once it is printed.
 
 ## What it saves

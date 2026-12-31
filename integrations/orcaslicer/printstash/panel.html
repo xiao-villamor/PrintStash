@@ -7,7 +7,7 @@
 <style>
 __STYLE__
 body { display: flex; flex-direction: column; font-size: 13px; }
-#plate { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
+#plate { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 .message { padding: 24px 8px; text-align: center; display: grid; gap: 10px; justify-items: center; }
 h1 { font-size: 15px; overflow-wrap: anywhere; }
 h2 { font-size: 13px; }
@@ -35,12 +35,28 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-
 .others { display: grid; gap: 6px; }
 .others p:empty { display: none; }
 .notes { white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 10px; border-top: 1px solid var(--line); }
+#search { flex: none; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+#search input { height: 32px; padding: 0 10px; }
+.found { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0 -6px; }
+.found .model { width: 100%; padding: 6px; border: 0; display: flex; align-items: center; gap: 10px; background: transparent; }
+.found .model:focus-visible, .files button:focus-visible { outline-offset: -2px; }
+.found .picture { flex: none; width: 52px; height: 40px; border-radius: 4px; }
+.found .picture svg { width: 20px; }
+.found .about { flex: 1; }
+.files { list-style: none; margin: 0 6px 8px 68px; }
+.files button { width: 100%; height: auto; min-height: 32px; padding: 5px 10px; border: 0; display: flex; justify-content: space-between; gap: 10px; font-weight: 400; text-align: left; white-space: normal; background: transparent; }
+.files span:first-child { overflow-wrap: anywhere; }
+.files .quiet { flex: none; }
+.tip { padding: 10px 12px; display: grid; gap: 8px; justify-items: start; }
+.more { padding: 8px 0; flex-wrap: wrap; }
 #note { flex: none; padding: 12px 14px 14px; border-top: 1px solid var(--line); display: grid; gap: 8px; background: var(--card); }
 #note input { height: 32px; padding: 0 10px; }
+#note:not(:focus-within, .written) textarea { display: none; }
 #note textarea { height: 52px; padding: 6px 10px; resize: none; display: block; }
 </style>
 </head>
 <body>
+<div id="search"><input id="find" type="search" autocomplete="off" spellcheck="false"></div>
 <main id="plate"></main>
 <form id="note" hidden>
   <div><h2 data-text="note.title"></h2><p class="quiet" data-text="note.hint"></p></div>
@@ -53,14 +69,22 @@ let plate = { state: "loading" };
 let chosen = null;
 let shown = null;
 let opening = null;
+let choosing = null;
+let elsewhere = false;
+let added = null;
+let tip = false;
+let asked = false;
+let wanted = 12;
+let asking = 0;
 const lang = document.documentElement.lang;
 const amount = (value, unit, digits = 0) => new Intl.NumberFormat(lang, { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: digits }).format(value);
 
 for (const field of ["label", "notes"]) {
   $(field).placeholder = say(`note.${field}`);
   $(field).setAttribute("aria-label", say(`note.${field}`));
-  $(field).oninput = () => send("note", { label: $("label").value, notes: $("notes").value });
+  $(field).oninput = () => { showNote(); send("note", { label: $("label").value, notes: $("notes").value }); };
 }
+function showNote() { $("note").classList.toggle("written", Boolean($("label").value || $("notes").value)); }
 $("note").onsubmit = (event) => event.preventDefault();
 
 function duration(seconds) {
@@ -164,6 +188,70 @@ function detail(model) {
   }
   return parts;
 }
+$("find").placeholder = say("panel.search");
+$("find").setAttribute("aria-label", say("panel.search"));
+const query = () => $("find").value.trim();
+const findModels = () => { clearTimeout(asking); send("models", { query: query(), count: wanted }); };
+function searchAgain() {
+  wanted = 12;
+  choosing = null;
+  elsewhere = false;
+  clearTimeout(asking);
+  asking = setTimeout(findModels, 250);
+  show();
+}
+$("find").oninput = searchAgain;
+document.addEventListener("keydown", (event) => {
+  const rows = [...document.querySelectorAll(".found button")];
+  const at = rows.indexOf(document.activeElement);
+  const searching = document.activeElement === $("find");
+  if (!searching && at < 0) return;
+  if (event.key === "Escape") { $("find").value = ""; $("find").focus(); searchAgain(); }
+  else if (event.key === "Enter" && searching && library?.query === query()) rows[0]?.click();
+  else if (event.key === "Enter" && searching) findModels();
+  else if (event.key === "ArrowDown") (rows[at + 1] ?? rows[at] ?? $("find")).focus();
+  else if (event.key === "ArrowUp") (rows[at - 1] ?? $("find")).focus();
+  else return;
+  event.preventDefault();
+});
+function found() {
+  if (!library) return message(say("library.loading"));
+  if (library.problem) return message(problemText(library.problem), button(say("action.retry"), "", findModels));
+  if (!library.items.length) return message(say(library.query ? "library.noMatch" : "library.empty"));
+  const list = element("ul", "found");
+  for (const model of library.items) {
+    const row = element("li");
+    row.append(modelButton(model));
+    if (choosing?.id === model.id) row.append(fileChoices(model, choosing.files));
+    list.append(row);
+  }
+  return [list, ...moreModels(() => { wanted = library.items.length + 12; findModels(); })];
+}
+function fileChoices(model, files) {
+  const list = element("ul", "files");
+  for (const file of files) {
+    const row = element("li");
+    const choose = button("", "", () => { choosing = null; addToPlate(model, file.id); });
+    choose.append(element("span", "", file.name), element("span", "quiet", size(file.size)));
+    row.append(choose);
+    list.append(row);
+  }
+  return list;
+}
+function showModels() {
+  if (!query() && plate.state !== "empty") return;
+  const held = document.activeElement?.closest?.(".found .model")?.dataset.id;
+  show();
+  if (held) document.querySelector(`.found .model[data-id="${held}"]`)?.focus();
+}
+function takeAdding(answer) {
+  if (answer.state === "second_window") { elsewhere = true; show(); return; }
+  choosing = answer.state === "choose" ? answer : null;
+  if (choosing) adding.delete(answer.id); else adding.set(answer.id, answer);
+  if (answer.state === "opened") { added = answer.id; asked = true; $("find").value = ""; findModels(); }
+  show();
+  if (choosing) document.querySelector(".files button")?.focus();
+}
 function message(text, action) {
   const box = element("div", "message quiet");
   box.append(element("p", "", text));
@@ -171,7 +259,8 @@ function message(text, action) {
   return [box];
 }
 function content() {
-  if (plate.state === "empty") return message(say("panel.empty"));
+  if (query()) return found();
+  if (plate.state === "empty") return [element("p", "quiet", say("panel.empty")), ...found()];
   if (plate.state === "loading") return message(say("panel.loading"));
   if (plate.state === "problem") return message(problemText(plate.problem), button(say("action.retry"), "", () => send("retry")));
   const model = plate.models.length === 1 ? plate.models[0] : plate.models.find((item) => item.id === chosen);
@@ -186,24 +275,40 @@ function unmatched() {
     return section;
   });
 }
-function show() { $("plate").replaceChildren(...content()); }
+function show() {
+  const parts = content();
+  if (tip && asked) {
+    const hint = element("div", "card tip");
+    hint.append(element("p", "quiet", say("library.permission")), button(say("library.dismiss"), "", () => { tip = false; show(); send("tip"); }));
+    parts.push(hint);
+  }
+  if (elsewhere) parts.unshift(element("p", "problem", say("library.secondWindow")));
+  $("plate").replaceChildren(...parts);
+}
 
 window.orca.onMessage((received) => {
   if (received.type === "errand") send("errand", { token: received.token });
   if (received.type === "note") {
     $("label").value = received.label;
     $("notes").value = received.notes;
+    showNote();
+    if ("tip" in received) tip = received.tip;
     if ("saving" in received) $("note").hidden = !received.saving;
   }
+  if (received.type === "models" && received.query === query()) takeModels(received);
+  if (received.type === "picture") takePicture(received);
+  if (received.type === "adding") takeAdding(received);
   if (received.type === "opening") { opening = received; show(); }
   if (received.type === "plate") {
     plate = received;
+    if (plate.state === "ready" && plate.models.some((item) => item.id === added)) { chosen = added; added = shown = null; }
     if (plate.state === "ready" && !plate.models.some((item) => item.id === chosen)) chosen = null;
     show();
   }
 });
 show();
 send("refresh");
+findModels();
 </script>
 </body>
 </html>

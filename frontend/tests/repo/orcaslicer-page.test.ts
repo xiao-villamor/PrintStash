@@ -53,7 +53,14 @@ type Message =
   | State
   | { type: "denied" }
   | { type: "errand"; token: string }
-  | { type: "models"; query: string; items?: FoundModel[]; total?: number; problem?: string }
+  | {
+      type: "models";
+      query: string;
+      items?: FoundModel[];
+      total?: number;
+      most?: number;
+      problem?: string;
+    }
   | { type: "picture"; id: number; data: string }
   | {
       type: "adding";
@@ -110,7 +117,7 @@ function openTab(state: State) {
 
 function openLibrary(items: FoundModel[], total = items.length) {
   const page = openTab(CONNECTED);
-  page.receive({ type: "models", query: "", items, total });
+  page.receive({ type: "models", query: "", items, total, most: 200 });
   return page;
 }
 
@@ -220,7 +227,7 @@ describe("connected", () => {
     { setting: "saving", title: "Save exports", on: true },
     { setting: "saving", title: "Save exports", on: false },
     { setting: "projects", title: "Save the project too", on: true },
-    { setting: "panel", title: "History beside the plate", on: true },
+    { setting: "panel", title: "Panel beside the plate", on: true },
   ])("turns $setting from $on to the opposite", async ({ setting, title, on }) => {
     const { sent } = openTab({ ...CONNECTED, [setting]: on });
 
@@ -246,19 +253,31 @@ describe("library", () => {
     receive(CONNECTED);
 
     const asked = sent.mock.calls.filter(([message]) => message.type === "models");
-    expect(asked).toEqual([[{ type: "models", query: "" }]]);
+    expect(asked).toEqual([[{ type: "models", query: "", count: 24 }]]);
   });
 
-  it("says how many it leaves out", () => {
-    openLibrary([BRACKET], 31);
+  it("shows more when asked", async () => {
+    const { sent } = openLibrary([BRACKET], 31);
 
-    expect(screen.getByText("Showing 1 of 31. Search to find the rest.")).toBeVisible();
+    expect(screen.getByText("Showing 1 of 31")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+
+    expect(sent).toHaveBeenLastCalledWith({ type: "models", query: "", count: 25 });
+  });
+
+  it("offers no more than the plugin can bring", () => {
+    const { receive } = openTab(CONNECTED);
+
+    receive({ type: "models", query: "", items: [BRACKET], total: 31, most: 1 });
+
+    expect(screen.getByText("Showing 1 of 31")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
   it("ignores the answer to an older search", async () => {
     const { sent, receive } = openLibrary([]);
     await userEvent.type(screen.getByLabelText("Search your library"), "br");
-    const search = { type: "models", query: "br" };
+    const search = { type: "models", query: "br", count: 24 };
     await vi.waitFor(() => expect(sent).toHaveBeenLastCalledWith(search));
 
     receive({ type: "models", query: "b", items: [{ ...BRACKET, name: "Box" }], total: 1 });
@@ -284,7 +303,7 @@ describe("library", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
 
-    expect(sent).toHaveBeenCalledExactlyOnceWith({ type: "models", query: "" });
+    expect(sent).toHaveBeenCalledExactlyOnceWith({ type: "models", query: "", count: 24 });
     expect(screen.getByText("Loading…")).toBeVisible();
   });
 
@@ -301,11 +320,22 @@ describe("library", () => {
 
   it("adds a model to the plate", async () => {
     const { sent } = openLibrary([BRACKET]);
+    const add = () => screen.getByRole("button", { name: "Add to plate: Bracket" });
 
-    await userEvent.click(screen.getByRole("button", { name: "Add to plate: Bracket" }));
+    await userEvent.click(add());
+    await userEvent.click(add());
 
-    expect(sent).toHaveBeenLastCalledWith({ type: "add", id: 7, file: 0 });
-    expect(screen.getByRole("button", { name: "Adding…: Bracket" })).toBeDisabled();
+    expect(sent).toHaveBeenCalledExactlyOnceWith({ type: "add", id: 7, file: 0 });
+    expect(within(add()).getByRole("status")).toHaveTextContent("Adding…");
+  });
+
+  it("forgets how adding ended with the next list", () => {
+    const { receive } = openLibrary([BRACKET]);
+    receive({ type: "adding", id: 7, state: "opened" });
+
+    receive({ type: "models", query: "", items: [BRACKET], total: 1 });
+
+    expect(within(card("Bracket")).queryByRole("status")).toBeNull();
   });
 
   it.each([

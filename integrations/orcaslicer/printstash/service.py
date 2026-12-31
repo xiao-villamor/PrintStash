@@ -32,7 +32,8 @@ from .shelf import Part, Shelf
 _BACKOFF = (15, 60, 300, 900)
 _JOB_POLL = 1.0
 _CONTAINER = b"PK\x03\x04"
-_MOST_FOUND = 24
+_FEWEST_FOUND = 12
+MOST_FOUND = 200
 _LONGEST_LABEL = 128
 _LONGEST_NOTE = 4096
 _LONGEST_ASKED = 512
@@ -246,8 +247,8 @@ class Service:
         self.outbox.update(export.id, project=project)
         self._wake.set()
 
-    def find_models(self, query: str) -> tuple[list[FoundModel], int]:
-        return self.server().models(query, _MOST_FOUND)
+    def find_models(self, query: str, count: int) -> tuple[list[FoundModel], int]:
+        return self.server().models(query, min(max(count, _FEWEST_FOUND), MOST_FOUND))
 
     def fetch(self, file: SourceFile) -> Path:
         """Bring a library file to this computer, once."""

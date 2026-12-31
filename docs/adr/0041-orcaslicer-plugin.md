@@ -30,7 +30,7 @@ A plugin cannot add a part to the plate. Starting Orca again with the file hands
 
 ## Show history where the decision is made
 
-The settings that worked matter before slicing, so they are in a panel beside the plate and not only in the tab. The server answers for the whole plate at once with a fixed number of queries and a bounded number of Revisions. The panel opens with the first part. Closing it is an answer: it stays closed until the user turns it on.
+The settings that worked matter before slicing, so they are in a panel beside the plate and not only in the tab. The server answers for the whole plate at once with a fixed number of queries and a bounded number of Revisions. The panel opens with OrcaSlicer and also searches the library, because going to the tab for each part means leaving the plate. Closing it is an answer: it stays closed until the user turns it on.
 
 Print counts stay with administrators, as everywhere else. The key of the plugin cannot record outcomes, so a new Revision needs a test until somebody judges the print in PrintStash. A status field in Orca would ask for the result before there is one.
 

@@ -76,6 +76,7 @@ class PrintStashPage(_Capability, orca.pages.PagesPluginCapabilityBase):
     def get_icon(self) -> str:
         desk.keep_permission()
         desk.keep_step()
+        desk.look_up()
         return str(_HERE / "icon.svg")
 
     def get_ui(self) -> str:
@@ -138,11 +139,11 @@ class PrintStashPage(_Capability, orca.pages.PagesPluginCapabilityBase):
                 service.choose_collection(text("path"), text("label"))
             case "models":
                 desk.allow(service.settings.url)
-                desk.find_models(text("query"))
+                desk.find_models(text("query"), number("count"), desk.tell_page)
                 return
             case "add":
                 desk.allow(service.settings.url)
-                desk.add_to_plate(number("id"), number("file"))
+                desk.add_to_plate(number("id"), number("file"), desk.tell_page)
                 return
             case "errand":
                 desk.run_errand(text("token"))

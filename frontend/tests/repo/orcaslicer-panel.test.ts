@@ -94,6 +94,23 @@ const MODEL: Model = {
 };
 const HOOK: Model = { ...MODEL, id: 8, name: "Desk hook", revisions: [], revision_count: 0 };
 
+interface FoundModel {
+  id: number;
+  name: string;
+  collection: string;
+  gcodes: number;
+  picture: string;
+}
+
+const FOUND: FoundModel = {
+  id: 7,
+  name: "Wall bracket",
+  collection: "Workshop",
+  gcodes: 2,
+  picture: "",
+};
+const FOUND_HOOK: FoundModel = { ...FOUND, id: 8, name: "Desk hook", gcodes: 0 };
+
 type Message =
   | {
       type: "plate";
@@ -103,7 +120,15 @@ type Message =
       not_found?: string[];
       problem?: string;
     }
-  | { type: "note"; label: string; notes: string; saving?: boolean }
+  | { type: "note"; label: string; notes: string; saving?: boolean; tip?: boolean }
+  | { type: "models"; query: string; items?: FoundModel[]; total?: number; problem?: string }
+  | {
+      type: "adding";
+      id: number;
+      state: string;
+      problem?: string;
+      files?: { id: number; name: string; size: number }[];
+    }
   | { type: "opening"; id: number; state: string; problem?: string }
   | { type: "errand"; token: string };
 
@@ -115,6 +140,15 @@ function openPanel(...models: Model[]) {
   return page;
 }
 
+function openSearch(...items: FoundModel[]) {
+  const page = openPanel();
+  page.receive({ type: "plate", state: "empty" });
+  page.receive({ type: "models", query: "", items, total: items.length });
+  return page;
+}
+
+const search = () => screen.getByLabelText("Add from your library");
+const addButton = (name: string) => screen.getByRole("button", { name: `Add to plate: ${name}` });
 const setting = (name: string) => screen.getByText(name).nextElementSibling;
 
 afterEach(closePage);
@@ -172,6 +206,143 @@ describe("plate", () => {
     receive({ type: "errand", token: "abc" });
 
     expect(sent).toHaveBeenCalledExactlyOnceWith({ type: "errand", token: "abc" });
+  });
+});
+
+describe("search", () => {
+  it("asks for the newest models when it opens", () => {
+    const { sent } = openPage<Message>("panel.html");
+
+    expect(sent).toHaveBeenCalledWith({ type: "models", query: "", count: 12 });
+  });
+
+  it("offers them while the plate is empty", async () => {
+    const { sent } = openSearch(FOUND, FOUND_HOOK);
+
+    await userEvent.click(addButton("Desk hook"));
+
+    expect(sent).toHaveBeenLastCalledWith({ type: "add", id: 8, file: 0 });
+  });
+
+  it("gives way to the history of the plate", () => {
+    const { receive } = openSearch(FOUND_HOOK);
+
+    receive({ type: "plate", state: "ready", models: [MODEL], ambiguous: [], not_found: [] });
+
+    expect(screen.getByRole("heading", { name: "Wall bracket" })).toBeVisible();
+    expect(screen.queryByText("Desk hook")).toBeNull();
+  });
+
+  it("adds the first match with Enter", async () => {
+    const { sent, receive } = openPanel(MODEL);
+    await userEvent.type(search(), "hook");
+    receive({ type: "models", query: "hook", items: [FOUND_HOOK, FOUND], total: 2 });
+
+    await userEvent.type(search(), "{Enter}");
+
+    expect(sent).toHaveBeenLastCalledWith({ type: "add", id: 8, file: 0 });
+  });
+
+  it("does not add a match of an older search with Enter", async () => {
+    const { sent } = openSearch(FOUND);
+
+    await userEvent.type(search(), "hook{Enter}");
+
+    expect(sent).toHaveBeenLastCalledWith({ type: "models", query: "hook", count: 12 });
+  });
+
+  it("moves through the matches with the arrows", async () => {
+    openSearch(FOUND, FOUND_HOOK);
+
+    await userEvent.type(search(), "{ArrowDown}{ArrowDown}");
+    expect(addButton("Desk hook")).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+
+    expect(search()).toHaveFocus();
+  });
+
+  it("returns to the plate with Escape", async () => {
+    openPanel(MODEL);
+    await userEvent.type(search(), "hook");
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(search()).toHaveValue("");
+    expect(screen.getByRole("heading", { name: "Wall bracket" })).toBeVisible();
+  });
+
+  it("shows the model it added among those of the plate", async () => {
+    const { receive } = openPanel(MODEL);
+    await userEvent.type(search(), "hook");
+    receive({ type: "adding", id: 8, state: "opened" });
+
+    receive({
+      type: "plate",
+      state: "ready",
+      models: [MODEL, HOOK],
+      ambiguous: [],
+      not_found: [],
+    });
+
+    expect(search()).toHaveValue("");
+    expect(screen.getByRole("heading", { name: "Desk hook" })).toBeVisible();
+  });
+
+  it("adds the file chosen from a model with several", async () => {
+    const { sent, receive } = openSearch(FOUND);
+    const files = [
+      { id: 1, name: "body.stl", size: 2048 },
+      { id: 2, name: "lid.stl", size: 2048 },
+    ];
+    receive({ type: "adding", id: 7, state: "choose", files });
+    expect(screen.getByRole("button", { name: /body\.stl/ })).toHaveFocus();
+
+    await userEvent.click(screen.getByRole("button", { name: /lid\.stl/ }));
+
+    expect(sent).toHaveBeenLastCalledWith({ type: "add", id: 7, file: 2 });
+    expect(screen.queryByRole("button", { name: /body\.stl/ })).toBeNull();
+  });
+
+  it("says why a model was not added", () => {
+    const { receive } = openSearch(FOUND);
+
+    receive({ type: "adding", id: 7, state: "failed", problem: "gone" });
+
+    expect(within(addButton("Wall bracket")).getByRole("status")).toHaveTextContent(
+      "It is no longer in PrintStash.",
+    );
+  });
+
+  it("explains a second window of OrcaSlicer until the next search", async () => {
+    const { receive } = openPanel(MODEL);
+    receive({ type: "adding", id: 7, state: "second_window" });
+    expect(screen.getByText(/OrcaSlicer opened it in another window/)).toBeVisible();
+
+    await userEvent.type(search(), "h");
+
+    expect(screen.queryByText(/OrcaSlicer opened it in another window/)).toBeNull();
+  });
+
+  it("explains the questions of OrcaSlicer until dismissed", async () => {
+    const { sent, receive } = openPanel(MODEL);
+    receive({ type: "note", label: "", notes: "", tip: true });
+    expect(screen.queryByText(/OrcaSlicer asks before it opens each file/)).toBeNull();
+    receive({ type: "adding", id: 7, state: "opened" });
+    expect(screen.getByText(/OrcaSlicer asks before it opens each file/)).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    expect(sent).toHaveBeenLastCalledWith({ type: "tip" });
+    expect(screen.queryByText(/OrcaSlicer asks before it opens each file/)).toBeNull();
+  });
+
+  it("asks again after a failure", async () => {
+    const { sent, receive } = openSearch();
+    receive({ type: "models", query: "", problem: "unreachable" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(sent).toHaveBeenLastCalledWith({ type: "models", query: "", count: 12 });
   });
 });
 

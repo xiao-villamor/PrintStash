@@ -34,6 +34,7 @@ class Library:
         self.files = [server_module.SourceFile(1, "bracket.stl", 5)]
         self.known = {"bracket.stl": BRACKET}
         self.problem: Exception | None = None
+        self.limits: list[int] = []
         self.pictures = 0
 
     def _answer(self, answer):
@@ -57,6 +58,7 @@ class Library:
         return self._answer(parts)
 
     def models(self, query, limit):
+        self.limits.append(limit)
         return self._answer((self.models_found, 31))
 
     def thumbnail(self, url):
@@ -113,10 +115,13 @@ class TestPanel:
         plate = connected.panels[0].last()
         assert (plate["state"], plate["models"]) == ("ready", [BRACKET])
 
-    def test_stays_closed_over_an_empty_plate(self, connected):
-        connected.fire("NewProject")
+    def test_opens_over_an_empty_plate_at_startup(self, connected):
+        connected.page.get_icon()
 
-        assert connected.panels == []
+        connected.page.get_icon()
+
+        (panel,) = connected.panels
+        assert panel.last() == {"type": "plate", "state": "empty"}
 
     def test_stays_closed_until_connected(self, orca):
         orca.open()
@@ -361,6 +366,27 @@ class TestFindModels:
             "data": f"data:image/webp;base64,{picture}",
         }
 
+    @pytest.mark.parametrize(
+        ("asked", "brought"), [(0, 12), (48, 48), (5000, 200)], ids=str
+    )
+    def test_brings_as_many_as_asked_within_reason(
+        self, connected, library, asked, brought
+    ):
+        connected.page.on_message({"type": "models", "query": "", "count": asked})
+
+        assert library.limits == [brought]
+        assert connected.last_message("models")["most"] == 200
+
+    def test_answers_the_panel_that_asked(self, connected):
+        connected.fire("NewProject")
+        panel = connected.panels[0]
+
+        panel.on_message({"type": "models", "query": "bra", "count": 12})
+
+        assert panel.last("models")["items"][0]["name"] == "Bracket"
+        with pytest.raises(AssertionError, match="no 'models' message"):
+            connected.last_message("models")
+
     def test_asks_for_a_picture_once(self, connected, library):
         connected.page.on_message({"type": "models", "query": ""})
         connected.page.on_message({"type": "models", "query": "bracket"})
@@ -382,6 +408,27 @@ class TestAddToPlate:
 
         assert [file.name for file in opened] == ["bracket.stl"]
         assert connected.last_message("adding")["state"] == "opened"
+
+    def test_opens_a_model_from_the_panel(self, connected, opened):
+        connected.fire("NewProject")
+        panel = connected.panels[0]
+
+        panel.on_message({"type": "add", "id": 7, "file": 0})
+        connected.answer_errand()
+
+        assert [file.name for file in opened] == ["bracket.stl"]
+        assert panel.last("adding")["state"] == "opened"
+
+    def test_the_panel_explains_the_questions_until_dismissed(self, connected):
+        connected.fire("NewProject")
+        panel = connected.panels[0]
+
+        panel.on_message({"type": "refresh"})
+        before = panel.last("note")["tip"]
+        panel.on_message({"type": "tip"})
+        panel.on_message({"type": "refresh"})
+
+        assert (before, panel.last("note")["tip"]) == (True, False)
 
     def test_the_part_is_known_by_its_file(self, connected, library, opened):
         connected.page.on_message({"type": "add", "id": 7, "file": 0})
