@@ -66,8 +66,6 @@ function PrinterEnergy({
   const last = energyDate(result?.last_success ?? null, locale);
   const due = energyDate(result?.next_due ?? null, locale);
 
-  // Two columns of the printer workbench: what the outlet measured, and how
-  // it is set up. The Telemetry tab's grid places them.
   return (
     <>
       <div className="printer-workbench-column">
@@ -180,7 +178,7 @@ function BindingControls({ scope, printer }: { scope: string; printer: number })
               <p className="break-all text-sm font-medium">{current.physical_id}</p>
               <p className="text-sm text-muted-foreground">{source}</p>
               {entities.length > 0 && (
-                <p className="break-all font-mono text-2xs text-muted-foreground">
+                <p className="break-all font-mono text-xs text-muted-foreground">
                   {entities.join(" · ")}
                 </p>
               )}

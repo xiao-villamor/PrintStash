@@ -10,10 +10,12 @@ export function NewCollectionDialog({
   form,
   canType,
   canSubmit,
+  denied,
 }: {
   form: CollectionCreation["form"];
   canType: boolean;
   canSubmit: boolean;
+  denied: boolean;
 }) {
   const formId = useId();
   const nameId = useId();
@@ -43,6 +45,11 @@ export function NewCollectionDialog({
           void form.submit();
         }}
       >
+        {denied && (
+          <p className="mb-4 text-sm text-muted-foreground">
+            {uiText("Admin access required for this collection")}
+          </p>
+        )}
         <FormField
           label={uiText("Name")}
           htmlFor={nameId}

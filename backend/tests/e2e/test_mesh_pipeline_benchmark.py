@@ -188,15 +188,15 @@ class TestIngestionBenchmark:
         assert sample["output_sha256"] is None
         assert sample["original_verified"] is True
 
-    def test_distinguishes_source_presence_from_artifact_reuse(
+    def test_reports_artifact_reuse_on_a_repeated_upload(
         self, ingestion_benchmark_report
     ):
         first, second = ingestion_benchmark_report["samples"][:2]
         assert first["source_preexisting"] is False
         assert second["source_preexisting"] is True
         assert first["artifact_reused"] is False
-        assert second["artifact_reused"] is False
-        assert second["file_id"] != first["file_id"]
+        assert second["artifact_reused"] is True
+        assert second["file_id"] == first["file_id"]
         assert first["sample_index"] == 1
         assert second["sample_index"] == 2
         assert second["input_sha256"] == first["input_sha256"]

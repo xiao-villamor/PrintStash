@@ -1,4 +1,4 @@
-/** The sidebar filter offers only printers the reader may print on, and applies whole limits. */
+/** The quick filter offers only printers the reader may print on, and applies whole limits. */
 import "@testing-library/jest-dom/vitest";
 import { useState } from "react";
 import { screen, waitFor } from "@testing-library/react";
@@ -45,14 +45,14 @@ describe("LibraryReadyFilter", () => {
 
   it("turns on for any available printer", async () => {
     const { onChange } = renderFilter(null);
-    await userEvent.click(screen.getByRole("button", { name: "Ready to print" }));
+    await userEvent.click(screen.getByRole("switch", { name: "Ready to print" }));
     expect(onChange).toHaveBeenLastCalledWith(ANY);
     expect(screen.getByRole("combobox", { name: "Printer" })).toHaveDisplayValue("Any available");
   });
 
-  it("turns off from the same button", async () => {
+  it("turns off from the same switch", async () => {
     const { onChange } = renderFilter(ANY);
-    await userEvent.click(screen.getByRole("button", { name: "Ready to print", pressed: true }));
+    await userEvent.click(screen.getByRole("switch", { name: "Ready to print", checked: true }));
     expect(onChange).toHaveBeenLastCalledWith(null);
   });
 

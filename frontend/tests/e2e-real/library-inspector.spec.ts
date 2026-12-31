@@ -53,10 +53,19 @@ test.describe("Library inline inspector", () => {
         "true",
       );
       await preview.getByRole("button", { name: "Fit to view" }).click();
+      await expect(preview.getByRole("button", { name: "Top", exact: true })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      const fromAbove = await preview.locator("canvas").screenshot();
+      await preview.getByRole("button", { name: "Isometric" }).click();
       await expect(preview.getByRole("button", { name: "Isometric" })).toHaveAttribute(
         "aria-pressed",
         "true",
       );
+      await expect
+        .poll(async () => (await preview.locator("canvas").screenshot()).equals(fromAbove))
+        .toBe(false);
       await expect(preview.locator("canvas")).toBeVisible();
       await page.screenshot({ path: test.info().outputPath("toolpath-view.png") });
     } finally {

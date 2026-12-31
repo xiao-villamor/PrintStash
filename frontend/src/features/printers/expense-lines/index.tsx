@@ -91,7 +91,7 @@ function ExpenseInputs({
             pattern={line.indivisible ? wholeQuantity : positiveDecimal}
             onChange={(quantity) => onChange({ ...line, quantity })}
           />
-          <label className="grid gap-1 text-sm">
+          <label className="field-label">
             {expenseText("Unit")}
             <Input
               required
@@ -194,7 +194,7 @@ export function ExpenseLines({
               {expenseText("Expense {value1}", { value1: index + 1 })}
             </legend>
             <div className="grid grid-cols-2 gap-3">
-              <label className="col-span-2 grid gap-1 text-sm">
+              <label className="field-label col-span-2">
                 {expenseText("Label")}
                 <Input
                   required
@@ -204,7 +204,7 @@ export function ExpenseLines({
                   onChange={(event) => change({ ...line, label: event.target.value })}
                 />
               </label>
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {expenseText("Expense type")}
                 <select
                   className={inputClasses}
@@ -227,7 +227,7 @@ export function ExpenseLines({
                     ))}
                 </select>
               </label>
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {uiText("Category")}
                 <select
                   className={inputClasses}

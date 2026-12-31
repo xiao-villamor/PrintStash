@@ -57,6 +57,7 @@ from .projection import (
     Group,
     attempt_components,
     attempt_entries,
+    attempt_material,
     decimal_amount,
     energy_fact,
     lot_reference,
@@ -150,6 +151,7 @@ def _attempt_report(item: Attempt) -> AttemptReport:
         currency=item.currency,
         known_cost=item.known_cost,
         complete_cost=item.complete_cost,
+        material_cost=item.material_cost,
         estimated_cost=item.estimated_cost,
         missing=item.missing,
         energy_kwh=item.energy.kwh,
@@ -275,6 +277,7 @@ def _attempts(session: Session, report: _Report) -> None:
                 if saved is not None and saved.total_micros is not None and not missing
                 else None
             ),
+            material_cost=attempt_material(breakdown),
             estimated_cost=snapshot.estimated if snapshot else False,
             missing=missing,
             energy=energy,

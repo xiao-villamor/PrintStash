@@ -5,3 +5,11 @@
 .settings-table[data-table="backups"] {
   --settings-table-columns: 12.5rem minmax(8rem, 1fr) 6.875rem 6.25rem 13.75rem 8.5rem;
 }
+
+.settings-table[data-table="snapshot-repositories"] {
+  --settings-table-columns: minmax(12rem, 1fr) 9.5rem 9rem 9rem 13.5rem;
+}
+
+.settings-table[data-table="snapshots"] {
+  --settings-table-columns: 12.5rem minmax(10rem, 1fr) 6.875rem 7.5rem 13.5rem;
+}

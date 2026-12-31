@@ -40,7 +40,7 @@ export function ModelDescriptionEditor({
 
   return (
     <div className="min-w-0 space-y-2">
-      <label htmlFor={id} className="block text-sm font-medium">
+      <label htmlFor={id} className="block text-field font-medium">
         {uiText("Description")}
       </label>
       <div className="overflow-hidden rounded border border-border">

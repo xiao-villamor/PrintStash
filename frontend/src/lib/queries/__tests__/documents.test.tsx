@@ -15,6 +15,7 @@ const document: DocumentRead = {
   kind: "markdown",
   collection: "parts",
   collection_id: 1,
+  model_visibility: "direct",
   multipart_model_id: null,
   model_id: null,
   filename: null,
@@ -121,7 +122,11 @@ describe("retired document acknowledgements", () => {
       },
     });
     await screen.findByText("Earlier document");
-    act(() => app.client.setQueryData(documentKeys.list(null), [document]));
+    act(() =>
+      app.client.setQueryData(documentKeys.list({ collection: null, direct: false, q: null }), [
+        document,
+      ]),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(app.requests().some((request) => request.method === "PUT")).toBe(true),
@@ -133,13 +138,17 @@ describe("retired document acknowledgements", () => {
     };
     act(() => {
       app.client.setQueryData(documentKeys.detail(3), restored);
-      app.client.setQueryData(documentKeys.list(null), [restored]);
+      app.client.setQueryData(documentKeys.list({ collection: null, direct: false, q: null }), [
+        restored,
+      ]);
     });
     await screen.findByText("Restored document");
     await act(async () => reply.resolve(json({ ...document, edit_version: 2, name: "Saved" })));
     await waitFor(() => expect(app.client.isMutating()).toBe(0));
     expect(screen.getByText("Restored document")).toBeVisible();
-    expect(app.client.getQueryData(documentKeys.list(null))).toEqual([restored]);
+    expect(
+      app.client.getQueryData(documentKeys.list({ collection: null, direct: false, q: null })),
+    ).toEqual([restored]);
     expect(screen.getByText("error")).toBeVisible();
   });
 

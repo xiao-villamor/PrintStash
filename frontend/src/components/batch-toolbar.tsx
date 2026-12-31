@@ -14,7 +14,7 @@ import { FormField } from "@/components/ui/form-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
-import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { TrashConfirmModal } from "@/components/trash-impact";
 import { useComboboxNav } from "@/lib/use-combobox-nav";
 import { DURATION, useMountTransition } from "@/lib/overlay";
 
@@ -30,7 +30,7 @@ export interface CollectionRename {
  * the actual batch API calls (passed in as handlers).
  */
 export function BatchToolbar({
-  modelCount,
+  modelIds,
   multipartCount = 0,
   selectedCollections,
   tags,
@@ -42,7 +42,7 @@ export function BatchToolbar({
   onDeleteSelection,
   onGroupAsMultipart,
 }: {
-  modelCount: number;
+  modelIds: readonly number[];
   multipartCount?: number;
   /** The selected folders, as the grid loaded them. */
   selectedCollections: CollectionNodeRead[];
@@ -59,6 +59,7 @@ export function BatchToolbar({
 }) {
   useUiLocale();
   const { t } = useI18n();
+  const modelCount = modelIds.length;
   const [moveOpen, setMoveOpen] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -87,7 +88,7 @@ export function BatchToolbar({
           data-state={state}
           className="pointer-events-auto flex items-center gap-2 rounded-full border border-border bg-background/95 px-3 py-2 shadow-lg backdrop-blur transition-[opacity,translate] duration-fast ease-settle data-[state=closed]:translate-y-2 data-[state=closed]:opacity-0 motion-reduce:transition-opacity motion-reduce:data-[state=closed]:translate-y-0"
         >
-          <span className="px-2 font-mono text-xs font-semibold text-foreground">
+          <span className="px-2 text-xs font-semibold text-foreground">
             {uiText("{value1} selected", { value1: String(count ?? "") })}
           </span>
           <div className="h-5 w-px bg-border" />
@@ -197,7 +198,8 @@ export function BatchToolbar({
         }
       />
 
-      <ConfirmModal
+      <TrashConfirmModal
+        modelIds={modelIds}
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
         onConfirm={() => {
@@ -364,7 +366,9 @@ function RenameCollectionsDialog({
                 read={async (signal) =>
                   (await lookupCollectionById(collection.id, { signal })).collection
                 }
-                show={(latest) => <p className="wrap-anywhere">{latest.name}</p>}
+                text={(latest) => latest.name}
+                draft={name}
+                onKeepEditing={() => onReviewed(collection.id)}
                 onUseLatest={(latest) => {
                   draft(latest, latest.name);
                   onReviewed(collection.id);
@@ -549,7 +553,7 @@ function ChipEditor({
                 aria-selected={i === nav.activeIndex}
                 type="button"
                 onClick={() => commit(t.name)}
-                className={`w-full text-left px-3 py-1.5 font-mono text-xs text-muted-foreground hover:bg-muted flex justify-between gap-2 ${i === nav.activeIndex ? "bg-muted" : ""}`}
+                className={`w-full text-left px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted flex justify-between gap-2 ${i === nav.activeIndex ? "bg-muted" : ""}`}
               >
                 <span className="truncate">{t.name}</span>
                 <span className="opacity-50">({t.model_count})</span>
@@ -562,7 +566,7 @@ function ChipEditor({
                 role="option"
                 aria-selected={filtered.length === nav.activeIndex}
                 onClick={() => commit(input)}
-                className={`w-full text-left px-3 py-1.5 font-mono text-xs text-primary hover:bg-muted flex items-center gap-2 ${filtered.length === nav.activeIndex ? "bg-muted" : ""}`}
+                className={`w-full text-left px-3 py-1.5 text-xs text-primary hover:bg-muted flex items-center gap-2 ${filtered.length === nav.activeIndex ? "bg-muted" : ""}`}
               >
                 <Plus className="h-3 w-3" />
                 {uiText(' Create "')}
@@ -578,7 +582,7 @@ function ChipEditor({
           {values.map((name) => (
             <span
               key={name}
-              className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded font-mono text-3xs uppercase tracking-wider ${chipClasses}`}
+              className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded text-xs font-medium ${chipClasses}`}
             >
               {name}
               <button

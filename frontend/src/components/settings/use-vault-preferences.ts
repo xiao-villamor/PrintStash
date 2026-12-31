@@ -1,5 +1,4 @@
 import { useAccountGuard } from "@/components/settings/use-account-guard";
-import { useRetentionDraft } from "@/components/settings/use-retention-draft";
 import { useAuth } from "@/lib/auth-context";
 import { parseApiError } from "@/lib/errors";
 import { useVaultConfig } from "@/lib/queries";
@@ -10,23 +9,16 @@ import {
 } from "@/lib/queries/settings-preferences";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
-import type { VaultConfigRead } from "@/types";
 import type { EditingBase } from "@/types/editing";
 
 export type VaultPreferences = ReturnType<typeof useVaultPreferences>;
-
-function parseTrashRetentionDays(value: string): number | null {
-  if (!/^(?:-1|\d+)$/.test(value)) return null;
-  const days = Number(value);
-  return Number.isSafeInteger(days) ? days : null;
-}
 
 /**
  * Edits to the vault configuration, whichever page makes them.
  *
  * The configuration is one versioned document, so the sections share one pending
  * change: while one is being saved or waits for a review, the rest hold back, and
- * the review can be settled from any section with the draft as it stands by then.
+ * the review can be settled from any section.
  */
 export function useVaultPreferences(shown: boolean) {
   const { user } = useAuth();
@@ -39,28 +31,12 @@ export function useVaultPreferences(shown: boolean) {
   const config = denied ? undefined : read.data;
   const command = useSettingsPreferenceCommand();
   const policy = useBackupPolicyDraft(config);
-  const trashRetention = useRetentionDraft(
-    config,
-    config?.trash_retention_days,
-    parseTrashRetentionDays,
-  );
-
-  function settleDraft(intent: PreferenceIntent, receipt: VaultConfigRead) {
-    if (intent.kind === "trash-retention") trashRetention.settle(intent.draft, receipt);
-  }
-
-  function latestIntent(intent: PreferenceIntent): PreferenceIntent | null {
-    if (intent.kind !== "trash-retention") return intent;
-    const { days, text } = trashRetention;
-    return days === null ? null : { kind: intent.kind, value: days, draft: text };
-  }
 
   async function save(intent: PreferenceIntent, base: EditingBase, saved: () => string) {
     const session = getSessionVersion();
     try {
-      const receipt = await command.run(intent, base);
+      await command.run(intent, base);
       if (!accountCurrent(session)) return;
-      settleDraft(intent, receipt);
       toast.success(saved());
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
@@ -77,21 +53,13 @@ export function useVaultPreferences(shown: boolean) {
   }
 
   async function retry() {
-    const intent = command.intent && latestIntent(command.intent);
-    if (!intent) return;
+    if (!command.intent) return;
     const session = getSessionVersion();
     try {
-      const receipt = await command.retry(intent);
-      if (accountCurrent(session)) settleDraft(intent, receipt);
+      await command.retry(command.intent);
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
     }
-  }
-
-  function adopt() {
-    const intent = command.intent;
-    if (intent?.kind === "trash-retention") trashRetention.discard();
-    command.adopt();
   }
 
   const unavailable = !config || read.isError;
@@ -106,12 +74,10 @@ export function useVaultPreferences(shown: boolean) {
     state: command.state,
     saving: (kind: PreferenceIntent["kind"]) =>
       command.state.phase === "saving" && command.state.intent.kind === kind,
-    retryable: command.intent !== null && latestIntent(command.intent) !== null,
     save,
     review,
     retry,
-    adopt,
+    adopt: command.adopt,
     policy,
-    trashRetention,
   };
 }

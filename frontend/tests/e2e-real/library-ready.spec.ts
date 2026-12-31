@@ -55,9 +55,23 @@ test.describe("ready to print", () => {
     try {
       await load("PETG");
       await page.goto("/?type=all&sort=date-desc");
-      await page.getByRole("button", { name: "Ready to print", exact: true }).click();
-      await page.getByRole("combobox", { name: "Printer" }).selectOption(printer.name);
+      await collapseNavigationSidebar(page);
+      const filters = page.getByRole("button", { name: "Filters", exact: true });
+      await expect(filters).toBeVisible();
+      await expect(page.getByRole("switch", { name: "Ready to print" })).toHaveCount(0);
+      await filters.click();
+      const picker = page.getByRole("dialog", { name: "Filter Models" });
+      await picker.getByRole("switch", { name: "Ready to print" }).click();
+      const printerField = picker.getByRole("combobox", { name: "Printer" });
+      await printerField.selectOption(printer.name);
+      await expect(printerField).toHaveAttribute("title", printer.name);
+      await expect(printerField).toHaveCSS("white-space", "nowrap");
+      expect(await printerField.evaluate((field) => field.scrollWidth <= field.clientWidth)).toBe(
+        true,
+      );
       await page.getByRole("combobox", { name: "Done within" }).selectOption("1 h");
+      await page.screenshot({ path: testInfo.outputPath("quick-filters.png") });
+      await picker.getByRole("button", { name: "Close" }).click();
       await expect(page).toHaveURL(new RegExp(`ready=${printer.id}&.*ready_within=3600`));
       await expect(page.getByText("No loaded filament matches")).toBeVisible();
 

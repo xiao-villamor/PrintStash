@@ -166,6 +166,8 @@ screenshots/gif-frames/
 !/docs/adr/0037-telegram-bot.md
 !/docs/adr/0038-failure-model.md
 !/docs/adr/0039-bed-labels.md
+!/docs/adr/0040-snapshot-retention.md
+!/docs/adr/0041-orcaslicer-plugin.md
 !/docs/agents/
 !/docs/agents/domain.md
 !/docs/agents/issue-tracker.md
@@ -196,6 +198,7 @@ screenshots/gif-frames/
 !/docs/ready-to-print.md
 !/docs/cameras.md
 !/docs/printer-discovery.md
+!/docs/printer-maintenance.md
 !/docs/sharing.md
 !/docs/failure-alerts.md
 !/docs/roadmap.md

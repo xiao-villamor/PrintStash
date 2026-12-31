@@ -189,7 +189,7 @@ export function ViewerToolbar({
             <select
               aria-label={uiText("Screenshot resolution")}
               title={uiText("Screenshot resolution")}
-              className="h-8 rounded-md border border-border bg-field-surface px-2 text-xs text-foreground"
+              className="h-8 px-2 text-xs text-foreground"
               value={screenshotScale}
               disabled={!viewerReady}
               onChange={(event) => {
@@ -263,8 +263,9 @@ export function ViewerToolbar({
             disabled={!viewerReady}
             aria-label={uiText("Fit to view")}
             onClick={() => {
-              controls.current?.fit();
-              chooseCamera("isometric");
+              const preset = activeCamera ?? "isometric";
+              controls.current?.setView(preset);
+              chooseCamera(preset);
             }}
           >
             {uiText("Fit")}

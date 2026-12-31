@@ -2,7 +2,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { aModelListItem } from "@/test-support/factories";
+import { aCollectionNode, aModelListItem } from "@/test-support/factories";
 import SearchPage from "@/pages/search";
 import { useRouter } from "@/lib/navigation";
 import { AuthContext } from "@/lib/auth-context";
@@ -86,8 +86,8 @@ describe("Search results", () => {
   it("keeps result type filters visible", async () => {
     results();
     await screen.findByRole("link", { name: "Desk bracket" });
-    expect(screen.getByRole("group", { name: "Result types" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Document" })).toBeVisible();
+    expect(screen.getByRole("radiogroup", { name: "Result types" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Documents" })).toBeVisible();
     expect(screen.queryByRole("combobox", { name: "Search mode" })).toBeNull();
   });
   it("changes the result layout without repeating the search", async () => {
@@ -146,13 +146,8 @@ describe("Search results", () => {
     const user = userEvent.setup();
     const app = results({ at: "/search?q=bracket&type=model" });
     await screen.findByRole("link", { name: "Desk bracket" });
-    await user.click(screen.getByRole("button", { name: "All results" }));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "All results" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      ),
-    );
+    await user.click(screen.getByRole("radio", { name: "All" }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "All" })).toBeChecked());
     expect(app.requests().some(({ url }) => url.includes("types%5B%5D=model"))).toBe(true);
     await waitFor(() =>
       expect(
@@ -479,7 +474,7 @@ describe("Search results", () => {
   it("applies Subject filters through the canonical URL", async () => {
     const user = userEvent.setup();
     const app = results();
-    await user.click(screen.getByRole("button", { name: "Document" }));
+    await user.click(screen.getByRole("radio", { name: "Documents" }));
     await waitFor(() =>
       expect(app.requests().some((request) => request.url.includes("types%5B%5D=document"))).toBe(
         true,
@@ -494,7 +489,7 @@ describe("Search results", () => {
     );
     app.route({ "GET /api/v1/search/status": json(searchStatus({ legs: ["thumbnail"] })) });
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Image search" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Search by image" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Desk bracket" })).toBeVisible();
   });
   it("retries unavailable personal preferences without claiming parser consent", async () => {
@@ -614,6 +609,134 @@ describe("Search results", () => {
     const app = results({ routes: { "GET /api/v1/search?": json({}, 503) } });
     const retry = await screen.findByRole("button", { name: "Retry" });
     app.route({ "GET /api/v1/search?": json(searchResponse({ items: [aSearchResult()] })) });
+    await user.click(retry);
+    expect(await screen.findByRole("link", { name: "Desk bracket" })).toBeVisible();
+  });
+});
+
+describe("A result's name", () => {
+  it.each(["PLA+ 50 %", "A+B  %20", "100%"])("reads %s as it was written", async (name) => {
+    results({
+      routes: {
+        "GET /api/v1/search?": json(
+          searchResponse({ items: [aSearchResult({ name })], outcome: "results" }),
+        ),
+      },
+    });
+    const heading = await screen.findByRole("heading", { level: 2 });
+    expect(heading.textContent).toBe(name);
+    expect(heading).toHaveClass("whitespace-pre-wrap");
+  });
+});
+
+describe("A match in a past revision", () => {
+  const past = {
+    file_id: 31,
+    number: 2,
+    label: "Slow walls",
+    href: "/models/12?tab=revisions&revision=31",
+  };
+  function matched() {
+    return results({
+      routes: {
+        "GET /api/v1/search?": json(
+          searchResponse({
+            items: [aSearchResult({ matched_revision: past })],
+            outcome: "results",
+          }),
+        ),
+      },
+    });
+  }
+
+  it("says which revision matched", async () => {
+    matched();
+    expect(
+      await screen.findByText("Matches revision 2 · Slow walls, not the current one"),
+    ).toBeVisible();
+  });
+
+  it("opens that revision", async () => {
+    matched();
+    expect(
+      await screen.findByRole("link", { name: "Desk bracket: Open revision 2" }),
+    ).toHaveAttribute("href", past.href);
+  });
+
+  it("keeps the result itself on the current revision", async () => {
+    matched();
+    expect(await screen.findByRole("link", { name: "Desk bracket" })).toHaveAttribute(
+      "href",
+      "/models/12",
+    );
+  });
+});
+
+describe("Guides attached to a model", () => {
+  const note =
+    "Guides attached to a model are not listed here. Open the model and read them in Documentation.";
+
+  it.each([
+    ["nothing matches", "/search?q=estacion", []],
+    ["only documents are listed", "/search?q=estacion&type=document", [aSearchResult()]],
+  ])("says where to read them when %s", async (_when, at, items) => {
+    results({ at, routes: { "GET /api/v1/search?": json(searchResponse({ items })) } });
+    expect(await screen.findByRole("note")).toHaveTextContent(note);
+  });
+
+  it("stays quiet over model results", async () => {
+    results();
+    await screen.findByRole("link", { name: "Desk bracket" });
+    expect(screen.queryByText(note)).toBeNull();
+  });
+});
+
+describe("A search bounded to a folder", () => {
+  function located(path: string) {
+    return json({
+      collection: aCollectionNode({ id: 13, path }),
+      ancestors: [],
+    });
+  }
+  function searched(app: ReturnType<typeof results>) {
+    return app
+      .requests()
+      .filter(({ url }) => url.startsWith("/api/v1/search?"))
+      .map(
+        ({ url }) =>
+          JSON.parse(new URL(url, "http://localhost").searchParams.get("filters") ?? "{}")
+            .collection,
+      );
+  }
+
+  it("follows the folder after a rename", async () => {
+    const app = results({
+      at: "/search?q=bracket&c=old&cid=13",
+      routes: { "GET /api/v1/collections/lookup": located("renamed") },
+    });
+    await screen.findByRole("link", { name: "Desk bracket" });
+    expect(searched(app)).toEqual(["renamed"]);
+  });
+
+  it("never searches the folder that reused the path", async () => {
+    const app = results({
+      at: "/search?q=bracket&c=old&cid=13",
+      routes: {
+        "GET /api/v1/collections/lookup": json({ detail: "collection_not_found" }, 404),
+      },
+    });
+    expect(await screen.findByText("Collection unavailable")).toBeVisible();
+    expect(searched(app)).toEqual([]);
+  });
+
+  it("offers a retry when the folder cannot be read", async () => {
+    const user = userEvent.setup();
+    const app = results({
+      at: "/search?q=bracket&c=old&cid=13",
+      routes: { "GET /api/v1/collections/lookup": json({ detail: "unavailable" }, 503) },
+    });
+    const retry = await screen.findByRole("button", { name: "Retry" }, { timeout: 5000 });
+    app.route({ "GET /api/v1/collections/lookup": located("old") });
     await user.click(retry);
     expect(await screen.findByRole("link", { name: "Desk bracket" })).toBeVisible();
   });

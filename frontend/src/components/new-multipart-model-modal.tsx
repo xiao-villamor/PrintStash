@@ -1,18 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { ChevronDown, Folder } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { ApiError } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 import { libraryWrite } from "@/lib/library-changes";
+import { cn } from "@/lib/utils";
 import { useRouter } from "@/lib/navigation";
 import { createMultipartModel } from "@/lib/api";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
 import { FormField } from "@/components/ui/form-field";
-import { FieldErrors } from "@/components/ui/field-errors";
-import { useFormValidation } from "@/lib/form-validation";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import type {
   CollectionNodeRead,
@@ -44,6 +44,48 @@ function initialParts(models: ModelListItem[]): MultipartPartsWrite["parts"] {
   });
 }
 
+function CreationFooter({
+  count,
+  missing,
+  busy,
+  waiting,
+  onCancel,
+}: {
+  count: number;
+  missing: string | null;
+  busy: boolean;
+  waiting: boolean;
+  onCancel: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="mx-(--dialog-inset) flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border py-4">
+      <p role="status" className="text-sm text-muted-foreground">
+        {t("multipart.selectedCount", { count: String(count) })}
+      </p>
+      <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+        {missing && (
+          <p id="multipart-missing" className="mr-1 text-sm text-muted-foreground">
+            {missing}
+          </p>
+        )}
+        <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
+          {t("multipart.cancel")}
+        </Button>
+        <Button
+          type="submit"
+          className="h-auto min-h-9 max-w-full whitespace-normal py-2"
+          loading={busy}
+          disabled={waiting || missing !== null}
+          aria-describedby={missing ? "multipart-missing" : undefined}
+        >
+          {t("multipart.create")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function NewMultipartModelModal({
   open,
   onClose,
@@ -63,7 +105,6 @@ export function NewMultipartModelModal({
   const router = useRouter();
   const client = useQueryClient();
   const [name, setName] = useState("");
-  const validation = useFormValidation();
   const [description, setDescription] = useState("");
   const [target, setTarget] = useState<CollectionChoice | null>(collection);
   const [selected, setSelected] = useState<Map<number, ModelListItem>>(
@@ -73,6 +114,9 @@ export function NewMultipartModelModal({
   const [selectingFolder, setSelectingFolder] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [takenName, setTakenName] = useState<string | null>(null);
+  const nameError = takenName === name.trim() ? t("multipart.nameTaken") : undefined;
+  const nameInput = useRef<HTMLInputElement>(null);
 
   function closeModal() {
     setSelectingFolder(false);
@@ -82,12 +126,18 @@ export function NewMultipartModelModal({
     setTarget(collection);
     setPickerOpen(false);
     setError(null);
+    setTakenName(null);
     onClose();
   }
 
+  const missing = (() => {
+    if (name.trim()) return selected.size > 0 ? null : t("multipart.needsModel");
+    return t(selected.size > 0 ? "multipart.needsName" : "multipart.needsNameAndModel");
+  })();
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!name.trim() || busy || selectingFolder) return;
+    if (missing || busy || selectingFolder) return;
     const session = getSessionVersion();
     setBusy(true);
     setError(null);
@@ -96,8 +146,8 @@ export function NewMultipartModelModal({
         name: name.trim(),
         description: description.trim() || null,
         collection_id: target?.id ?? null,
+        parts: initialParts([...selected.values()]),
       };
-      if (selected.size) payload.parts = initialParts([...selected.values()]);
       const created = await libraryWrite(client, { kind: "membership" }, () =>
         createMultipartModel(payload),
       );
@@ -105,7 +155,10 @@ export function NewMultipartModelModal({
       closeModal();
       router.push(detailHref(created.id, returnTo));
     } catch (cause) {
-      setError(multipartError(cause, t, "multipart.createError"));
+      if (cause instanceof ApiError && cause.code === "multipart_model_slug_exists") {
+        setTakenName(name.trim());
+        nameInput.current?.focus();
+      } else setError(multipartError(cause, t, "multipart.createError"));
     } finally {
       setBusy(false);
     }
@@ -117,33 +170,20 @@ export function NewMultipartModelModal({
       onClose={busy ? () => undefined : closeModal}
       title={t("multipart.new")}
       className="flex max-h-[92dvh] max-w-5xl flex-col"
+      bodyClassName="flex flex-col overflow-hidden p-0"
     >
-      <form
-        {...validation.formProps}
-        onSubmit={(event) => validation.handle(event, submit)}
-        className="flex min-h-0 flex-1 flex-col gap-4"
-      >
-        <FieldErrors errors={validation.errors}>
-          <p className="text-sm text-muted-foreground">{t("multipart.pickPartsHelp")}</p>
-          <div className="grid shrink-0 gap-3 sm:grid-cols-[1fr_1.4fr_16rem]">
-            <FormField label={t("multipart.name")} htmlFor="multipart-name">
+      <form onSubmit={submit} className="flex min-h-0 flex-col">
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-(--dialog-inset)">
+          <div className="grid shrink-0 gap-3 sm:grid-cols-2">
+            <FormField label={t("multipart.name")} htmlFor="multipart-name" error={nameError}>
               <Input
+                ref={nameInput}
                 id="multipart-name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 placeholder={t("multipart.namePlaceholder")}
                 maxLength={200}
                 required
-              />
-            </FormField>
-            <FormField label={t("multipart.descriptionLabel")} htmlFor="multipart-description">
-              <textarea
-                id="multipart-description"
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                placeholder={t("multipart.descriptionPlaceholder")}
-                rows={1}
-                className={`${inputClasses} h-auto min-h-9 max-h-32 resize-none [field-sizing:content]`}
               />
             </FormField>
             <div className="min-w-0">
@@ -196,6 +236,24 @@ export function NewMultipartModelModal({
                 <p className="break-words text-xs text-muted-foreground">{target.display_path}</p>
               )}
             </div>
+            <FormField
+              label={t("multipart.descriptionLabel")}
+              htmlFor="multipart-description"
+              optional
+              className="sm:col-span-2"
+            >
+              <textarea
+                id="multipart-description"
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder={t("multipart.descriptionPlaceholder")}
+                rows={3}
+                className={cn(
+                  inputClasses,
+                  "max-h-40 min-h-18 [field-sizing:content] [&:is(textarea)]:h-auto [&:is(textarea)]:resize-none",
+                )}
+              />
+            </FormField>
           </div>
           <MultipartPartsSummary
             models={[...selected.values()]}
@@ -223,25 +281,14 @@ export function NewMultipartModelModal({
               {error}
             </p>
           )}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-            <p role="status" className="text-sm text-muted-foreground">
-              {t("multipart.selectedCount", { count: String(selected.size) })}
-            </p>
-            <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
-              <Button type="button" variant="outline" onClick={closeModal} disabled={busy}>
-                {t("multipart.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                className="h-auto min-h-9 max-w-full whitespace-normal py-2"
-                loading={busy}
-                disabled={selectingFolder}
-              >
-                {t("multipart.create")}
-              </Button>
-            </div>
-          </div>
-        </FieldErrors>
+        </div>
+        <CreationFooter
+          count={selected.size}
+          missing={missing}
+          busy={busy}
+          waiting={selectingFolder}
+          onCancel={closeModal}
+        />
       </form>
     </Modal>
   );

@@ -1,3 +1,4 @@
+import { Box, Folder, SearchX, Star, type LucideIcon } from "lucide-react";
 import { GettingStartedReminder } from "@/components/getting-started-reminder";
 import { LibraryEmptyCollection } from "@/components/library-empty-collection";
 import { Button } from "@/components/ui/button";
@@ -23,10 +24,17 @@ const TITLES = {
   library: "No models found",
 } as const satisfies Record<EmptyReason, string>;
 
+const ICONS = {
+  favorites: Star,
+  filtered: SearchX,
+  collection: Folder,
+  library: Box,
+} as const satisfies Record<EmptyReason, LucideIcon>;
+
 /** Why nothing is listed, and the reader's next step from here. */
 export function LibraryEmpty({
   address,
-  access: { canUpload, canUploadHere },
+  access: { canUpload, canUploadHere, deniesUpload },
   navigation,
   filterCount,
   isAdmin,
@@ -46,7 +54,9 @@ export function LibraryEmpty({
     favorites: "Star a model or multipart set to see it here.",
     filtered: "Try clearing some filters.",
     collection: "library.collectionReadOnlyEmptyHelp",
-    library: "Upload a model when you're ready, or skim the wiki first if this is a new install.",
+    library: deniesUpload
+      ? "library.nothingSharedHelp"
+      : "Upload a model when you're ready, or skim the wiki first if this is a new install.",
   } as const satisfies Record<EmptyReason, string>;
   const actions = {
     favorites: () => (
@@ -69,27 +79,29 @@ export function LibraryEmpty({
         {uiText("aiSearch.backToLibrary")}
       </Button>
     ),
-    library: () => (
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        <GettingStartedReminder />
-        <Button type="button" size="sm" disabled={!canUpload} onClick={onUpload}>
-          {uiText("Upload files")}
-        </Button>
-        {canUpload && (
-          <Button asChild variant="outline" size="sm">
-            <Link href="/inbox">{uiText("Import from URL")}</Link>
+    library: () =>
+      deniesUpload ? null : (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <GettingStartedReminder />
+          <Button type="button" size="sm" disabled={!canUpload} onClick={onUpload}>
+            {uiText("Upload files")}
           </Button>
-        )}
-        {isAdmin && (
-          <Button asChild variant="outline" size="sm">
-            <Link href="/settings">{uiText("Connect folder or NAS")}</Link>
-          </Button>
-        )}
-      </div>
-    ),
+          {canUpload && (
+            <Button asChild variant="outline" size="sm">
+              <Link href="/inbox">{uiText("Import from URL")}</Link>
+            </Button>
+          )}
+          {isAdmin && (
+            <Button asChild variant="outline" size="sm">
+              <Link href="/settings">{uiText("Connect folder or NAS")}</Link>
+            </Button>
+          )}
+        </div>
+      ),
   } satisfies Record<EmptyReason, () => React.ReactNode>;
   return (
     <EmptyState
+      icon={ICONS[reason]}
       title={uiText(TITLES[reason])}
       description={uiText(descriptions[reason])}
       action={actions[reason]()}

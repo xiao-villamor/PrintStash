@@ -21,12 +21,13 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { toast } from "@/lib/toast";
 import { SpoolmanConnectCard } from "@/components/spoolman-connect-card";
 import { clearLogin } from "@/lib/auth-store";
 import { SUPPORTED_LOCALES } from "@/lib/locale";
 import { localeDefinitions } from "@/locales/catalogs";
 import { queryKeys } from "@/lib/query-client";
-import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { json, renderApp, type RenderAppOptions, type RouteTable } from "@/test-support/render";
 import type { SpoolmanStatus } from "@/types";
 
 function aStatus(over: Partial<SpoolmanStatus> = {}): SpoolmanStatus {
@@ -292,6 +293,105 @@ describe("SpoolmanConnectCard", () => {
       expect(app.client.getMutationCache().getAll()).toHaveLength(0);
     });
   });
+  describe("an unsaved address beside a switch that saves itself", () => {
+    const DRAFT = "http://draft.test:7912";
+    function settings(start = aStatus()) {
+      let saved = start;
+      return {
+        saved: () => saved,
+        change: (over: Partial<SpoolmanStatus>) => {
+          saved = { ...saved, ...over, edit_version: saved.edit_version + 1 };
+        },
+        routes: {
+          "GET /api/v1/spoolman": () => json(saved),
+          "PUT /api/v1/spoolman": (_url: string, init?: RequestInit) => {
+            const version = new Headers(init?.headers).get("if-match");
+            if (!version?.endsWith(`-v${saved.edit_version}"`))
+              return json({ detail: "edit_conflict" }, 412);
+            saved = {
+              ...saved,
+              ...JSON.parse(String(init?.body)),
+              edit_version: saved.edit_version + 1,
+            };
+            return json(saved);
+          },
+        } satisfies RouteTable,
+      };
+    }
+    async function typeAddress() {
+      const input = await screen.findByLabelText("Base URL");
+      await userEvent.clear(input);
+      await userEvent.type(input, DRAFT);
+      return input;
+    }
+    const master = () => screen.getByRole("switch", { name: "Enable Spoolman integration" });
+
+    it("saves the address after the switch saved first", async () => {
+      const server = settings();
+      renderCard({ routes: server.routes });
+      const input = await typeAddress();
+      await userEvent.click(master());
+      await waitFor(() => expect(master()).not.toBeChecked());
+      expect(input).toHaveValue(DRAFT);
+      await userEvent.click(screen.getByRole("button", { name: "Test connection" }));
+      await screen.findByText(/^Connected/);
+      await userEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+
+      await waitFor(() =>
+        expect(server.saved()).toMatchObject({ base_url: DRAFT, enabled: false }),
+      );
+      expect(input).toHaveValue(DRAFT);
+      expect(screen.queryByRole("button", { name: /Review latest/ })).toBeNull();
+    });
+
+    it("keeps the address when the switch is confirmed late", async () => {
+      const server = settings();
+      let lost = true;
+      renderCard({
+        routes: {
+          ...server.routes,
+          "PUT /api/v1/spoolman": (url: string, init?: RequestInit) => {
+            const answer = server.routes["PUT /api/v1/spoolman"](url, init);
+            const response = lost ? json({ detail: "gateway_timeout" }, 504) : answer;
+            lost = false;
+            return response;
+          },
+        },
+      });
+      const input = await typeAddress();
+      await userEvent.click(master());
+      await userEvent.click(await screen.findByRole("button", { name: /Review latest/ }));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Save my draft against this version" }),
+      );
+      await waitFor(() => expect(master()).not.toBeChecked());
+      await userEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+
+      await waitFor(() =>
+        expect(server.saved()).toMatchObject({ base_url: DRAFT, enabled: false }),
+      );
+      expect(input).toHaveValue(DRAFT);
+    });
+
+    it("still stops at an address someone else saved", async () => {
+      const server = settings();
+      renderCard({ routes: server.routes });
+      const input = await typeAddress();
+      server.change({ base_url: "http://other.test:7912" });
+      await userEvent.click(master());
+      await userEvent.click(await screen.findByRole("button", { name: /Review latest/ }));
+      expect(await screen.findByText("http://other.test:7912")).toBeVisible();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save my draft against this version" }),
+      );
+      await waitFor(() => expect(master()).not.toBeChecked());
+      await userEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+
+      expect(await screen.findByRole("button", { name: /Review latest/ })).toBeVisible();
+      expect(input).toHaveValue(DRAFT);
+    });
+  });
+
   describe("saving the connection", () => {
     it("invalidates previous spool reads after changing the connection", async () => {
       const { client } = renderCard({ seed: [[queryKeys.spools, []]] });
@@ -516,12 +616,14 @@ describe("SpoolmanConnectCard", () => {
     });
 
     it("turns write-back off immediately", async () => {
+      const saved = vi.spyOn(toast, "success").mockImplementation(() => {});
       const app = renderCard({ status: aStatus({ write_enabled: true }) });
       await userEvent.click(await screen.findByRole("switch", { name: /Write consumption/ }));
 
       expect(app.requestsWithMethod("PUT").map(({ body }) => JSON.parse(body))).toEqual([
         { write_enabled: false },
       ]);
+      await waitFor(() => expect(saved).toHaveBeenCalledWith("Saved."));
     });
 
     it("keeps a connection draft separate from consent for the saved target", async () => {

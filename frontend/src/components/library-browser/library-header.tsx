@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { FolderPlus, Upload } from "lucide-react";
 import { CollectionHeaderTags } from "@/components/collection-header-tags";
 import { CollectionReadme } from "@/components/collection-readme";
@@ -144,9 +144,10 @@ export function LibraryHeaderActions({
   onUpload: () => void;
 }) {
   const { t } = useI18n();
+  const viewOnlyHelp = useId();
   return (
     <>
-      {!layout.showsCreateCard && (
+      {!layout.showsCreateCard && !access.deniesCreation && (
         <Button
           variant="outline"
           size="xs"
@@ -178,21 +179,32 @@ export function LibraryHeaderActions({
           <span className="@max-[40rem]/library:sr-only">{t("multipart.new")}</span>
         </Button>
       )}
-      <Button
-        onPointerEnter={access.canUpload ? warmUploadModal : undefined}
-        onFocus={warmUploadModal}
-        onClick={onUpload}
-        disabled={!access.canUpload}
-        title={
-          access.canUpload
-            ? uiText("Upload artifacts")
-            : uiText("Sign in and get edit access to upload")
-        }
-        className="shrink-0 @max-[40rem]/library:ml-auto @max-[40rem]/library:h-11 @max-[23rem]/library:px-2 @3xl/library:h-8 @3xl/library:text-xs"
-      >
-        <Upload className="size-4 @max-[23rem]/library:hidden" aria-hidden />
-        {uiText("Upload")}
-      </Button>
+      {access.deniesUpload ? (
+        <span className="shrink-0 self-center text-sm text-muted-foreground">
+          <span aria-describedby={viewOnlyHelp} title={uiText("library.viewOnlyHelp")}>
+            {uiText("library.viewOnly")}
+          </span>
+          <span id={viewOnlyHelp} className="sr-only">
+            {uiText("library.viewOnlyHelp")}
+          </span>
+        </span>
+      ) : (
+        <Button
+          onPointerEnter={access.canUpload ? warmUploadModal : undefined}
+          onFocus={warmUploadModal}
+          onClick={onUpload}
+          disabled={!access.canUpload}
+          title={
+            access.canUpload
+              ? uiText("Upload artifacts")
+              : uiText("Sign in and get edit access to upload")
+          }
+          className="shrink-0 @max-[40rem]/library:ml-auto @max-[40rem]/library:h-11 @max-[23rem]/library:px-2 @3xl/library:h-8 @3xl/library:text-xs"
+        >
+          <Upload className="size-4 @max-[23rem]/library:hidden" aria-hidden />
+          {uiText("Upload")}
+        </Button>
+      )}
     </>
   );
 }

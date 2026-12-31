@@ -169,8 +169,8 @@ describe("OverviewDashboard", () => {
     // 18 completed against 20; 90% success against 80%.
     expect(changeOf(summary, "18")).toHaveTextContent("−10%");
     expect(changeOf(summary, "90%")).toHaveTextContent("+10 pp");
-    expect(within(summary).getByText(reading("9.00 EUR"))).toBeVisible();
-    expect(within(summary).getByText(reading("0.50 EUR"))).toBeVisible();
+    expect(within(summary).getByText(reading("€9.00"))).toBeVisible();
+    expect(within(summary).getByText(reading("€0.50"))).toBeVisible();
   });
 
   it("compares averages weighted by prints with known cost in each period", async () => {
@@ -185,7 +185,7 @@ describe("OverviewDashboard", () => {
     });
 
     const summary = await summaryStrip();
-    expect(changeOf(summary, "2.00 EUR")).toHaveTextContent("+100%");
+    expect(changeOf(summary, "€2.00")).toHaveTextContent("+100%");
   });
 
   it("leaves the average unknown when no print has a cost", async () => {
@@ -203,11 +203,9 @@ describe("OverviewDashboard", () => {
 
     const printers = await screen.findByRole("region", { name: "Printers against the fleet" });
     expect(await within(printers).findByRole("row", { name: /^Voron 2\.4/ })).toHaveTextContent(
-      "7.50 EUR",
+      "€7.50",
     );
-    expect(within(printers).getByRole("row", { name: /^Ender 3 V3/ })).toHaveTextContent(
-      "1.50 EUR",
-    );
+    expect(within(printers).getByRole("row", { name: /^Ender 3 V3/ })).toHaveTextContent("€1.50");
   });
 
   it("distinguishes a recorded zero from a missing cost in the printer panel", async () => {
@@ -244,7 +242,7 @@ describe("OverviewDashboard", () => {
     expect(within(summary).getByText("+10 pp")).toHaveClass("text-success");
     // The same fall is bad news for prints and good news for cost.
     expect(changeOf(summary, "18")).toHaveClass("text-destructive");
-    expect(changeOf(summary, "9.00 EUR")).toHaveClass("text-success");
+    expect(changeOf(summary, "€9.00")).toHaveClass("text-success");
     expect(within(summary).getByText("+25%")).toHaveClass("text-muted-foreground");
   });
 
@@ -317,7 +315,7 @@ describe("OverviewDashboard", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(await within(await summaryStrip()).findByText(reading("9.00 EUR"))).toBeVisible();
+    expect(await within(await summaryStrip()).findByText(reading("€9.00"))).toBeVisible();
   });
 
   it("adds a panel to the user's own overview", async () => {

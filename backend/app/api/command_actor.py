@@ -19,6 +19,7 @@ from app.core.browser_device_auth import (
 )
 from app.core.security import (
     ApiKeyOperation,
+    delegated_mcp_identity,
     get_current_user,
     get_token_payload,
     oauth2_scheme,
@@ -121,6 +122,8 @@ def upload_ticket_actor(grant: UploadCredential) -> CommandActor:
 def require_capture_actor(
     request: Request, credential: str | None = Depends(oauth2_scheme)
 ) -> CommandActor:
+    if delegated_mcp_identity.get() is not None:
+        return require_command_writer(get_token_payload(request, None))
     with get_session_factory().scoped_session() as session:
         user = require_user_or_browser_import_user(credential, session, request=request)
         assert user.id is not None

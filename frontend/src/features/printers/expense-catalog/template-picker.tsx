@@ -1,18 +1,29 @@
 import { useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input, inputClasses } from "@/components/ui/input";
-import { listExpenseItems, type ExpenseRevision } from "@/lib/api/expense-catalog";
+import {
+  listExpenseItems,
+  type ExpenseItem,
+  type ExpenseRevision,
+} from "@/lib/api/expense-catalog";
 import { useAuth } from "@/lib/auth-context";
 import { userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
 import type { ExpenseLine, ExpenseScope } from "@/lib/api/attempt-receipts";
-import { catalogText } from "./text";
+import { catalogText, expenseDate } from "./text";
 
 import { expenseCatalogKey } from "./queries";
+
+interface UsableAt {
+  at: string;
+  currency: string;
+  scope: ExpenseScope;
+  budget: boolean;
+}
 
 export function ExpenseTemplatePicker({
   currency,
@@ -77,6 +88,31 @@ export function CatalogRevisionPicker({
   );
 }
 
+function usable(
+  items: ExpenseItem[],
+  { at, currency, scope, budget }: UsableAt,
+): ExpenseRevision[] {
+  return items.flatMap(({ archived_at, revision }) =>
+    (!archived_at || Date.parse(archived_at) > Date.parse(at)) &&
+    revision.currency === currency &&
+    revision.scopes.includes(scope) &&
+    (!budget || (revision.line.kind !== "percentage" && revision.line.category !== "shipping"))
+      ? [revision]
+      : [],
+  );
+}
+
+function LaterTemplates({ revisions }: { revisions: ExpenseRevision[] }) {
+  return revisions.map((revision) => (
+    <p key={revision.id} className="text-sm text-muted-foreground">
+      {catalogText("upcoming", {
+        name: revision.line.label,
+        date: expenseDate(revision.effective_from),
+      })}
+    </p>
+  ));
+}
+
 function RevisionOptions({
   currency,
   scope,
@@ -118,20 +154,20 @@ function RevisionOptions({
       ),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
-  const matches = (query.data?.pages ?? []).flatMap(({ items }) =>
-    items.flatMap(({ archived_at, revision }) =>
-      (!archived_at || Date.parse(archived_at) > Date.parse(at)) &&
-      revision.currency === currency &&
-      revision.scopes.includes(scope) &&
-      (!budget || (revision.line.kind !== "percentage" && revision.line.category !== "shipping"))
-        ? [revision]
-        : [],
-    ),
+  const upcoming = useQuery({
+    queryKey: [...expenseCatalogKey, "upcoming", getSessionVersion(), at, search.trim()],
+    queryFn: ({ signal }) =>
+      listExpenseItems(0, { at, q: search.trim(), upcoming: "true" }, signal),
+  });
+  const wanted = { at, currency, scope, budget };
+  const matches = (query.data?.pages ?? []).flatMap(({ items }) => usable(items, wanted));
+  const later = usable(upcoming.data?.items ?? [], wanted).filter(
+    ({ effective_from }) => Date.parse(effective_from) > Date.parse(at),
   );
   const selected = matches.find(({ id }) => String(id) === choice);
   return (
     <div className="grid min-w-0 basis-full gap-2 rounded-md border border-border p-3">
-      <label className="grid gap-1 text-sm">
+      <label className="field-label">
         {catalogText("findTemplate")}
         <Input
           value={search}
@@ -153,7 +189,7 @@ function RevisionOptions({
       {query.isSuccess && (
         <>
           {matches.length ? (
-            <label className="grid gap-1 text-sm">
+            <label className="field-label">
               {catalogText("templateChoice")}
               <select
                 className={inputClasses}
@@ -169,8 +205,15 @@ function RevisionOptions({
               </select>
             </label>
           ) : (
-            <p className="text-sm text-muted-foreground">{catalogText("noMatching")}</p>
+            !upcoming.isPending && (
+              <p className="text-sm text-muted-foreground">
+                {later.length
+                  ? catalogText("noneYet", { date: expenseDate(at) })
+                  : catalogText("noMatching")}
+              </p>
+            )
           )}
+          <LaterTemplates revisions={later} />
           {query.hasNextPage && (
             <Button
               type="button"

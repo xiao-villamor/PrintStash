@@ -176,7 +176,10 @@ def _automatic_cron(session: Session) -> str | None:
 
 
 def definitions() -> list[JobDefinition]:
+    from .rustic import jobs as snapshot_jobs
+
     return [
+        *snapshot_jobs.definitions(),
         JobDefinition(
             name=JobKind.BACKUPS_CREATE,
             lane=LaneName.MAINTENANCE,

@@ -47,7 +47,7 @@ import { SlicerOpenButton } from "@/components/slicer-open-button";
 import { Localized } from "@/components/ui/localized";
 import { EntityTagsDialog } from "@/components/entity-tags-dialog";
 import { Button } from "@/components/ui/button";
-import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { TrashConfirmModal } from "@/components/trash-impact";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { HashValue } from "./file-hashes";
 import { PropertyList, PropertyRow, SoftCard } from "./inspector-section";
@@ -68,6 +68,7 @@ export function FilesTab({
   canEdit,
   onModel,
   onCompare,
+  onReplaceFile,
   fileFacts,
   sourcePlateCount = null,
 }: {
@@ -78,6 +79,7 @@ export function FilesTab({
   canEdit: boolean;
   onModel: (model: ModelRead) => void;
   onCompare?: () => void;
+  onReplaceFile?: () => void;
   /** Extra fact rows for one source file, such as measured geometry. */
   fileFacts?: (file: FileRead) => ReactNode;
   sourcePlateCount?: { fileId: number; count: number } | null;
@@ -224,7 +226,8 @@ export function FilesTab({
             onConfirm={() => void confirmConversion()}
           />
         )}
-        <ConfirmModal
+        <TrashConfirmModal
+          sourceFileIds={deleteTarget ? [deleteTarget.id] : []}
           open={deleteTarget !== null}
           onClose={() => setDeleteTarget(null)}
           onConfirm={confirmTrash}
@@ -250,7 +253,7 @@ export function FilesTab({
           )}
         </div>
         {sourceFiles.length === 0 && (
-          <p className="font-mono text-xs text-on-surface-variant">
+          <p className="text-xs text-on-surface-variant">
             {uiText(
               "No source files for this Model. Revisions and print history remain available.",
             )}
@@ -269,7 +272,7 @@ export function FilesTab({
                 <SoftCard>
                   <div className="space-y-3 px-4 py-3">
                     <div className="flex min-w-0 items-start gap-3">
-                      <FileText className="mt-0.5 size-[18px] shrink-0 text-muted-foreground" />
+                      <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-foreground">
                           <span className="min-w-0 wrap-anywhere">{f.original_filename}</span>
@@ -278,7 +281,7 @@ export function FilesTab({
                               title={uiText(
                                 "Indexed from a library source; original bytes stay in external storage",
                               )}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-3xs uppercase tracking-wider text-primary"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary"
                             >
                               <FolderSync className="h-3 w-3" />
                               {uiText("Linked")}
@@ -401,6 +404,7 @@ export function FilesTab({
                     modelId={modelId}
                     fileId={f.id}
                     canRetry={canEdit}
+                    onReplace={onReplaceFile}
                     showReady
                     plateCount={sourcePlateCount?.fileId === f.id ? sourcePlateCount.count : null}
                     className="space-y-0 bg-muted/40 px-4 py-2.5"

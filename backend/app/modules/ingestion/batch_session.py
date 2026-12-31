@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Sequence
+from dataclasses import asdict
 from enum import Enum, auto
 from pathlib import Path
 from typing import TypeAlias
@@ -28,6 +29,8 @@ from .batch_contracts import (
     Imported,
     Skipped,
     StagedArchiveEntry,
+    downloads_again,
+    is_permanent,
 )
 
 StagedInput: TypeAlias = tuple[Path, str] | StagedAsset | StagedArchiveEntry
@@ -40,6 +43,10 @@ def import_failure_code(exc: BaseException) -> str:
     """Classify long safe diagnostics using the existing import failure code."""
     reason = failure_of(exc)
     return reason if len(reason) <= 128 else "import_failed"
+
+
+def _failed(error_code: str, *, same_bytes: bool) -> Failed:
+    return Failed(error_code, retryable=not (same_bytes and is_permanent(error_code)))
 
 
 class _Lifecycle(Enum):
@@ -243,7 +250,7 @@ class BatchSession:
             error = result["error"]
             if not isinstance(error, str) or not error:
                 raise ValueError("batch_failure_code_required")
-            outcome = Failed(error, True)
+            outcome = _failed(error, same_bytes=not downloads_again(spec.descriptor))
         else:
             model_id, file_id = result.get("model_id"), result.get("file_id")
             if type(model_id) is not int or type(file_id) is not int:
@@ -262,7 +269,14 @@ class BatchSession:
         self._progress(current_item=spec.display_name)
         return record
 
-    def record_failure(self, spec: EntrySpec, error_code: str) -> EntryRecord:
+    def record_failure(
+        self, spec: EntrySpec, error_code: str, *, same_bytes: bool | None = None
+    ) -> EntryRecord:
+        """Settle one entry as failed.
+
+        ``same_bytes`` says a retry reads what already failed; by default that is
+        every source that is not downloaded again.
+        """
         self._active()
         if not isinstance(error_code, str) or not error_code:
             raise ValueError("batch_failure_code_required")
@@ -271,7 +285,12 @@ class BatchSession:
             self.context,
             self.owner,
             spec.key,
-            Failed(import_failure_code(RuntimeError(error_code)), True),
+            _failed(
+                import_failure_code(RuntimeError(error_code)),
+                same_bytes=not downloads_again(spec.descriptor)
+                if same_bytes is None
+                else same_bytes,
+            ),
             session_factory=self.factory,
         )
         self._remember(record)
@@ -348,6 +367,7 @@ class BatchSession:
         if counts.pending:
             raise RuntimeError("batch_has_unprocessed_entries")
         items: list[dict[str, object]] = []
+        failed_items: list[dict[str, object]] = []
         for record in self._records.values():
             if record.state is IngestionEntryState.SKIPPED:
                 continue
@@ -360,6 +380,13 @@ class BatchSession:
                 )
             else:
                 item["error"] = record.error_code
+                failed_items.append(
+                    {
+                        "name": record.spec.display_name,
+                        "reason": record.error_code,
+                        "retryable": record.retryable,
+                    }
+                )
             item.update(self._decorations.get(record.key, {}))
             items.append(item)
         result: dict[str, object] = {
@@ -373,11 +400,17 @@ class BatchSession:
         items.extend(
             {"name": item.name, "error": item.error_code} for item in extra.failures
         )
+        failed_items.extend(
+            {"name": item.name, "reason": item.error_code, "retryable": item.retryable}
+            for item in extra.failures
+        )
         if extra.documents:
             result["documents"] = [
                 {"name": item.name, "document_id": item.document_id}
                 for item in extra.documents
             ]
+        if extra.documents and extra.documents_home is not None:
+            result["documents_home"] = asdict(extra.documents_home)
         if extra.multipart_model_id is not None:
             result["multipart_model_id"] = extra.multipart_model_id
         succeeded = counts.succeeded + len(extra.documents)
@@ -386,7 +419,7 @@ class BatchSession:
         result["total"] = total
         errors = {record["error"] for record in items if "error" in record}
         error = None
-        if not counts.succeeded:
+        if not succeeded:
             error = (
                 failure_code
                 if failure_code is not None
@@ -412,11 +445,7 @@ class BatchSession:
             skipped=counts.skipped,
             failed=failed,
             error=error,
-            retryable=bool(failed),
-            failed_items=[
-                {"name": item["name"], "reason": item["error"], "retryable": True}
-                for item in items
-                if "error" in item
-            ],
+            retryable=any(item["retryable"] for item in failed_items),
+            failed_items=failed_items,
         )
         self._state = _Lifecycle.FINISHED

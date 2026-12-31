@@ -44,6 +44,7 @@ def remap_owned_key(
             backend.model_cover_key(0, "__object__")[: -len("0/__object__")],
             backend.multipart_model_cover_key(0, "__object__")[: -len("0/__object__")],
             backend.print_photo_key(0, "__object__")[: -len("0/__object__")],
+            backend.revision_project_key(0, "__object__")[: -len("0/__object__")],
         ]
 
     pairs = sorted(

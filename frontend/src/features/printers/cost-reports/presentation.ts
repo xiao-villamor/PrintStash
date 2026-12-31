@@ -1,5 +1,5 @@
 import type { CountCoverage } from "@/lib/api/cost-reports";
-import { formatEnergy } from "@/lib/electricity";
+import { formatEnergy, formatEnergyTotal } from "@/lib/electricity";
 import { formatDuration, formatNumber } from "@/lib/format";
 import { currentLocale } from "@/lib/locale";
 import { reportText as t } from "./text";
@@ -7,6 +7,11 @@ import { reportText as t } from "./text";
 /** A report's energy decimal, in the app's one electricity format. */
 export function energyText(value: string | number | null) {
   return value === null ? "—" : formatEnergy(value);
+}
+
+/** The energy of many prints, rounded for a figure or a table of outcomes. */
+export function energyTotalText(value: string | number | null) {
+  return value === null ? "—" : formatEnergyTotal(value);
 }
 
 /** A count, or a duration in seconds. Money goes through `formatMoney`. */
@@ -20,7 +25,7 @@ export function valueText(value: string | number | null, unit?: "s") {
 
 export function coverageText(
   { n, eligible }: CountCoverage,
-  key: "of" | "priced" | "recorded" = "of",
+  key: "of" | "priced" | "filamentPriced" | "recorded" = "of",
 ) {
   return eligible ? t(key, { n: formatNumber(n), total: formatNumber(eligible) }) : "—";
 }

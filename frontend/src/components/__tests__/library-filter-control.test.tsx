@@ -33,6 +33,7 @@ function renderControl(query = "", activeCount = 0, narrow = false) {
       tags={[aTag({ id: 1, name: "Bracket", slug: "bracket" })]}
       printers={[]}
       canViewPrinters={false}
+      onReadyChange={vi.fn<() => void>()}
       loading={false}
       error={false}
       onRetry={vi.fn<() => void>()}
@@ -49,6 +50,19 @@ beforeEach(() => {
 });
 
 describe("LibraryFilterControl", () => {
+  it("finds Ready to print among the quick filters by name", async () => {
+    load.mockResolvedValue(await results());
+    renderControl();
+    const user = userEvent.setup();
+    await user.click(button());
+    await user.type(search(), "ready to print");
+    expect(await screen.findByRole("switch", { name: "Ready to print" })).not.toBeChecked();
+    expect(screen.queryByText("No matching filters or values.")).toBeNull();
+    await user.clear(search());
+    await user.type(search(), "material");
+    expect(screen.queryByRole("switch", { name: "Ready to print" })).toBeNull();
+  });
+
   it("does not load the results with the Library", () => {
     renderControl("material_type=PLA", 1);
     expect(button()).toHaveTextContent("1");

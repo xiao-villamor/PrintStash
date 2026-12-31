@@ -104,6 +104,34 @@ describe("ModelPrintSummary", () => {
     expect(screen.getByTestId("latest-print")).toHaveTextContent(shown);
   });
 
+  it("tells an unmarked revision from one that needs a test", () => {
+    const unmarked = renderSummary({ revision: aRevision({ revision_status: null }) });
+    expect(screen.getByText("Unmarked")).toBeVisible();
+    expect(screen.queryByText("Needs test")).not.toBeInTheDocument();
+    unmarked.unmount();
+
+    renderSummary({ revision: aRevision({ revision_status: "needs_test" }) });
+    expect(screen.getByText("Needs test")).toBeVisible();
+    expect(screen.queryByText("Unmarked")).not.toBeInTheDocument();
+  });
+
+  it("says that a print, not a person, marked the revision known good", async () => {
+    const confirm = vi.fn<() => void>();
+    const revision = aRevision({ revision_status: "known_good", revision_status_automatic: true });
+    const page = renderSummary({ revision, onMarkKnownGood: confirm });
+    expect(screen.getByText(/^Marked automatically from a print result/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Confirm known good" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    page.unmount();
+
+    renderSummary({
+      revision: { ...revision, revision_status_automatic: false },
+      onMarkKnownGood: confirm,
+    });
+    expect(screen.getByText("Known good")).toBeVisible();
+    expect(screen.queryByText(/^Marked automatically/)).not.toBeInTheDocument();
+  });
+
   it("offers to mark a Needs test revision known good after a successful print", async () => {
     const mark = vi.fn<() => void>();
     const revision = aRevision({ revision_status: "needs_test" });

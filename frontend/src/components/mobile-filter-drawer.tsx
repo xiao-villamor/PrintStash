@@ -35,11 +35,10 @@ interface MobileFilterDrawerProps {
   onTagsChange: (tags: string[]) => void;
   onPrinterChange: (printerId: number | null) => void;
   onPrinterPresenceChange: (presence: "any" | "none" | null) => void;
-  onCreateCollection: () => void;
+  onCreateCollection?: () => void;
   canViewPrinters?: boolean;
   loading?: boolean;
   structuredFilters?: React.ReactNode;
-  readyFilter?: React.ReactNode;
   libraryView: LibraryViewMode;
   onLibraryViewChange: (view: LibraryViewMode) => void;
 }
@@ -67,9 +66,7 @@ export function MobileFilterDrawer({ open, onClose, ...filterProps }: MobileFilt
       className="bottom-(--shell-bottom-nav-height) flex w-64 max-w-[calc(100vw-32px)] flex-col border-r border-border bg-sidebar"
     >
       <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
-        <h3 className="font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-          {uiText("Library")}
-        </h3>
+        <h3 className="text-xs font-medium text-muted-foreground">{uiText("Library")}</h3>
         <div className="flex items-center gap-1">
           <CollapseSetsToggle
             view={filterProps.libraryView}
@@ -84,7 +81,6 @@ export function MobileFilterDrawer({ open, onClose, ...filterProps }: MobileFilt
           </button>
         </div>
       </div>
-      {filterProps.readyFilter}
       <div id="mobile-collections-pane" className="min-h-0 flex-1 overflow-y-auto">
         <FilterSidebarContent
           {...filterProps}

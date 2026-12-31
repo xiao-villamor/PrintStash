@@ -299,6 +299,7 @@ export interface FeedAssignment extends FeedSelection {
 
 /** A printer's own job list says how each print came out; a queue answer does not. */
 export interface PrintJobRead extends PrintJobFields, Partial<PrintOutcomeFields> {
+  is_print: boolean;
   feed_assignment?: FeedAssignment[];
   hold_reason?: string | null;
   start_mode?: "at_time" | "cheapest" | null;
@@ -902,9 +903,40 @@ export interface MaintenanceLog {
   printer_id: number;
   performed_at: string;
   category: string;
-  note: string;
+  note: string | null;
   counter_value: number | null;
   counter_unit: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** The kinds of care PrintStash counts print hours for. */
+export type MaintenanceCare = "lubrication" | "belts" | "nozzle";
+
+export interface CareInterval {
+  care: MaintenanceCare;
+  print_hours: number;
+}
+
+export interface PrinterCare {
+  care: MaintenanceCare;
+  last_done_at: string;
+  print_hours_since: number;
+}
+
+export interface PrinterCares {
+  printer_id: number;
+  print_hours: number;
+  cares: PrinterCare[];
+}
+
+export interface FleetCare {
+  intervals: CareInterval[];
+  printers: PrinterCares[];
+  planned: MaintenanceWindow[];
+}
+
+export interface ServicePage {
+  items: MaintenanceLog[];
+  total: number;
 }

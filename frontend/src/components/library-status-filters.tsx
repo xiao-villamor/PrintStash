@@ -3,7 +3,9 @@ import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import type { FacetValueRead } from "@/types";
 
-type Status = "known_good" | "needs_test" | "failed";
+type Status = "known_good" | "needs_test" | "unmarked" | "failed";
+const hiddenAtZero: ReadonlySet<Status | "all"> = new Set(["unmarked", "failed"]);
+
 export function LibraryStatusFilters({
   value,
   counts,
@@ -34,6 +36,12 @@ export function LibraryStatusFilters({
         dot: "library-status-test",
       },
       {
+        key: "unmarked",
+        label: uiText("Unmarked"),
+        count: counts && (counts.find((item) => item.value === "unmarked")?.count ?? 0),
+        dot: "bg-muted-foreground",
+      },
+      {
         key: "failed",
         label: uiText("revision.failed"),
         count: counts && (counts.find((item) => item.value === "failed")?.count ?? 0),
@@ -44,9 +52,7 @@ export function LibraryStatusFilters({
     (item) =>
       item.key === "all" ||
       value.includes(item.key) ||
-      // Ready and Needs test always show their count, zero included; Failed
-      // appears only when something failed.
-      item.key !== "failed" ||
+      !hiddenAtZero.has(item.key) ||
       (item.count ?? 0) > 0,
   );
   const active = value.length === 0 ? "all" : value.length === 1 ? value[0] : null;
@@ -88,7 +94,7 @@ export function LibraryStatusFilters({
           {item.dot && <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${item.dot}`} />}
           {item.label}{" "}
           {item.count !== undefined && (
-            <span className="font-mono text-3xs text-muted-foreground">{item.count}</span>
+            <span className="font-mono text-xs text-muted-foreground">{item.count}</span>
           )}
         </Button>
       ))}

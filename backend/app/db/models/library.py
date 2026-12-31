@@ -33,7 +33,7 @@ from app.core.time import utcnow
 from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
-from .types import DocumentKind, FileRevisionStatus, FileType
+from .types import DocumentKind, DocumentVisibility, FileRevisionStatus, FileType
 
 
 class Metadata(SQLModel, table=True):
@@ -252,6 +252,7 @@ class File(SQLModel, table=True):
             "file_type",
         ),
         Index("ix_files_uploaded_id", "uploaded_at", "id"),
+        Index("ix_files_original_filename", "original_filename"),
         Index("ix_files_viewer_requested_id", "viewer_requested_at", "id"),
         Index(
             "ix_files_canonical_3mf_requested_id", "canonical_3mf_requested_at", "id"
@@ -875,6 +876,7 @@ class Document(SQLModel, table=True):
             "model_id IS NULL OR (collection_id IS NULL AND multipart_model_id IS NULL)",
             name="document_model_owns_scope",
         ),
+        enum_check("model_visibility", DocumentVisibility),
         Index("uq_documents_create_request_key", "create_request_key", unique=True),
     )
 
@@ -885,6 +887,12 @@ class Document(SQLModel, table=True):
     )
     name: str = Field(index=True, max_length=255)
     kind: DocumentKind = Field(index=True)
+    model_visibility: DocumentVisibility = Field(
+        default=DocumentVisibility.DIRECT,
+        sa_column=Column(
+            EnumText(DocumentVisibility), nullable=False, server_default="direct"
+        ),
+    )
     collection_id: Optional[int] = Field(
         default=None, foreign_key="collections.id", index=True
     )

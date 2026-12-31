@@ -22,6 +22,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import StatisticsPage from "@/pages/statistics";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { queryKeys } from "@/lib/query-client";
 import { json, renderApp, memberSession, type RenderAppOptions } from "@/test-support/render";
 import { aPrinter, aVaultConfig } from "@/test-support/factories";
@@ -36,6 +37,8 @@ function statistics(over: Partial<PrintStatisticsRead> = {}): PrintStatisticsRea
     end_at: "2026-01-31T00:00:00Z",
     total_prints: 12,
     outcomes: { failed: 0, cancelled: 0 },
+    left_out: [],
+    prints_without_model: 0,
     printer_failures: [],
     data_coverage: {
       recorded_time: 0,
@@ -101,6 +104,61 @@ afterEach(() => {
 });
 
 describe("StatisticsPage", () => {
+  describe("prints the totals skip", () => {
+    const skipped = statistics({
+      total_prints: 0,
+      top_models: [],
+      left_out: [{ reason: "removed_printer", completed: 5, failed: 1, cancelled: 0 }],
+    });
+    const text = "Not counted here, printer removed: 5 completed, 1 failed, 0 cancelled.";
+
+    it("says how many ran on a removed printer", async () => {
+      renderStatistics({ stats: skipped });
+      expect(await screen.findByText(text)).toBeVisible();
+    });
+
+    it("compares them in the report of the same days", async () => {
+      renderStatistics({
+        stats: skipped,
+        at: "/statistics?range=custom&from=2026-01-21&to=2026-01-21",
+      });
+      await screen.findByText(text);
+      const href = screen
+        .getByRole("link", { name: "Compare in the cost report" })
+        .getAttribute("href");
+      expect(Object.fromEntries(new URL(href ?? "", "http://localhost").searchParams)).toEqual({
+        tab: "costs",
+        view: "reports",
+        report: "prints",
+        range: "custom",
+        from: "2026-01-21",
+        to: "2026-01-21",
+      });
+    });
+
+    it("stays quiet when every print is counted", async () => {
+      renderStatistics();
+      await screen.findByText("Most printed Models");
+      expect(screen.queryByText(/Not counted here/)).toBeNull();
+    });
+  });
+
+  it("counts prints without a Model beside an empty ranking", async () => {
+    renderStatistics({
+      stats: statistics({ total_prints: 3, top_models: [], prints_without_model: 3 }),
+    });
+    expect(
+      await screen.findByText("Completed prints without a Model in the library: 3"),
+    ).toBeVisible();
+  });
+
+  it("leaves an unrecorded print time blank", async () => {
+    renderStatistics({ stats: statistics({ total_print_time_s: 0 }) });
+    expect(
+      (await screen.findByText("Print time", { selector: "div" })).parentElement,
+    ).toHaveTextContent(/^Print time—$/);
+  });
+
   it("retains the chart choice after visiting Rankings", async () => {
     const user = userEvent.setup();
     renderStatistics();
@@ -124,6 +182,98 @@ describe("StatisticsPage", () => {
     expect(await screen.findByText("No dashboards yet")).toBeVisible();
     expect(requests().some(({ url }) => url === "/api/v1/analytics/dashboards")).toBe(true);
   });
+  describe("changing section", () => {
+    const report = {
+      "GET /api/v1/cost-reports": json({ detail: "unavailable" }, 503),
+    };
+    const address = () => screen.getByTestId("address").textContent;
+    function Address() {
+      const params = useSearchParams();
+      const router = useRouter();
+      return (
+        <>
+          <output data-testid="address">{params.toString()}</output>
+          <button type="button" onClick={router.back}>
+            History back
+          </button>
+        </>
+      );
+    }
+    function renderAt(at: string) {
+      const app = renderApp(
+        <>
+          <StatisticsPage />
+          <Address />
+        </>,
+        {
+          at,
+          seed: [[queryKeys.vaultConfig, aVaultConfig()]],
+          routes: {
+            "GET /api/v1/models/stats/prints": json(statistics()),
+            "GET /api/v1/analytics/metrics/": json({ status: "unavailable", reason: "disabled" }),
+            "GET /api/v1/config": json(aVaultConfig()),
+            ...report,
+          },
+        },
+      );
+      return { ...app, user: userEvent.setup() };
+    }
+
+    it("opens Costs on the range the overview showed", async () => {
+      const { user, requests } = renderAt("/statistics?range=custom&from=2026-03-05&to=2026-03-07");
+
+      await user.click(await screen.findByRole("tab", { name: "Costs" }));
+
+      await waitFor(() =>
+        expect(
+          requests().some(({ url }) =>
+            url.includes(`start=${encodeURIComponent(new Date(2026, 2, 5).toISOString())}`),
+          ),
+        ).toBe(true),
+      );
+    });
+
+    it("shows the days of the report in the overview", async () => {
+      const { user } = renderAt("/statistics?tab=costs&reportFrom=2026-03-05&through=2026-03-07");
+
+      await user.click(await screen.findByRole("tab", { name: "Overview" }));
+
+      expect(
+        await screen.findByRole("button", {
+          name: "Time range: Mar 5, 2026 – Mar 7, 2026",
+        }),
+      ).toBeVisible();
+    });
+
+    it("returns to the previous section with Back", async () => {
+      const { user } = renderAt("/statistics?tab=costs&reportFrom=2026-03-05&through=2026-03-07");
+      await user.click(await screen.findByRole("tab", { name: "Rankings" }));
+      expect(address()).toBe("tab=rankings&range=custom&from=2026-03-05&to=2026-03-07");
+
+      await user.click(screen.getByRole("button", { name: "History back" }));
+
+      await waitFor(() =>
+        expect(address()).toBe("tab=costs&reportFrom=2026-03-05&through=2026-03-07"),
+      );
+      expect(screen.getByRole("tab", { name: "Costs" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("says when the overview shows other dates than an exact report", async () => {
+      const exact =
+        "tab=costs&view=reports&report=trends&reportStart=2026-03-05T08%3A00%3A00Z" +
+        "&reportEnd=2026-03-06T08%3A00%3A00Z&reportZone=UTC&currency=EUR";
+      const { user } = renderAt(`/statistics?${exact}`);
+
+      await user.click(await screen.findByRole("tab", { name: "Overview" }));
+
+      const note = within(await screen.findByRole("note"));
+      expect(note.getByText(/Mar 5, 2026, 8:00\sAM – Mar 6, 2026, 8:00\sAM/)).toBeVisible();
+      await user.click(note.getByRole("link", { name: "Back to the report" }));
+      await waitFor(() => expect(address()).toContain("tab=costs"));
+      expect(address()).toContain("reportStart=2026-03-05T08%3A00%3A00Z");
+    });
+  });
+
   it("reads Rankings from the statistics catalog", async () => {
     const user = userEvent.setup();
     const { requests } = renderStatistics();
@@ -175,10 +325,10 @@ describe("StatisticsPage", () => {
       expect(await screen.findByText("Statistics")).toBeInTheDocument();
     });
 
-    it("reports the total cost", async () => {
+    it("reports the filament cost", async () => {
       renderStatistics();
 
-      expect(await screen.findByText("Total cost")).toBeInTheDocument();
+      expect((await screen.findAllByText("Filament cost"))[0]).toBeInTheDocument();
     });
 
     it("reports the filament used", async () => {
@@ -211,11 +361,17 @@ describe("StatisticsPage", () => {
   });
 
   describe("the reporting period", () => {
+    function lastDays(days: number) {
+      const today = new Date();
+      const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1 - days);
+      return `/api/v1/models/stats/prints?from=${encodeURIComponent(from.toISOString())}`;
+    }
+
     it("asks for thirty days by default", async () => {
       const { requests } = renderStatistics();
 
       await waitFor(() =>
-        expect(requests().some((call) => call.url.includes("period=30d"))).toBe(true),
+        expect(requests().some((call) => call.url.includes(lastDays(30)))).toBe(true),
       );
     });
 
@@ -224,12 +380,12 @@ describe("StatisticsPage", () => {
       // answers, and neither is wrong — so this is the control that matters.
       const user = userEvent.setup();
       const { requests } = renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await pickRange(user, "Last 7 days");
 
       await waitFor(() =>
-        expect(requests().some((call) => call.url.includes("period=7d"))).toBe(true),
+        expect(requests().some((call) => call.url.includes(lastDays(7)))).toBe(true),
       );
     });
 
@@ -242,13 +398,11 @@ describe("StatisticsPage", () => {
       const user = userEvent.setup();
       const app = renderStatistics({
         routes: {
-          "GET /api/v1/models/stats/prints?period=30d": (_url, init) => {
+          [`GET ${lastDays(30)}`]: (_url, init) => {
             signal = init?.signal;
             return pending;
           },
-          "GET /api/v1/models/stats/prints?period=7d": json(
-            statistics({ period: "7d", total_cost: 77 }),
-          ),
+          [`GET ${lastDays(7)}`]: json(statistics({ period: "7d", total_cost: 77 })),
         },
       });
       await waitFor(() => expect(signal).toBeDefined());
@@ -268,14 +422,14 @@ describe("StatisticsPage", () => {
     it("asks for a calendar month as its local-day bounds", async () => {
       const user = userEvent.setup();
       const { requests } = renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await pickRange(user, "Last month");
 
       const today = new Date();
       const read = await waitFor(() => {
-        const call = requests().find((item) => item.url.includes("stats/prints?from="));
-        if (!call) throw new Error("no bounded read yet");
+        const call = requests().findLast((item) => item.url.includes("stats/prints?from="));
+        if (!call || call.url.includes(lastDays(30))) throw new Error("no month read yet");
         return new URL(call.url, window.location.origin).searchParams;
       });
       expect(read.has("period")).toBe(false);
@@ -289,7 +443,7 @@ describe("StatisticsPage", () => {
     it("applies a custom range picked on the calendar", async () => {
       const user = userEvent.setup();
       const { requests } = renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
       const today = new Date();
       const first = new Date(today.getFullYear(), today.getMonth() - 1, 1);
       const tenth = new Date(today.getFullYear(), today.getMonth() - 1, 10);
@@ -329,7 +483,7 @@ describe("StatisticsPage", () => {
     it("asks for everything when the user picks all time", async () => {
       const user = userEvent.setup();
       const { requests } = renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await pickRange(user, "All history");
 
@@ -343,7 +497,7 @@ describe("StatisticsPage", () => {
     it("plots filament usage when the filament metric is selected", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric" }), "filament");
 
@@ -354,7 +508,7 @@ describe("StatisticsPage", () => {
     it("plots print counts when the prints metric is selected", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric" }), "filament");
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric" }), "prints");
@@ -366,7 +520,7 @@ describe("StatisticsPage", () => {
     it("renders a line chart when the line chart type is selected", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await user.click(screen.getByRole("button", { name: "Line" }));
 
@@ -376,7 +530,7 @@ describe("StatisticsPage", () => {
     it("renders a bar chart when the bar chart type is selected", async () => {
       const user = userEvent.setup();
       renderStatistics();
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await user.click(screen.getByRole("button", { name: "Bar" }));
 
@@ -404,7 +558,7 @@ describe("StatisticsPage", () => {
           cost_over_time: [{ bucket: "2026-01-01", cost: 10, filament_g: null, print_count: 3 }],
         }),
       });
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
 
       await user.selectOptions(screen.getByRole("combobox", { name: "Metric" }), "filament");
 
@@ -416,7 +570,7 @@ describe("StatisticsPage", () => {
     it("opts into print outcomes with cancellations excluded from success rate", async () => {
       const user = userEvent.setup();
       renderStatistics({ stats: statistics({ outcomes: { failed: 4, cancelled: 8 } }) });
-      await screen.findByText("Total cost");
+      await screen.findAllByText("Filament cost");
       expect(screen.queryByText("Success rate")).not.toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Customize" }));
       await user.click(screen.getByRole("checkbox", { name: "Print outcomes" }));
@@ -562,7 +716,7 @@ describe("StatisticsPage", () => {
 
       renderStatistics();
 
-      expect(await screen.findByText("Total cost")).toBeInTheDocument();
+      expect((await screen.findAllByText("Filament cost"))[0]).toBeInTheDocument();
     });
 
     it("falls back to the default widgets for a preference of the wrong shape", async () => {
@@ -570,7 +724,7 @@ describe("StatisticsPage", () => {
 
       renderStatistics();
 
-      expect(await screen.findByText("Total cost")).toBeInTheDocument();
+      expect((await screen.findAllByText("Filament cost"))[0]).toBeInTheDocument();
     });
   });
 
@@ -664,10 +818,14 @@ describe("Printer history in Statistics", () => {
   const totals = { completed: 2, failed: 1, cancelled: 1, known_cost: 1, total_cost: 2 };
   const url = "/api/v1/models/stats/prints/printers/4";
 
-  function renderHistory() {
+  function renderHistory(at?: string) {
     return renderStatistics({
+      ...(at && { at }),
       routes: {
-        "GET /api/v1/printers": json([aPrinter({ id: 4, name: "Test bench" })]),
+        "GET /api/v1/printers": json([
+          ...(at ? [aPrinter({ id: 3, name: "Ender" })] : []),
+          aPrinter({ id: 4, name: "Test bench" }),
+        ]),
         [`GET ${url}`]: json({
           totals,
           end_at: endAt,
@@ -733,13 +891,33 @@ describe("Printer history in Statistics", () => {
     expect(
       Object.fromEntries(new URL(last?.url ?? "", window.location.origin).searchParams),
     ).toEqual({
-      period: "7d",
+      from: expect.any(String),
       limit: "20",
       offset: "20",
       end_at: endAt,
       revision: "17",
       state: "completed",
     });
+  });
+
+  it("opens on the printer with the outcome named in the address", async () => {
+    const app = renderHistory("/statistics?tab=printer-history&printer=4&state=failed");
+
+    expect(await screen.findByRole("combobox", { name: "Status" })).toHaveValue("failed");
+    expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent("Test bench");
+    const jobs = app.requests().filter(({ url: target }) => target.includes(`${url}/jobs`));
+    expect(new URL(jobs[0]?.url ?? "", window.location.origin).searchParams.get("state")).toBe(
+      "failed",
+    );
+  });
+
+  it("withholds a bookmarked printer history from members", async () => {
+    renderStatistics({ auth: memberSession(), at: "/statistics?tab=printer-history&printer=4" });
+
+    expect(await screen.findByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("keeps the printer history entry point hidden from members", async () => {

@@ -75,8 +75,10 @@ export interface HeaviestModel {
 
 export interface LibraryGrowth {
   model_count: number;
+  multipart_model_count: number;
   file_count: number;
   collection_count: number;
+  collections_with_content: number;
   weeks: { starts_on: string; added: number }[];
 }
 
@@ -85,6 +87,7 @@ export interface CollectionSize {
   name: string;
   path: string;
   model_count: number;
+  multipart_model_count: number;
 }
 
 export function getHeaviestModels(limit: number, options: { signal?: AbortSignal } = {}) {

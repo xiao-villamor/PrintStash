@@ -48,6 +48,14 @@ export function getMe(options?: GetJsonOptions): Promise<UserRead> {
   return getJson<UserRead>("/api/v1/auth/me", options);
 }
 
+export function saveProfilePhoto(file: File | null): Promise<void> {
+  const path = "/api/v1/auth/me/avatar";
+  if (!file) return requestApi<void>(path, { method: "DELETE" });
+  const body = new FormData();
+  body.append("file", file);
+  return requestApi<void>(path, { method: "PUT", body });
+}
+
 export function listApiKeys(options: GetJsonOptions = {}): Promise<ApiKeyRead[]> {
   return getJson<ApiKeyRead[]>("/api/v1/auth/api-keys", { ...options });
 }

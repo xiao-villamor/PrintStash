@@ -1,6 +1,6 @@
 import type { useI18n } from "@/lib/i18n";
 import { parseApiError } from "@/lib/errors";
-import type { MultipartPartRead } from "@/types";
+import type { MultipartModelCandidate, MultipartPartRead } from "@/types";
 
 /**
  * Keep server details behind the same error translation seam as the rest of
@@ -21,6 +21,9 @@ export function multipartError(
   if (parsed.status === 403 || parsed.code.endsWith("_permission_denied")) {
     return t("multipart.permissionError");
   }
+  if (parsed.code === "multipart_model_slug_exists") return t("multipart.nameTaken");
+  if (parsed.code === "multipart_part_name_duplicate") return t("multipart.partNameTaken");
+  if (parsed.status === 422) return t("multipart.invalidValues");
   if (parsed.status === 404 || parsed.code.endsWith("_not_found")) {
     return t("multipart.notFoundError");
   }
@@ -34,6 +37,39 @@ export function multipartError(
   return t(fallback);
 }
 
+/** Indexes of the parts whose name an earlier part already has, as the server compares them. */
+export function repeatedPartNames(names: readonly string[]): ReadonlySet<number> {
+  const seen = new Set<string>();
+  const repeated = new Set<number>();
+  names.forEach((name, index) => {
+    const key = name.trim().split(/\s+/).join(" ").toLowerCase();
+    if (key && seen.has(key)) repeated.add(index);
+    seen.add(key);
+  });
+  return repeated;
+}
+
+/** The parts once a Model leaves one of them. A part goes with its last Model. */
+export function withoutMember(
+  parts: MultipartPartRead[],
+  index: number,
+  choiceId: number | undefined,
+  modelId: number,
+): MultipartPartRead[] {
+  return parts.flatMap((part, position) => {
+    if (position !== index) return [part];
+    if (part.models.length === 1) return [];
+    const models = part.models.filter((member) =>
+      choiceId === undefined ? member.id !== modelId : member.choice_id !== choiceId,
+    );
+    return [{ ...part, models }];
+  });
+}
+
+export function modelLabel(model: MultipartModelCandidate, unavailable: string): string {
+  return model.available && model.name ? model.name : unavailable;
+}
+
 export function detailHref(id: number, returnTo?: string): string {
   if (!returnTo) return `/multipart-models/${id}`;
   const search = new URLSearchParams({ return: returnTo });
@@ -41,21 +77,36 @@ export function detailHref(id: number, returnTo?: string): string {
 }
 
 /** What a part still needs before it can be printed, from the Models it links. */
-export type PartReadiness = "ready" | "choose-variant" | "no-gcode" | "unavailable";
+export type PartReadiness =
+  | "validated"
+  | "has-gcode"
+  | "choose-variant"
+  | "no-gcode"
+  | "unavailable";
 
 function isPrintable(model: MultipartPartRead["models"][number]): boolean {
   return model.available && model.gcode_revision_count > 0;
 }
 
+function isValidated(model: MultipartPartRead["models"][number]): boolean {
+  return isPrintable(model) && model.known_good_revision_count > 0;
+}
+
 export function partReadiness(part: MultipartPartRead): PartReadiness {
   if (part.models.every((model) => !model.available)) return "unavailable";
   if (!part.models.some(isPrintable)) return "no-gcode";
-  return part.models.length > 1 ? "choose-variant" : "ready";
+  if (part.models.length > 1) return "choose-variant";
+  return part.models.some(isValidated) ? "validated" : "has-gcode";
 }
 
 /** Parts with at least one linked Model that already has a G-code revision. */
 export function printablePartCount(parts: MultipartPartRead[]): number {
   return parts.filter((part) => part.models.some(isPrintable)).length;
+}
+
+/** Parts with at least one linked Model whose G-code somebody marked Known good. */
+export function validatedPartCount(parts: MultipartPartRead[]): number {
+  return parts.filter((part) => part.models.some(isValidated)).length;
 }
 
 /** Most Models a multipart set can start with. */

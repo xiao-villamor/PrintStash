@@ -535,6 +535,10 @@ class StorageBackend(ABC):
         """Key for a camera photo of a print, with a server-generated name."""
 
     @abstractmethod
+    def revision_project_key(self, file_id: int, name: str) -> str:
+        """Key for a Revision's slicer project, with a server-generated name."""
+
+    @abstractmethod
     @abstractmethod
     def exists(self, key: str) -> bool: ...
 
@@ -829,6 +833,10 @@ class UnavailableStorageBackend(StorageBackend):
 
     def print_photo_key(self, job_id: int, name: str) -> str:
         del job_id, name
+        return self._fail()
+
+    def revision_project_key(self, file_id: int, name: str) -> str:
+        del file_id, name
         return self._fail()
 
     def exists(self, key: str) -> bool:

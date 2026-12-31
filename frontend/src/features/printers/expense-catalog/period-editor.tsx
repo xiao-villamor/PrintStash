@@ -9,7 +9,7 @@ import { useExpenseCommand } from "./use-expense-command";
 import { ExpenseSelectionEditor } from "./selections";
 import { expenseDraft, periodScopes, selectionsFor, validExpenseDraft } from "./draft";
 import { reportText } from "../cost-reports/text";
-import { catalogText, periodSpan } from "./text";
+import { catalogText, periodSpan, type CatalogMessage } from "./text";
 
 function localMinute(value: Date) {
   return new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -41,7 +41,7 @@ export function PeriodEditor({
   const [date, setDate] = useState(() => localMinute(today));
   const [dateEdited, setDateEdited] = useState(false);
   const [draft, setDraft] = useState(() => expenseDraft());
-  const [invalid, setInvalid] = useState(false);
+  const [invalid, setInvalid] = useState<CatalogMessage | null>(null);
   const command = useExpenseCommand(onReceipt);
   const lines = selectionsFor(draft, periodScopes);
   const starts = Date.parse(start);
@@ -50,21 +50,18 @@ export function PeriodEditor({
   const validDates = starts <= effective && effective < ends;
   const effectiveAt = validDates ? new Date(effective).toISOString() : undefined;
 
+  function periodIssue(fieldsValid: boolean): CatalogMessage | null {
+    if (!effectiveAt || !reference.trim() || !/^[A-Z]{3}$/.test(currency)) return "invalidPeriod";
+    if (!lines.length) return "needsExpense";
+    return validExpenseDraft(draft) && fieldsValid ? null : "invalidLines";
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (command.locked) return;
-    if (
-      !effectiveAt ||
-      !reference.trim() ||
-      !lines.length ||
-      !/^[A-Z]{3}$/.test(currency) ||
-      !validExpenseDraft(draft) ||
-      !event.currentTarget.checkValidity()
-    ) {
-      setInvalid(true);
-      return;
-    }
-    setInvalid(false);
+    const issue = periodIssue(event.currentTarget.checkValidity());
+    setInvalid(issue);
+    if (issue || !effectiveAt) return;
     const payload = {
       reference: reference.trim(),
       currency,
@@ -97,7 +94,7 @@ export function PeriodEditor({
       <form id={formId} noValidate onSubmit={submit} className="grid gap-3">
         <fieldset disabled={command.locked} className="grid min-w-0 gap-5">
           <div className="grid grid-cols-[minmax(0,1fr)_8rem] gap-3">
-            <label className="grid gap-1 text-sm">
+            <label className="field-label">
               {catalogText("reference")}
               <Input
                 data-autofocus=""
@@ -108,7 +105,7 @@ export function PeriodEditor({
                 onChange={(event) => setReference(event.target.value)}
               />
             </label>
-            <label className="grid gap-1 text-sm">
+            <label className="field-label">
               {uiText("Currency")}
               <Input
                 required
@@ -163,7 +160,7 @@ export function PeriodEditor({
               </div>
             </div>
             <div className="grid gap-3 md:grid-cols-3">
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {catalogText("startsAt")}
                 <Input
                   type="datetime-local"
@@ -172,7 +169,7 @@ export function PeriodEditor({
                   onChange={(event) => setBounds({ start: event.target.value, end })}
                 />
               </label>
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {catalogText("endsAt")}
                 <Input
                   type="datetime-local"
@@ -181,7 +178,7 @@ export function PeriodEditor({
                   onChange={(event) => setBounds({ start, end: event.target.value })}
                 />
               </label>
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {catalogText("effectiveAt")}
                 <Input
                   type="datetime-local"
@@ -212,7 +209,7 @@ export function PeriodEditor({
         </fieldset>
         {invalid && (
           <p role="alert" className="text-sm text-destructive">
-            {catalogText("invalidPeriod")}
+            {catalogText(invalid)}
           </p>
         )}
         <CommandFeedback

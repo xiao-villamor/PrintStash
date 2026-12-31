@@ -88,7 +88,13 @@ function list<T>(
 
 export function listExpenseItems(
   cursor: number,
-  filters: { q?: string; category?: ExpenseCategory; at: string; include_archived?: "true" },
+  filters: {
+    q?: string;
+    category?: ExpenseCategory;
+    at: string;
+    include_archived?: "true";
+    upcoming?: "true";
+  },
   signal: AbortSignal,
 ) {
   return list<ExpenseItem>(items, cursor, filters, signal);

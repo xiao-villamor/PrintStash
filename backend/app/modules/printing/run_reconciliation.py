@@ -46,6 +46,7 @@ from app.modules.administration.runtime_config import auto_mark_known_good_enabl
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.printing import (
     attempt_shares,
+    direct_prints,
     dispatch_leases,
     estimated_consumption,
     failure_categories,
@@ -384,6 +385,8 @@ def _reconcile_report(
         ):
             return None
         if run_matching.repeats_finished_run(job, report):
+            if report.run.run_id is None and run_matching.cancelled_unnamed(job):
+                _ask_history_for_outcome(session, memory, printer, report)
             _record_finished_run(
                 session,
                 job,
@@ -961,6 +964,9 @@ def _apply_report(
     reached = feed_changes.RunPosition.of(job)
     changed = session.is_modified(job)
     changed |= _fill_reported_fields(job, print_stats)
+    changed |= direct_prints.observe(
+        session, job, telemetry_counter(print_stats.get("_file_size"))
+    )
     changed |= _fill_run_identity(job, report, pending_start)
     capture = _request_capture(job, print_stats)
     changed |= capture is not None

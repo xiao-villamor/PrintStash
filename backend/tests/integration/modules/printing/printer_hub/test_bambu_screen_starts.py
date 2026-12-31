@@ -23,10 +23,10 @@ from app.db.models import (
 )
 from app.modules.library import trash
 from app.modules.printing import printer_hub
-from app.modules.printing.printer_hub import PrinterHub
 from tests.factories import build_file, build_model, build_printer
 from tests.factories.printable import SlicedPlate, build_printable_plates
 from tests.fakes.bambu_run import BambuRun, Reporting, SentJob
+from tests.fakes.printer_hub import build_hub
 
 OLD = SentJob("bracket", "1501", layers=60)
 SHA = "a1b2c3d4e5f6" + "0" * 52
@@ -50,7 +50,7 @@ class Watched:
 
     def __init__(self, session):
         self._session = session
-        self._hub = PrinterHub()
+        self._hub = build_hub()
         self._read = 0
         self.client = PrinterWithoutTheFile()
         self.printer = build_printer(session, provider=PrinterProvider.BAMBU_LAN)
@@ -96,6 +96,7 @@ def delivered(file, *, digest=SHA[:12], ending=".3mf"):
     return f"My-cube.gcode-plate-1__vault-f{file.id}-{digest}{ending}"
 
 
+@pytest.mark.usefixtures("threaded_hub_db")
 class TestScreenStart:
     @FAMILIES
     @pytest.mark.asyncio

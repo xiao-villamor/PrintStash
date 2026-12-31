@@ -1,11 +1,18 @@
 /** Cards expose real revision evidence and commands, without treating unavailable history as empty. */
 import "@testing-library/jest-dom/vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ModelCardRevision } from "@/components/model-card-revision";
 import { queryKeys } from "@/lib/query-client";
-import { aCardRevision, aModel, aModelListItem, aRevision } from "@/test-support/factories";
+import {
+  aCardRevision,
+  aModel,
+  aModelListItem,
+  aPrinter,
+  aPrintJob,
+  aRevision,
+} from "@/test-support/factories";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { ModelListItem } from "@/types";
 import type { CardRevision } from "@/types/library-browse";
@@ -55,6 +62,7 @@ function renderRevision(
         "GET /api/v1/models/1": json(detail),
         "GET /api/v1/models/1/printer-files": json([]),
         "GET /api/v1/printers": json([]),
+        "GET /api/v1/fleet/failed-destination": json(null),
         ...options.routes,
       },
     },
@@ -74,6 +82,14 @@ describe("ModelCardRevision", () => {
     expect(screen.getByText("Rev 2")).toHaveAttribute("title", "Fine");
     expect(print()).toBeVisible();
     expect(screen.getByRole("button", { name: "Download Rev 2" })).toBeEnabled();
+  });
+  it("names an unmarked revision instead of leaving its status out", () => {
+    renderRevision({ ...shown, revision_status: null, revision_label: null });
+    expect(screen.getByLabelText("Revision status: Unmarked")).toHaveTextContent("Unmarked");
+  });
+  it("claims no status before the revision has been read", () => {
+    renderRevision("unread");
+    expect(screen.queryByLabelText(/Revision status/)).not.toBeInTheDocument();
   });
   it("summarizes the outcomes of the displayed revision", () => {
     renderRevision({
@@ -193,6 +209,67 @@ describe("printing from a card", () => {
     expect(await screen.findByRole("dialog")).toHaveTextContent("Rev 2");
     expect(reads(app, "/models/1")).toBe(1);
     expect(reads(app, "/printer-files")).toBe(1);
+  });
+  describe("a file whose last print failed", () => {
+    const failed = { printer: { id: 4, name: "Neptune 4" } };
+    const other = aPrinter({ id: 5, name: "Neptune 4 Plus" });
+    const sent = (app: ReturnType<typeof renderRevision>) =>
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/send"));
+
+    it("goes to another printer only after a confirmation", async () => {
+      const app = renderRevision(shown, {
+        routes: {
+          "GET /api/v1/printers": json([other]),
+          "GET /api/v1/fleet/failed-destination": json(failed),
+          "POST /api/v1/fleet/compatibility": json({
+            file_id: 7,
+            requirements: [],
+            nozzle_diameter_mm: null,
+            printers: [],
+          }),
+          "POST /api/v1/printers/5/send": json(aPrintJob({ id: 9, file_id: 7, printer_id: 5 })),
+        },
+      });
+      await userEvent.click(print());
+      const composer = within(await screen.findByRole("dialog"));
+      expect(
+        await composer.findByText("The last print of this file failed on Neptune 4."),
+      ).toBeVisible();
+      expect(composer.getByRole("button", { name: "Destination" })).toHaveTextContent(
+        "Choose printers",
+      );
+      await userEvent.click(composer.getByRole("button", { name: "Destination" }));
+      await userEvent.click(await screen.findByRole("option", { name: /^Neptune 4 Plus/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+      await userEvent.click(composer.getByRole("button", { name: "Send to printer" }));
+
+      const review = within(await screen.findByRole("dialog", { name: "Use another printer?" }));
+      expect(sent(app)).toHaveLength(0);
+      await userEvent.click(review.getByRole("button", { name: "Use this printer" }));
+
+      await waitFor(() => expect(sent(app)).toHaveLength(1));
+    });
+
+    it("waits to send while the last failure cannot be read", async () => {
+      const app = renderRevision(shown, {
+        routes: {
+          "GET /api/v1/printers": json([other]),
+          "GET /api/v1/fleet/failed-destination": json({ detail: "unavailable" }, 503),
+        },
+      });
+      await userEvent.click(print());
+      const composer = within(await screen.findByRole("dialog"));
+      const unread = await composer.findByRole("alert");
+      expect(unread).toHaveTextContent("Couldn't check where this file last failed.");
+      expect(composer.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+
+      app.route({ "GET /api/v1/fleet/failed-destination": json(null) });
+      await userEvent.click(within(unread).getByRole("button", { name: "Retry" }));
+
+      await waitFor(() =>
+        expect(composer.getByRole("button", { name: "Send to printer" })).toBeEnabled(),
+      );
+    });
   });
   it("shows that it is preparing on a slow connection, then opens", async () => {
     const pending = Promise.withResolvers<Response>();

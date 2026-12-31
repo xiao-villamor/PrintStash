@@ -28,6 +28,7 @@ import { CatalogRankings } from "@/components/statistics/catalog-rankings";
 import { RankingTable } from "@/components/statistics/ranking-table";
 import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
 import { StatsRangePicker } from "@/components/statistics/stats-range-picker";
+import { ExactReportNote, LeftOutNote } from "@/components/statistics/stats-range-note";
 import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import { useOverviewUnavailable } from "@/components/statistics/use-overview-unavailable";
 import { useRankingReads } from "@/components/statistics/use-ranking-reads";
@@ -58,9 +59,11 @@ import { TabBar } from "@/components/ui/tabs";
 import { inputClasses } from "@/components/ui/input";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { usePrintStatistics, useVaultConfig } from "@/lib/queries";
+import { clearReportWindow, enterReport, leaveReport } from "@/lib/report-period";
 import { readStatsRange, writeStatsRange, type StatsRange } from "@/lib/stats-range";
 import { formatDuration } from "@/lib/format";
-import { formatCurrency } from "@/lib/currency";
+import { printTimeText, withoutModelText } from "@/lib/statistics-readings";
+import { formatMoney } from "@/lib/currency";
 import { useI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
 import type { CollectionStatRead, FilamentStatRead, PrintStatisticsRead } from "@/types";
@@ -69,7 +72,7 @@ const METRICS = [
   {
     id: "cost",
     get label() {
-      return uiText("Cost");
+      return uiText("Filament cost");
     },
   },
   {
@@ -319,7 +322,7 @@ function TimeSeriesCard({
     metric === "cost"
       ? currency === null
         ? t("stats.costUnavailable")
-        : formatCurrency(v, currency)
+        : formatMoney(v, currency)
       : metric === "filament"
         ? formatFilament(v)
         : String(Math.round(v));
@@ -610,7 +613,7 @@ function StatsContent({
         {panels}
         <Card className="animate-panel-in">
           <CardContent className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-            <BarChart3 className="h-8 w-8 text-muted-foreground" />
+            <BarChart3 className="h-5 w-5 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">
               {translateUiText(locale, "No completed prints in this period.")}
             </p>
@@ -638,7 +641,7 @@ function StatsContent({
   const weeklyFilament =
     stats.total_filament_g == null ? null : (stats.total_filament_g / periodDays) * 7;
   const money = (value: number | null | undefined) =>
-    value == null || currency === null ? "—" : formatCurrency(value, currency);
+    value == null || currency === null ? "—" : formatMoney(value, currency);
   const prints = (value: number) => formatNumber(value);
 
   const rankingCards = [
@@ -647,6 +650,7 @@ function StatsContent({
       card: (
         <RankingTable
           title={uiText("Most printed models")}
+          note={withoutModelText(stats.prints_without_model)}
           nameLabel={uiText("Model")}
           measureLabel={uiText("Prints")}
           formatMeasure={prints}
@@ -699,7 +703,7 @@ function StatsContent({
           nameLabel={uiText("Material")}
           measureLabel={uiText("Filament weight")}
           formatMeasure={formatFilament}
-          columns={[uiText("Prints"), uiText("Cost")]}
+          columns={[uiText("Prints"), uiText("Filament cost")]}
           rows={stats.top_filaments.map((filament: FilamentStatRead) => ({
             key: `${filament.material_type ?? ""}:${filament.material_brand ?? ""}`,
             name: filament.material_type ?? uiText("Unknown"),
@@ -722,7 +726,7 @@ function StatsContent({
           nameLabel={uiText("Collection")}
           measureLabel={uiText("Prints")}
           formatMeasure={prints}
-          columns={[uiText("Cost")]}
+          columns={[uiText("Filament cost")]}
           rows={stats.top_collections.map((collection: CollectionStatRead) => ({
             key: `${collection.collection_id ?? "unfiled"}:${collection.name}`,
             name: collection.name,
@@ -743,16 +747,16 @@ function StatsContent({
       <div hidden={section !== "overview"} className="space-y-4">
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3 2xl:grid-cols-6">
           <MetricCard
-            label={uiText("Total cost")}
+            label={uiText("Filament cost")}
             value={
               currency === null
                 ? t("stats.costUnavailable")
-                : formatCurrency(stats.total_cost, currency)
+                : formatMoney(stats.total_cost, currency)
             }
           />
           <MetricCard
             label={uiText("Print time")}
-            value={formatDuration(stats.total_print_time_s)}
+            value={printTimeText(stats.total_print_time_s, stats.total_prints) ?? "—"}
           />
           <MetricCard
             label={uiText("Filament used")}
@@ -795,6 +799,19 @@ function StatsContent({
   );
 }
 
+function sectionParams(params: URLSearchParams, from: string, to: string): URLSearchParams {
+  const target =
+    to === "costs"
+      ? enterReport(params)
+      : from === "costs"
+        ? leaveReport(params)
+        : new URLSearchParams(params);
+  for (const name of ["dashboard", "view", "printer", "state"]) target.delete(name);
+  if (to === "overview") target.delete("tab");
+  else target.set("tab", to);
+  return target;
+}
+
 export default function StatisticsPage() {
   useUiLocale();
   const { locale, t } = useI18n();
@@ -804,19 +821,17 @@ export default function StatisticsPage() {
   const pathname = usePathname();
   const range = readStatsRange(params);
   function setRange(next: StatsRange) {
-    const target = writeStatsRange(params, next);
+    const target = writeStatsRange(clearReportWindow(params), next);
     router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
   }
-  const [legacySection, setLegacySection] = useState<"overview" | "rankings" | "printer-history">(
-    "overview",
-  );
   const urlTab = params.get("tab");
   const section =
-    (urlTab === "costs" && user?.is_superuser) ||
+    ((urlTab === "costs" || urlTab === "printer-history") && user?.is_superuser) ||
     urlTab === "series" ||
+    urlTab === "rankings" ||
     ((urlTab === "insights" || urlTab === "dashboards") && user)
       ? urlTab
-      : legacySection;
+      : "overview";
   // The overview reads the analytics catalog and reports its own loading and errors.
   const overviewUnavailable = useOverviewUnavailable(range, section === "overview");
   const rankingsUnavailable = useRankingReads(range, section === "rankings").unavailable;
@@ -824,16 +839,9 @@ export default function StatisticsPage() {
     (section === "rankings" && rankingsUnavailable) ||
     (section === "overview" && overviewUnavailable);
   function setSection(next: typeof section) {
-    const target = new URLSearchParams(params);
-    target.delete("dashboard");
-    target.delete("view");
-    if (next === "costs" || next === "series" || next === "insights" || next === "dashboards")
-      target.set("tab", next);
-    else {
-      target.delete("tab");
-      setLegacySection(next);
-    }
-    router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
+    if (next === section) return;
+    const target = sectionParams(params, section, next);
+    router.push(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
   }
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const focusFirstWidget = useCallback((button: HTMLButtonElement | null) => {
@@ -884,7 +892,7 @@ export default function StatisticsPage() {
                     aria-expanded={customizeOpen}
                     onClick={() => setCustomizeOpen((open) => !open)}
                   >
-                    <Settings2 className="h-3.5 w-3.5" />
+                    <Settings2 className="h-4 w-4" />
                     {translateUiText(locale, "Customize")}
                   </Button>
                 }
@@ -932,6 +940,13 @@ export default function StatisticsPage() {
         active={section}
         onChange={setSection}
       />
+
+      {section !== "costs" && section !== "insights" && user?.is_superuser && (
+        <>
+          <ExactReportNote range={range} params={params} />
+          {data && !denied && <LeftOutNote prints={data.left_out} params={params} />}
+        </>
+      )}
 
       {user?.is_superuser && config.isError && (
         <ErrorState
@@ -987,6 +1002,7 @@ export default function StatisticsPage() {
       {section === "rankings" && (
         <CatalogRankings
           range={range}
+          withoutModel={data?.prints_without_model ?? null}
           currency={currency}
           fallback={
             data &&

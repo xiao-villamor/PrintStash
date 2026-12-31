@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { SavedViewChoiceDialog } from "@/components/saved-view-choice-dialog";
 import { SavedViewSelector } from "@/components/saved-view-selector";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,7 +40,17 @@ export function LibrarySavedViewsMenu({
   );
 }
 
-export function SaveLibraryViewDialog({ draft }: { draft: LibrarySavedViews["draft"] }) {
+/** What the saved views ask for: the name of a new one, or where an old one looks. */
+export function LibrarySavedViewDialogs({ savedViews }: { savedViews: LibrarySavedViews }) {
+  return (
+    <>
+      <SaveLibraryViewDialog draft={savedViews.draft} />
+      <SavedViewChoiceDialog choice={savedViews.choice} />
+    </>
+  );
+}
+
+function SaveLibraryViewDialog({ draft }: { draft: LibrarySavedViews["draft"] }) {
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (draft.open) nameInput.current?.focus();
@@ -60,8 +71,8 @@ export function SaveLibraryViewDialog({ draft }: { draft: LibrarySavedViews["dra
           void draft.save();
         }}
       >
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium text-foreground">{uiText("View name")}</span>
+        <label className="field-label">
+          <span>{uiText("View name")}</span>
           <Input
             ref={nameInput}
             value={draft.name}

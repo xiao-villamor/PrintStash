@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
 from threading import Barrier
@@ -18,7 +18,7 @@ from sqlalchemy import event, inspect
 from sqlmodel import Session, col, create_engine, select
 
 from app.core.config import _overlay, settings
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.migrate import run_migrations
 from app.db.models import (
     FailureCategory,
@@ -86,6 +86,7 @@ from tests.factories.printers import record_observation
 from tests.factories.protocols import MakeSystemConfig
 from tests.fakes.mock_bambu import make_mqtt_factory
 from tests.fakes.print_sim import PrintSim
+from tests.fakes.printer_hub import build_hub, ready_printer
 from tests.integration.modules.printing._hub_sessions import run_session
 
 _ACTIVE_SPOOL = {
@@ -196,24 +197,27 @@ class TestPrinterHubLifecycle:
         assert p.status == PrinterStatus.OFFLINE
         assert p.last_error is not None
 
-    def test_hub_uses_its_injected_session_factory(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_hub_uses_its_injected_session_factory(self, make_printer) -> None:
         """Lifecycle database access stays behind the construction seam."""
-        factory = get_session_factory()
-        hub = PrinterHub(InProcessBus(), session_factory=factory)
+        from app.db.session import override_session_factory
 
-        def _unexpected_global_lookup():
-            raise AssertionError("global session lookup")
+        printer = make_printer()
+        hub = build_hub()
+        unexpected = MagicMock()
+        unexpected.session.side_effect = AssertionError("global session lookup")
 
-        monkeypatch.setattr(
-            printer_hub_module,
-            "get_session_factory",
-            _unexpected_global_lookup,
-        )
+        async def start():
+            override_session_factory(unexpected)
+            try:
+                await hub.start_all()
+                assert set(hub.tasks) == {printer.id}
+                await asyncio.wait_for(hub.tasks[printer.id], 5)
+            finally:
+                await hub.stop_all()
 
-        asyncio.run(hub.start_all())
+        asyncio.run(start())
+        unexpected.session.assert_not_called()
+        unexpected.scoped_session.assert_not_called()
 
 
 class TestPrinterHubChaosReconnect:
@@ -512,8 +516,34 @@ class TestPrinterHubMarkStatus:
 
         db_session.refresh(printer)
         assert (printer.status, printer.last_error) == (status, error)
-        assert printer.last_seen_at == received
         assert printer.updated_at == received
+
+    @pytest.mark.parametrize(
+        ("status", "error", "answered"),
+        [
+            pytest.param(PrinterStatus.READY, None, True, id="ready"),
+            pytest.param(PrinterStatus.PRINTING, None, True, id="printing"),
+            pytest.param(PrinterStatus.PAUSED, None, True, id="paused"),
+            pytest.param(PrinterStatus.ERROR, None, True, id="reported-error"),
+            pytest.param(PrinterStatus.ERROR, "auth: no", False, id="setup-error"),
+            pytest.param(PrinterStatus.OFFLINE, "refused", False, id="offline"),
+            pytest.param(PrinterStatus.UNKNOWN, None, False, id="unknown"),
+        ],
+    )
+    def test_keeps_the_last_contact_when_the_printer_did_not_answer(
+        self, hub, db_session: Session, monkeypatch, status, error, answered
+    ) -> None:
+        contact = datetime(2026, 1, 1, tzinfo=UTC)
+        printer = build_printer(
+            db_session, status=PrinterStatus.READY, last_seen_at=contact
+        )
+        received = contact + timedelta(hours=2)
+        monkeypatch.setattr(printer_hub_module, "utcnow", lambda: received)
+
+        hub._mark_status_db(printer.id, status, error)
+
+        db_session.refresh(printer)
+        assert ensure_utc(printer.last_seen_at) == (received if answered else contact)
 
     def test_ignores_status_for_a_retired_printer(
         self, hub, db_session: Session
@@ -1702,7 +1732,11 @@ class TestPrinterHubSyncActiveJob:
         from app.db.session import get_session_factory, override_session_factory
 
         factory = get_session_factory()
-        hub = PrinterHub(InProcessBus(), session_factory=factory)
+        hub = PrinterHub(
+            InProcessBus(),
+            session_factory=factory,
+            provider_builder=ready_printer,
+        )
         with get_session_factory().session() as session:
             build_printer(
                 session,
@@ -2501,7 +2535,6 @@ class TestPrinterHubSyncActiveJob:
             PrintDispatchResolution,
             PrintJobState,
         )
-        from app.modules.printing.printer_hub import PrinterHub
         from app.schemas.production_costing import JobCostRates
 
         printer = build_printer(db_session, provider=PrinterProvider.BAMBU_LAN)
@@ -2524,7 +2557,7 @@ class TestPrinterHubSyncActiveJob:
             finished_at=utcnow(),
             production_rates=rates.model_dump(),
         )
-        PrinterHub()._sync_active_job_db(
+        build_hub()._sync_active_job_db(
             printer.id,
             "printing",
             job.remote_filename,
@@ -2722,7 +2755,7 @@ class TestProviderJobDisappearance:
         settled = self._record(db_session)
         assert len(settled["NotificationDelivery"]) == 1
         assert len(settled["ProductionAttempt"]) == 1
-        repeated_hub = PrinterHub(InProcessBus()) if restarted else hub
+        repeated_hub = build_hub() if restarted else hub
 
         with StatementLog().recording() as repeated:
             assert self._report_idle(repeated_hub, printer_id) is None
@@ -2748,7 +2781,11 @@ class TestProviderJobDisappearance:
         start = Barrier(2)
 
         def reconcile(printer_id: int):
-            hub = PrinterHub(InProcessBus(), session_factory=factory)
+            hub = PrinterHub(
+                InProcessBus(),
+                session_factory=factory,
+                provider_builder=ready_printer,
+            )
             start.wait(timeout=10)
             return self._report_idle(hub, printer_id)
 
@@ -2917,7 +2954,11 @@ class TestProviderJobDisappearance:
         printer_id, job_id, _ = self._committed_run(db_session, "unsaved-idle")
         factory = _RejectsFirstCommit()
         factory.rejected = True
-        hub = PrinterHub(InProcessBus(), session_factory=factory)
+        hub = PrinterHub(
+            InProcessBus(),
+            session_factory=factory,
+            provider_builder=ready_printer,
+        )
         asyncio.run(hub._mark_status(printer_id, PrinterStatus.READY, error=None))
         factory.rejected = False
         asyncio.run(
@@ -2999,7 +3040,11 @@ class TestProviderJobDisappearance:
         printer_id, job_id, commitment_id = self._committed_run(db_session, "rollback")
         before = self._record(db_session)
         factory = _RejectsFirstCommit()
-        hub = PrinterHub(InProcessBus(), session_factory=factory)
+        hub = PrinterHub(
+            InProcessBus(),
+            session_factory=factory,
+            provider_builder=ready_printer,
+        )
         hub._runs.active_jobs[printer_id] = (self._FILENAME, job_id)
         stats = {"state": "idle", "filename": ""}
 
@@ -3150,7 +3195,7 @@ class TestWorkWaitingForADisappearedJob:
         reparked_at = utcnow()
         mark_idle(self._KIND, seconds=self._PARKED.total_seconds(), now=reparked_at)
 
-        for observer in (hub, PrinterHub(InProcessBus())):
+        for observer in (hub, build_hub()):
             asyncio.run(observer._handle_status(printer.id, self._IDLE))
 
         assert not self._pending(db_session, reparked_at + self._JUST_BEFORE_UNPARKING)
@@ -3160,7 +3205,11 @@ class TestWorkWaitingForADisappearedJob:
     ):
         self._wait(db_session, printer)
         factory = _RejectsFirstCommit()
-        hub = PrinterHub(InProcessBus(), session_factory=factory)
+        hub = PrinterHub(
+            InProcessBus(),
+            session_factory=factory,
+            provider_builder=ready_printer,
+        )
         idle = (printer.id, "idle", None, 0.0, self._IDLE["print_stats"])
 
         asyncio.run(hub._sync_active_job(*idle))
@@ -3769,7 +3818,7 @@ class TestSubscriptionHandoff:
             await stop.wait()
 
         monkeypatch.setattr(PrinterHub, "_run_printer", connected)
-        first, second = PrinterHub(), PrinterHub()
+        first, second = build_hub(), build_hub()
         try:
             await first.start_all()
             assert await asyncio.wait_for(entered.get(), 5) is first

@@ -11,13 +11,11 @@ from sqlmodel import Session
 
 from app.db import library_browse_v6
 from app.db.models import FileType, PrinterStatus
-from app.db.session import get_session_factory
 from app.modules.library.model_views.browse import revision
 from app.modules.printing.printer_files import upsert_printer_file
-from app.modules.printing.printer_hub import PrinterHub
-from app.runtime.realtime import InProcessBus
 from app.schemas.library_browse import BrowseRevisionRead
 from tests.factories import identity, library, printers
+from tests.fakes.printer_hub import build_hub
 
 
 def _authority(session: Session) -> BrowseRevisionRead:
@@ -40,7 +38,7 @@ class TestTelemetry:
     def test_a_printer_heartbeat_advances_nothing(self, db_session: Session) -> None:
         printer = printers.build_printer(db_session, status=PrinterStatus.READY)
         assert printer.id is not None
-        hub = PrinterHub(InProcessBus(), session_factory=get_session_factory())
+        hub = build_hub()
         before = _authority(db_session)
 
         hub._mark_status_db(printer.id, PrinterStatus.READY, None)

@@ -5,11 +5,11 @@ from __future__ import annotations
 import pytest
 
 from app.db.models import PrinterProvider
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import BambuLanProvider
 from tests.factories import build_printer
 from tests.fakes.mock_bambu import make_mqtt_factory
 from tests.fakes.print_sim import PrintSim
+from tests.fakes.printer_hub import build_hub
 
 
 class TestExternalMaterialInputs:
@@ -44,7 +44,7 @@ class TestExternalMaterialInputs:
             mqtt_client_factory=factory,
         )
         report = await provider.query_status()
-        await PrinterHub()._handle_status(printer.id, report["result"]["status"])
+        await build_hub()._handle_status(printer.id, report["result"]["status"])
         response = await api.get(
             f"/api/v1/printers/{printer.id}/material-state", headers=superuser_headers
         )

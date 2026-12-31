@@ -4,7 +4,24 @@
 
 ### Added
 
+- **Files you already have.** Uploading a file the Library already holds asks first: use the existing Model, restore it from Trash, or go back. [Uploads](docs/vault-maintenance-and-capture.md#upload-a-file-you-already-have)
+- **Drafts of guides.** Leaving a guide with unsaved changes asks whether to save them, and a draft is offered again for 30 days if the browser closed. [Edit a guide](docs/vault-maintenance-and-capture.md#edit-a-guide)
+- **Build plans.** Save the pieces per file, the number of prints and the printer for each part of a build, and queue it another day. [Builds](docs/multipart-builds.md#queue-pieces-and-confirm-results)
+- **Match renamed parts.** Choose which part to compare when two design versions use different names. [Compare versions](docs/design-versions.md#compare-versions)
+- **Filter documents.** Find a guide by its name or by the words inside it, in the folder you have open.
+- **Unmarked revisions.** The Library counts and filters Models whose current Revision has no mark yet, apart from **Needs test**.
+- **MCP for print farms.** Copy a setup message for Meta Muse on WhatsApp. Give an assistant read-only access, check what needs attention, schedule checks for failed prints, and see which filament is running low. With separate permissions it can inspect a camera image, save a public URL to Pending Imports or schedule a batch after you review the plan. [Connect an assistant](docs/mcp.md#monitor-with-dots-or-grok-bot)
+
+- **Shared guides.** Open a Collection’s instructions from each Model’s Documentation tab. Choose which guides also appear on Models in subcollections. [Collection documents](docs/vault-maintenance-and-capture.md#collection-documents-on-model-pages)
+
+- **Incremental backups.** Keep encrypted snapshots on disk or in S3, verify a date and restore it on another server. Review and confirm each cleanup in Settings → Backups. [Recovery guide](docs/disaster-recovery.md#incremental-backups)
+- **Shared pages.** Switch between thumbnails and a list, then open a Model to see its size, files and available actions beside the 3D view. [Sharing](docs/sharing.md)
+
+- **Profile photos.** Add a photo in Settings → My profile. You and your administrators can see it. Remove it to use your initial again.
+- **Bambu timelapses.** Save a recording from the memory card with a completed print and download it later from history. [Printer guide](docs/provider-support.md#light-speed-start-options-and-memory-card)
+
 - **Send from your slicer.** The Upload button of OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer and Cura sends G-code to PrintStash. A printer's own address also queues the print, with a key that can only read, upload and print. [Connect a slicer](docs/slicers.md)
+- **OrcaSlicer plugin.** A PrintStash tab in OrcaSlicer 2.5.1 or later. Search your library beside the plate, add a Model with Enter, and see which settings printed them well before. Every G-code you export is saved on its Model with its 3MF project, a label and notes. If PrintStash is off, exports wait and are sent later. Tried on Linux only. [Install the plugin](docs/orcaslicer.md)
 - **Ready to print.** See the Models a free printer can start now with its loaded filament, in the Library, on Home and through assistants. [Ready to print](docs/ready-to-print.md)
 - **Scheduled start.** Queue a print for a set time, or for when electricity is cheapest before a time you choose. The printer is kept free for it. [Choose when a print starts](docs/scheduled-start.md)
 - **Finish photo.** PrintStash keeps a camera photo when a print ends, can send it with the notification, and asks whether the print came out well. [Finish photos](docs/cameras.md#photo-when-a-print-ends)
@@ -12,7 +29,7 @@
 - **Share a collection.** Visitors browse it from a link without an account and, if you allow it, ask you for a print. Answer in **Requests**. A new notification event, off by default, tells you when a request arrives. [Sharing](docs/sharing.md)
 - **Printer needs you.** A new notification event, off by default, tells you when a print pauses by itself, when a full bed keeps the next print waiting, and when a queued print is put on hold. [Notifications](docs/known-limitations.md#notifications)
 - **Telegram bot.** Connect your Telegram with a QR code and get a photo when a print ends, fails or may be failing, with buttons to pause it, say how it came out, release the bed or print it again. Its keys show your printers with their cameras, the queue, past prints and charts of prints, filament, failures and costs. Each person sees and controls only their own printers, in the language they use in PrintStash. [Telegram bot](docs/notifications.md#telegram-bot)
-- **Bed label.** Print a QR code for a printer that waits for a clear bed. Whoever takes the part off scans it with a phone, says how it came out and confirms the bed, and the queue goes on. You choose if the label is enough or the phone has to sign in. [Bed label](docs/provider-support.md#bed-label)
+- **Bed label.** Print a QR code for a printer that waits for a clear bed. Whoever takes the part off scans it with a phone, says how it came out and confirms the bed, and the queue goes on. Choose who can open the label and, separately, who sees the finish photo until the bed is clear. Photos are hidden by default. [Bed label](docs/provider-support.md#bed-label)
 - **Backups from the start.** Home's setup list turns on nightly backups with one press.
 - **Printer discovery.** **Add printer** lists the printers on your network and asks only for the missing password or key. Docker's default network needs an address range or [host networking](docs/deployment.md#printer-discovery-and-host-networking). [Find printers](docs/printer-discovery.md)
 - **OctoPrint keys.** Add an OctoPrint by pressing **Allow** in OctoPrint instead of copying an API key.
@@ -30,13 +47,74 @@
 - **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
 - **More material stations.** The printer page shows the slots of a QIDI Box, Creality CFS on stock firmware, Elegoo Canvas, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
 - **Bambu printers with two nozzles.** Both temperatures are shown, and upkeep requests appear under Maintenance instead of as faults. Not tried on a printer.
+- **Printer care.** **Maintenance** shows how many print hours are left until each printer needs lubrication, belts or a nozzle, with the most pressing first. You set the intervals. The page also shows what is planned and what was done. [Look after your printers](docs/printer-maintenance.md)
 - **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
 - **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
 - **MakerWorld China.** The browser extension saves designs from makerworld.com.cn. [Chinese guide](docs/zh-cn.md)
 - **Export a set as 3MF.** Export a Multipart Model as one file, with each part named and laid out on your bed ([#1072](https://github.com/xiao-villamor/PrintStash/issues/1072)). [Export a set](docs/multipart-builds.md#export-a-set-as-one-3mf)
 
+### Changed
+
+- **Saved views.** A view opens the screen it was saved on and follows its collection when you rename it. Views saved before this version ask once which collection they mean. [Saved views](docs/vault-maintenance-and-capture.md#saved-views)
+- **Importing a ZIP.** The review is kept when you close it, tells apart pieces with the same name and lists the full path of each folder. A ZIP with only guides can be imported. [Archive review](docs/vault-maintenance-and-capture.md#archive-review)
+- **Moving to Trash.** PrintStash names the multipart sets that lose parts before you confirm.
+- **View-only access.** The Library says that you can only view, instead of offering uploads that would be refused.
+- **Another printer after a failure.** PrintStash asks before it sends a file to a different printer from the one where it last failed.
+- **Known good.** A Revision marked by a print result says so until someone confirms it.
+- **Expenses.** The template picker names templates that start later, and the month's ledger splits what counts already from what is dated later. [Costs](docs/statistics.md)
+- **Cost estimate.** Costs read per print and per piece, and other files with a saved estimate are named. [Estimate a print](docs/statistics.md#estimate-a-print)
+- **Home.** The Library widget counts Models, multipart sets and all your collections.
+- **Storage figures.** Settings says which sizes are recorded and that space on disk is not measured. [What each figure measures](docs/storage-capacity.md#what-each-figure-measures)
+- **Library filters.** Find **Ready to print** in **Filters** alongside the other quick filters.
+- **Printer tabs.** Open **Energy** for meter readings, plugs, tariffs and alerts. The reminder to clear the bed is shorter.
+- **Telegram bot.** Set up the bot and connect chats in **Settings → Telegram bot**. Manage channels and deliveries in **Notifications**.
+
+- **Easier to read.** Text uses three weights and is never smaller than 12 px, words such as "Unavailable" no longer look like figures, and labels are no longer in capitals. Icons share one line thickness, each has one meaning, and those that only decorated a title are gone.
+- **Empty screens say what to do.** Builds, Materials, the queue, printers, documents and cost reports show what goes there and the button that starts it.
+- **Search.** One row holds the type, filters, sort and view. Choose one type at a time. Saved links with several types still work.
+- **Materials.** Spools show the name of their color, and **Running low** lists only the ones to buy.
+- **Settings.** Save has one name and one place, and a switch says when it has saved. Trash retention is a choice of 7, 30 or 90 days or Forever. Preview options use plain words.
+- **Selected items.** The background alone marks what is selected in the sidebar and in the revision list, without a bar at the side.
+- **Library bar.** A list beside the order says whether you see a folder with its subfolders or alone, and Ready and Needs test have the colors of their cards.
+- **New multipart set.** The description has room to grow, twelve parts fit at once, and the window keeps its size and its buttons however many you pick. It asks for a name and at least one model.
+- **Model activity.** Each print takes one line with how it ended, where and why, and opens the rest when you press it. A revision shows one line for each printer it was printed on.
+- **Design versions.** Only the newest version is called latest, and one button compares, naming both versions.
+- **Pending Imports.** A page that only the browser extension can save offers the extension instead of a retry that fails again.
+- **One window to print.** Sending and queueing use the same fields and the same size from a model, the Library and Printers, and **Add to queue** in Printers takes copies. It proposes a printer that is ready, shows its state, and says beside the button when the print goes or what is missing.
+- **Printer cards.** All have the same size and three parts: name, job and a foot with filaments, power and camera. Each state has its color. A printer that cannot be reached says so where its job was, with when it last answered and a button to check the connection.
+- **Printer page.** Emergency stop is red and stays on every tab, the heading says how old the last reading is, and the save bar appears only when you have changed something.
+- **Klipper dashboard.** Its panels line up and fit on one screen. **Pause** and **Cancel print…** sit at opposite ends, a material preset is marked only when the printer uses its temperatures, and during a print only `M600` can be chosen among the macros.
+- **Forms.** Every field name has the same size and the same distance to its box, and text fields and lists share one fill and one edge in the whole app.
+- **Queue map.** Names stay at reading size however many printers you have, each print goes by its Model, and a waiting one says which printer it waits for and why. The queue opens in the view you chose last, map or table.
+- **Printer history.** It asks how a print came out only for the latest one. Press any print to answer for it.
+- **Insights.** Each printer opens with what is wrong and what to do. Its findings are grouped by what they are compared with, and pressing one shows its prints day by day.
+- **Cost reports.** Summary, prints, trends and records sit in one row with lots, shipments and expenses, without opening and going back.
+- **One figure for each cost.** Filament cost is the same amount on Home, Statistics and Costs, and Total cost adds machine and power. The days start at your midnight on every screen, and money is written one way, such as $607.16.
+- **Home and navigation.** Home puts what needs you first, and Statistics is in the side menu. Sign-in errors say what to check.
+
 ### Fixed
 
+- **Prints sent from the slicer.** A print you start from OrcaSlicer on a Klipper printer appears on its Model while it prints, on the Revision it used, even if another slice has the same name or PrintStash was off. [Printer files](docs/provider-support.md)
+- **Uploads that changed other Models.** Uploading a known file no longer restores a Model from Trash or adds your tags to it without asking. A slicer, which cannot ask, creates another Model.
+- **Two people editing a guide.** Saving a new title no longer replaces a paragraph that someone else saved. If both changed the text, you see the two versions and choose. [Edit a guide](docs/vault-maintenance-and-capture.md#edit-a-guide)
+- **Accents in searches.** `calibracion` finds `Calibración` in Search, folders and documents. The text index is rebuilt once after the update.
+- **Matches in older Revisions.** A search result says when only an older Revision matches, and opens it.
+- **Links inside guides.** A table of contents opens its section in the same tab, and Back returns.
+- **Library filters.** **Clear all** keeps the open collection, a cleared search no longer comes back, and a list limited to multipart sets shows its filter.
+- **Partial imports.** An import with failed files says **Partially completed**, and a retry resumes only those files. Empty files are refused before the upload.
+- **Failed previews.** Settings counts files and failed operations apart and lists them by file.
+- **Covers.** A Model keeps a valid cover when the file it came from is moved to Trash and restored.
+- **Files sent to a printer.** They read **Sent to printer** in the history, not as a print.
+- **Cancelled prints.** A print cancelled right after it starts is recorded once. Duplicates already in the history stay there.
+- **Silent printers.** The printer page shows the age of the last reading when a printer has sent nothing for two minutes, instead of **Live**.
+- **Exported sets.** The result says how many of the requested pieces are in the 3MF, and its name says when parts are missing.
+- **Aligned versions.** Comparing design versions says how far a turned part really moved.
+- **Cost reports.** A report opened from a dashboard keeps its dates, time zone, currency and amount after a reload.
+- **Lot drafts.** A production lot draft asks before you leave it, and stays open when saving fails.
+- **Prints left out.** Statistics says how many prints it leaves out because their printer was removed or their Model is in Trash. [Which records count](docs/statistics.md)
+- **Spoolman address.** Saving it after switching the integration on no longer reports a conflict.
+- **Shared collections.** Open a Model and return to the collection without a page error in browsers that scroll asynchronously. The sharing dialog names the collection and keeps the switches aligned.
+- **Retry in your language.** The Retry button of a failed read is translated on every screen.
 - **Printer screens.** Fleet, Home and Status show the filament loaded in Klipper, Snapmaker, Creality and Elegoo stations. A failed print says why in the queue and the history. A printer that takes no jobs says the reason and what to do, and waiting jobs say what they wait for.
 - **Prints that end unseen.** A print whose end was missed is closed when the printer begins the next one. Sending the same file twice no longer skips the second print. An Elegoo Centauri print keeps its duration, its failure and a single record. Found with simulated printers of ten brands.
 - **Files sent without a start.** A file that was only sent to a printer, or whose upload failed, no longer counts as a print in statistics, filters and model pages. Reports are worked out again once after the update.

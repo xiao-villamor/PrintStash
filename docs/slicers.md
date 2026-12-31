@@ -16,6 +16,9 @@ the library, but it cannot change Models, printers or settings.
 
 ## OrcaSlicer
 
+OrcaSlicer 2.5.1 or later has a [plugin](orcaslicer.md) that saves every export without
+these steps. Use the connection below for older versions, or for **Upload and print**.
+
 1. Next to the printer preset, open the connection settings (**Physical Printer**).
 2. Set **Host Type** to `Octo/Klipper`, then paste the address in **Hostname, IP or URL** and the key in **API Key / Password**.
 3. Press **Test**, save, slice and choose **Print** or **Export**, then upload.
@@ -66,6 +69,7 @@ Cura shows its own text for a refused key instead of the reason PrintStash gives
 - **No match, or several objects on the plate:** it becomes a Model of its own.
 - **Several Models hold that source file:** it becomes a Model of its own, and its Revision says why. Nothing is guessed.
 - **The same file again:** it is not stored twice.
+- **The same file in Trash:** it becomes a Model of its own and nothing is restored.
 
 The slicer's folder field (**Path** in the upload dialog) names a Collection you can
 edit, for example `Functional/Brackets`. Members must name one unless the source
@@ -94,5 +98,5 @@ material, stock and bed release are checked as usual. If it cannot be queued:
 
 Behind your own reverse proxy, forward `/slicer/` with the same body limit as `/api/`.
 
-The [OrcaSlicer upload hook](orcaslicer.md) still works and gives more control over
+The [OrcaSlicer upload script](orcaslicer.md#upload-script) still works and gives more control over
 source matching.

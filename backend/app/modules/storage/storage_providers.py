@@ -314,6 +314,23 @@ def provider_catalogue() -> list[StorageProvider]:
     return entries
 
 
+_PROVIDER_DOCS_INTRO = """# Storage providers
+
+This page configures **managed Vault storage**, where PrintStash owns object
+creation and cleanup. To index files already owned by a NAS, S3 bucket, WebDAV
+collection or SFTP directory, use a read-only
+[Library source](./library-sources.md). Reusing the same server does not merge
+the two ownership domains.
+
+The **Backup destination** column covers standalone archives.
+[Incremental backups](disaster-recovery.md#incremental-backups) require the
+full image and a local Vault. Choose a dedicated folder on disk or a prefix
+on an enabled S3-compatible backup connection. Rustic uses its own OpenDAL
+client for S3. Test a restore on your provider before relying on it. Keep
+the endpoint, bucket and prefix stable when rotating keys. Disconnect a
+repository before removing its profile."""
+
+
 def render_storage_provider_docs() -> str:
     """Render the public provider reference from the authoritative registry."""
     providers = provider_catalogue()
@@ -343,9 +360,7 @@ def render_storage_provider_docs() -> str:
         return registered_transport(TransportKind(transport)).large_object_note
 
     lines = [
-        "# Storage providers",
-        "",
-        "This page configures **managed Vault storage**, where PrintStash owns object\ncreation and cleanup. To index files already owned by a NAS, S3 bucket, WebDAV\ncollection or SFTP directory, use a read-only\n[Library source](./library-sources.md). Reusing the same server does not merge\nthe two ownership domains.",
+        _PROVIDER_DOCS_INTRO,
         "",
         "PrintStash probes the configured storage at startup. Support maturity and storage safety are separate: the expected tier below is guidance, while `/api/v1/health` and Settings report the measured active tier.",
         "",

@@ -46,6 +46,7 @@ from tests.factories import (
     printer_config,
 )
 from tests.factories.print_history_scale import build_print_history_at_scale
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.sqlite_work import sqlite_work
 from tests.integration.api.v1.printers._helpers import user_headers
 
@@ -115,6 +116,36 @@ class TestPrinterJobs:
         assert len(data) == 1
         assert data[0]["state"] == "completed"
         assert data[0]["remote_filename"] == "model.gcode"
+
+    @pytest.mark.parametrize("path", ["/printers/{id}/jobs", "/fleet/queue"])
+    @pytest.mark.parametrize(
+        "printed",
+        [pytest.param(False, id="only-sent"), pytest.param(True, id="started")],
+    )
+    def test_a_finished_job_says_whether_it_printed(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        path: str,
+        printed: bool,
+    ) -> None:
+        """A sent file ends as completed too, and must not read as a print."""
+        model = build_model(db_session, name="Model", slug="model", hash="c" * 64)
+        file = build_file(db_session, model, filename="cube.gcode", file_type="gcode")
+        printer = build_printer(db_session, name="X1")
+        build_print_job(
+            db_session,
+            file,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            start_requested_at=None,
+            started_at=utcnow() if printed else None,
+        )
+
+        resp = client.get(f"/api/v1{path.format(id=printer.id)}", headers=auth_headers)
+
+        assert [job["is_print"] for job in resp.json()] == [printed]
 
     @pytest.mark.parametrize("path", ["/printers/{id}/jobs", "/fleet/queue"])
     def test_unclassified_capture_failure_is_reported_by_its_code(
@@ -344,9 +375,7 @@ class TestDashboard:
             status=PrinterStatus.UNKNOWN,
         )
 
-        from app.modules.printing.printer_hub import PrinterHub
-
-        hub = PrinterHub()
+        hub = build_hub()
         asyncio.run(hub._mark_status(p1.id, status="printing", error=None))
         asyncio.run(hub._mark_status(p2.id, status="ready", error=None))
 

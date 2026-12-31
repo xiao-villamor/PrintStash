@@ -36,7 +36,7 @@ function PrinterRow({ userId, row }: { userId: number; row: UserPrinterAccess })
       <div>
         {camera !== "none" && (
           <span className="me-2 inline-flex items-center gap-1.5 text-field text-muted-foreground">
-            <Camera className="size-3.5" aria-hidden />
+            <Camera className="size-4" aria-hidden />
             {camera === "view" ? uiText("View cameras") : uiText("Manage cameras")}
           </span>
         )}

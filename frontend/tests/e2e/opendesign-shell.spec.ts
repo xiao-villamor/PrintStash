@@ -83,7 +83,7 @@ test.describe("OpenDesign shell", () => {
 
     await account.focus();
     await account.press("Enter");
-    const row = page.getByRole("menuitem", { name: "Statistics" });
+    const row = page.getByRole("menuitem", { name: "Settings" });
     await row.focus();
 
     await expect(row).toHaveCSS("border-radius", "6px");
@@ -106,7 +106,7 @@ test.describe("OpenDesign shell", () => {
       const sort = page.getByRole("combobox", { name: "Sort models" });
 
       await expect(sort).toHaveCSS("border-radius", "6px");
-      await expect(sort).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+      await expect(sort).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
       await expect(sort).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     });
   }

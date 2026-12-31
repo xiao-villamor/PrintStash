@@ -5,7 +5,15 @@ import { CommandReceipt } from "@/components/printer-controls";
 import { PrinterProgress } from "@/components/printer-progress";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { identifyPrintJob } from "@/features/printers/artifact-identity";
-import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
+import { BedLabelButton } from "@/features/printers/bed";
+import {
+  finishPhotoOf,
+  OUTCOME_LABELS,
+  overruledReport,
+  PrintPhoto,
+  PrintReviewControl,
+  shownOutcome,
+} from "@/features/printers/outcomes";
 import type { printerControlAvailability } from "@/features/printers/controls";
 import {
   finishTime,
@@ -25,15 +33,21 @@ import { knownUiText, uiMessage, uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { PrinterRead, PrinterSnapshot, PrintJobRead } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
-import { connectionLabel, type PrinterTelemetry } from "./use-printer-telemetry";
+import { LastReading } from "./printer-heading";
+import {
+  connectionLabel,
+  lastReadingAt,
+  useCurrentReading,
+  type PrinterTelemetry,
+} from "./use-printer-telemetry";
 import type { PrinterTabs } from "./use-printer-tabs";
 import type { PrinterWork } from "./use-printer-work";
 
-function StatusMetric({ label, value }: { label: string; value: string }) {
+function StatusFact({ label, value }: { label: string; value: string }) {
   return (
-    <div className="min-w-0">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="break-words font-mono text-sm font-semibold tabular-nums">{value}</div>
+    <div className="flex min-w-0 items-baseline gap-1.5">
+      <dt>{label}</dt>
+      <dd className="break-words font-mono font-semibold tabular-nums text-foreground">{value}</dd>
     </div>
   );
 }
@@ -59,7 +73,7 @@ function ControlButton({
       onClick={onClick}
       disabled={disabled}
     >
-      <Icon className="size-3.5" aria-hidden="true" />
+      <Icon className="size-4" aria-hidden="true" />
       {label}
     </Button>
   );
@@ -70,42 +84,56 @@ function PrintControls({
   state,
   connected,
   commands,
+  children,
 }: {
   capabilities: PrinterRead["capabilities"];
   state: "printing" | "paused";
   connected: boolean;
   commands: PrinterCommands;
+  children?: ReactNode;
 }) {
   const disabled = !connected || commands.busy;
   return (
-    <>
-      {state === "printing" && capabilities.can_pause && (
-        <ControlButton
-          onClick={commands.pause}
-          disabled={disabled}
-          icon={Pause}
-          label={uiText("Pause")}
-        />
-      )}
-      {state === "paused" && capabilities.can_resume && (
-        <ControlButton
-          onClick={commands.resume}
-          disabled={disabled}
-          icon={Play}
-          label={uiText("Resume")}
-        />
-      )}
+    <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {state === "printing" && capabilities.can_pause && (
+          <ControlButton
+            onClick={commands.pause}
+            disabled={disabled}
+            icon={Pause}
+            label={uiText("Pause")}
+          />
+        )}
+        {state === "paused" && capabilities.can_resume && (
+          <ControlButton
+            onClick={commands.resume}
+            disabled={disabled}
+            icon={Play}
+            label={uiText("Resume")}
+          />
+        )}
+        {children}
+      </div>
       {capabilities.can_cancel && (
         <ControlButton
           onClick={commands.cancellation.ask}
           disabled={disabled}
           icon={Square}
-          label={uiText("Cancel")}
+          label={uiText("printer.cancelPrint")}
           destructive
         />
       )}
-    </>
+    </div>
   );
+}
+
+function printedPercent(snapshot: PrinterSnapshot) {
+  const fraction = finiteReading(snapshot.virtual_sdcard?.progress);
+  return fraction === null ? null : fraction * 100;
+}
+
+function percentText(value: number) {
+  return `${formatNumber(value, { maximumFractionDigits: 1 })}%`;
 }
 
 function PrintProgress({
@@ -121,49 +149,83 @@ function PrintProgress({
   const stats = snapshot.print_stats;
   const elapsed = finiteReading(stats?.total_duration);
   const printTime = finiteReading(stats?.print_duration);
-  const fraction = finiteReading(snapshot.virtual_sdcard?.progress);
-  const progress = fraction === null ? null : fraction * 100;
+  const progress = printedPercent(snapshot);
   const currentLayer = finiteReading(stats?.external_current_layer);
   const totalLayers = finiteReading(stats?.external_total_layers);
   const finish = moving ? finishTime(stats?.remaining_minutes) : null;
   return (
-    <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
-      <div className="min-w-32 space-y-1">
-        <StatusMetric
-          label={uiText("Progress")}
-          value={
-            progress === null ? "—" : `${formatNumber(progress, { maximumFractionDigits: 1 })}%`
-          }
-        />
-        {progress !== null && <PrinterProgress value={progress} />}
-      </div>
-      {currentLayer !== null && (
-        <StatusMetric
-          label={uiText("Layer")}
-          value={
-            totalLayers !== null && totalLayers > 0
-              ? `${formatNumber(currentLayer)} / ${formatNumber(totalLayers)}`
-              : formatNumber(currentLayer)
-          }
-        />
-      )}
-      {stats?.remaining_minutes != null && (
-        <StatusMetric
-          label={uiText("Time remaining")}
-          value={formatMinutes(stats.remaining_minutes)}
-        />
-      )}
-      {t && finish && <StatusMetric label={t("finish.label")} value={finish} />}
-      {elapsed !== null && (
-        <StatusMetric label={uiText("Elapsed")} value={formatDuration(elapsed)} />
-      )}
-      {printTime !== null && (
-        <StatusMetric
-          label={uiText(provider === "moonraker" || elapsed !== null ? "Print time" : "Elapsed")}
-          value={formatDuration(printTime)}
-        />
-      )}
+    <div className="space-y-2">
+      {progress !== null && <PrinterProgress value={progress} />}
+      <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        {currentLayer !== null && (
+          <StatusFact
+            label={uiText("Layer")}
+            value={
+              totalLayers !== null && totalLayers > 0
+                ? `${formatNumber(currentLayer)} / ${formatNumber(totalLayers)}`
+                : formatNumber(currentLayer)
+            }
+          />
+        )}
+        {stats?.remaining_minutes != null && (
+          <StatusFact
+            label={uiText("Time remaining")}
+            value={formatMinutes(stats.remaining_minutes)}
+          />
+        )}
+        {t && finish && <StatusFact label={t("finish.label")} value={finish} />}
+        {elapsed !== null && (
+          <StatusFact label={uiText("Elapsed")} value={formatDuration(elapsed)} />
+        )}
+        {printTime !== null && (
+          <StatusFact
+            label={uiText(provider === "moonraker" || elapsed !== null ? "Print time" : "Elapsed")}
+            value={formatDuration(printTime)}
+          />
+        )}
+      </dl>
     </div>
+  );
+}
+
+function RunningPrint({
+  printer,
+  snapshot,
+  state,
+  connected,
+  commands,
+}: {
+  printer: PrinterRead;
+  snapshot: PrinterSnapshot;
+  state: "printing" | "paused";
+  connected: boolean;
+  commands: PrinterCommands;
+}) {
+  return (
+    <>
+      <PrintProgress
+        provider={printer.provider}
+        snapshot={snapshot}
+        moving={state === "printing"}
+      />
+      <PrintControls
+        capabilities={printer.capabilities}
+        state={state}
+        connected={connected}
+        commands={commands}
+      >
+        <SkipObject
+          printer={printer}
+          snapshot={snapshot}
+          printing
+          disabled={!connected || commands.busy}
+          sending={commands.pending === "skip-object"}
+          run={(command, report) =>
+            void commands.run("skip-object", command, uiMessage("Object skipped"), report)
+          }
+        />
+      </PrintControls>
+    </>
   );
 }
 
@@ -189,7 +251,10 @@ function StartHold({ printer, unreleased }: { printer: PrinterRead; unreleased: 
       <p className="text-xs text-warning">
         {uiText("printers.hold.partHelp")}{" "}
         {printer.access.can_print && (
-          <Link href="/printers?tab=queue&queue=recent" className="font-medium underline">
+          <Link
+            href="/printers?tab=queue&queue=recent"
+            className="whitespace-nowrap font-medium underline"
+          >
             {uiText("printers.releaseBed")}
           </Link>
         )}
@@ -203,11 +268,13 @@ function StartHold({ printer, unreleased }: { printer: PrinterRead; unreleased: 
 }
 
 function LastJob({ job, title }: { job: PrintJobRead; title: string }) {
+  const reported = overruledReport(job);
   return (
     <>
       <p className="break-words text-xs text-muted-foreground">
-        {uiText("Last job")} · {title} · {knownUiText(job.state)}
+        {uiText("Last job")} · {title} · {uiText(OUTCOME_LABELS[shownOutcome(job)])}
       </p>
+      {reported && <p className="text-xs text-muted-foreground">{reported}</p>}
       {job.state === "failed" && job.error && (
         <p className="text-xs text-muted-foreground wrap-anywhere">{printErrorText(job.error)}</p>
       )}
@@ -240,6 +307,9 @@ export function PrinterCurrentWork({
 }) {
   const { access, capabilities, provider } = printer;
   const bambu = provider === "bambu_lan";
+  const current = useCurrentReading(telemetry);
+  const readAt = lastReadingAt(printer, telemetry);
+  const progress = printedPercent(telemetry.snapshot);
   const finished = !bambu && !activeState ? last : undefined;
   const lastTitle = finished && identifyPrintJob(finished, inventory).title;
   const lastPhoto = finished ? finishPhotoOf(finished, finished.printer_id, lastTitle ?? "") : null;
@@ -249,16 +319,26 @@ export function PrinterCurrentWork({
     </Button>
   );
   return (
-    <section aria-label={uiText("Current job")} className="printer-desk-section">
+    <section
+      aria-label={uiText("Current job")}
+      className="printer-desk-section content-start"
+      data-panel="job"
+    >
       <div className="printer-desk-heading">
         <h2>{uiText("Current job")}</h2>
         <span className="first-letter:uppercase">
           {activeState && knownUiText(activeState)}
-          {availability.readyIdle && !unreleased && uiText("Ready")}
+          {availability.readyIdle && !unreleased && current && uiText("Ready")}
+          {telemetry.live && !current && readAt && <LastReading at={readAt} />}
           {!activeState && !telemetry.live && connectionLabel(printer, telemetry.state)}
         </span>
       </div>
-      <div className="printer-current-work-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div
+        className={cn(
+          "flex items-center justify-between gap-x-4 gap-y-2",
+          !activeState && "printer-current-work-row flex-wrap",
+        )}
+      >
         <div className={cn("min-w-0", finished && "grow basis-64")}>
           <p className="break-words text-base font-semibold">
             {activeState
@@ -275,36 +355,31 @@ export function PrinterCurrentWork({
           {activeState && <SkippedObjects snapshot={telemetry.snapshot} />}
           {finished && <LastJob job={finished} title={lastTitle ?? ""} />}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <SkipObject
-            printer={printer}
-            snapshot={telemetry.snapshot}
-            printing={activeState !== null}
-            disabled={!availability.connected || commands.busy}
-            sending={commands.pending === "skip-object"}
-            run={(command, report) =>
-              void commands.run("skip-object", command, uiMessage("Object skipped"), report)
-            }
-          />
-          {activeState ? (
-            <PrintControls
-              capabilities={capabilities}
-              state={activeState}
-              connected={availability.connected}
-              commands={commands}
-            />
-          ) : (
-            <>
-              {access.can_print && capabilities.can_upload && capabilities.can_start && (
-                <Button size="xs" onClick={onAddJob}>
-                  {uiText("Add to queue")}
-                </Button>
-              )}
-              {browseFiles}
-            </>
-          )}
-        </div>
+        {activeState ? (
+          <p className="shrink-0 self-start font-mono text-base font-semibold tabular-nums">
+            <span className="sr-only">{uiText("Progress")} </span>
+            <span>{progress === null ? "—" : percentText(progress)}</span>
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            {access.can_print && capabilities.can_upload && capabilities.can_start && (
+              <Button size="xs" onClick={onAddJob}>
+                {uiText("Add to queue")}
+              </Button>
+            )}
+            {browseFiles}
+          </div>
+        )}
       </div>
+      {activeState && (
+        <RunningPrint
+          printer={printer}
+          snapshot={telemetry.snapshot}
+          state={activeState}
+          connected={availability.connected}
+          commands={commands}
+        />
+      )}
       {finished && <LastPrint job={finished} photo={lastPhoto} />}
       {activeState && availability.readOnly && (
         <p className="break-words text-xs text-muted-foreground">
@@ -312,13 +387,6 @@ export function PrinterCurrentWork({
         </p>
       )}
       <CommandReceipt receipt={commands.receipts.job} pending={commands.pending === "job"} />
-      {activeState && (
-        <PrintProgress
-          provider={provider}
-          snapshot={telemetry.snapshot}
-          moving={activeState === "printing"}
-        />
-      )}
       {notice}
       <PrinterFaults printer={printer} snapshot={telemetry.snapshot} />
       {(telemetry.state === "offline" ||
@@ -336,12 +404,15 @@ export function PrinterCurrentWork({
         </p>
         <div className="flex flex-wrap items-center gap-2">
           {activeState && browseFiles}
+          {access.can_admin && printer.operator_release_required && (
+            <BedLabelButton printer={printer} size="xs" />
+          )}
           {access.can_print && (
             <Link
               href="/printers?tab=queue"
               className={buttonVariants({ variant: "outline", size: "xs" })}
             >
-              <ListOrdered className="size-3.5" aria-hidden="true" />
+              <ListOrdered className="size-4" aria-hidden="true" />
               {uiText("View queue")}
             </Link>
           )}

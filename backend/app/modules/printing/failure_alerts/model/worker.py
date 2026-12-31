@@ -6,7 +6,9 @@ when no photo arrives for a while, which returns the model's memory.
 
 This code is PrintStash's own, written from what the model declares: it takes
 one RGB image with values from 0 to 1, and answers corner boxes and, for each
-box, how sure it is that the box shows a failure.
+box, how sure it is that the box shows a failure. How a photo is shrunk and the
+two limits below were measured against the answers of Obico's server: see
+docs/adr/0038-failure-model.md before changing them.
 """
 
 import json
@@ -25,8 +27,8 @@ from app.modules.inference.dedicated import open_session
 
 IDLE_SECONDS = 60.0
 HEADER = struct.Struct("!I")
-MINIMUM_CONFIDENCE = 0.1
-SAME_FAILURE_OVERLAP = 0.5
+MINIMUM_CONFIDENCE = 0.08
+SAME_FAILURE_OVERLAP = 0.45
 
 
 def _overlap(box: np.ndarray, others: np.ndarray) -> np.ndarray:
@@ -60,8 +62,12 @@ class LoadedModel:
         _, _, self._height, self._width = entry.shape
 
     def detect(self, photo: Image.Image) -> list[float]:
-        size = (self._width, self._height)
-        fitted = photo.convert("RGB").resize(size, Image.Resampling.BILINEAR)
+        fitted = photo.convert("RGB").transform(
+            (self._width, self._height),
+            Image.Transform.AFFINE,
+            (photo.width / self._width, 0, 0, 0, photo.height / self._height, 0),
+            resample=Image.Resampling.BILINEAR,
+        )
         pixels = np.asarray(fitted, dtype=np.float32).transpose(2, 0, 1)[None] / 255
         boxes, confidences = self._session.run(None, {self._input: pixels})
         return distinct_confidences(

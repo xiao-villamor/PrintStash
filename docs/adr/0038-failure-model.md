@@ -8,6 +8,14 @@ Obico publishes the weights under AGPL-3.0. PrintStash uses the Elastic License 
 
 The code that prepares a photo and reads the answer is ours, written from the inputs and outputs the file declares. Nothing comes from Obico's server.
 
+The file does not say how a photo must be shrunk, or when two boxes are one failure. A plain guess agreed on clear failures and drifted on doubtful photos. So the same photos went through Obico's official server, treated as a closed box, and through ours, and we kept the settings whose answers matched:
+
+- Shrink by sampling between the four nearest pixels. Averaging every pixel, the usual way to shrink a photo well, hides thin threads from the model.
+- Ignore boxes below 0.08, and treat boxes that overlap by 0.45 or more as one failure.
+- Do not turn a photo by its EXIF orientation.
+
+Repeat that comparison before changing any of them, or when Obico publishes new weights. It needs the weights and Obico's server, so it is not part of the test suite. The tests hold the settings instead.
+
 One exact release is accepted, by size and SHA-256. A new version of the weights is a change in [the release](../../backend/app/modules/printing/failure_alerts/model/release.py), with a new measurement of what it finds.
 
 ## Give the model its own process

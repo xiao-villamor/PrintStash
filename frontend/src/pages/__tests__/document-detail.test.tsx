@@ -2,11 +2,8 @@
  * A document: the one thing in the library that is written here rather than
  * uploaded.
  *
- * Everything about this page turns on a single distinction — a *markdown*
- * document is editable in place and a *binary* one is only downloadable — and
- * the two share a route. Offering an editor for a PDF produces a save that
- * destroys the file; offering a download for markdown hands the user a file they
- * were trying to edit.
+ * Markdown supports editing the text. A binary document supports changes to
+ * its name and visibility while keeping the original bytes intact.
  *
  * `/documents/new` is the same page again with no row behind it. The document
  * exists only in this render until the first save POSTs it, so the save has to
@@ -19,6 +16,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Outlet } from "@tanstack/react-router";
 import userEvent from "@testing-library/user-event";
 import type { ComponentType } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +37,7 @@ function aDocument(over: Partial<DocumentRead> = {}): DocumentRead {
     kind: "markdown",
     collection: "parts",
     collection_id: 1,
+    model_visibility: "direct",
     multipart_model_id: null,
     model_id: null,
     filename: null,
@@ -61,12 +60,14 @@ function renderDocument(
     pdfViewer,
     embedded,
     at = "/documents/3",
+    routePath = options.routerRoutes ? undefined : "/documents/:id",
     routes = {},
     ...rest
   } = options;
-  return renderApp(<DocumentDetailPage pdfViewer={pdfViewer} embedded={embedded} />, {
+  const page = <DocumentDetailPage pdfViewer={pdfViewer} embedded={embedded} />;
+  return renderApp(options.routerRoutes ? <Outlet /> : page, {
     at,
-    routePath: "/documents/:id",
+    routePath,
     routes: {
       "GET /api/v1/documents/3": json(doc),
       ...routes,
@@ -139,6 +140,20 @@ describe("DocumentDetailPage", () => {
       expect(screen.queryByPlaceholderText(/Write markdown/)).toBeNull();
     });
 
+    it("previews the draft being written", async () => {
+      const user = userEvent.setup();
+      renderDocument();
+      await user.click(await screen.findByRole("tab", { name: "Edit" }));
+      await user.type(screen.getByRole("textbox", { name: "Document name" }), " v2");
+      await user.type(screen.getByPlaceholderText(/Write markdown/), " being written");
+
+      await user.click(screen.getByRole("tab", { name: "Preview" }));
+
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Assembly notes v2");
+      expect(screen.getByRole("heading", { name: "Notes being written" })).toBeVisible();
+      expect(screen.getByText("Unsaved changes")).toBeVisible();
+    });
+
     it("announces the active document mode", async () => {
       const user = userEvent.setup();
       renderDocument();
@@ -196,7 +211,75 @@ describe("DocumentDetailPage", () => {
     });
   });
 
+  describe("the way back", () => {
+    const aGuide = aDocument({ multipart_model_id: 7, model_visibility: null });
+
+    it("returns a guide to the set it belongs to", async () => {
+      renderDocument({
+        document: aGuide,
+        routes: { "GET /api/v1/multipart-models/7": json({ id: 7, name: "Lamp" }) },
+      });
+
+      expect(await screen.findByRole("link", { name: "Back to multipart set" })).toHaveAttribute(
+        "href",
+        "/multipart-models/7",
+      );
+    });
+
+    it("returns to the collection when that set cannot be opened", async () => {
+      const app = renderDocument({
+        document: aGuide,
+        routes: { "GET /api/v1/multipart-models/7": json({ detail: "forbidden" }, 403) },
+      });
+      await waitFor(() =>
+        expect(app.requests().some(({ url }) => url.includes("multipart-models/7"))).toBe(true),
+      );
+
+      expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute(
+        "href",
+        "/?c=parts&v=docs",
+      );
+    });
+  });
+
   describe("saving an edit", () => {
+    it("keeps a visibility draft when an uncertain save only matches the text", async () => {
+      const user = userEvent.setup();
+      renderDocument({
+        routes: { "PUT /api/v1/documents/3": json({ detail: "unavailable" }, 503) },
+      });
+      await user.click(await screen.findByRole("tab", { name: "Edit" }));
+      const choice = screen.getByRole("combobox", { name: "Show in" });
+      await user.selectOptions(choice, "collection");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByRole("region", { name: "Your version" })).toHaveTextContent(
+        "This collection only",
+      );
+      expect(choice).toHaveValue("collection");
+    });
+
+    it("saves the chosen scope with a new collection note", async () => {
+      const user = userEvent.setup();
+      const { requestsWithMethod } = renderDocument({
+        at: "/documents/new?c=parts&cid=1",
+        routes: {
+          "POST /api/v1/documents": json(aDocument({ id: 9, model_visibility: "subtree" })),
+        },
+      });
+      const choice = await screen.findByRole("combobox", { name: "Show in" });
+      expect(choice).toHaveValue("direct");
+      await user.selectOptions(choice, "subtree");
+      await user.type(screen.getByPlaceholderText(/Write markdown/), "# Kit");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(JSON.parse(requestsWithMethod("POST")[0]?.body ?? "{}")).toMatchObject({
+          model_visibility: "subtree",
+          body: "# Kit",
+          collection_id: 1,
+        }),
+      );
+    });
+
     it("PUTs what the user wrote", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderDocument({
@@ -235,6 +318,7 @@ describe("DocumentDetailPage", () => {
         await app.client.invalidateQueries({ queryKey: documentKeys.detail(3) });
       });
 
+      await user.type(screen.getByPlaceholderText(/Write markdown/), " mine");
       await user.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() =>
@@ -242,27 +326,167 @@ describe("DocumentDetailPage", () => {
       );
     });
 
-    it("requires explicit review before saving a conflicting draft", async () => {
-      const user = userEvent.setup();
+    function besideAnotherWriter(remote: Partial<DocumentRead>) {
+      const bases: (string | null)[] = [];
       const app = renderDocument({
-        routes: { "PUT /api/v1/documents/3": json({ detail: "edit_conflict" }, 412) },
+        routes: {
+          "PUT /api/v1/documents/3": (_, init) => {
+            const base = new Headers(init?.headers).get("If-Match");
+            bases.push(base);
+            if (base?.endsWith('-v1"')) return json({ detail: "edit_conflict" }, 412);
+            return json(
+              aDocument({ ...remote, ...JSON.parse(String(init?.body)), edit_version: 3 }),
+            );
+          },
+        },
       });
-      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
-      await user.clear(screen.getByPlaceholderText(/Write markdown/));
-      await user.type(screen.getByPlaceholderText(/Write markdown/), "My local draft");
-      app.route({
-        "GET /api/v1/documents/3": json(aDocument({ edit_version: 2, body: "Remote changes" })),
-      });
+      const saveOver = async (
+        edit: (user: ReturnType<typeof userEvent.setup>) => Promise<void>,
+      ) => {
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole("tab", { name: /Edit/ }));
+        await edit(user);
+        app.route({ "GET /api/v1/documents/3": json(aDocument({ edit_version: 2, ...remote })) });
+        await user.click(screen.getByRole("button", { name: "Save" }));
+        return user;
+      };
+      const sent = () => app.requestsWithMethod("PUT").map(({ body }) => JSON.parse(body));
+      return { app, bases, sent, saveOver };
+    }
 
-      await user.click(screen.getByRole("button", { name: "Save" }));
+    const retitle = async (user: ReturnType<typeof userEvent.setup>) => {
+      const title = screen.getByRole("textbox", { name: "Document name" });
+      await user.clear(title);
+      await user.type(title, "New title");
+    };
+    const rewrite = async (user: ReturnType<typeof userEvent.setup>) => {
+      const body = screen.getByPlaceholderText(/Write markdown/);
+      await user.clear(body);
+      await user.type(body, "My local draft");
+    };
 
-      expect(await screen.findByText("Remote changes")).toBeInTheDocument();
-      expect(screen.getByPlaceholderText(/Write markdown/)).toHaveValue("My local draft");
+    it("sends only the title when only the title changed", async () => {
+      const { sent, saveOver } = besideAnotherWriter({});
+
+      await saveOver(retitle);
+
+      await waitFor(() => expect(sent()[0]).toEqual({ name: "New title" }));
+    });
+
+    it("keeps a paragraph that another tab saved under a new title", async () => {
+      const { sent, bases, saveOver } = besideAnotherWriter({ body: "# Notes\n\nTheir paragraph" });
+
+      await saveOver(retitle);
+
+      expect(await screen.findByText("Their paragraph")).toBeVisible();
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("New title");
+      expect(sent()).toEqual([{ name: "New title" }, { name: "New title" }]);
+      expect(bases.at(-1)).toContain("-v2");
+    });
+
+    it("waits for a decision when both sides changed the text", async () => {
+      const { sent, saveOver } = besideAnotherWriter({ body: "Remote changes" });
+
+      await saveOver(rewrite);
+
+      expect(
+        await screen.findByRole("region", { name: "Latest saved document" }),
+      ).toHaveTextContent("Remote changes");
+      expect(screen.getByRole("region", { name: "Your version" })).toHaveTextContent(
+        "My local draft",
+      );
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-      expect(app.requestsWithMethod("PUT")).toHaveLength(1);
-      await user.click(screen.getByRole("button", { name: "Use latest version as edit base" }));
-      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-      expect(app.requestsWithMethod("PUT")).toHaveLength(1);
+      expect(sent()).toHaveLength(1);
+    });
+
+    it("saves the chosen draft over the version that was shown", async () => {
+      const { bases, saveOver } = besideAnotherWriter({ body: "Remote changes" });
+      const user = await saveOver(rewrite);
+
+      await user.click(await screen.findByRole("button", { name: "Save my version" }));
+
+      expect(await screen.findByText("My local draft")).toBeVisible();
+      expect(bases.at(-1)).toContain("-v2");
+    });
+
+    it("asks again when a third edit arrives before the decision", async () => {
+      const { app, sent, saveOver } = besideAnotherWriter({ body: "Remote changes" });
+      const user = await saveOver(rewrite);
+      const mine = await screen.findByRole("button", { name: "Save my version" });
+      app.route({
+        "PUT /api/v1/documents/3": json({ detail: "edit_conflict" }, 412),
+        "GET /api/v1/documents/3": json(aDocument({ edit_version: 3, body: "Third edit" })),
+      });
+
+      await user.click(mine);
+
+      await waitFor(() =>
+        expect(screen.getByRole("region", { name: "Latest saved document" })).toHaveTextContent(
+          "Third edit",
+        ),
+      );
+      expect(sent()).toHaveLength(2);
+      expect(screen.getByPlaceholderText(/Write markdown/)).toHaveValue("My local draft");
+    });
+
+    it("asks when a third edit interrupts combining separate fields", async () => {
+      const { app, sent, saveOver } = besideAnotherWriter({ body: "Remote changes" });
+      app.route({ "PUT /api/v1/documents/3": json({ detail: "edit_conflict" }, 412) });
+
+      await saveOver(retitle);
+
+      expect(await screen.findByRole("button", { name: "Save my version" })).toBeEnabled();
+      expect(sent()).toHaveLength(2);
+    });
+
+    it("asks before combining across a restored database", async () => {
+      const { sent, saveOver } = besideAnotherWriter({
+        body: "Remote changes",
+        edit_epoch: "b".repeat(32),
+      });
+
+      await saveOver(retitle);
+
+      expect(await screen.findByRole("button", { name: "Save my version" })).toBeEnabled();
+      expect(sent()).toHaveLength(1);
+    });
+
+    it("copies either side of a conflict", async () => {
+      const { saveOver } = besideAnotherWriter({ body: "Remote changes" });
+      const user = await saveOver(rewrite);
+
+      await user.click(await screen.findByRole("button", { name: "Copy the saved version" }));
+      const saved = await navigator.clipboard.readText();
+      await user.click(screen.getByRole("button", { name: "Copy your version" }));
+
+      expect([saved, await navigator.clipboard.readText()]).toEqual([
+        "Remote changes",
+        "My local draft",
+      ]);
+    });
+
+    it("returns to the same draft when the review is cancelled", async () => {
+      const { sent, saveOver } = besideAnotherWriter({ body: "Remote changes" });
+      const user = await saveOver(rewrite);
+
+      await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+
+      expect(screen.queryByRole("region", { name: "Your version" })).toBeNull();
+      expect(screen.getByPlaceholderText(/Write markdown/)).toHaveValue("My local draft");
+      expect(sent()).toHaveLength(1);
+    });
+
+    it("gives up only the text in conflict for the saved one", async () => {
+      const { saveOver } = besideAnotherWriter({ body: "Remote changes" });
+      const user = await saveOver(async (typing) => {
+        await retitle(typing);
+        await rewrite(typing);
+      });
+
+      await user.click(await screen.findByRole("button", { name: "Use the saved version" }));
+
+      expect(screen.getByPlaceholderText(/Write markdown/)).toHaveValue("Remote changes");
+      expect(screen.getByRole("textbox", { name: "Document name" })).toHaveValue("New title");
     });
 
     it("confirms a lost acknowledgement through a read without repeating the write", async () => {
@@ -387,6 +611,7 @@ describe("DocumentDetailPage", () => {
         resume = resolve;
       });
       const cancel = app.client.cancelQueries.bind(app.client);
+      await user.type(screen.getByPlaceholderText(/Write markdown/), " edited");
       const spy = vi
         .spyOn(app.client, "cancelQueries")
         .mockImplementationOnce(cancel)
@@ -414,9 +639,215 @@ describe("DocumentDetailPage", () => {
       });
       await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
+      await user.type(screen.getByPlaceholderText(/Write markdown/), " edited");
       await user.click(screen.getByRole("button", { name: /Save/ }));
 
       expect(await screen.findByPlaceholderText(/Write markdown/)).toBeInTheDocument();
+    });
+  });
+
+  describe("leaving with unsaved changes", () => {
+    const elsewhere = [
+      { path: "/documents/:id", element: <DocumentWithHome /> },
+      { path: "/", element: <h1>Home page</h1> },
+    ];
+    function DocumentWithHome() {
+      return (
+        <>
+          <Link href="/">Home</Link>
+          <DocumentDetailPage />
+        </>
+      );
+    }
+    async function changed(options: Parameters<typeof renderDocument>[0] = {}) {
+      const user = userEvent.setup();
+      const app = renderDocument({ routerRoutes: elsewhere, ...options });
+      if (!options.at) await user.click(await screen.findByRole("tab", { name: "Edit" }));
+      await user.type(await screen.findByPlaceholderText(/Write markdown/), " more");
+      return { user, app };
+    }
+    const leaving = () =>
+      screen.findByRole("dialog", { name: "Save your changes before leaving?" });
+
+    it.each([
+      { label: "the link back", role: "link" as const, name: "Back" },
+      { label: "Home", role: "link" as const, name: "Home" },
+    ])("asks before $label drops the text", async ({ role, name }) => {
+      const { user } = await changed();
+
+      await user.click(screen.getByRole(role, { name }));
+
+      expect(await leaving()).toBeVisible();
+      expect(screen.queryByRole("heading", { name: "Home page" })).toBeNull();
+    });
+
+    it("asks from the preview too", async () => {
+      const { user } = await changed();
+      await user.click(screen.getByRole("tab", { name: "Preview" }));
+
+      await user.click(screen.getByRole("link", { name: "Home" }));
+
+      expect(await leaving()).toBeVisible();
+    });
+
+    it("stays with the text when the person goes on editing", async () => {
+      const { user } = await changed();
+      await user.click(screen.getByRole("link", { name: "Home" }));
+
+      await user.click(within(await leaving()).getByRole("button", { name: "Keep editing" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.getByPlaceholderText(/Write markdown/)).toHaveValue("# Notes more");
+    });
+
+    it("saves before it leaves", async () => {
+      const { user, app } = await changed({
+        routes: { "PUT /api/v1/documents/3": json(aDocument({ edit_version: 2 })) },
+      });
+      await user.click(screen.getByRole("link", { name: "Home" }));
+
+      await user.click(within(await leaving()).getByRole("button", { name: "Save and leave" }));
+
+      expect(await screen.findByRole("heading", { name: "Home page" })).toBeVisible();
+      expect(JSON.parse(app.requestsWithMethod("PUT")[0]?.body ?? "")).toEqual({
+        body: "# Notes more",
+      });
+    });
+
+    it("stays when that save is refused", async () => {
+      const { user } = await changed({
+        routes: { "PUT /api/v1/documents/3": json({ detail: "invalid" }, 422) },
+      });
+      await user.click(screen.getByRole("link", { name: "Home" }));
+
+      await user.click(within(await leaving()).getByRole("button", { name: "Save and leave" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.getByPlaceholderText(/Write markdown/)).toHaveValue("# Notes more");
+    });
+
+    it("leaves no draft behind after a discard", async () => {
+      const { user, app } = await changed();
+      await user.click(screen.getByRole("link", { name: "Home" }));
+
+      await user.click(within(await leaving()).getByRole("button", { name: "Discard changes" }));
+
+      expect(await screen.findByRole("heading", { name: "Home page" })).toBeVisible();
+      expect(Object.keys(localStorage).filter((key) => key.includes("document-draft"))).toEqual([]);
+      expect(app.requestsWithMethod("PUT")).toHaveLength(0);
+    });
+
+    it("creates a new guide before it leaves", async () => {
+      const { user, app } = await changed({
+        at: "/documents/new?c=parts&cid=1",
+        routes: { "POST /api/v1/documents": json(aDocument({ id: 9 })) },
+      });
+      await user.click(screen.getByRole("link", { name: "Home" }));
+
+      await user.click(within(await leaving()).getByRole("button", { name: "Save and leave" }));
+
+      expect(await screen.findByRole("heading", { name: "Home page" })).toBeVisible();
+      expect(app.requestsWithMethod("POST")).toHaveLength(1);
+    });
+
+    it("leaves an untouched new guide without asking", async () => {
+      const user = userEvent.setup();
+      renderDocument({ routerRoutes: elsewhere, at: "/documents/new" });
+
+      await user.click(await screen.findByRole("link", { name: "Home" }));
+
+      expect(await screen.findByRole("heading", { name: "Home page" })).toBeVisible();
+    });
+  });
+
+  describe("an interrupted draft", () => {
+    async function interrupted(options: Parameters<typeof renderDocument>[0] = {}) {
+      const user = userEvent.setup();
+      const app = renderDocument(options);
+      if (!options.at) await user.click(await screen.findByRole("tab", { name: "Edit" }));
+      await user.type(await screen.findByPlaceholderText(/Write markdown/), " interrupted");
+      app.unmount();
+      return user;
+    }
+    const offer = () => screen.findByRole("region", { name: "Unsaved draft" });
+
+    it("is offered with its text when the same person returns", async () => {
+      const user = await interrupted();
+      renderDocument();
+
+      await user.click(within(await offer()).getByRole("button", { name: "Recover draft" }));
+
+      expect(screen.getByPlaceholderText(/Write markdown/)).toHaveValue("# Notes interrupted");
+      expect(screen.queryByRole("region", { name: "Unsaved draft" })).toBeNull();
+    });
+
+    it("still saves over the version it started from", async () => {
+      const user = await interrupted();
+      let base: string | null = null;
+      renderDocument({
+        document: aDocument({ edit_version: 5 }),
+        routes: {
+          "PUT /api/v1/documents/3": (_, init) => {
+            base = new Headers(init?.headers).get("If-Match");
+            return json(aDocument({ edit_version: 6 }));
+          },
+        },
+      });
+      await user.click(within(await offer()).getByRole("button", { name: "Recover draft" }));
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(base).toContain("-v1"));
+    });
+
+    it("is gone for good once it is discarded", async () => {
+      const user = await interrupted();
+      const app = renderDocument();
+      await user.click(within(await offer()).getByRole("button", { name: "Discard draft" }));
+      app.unmount();
+
+      renderDocument();
+
+      await screen.findByRole("tab", { name: "Edit" });
+      expect(screen.queryByRole("region", { name: "Unsaved draft" })).toBeNull();
+    });
+
+    it("is not offered in another guide that now answers to the same address", async () => {
+      await interrupted();
+
+      renderDocument({ document: aDocument({ name: "Another guide", body: "Other words" }) });
+
+      await screen.findByRole("tab", { name: "Edit" });
+      expect(screen.queryByRole("region", { name: "Unsaved draft" })).toBeNull();
+    });
+
+    it("comes back for a new guide in the same collection", async () => {
+      const at = "/documents/new?c=parts&cid=1";
+      const user = await interrupted({ at });
+      renderDocument({ at });
+
+      await user.click(within(await offer()).getByRole("button", { name: "Recover draft" }));
+
+      expect(screen.getByPlaceholderText(/Write markdown/)).toHaveValue(" interrupted");
+    });
+
+    it.each([
+      { label: "another account", options: { auth: memberSession() } },
+      {
+        label: "another guide",
+        options: {
+          at: "/documents/4",
+          routes: { "GET /api/v1/documents/4": json(aDocument({ id: 4 })) },
+        },
+      },
+      { label: "a new guide elsewhere", options: { at: "/documents/new?c=other&cid=2" } },
+    ])("stays hidden from $label", async ({ options }) => {
+      await interrupted();
+
+      renderDocument(options);
+
+      await screen.findByRole("tab", { name: "Edit" });
+      expect(screen.queryByRole("region", { name: "Unsaved draft" })).toBeNull();
     });
   });
 

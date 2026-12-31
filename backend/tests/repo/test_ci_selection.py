@@ -104,6 +104,7 @@ READERS = {
             f"{E2E}harness/installation.ts": (
                 "The tests of the explorer give it a stand-in and start no installation."
             ),
+            "frontend/scripts/*-servers.ts": "Vitest starts none of these servers.",
         },
     ),
     "browser-smoke": Job(
@@ -578,8 +579,30 @@ class TestCommand:
         assert written["jobs"] == ["backend"]
         assert [row["suite"] for row in written["backend"]] == ["repository"]
 
+    def test_a_pull_request_leaves_out_what_its_earlier_run_proved(
+        self, repository: Path
+    ):
+        (repository / "backend/app").mkdir(parents=True)
+        (repository / "backend/app/main.py").touch()
+        _git(repository, "add", ".")
+        _git(repository, "commit", "-qm", "application")
+        proven = {"run": "https://run", "targets": ["backend:unit", "installations"]}
+        event = ("--event", "pull_request", "--into", "main", "--base", "HEAD^1")
+
+        result = _run(repository, *event, "--proven", json.dumps(proven))
+
+        assert result.returncode == 0, result.stderr
+        written = _outputs(repository)
+        suites = {row["suite"] for row in written["backend"]}
+        assert set(selection.BACKEND_SUITES) - suites == {"unit"}
+        assert "installations" not in written["jobs"]
+        assert "browser-smoke" in written["jobs"]
+        assert written["proven"] == proven
+
     @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
-    def test_only_a_push_accepts_a_proof(self, repository: Path, event: str):
+    def test_a_run_for_another_branch_accepts_no_proof(
+        self, repository: Path, event: str
+    ):
         proven = {"run": "https://run", "targets": ["installations"]}
         arguments = ("--event", event, "--into", "feat/base", "--base", "HEAD^1")
 

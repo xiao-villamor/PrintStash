@@ -16,9 +16,8 @@ from app.core.security import (
     require_auth,
     require_user,
 )
-from app.db.models import CollectionRole, User
+from app.db.models import User
 from app.db.session import get_session
-from app.modules.identity import rbac
 from app.modules.library import design_versions
 from app.modules.library.model_views import design_history
 from app.modules.library.trash import (
@@ -187,8 +186,4 @@ def preflight_design_version(
         model_id,
         sha256=payload.sha256.lower(),
         parent_ids=tuple(payload.parent_version_ids),
-        can_view=lambda collection_id: rbac.role_allows(
-            rbac.effective_collection_role(session, current_user, collection_id),
-            CollectionRole.VIEW,
-        ),
     )

@@ -21,9 +21,3 @@ export function loadedFeeds(row: FleetPrinterRow | undefined): FleetLoadedSlot[]
   if (!row) return [];
   return row.loaded_material_slots ?? row.loaded_slots.map(feedKnownByLabelOnly);
 }
-
-export function hasSupplies(row: FleetPrinterRow | undefined): boolean {
-  return Boolean(
-    row && (row.nozzle_diameter_mm != null || loadedFeeds(row).length > 0 || row.power),
-  );
-}

@@ -185,7 +185,6 @@ describe("SettingsPanel", () => {
     it.each([
       { section: "backup", label: "Keep local backups for", typed: "14" },
       { section: "backup", label: "Time", typed: "04:30" },
-      { section: "trash", label: "Keep deleted items for", typed: "12" },
     ] as const)("keeps $label in $section while visiting About", async (row) => {
       const automatic = json({ ...CONFIG, automatic_backups_enabled: true });
       open(row.section, { "GET /api/v1/config": automatic });
@@ -337,18 +336,18 @@ describe("SettingsPanel", () => {
   describe("a retired session", () => {
     const retire = () => act(async () => retirePrivateSessionScope());
 
-    it.each([
-      { section: "backup", label: "Keep local backups for", typed: "14" },
-      { section: "trash", label: "Keep deleted items for", typed: "12" },
-    ] as const)("drops the unsaved $label", async (row) => {
-      open(row.section);
-      const field = await ready(() => screen.findByLabelText<HTMLInputElement>(row.label));
-      fireEvent.change(field, { target: { value: row.typed } });
+    it.each([{ section: "backup", label: "Keep local backups for", typed: "14" }] as const)(
+      "drops the unsaved $label",
+      async (row) => {
+        open(row.section);
+        const field = await ready(() => screen.findByLabelText<HTMLInputElement>(row.label));
+        fireEvent.change(field, { target: { value: row.typed } });
 
-      await retire();
+        await retire();
 
-      await waitFor(() => expect(screen.getByLabelText(row.label)).toHaveDisplayValue("30"));
-    });
+        await waitFor(() => expect(screen.getByLabelText(row.label)).toHaveDisplayValue("30"));
+      },
+    );
 
     it("drops an unsaved backup destination", async () => {
       open("backup");
@@ -502,7 +501,7 @@ describe("SettingsPanel", () => {
         section: "previews",
         find: () => screen.findByRole("switch", { name: "Recreate embedded covers" }),
       },
-      { section: "trash", find: () => screen.findByRole("button", { name: "Save retention" }) },
+      { section: "trash", find: () => screen.findByLabelText("Keep deleted items for") },
     ] as const)("holds back a change in $section", async ({ section, find }) => {
       open("design", conflict);
       await userEvent.selectOptions(
@@ -517,22 +516,20 @@ describe("SettingsPanel", () => {
       expect(await find()).toBeDisabled();
     });
 
-    it("retries a retention edit from another section with the latest draft", async () => {
+    it("retries a retention choice from another section", async () => {
       let version = 1;
       const app = open("trash", {
         ...conflict,
         "GET /api/v1/config": () => json({ ...CONFIG, edit_version: version++ }),
       });
       const field = await ready(() => screen.findByLabelText("Keep deleted items for"));
-      fireEvent.change(field, { target: { value: "14" } });
-      await userEvent.click(screen.getByRole("button", { name: "Save retention" }));
+      await userEvent.selectOptions(field, "90 days");
       await screen.findByRole("button", { name: "Review latest version" });
-      fireEvent.change(field, { target: { value: "15" } });
       visit("about");
       await title("About");
       await userEvent.click(screen.getByRole("button", { name: "Review latest version" }));
       app.route({
-        "PUT /api/v1/config": json({ ...CONFIG, edit_version: 9, trash_retention_days: 15 }),
+        "PUT /api/v1/config": json({ ...CONFIG, edit_version: 9, trash_retention_days: 90 }),
       });
 
       await userEvent.click(
@@ -540,7 +537,7 @@ describe("SettingsPanel", () => {
       );
 
       await waitFor(() => expect(app.requestsWithMethod("PUT")).toHaveLength(2));
-      expect(JSON.parse(app.lastBody())).toEqual({ trash_retention_days: 15 });
+      expect(JSON.parse(app.lastBody())).toEqual({ trash_retention_days: 90 });
     });
 
     it("waits for a backup schedule still being saved", async () => {

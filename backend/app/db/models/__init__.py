@@ -97,6 +97,7 @@ from .base import (
     SQLModel as SQLModel,
 )
 from .bed_labels import BedLabelAccess as BedLabelAccess
+from .bed_labels import BedPhotoAccess as BedPhotoAccess
 from .bed_labels import PrinterBedLabel as PrinterBedLabel
 from .cameras import PrinterCamera as PrinterCamera
 from .cameras import PrinterCameraPermission as PrinterCameraPermission
@@ -164,9 +165,8 @@ from .identity import (
 from .identity import (
     ShareLink as ShareLink,
 )
-from .identity import (
-    User as User,
-)
+from .identity import User as User
+from .identity import UserAvatar as UserAvatar
 from .identity import WebSocketTicket as WebSocketTicket
 from .inference import EmbeddingSpace as EmbeddingSpace
 from .inference import IndexGeneration as IndexGeneration
@@ -254,6 +254,8 @@ from .library import (
 from .library import (
     Tag as Tag,
 )
+from .maintenance import MaintenanceCare as MaintenanceCare
+from .maintenance import MaintenanceInterval as MaintenanceInterval
 from .media import (
     ArtifactDerivative as ArtifactDerivative,
 )
@@ -298,6 +300,9 @@ from .printing import (
 )
 from .printing import (
     MultipartBuildPart as MultipartBuildPart,
+)
+from .printing import (
+    MultipartBuildPartPlan as MultipartBuildPartPlan,
 )
 from .printing import PricingTemplate as PricingTemplate
 from .printing import (
@@ -373,6 +378,10 @@ from .provenance import (
 from .provenance import (
     ProvenanceCapture as ProvenanceCapture,
 )
+from .revision_projects import RevisionProject as RevisionProject
+from .rustic import RusticRepository as RusticRepository
+from .rustic import RusticSnapshot as RusticSnapshot
+from .rustic import RusticTask as RusticTask
 from .search import SearchDependency as SearchDependency
 from .search import SearchLexicalPosting as SearchLexicalPosting
 from .search import SearchLexicalState as SearchLexicalState
@@ -465,6 +474,7 @@ from .telegram import TelegramPairing as TelegramPairing
 from .telegram import TelegramPeriod as TelegramPeriod
 from .telegram import TelegramTopic as TelegramTopic
 from .telegram import TelegramView as TelegramView
+from .timelapses import PrintTimelapse as PrintTimelapse
 from .types import (
     SENTINEL_FILE_HASH as SENTINEL_FILE_HASH,
 )
@@ -498,9 +508,8 @@ from .types import (
     DerivativeState as DerivativeState,
 )
 from .types import DispatchResolution as DispatchResolution
-from .types import (
-    DocumentKind as DocumentKind,
-)
+from .types import DocumentKind as DocumentKind
+from .types import DocumentVisibility as DocumentVisibility
 from .types import (
     ExternalLibraryArchiveMode as ExternalLibraryArchiveMode,
 )

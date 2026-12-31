@@ -698,6 +698,13 @@ class PrintJob(SQLModel, table=True):
     filament_used_mm: Optional[float] = None
     filament_used_g: Optional[float] = None
     actual_duration_s: Optional[int] = None
+    printer_file_size: int | None = Field(
+        default=None,
+        index=True,
+        description=(
+            "The size in bytes of the file on the printer; null when it did not say."
+        ),
+    )
     # Measured by an energy sensor the printer host tracks per job (Moonraker
     # ``[sensor]`` history fields). Null when no sensor reported it.
     energy_kwh: Optional[float] = None
@@ -957,7 +964,7 @@ class PrinterMaintenanceLog(SQLModel, table=True):
     printer_id: int = Field(foreign_key="printers.id", index=True)
     performed_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
     category: str = Field(max_length=64, index=True)
-    note: str = Field(max_length=4096)
+    note: Optional[str] = Field(default=None, max_length=4096)
     counter_value: Optional[float] = None
     counter_unit: Optional[str] = Field(default=None, max_length=32)
     deleted_at: Optional[NaiveDatetime] = Field(default=None, index=True)
@@ -1034,6 +1041,44 @@ class MultipartBuildPart(SQLModel, table=True):
     selected_model_id: int | None = Field(default=None)
     selected_choice_id: int | None = Field(default=None)
     revision_id: int | None = Field(default=None)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class MultipartBuildPartPlan(SQLModel, table=True):
+    """How a person decided to print what a part still needs.
+
+    ``remaining_units`` and ``revision_id`` are what the decision was made
+    against, so a later reader can tell that it no longer matches. A manual
+    plan whose printer is gone keeps its strategy: it needs another printer,
+    never automatic routing.
+    """
+
+    __tablename__ = "multipart_build_part_plans"
+    __table_args__ = (
+        enum_check("routing_strategy", RoutingStrategy),
+        CheckConstraint("units_per_job > 0", name="units_per_job_positive"),
+        CheckConstraint("job_count > 0", name="job_count_positive"),
+        CheckConstraint("remaining_units >= 0", name="remaining_units_not_negative"),
+    )
+    part_id: int = Field(
+        sa_column=Column(
+            Integer,
+            ForeignKey("multipart_build_parts.id", ondelete="CASCADE"),
+            primary_key=True,
+            autoincrement=False,
+        )
+    )
+    units_per_job: int
+    job_count: int
+    remaining_units: int
+    revision_id: int
+    routing_strategy: RoutingStrategy = Field(
+        sa_column=Column(EnumText(RoutingStrategy), nullable=False)
+    )
+    printer_id: int | None = Field(
+        default=None, foreign_key="printers.id", ondelete="SET NULL", index=True
+    )
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 

@@ -7,25 +7,29 @@ import {
   getDocument,
   listDocuments,
   listModelDocuments,
+  listSharedDocuments,
   updateDocument,
   uploadDocument,
   type DocumentCreate,
+  type DocumentListQuery,
 } from "@/lib/api/documents";
 import { libraryChanged, libraryWrite } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import { requireSessionVersion } from "@/lib/session-transport";
-import type { DocumentListItem, DocumentRead } from "@/types";
+import type { DocumentListItem, DocumentRead, DocumentVisibility } from "@/types";
 
 export const documentKeys = {
   all: queryKeys.documents,
+  shared: ["documents", "shared"] as const,
   lists: ["documents", "list"] as const,
-  list: (collection: string | null) => ["documents", "list", "collection", collection] as const,
+  list: ({ collection, direct, q }: DocumentListQuery) =>
+    ["documents", "list", "collection", collection, direct, q] as const,
   modelList: (id: number, offset: number) => ["documents", "list", "model", id, offset] as const,
   detail: (id: number | null) => ["documents", "detail", id] as const,
 };
 
 type DocumentScope =
-  | { kind: "collection"; path: string | null }
+  | ({ kind: "collection" } & DocumentListQuery)
   | { kind: "model"; id: number; offset: number };
 
 export function useDocuments(scope: DocumentScope) {
@@ -33,11 +37,20 @@ export function useDocuments(scope: DocumentScope) {
     queryKey:
       scope.kind === "model"
         ? documentKeys.modelList(scope.id, scope.offset)
-        : documentKeys.list(scope.path),
+        : documentKeys.list(scope),
     queryFn: ({ signal }) =>
       scope.kind === "model"
         ? listModelDocuments(scope.id, scope.offset, { signal })
-        : listDocuments(scope.path, { signal }),
+        : listDocuments(scope, { signal }),
+  });
+}
+
+export function useSharedDocuments(modelId: number, collectionId: number, offset: number) {
+  return useQuery({
+    queryKey: [...documentKeys.shared, modelId, collectionId, offset],
+    queryFn: ({ signal }) => listSharedDocuments(modelId, offset, signal),
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 
@@ -111,6 +124,7 @@ export function useDocumentMutations() {
   };
   const publishChange = (version: number | undefined) => {
     assertSession(version);
+    void client.invalidateQueries({ queryKey: documentKeys.shared });
     void libraryChanged(client, { kind: "documents" }, version);
   };
   const refreshLists = (version: number | undefined) => {
@@ -139,26 +153,23 @@ export function useDocumentMutations() {
       },
     }),
     upload: useMutation({
-      mutationFn: ({
-        file,
-        collectionId,
-        modelId,
-        session,
-      }: {
-        file: File;
-        collectionId: number | null;
-        modelId?: number;
-        session: number;
-      }) => {
-        requireSessionVersion(session);
-        return libraryWrite(client, "published", () =>
-          uploadDocument(
-            file,
-            collectionId,
+      mutationFn: (
+        input: { file: File; session: number } & (
+          | { modelId: number }
+          | { collectionId: number | null; modelVisibility?: DocumentVisibility }
+        ),
+      ) => {
+        requireSessionVersion(input.session);
+        return libraryWrite(client, "published", () => {
+          if ("modelId" in input)
+            return uploadDocument(input.file, null, undefined, { modelId: input.modelId });
+          return uploadDocument(
+            input.file,
+            input.collectionId,
             undefined,
-            modelId === undefined ? undefined : { modelId },
-          ),
-        );
+            input.modelVisibility ? { modelVisibility: input.modelVisibility } : undefined,
+          );
+        });
       },
       onMutate: prepare,
       onSuccess: async (document, _, version) => {

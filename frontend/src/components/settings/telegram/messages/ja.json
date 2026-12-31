@@ -33,7 +33,7 @@
   "waiting": "Telegramを待っています",
   "expired": "このコードは期限切れです。",
   "linked.person": "Telegramを接続しました。",
-  "linked.group": "グループを接続しました。「チャンネル」に表示されます。",
+  "linked.group": "グループを接続しました。「通知」でチャンネルを管理できます。",
   "unavailable": "Telegramの設定を読み込めませんでした。",
   "error.telegram_token_refused": "Telegramがこのトークンを認識できません。@BotFatherからもう一度コピーしてください。",
   "error.telegram_bot_in_use": "このボットは別のプログラムが使用中です。PrintStash用に新しいボットを作成してください。",

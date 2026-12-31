@@ -6,6 +6,7 @@ import type { EditingBase } from "./editing";
 import type { PlannedSpoolRead, ReportedSpoolRead } from "./print-spools";
 import type { PreviewLook } from "./config";
 import type { ReadyFilter } from "./ready-filter";
+import type { SearchSubjectType } from "./search-subject";
 import type {
   PrintJobIdentityRead,
   PrintJobReportedMetadataRead,
@@ -89,6 +90,7 @@ export interface MetadataRead {
 }
 
 export type FileRevisionStatus = "known_good" | "needs_test" | "failed" | "archived";
+export type RevisionStatusFilter = FileRevisionStatus | "unmarked";
 
 export type CollectionRole = "view" | "edit" | "admin";
 
@@ -118,11 +120,13 @@ export interface FileRead {
   geometric_sha256: string | null;
   revision_label?: string | null;
   revision_status: FileRevisionStatus | null;
+  revision_status_automatic?: boolean;
   revision_notes: string | null;
   is_recommended: boolean;
   is_external?: boolean;
   uploaded_at: string;
   metadata: MetadataRead | null;
+  project?: { size_bytes: number; created_at: string };
   /** The compact mesh the 3D viewer reads, once derived. */
   viewer_mesh_url?: string;
   tags: string[];
@@ -350,6 +354,19 @@ export interface ModelListItem {
   starred: boolean;
 }
 
+/** A Multipart Model that loses a choice, with its usable parts before and after. */
+export interface DependentMultipartModel {
+  id: number;
+  name: string;
+  part_count: number;
+  available_part_count: number;
+  remaining_part_count: number;
+}
+
+export interface TrashImpactRead {
+  multipart_models: DependentMultipartModel[];
+}
+
 export interface TrashedModelRead {
   id: number;
   name: string;
@@ -515,6 +532,13 @@ export interface PrinterStatRead {
   print_time_s: number;
 }
 
+export interface LeftOutPrintsRead {
+  reason: "removed_printer" | "trashed_model";
+  completed: number;
+  failed: number;
+  cancelled: number;
+}
+
 export interface PrintStatisticsRead {
   period: string;
   start_at: string | null;
@@ -530,6 +554,8 @@ export interface PrintStatisticsRead {
   top_printers: PrinterStatRead[];
   cost_over_time: TimeBucketRead[];
   outcomes: { failed: number; cancelled: number };
+  left_out: LeftOutPrintsRead[];
+  prints_without_model: number;
   printer_failures: {
     printer_id: number | null;
     name: string | null;
@@ -608,6 +634,8 @@ export type JobKind =
   | "backups.automatic"
   | "backups.create"
   | "backups.retry_destination"
+  | "backups.snapshot"
+  | "backups.snapshot_schedule"
   | "backups.trash_gc"
   | "derivatives.canonical_3mf"
   | "derivatives.gcode"
@@ -646,6 +674,7 @@ export type JobKind =
   | "printing.backfill"
   | "printing.slicer_queue"
   | "printing.finish_photo"
+  | "printing.timelapse"
   | "printing.spool_estimate"
   | "printing.energy_retention"
   | "printing.discover"
@@ -861,6 +890,15 @@ export interface PreviewActivity {
   latest_failure: { reason: string; at: string } | null;
 }
 
+/** A file missing one or more of its outputs, and which. */
+export interface WorkFailedFile {
+  file_id: number;
+  model_id: number;
+  model_name: string;
+  filename: string;
+  operations: { kind: DerivativeKind; reason: string | null }[];
+}
+
 /** `GET /api/v1/admin/work`: the Background work settings page. */
 export interface WorkOverview {
   lanes: WorkLane[];
@@ -872,6 +910,8 @@ export interface WorkOverview {
     }
   >;
   failed_derivatives: number;
+  failed_files: number;
+  failed_file_details: WorkFailedFile[];
 }
 
 /** One member/file outcome inside a multi-item import result. */
@@ -900,6 +940,12 @@ export type ArchiveIntake =
       documents: string[];
     };
 
+export interface DocumentsHome {
+  collection_id: number;
+  path: string;
+  label: string;
+}
+
 export interface IngestJobResult {
   kind?: "archive_manifest" | "model_files_manifest" | "collection_manifest" | "collection_import";
   // kind === "archive_manifest"
@@ -924,10 +970,12 @@ export interface IngestJobResult {
   total?: number;
   items?: IngestJobResultItem[];
   documents?: { name: string; document_id: number }[];
+  documents_home?: DocumentsHome;
   multipart_model_id?: number;
   // Plain single-artifact ingest.
   created?: boolean;
   resumed?: boolean;
+  deduplicated?: boolean;
   name?: string;
   // `backups.create`: the new backup as `GET /api/v1/backups` lists it.
   backup_id?: string;
@@ -945,6 +993,8 @@ export interface IngestJobResult {
   export_id?: string;
   filename?: string;
   left_out?: LeftOutPieces[];
+  requested_pieces?: number;
+  placed_pieces?: number;
 }
 
 export interface ArchiveEntry {
@@ -1106,7 +1156,7 @@ export interface ListModelsParams {
   material_type?: string[];
   slicer_name?: string[];
   printer_model?: string[];
-  revision_status?: FileRevisionStatus[];
+  revision_status?: RevisionStatusFilter[];
   has_similar_candidates?: boolean;
   printed?: boolean;
   print_outcome?: PrintJobState[];
@@ -1158,9 +1208,19 @@ export interface ListModelPageParams extends Omit<ListModelsParams, "offset"> {
   cursor?: string;
 }
 
+export type LibraryScopeChoice = "here" | "all";
+
 export type LibraryViewMode = "all" | "grouped" | "multipart";
 
+/** The screen a saved view opens on. Absent on filters that name none. */
+export type SavedViewSection = "models" | "documents" | "search";
+
 export interface SavedViewFilters {
+  section?: SavedViewSection;
+  collection_id?: number | null;
+  scope?: LibraryScopeChoice | null;
+  mode?: "lexical" | "hybrid" | null;
+  result_types?: SearchSubjectType[];
   library_view: LibraryViewMode;
   sort?: ModelSort | null;
   collection?: string | null;
@@ -1174,7 +1234,7 @@ export interface SavedViewFilters {
   material_type?: string[];
   slicer_name?: string[];
   printer_model?: string[];
-  revision_status?: FileRevisionStatus[];
+  revision_status?: RevisionStatusFilter[];
   has_similar_candidates?: boolean | null;
   printed?: boolean | null;
   print_outcome?: PrintJobState[];
@@ -1222,6 +1282,7 @@ export interface SavedViewRead {
   id: number;
   name: string;
   filters: SavedViewFilters;
+  destination: "library" | "collection" | "unconfirmed" | "unavailable";
   created_at: string;
   updated_at: string;
 }

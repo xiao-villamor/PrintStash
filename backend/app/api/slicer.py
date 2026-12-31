@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import Field, TypeAdapter, ValidationError
 from sqlmodel import Session
 from starlette.datastructures import FormData, UploadFile
 
@@ -43,10 +44,11 @@ from app.modules.ingestion.slicer_labels import SourceLabelScanner, staged_conte
 from app.modules.ingestion.slicer_uploads import (
     AttachedRevision,
     CollectionPathInvalid,
+    RevisionNote,
     StandaloneModel,
 )
 from app.modules.printing import slicer_prints
-from app.schemas.orca import OrcaNativeContext
+from app.schemas.orca import OrcaNativeContext, PlateSource
 
 router = APIRouter(route_class=SlicerRoute, include_in_schema=False)
 _answers = APIRouter(route_class=SlicerRoute)
@@ -58,6 +60,12 @@ _ARCHIVE_SUFFIX = ".gcode.3mf"
 _LONGEST_FILENAME = 255
 _PLATE_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
 _FORM_FIELDS = 32
+_LONGEST_LABEL = 128
+_LONGEST_NOTES = 4096
+_MOST_SOURCES = 512
+_PLATE_SOURCES = TypeAdapter(
+    Annotated[list[PlateSource], Field(max_length=_MOST_SOURCES)]
+)
 
 Credential = Annotated[SlicerCredential, Depends(require_slicer)]
 
@@ -114,6 +122,8 @@ class SlicerUpload:
     collection: str | None
     wants_print: bool
     plate_index: int | None
+    sources: tuple[PlateSource, ...]
+    note: RevisionNote
 
 
 def _text(form: FormData, name: str) -> str:
@@ -143,6 +153,27 @@ def _plate_index(form: FormData, suffix: str) -> int | None:
     return int(value)
 
 
+def _sources(form: FormData) -> tuple[PlateSource, ...]:
+    """Which library files the parts on the plate were opened from.
+
+    A slicer that does not know sends nothing; one that sends nonsense is told.
+    """
+    value = _text(form, "sources")
+    if not value:
+        return ()
+    try:
+        return tuple(_PLATE_SOURCES.validate_json(value))
+    except ValidationError as exc:
+        raise _refuse(400, "slicer_sources_invalid") from exc
+
+
+def _note(form: FormData) -> RevisionNote:
+    label, notes = _text(form, "revision_label"), _text(form, "revision_notes")
+    if len(label) > _LONGEST_LABEL or len(notes) > _LONGEST_NOTES:
+        raise _refuse(400, "slicer_note_too_long")
+    return RevisionNote(label=label or None, notes=notes or None)
+
+
 def _read_form(form: FormData) -> SlicerUpload:
     file = form.get("file")
     if not isinstance(file, UploadFile) or not file.filename:
@@ -162,6 +193,8 @@ def _read_form(form: FormData) -> SlicerUpload:
         collection=collection,
         wants_print=_text(form, "print").lower() in _OCTOPRINT_TRUE,
         plate_index=_plate_index(form, suffix),
+        sources=_sources(form),
+        note=_note(form),
     )
 
 
@@ -226,6 +259,7 @@ def _plan(
         context,
         original_filename=upload.filename,
         collection=upload.collection,
+        sources=upload.sources,
     )
     if isinstance(target, StandaloneModel):
         require_ingest_target(session, identity.user, target.collection)
@@ -287,7 +321,7 @@ def _keep(
             original_filename=upload.filename,
             file_type="gcode",
             **slicer_uploads.ingest_columns(
-                plan.target, plan.context, plan.ingestion_key
+                plan.target, plan.context, plan.ingestion_key, upload.note
             ),
         )
     if plan.not_queued is not None:

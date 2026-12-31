@@ -17,7 +17,7 @@ from sqlmodel import Session
 from app.api.edit_preconditions import edit_precondition
 from app.api.v1 import spoolman_consumption
 from app.core.logging import get_logger
-from app.core.security import require_superuser
+from app.core.security import allow_mcp_administration, require_superuser
 from app.db.models import User
 from app.db.session import get_session
 from app.modules.administration import config_repository, runtime_config
@@ -299,6 +299,7 @@ def _require_inventory_base(expected: EditingBase | None, current: EditingBase) 
     dependencies=[Depends(require_superuser)],
     summary="Spoolman spool inventory",
 )
+@allow_mcp_administration
 async def list_spools(
     include_archived: bool = False,
     actor: User = Depends(require_superuser),

@@ -63,9 +63,32 @@ function LibraryFigures({ growth }: { growth: LibraryGrowth }) {
     <div className="flex h-full flex-col gap-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <ul className="flex flex-wrap items-end gap-x-6 gap-y-2">
-          <LibraryCount label={t("workshop.models")} value={growth.model_count} lead />
+          <LibraryCount
+            label={t("workshop.inLibrary")}
+            value={growth.model_count + growth.multipart_model_count}
+            href={libraryListHref("all")}
+            lead
+          />
+          <LibraryCount label={t("workshop.models")} value={growth.model_count} />
+          {growth.multipart_model_count > 0 && (
+            <LibraryCount
+              label={t("multipart.title")}
+              value={growth.multipart_model_count}
+              href={libraryListHref("multipart")}
+            />
+          )}
           <LibraryCount label={t("Files")} value={growth.file_count} />
-          <LibraryCount label={t("Collections")} value={growth.collection_count} />
+          <LibraryCount
+            label={t("Collections")}
+            value={growth.collection_count}
+            note={
+              growth.collections_with_content < growth.collection_count
+                ? t("workshop.withDirectContent", {
+                    count: formatNumber(growth.collections_with_content),
+                  })
+                : undefined
+            }
+          />
         </ul>
         <span
           className={cn(
@@ -87,18 +110,25 @@ function LibraryFigures({ growth }: { growth: LibraryGrowth }) {
   );
 }
 
-/** One count of the library; the models lead, the rest follow at a smaller size. */
+function libraryListHref(type: "all" | "multipart") {
+  return `/?${new URLSearchParams({ v: "models", type, scope: "all" })}`;
+}
+
 function LibraryCount({
   label,
   value,
+  href,
+  note,
   lead = false,
 }: {
   label: string;
   value: number;
+  href?: string;
+  note?: string;
   lead?: boolean;
 }) {
-  return (
-    <li className="grid">
+  const figure = (
+    <>
       <span
         className={cn(
           "font-semibold tracking-tight tabular-nums",
@@ -108,6 +138,19 @@ function LibraryCount({
         {formatNumber(value)}
       </span>
       <span className="text-xs text-muted-foreground">{label}</span>
+      {note && <span className="text-xs text-muted-foreground">{note}</span>}
+    </>
+  );
+  if (!href) return <li className="grid self-start">{figure}</li>;
+  return (
+    <li className="self-start">
+      <Link
+        href={href}
+        aria-label={`${formatNumber(value)} ${label}`}
+        className="grid rounded-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        {figure}
+      </Link>
     </li>
   );
 }
@@ -155,7 +198,7 @@ function WeekColumns({ weeks }: { weeks: LibraryGrowth["weeks"] }) {
                 <span
                   aria-hidden
                   className={cn(
-                    "absolute inset-x-0 text-center font-mono text-2xs text-muted-foreground tabular-nums",
+                    "absolute inset-x-0 text-center font-mono text-xs text-muted-foreground tabular-nums",
                     counts.className,
                   )}
                   onAnimationEnd={counts.onAnimationEnd}
@@ -168,10 +211,7 @@ function WeekColumns({ weeks }: { weeks: LibraryGrowth["weeks"] }) {
           );
         })}
       </div>
-      <figcaption
-        aria-hidden
-        className="flex justify-between font-mono text-2xs text-muted-foreground"
-      >
+      <figcaption aria-hidden className="flex justify-between text-xs text-muted-foreground">
         <span>{startsOn(weeks[0])}</span>
         <span>{t("workshop.thisWeek")}</span>
       </figcaption>
@@ -232,9 +272,21 @@ export function CollectionsWidget() {
   const items: RankedItem[] = (collections.data ?? []).map((collection) => ({
     key: String(collection.collection_id),
     label: collection.name,
-    value: collection.model_count,
-    shown: formatNumber(collection.model_count),
-    href: `/?${new URLSearchParams({ c: collection.path, cid: String(collection.collection_id) })}`,
+    detail: collection.multipart_model_count
+      ? t("workshop.collectionEntries", {
+          models: formatNumber(collection.model_count),
+          sets: formatNumber(collection.multipart_model_count),
+        })
+      : null,
+    value: collection.model_count + collection.multipart_model_count,
+    shown: formatNumber(collection.model_count + collection.multipart_model_count),
+    href: `/?${new URLSearchParams({
+      c: collection.path,
+      cid: String(collection.collection_id),
+      v: "models",
+      type: "all",
+      scope: "here",
+    })}`,
   }));
   return (
     <Panel title={t("workshop.widget.collections")}>

@@ -249,7 +249,7 @@ export function EntityTagsEditor({
         <p className="text-sm leading-relaxed text-on-surface-variant">{help}</p>
         <h3 className="border-t border-border pt-5 text-sm font-semibold">{uiText("Tags")}</h3>
         <div
-          className="flex min-h-10 flex-wrap items-center gap-2 rounded-md border border-input p-2"
+          className="flex min-h-10 flex-wrap items-center gap-2 rounded-md border border-field-edge bg-field-surface p-2"
           aria-label={uiText("Tags")}
         >
           {selected.length === 0 ? (
@@ -277,7 +277,7 @@ export function EntityTagsEditor({
           )}
         </div>
         <div className="space-y-2">
-          <label htmlFor="entity-tag-input" className="text-sm font-medium text-on-surface">
+          <label htmlFor="entity-tag-input" className="text-field font-medium text-on-surface">
             {uiText("Find or create tag")}
           </label>
           <Input

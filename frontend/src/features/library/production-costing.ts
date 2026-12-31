@@ -14,9 +14,13 @@ import type { PricingTemplate, ProductionInputs } from "@/types/production-costi
 
 const templatesKey = ["pricing-templates"] as const;
 
+export function productionCostsKey(modelId: number) {
+  return [...queryKeys.model(modelId), "production-cost"] as const;
+}
+
 export function productionCostOptions(modelId: number, fileId: number) {
   return queryOptions({
-    queryKey: [...queryKeys.model(modelId), "production-cost", fileId],
+    queryKey: [...productionCostsKey(modelId), fileId],
     meta: { usesVaultPricingDefaults: true },
     queryFn: ({ signal }) => readProductionCost(fileId, signal),
   });
@@ -51,7 +55,7 @@ export function useProductionCostCommands(modelId: number, fileId: number) {
         await client.cancelQueries({ queryKey, exact: true });
         requireSessionVersion(session);
         client.setQueryData(queryKey, receipt);
-        void client.invalidateQueries({ queryKey });
+        void client.invalidateQueries({ queryKey: productionCostsKey(modelId) });
         void client.invalidateQueries({ queryKey: queryKeys.model(modelId), exact: true });
       },
     }),

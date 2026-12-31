@@ -77,6 +77,15 @@ afterEach(() => {
 });
 
 describe("the shared collection", () => {
+  it("leaves the collection when the browser scrolls asynchronously", async () => {
+    const scroll = vi.fn<(x: number, y: number) => Promise<void>>().mockResolvedValue();
+    vi.stubGlobal("scrollTo", scroll);
+    const view = renderList();
+    await screen.findByRole("link", { name: "Wall hook" });
+    expect(scroll).toHaveBeenCalledWith(0, 0);
+    view.unmount();
+  });
+
   it("links each Model by its reference in this link", async () => {
     renderList();
     expect(await screen.findByRole("heading", { name: "Workshop gifts" })).toBeVisible();
@@ -129,7 +138,10 @@ describe("the shared collection", () => {
         }),
       },
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    const more = await screen.findByRole("button", { name: "Load more" });
+    expect(screen.queryByText("1 model")).toBeNull();
+    await userEvent.click(more);
+    expect(await screen.findByText("2 models")).toBeVisible();
     expect(await screen.findByRole("link", { name: "Lamp" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Wall hook" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
@@ -155,6 +167,7 @@ describe("a Model of the shared collection", () => {
     expect(
       await screen.findByText("Downloads are disabled for this link — view only."),
     ).toBeVisible();
+    expect(screen.queryByLabelText("Dimensions")).toBeNull();
     expect(screen.queryByRole("link", { name: /Download/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Ask for a print" })).toBeNull();
   });

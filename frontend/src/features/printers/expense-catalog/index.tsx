@@ -153,7 +153,7 @@ function SearchBox({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="grid w-full max-w-80 min-w-0 grid-cols-1 gap-1 text-sm">
+    <label className="field-label w-full max-w-80 min-w-0">
       {label}
       <span className="relative">
         <Search
@@ -199,7 +199,7 @@ function Templates({ at, onAction }: { at: string; onAction: (action: TemplateAc
     >
       <div className="flex flex-wrap items-end gap-3">
         <SearchBox label={catalogText("searchTemplates")} value={search} onChange={setSearch} />
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           {uiText("Category")}
           <select
             className={inputClasses}
@@ -216,7 +216,7 @@ function Templates({ at, onAction }: { at: string; onAction: (action: TemplateAc
             ))}
           </select>
         </label>
-        <label className="grid gap-1 text-sm">
+        <label className="field-label">
           {catalogText("viewAt")}
           <Input
             type="datetime-local"
@@ -456,7 +456,7 @@ function Periods({ onOpen }: { onOpen: (period: ExpensePeriod) => void }) {
     >
       <div className="flex flex-wrap items-end gap-3">
         <SearchBox label={catalogText("searchPeriods")} value={search} onChange={setSearch} />
-        <label className="grid min-w-24 gap-1 text-sm">
+        <label className="field-label min-w-24">
           {uiText("Currency")}
           <Input
             className="w-28"
@@ -499,6 +499,7 @@ function Periods({ onOpen }: { onOpen: (period: ExpensePeriod) => void }) {
           <PeriodLedger
             key={JSON.stringify(filters)}
             items={items}
+            asOf={query.dataUpdatedAt}
             onOpen={onOpen}
             partial={query.hasNextPage || !!query.error}
             filtered={!!(filters.q || filters.currency)}

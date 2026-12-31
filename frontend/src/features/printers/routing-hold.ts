@@ -21,6 +21,19 @@ export function blockedReasonText(reason: string, status: string | undefined): s
   return knownUiText(reason);
 }
 
+/** The printer a job waits for by name, when that printer is away or busy. */
+export function waitingForPrinter(
+  reason: string | null,
+  printer: { name: string; status: string } | undefined,
+): { title: string; detail: string } | null {
+  if (reason !== "printer_unavailable" || !printer) return null;
+  const title = uiText("queue.waitingFor", { printer: printer.name });
+  if (printer.status === "offline") return { title, detail: uiText("queue.printerAway") };
+  if (printer.status === "printing" || printer.status === "paused")
+    return { title, detail: uiText("queue.printerBusy") };
+  return null;
+}
+
 /** The short name of what keeps the queue off a printer, the same on every screen. */
 export function routingHold(printer: {
   maintenance?: boolean;

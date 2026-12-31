@@ -39,7 +39,7 @@ function VersionPicker({
   onChange: (version: DesignVersionRead) => void;
 }) {
   return (
-    <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+    <label className="field-label min-w-0">
       {label}
       <select
         value={version.id}
@@ -47,7 +47,7 @@ function VersionPicker({
           const next = versions.find((item) => item.id === Number(event.target.value));
           if (next) onChange(next);
         }}
-        className="h-9 max-w-72 rounded-md border border-input bg-field-surface px-3 text-sm text-foreground"
+        className="h-9 max-w-72 rounded-md border border-field-edge bg-field-surface px-3 text-sm text-foreground"
       >
         {versions.map((item) => (
           <option key={item.id} value={item.id}>

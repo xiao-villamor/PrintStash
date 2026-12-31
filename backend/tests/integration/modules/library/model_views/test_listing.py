@@ -230,6 +230,61 @@ class TestListItems:
         assert item.print_summary.total_cost == 1.5
         assert item.print_summary.last_printed_at == finished
 
+    @pytest.mark.parametrize("recommended", ["Fino", "Rápido"])
+    def test_print_facts_come_from_the_recommended_revision(
+        self, db_session: Session, superuser: User, recommended: str
+    ) -> None:
+        facts = {
+            "Fino": (157, 0.12, "PLA"),
+            "Rápido": (85, 0.24, "PETG"),
+        }
+        model = build_model(db_session, "Two speeds")
+        for name, (seconds, layer, material) in facts.items():
+            build_file(
+                db_session,
+                model,
+                file_type=FileType.GCODE,
+                recommended=name == recommended,
+                metadata={
+                    "estimated_time_s": seconds,
+                    "layer_height_mm": layer,
+                    "material_type": material,
+                },
+            )
+
+        [item] = [
+            row
+            for row in models_listing.list_items(db_session, superuser, limit=100)
+            if row.id == model.id
+        ]
+
+        assert item.print_summary is not None
+        assert (
+            item.print_summary.estimated_time_s,
+            item.print_summary.layer_height_mm,
+            item.print_summary.material_type,
+        ) == facts[recommended]
+
+    def test_print_facts_are_never_borrowed_from_another_revision(
+        self, db_session: Session, superuser: User
+    ) -> None:
+        model = build_model(db_session, "Unread recommendation")
+        build_file(
+            db_session,
+            model,
+            file_type=FileType.GCODE,
+            metadata={"material_type": "PLA"},
+        )
+        build_file(db_session, model, file_type=FileType.GCODE, recommended=True)
+
+        [item] = [
+            row
+            for row in models_listing.list_items(db_session, superuser, limit=100)
+            if row.id == model.id
+        ]
+
+        assert item.print_summary is None
+
     def test_name_sorted_cursor_pages_cover_every_model_once(
         self, db_session: Session, superuser: User
     ) -> None:

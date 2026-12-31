@@ -17,6 +17,16 @@ export interface DocumentListItem {
   edit_version: number;
 }
 
+export type DocumentVisibility = "collection" | "direct" | "subtree";
+
+export interface SharedDocument {
+  id: number;
+  name: string;
+  collection_id: number;
+  collection_name: string;
+}
+
 export interface DocumentRead extends DocumentListItem {
+  model_visibility: DocumentVisibility | null;
   body: string | null;
 }

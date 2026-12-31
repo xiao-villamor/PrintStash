@@ -1,4 +1,4 @@
-"""A push leaves out only the jobs its pull request passed on the very same files.
+"""A run leaves out only the jobs an earlier one passed on the very same files.
 
 `scripts/ci_proven.py` decides what `main` does not run again, and releases trust a
 green run on `main`. A proof taken from another tree, a fork or a failed run would
@@ -33,7 +33,11 @@ def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("ci_proven", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.path.insert(0, str(SCRIPT.parent))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(SCRIPT.parent))
     return module
 
 
@@ -125,6 +129,7 @@ class TestPassedTargets:
             )
             for job, name in ((job, jobs[job]["name"]) for job in jobs)
             if job not in {"select", "gate", "backend", "frontend"}
+            and "needs" in jobs[job]
         }
 
         assert proven.JOB_NAMES == declared
@@ -184,6 +189,157 @@ class TestProve:
         runs.append({**runs[0], "id": 8, "run_number": 71, "conclusion": "failure"})
 
         assert _prove(answers) == proven.NOTHING
+
+
+class PullRequest:
+    """GitHub's answers for the earlier runs of a branch, newest last."""
+
+    LIST = "actions/runs?branch=fix%2Fweight&event=pull_request&per_page=30"
+
+    def __init__(self) -> None:
+        self.answers: dict = {self.LIST: {"workflow_runs": []}}
+        self.changed: dict[str, list[str]] = {}
+
+    def run(self, *passed: str, changed: list[str], **replaced: object) -> dict:
+        """A finished run, and what the merge under test changes since."""
+        runs = self.answers[self.LIST]["workflow_runs"]
+        number = len(runs) + 1
+        merge = f"{number:040x}"
+        run = {
+            "id": number,
+            "run_number": number,
+            "path": ".github/workflows/ci.yml",
+            "head_branch": "fix/weight",
+            "head_repository": {"full_name": REPOSITORY},
+            "html_url": f"https://run/{number}",
+            **replaced,
+        }
+        runs.append(run)
+        self.changed[merge] = changed
+        base = f"actions/runs/{run['id']}"
+        self.answers[f"{base}/artifacts?per_page=100"] = {
+            "artifacts": [{"name": f"tested-merge-{merge}", "expired": False}]
+        }
+        self.answers[f"{base}/jobs?filter=latest&per_page=100"] = {
+            "jobs": [{"name": name, "conclusion": "success"} for name in passed]
+            + [{"name": "Browser extension", "conclusion": "failure"}]
+        }
+        return self.answers[f"{base}/artifacts?per_page=100"]["artifacts"][0]
+
+    def prove(self) -> dict:
+        return proven.prove_pull_request(
+            REPOSITORY,
+            "fix/weight",
+            99,
+            self.answers.__getitem__,
+            self.changed.__getitem__,
+        )
+
+
+@pytest.fixture
+def pull_request() -> PullRequest:
+    return PullRequest()
+
+
+class TestProvePullRequest:
+    def test_keeps_what_does_not_read_the_change(self, pull_request):
+        pull_request.run(
+            "Backend quick (unit)",
+            "Native kernels",
+            "Frontend checks and packages",
+            changed=["frontend/src/main.tsx"],
+        )
+
+        assert pull_request.prove() == {
+            "run": "https://run/1",
+            "targets": ["backend:unit", "native-kernels"],
+        }
+
+    def test_never_counts_a_job_that_failed(self, pull_request):
+        pull_request.run(changed=[])
+
+        assert pull_request.prove() == proven.NOTHING
+
+    def test_adds_up_what_several_runs_passed(self, pull_request):
+        pull_request.run("Backend quick (unit)", changed=["docs/README.md"])
+        pull_request.run("Native kernels", changed=["docs/README.md"])
+
+        assert pull_request.prove() == {
+            "run": "https://run/2",
+            "targets": ["backend:unit", "native-kernels"],
+        }
+
+    def test_a_change_undone_since_counts_as_none(self, pull_request):
+        """Only the files that differ now decide, not the pushes in between."""
+        pull_request.run("Backend quick (unit)", changed=[])
+        pull_request.run(changed=["backend/app/main.py"])
+
+        assert pull_request.prove()["targets"] == ["backend:unit"]
+
+    @pytest.mark.parametrize(
+        "path",
+        [".github/workflows/ci.yml", "scripts/ci_proven.py", "services/unknown.py"],
+    )
+    def test_a_change_that_reaches_every_job_proves_nothing(self, pull_request, path):
+        pull_request.run("Backend quick (unit)", changed=["docs/README.md", path])
+
+        assert pull_request.prove() == proven.NOTHING
+
+    @pytest.mark.parametrize(
+        "replaced",
+        [
+            pytest.param({"id": 99}, id="this-run"),
+            pytest.param({"head_branch": "fix/other"}, id="another-branch"),
+            pytest.param(
+                {"head_repository": {"full_name": "fork/printstash"}}, id="fork"
+            ),
+            pytest.param(
+                {"path": ".github/workflows/deep-ci.yml"}, id="another-workflow"
+            ),
+        ],
+    )
+    def test_ignores_a_run_that_is_not_an_earlier_one(self, pull_request, replaced):
+        pull_request.run("Backend quick (unit)", changed=[], **replaced)
+
+        assert pull_request.prove() == proven.NOTHING
+
+    @pytest.mark.parametrize(
+        "replaced",
+        [{"expired": True}, {"name": "tested-merge-main"}, {"name": "traces"}],
+        ids=["expired", "no-commit", "no-merge"],
+    )
+    def test_a_run_without_its_merge_proves_nothing(self, pull_request, replaced):
+        pull_request.run("Backend quick (unit)", changed=[]).update(replaced)
+
+        assert pull_request.prove() == proven.NOTHING
+
+    def test_a_merge_git_no_longer_has_proves_nothing(self, pull_request):
+        pull_request.run("Backend quick (unit)", changed=[])
+
+        def unreachable(merge: str) -> list[str]:
+            raise subprocess.CalledProcessError(128, ["git", "fetch", merge])
+
+        assert (
+            proven.prove_pull_request(
+                REPOSITORY,
+                "fix/weight",
+                99,
+                pull_request.answers.__getitem__,
+                unreachable,
+            )
+            == proven.NOTHING
+        )
+
+
+class TestTestedMerge:
+    def test_a_run_publishes_the_name_the_next_one_looks_for(self):
+        """Renaming the artifact on one side would repeat every job, in silence."""
+        workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        *_, publish = yaml.safe_load(workflow)["jobs"]["select"]["steps"]
+        name = publish["with"]["name"].replace("${{ github.sha }}", COMMIT)
+
+        assert publish["if"] == "github.event_name == 'pull_request'"
+        assert proven.TESTED.match(name)[1] == COMMIT
 
 
 class TestFillsCaches:

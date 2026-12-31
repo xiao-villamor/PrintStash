@@ -119,10 +119,10 @@ function PlanApproval({
         </ul>
       )}
       <div className="space-y-1.5">
-        <label htmlFor="cleanup-approval-code" className="block text-sm font-medium">
+        <label htmlFor="cleanup-approval-code" className="block text-field font-medium">
           {uiText("Cleanup approval code")}
         </label>
-        <code className="block break-all rounded-md border border-border bg-field-surface px-3 py-2 text-xs">
+        <code className="block break-all rounded-md border border-border bg-card px-3 py-2 text-xs">
           {gcPlan.digest}
         </code>
         <p className="text-sm text-muted-foreground">
@@ -154,7 +154,7 @@ function PlanActions({ plan: gcPlan, cleanup }: { plan: CleanupPlan; cleanup: Tr
           disabled={cleanup.held || cleanup.digest !== gcPlan.digest}
           onClick={cleanup.approve}
         >
-          <ShieldCheck className="h-3.5 w-3.5" />
+          <ShieldCheck className="h-4 w-4" />
           {uiText("Verify backup and quarantine")}
         </button>
       )}
@@ -165,7 +165,7 @@ function PlanActions({ plan: gcPlan, cleanup }: { plan: CleanupPlan; cleanup: Tr
           disabled={cleanup.held || !gcPlan.quarantine_until || !cleanup.recovered}
           onClick={cleanup.finalize}
         >
-          <Eraser className="h-3.5 w-3.5" />
+          <Eraser className="h-4 w-4" />
           {uiText("Reverify and finalize")}
         </button>
       )}

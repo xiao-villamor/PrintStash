@@ -53,10 +53,43 @@ export interface ArtifactUploadCreate {
   tags?: string;
   source_hash?: string;
   target_library_id?: number;
+  existing_model_id?: number;
+  restore_existing?: boolean;
   parent_version_ids?: number[];
   version_label?: string;
   version_notes?: string;
 }
+
+/** Bytes the library already holds, in a Model the reader may edit. */
+export interface KnownFile {
+  sha256: string;
+  state: "live" | "file_trashed" | "model_trashed" | "file_missing";
+  model_id: number;
+  model_name: string;
+  collection_label: string | null;
+  original_filename: string | null;
+}
+
+/** An entry of a reviewed ZIP whose bytes belong to something in the Trash. */
+export interface TrashedArchiveEntry extends KnownFile {
+  entry_name: string;
+}
+
+export function listTrashedArchiveEntries(
+  archiveId: string,
+  signal?: AbortSignal,
+): Promise<{ matches: TrashedArchiveEntry[] }> {
+  return requestApi(`/api/v1/ingest/archive/${encodeURIComponent(archiveId)}/trashed-files`, {
+    headers: authHeaders(),
+    cache: "no-store",
+    signal,
+  });
+}
+
+/** The existing Model a person agreed to use for identical bytes. */
+export type KnownFileConfirmation = Required<
+  Pick<ArtifactUploadCreate, "existing_model_id" | "restore_existing">
+>;
 
 export interface ArtifactUploadPlan {
   session_id: string;
@@ -70,6 +103,7 @@ export interface ArtifactUploadPlan {
 
 type ArtifactUploadJsonBody =
   | ArtifactUploadCreate
+  | { sha256: string[] }
   | { checksum_sha256: string }
   | { size_bytes: number; checksum_sha256: string; etag: string };
 
@@ -86,6 +120,13 @@ async function jsonRequest<T>(
     cache: "no-store",
     signal,
   });
+}
+
+export function findKnownFiles(
+  sha256: string[],
+  signal?: AbortSignal,
+): Promise<{ matches: KnownFile[] }> {
+  return jsonRequest("/api/v1/ingest/known-files", "POST", { sha256 }, signal);
 }
 
 export function createArtifactUpload(

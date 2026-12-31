@@ -12,7 +12,6 @@ import {
   HardDrive,
   Images,
   Info,
-  TrendingUp,
   RefreshCw,
   Trash2,
 } from "lucide-react";
@@ -28,6 +27,7 @@ import {
   cleanupStorageStaging,
   getModelStorage,
   sampleStorageInventory,
+  type StorageInventory,
   type CollectionStorageRow,
   type ModelStorageRow,
 } from "@/lib/api/storage-inventory";
@@ -40,7 +40,15 @@ import {
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { bytesByWhere, placeKind } from "@/lib/storage-locations";
-import { capacityState, freeBytes, storageUses } from "@/lib/storage-usage";
+import { storageCategoryLabel } from "@/lib/storage-categories";
+import {
+  capacityOrigin,
+  capacityState,
+  freeBytes,
+  libraryBytes,
+  measuredSpace,
+  storageUses,
+} from "@/lib/storage-usage";
 import { formatBytes } from "@printstash/domain/format";
 import { knownUiText } from "@/lib/locale";
 
@@ -106,6 +114,29 @@ function volumeRole(role: string): MessageKey {
     default:
       return "Temporary files";
   }
+}
+
+function MeasuredSpaceFact({ inventory }: { inventory: StorageInventory }) {
+  const { t, locale } = useI18n();
+  const measured = measuredSpace(inventory);
+  if (!measured) return null;
+  const used = bytes(measured.used, locale);
+  return (
+    <div>
+      <dt className="text-muted-foreground">
+        {t(
+          capacityOrigin(inventory) === "provider"
+            ? "storage.usedAtProvider"
+            : "storage.usedOnDisk",
+        )}
+      </dt>
+      <dd className="mt-1 font-medium tabular-nums">
+        {measured.total === null
+          ? used
+          : t("{value1} of {value2}", { value1: used, value2: bytes(measured.total, locale) })}
+      </dd>
+    </div>
+  );
 }
 
 export function StorageInventoryPanel() {
@@ -268,6 +299,7 @@ export function StorageInventoryPanel() {
   const cleanupIcons = { staging: Clock3, cache: Images, trash: Trash2, backups: Archive };
   const capacityStatus = current ? capacityState(current) : "unknown";
   const availableBytes = current ? freeBytes(current) : null;
+  const origin = current ? capacityOrigin(current) : null;
   const samples = [...(report?.history ?? [])].sort((a, b) =>
     a.sampled_at.localeCompare(b.sampled_at),
   );
@@ -284,18 +316,6 @@ export function StorageInventoryPanel() {
         `${12 + (historyDuration > 0 ? ((Date.parse(sample.sampled_at) - firstTimestamp) / historyDuration) * 296 : (index * 296) / Math.max(1, samples.length - 1))},${84 - (sample.owned_bytes / largestSample) * 68}`,
     )
     .join(" ");
-  const bucketLabels = new Map([
-    ["gcode", t("G-code files")],
-    ["step", t("STEP files")],
-    ["stl", t("STL files")],
-    ["3mf", t("3MF files")],
-    ["thumbnail", t("Preview images")],
-    ["print_photo", t("Print photos")],
-    ["artifact_derivative", t("Generated views and details")],
-    ["stl_cache", t("Generated STL files")],
-    ["staging", t("Temporary uploads")],
-    ["backups", t("Backup copies")],
-  ]);
   const lifecycleLabels = new Map([
     ["live", t("In library")],
     ["trash", t("In trash")],
@@ -345,6 +365,7 @@ export function StorageInventoryPanel() {
               <dd className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
                 {capacityBytes(current.unique_owned_bytes, locale)}
               </dd>
+              <dd className="mt-1 text-xs text-muted-foreground">{t("storage.recordedOnly")}</dd>
             </div>
             <div className="border-r px-4 py-4">
               <dt className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -363,6 +384,11 @@ export function StorageInventoryPanel() {
                     ? t("Space available")
                     : t("Free space unknown")}
               </p>
+              {origin && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t(origin === "disk" ? "storage.fromDisk" : "storage.fromProvider")}
+                </p>
+              )}
             </div>
             <div className="px-4 py-4">
               <dt className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
@@ -404,12 +430,9 @@ export function StorageInventoryPanel() {
           )}
           {current.locations.length > 0 && (
             <section aria-labelledby="storage-by-place-title" className="border-b py-4">
-              <div className="flex items-center gap-2">
-                <HardDrive className="h-4 w-4 text-muted-foreground" aria-hidden />
-                <h3 id="storage-by-place-title" className="text-sm font-semibold">
-                  {t("Where your files live")}
-                </h3>
-              </div>
+              <h3 id="storage-by-place-title" className="text-sm font-semibold">
+                {t("Where your files live")}
+              </h3>
               <PlacesSplit
                 here={bytesByWhere(current.locations).here}
                 remote={bytesByWhere(current.locations).remote}
@@ -424,10 +447,7 @@ export function StorageInventoryPanel() {
                     <li key={place.library_id ?? "vault"}>
                       <div className="flex items-center justify-between gap-3 text-xs">
                         <span className="flex min-w-0 items-center gap-2">
-                          <Icon
-                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                            aria-hidden
-                          />
+                          <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                           <span className="truncate font-medium">
                             {place.kind === "vault" ? t("Vault") : place.label}
                           </span>
@@ -460,7 +480,7 @@ export function StorageInventoryPanel() {
                         />
                       </span>
                       {place.kind === "library" && (
-                        <p className="mt-1 text-2xs text-muted-foreground">
+                        <p className="mt-1 text-xs text-muted-foreground">
                           {t("{count} files read in place", { count: place.count })}
                         </p>
                       )}
@@ -482,12 +502,9 @@ export function StorageInventoryPanel() {
               aria-labelledby="storage-by-purpose-title"
               className="min-w-0 border-b py-4 @min-[42rem]:border-b-0 @min-[42rem]:border-r @min-[42rem]:pe-6"
             >
-              <div className="flex items-center gap-2">
-                <Box className="h-4 w-4 text-muted-foreground" aria-hidden />
-                <h3 id="storage-by-purpose-title" className="text-sm font-semibold">
-                  {t("What uses space")}
-                </h3>
-              </div>
+              <h3 id="storage-by-purpose-title" className="text-sm font-semibold">
+                {t("What uses space")}
+              </h3>
               {visibleGroups.length ? (
                 <div className="mt-4 space-y-3">
                   {visibleGroups.map((group) => (
@@ -495,7 +512,7 @@ export function StorageInventoryPanel() {
                       <div className="flex items-center justify-between gap-3 text-xs">
                         <span className="flex min-w-0 items-center gap-2">
                           <group.Icon
-                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                            className="h-4 w-4 shrink-0 text-muted-foreground"
                             aria-hidden
                           />
                           <span className="truncate">{group.label}</span>
@@ -530,12 +547,9 @@ export function StorageInventoryPanel() {
               aria-labelledby="storage-history-title"
               className="min-w-0 py-4 @min-[42rem]:ps-6"
             >
-              <div className="flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-muted-foreground" aria-hidden />
-                <h3 id="storage-history-title" className="text-sm font-semibold">
-                  {t("Storage over time")}
-                </h3>
-              </div>
+              <h3 id="storage-history-title" className="text-sm font-semibold">
+                {t("Storage over time")}
+              </h3>
               {samples.length > 1 && firstSample && lastSample ? (
                 <div className="mt-4">
                   <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -622,12 +636,10 @@ export function StorageInventoryPanel() {
                       >
                         <span className="min-w-0">
                           <span className="block font-medium">
-                            {bucketLabels.get(bucket.category) ??
-                              knownUiText(bucket.category, locale)}
+                            {t(storageCategoryLabel(bucket.category))}
                           </span>
                           <span className="mt-0.5 block text-muted-foreground">
-                            {lifecycleLabels.get(bucket.lifecycle) ??
-                              knownUiText(bucket.lifecycle, locale)}
+                            {lifecycleLabels.get(bucket.lifecycle)}
                           </span>
                         </span>
                         <strong className="shrink-0 font-semibold tabular-nums">
@@ -643,6 +655,12 @@ export function StorageInventoryPanel() {
               <section className="min-w-0 py-4 text-xs @min-[42rem]:ps-6">
                 <dl className="grid gap-3 @min-[36rem]:grid-cols-2">
                   <div>
+                    <dt className="text-muted-foreground">{t("storage.libraryFiles")}</dt>
+                    <dd className="mt-1 font-medium tabular-nums">
+                      {bytes(libraryBytes(current), locale)}
+                    </dd>
+                  </div>
+                  <div>
                     <dt className="text-muted-foreground">
                       {t("Counting shared files every time")}
                     </dt>
@@ -656,6 +674,7 @@ export function StorageInventoryPanel() {
                       {bytes(current.external_referenced_bytes, locale)}
                     </dd>
                   </div>
+                  <MeasuredSpaceFact inventory={current} />
                 </dl>
                 <p className="mt-4 text-muted-foreground">
                   {t("Last measured")}:{" "}

@@ -35,6 +35,19 @@ afterEach(() => {
 });
 
 describe("CollectionShareDialog", () => {
+  it("names the collection in the Spanish dialog title", async () => {
+    renderApp(
+      <CollectionShareDialog collection={{ id: 4, name: "Customer orders" }} onClose={() => {}} />,
+      {
+        locale: "es",
+        routes: { [`GET ${API}`]: json([]) },
+      },
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Compartir la colección “Customer orders”" }),
+    ).toBeVisible();
+  });
+
   it("starts with the risky options switched off", async () => {
     const { requestsWithMethod } = renderDialog([], { [`POST ${API}`]: created });
     await screen.findByText("No share links yet.");

@@ -31,8 +31,8 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
+from app.db.session import get_session_factory
 from app.modules.printing import history_sync
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import (
     build_provider_registry,
@@ -46,6 +46,7 @@ from tests.factories import (
     build_printer,
 )
 from tests.fakes.mock_printer import MockState, create_app
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 QUEUE = "/api/v1/fleet/queue"
@@ -93,12 +94,12 @@ class Bench:
         printer = self.session.get_one(Printer, self.printer_id)
         client = get_provider_client(printer, registry=build_provider_registry())
         report = await client.query_status()
-        await PrinterHub()._handle_status(self.printer_id, report["result"]["status"])
+        await build_hub()._handle_status(self.printer_id, report["result"]["status"])
 
     @asynccontextmanager
     async def reconnected(self) -> AsyncGenerator[None]:
         """Follow the printer again, up to the request to read its history."""
-        hub = PrinterHub(provider_builder=build_provider_registry())
+        hub = build_hub(provider_builder=build_provider_registry())
         await hub.add_printer(self.printer_id)
         try:
             async with asyncio.timeout(10):
@@ -210,7 +211,7 @@ class TestBedRelease:
         assert await _dispatch() == first
         bench.finish_print()
 
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
 
         assert bench.job(first).state is PrintJobState.COMPLETED
@@ -287,7 +288,7 @@ class TestBedRelease:
 
         bench.device.start(bench.job(first).remote_filename)
         bench.finish_print()
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
 
         assert bench.job(first).state is PrintJobState.COMPLETED
@@ -334,7 +335,7 @@ class TestBedRelease:
         bench.finish_print()
         bench.device.history[0]["status"] = "klippy_shutdown"
 
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
 
         assert bench.job(first).state is PrintJobState.FAILED
@@ -346,7 +347,7 @@ class TestBedRelease:
         old = [bench.vanished_print(f"Old {days}", days_ago=days) for days in (90, 60)]
         last = bench.vanished_print("Last plate", days_ago=30)
 
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
         following = await bench.enqueue("Next plate")
 
@@ -372,7 +373,7 @@ class TestBedRelease:
             operator_gate_state=OperatorGateState.RELEASED,
         )
 
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
         following = await bench.enqueue("Next plate")
 
@@ -395,7 +396,7 @@ class TestBedRelease:
             operator_gate_state=OperatorGateState.RELEASED,
         )
 
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
         following = await bench.enqueue("Next plate")
 
@@ -417,7 +418,7 @@ class TestBedRelease:
             operator_gate_state=OperatorGateState.RELEASED,
         )
 
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
         following = await bench.enqueue("Next plate")
 
@@ -439,7 +440,7 @@ class TestBedRelease:
             finished_at=started,
         )
 
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
         following = await bench.enqueue("Next plate")
 
@@ -454,7 +455,7 @@ class TestBedRelease:
         assert bench.job(running).state is PrintJobState.PRINTING
         old = bench.vanished_print("Old plate", days_ago=90)
 
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
 
         assert bench.job(old).error is None
@@ -478,7 +479,7 @@ class TestBedRelease:
         assert await _dispatch() == first
         bench.finish_print()
 
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
         following = await bench.enqueue("Next plate")
 
@@ -536,7 +537,7 @@ class TestBedRelease:
         assert await _dispatch() == first
         bench.finish_print()
         bench.device.history[0]["status"] = "klippy_shutdown"
-        history_sync.request_for(bench.printer_id)
+        history_sync.request_for(get_session_factory(), bench.printer_id)
         work_engine.drain()
 
         refused = await bench.api.post(f"{QUEUE}/{first}/retry", headers=bench.headers)

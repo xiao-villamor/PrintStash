@@ -69,6 +69,8 @@ class TestPrintStatisticsWindow:
             "top_printers": [],
             "cost_over_time": [],
             "outcomes": {"failed": 0, "cancelled": 0},
+            "left_out": [],
+            "prints_without_model": 0,
             "printer_failures": [],
             "printer_filaments": [],
             "data_coverage": {
@@ -130,7 +132,14 @@ class TestPrintStatisticsWindow:
         ("start_at", "bucket"),
         [
             pytest.param(END - timedelta(days=90), "2026-03-15", id="ninety-days"),
-            pytest.param(END - timedelta(days=90) - TICK, "2026-03", id="longer"),
+            pytest.param(
+                END - timedelta(days=90, hours=1),
+                "2026-03-15",
+                id="ninety-local-days-as-clocks-go-back",
+            ),
+            pytest.param(
+                END - timedelta(days=90, hours=1) - TICK, "2026-03", id="longer"
+            ),
             pytest.param(None, "2026-03", id="all-history"),
         ],
     )

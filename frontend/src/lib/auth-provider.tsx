@@ -21,6 +21,16 @@ import {
 import { recordLogoutIntent } from "@/features/auth/return-destination";
 import { markStartup } from "@/lib/startup-timing";
 
+function sessionUser({
+  id,
+  username,
+  email,
+  is_superuser,
+  avatar_version,
+}: StoredUser): StoredUser {
+  return { id, username, email, is_superuser, ...(avatar_version && { avatar_version }) };
+}
+
 const SERVER_AUTH_API: AuthApi = { login: apiLogin, logout: apiLogout, getMe };
 
 /**
@@ -94,12 +104,7 @@ export function AuthProvider({
       void run((request) => api.getMe({ signal: request.signal }), current.signal)
         .then((u) => {
           if (!isCurrent()) return;
-          const stored: StoredUser = {
-            id: u.id,
-            username: u.username,
-            email: u.email,
-            is_superuser: u.is_superuser,
-          };
+          const stored = sessionUser(u);
           // An authoritative correction may publish a local identity event.
           // Finish ownership of this probe before publishing that event.
           identityProbe.current = null;
@@ -193,12 +198,7 @@ export function AuthProvider({
         if (signal?.aborted) throw signal.reason;
         if (started !== epoch.current)
           throw new DOMException("auth_provider_disposed", "AbortError");
-        establishVerifiedSession({
-          id: me.id,
-          username: me.username,
-          email: me.email,
-          is_superuser: me.is_superuser,
-        });
+        establishVerifiedSession(sessionUser(me));
       } catch (error) {
         if (
           version === getSessionVersion() &&
@@ -230,12 +230,7 @@ export function AuthProvider({
         if (signal?.aborted) throw signal.reason;
         if (started !== epoch.current)
           throw new DOMException("auth_provider_disposed", "AbortError");
-        const stored: StoredUser = {
-          id: me.id,
-          username: me.username,
-          email: me.email,
-          is_superuser: me.is_superuser,
-        };
+        const stored = sessionUser(me);
         identityProbe.current?.abort();
         identityProbe.current = null;
         setExternalSessionCheck(undefined);

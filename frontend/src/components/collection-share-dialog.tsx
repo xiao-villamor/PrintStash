@@ -105,7 +105,7 @@ function CollectionShareForm({
     <Modal
       open
       onClose={onClose}
-      title={uiText("Share {value1}", { value1: collection.name })}
+      title={uiText("sharing.collectionTitle", { name: collection.name })}
       description={uiText("sharing.dialogHelp")}
       footer={
         <>

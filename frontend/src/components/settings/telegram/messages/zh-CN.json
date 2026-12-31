@@ -33,7 +33,7 @@
   "waiting": "正在等待 Telegram",
   "expired": "此二维码已过期。",
   "linked.person": "你的 Telegram 已连接。",
-  "linked.group": "群组已连接，可在“渠道”中找到。",
+  "linked.group": "群组已连接。请前往“通知”管理该频道。",
   "unavailable": "无法加载 Telegram 设置。",
   "error.telegram_token_refused": "Telegram 无法识别此令牌。请从 @BotFather 重新复制。",
   "error.telegram_bot_in_use": "另一个程序已在使用此机器人。请为 PrintStash 新建一个。",

@@ -523,11 +523,11 @@ class TestRevisionNames:
     def attributed(self, request, db_session, printer):
         """The revision one run is attributed to, through either kind of import."""
 
-        def run(revision: File, filename: str) -> int | None:
+        def run(revision: File, filename: str, size: int | None = None) -> int | None:
             report = job_import.import_runs(
                 db_session,
                 printer_id=printer.id,
-                runs=[_provider_run(filename=filename)],
+                runs=[_provider_run(filename=filename, file_size=size)],
                 model_id=revision.model_id if request.param == "model" else None,
             )
             db_session.expire_all()
@@ -554,6 +554,70 @@ class TestRevisionNames:
         revision = make_file(make_model(), filename=stored, file_type=FileType.GCODE)
 
         assert attributed(revision, reported) == revision.id
+
+    @pytest.fixture
+    def sized(self, make_model, make_file):
+        def make(size: int, model: Model | None = None) -> File:
+            return make_file(
+                model or make_model(),
+                filename="Benchy.gcode",
+                file_type=FileType.GCODE,
+                size_bytes=size,
+            )
+
+        return make
+
+    def test_takes_the_revision_with_the_size_of_the_file(
+        self, sized, attributed, db_session
+    ):
+        printed = sized(900)
+        sized(1200, db_session.get_one(Model, printed.model_id))
+
+        assert attributed(printed, "Benchy.gcode", 900) == printed.id
+
+    def test_the_size_tells_two_models_apart(self, sized, attributed):
+        printed = sized(900)
+        sized(1200)
+
+        assert attributed(printed, "Benchy.gcode", 900) == printed.id
+
+    def test_the_name_decides_when_no_size_matches(self, sized, attributed):
+        only = sized(900)
+
+        assert attributed(only, "Benchy.gcode", 950) == only.id
+
+    def test_a_model_import_leaves_the_file_of_another_model(
+        self, sized, printer, db_session
+    ):
+        asked = sized(1200)
+        sized(900)
+
+        results = job_import.import_runs(
+            db_session,
+            printer_id=printer.id,
+            runs=[_provider_run(file_size=900)],
+            model_id=asked.model_id,
+        )
+
+        assert results == []
+
+    def test_keeps_the_size_the_printer_reports(
+        self, printer, make_print_job, sized, db_session
+    ):
+        job = make_print_job(
+            sized(900),
+            printer=printer,
+            remote_filename="Benchy.gcode",
+            state=PrintJobState.COMPLETED,
+            source="external",
+            started_at=_instant(FIRST_START + 2),
+            finished_at=_instant(FIRST_END + 3),
+            printer_file_size=1200,
+        )
+
+        _sync(db_session, printer, [_provider_run(file_size=900)])
+
+        assert db_session.get_one(PrintJob, job.id).printer_file_size == 900
 
     @pytest.mark.parametrize("filename", ["part.gcode", "part.gcode.3mf"])
     def test_attributes_a_verified_marker(
@@ -776,6 +840,7 @@ def _provider_run(
     filament_used_mm: float | None = None,
     spools: tuple[RunSpools, ...] = (),
     cut_short: bool = False,
+    file_size: int | None = None,
 ) -> ProviderRun:
     return ProviderRun(
         filename=filename,
@@ -789,6 +854,7 @@ def _provider_run(
         filament_used_mm=filament_used_mm,
         spools=spools,
         cut_short=cut_short,
+        file_size=file_size,
     )
 
 

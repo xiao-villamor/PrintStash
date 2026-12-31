@@ -116,6 +116,73 @@ describe("PrinterPrintHistory", () => {
     ]);
   });
 
+  it("draws each cause as its share of the fleet's", async () => {
+    renderHistory();
+
+    const causes = within(await screen.findByRole("region", { name: "Failure causes" }));
+    const items = await causes.findAllByRole("listitem");
+    await waitFor(() =>
+      expect(items.map((item) => item.querySelector<HTMLElement>("[style]")?.style.width)).toEqual([
+        "100%",
+        "20%",
+      ]),
+    );
+  });
+
+  describe("asking how a print came out", () => {
+    const QUESTION = "Did it come out well?";
+    const print = (id: number, more = {}) => ({
+      id,
+      filename: `Part ${id}.gcode`,
+      state: "completed",
+      revision: revision(2, "Clip"),
+      failure_category: null,
+      occurred_at: "2026-01-30T10:00:00Z",
+      cost: 2.5,
+      finish_photo_id: null,
+      review: null,
+      can_review: true,
+      ...more,
+    });
+    const rows = async (items: object[]) => {
+      const app = renderHistory({ [`GET ${HISTORY}/jobs`]: json({ items, has_more: false }) });
+      const table = await screen.findByRole("table", { name: "Print jobs" });
+      return { ...app, rows: within(table).getAllByRole("row").slice(1) };
+    };
+
+    it("asks in the row of the latest print only", async () => {
+      const { rows: listed } = await rows([print(9), print(8), print(7)]);
+
+      expect(
+        listed.map((row) => within(row).queryByRole("group", { name: QUESTION }) !== null),
+      ).toEqual([true, false, false]);
+    });
+
+    it("keeps every answer already given in its row", async () => {
+      const review = { verdict: "good", failure_category: null, reviewed_at: "2026-01-30T11:00Z" };
+      const { rows: listed } = await rows([print(9), print(8, { review })]);
+
+      expect(within(listed[1]!).getByRole("button", { name: /^Edit answer/ })).toBeVisible();
+    });
+
+    it("asks about an older print once it is opened", async () => {
+      const user = userEvent.setup();
+      const app = await rows([print(9), print(8)]);
+      app.route({ "PUT /api/v1/print-jobs/8/review": json({}) });
+
+      await user.click(screen.getByRole("button", { name: "Part 8.gcode" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Part 8.gcode" }));
+      expect(dialog.getByText(/^Clip · v1 · .*€2\.50$/)).toBeVisible();
+      await user.click(dialog.getByRole("button", { name: "Yes" }));
+
+      await waitFor(() =>
+        expect(app.requestsWithMethod("PUT").map(({ url }) => url)).toEqual([
+          "/api/v1/print-jobs/8/review",
+        ]),
+      );
+    });
+  });
+
   it("says when failure causes need print analytics", async () => {
     renderHistory({ [CAUSES]: json({ status: "unavailable", reason: "disabled" }) });
 
@@ -193,5 +260,35 @@ describe("PrinterPrintHistory", () => {
         .getAllByRole("rowheader")
         .map((row) => row.textContent),
     ).toEqual(["Clip · v1Clip.gcode", "Cube · v1Cube.gcode", "Hinge · v1Hinge.gcode"]);
+  });
+
+  it("attaches the selected card video to the completed Bambu attempt", async () => {
+    const path = "/api/v1/printers/4/jobs/17/timelapse";
+    const file = { name: "run2.mp4", size_bytes: 1234, delete_etag: '"tag"' };
+    const { requests } = renderHistory({
+      "GET /api/v1/printers": json([aPrinter({ id: 4, provider: "bambu_lan", name: "X1C" })]),
+      [`GET ${HISTORY}/jobs`]: json({
+        items: [
+          {
+            id: 17,
+            filename: "Clip.gcode",
+            state: "completed",
+            revision: revision(2, "Clip"),
+            occurred_at: "2026-01-30T10:00:00Z",
+            cost: null,
+          },
+        ],
+        has_more: false,
+      }),
+      [`GET ${path}`]: json(null),
+      "GET /api/v1/printers/4/card/timelapse": json([file]),
+      [`POST ${path}`]: json({ token: "saved", name: file.name, state: "ready" }),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Timelapse" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Attach" }));
+    expect(await screen.findByRole("button", { name: "Remove copy" })).toBeVisible();
+    expect(requests().some((r) => r.method === "POST" && r.body === JSON.stringify(file))).toBe(
+      true,
+    );
   });
 });

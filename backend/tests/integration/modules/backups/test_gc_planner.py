@@ -319,6 +319,31 @@ class TestCreateGcPlan:
         assert (item.resource_kind, item.resource_id) == ("file", artifact.id)
         assert item.size_bytes == 300
 
+    def test_a_trashed_model_counts_the_projects_of_its_revisions(
+        self, db_session, make_model, make_file, make_revision_project
+    ):
+        model = make_model(trashed=True)
+        for size in (300, 212):
+            make_revision_project(make_file(model, external=True), size_bytes=size)
+
+        candidate = gc_planner._model_candidate(db_session, model)
+
+        assert (candidate.key_count, candidate.size_bytes) == (2, 512)
+
+    def test_an_expired_revision_counts_its_own_project(
+        self, db_session, make_model, make_file, make_revision_project
+    ):
+        model = make_model()
+        expired = utcnow() - timedelta(days=31)
+        artifact = make_file(model, external=True, deleted_at=expired)
+        make_revision_project(artifact, size_bytes=300)
+        make_revision_project(make_file(model), size_bytes=999)
+
+        run = gc_planner.create_plan(db_session, retention_days=30, requested_by=None)
+
+        [item] = db_session.exec(select(GcItem).where(GcItem.run_id == run.id))
+        assert (item.resource_id, item.size_bytes) == (artifact.id, 300)
+
     def test_candidate_metrics_count_owned_storage_evidence(
         self, db_session: Session
     ) -> None:

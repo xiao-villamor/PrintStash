@@ -58,8 +58,14 @@ export const Switch = forwardRef<
         />
       </button>
       {stateLabels && (
-        <span aria-hidden className="text-xs text-foreground">
-          {checked ? stateLabels.on : stateLabels.off}
+        <span
+          aria-hidden
+          className="grid whitespace-nowrap text-xs text-foreground after:invisible after:col-start-1 after:row-start-1 after:content-[attr(data-alternate)]"
+          data-alternate={checked ? stateLabels.off : stateLabels.on}
+        >
+          <span className="col-start-1 row-start-1">
+            {checked ? stateLabels.on : stateLabels.off}
+          </span>
         </span>
       )}
     </span>

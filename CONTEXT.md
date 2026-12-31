@@ -45,6 +45,12 @@ by any number of Multipart Models and keeps its own Artifacts, preview, G-code
 Revisions and print history.
 _Avoid_: Part Option, source file option, revision
 
+**Collection Document**:
+A Document filed in one Collection independently of Models and Multipart
+Models. It can appear on that Collection’s direct Models (the default), on
+all Models in its subtree, or only in the Collection. These links preserve
+the original Document’s ownership and access rules.
+
 **Model Document**:
 A Document owned by one Model for supporting material such as a PDF, image or
 video. It inherits the Model's current Collection access, is hidden while
@@ -113,6 +119,12 @@ only, clearing it without marking another is refused, and deleting the
 recommended revision promotes the newest surviving revision of the same
 Design Version (or leaves none when it was the last). Nothing ever falls back
 to another Design Version's G-code.
+
+**Revision project**:
+The slicer's 3MF project kept with the Revision it was sliced from, so the
+print can be opened and repeated. It belongs to the Revision, is not an
+Artifact, and the first one a Revision receives stays.
+_Avoid_: Project Version (a slicer project save), source file
 
 **Model views**:
 The read-model module (`modules/library/model_views`) — single owner of every
@@ -298,6 +310,12 @@ a run is completed only when all selected results completed. Partial runs retain
 the successful replicas. A retry attempt copies the exact verified surviving
 archive to the failed result's original target, or reconciles an already committed
 publication; it never creates a replacement archive.
+
+**Backup snapshot**:
+One recoverable version of a Vault in an encrypted Rustic repository. A snapshot
+is identified by repository ID and full snapshot ID. Several snapshots may share
+data. Each replica has its own identity and publication result. Verification
+checks the selected snapshot as a standalone PrintStash archive.
 
 **Storage connection**:
 A reusable remote-location profile. Non-secret configuration is stored separately

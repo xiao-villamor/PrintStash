@@ -24,6 +24,7 @@ from app.db.models import (
 from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
 from app.modules.printing.sent_files import is_print
+from app.schemas.print_history_statistics import LeftOutPrintReason
 
 TERMINAL_STATES = (
     PrintJobState.COMPLETED,
@@ -174,8 +175,8 @@ def confirmed_terminal_print() -> ColumnElement[bool]:
     return col(PrintJob.state).in_(TERMINAL_STATES) & is_print() & known_end
 
 
-def live_terminal_prints():
-    """Read the fields shared by the snapshot and incremental report."""
+def _terminal_prints():
+    """Every confirmed print and its owners, whether or not those owners are live."""
     return (
         select(
             col(PrintJob.id),
@@ -196,12 +197,33 @@ def live_terminal_prints():
         )
         .outerjoin(Collection, col(Collection.id) == Model.collection_id)
         .outerjoin(Printer, col(Printer.id) == PrintJob.printer_id)
-        .where(
-            live(PrintJob),
-            live(File),
-            live(Model),
-            live(Collection),
-            live(Printer),
-            confirmed_terminal_print(),
+        .where(live(PrintJob), confirmed_terminal_print())
+    )
+
+
+def left_out_prints():
+    """The prints ``live_terminal_prints`` skips, by reason and outcome.
+
+    A print whose printer and Model are both gone counts once, under its printer.
+    """
+    prints = _terminal_prints()
+    owners_live = live(File) & live(Model) & live(Collection)
+    return (
+        prints.with_only_columns(
+            case(
+                (~live(Printer), literal(LeftOutPrintReason.REMOVED_PRINTER.value)),
+                else_=literal(LeftOutPrintReason.TRASHED_MODEL.value),
+            ).label("reason"),
+            print_outcome().label("state"),
+            prints.selected_columns.occurred_at,
         )
+        .where(~(owners_live & live(Printer)))
+        .order_by(None)
+    )
+
+
+def live_terminal_prints():
+    """Read the fields shared by the snapshot and incremental report."""
+    return _terminal_prints().where(
+        live(File), live(Model), live(Collection), live(Printer)
     )

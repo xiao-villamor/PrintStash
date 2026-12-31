@@ -35,7 +35,7 @@ function CopyValue({
         {value}
       </code>
       <Button variant="outline" size="sm" aria-label={copyLabel} onClick={copy}>
-        <Copy className="size-3.5" aria-hidden />
+        <Copy className="size-4" aria-hidden />
         {copied ? uiText("Copied") : uiText("Copy")}
       </Button>
       <span role="status" className="sr-only">
@@ -97,6 +97,32 @@ export function StackedCopyField({ label, detail, value, copyLabel, failed }: Co
           {failed}
         </p>
       )}
+    </div>
+  );
+}
+
+export function CopyMessageRow({ label, detail, value, copyLabel, failed }: CopyFieldProps) {
+  const { copied, refused, copy } = useCopied(value);
+  return (
+    <div className="settings-list-row">
+      <div>
+        <p className="text-sm font-medium">{label}</p>
+        <p className="text-field text-muted-foreground">{detail}</p>
+        {refused && (
+          <>
+            <p role="alert" className="text-field text-destructive">
+              {failed}
+            </p>
+            <p className="mt-1 select-all text-field break-words">{value}</p>
+          </>
+        )}
+      </div>
+      <div>
+        <Button variant="outline" size="sm" onClick={copy} aria-live="polite">
+          <Copy className="size-4" aria-hidden />
+          {copied ? uiText("Copied") : copyLabel}
+        </Button>
+      </div>
     </div>
   );
 }

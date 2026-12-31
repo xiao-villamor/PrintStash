@@ -6,21 +6,29 @@ gets the name of the Model, so the name of its file reaches nobody new.
 """
 
 from collections.abc import Mapping
+from datetime import datetime
 from types import MappingProxyType
 
 from printstash_core.printers.faults import FaultCause, FaultPart
-from sqlmodel import Session
+from sqlalchemy import and_, func, or_, select
+from sqlmodel import Session, col
 
+from app.core.time import ensure_utc
 from app.db.models import (
     SENTINEL_MODEL_HASH,
     Model,
     NotificationEventType,
     Printer,
     PrintJob,
+    PrintJobState,
+    User,
 )
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED
+from app.db.scopes import live
+from app.modules.identity.printer_rbac import accessible_printer_ids
 from app.modules.notifications.notifications import enqueue_for_event
 from app.modules.printing import job_names, printer_faults
+from app.schemas.print_alerts import PrintAlert, PrintAlertPage
 
 _UNSEEN_ENDS = frozenset({DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED})
 _FAULTS: Mapping[FaultCause, str] = MappingProxyType(
@@ -108,4 +116,52 @@ def tell(
         job=job,
         event_context={**context, **details},
         photo_owed=photo_owed,
+    )
+
+
+def alerts_since(
+    session: Session, user: User, after: datetime, after_job_id: int, limit: int
+) -> PrintAlertPage:
+    boundary = ensure_utc(after).replace(tzinfo=None)
+    finished = col(PrintJob.finished_at)
+    job_id = col(PrintJob.id)
+    rows = (
+        session.execute(
+            select(
+                job_id.label("job_id"),
+                col(Printer.id).label("printer_id"),
+                col(Printer.name).label("printer_name"),
+                finished,
+                col(PrintJob.state),
+                func.coalesce(col(PrintJob.error).in_(_UNSEEN_ENDS), False).label(
+                    "outcome_unknown"
+                ),
+            )
+            .join(Printer, col(Printer.id) == col(PrintJob.printer_id))
+            .where(
+                live(PrintJob),
+                live(Printer),
+                col(PrintJob.printer_id).in_(accessible_printer_ids(session, user)),
+                col(PrintJob.state).in_(
+                    [
+                        PrintJobState.COMPLETED,
+                        PrintJobState.FAILED,
+                        PrintJobState.CANCELLED,
+                    ]
+                ),
+                finished >= boundary,
+                or_(
+                    finished > boundary,
+                    and_(finished == boundary, job_id > after_job_id),
+                ),
+            )
+            .order_by(finished, job_id)
+            .limit(limit + 1)
+        )
+        .mappings()
+        .all()
+    )
+    return PrintAlertPage(
+        alerts=[PrintAlert.model_validate(row) for row in rows[:limit]],
+        has_more=len(rows) > limit,
     )

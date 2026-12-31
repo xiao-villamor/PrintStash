@@ -106,7 +106,7 @@ export function UserDialogs({ accounts }: { accounts: UserAdministration }) {
             accounts.blocked || (password.drafts[resetting.id]?.trim().length ?? 0) < 8
           }
         >
-          <label className="grid gap-2 text-sm font-medium">
+          <label className="field-label">
             {uiText("New password")}
             <Input
               value={password.drafts[resetting.id] ?? ""}

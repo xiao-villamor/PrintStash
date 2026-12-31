@@ -9,7 +9,7 @@ import { filterValueText } from "@/lib/filter-labels";
 import { formatCalendarDate, formatDuration, formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
-import type { SearchResult, SearchSubjectType } from "@/types/search";
+import type { MatchedRevision, SearchResult, SearchSubjectType } from "@/types/search";
 
 export function SearchSubjectPreview({
   path,
@@ -49,9 +49,33 @@ export function SearchSubjectPreview({
           }
         />
       ) : (
-        <Icon className={large ? "size-10" : "size-6"} />
+        <Icon className={"size-5"} />
       )}
     </div>
+  );
+}
+
+function PastRevisionLink({
+  modelName,
+  revision,
+}: {
+  modelName: string;
+  revision: MatchedRevision;
+}) {
+  const { t } = useI18n();
+  const name = [revision.number, revision.label].filter(Boolean).join(" · ");
+  const open = t("aiSearch.openRevision", { value1: revision.number });
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-2 px-1 py-1.5 text-xs text-muted-foreground">
+      <span className="min-w-0 break-words">{t("aiSearch.olderRevision", { value1: name })}</span>
+      <Link
+        href={revision.href}
+        aria-label={`${displayModelName(modelName)}: ${open}`}
+        className="rounded-sm font-medium text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {open}
+      </Link>
+    </p>
   );
 }
 
@@ -82,14 +106,16 @@ export function SearchResultItem({ item, view }: { item: SearchResult; view: "gr
     : null;
   const typeId = `search-result-type-${item.subject_type}-${item.subject_id}`;
 
+  const past = item.matched_revision;
+
   return (
-    <li className="min-w-0">
+    <li className="flex min-w-0 flex-col">
       <Link
         href={item.href}
         aria-label={item.name}
         aria-describedby={typeId}
         className={cn(
-          "flex h-full min-w-0 overflow-hidden transition-[border-color,scale] duration-press ease-out active:scale-[0.99] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex min-w-0 flex-1 overflow-hidden transition-[border-color,scale] duration-press ease-out active:scale-[0.99] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           grid
             ? "flex-col rounded-lg border border-border bg-card hover:border-border-strong"
             : "items-start gap-3 px-2 py-2 sm:items-center",
@@ -109,7 +135,7 @@ export function SearchResultItem({ item, view }: { item: SearchResult; view: "gr
           <div className={cn("min-w-0", !grid && "sm:flex-1")}>
             <h2
               title={item.name}
-              className="line-clamp-2 break-words text-sm font-semibold leading-snug tracking-tight text-foreground"
+              className="line-clamp-2 whitespace-pre-wrap break-words text-sm font-semibold leading-snug tracking-tight text-foreground"
             >
               {isModel ? displayModelName(item.name) : item.name}
             </h2>
@@ -148,6 +174,7 @@ export function SearchResultItem({ item, view }: { item: SearchResult; view: "gr
           )}
         </div>
       </Link>
+      {past && <PastRevisionLink modelName={item.name} revision={past} />}
     </li>
   );
 }

@@ -16,6 +16,8 @@ _EXACT_REFUSALS = {
 
 def redacts_validation(path: str) -> bool:
     match path.strip("/").split("/"):
+        case ["api", "v1", "snapshots", *_]:
+            return True
         case ["api", "v1", "printers"] | ["api", "v1", "printers", _]:
             return True
         case ["api", "v1", "printers", _, "cameras", *_]:

@@ -733,6 +733,24 @@ describe("SettingsPanel", () => {
       expect(await screen.findByRole("navigation", { name: "Settings sections" })).toBeVisible();
     });
 
+    it("keeps the Telegram bot token separate from notification channels", async () => {
+      renderSettings({
+        at: "/settings?section=telegram",
+        routes: {
+          "GET /api/v1/telegram/bot": json({ bot: null }),
+          "GET /api/v1/telegram/me": json({ bot_username: null, linked_at: null }),
+        },
+      });
+      expect(await screen.findByLabelText("Bot token")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Add channel" })).toBeNull();
+      await userEvent.click(screen.getByRole("link", { name: "Notifications" }));
+      expect(await screen.findByRole("link", { name: "Telegram bot" })).toHaveAttribute(
+        "href",
+        "/settings?section=telegram",
+      );
+      expect(screen.queryByLabelText("Bot token")).toBeNull();
+    });
+
     it("opens energy connections independently of Spoolman", async () => {
       renderSettings({ at: "/settings?section=energy" });
       expect(await screen.findByRole("button", { name: "Add connection" })).toBeVisible();
@@ -767,6 +785,7 @@ describe("SettingsPanel", () => {
       "maintenance",
       "libraries",
       "notifications",
+      "telegram",
       "sso",
       "spoolman",
       "energy",
@@ -1076,7 +1095,7 @@ describe("SettingsPanel", () => {
     it("opens the standalone workspace from the legacy Trash settings link", async () => {
       renderSettings({ at: "/settings?section=trash&view=settings" });
       expect(await screen.findByRole("heading", { name: "Trash" })).toBeVisible();
-      expect(screen.getByRole("form", { name: "Trash retention" })).toBeVisible();
+      expect(screen.getByRole("region", { name: "Trash retention" })).toBeVisible();
       expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
     });
     it("keeps retention editing unavailable to members", async () => {
@@ -1091,17 +1110,7 @@ describe("SettingsPanel", () => {
       expect(
         app.requestsWithMethod("GET").filter((request) => request.url === "/api/v1/config"),
       ).toHaveLength(0);
-      expect(screen.getByRole("button", { name: "Save retention" })).toBeDisabled();
       expect(app.requestsWithMethod("PUT")).toHaveLength(0);
-    });
-    it("explains a negative retention below the field", async () => {
-      renderSettings({ at: "/settings?section=trash" });
-      const input = await screen.findByLabelText("Keep deleted items for");
-      await waitFor(() => expect(input).toBeEnabled());
-      await userEvent.clear(input);
-      await userEvent.type(input, "-5");
-      expect(await screen.findByRole("alert")).toHaveTextContent("Enter a whole number of days");
-      expect(input).toBeInvalid();
     });
     it("retries a failed trash configuration read", async () => {
       let reads = 0;
@@ -1118,132 +1127,97 @@ describe("SettingsPanel", () => {
       await waitFor(() => expect(input).toBeEnabled());
       expect(reads).toBe(2);
     });
-    it.each([{ section: "trash", label: "Keep deleted items for", field: "trash_retention_days" }])(
-      "$section: keeps a retention draft across configuration refresh",
-      async ({ section, label, field }) => {
-        const writes: Headers[] = [];
-        const app = renderSettings({
-          at: `/settings?section=${section}`,
-          routes: {
-            "PUT /api/v1/config": (_url, init) => {
-              writes.push(new Headers(init?.headers));
-              return json({ detail: "edit_conflict" }, 412);
-            },
+    it("reviews a retention conflict before saving it again", async () => {
+      let reads = 0;
+      const writes: Headers[] = [];
+      const app = renderSettings({
+        at: "/settings?section=trash",
+        routes: {
+          "GET /api/v1/config": () =>
+            json({
+              ...VAULT_CONFIG,
+              edit_version: ++reads,
+              trash_retention_days: reads === 1 ? 30 : 9,
+            }),
+          "PUT /api/v1/config": (_url, init) => {
+            writes.push(new Headers(init?.headers));
+            return writes.length === 1
+              ? json({ detail: "edit_conflict" }, 412)
+              : json({ ...VAULT_CONFIG, edit_version: 3, trash_retention_days: 90 });
           },
-        });
-        const input = await screen.findByLabelText(label);
-        await waitFor(() => expect(input).toBeEnabled());
-        await userEvent.clear(input);
-        await userEvent.type(input, "14");
-        await act(async () => {
-          app.client.setQueryData(queryKeys.vaultConfig, {
-            ...VAULT_CONFIG,
-            edit_version: 2,
-            [field]: 9,
-          });
-        });
-        expect(input).toHaveValue(14);
-        await userEvent.click(screen.getByRole("button", { name: "Save retention" }));
-        await screen.findByRole("button", { name: "Review latest version" });
-        expect(writes[0].get("If-Match")).toBe(`"vault-config-e${VAULT_CONFIG.edit_epoch}-v1"`);
-      },
-    );
-    it.each([{ section: "trash", label: "Keep deleted items for", field: "trash_retention_days" }])(
-      "$section: reviews a retention conflict before saving revised days",
-      async ({ section, label, field }) => {
-        let reads = 0;
-        const writes: Headers[] = [];
-        const app = renderSettings({
-          at: `/settings?section=${section}`,
-          routes: {
-            "GET /api/v1/config": () =>
-              json({ ...VAULT_CONFIG, edit_version: ++reads, [field]: reads === 1 ? 30 : 9 }),
-            "PUT /api/v1/config": (_url, init) => {
-              writes.push(new Headers(init?.headers));
-              return writes.length === 1
-                ? json({ detail: "edit_conflict" }, 412)
-                : json({ ...VAULT_CONFIG, edit_version: 3, [field]: 18 });
-            },
-          },
-        });
-        const input = await screen.findByLabelText(label);
-        await waitFor(() => expect(input).toBeEnabled());
-        await userEvent.clear(input);
-        await userEvent.type(input, "14");
-        await userEvent.click(screen.getByRole("button", { name: "Save retention" }));
-        await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
-        const review = await screen.findByRole("region", { name: "Latest saved version" });
-        expect(within(review).getByText("9")).toBeVisible();
-        await userEvent.clear(input);
-        await userEvent.type(input, "18");
-        await userEvent.click(
-          screen.getByRole("button", { name: "Save my draft against this version" }),
-        );
-        await waitFor(() => expect(writes).toHaveLength(2));
-        await waitFor(() => expect(input).toBeEnabled());
-        expect(writes[1].get("If-Match")).toBe(`"vault-config-e${VAULT_CONFIG.edit_epoch}-v2"`);
-        expect(JSON.parse(app.requestsWithMethod("PUT")[1].body)).toEqual({ [field]: 18 });
-        expect(input).toHaveValue(18);
-      },
-    );
-    it("refreshes trash without replacing retention input", async () => {
-      const app = renderSettings({ at: "/settings?section=trash" });
-      const input = await screen.findByLabelText("Keep deleted items for");
-      await waitFor(() => expect(input).toBeEnabled());
-      await userEvent.clear(input);
-      await userEvent.type(input, "14");
-      const reads = app.requestsWithMethod("GET").filter((r) => r.url === "/api/v1/config").length;
-      await userEvent.click(screen.getByRole("button", { name: /^Refresh$/ }));
-      await waitFor(() =>
-        expect(
-          app.requestsWithMethod("GET").filter((r) => r.url === "/api/v1/models/trash"),
-        ).toHaveLength(2),
+        },
+      });
+      const choice = await screen.findByLabelText("Keep deleted items for");
+      await waitFor(() => expect(choice).toBeEnabled());
+      await userEvent.selectOptions(choice, "90 days");
+      await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
+      const review = await screen.findByRole("region", { name: "Latest saved version" });
+      expect(within(review).getByText("9")).toBeVisible();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save my draft against this version" }),
       );
-      expect(input).toHaveValue(14);
-      expect(app.requestsWithMethod("GET").filter((r) => r.url === "/api/v1/config")).toHaveLength(
-        reads,
-      );
-    });
-    it("rejects an empty trash retention draft", async () => {
-      const app = renderSettings({ at: "/settings?section=trash" });
-      const input = await screen.findByLabelText("Keep deleted items for");
-      await waitFor(() => expect(input).toBeEnabled());
-      await userEvent.clear(input);
-      expect(screen.getByRole("button", { name: "Save retention" })).toBeDisabled();
-      expect(app.requestsWithMethod("PUT")).toHaveLength(0);
+      await waitFor(() => expect(writes).toHaveLength(2));
+      await waitFor(() => expect(choice).toBeEnabled());
+      expect(writes[1].get("If-Match")).toBe(`"vault-config-e${VAULT_CONFIG.edit_epoch}-v2"`);
+      expect(JSON.parse(app.requestsWithMethod("PUT")[1].body)).toEqual({
+        trash_retention_days: 90,
+      });
+      expect(choice).toHaveDisplayValue("90 days");
     });
   });
 
   describe("trash retention", () => {
-    it("saves the retention window", async () => {
+    it.each([
+      { choice: "7 days", days: 7 },
+      { choice: "Forever", days: -1 },
+    ])("saves $choice as soon as it is chosen", async ({ choice, days }) => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderSettings({
         at: "/settings?section=trash",
         routes: {
-          "PUT /api/v1/config": json({ ...VAULT_CONFIG, edit_version: 2, trash_retention_days: 7 }),
+          "PUT /api/v1/config": json({
+            ...VAULT_CONFIG,
+            edit_version: 2,
+            trash_retention_days: days,
+          }),
         },
       });
-      const days = await screen.findByLabelText("Keep deleted items for");
-      await waitFor(() => expect(days).toBeEnabled());
-      await user.clear(days);
-      await user.type(days, "7");
+      const field = await screen.findByLabelText("Keep deleted items for");
+      await waitFor(() => expect(field).toBeEnabled());
+      expect(field).toHaveDisplayValue("30 days");
 
-      await user.click(screen.getByRole("button", { name: /Save retention/ }));
+      await user.selectOptions(field, choice);
 
-      await waitFor(() =>
-        expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
-          trash_retention_days: 7,
-        }),
-      );
+      expect(await screen.findByText("Trash retention updated.")).toBeVisible();
+      expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toEqual({
+        trash_retention_days: days,
+      });
+      expect(field).toHaveDisplayValue(choice);
+    });
+
+    it("keeps a window set outside the list visible in its place", async () => {
+      renderSettings({
+        at: "/settings?section=trash",
+        routes: { "GET /api/v1/config": json({ ...VAULT_CONFIG, trash_retention_days: 45 }) },
+      });
+      const field = await screen.findByLabelText("Keep deleted items for");
+      await waitFor(() => expect(field).toHaveDisplayValue("45 days"));
+      expect(
+        within(field)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["7 days", "30 days", "45 days", "90 days", "Forever"]);
     });
 
     it("offers no purge when retention is set to keep forever", async () => {
       // -1 means nothing ever expires, so "purge expired" would delete nothing
       // and read as though the setting were being ignored.
-      renderSettings({ at: "/settings?section=trash" });
-      const days = await screen.findByLabelText("Keep deleted items for");
-
-      fireEvent.change(days, { target: { value: "-1" } });
+      renderSettings({
+        at: "/settings?section=trash",
+        routes: { "GET /api/v1/config": json({ ...VAULT_CONFIG, trash_retention_days: -1 }) },
+      });
+      const field = await screen.findByLabelText("Keep deleted items for");
+      await waitFor(() => expect(field).toHaveDisplayValue("Forever"));
 
       expect(screen.getByRole("button", { name: /Review expired/ })).toBeDisabled();
     });
@@ -1851,7 +1825,7 @@ describe("SettingsPanel", () => {
     it("offers the model image quality choices", async () => {
       renderSettings({ at: "/settings?section=previews" });
 
-      expect(await screen.findByLabelText("Model image quality")).toBeInTheDocument();
+      expect(await screen.findByLabelText("Image quality")).toBeInTheDocument();
     });
   });
 
@@ -2162,9 +2136,9 @@ describe("SettingsPanel", () => {
     });
 
     it.each([
-      { mode: "single", label: "One thumbnail" },
-      { mode: "oblique", label: "Angle views" },
-      { mode: "oblique-poles", label: "Angle views + top and bottom" },
+      { mode: "single", label: "One" },
+      { mode: "oblique", label: "Four" },
+      { mode: "oblique-poles", label: "Six" },
     ])("saves preview mode $mode", async ({ mode, label }) => {
       const enabled = mode !== "single";
       const poles = mode === "oblique-poles";
@@ -2207,12 +2181,12 @@ describe("SettingsPanel", () => {
           "PUT /api/v1/config": json({ detail: "forbidden" }, 403),
         },
       });
-      const toggle = await screen.findByRole("radio", { name: "One thumbnail" });
+      const toggle = await screen.findByRole("radio", { name: "One" });
       await waitFor(() => expect(toggle).toBeEnabled());
 
       await userEvent.click(toggle);
 
-      await waitFor(() => expect(screen.getByRole("radio", { name: "Angle views" })).toBeChecked());
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Four" })).toBeChecked());
     });
 
     it("requires review when the generation setting changed elsewhere", async () => {
@@ -2223,14 +2197,14 @@ describe("SettingsPanel", () => {
           "PUT /api/v1/config": json({ detail: "edit_conflict" }, 412),
         },
       });
-      const toggle = await screen.findByRole("radio", { name: "One thumbnail" });
+      const toggle = await screen.findByRole("radio", { name: "One" });
       await waitFor(() => expect(toggle).toBeEnabled());
 
       await userEvent.click(toggle);
       await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
 
       const latest = await screen.findByRole("region", { name: "Latest saved version" });
-      expect(within(latest).getByText("Angle views")).toBeVisible();
+      expect(within(latest).getByText("Four")).toBeVisible();
       expect(toggle).toBeDisabled();
       expect(toggle).toBeChecked();
       expect(app.requestsWithMethod("PUT")).toHaveLength(1);
@@ -2242,7 +2216,7 @@ describe("SettingsPanel", () => {
         routes: { "GET /api/v1/config": json({ detail: "forbidden" }, 403) },
       });
 
-      expect(await screen.findByRole("radio", { name: "One thumbnail" })).toBeDisabled();
+      expect(await screen.findByRole("radio", { name: "One" })).toBeDisabled();
     });
 
     it("saves the model image width", async () => {
@@ -2258,7 +2232,7 @@ describe("SettingsPanel", () => {
         },
       });
 
-      const choice = await screen.findByRole("radio", { name: /High · 1280/ });
+      const choice = await screen.findByRole("radio", { name: "High" });
       await waitFor(() => expect(choice).toBeEnabled());
       await user.click(choice);
 
@@ -2275,22 +2249,20 @@ describe("SettingsPanel", () => {
         at: "/settings?section=previews",
         routes: { "PUT /api/v1/config": json({ detail: "forbidden" }, 403) },
       });
-      const high = await screen.findByRole("radio", { name: /High · 1280/ });
+      const high = await screen.findByRole("radio", { name: "High" });
       await waitFor(() => expect(high).toBeEnabled());
 
       await user.click(high);
 
-      await waitFor(() =>
-        expect(screen.getByRole("radio", { name: /Standard · 640/ })).toBeChecked(),
-      );
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Standard" })).toBeChecked());
     });
 
     it("shows the saved supersampling", async () => {
       renderSettings({ at: "/settings?section=previews" });
 
-      const group = await screen.findByRole("radiogroup", { name: "Supersampling" });
-      await waitFor(() => expect(within(group).getByRole("radio", { name: "2×" })).toBeChecked());
-      expect(within(group).getByRole("radio", { name: "1.5×" })).not.toBeChecked();
+      const group = await screen.findByRole("radiogroup", { name: "Smooth edges" });
+      await waitFor(() => expect(within(group).getByRole("radio", { name: "Full" })).toBeChecked());
+      expect(within(group).getByRole("radio", { name: "Some" })).not.toBeChecked();
     });
 
     it("saves the supersampling for new images", async () => {
@@ -2306,7 +2278,7 @@ describe("SettingsPanel", () => {
         },
       });
 
-      const choice = await screen.findByRole("radio", { name: "1.5×" });
+      const choice = await screen.findByRole("radio", { name: "Some" });
       await waitFor(() => expect(choice).toBeEnabled());
       await user.click(choice);
 
@@ -2315,7 +2287,7 @@ describe("SettingsPanel", () => {
           expect.objectContaining({ model_thumbnail_supersample: "1.5x" }),
         ),
       );
-      await waitFor(() => expect(screen.getByRole("radio", { name: "1.5×" })).toBeChecked());
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Some" })).toBeChecked());
     });
 
     it("puts the supersampling back when the server refuses", async () => {
@@ -2324,12 +2296,12 @@ describe("SettingsPanel", () => {
         at: "/settings?section=previews",
         routes: { "PUT /api/v1/config": json({ detail: "forbidden" }, 403) },
       });
-      const fast = await screen.findByRole("radio", { name: "1×" });
+      const fast = await screen.findByRole("radio", { name: "Off" });
       await waitFor(() => expect(fast).toBeEnabled());
 
       await user.click(fast);
 
-      await waitFor(() => expect(screen.getByRole("radio", { name: "2×" })).toBeChecked());
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Full" })).toBeChecked());
     });
 
     it("locks supersampling without a readable configuration", async () => {
@@ -2338,7 +2310,7 @@ describe("SettingsPanel", () => {
         routes: { "GET /api/v1/config": json({ detail: "forbidden" }, 403) },
       });
 
-      const group = await screen.findByRole("radiogroup", { name: "Supersampling" });
+      const group = await screen.findByRole("radiogroup", { name: "Smooth edges" });
       for (const option of within(group).getAllByRole("radio")) {
         expect(option).toBeDisabled();
         expect(option).not.toBeChecked();
@@ -2414,7 +2386,7 @@ describe("SettingsPanel", () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderSettings({ at: "/settings?section=previews" });
 
-      await user.click(await screen.findByRole("radio", { name: /High detail · 2×/ }));
+      await user.click(await screen.findByRole("radio", { name: "High detail" }));
 
       expect(readPreviewPreferences().previewQuality).toBe("detail");
 
@@ -2545,7 +2517,7 @@ describe("Settings remote configuration recovery", () => {
     const control =
       section === "design"
         ? screen.getByLabelText("Display currency")
-        : screen.getByRole("radio", { name: /High · 1280/ });
+        : screen.getByRole("radio", { name: "High" });
     expect(control).toBeDisabled();
     expect(app.requestsWithMethod("PUT")).toHaveLength(0);
     app.route({ "GET /api/v1/config": json(VAULT_CONFIG) });
@@ -2739,7 +2711,7 @@ describe("Model image recreation across sessions", () => {
   async function readyToRecreate(views: boolean) {
     const card = within(await screen.findByRole("group", { name: "Model preview images" }));
     const mode = await card.findByRole("radio", {
-      name: views ? "Angle views" : "One thumbnail",
+      name: views ? "Four" : "One",
     });
     await waitFor(() => {
       expect(mode).toBeEnabled();

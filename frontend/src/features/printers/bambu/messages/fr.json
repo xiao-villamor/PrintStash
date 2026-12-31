@@ -33,5 +33,13 @@
   "card.download": "Télécharger {name}",
   "card.delete": "Supprimer {name}",
   "card.deleteTitle": "Supprimer ce fichier de l’imprimante ?",
-  "card.deleteBody": "{name} sera supprimé de la carte mémoire. Cette action est irréversible."
+  "card.deleteBody": "{name} sera supprimé de la carte mémoire. Cette action est irréversible.",
+  "video.title": "Accéléré",
+  "video.hint": "Choisissez une vidéo terminée sur la carte. PrintStash enregistre une copie de 512 Mio maximum.",
+  "video.save": "Joindre",
+  "video.saving": "Enregistrement…",
+  "video.error": "Impossible de sauvegarder cette vidéo. Vérifiez qu’elle est complète et pas déjà jointe.",
+  "video.choose": "Choisir une autre vidéo",
+  "video.remove": "Supprimer la copie",
+  "video.confirm": "Seule la copie dans PrintStash sera supprimée. L’original restera sur l’imprimante."
 }

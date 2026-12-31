@@ -21,7 +21,7 @@
   padding: 0;
   background: transparent;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 .collections-sidebar [data-outliner-entry] {
@@ -53,8 +53,6 @@
   }
   .workspace-tools svg,
   .mobile-workspace-sheet .workspace-menu > button svg {
-    width: 1.125rem;
-    height: 1.125rem;
     flex-shrink: 0;
   }
 }
@@ -100,11 +98,6 @@
 /* Let the navigation reserve its own space, including the device safe area. */
 .shell-bottom-nav {
   min-height: var(--shell-bottom-nav-height);
-}
-@media (width < 350px) {
-  .shell-bottom-nav:is(:lang(fr), :lang(ja)) {
-    font-size: 0.625rem;
-  }
 }
 
 /* The dock relinquishes space continuously; the outliner itself never squeezes. */

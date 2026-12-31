@@ -20,6 +20,7 @@ from app.core.time import utcnow
 from app.db.models import (
     ApiKey,
     BedLabelAccess,
+    BedPhotoAccess,
     BrowserDevice,
     BrowserPairingCode,
     Collection,
@@ -56,7 +57,7 @@ class UsableCredentials:
     share_links: frozenset[str]
     mcp_grants: mcp_oauth.LiveGrants
     telegram_chats: frozenset[tuple[int, int, str | None]]
-    bed_labels: Mapping[str, BedLabelAccess]
+    bed_labels: Mapping[str, tuple[BedLabelAccess, BedPhotoAccess]]
 
 
 @dataclass(frozen=True)
@@ -118,9 +119,13 @@ def read_live(session: Session) -> UsableCredentials:
             for chat, username in _linked_chats(session)
         ),
         bed_labels={
-            digest: BedLabelAccess(access)
-            for digest, access in session.exec(
-                select(PrinterBedLabel.token_hash, PrinterBedLabel.access)
+            digest: (BedLabelAccess(access), BedPhotoAccess(photos))
+            for digest, access, photos in session.exec(
+                select(
+                    PrinterBedLabel.token_hash,
+                    PrinterBedLabel.access,
+                    PrinterBedLabel.photo_access,
+                )
                 .join(Printer, col(Printer.id) == col(PrinterBedLabel.printer_id))
                 .where(live(Printer))
             )
@@ -220,7 +225,7 @@ def _unlink_unknown_chats(
 
 
 def _close_bed_labels(
-    session: Session, known: Mapping[str, BedLabelAccess]
+    session: Session, known: Mapping[str, tuple[BedLabelAccess, BedPhotoAccess]]
 ) -> mcp_oauth.Survivors:
     """Drop the unknown ones. Who may use the others is what was last decided."""
     labels = session.exec(select(PrinterBedLabel.token_hash)).all()
@@ -233,7 +238,7 @@ def _close_bed_labels(
         session.exec(
             update(PrinterBedLabel)
             .where(col(PrinterBedLabel.token_hash) == digest)
-            .values(access=known[digest])
+            .values(access=known[digest][0], photo_access=known[digest][1])
         )
     return mcp_oauth.Survivors(kept=len(labels) - len(unknown), revoked=len(unknown))
 

@@ -125,7 +125,7 @@ function ReceiptAnswers({
   const name = useId();
   return (
     <fieldset disabled={disabled} className="space-y-0.5">
-      <legend className="mb-1 text-sm font-medium">
+      <legend className="mb-1 text-field font-medium">
         {uiText(unknownSpool ? "spoolman.review.trayChoice" : "spoolman.review.choice")}
       </legend>
       {unknownSpool && (

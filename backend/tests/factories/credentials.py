@@ -30,7 +30,8 @@ from app.db.models.energy import (
     EnergyHealth,
     EnergyProvider,
 )
-from tests.factories._support import nth, save
+from app.db.models.rustic import RepositoryState, RusticRepository
+from tests.factories._support import nth, save, unique_hash
 from tests.factories.failure_alerts import build_failure_detector
 from tests.factories.inference import build_inference_endpoint
 from tests.factories.ops import (
@@ -94,6 +95,21 @@ def build_provider_connection(
     return save(session, ProviderConnection(user_id=owner.id, **values))
 
 
+def build_rustic_repository(
+    session: Session, name: str = "Offsite disk", **overrides: object
+) -> RusticRepository:
+    """A repository that was enrolled on a local disk and accepts snapshots."""
+    values = {
+        "location": f"repository-{nth('rustic_location')}",
+        "target": unique_hash("rustic_target"),
+        "rustic_id": unique_hash("rustic_id"),
+        "password_secret": "repository-password",
+        "state": RepositoryState.READY,
+        "enabled": True,
+    } | overrides
+    return save(session, RusticRepository(name=name, **values))
+
+
 def build_every_secret(session: Session, owner: User) -> None:
     """Fill every encrypted column of the database."""
     build_system_config(
@@ -135,6 +151,7 @@ def build_every_secret(session: Session, owner: User) -> None:
     build_telegram_bot(session)
     build_telegram_chat(session, owner)
     build_storage_connection(session, "NAS", purpose=StorageConnectionPurpose.LIBRARY)
+    build_rustic_repository(session)
     build_vault_migration(
         session,
         backup_summary_json=json.dumps(

@@ -57,12 +57,78 @@ describe("design consistency", () => {
     expect(offenders(/<(details|summary)\b/)).toEqual([]);
   });
 
+  it("sizes a label stacked over its control with field-label", () => {
+    const stacked =
+      /<label\b(?=[^>]*\b(?:space-y-|flex-col|grid gap-))(?![^>]*\b(?:field-label|cursor-action)\b)/g;
+    const found = sourceFiles(root).flatMap((file) =>
+      [...fs.readFileSync(file, "utf8").matchAll(stacked)].map(
+        ({ index }) => `${path.relative(root, file)}@${index}`,
+      ),
+    );
+    expect(found).toEqual([]);
+  });
+
   it("uses the text-field token, not text-[13px]", () => {
     expect(offenders(/text-\[13px\]/)).toEqual([]);
   });
 
+  it("draws every field with the shared tokens", () => {
+    const files = [".tsx", ".ts", ".css"].flatMap((extension) => [
+      ...sourceFiles(root, extension),
+      ...sourceFiles(uiPackage, extension),
+    ]);
+    const fields = files.flatMap((file) =>
+      fs
+        .readFileSync(file, "utf8")
+        .split("\n")
+        .filter((line) => line.includes("bg-field-surface"))
+        .map((line) => ({
+          file: path.relative(root, file),
+          edge: line.includes("border-field-edge"),
+        })),
+    );
+    expect(fields.length).toBeGreaterThan(10);
+    expect(fields.filter(({ edge }) => !edge)).toEqual([]);
+
+    const globals = fs.readFileSync(path.resolve(root, "globals.css"), "utf8");
+    const dropdown = /\.dropdown-field\)\s*\{[^}]*\}/.exec(globals)?.[0];
+    expect(dropdown).toContain("background-color: var(--field-surface)");
+    expect(dropdown).toContain("border: 1px solid var(--field-edge)");
+  });
+
   it("uses named z-index layers or local stacking (z-10/z-20), not ad hoc values", () => {
     expect(offenders(/\bz-(30|40|50|60|\[\d+\])\b/)).toEqual([]);
+  });
+
+  describe("side stripes", () => {
+    const stripe =
+      /\bborder-[lrse]-(?:[2-9]|\[)|border-(?:left|right|inline-start|inline-end):\s*[2-9]px|(?:before|after):w-\[[2-9]px\]/;
+
+    it("puts no thick bar on one side of anything but a quotation", () => {
+      const striped = [root, uiPackage]
+        .flatMap((dir) => [".tsx", ".ts", ".css"].flatMap((ext) => sourceFiles(dir, ext)))
+        .flatMap((file) =>
+          fs
+            .readFileSync(file, "utf8")
+            .split("\n")
+            .filter((line) => stripe.test(line) && !line.includes("blockquote"))
+            .map((line) => `${path.relative(root, file)}: ${line.trim()}`),
+        );
+      expect(striped).toEqual([]);
+    });
+
+    it.each([
+      "border-s-2 border-foreground",
+      "border-l-[3px]",
+      "border-inline-start: 3px solid var(--warning);",
+      "before:w-[3px] before:bg-primary",
+    ])("recognizes %j", (source) => {
+      expect(source).toMatch(stripe);
+    });
+
+    it("allows a hairline divider", () => {
+      expect("border-l border-border").not.toMatch(stripe);
+    });
   });
 
   it("does not hand-size chrome with arbitrary pixel heights", () => {
@@ -154,6 +220,133 @@ describe("design consistency", () => {
       }
     }
     expect(square).toEqual([]);
+  });
+
+  describe("type scale", () => {
+    const files = [root, uiPackage].flatMap((dir) => [
+      ...sourceFiles(dir),
+      ...sourceFiles(dir, ".ts"),
+    ]);
+    const stylesheets = [root, uiPackage].flatMap((dir) => sourceFiles(dir, ".css"));
+    const found = (pattern: RegExp) =>
+      files.flatMap((file) =>
+        fs
+          .readFileSync(file, "utf8")
+          .split("\n")
+          .flatMap((line, i) =>
+            pattern.test(line) ? [`${path.relative(root, file)}:${i + 1}`] : [],
+          ),
+      );
+    const declarations = (property: string) =>
+      stylesheets.flatMap((file) =>
+        [
+          ...fs
+            .readFileSync(file, "utf8")
+            .replace(/::first-letter\s*\{[^}]*\}/g, "")
+            .matchAll(new RegExp(`(?<![\\w-])${property}:\\s*([^;{}]+)[;}]`, "g")),
+        ].map(([, value]) => ({ file: path.relative(root, file), value: value.trim() })),
+      );
+
+    it("uses no weight besides regular, medium, semibold", () => {
+      expect(
+        found(/(?<![\w-])font-(?:thin|extralight|light|bold|extrabold|black|\[\d+\])(?![\w-])/),
+      ).toEqual([]);
+      expect(
+        declarations("font-weight").filter(
+          ({ file, value }) =>
+            file !== "fonts.css" && /^\d|bold/.test(value) && !/^[456]00$/.test(value),
+        ),
+      ).toEqual([]);
+    });
+
+    it("sets no text below 12px", () => {
+      expect(found(/(?<![\w-])text-(?:2xs|3xs)(?![\w-])/)).toEqual([]);
+      expect(found(/(?<![\w-])text-\[(?:\d|1[01])(?:\.\d+)?px\]/)).toEqual([]);
+      expect(
+        declarations("font-size").filter(({ value }) => {
+          const size = /^(\d*\.?\d+)(px|rem)$/.exec(value);
+          return size !== null && Number(size[1]) * (size[2] === "rem" ? 16 : 1) < 12;
+        }),
+      ).toEqual([]);
+    });
+
+    it("writes capitals only where the value itself is in capitals", () => {
+      const initialsOrCodes = new Set([
+        "components/settings-nav.tsx",
+        "components/settings/user-identity.tsx",
+        "components/statistics/cost-dashboard-panel.tsx",
+        "features/printers/cost-reports/period-picker.tsx",
+      ]);
+      expect(
+        found(/(?<![\w-])(?<!first-letter:)uppercase(?![\w-])/).filter(
+          (hit) => !initialsOrCodes.has(hit.replace(/:\d+$/, "")),
+        ),
+      ).toEqual([]);
+      expect(declarations("text-transform").filter(({ value }) => value === "uppercase")).toEqual(
+        [],
+      );
+    });
+  });
+
+  describe("icons", () => {
+    const icons = [...sourceFiles(root), ...sourceFiles(uiPackage)].flatMap((file) => {
+      const source = fs.readFileSync(file, "utf8");
+      const imported = [
+        ...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*"lucide-react"/g),
+      ].flatMap(([, names]) =>
+        names
+          .split(",")
+          .map((name) => name.trim())
+          .filter((name) => name && !name.startsWith("type "))
+          .map((name) => {
+            const [original, alias = original] = name.split(/\s+as\s+/);
+            return { original, alias };
+          }),
+      );
+      return imported.map(({ original, alias }) => ({
+        file: path.relative(root, file),
+        name: original,
+        tags: [...source.matchAll(new RegExp(`<${alias}(?=[\\s/>])[^>]*>`, "g"))].map(
+          ([tag]) => tag,
+        ),
+      }));
+    });
+    const tags = icons.flatMap(({ file, name, tags }) =>
+      tags.map((tag) => ({ use: `${file}: ${name}`, tag })),
+    );
+
+    it("reads the icons the app draws", () => {
+      expect(tags.length).toBeGreaterThan(300);
+    });
+
+    it("gives every icon the same line, whatever its size", () => {
+      expect(tags.filter(({ tag }) => /\bstrokeWidth\b/.test(tag)).map(({ use }) => use)).toEqual(
+        [],
+      );
+      const globals = fs.readFileSync(path.resolve(root, "globals.css"), "utf8");
+      expect(globals).toMatch(/\.lucide\s*\{[^}]*stroke-width:\s*1\.333px/);
+      expect(globals).toMatch(/\.lucide \*\s*\{[^}]*vector-effect:\s*non-scaling-stroke/);
+    });
+
+    it("keeps icons at 12, 16 or 20px unless they replace a missing picture", () => {
+      const steps = new Set(["3", "4", "5", "6", "8", "10", "12"]);
+      expect(
+        tags
+          .filter(({ tag }) =>
+            [...tag.matchAll(/(?<![\w-])(?:size|h|w)-(\d+(?:\.\d+)?)(?![\w-])/g)].some(
+              ([, step]) => !steps.has(step),
+            ),
+          )
+          .map(({ use }) => use),
+      ).toEqual([]);
+    });
+
+    it("uses a single icon per meaning", () => {
+      const replaced = new Set(["RotateCw", "ExternalLink", "SquareArrowOutUpRight"]);
+      expect(
+        icons.filter(({ name }) => replaced.has(name)).map(({ file, name }) => `${file}: ${name}`),
+      ).toEqual([]);
+    });
   });
 
   describe("stylesheet motion", () => {
@@ -314,6 +507,14 @@ describe("design consistency", () => {
         const text = rgb(css, "--muted-foreground");
         expect(ratio(text, rgb(css, "--accent"))).toBeGreaterThanOrEqual(4.5);
         expect(ratio(text, rgb(css, "--background"))).toBeGreaterThanOrEqual(4.5);
+      });
+
+      it(`keeps the hint of a field readable on its fill in the ${name} theme`, () => {
+        const fill = rgb(css, "--field-surface");
+        expect(fill).not.toEqual(rgb(css, "--card"));
+        expect(fill).not.toEqual(rgb(css, "--background"));
+        expect(ratio(rgb(css, "--foreground"), fill)).toBeGreaterThanOrEqual(7);
+        expect(ratio(rgb(css, "--muted-foreground"), fill)).toBeGreaterThanOrEqual(4.5);
       });
 
       it(`keeps primary-coloured text readable in the ${name} theme`, () => {

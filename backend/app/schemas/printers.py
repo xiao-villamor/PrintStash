@@ -534,8 +534,14 @@ class PrintJobRead(BaseModel):
     display_name: str = Field(
         description="The Library name of the printed file, or the name the printer gave."
     )
+    model_name: Optional[str] = Field(
+        description="The Model of the printed file; null when the reader cannot see it."
+    )
     remote_filename: str
     state: PrintJobState
+    is_print: bool = Field(
+        description="Whether a print began. A file that was only sent also completes."
+    )
     progress: float
     actual_duration_s: int | None = None
     production_cost: JobProductionCost | None = None

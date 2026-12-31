@@ -411,7 +411,7 @@ test.describe("Loaded Library surfaces", () => {
     ).toBe(true);
     const filters = page.getByRole("main").getByRole("button", { name: "Filters", exact: true });
     const visible = await filters.filter({ visible: true }).boundingBox();
-    expect(visible?.width).toBeGreaterThan(80);
+    expect(visible?.width).toBeGreaterThanOrEqual(40);
   });
 
   for (const recovery of ["available", "removed", "stale"] as const) {

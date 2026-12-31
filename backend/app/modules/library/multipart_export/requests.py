@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 
@@ -65,14 +65,21 @@ class RequestedPart:
 
 @dataclass(frozen=True)
 class RecordedRequest:
+    """What was asked for, beside what the set held then.
+
+    ``set_quantities`` is empty in a request recorded before it existed.
+    """
+
     parts: tuple[RequestedPart, ...]
     bed: Bed
+    set_quantities: dict[int, int] = field(default_factory=dict)
 
     def dumps(self) -> str:
         return json.dumps(
             {
                 "parts": [vars(part) for part in self.parts],
                 "bed": vars(self.bed),
+                "set_quantities": self.set_quantities,
             },
             separators=(",", ":"),
             sort_keys=True,
@@ -84,6 +91,10 @@ class RecordedRequest:
         return cls(
             parts=tuple(RequestedPart(**part) for part in stored["parts"]),
             bed=Bed(**stored["bed"]),
+            set_quantities={
+                int(part_id): quantity
+                for part_id, quantity in stored.get("set_quantities", {}).items()
+            },
         )
 
 
@@ -224,7 +235,9 @@ def _record(
     if planned.placed == 0 and not planned.unmeasured:
         raise _refuse("multipart_export_nothing_fits")
     request = RecordedRequest(
-        tuple(choice.part for choice in chosen), _bed(wanted)
+        tuple(choice.part for choice in chosen),
+        _bed(wanted),
+        catalog.quantities(session, multipart_model_id),
     ).dumps()
     owner_id = stored_id(user)
     export_id = hashlib.sha256(
@@ -250,6 +263,7 @@ def _record(
             created_at=now,
             expires_at=now + KEPT_FOR,
         )
+    row.name = aggregate.name
     row.created_at = now
     row.expires_at = now + KEPT_FOR
     row.job_id = work_service.request(

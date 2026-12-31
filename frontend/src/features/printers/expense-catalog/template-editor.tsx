@@ -170,7 +170,7 @@ function TemplateForm({
             line={line}
             onChange={setLine}
             currencyField={
-              <label className="grid gap-1 text-sm">
+              <label className="field-label">
                 {uiText("Currency")}
                 <Input
                   required
@@ -183,7 +183,7 @@ function TemplateForm({
             }
           />
           <fieldset className="flex flex-wrap gap-3 border-t py-2">
-            <legend className="pe-2 text-sm font-medium">{catalogText("allowedScopes")}</legend>
+            <legend className="pe-2 text-field font-medium">{catalogText("allowedScopes")}</legend>
             {expenseScopes.map((scope) => (
               <label key={scope} className="flex items-center gap-2 text-sm">
                 <Checkbox
@@ -198,7 +198,7 @@ function TemplateForm({
               </label>
             ))}
           </fieldset>
-          <label className="grid gap-1 text-sm">
+          <label className="field-label">
             {catalogText("effectiveFrom")}
             <Input
               type="datetime-local"

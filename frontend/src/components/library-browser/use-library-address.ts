@@ -1,21 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  collectionIdentity,
   rememberedLibraryView,
   rememberLibraryView,
 } from "@/features/library/collection-navigation";
 import type { LibraryFilterField } from "@/components/library-filter-categories";
-import {
-  narrowsLibrary,
-  readLibraryFilters,
-  writeLibraryFilters,
-} from "@/features/library/filters";
+import { narrowsLibrary, readLibraryFilters, savedViewHref } from "@/features/library/filters";
 import { writeReadyFilter } from "@/features/library/ready-filter";
-import { readLibraryLocation, type LibraryViewMode } from "@/features/library/url";
+import {
+  collectionIdentity,
+  readLibraryLocation,
+  type LibraryViewMode,
+} from "@/features/library/url";
 import { readVaultView, rememberVaultView } from "@/lib/last-collection";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { historyKeys } from "@/lib/search-filters";
-import type { ModelSort, SavedViewRead } from "@/types";
+import type { LibraryScopeChoice, ModelSort, SavedViewRead } from "@/types";
 import type { ReadyFilter } from "@/types/ready-filter";
 import type { LibraryReader } from "./use-library-reader";
 
@@ -32,7 +31,7 @@ export type LibraryAddress = ReturnType<typeof useLibraryAddress>;
  * The URL owns what the Library shows: folder, filters, order, mode and tab.
  *
  * Every filter and display choice replaces the current history entry; only
- * opening a folder adds one. A `narrowed` address lists matches from the whole
+ * opening a folder or widening its scope adds one. A `narrowed` address lists matches from the whole
  * subtree instead of browsing one folder. The Library shell restores the
  * remembered tab together with its verified collection.
  */
@@ -69,7 +68,9 @@ export function useLibraryAddress({ isAdmin, verifiedId }: LibraryReader) {
   }
   const applyFilters = useCallback(
     (saved: SavedViewRead["filters"]) => {
-      router.replace(`/?${writeLibraryFilters(saved, isAdmin)}`);
+      const href = savedViewHref(saved, isAdmin);
+      if (saved.section === "search") router.push(href);
+      else router.replace(href);
     },
     [isAdmin, router],
   );
@@ -91,7 +92,7 @@ export function useLibraryAddress({ isAdmin, verifiedId }: LibraryReader) {
     view: location.view,
     sort: location.sort,
     section: location.section,
-    scope: searchParams.get("scope"),
+    scope: filters.scope,
     ready,
     narrowed: ready !== null || narrowsLibrary(baseFilters),
     hasActiveFilters:
@@ -120,6 +121,11 @@ export function useLibraryAddress({ isAdmin, verifiedId }: LibraryReader) {
         if (value) next.set(key, value);
         else next.delete(key);
       });
+    },
+    setScope(scope: LibraryScopeChoice) {
+      const next = new URLSearchParams(searchParams.toString());
+      next.set("scope", scope);
+      router.push(`/?${next}`);
     },
     setTags(tags: string[]) {
       rewrite((next) => {

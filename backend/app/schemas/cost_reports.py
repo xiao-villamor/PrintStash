@@ -35,15 +35,19 @@ class CostReportQuery(BaseModel):
             start, end = ensure_utc(self.start), ensure_utc(self.end)
             duration = end - start
             zone = ZoneInfo(self.timezone)
-            start.astimezone(zone)
-            end.astimezone(zone)
+            first = start.astimezone(zone).replace(tzinfo=None)
+            last = end.astimezone(zone).replace(tzinfo=None)
             if self.as_of is not None:
                 ensure_utc(self.as_of)
         except (OverflowError, ValueError, ZoneInfoNotFoundError) as error:
             raise ValueError("Invalid report timezone or range") from error
-        if not timedelta() < duration <= timedelta(days=MAX_DAYS):
+        if duration <= timedelta():
+            raise ValueError("Report range must be positive")
+        limit = timedelta(days=MAX_DAYS)
+        if min(duration, last - first) > limit:
             raise ValueError(
-                f"Report range must be positive and at most {MAX_DAYS} days"
+                f"Report range covers at most {MAX_DAYS} local dates; "
+                f"the first one it can start on is {(last - limit).date()}"
             )
         return self
 
@@ -92,6 +96,8 @@ class AttemptTotals(BaseModel):
     power_coverage: TimeCoverage
     known_cost: Decimal | None
     cost_coverage: CountCoverage
+    material_cost: Decimal | None
+    material_coverage: CountCoverage
 
 
 class ManufacturingTotals(BaseModel):
@@ -160,6 +166,7 @@ class AttemptReport(AttemptReference):
     currency: CurrencyCode | None
     known_cost: Decimal | None
     complete_cost: Decimal | None
+    material_cost: Decimal | None
     estimated_cost: bool
     missing: tuple[str, ...]
     energy_kwh: Decimal | None

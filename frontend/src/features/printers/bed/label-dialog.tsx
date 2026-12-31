@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { BedLabelAccess } from "@/lib/api/bed-labels";
+import type { BedLabelAccess, BedLabelPolicy } from "@/lib/api/bed-labels";
 import { userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import type { PrinterRead } from "@/types";
@@ -18,6 +18,8 @@ import { bedLabelAddress } from "./address";
 import { bedLabelOptions, useBedLabelCommands } from "./queries";
 import { useBedText, type BedText } from "./text";
 import "./label.css";
+
+const DEFAULT_POLICY: BedLabelPolicy = { access: "label", photo_access: "hidden" };
 
 type LabelledPrinter = Pick<PrinterRead, "id" | "name">;
 
@@ -27,7 +29,7 @@ function BedLabel({ name, url, text }: { name: string; url: string | null; text:
       <p className="bed-label-name">{name}</p>
       {url === null ? (
         <span className="bed-label-code grid place-items-center">
-          <LabelIcon className="size-24 opacity-20" strokeWidth={1} aria-hidden />
+          <LabelIcon className="size-12 opacity-20" aria-hidden />
         </span>
       ) : (
         <QrCode value={url} label={text("label.qr", { name })} className="bed-label-code" />
@@ -96,23 +98,25 @@ export function BedLabelDialog({
   const text = useBedText();
   const saved = useQuery({ ...bedLabelOptions(printer.id), enabled: open });
   const { create, change, remove } = useBedLabelCommands(printer.id);
-  const [draft, setDraft] = useState<BedLabelAccess>("label");
+  const [draft, setDraft] = useState(DEFAULT_POLICY);
   const [ending, setEnding] = useState<"replace" | "remove" | null>(null);
   const address = saved.data ? bedLabelAddress(saved.data.path) : null;
   const label = text && address && <BedLabel name={printer.name} url={address.url} text={text} />;
   const failure = create.error ?? change.error ?? remove.error;
   const busy = create.isPending || change.isPending || remove.isPending;
-  const access = change.isPending ? change.variables : (saved.data?.access ?? draft);
+  const { access, photo_access } = change.isPending ? change.variables : (saved.data ?? draft);
+  const policy = { access, photo_access };
 
-  function choose(next: BedLabelAccess) {
-    setDraft(next);
-    if (saved.data && next !== saved.data.access) change.mutate(next);
+  function choose(next: BedLabelPolicy) {
+    if (!saved.data) setDraft(next);
+    else if (next.access !== access || next.photo_access !== photo_access) change.mutate(next);
   }
 
   function end() {
     const settled = { onSettled: () => setEnding(null) };
-    if (ending === "remove") remove.mutate(undefined, settled);
-    else create.mutate(access, settled);
+    if (ending === "remove")
+      remove.mutate(undefined, { ...settled, onSuccess: () => setDraft(DEFAULT_POLICY) });
+    else create.mutate(policy, settled);
   }
 
   return (
@@ -141,7 +145,7 @@ export function BedLabelDialog({
               {uiText("Close")}
             </Button>
             {saved.data === null && text ? (
-              <Button loading={create.isPending} onClick={() => create.mutate(access)}>
+              <Button loading={create.isPending} onClick={() => create.mutate(policy)}>
                 {!create.isPending && <Plus className="size-4" aria-hidden />}
                 {text("label.create")}
               </Button>
@@ -164,7 +168,27 @@ export function BedLabelDialog({
               {label ?? <BedLabel name={printer.name} url={null} text={text} />}
             </div>
             <div className="grid min-w-0 gap-4">
-              <AccessChoice value={access} onChange={choose} disabled={busy} text={text} />
+              <AccessChoice
+                value={access}
+                onChange={(value) => choose({ ...policy, access: value })}
+                disabled={busy}
+                text={text}
+              />
+              <div>
+                <h3 className="text-sm font-semibold">{text("photo.title")}</h3>
+                <SettingsChoiceCards<BedLabelPolicy["photo_access"]>
+                  label={text("photo.title")}
+                  value={photo_access}
+                  disabled={busy}
+                  onChange={(value) => choose({ ...policy, photo_access: value })}
+                  options={[
+                    { value: "hidden", label: text("photo.hidden") },
+                    { value: "camera", label: text("photo.camera") },
+                    { value: "label", label: text("photo.label") },
+                  ]}
+                />
+                <p className="text-pretty text-sm text-muted-foreground">{text("photo.how")}</p>
+              </div>
               {address?.onlyThisComputer && (
                 <SettingsNotice tone="warning" role="alert" title={text("label.local")}>
                   {text("label.localHow")}

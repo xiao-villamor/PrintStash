@@ -178,6 +178,25 @@ describe("GeometryDiffPanel", { timeout: 20_000 }, () => {
     );
   });
 
+  it.each([
+    ["7.4%", 4],
+    ["61%", 17.69],
+    ["89%", 40.23],
+  ])("shows %s of the surface as changed when that share was added", async (shown, side) => {
+    const kept = boxSoup([0, 0, 0], [10, 10, 10]);
+    const added = boxSoup([30, 0, 0], [30 + side, side, side]);
+    meshes.set(100, ready(100, kept));
+    meshes.set(200, ready(200, joinSoups(kept, added)));
+    show([part(100, "block_v1.stl", 1), part(200, "block_v2.stl", 2)]);
+
+    const share = (6 * side ** 2) / (2 * 600 + 6 * side ** 2);
+    expect(share * 100).toBeCloseTo(Number.parseFloat(shown), 1);
+    expect((await figure("Surface changed"))?.querySelector("span")).toHaveTextContent(
+      new RegExp(`^${shown}$`),
+    );
+    expect(screen.queryByText(/almost all/i)).not.toBeInTheDocument();
+  });
+
   it("reads removed material from the reference side", async () => {
     meshes.set(100, ready(100, longer));
     meshes.set(200, ready(200, bracket));
@@ -263,10 +282,9 @@ describe("GeometryDiffPanel", { timeout: 20_000 }, () => {
 
     await user.click(screen.getByRole("switch", { name: "Align parts" }));
     expect(
-      await screen.findByText(
-        "Almost all of the surface differs. If v2 was exported in another position, turn on Align parts.",
-      ),
+      await screen.findByText("If v2 was exported in another position, turn on Align parts."),
     ).toBeVisible();
+    expect(screen.queryByText(/almost all/i)).toBeNull();
     await user.click(screen.getByRole("switch", { name: "Align parts" }));
     expect(await screen.findByText(/Moved 64(\.\d)? mm/)).toBeVisible();
     expect(screen.queryByText(/aligned for you/)).toBeNull();
@@ -337,6 +355,77 @@ describe("GeometryDiffPanel", { timeout: 20_000 }, () => {
     show([part(100, "bracket_v1.stl", 1, same), part(200, "bracket_v2.stl", 2, same)], log);
     expect(screen.getByText("v1 and v2 have identical geometry.")).toBeVisible();
     expect(log).toEqual([]);
+  });
+
+  it("says how far a turned part moved from its middle, not from the origin", async () => {
+    const far = moveSoup(bracket, new Matrix4().makeTranslation(200, 0, 0));
+    const middle = new Matrix4().makeTranslation(210, 0, 0);
+    const turned = moveSoup(
+      far,
+      middle
+        .clone()
+        .multiply(new Matrix4().makeRotationZ(Math.PI / 4))
+        .multiply(middle.clone().invert()),
+    );
+    meshes.set(100, ready(100, far));
+    meshes.set(200, ready(200, turned));
+    show([part(100, "bracket_v1.stl", 1), part(200, "bracket_v2.stl", 2)]);
+
+    const note = await screen.findByText(/turned 45° to fit/, {}, { timeout: 20_000 });
+    const [, distance] = /Moved ([\d.]+) mm/.exec(note.textContent)!;
+    expect(Number(distance)).toBeLessThan(30);
+  }, 30_000);
+
+  it("keeps the pair with its settings when the versions are swapped", async () => {
+    const user = userEvent.setup();
+    const files = [
+      part(100, "body_v1.stl", 1),
+      part(101, "latch_v1.stl", 1),
+      part(200, "body_v2.stl", 2),
+      part(201, "latch_v2.stl", 2),
+    ];
+    for (const id of [100, 101]) meshes.set(id, ready(id, bracket));
+    for (const id of [200, 201]) meshes.set(id, ready(id, longer));
+    const seams = { createWorker: inProcessWorkers([]).factory, MeshReader, Scene };
+    const page = render(
+      <GeometryDiffPanel files={files} reference={v1} compare={v2} seams={seams} />,
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^Part/ }),
+      "latch_v1.stl → latch_v2.stl",
+    );
+    expect(await figure("Most added")).toHaveTextContent("+4 mm");
+    await user.selectOptions(screen.getByRole("combobox", { name: /^Tolerance/ }), "0.5");
+    await user.click(screen.getByRole("radio", { name: "Side by side" }));
+
+    page.rerender(<GeometryDiffPanel files={files} reference={v2} compare={v1} seams={seams} />);
+
+    expect(await figure("Most removed")).toHaveTextContent("−4 mm");
+    expect(screen.getByRole("combobox", { name: /^Part/ })).toHaveDisplayValue(
+      "latch_v2.stl → latch_v1.stl",
+    );
+    expect(screen.getByRole("combobox", { name: /^Tolerance/ })).toHaveValue("0.5");
+    expect(screen.getByRole("radio", { name: "Side by side" })).toBeChecked();
+  });
+
+  it("measures renamed parts the reader matched by hand", async () => {
+    const user = userEvent.setup();
+    meshes.set(100, ready(100, bracket));
+    meshes.set(202, ready(202, longer));
+    show([part(100, "knob.stl", 1), part(201, "washer.stl", 2), part(202, "valve_handle.stl", 2)]);
+    expect(screen.getByText(/knob\.stl is only in v1/)).toBeVisible();
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: /^Compared with/ }),
+      "valve_handle.stl",
+    );
+
+    expect(await figure("Most added")).toHaveTextContent("+4 mm");
+    expect(screen.getByRole("combobox", { name: /^Part/ })).toHaveDisplayValue(
+      "knob.stl → valve_handle.stl",
+    );
+    await user.click(screen.getByRole("button", { name: "Pair by name" }));
+    expect(screen.queryByRole("option", { name: "knob.stl → valve_handle.stl" })).toBeNull();
   });
 
   it("says a part exists in one version only", async () => {

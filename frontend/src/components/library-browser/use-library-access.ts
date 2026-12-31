@@ -22,11 +22,14 @@ export function useLibraryAccess(
   const canUpload =
     isAuthenticated &&
     (editsFolder || (!probe.isError && (probe.data?.pages[0]?.items.length ?? 0) > 0));
+  const located = address.collection === null || collection !== null;
   return {
     probe,
     editsFolder,
     administersFolder,
-    canCreateCollection: administersFolder && (address.collection === null || collection !== null),
+    canCreateCollection: administersFolder && located,
+    deniesCreation: isAuthenticated && located && !administersFolder,
+    deniesUpload: isAuthenticated && located && !canUpload && !probe.isPending && !probe.isError,
     canCreateMultipart: isAuthenticated && address.section === "models" && editsFolder,
     canUpload,
     canUploadHere: address.collection === null ? canUpload : editsFolder,

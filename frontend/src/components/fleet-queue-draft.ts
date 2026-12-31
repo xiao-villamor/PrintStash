@@ -25,3 +25,10 @@ export function editDraft(job: PrintJobRead, position: number): QueueEditDraft {
     startedAt: position,
   };
 }
+
+export function changesDestination(draft: QueueEditDraft, job: PrintJobRead): boolean {
+  if (draft.strategy !== job.routing_strategy) return true;
+  return draft.strategy === "manual"
+    ? Number(draft.printerId) !== job.printer_id
+    : (draft.targetGroup.trim() || null) !== (job.target_group ?? null);
+}

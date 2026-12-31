@@ -1,6 +1,7 @@
 /** Administrative lot workflows use server evidence and replay the submitted intent on response loss. */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import type {
   CostLot,
@@ -14,7 +15,9 @@ import {
   memberSession,
   renderApp,
   type RenderAppOptions,
+  type RouteTable,
 } from "@/test-support/render";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { AuthContext } from "@/lib/auth-context";
 import { lotText } from "../text";
 import { CostLotsPanel } from "..";
@@ -225,8 +228,14 @@ function headline(label: string) {
   return screen.getAllByTitle(label)[0]?.nextElementSibling;
 }
 
-function setup(options: RenderAppOptions = {}) {
-  const app = renderApp(<CostLotsPanel />, {
+function setup({ children, ...options }: RenderAppOptions & { children?: ReactNode } = {}) {
+  const panel = (
+    <>
+      <CostLotsPanel />
+      {children}
+    </>
+  );
+  const app = renderApp(panel, {
     ...options,
     routes: {
       [`GET ${first}`]: () => json({ items: [draft], next_cursor: null }),
@@ -348,7 +357,7 @@ describe("CostLotsPanel", () => {
       accepted_units: 4,
     });
     await app.preview();
-    expect(headline("Cost per accepted piece")).toHaveTextContent("2.35 EUR");
+    expect(headline("Cost per accepted piece")).toHaveTextContent("€2.35");
     expect(screen.getByRole("row", { name: /^Bag/ })).toHaveTextContent(/0\.40$/);
     expect(screen.getByRole("button", { name: "Close lot" })).toBeDisabled();
     await app.user.click(
@@ -401,7 +410,7 @@ describe("CostLotsPanel", () => {
     await app.preview();
     // A loss has no cost per piece: the whole lot cost reads as the loss.
     expect(screen.queryByTitle("Cost per accepted piece")).toBeNull();
-    expect(headline("Loss")).toHaveTextContent("8.00 EUR");
+    expect(headline("Loss")).toHaveTextContent("€8.00");
     await app.user.click(screen.getByRole("button", { name: "Close as loss" }));
     await app.user.click(
       within(screen.getByRole("dialog", { name: "Close as loss" })).getByRole("button", {
@@ -526,7 +535,7 @@ describe("CostLotsPanel", () => {
     });
     await app.open();
     await app.preview();
-    expect(headline("Known cost so far")).toHaveTextContent("0.00 EUR");
+    expect(headline("Known cost so far")).toHaveTextContent("€0.00");
     // The print's own step names the missing cost and where to set it.
     expect(screen.getByText("1 print has no electricity cost.")).toBeVisible();
     expect(screen.getByRole("link", { name: "Set an electricity tariff" })).toBeVisible();
@@ -759,6 +768,120 @@ describe("CostLotsPanel", () => {
       await app.user.click(within(dialog).getByRole("button", { name: lotText("discard") }));
       expect(screen.queryByRole("textbox", { name: "Lot reference" })).toBeNull();
       expect(screen.getByRole("button", { name: "Edit draft" })).toBeVisible();
+    });
+
+    describe("leaving with unsaved edits", () => {
+      function Elsewhere() {
+        const router = useRouter();
+        return (
+          <>
+            <output aria-label="Address">{useSearchParams().toString()}</output>
+            {["view=shipments", "view=lots&lot=13"].map((search) => (
+              <button
+                key={search}
+                type="button"
+                onClick={() => router.replace(`/statistics?tab=costs&${search}`)}
+              >
+                {search}
+              </button>
+            ))}
+            <button type="button" onClick={() => router.back()}>
+              Browser back
+            </button>
+          </>
+        );
+      }
+      async function edit(routes: RouteTable = {}) {
+        const app = setup({
+          at: "/statistics?tab=costs&view=lots&lot=12",
+          routes,
+          children: <Elsewhere />,
+        });
+        await app.user.click(await screen.findByRole("button", { name: "Edit draft" }));
+        await app.user.type(screen.getByRole("textbox", { name: "Lot reference" }), " B");
+        return app;
+      }
+      const address = () => screen.getByLabelText("Address").textContent;
+      const question = () =>
+        screen.findByRole("dialog", { name: "Save your changes before leaving?" });
+
+      it.each([
+        { place: "another tab", target: "view=shipments" },
+        { place: "another lot", target: "view=lots&lot=13" },
+      ])("asks before opening $place", async ({ target }) => {
+        const app = await edit();
+        await app.user.click(screen.getByRole("button", { name: target }));
+        await app.user.click(
+          within(await question()).getByRole("button", { name: "Keep editing" }),
+        );
+
+        expect(address()).toBe("tab=costs&view=lots&lot=12");
+        expect(screen.getByRole("textbox", { name: "Lot reference" })).toHaveValue(
+          "Workshop run B",
+        );
+      });
+
+      it("drops the edits when told to", async () => {
+        const app = await edit();
+        await app.user.click(screen.getByRole("button", { name: "view=shipments" }));
+        await app.user.click(
+          within(await question()).getByRole("button", { name: "Discard changes" }),
+        );
+
+        await waitFor(() => expect(address()).toBe("tab=costs&view=shipments"));
+        expect(app.requestsWithMethod("PATCH")).toHaveLength(0);
+      });
+
+      it("saves the edits, then leaves", async () => {
+        const app = await edit({
+          [`PATCH ${lotPath}`]: () => json({ ...draft, version: 2, reference: "Workshop run B" }),
+        });
+        await app.user.click(screen.getByRole("button", { name: "view=shipments" }));
+        await app.user.click(
+          within(await question()).getByRole("button", { name: "Save and leave" }),
+        );
+
+        await waitFor(() => expect(address()).toBe("tab=costs&view=shipments"));
+        expect(JSON.parse(app.requestsWithMethod("PATCH")[0].body)).toEqual({
+          version: 1,
+          reference: "Workshop run B",
+        });
+      });
+
+      it("stays with the edits when the save fails", async () => {
+        const app = await edit({
+          [`PATCH ${lotPath}`]: () => json({ detail: "cost_lot_invalid_expenses" }, 422),
+        });
+        await app.user.click(screen.getByRole("button", { name: "view=shipments" }));
+        await app.user.click(
+          within(await question()).getByRole("button", { name: "Save and leave" }),
+        );
+
+        expect(
+          await screen.findByText("Review the expense labels, amounts and currency."),
+        ).toBeVisible();
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        expect(address()).toBe("tab=costs&view=lots&lot=12");
+        expect(screen.getByRole("textbox", { name: "Lot reference" })).toHaveValue(
+          "Workshop run B",
+        );
+      });
+
+      it("opens a new lot after its first save without asking", async () => {
+        const app = setup({
+          at: "/statistics?tab=costs&view=lots&lot=new",
+          routes: { [`POST ${path}`]: () => json(draft, 201) },
+          children: <Elsewhere />,
+        });
+        await app.user.type(await screen.findByRole("textbox", { name: "Lot reference" }), "Run");
+        const currency = screen.getByRole("textbox", { name: lotText("currency") });
+        await app.user.clear(currency);
+        await app.user.type(currency, "EUR");
+        await app.user.click(screen.getByRole("button", { name: "Save draft" }));
+
+        await waitFor(() => expect(address()).toBe("tab=costs&view=lots&lot=12"));
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
     });
 
     it("leaves an unchanged edit at once", async () => {

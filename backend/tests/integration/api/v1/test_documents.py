@@ -197,6 +197,18 @@ class TestListDocuments:
 
         assert [row["name"] for row in listed.json()] == expected
 
+    def test_filters_by_the_words_inside_a_guide(
+        self, client: TestClient, admin_headers: dict[str, str], markdown_doc
+    ) -> None:
+        guide = markdown_doc("Nozzle", body="Usa la Espátula fina")
+        markdown_doc("Bed", body="Agua y jabón")
+
+        listed = client.get(
+            "/api/v1/documents", params={"q": "espatula"}, headers=admin_headers
+        )
+
+        assert [row["id"] for row in listed.json()] == [guide["id"]]
+
     def test_shows_a_user_only_the_collections_they_can_reach(
         self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
     ) -> None:
@@ -2087,3 +2099,183 @@ class TestDocumentListingScale:
                     (sql_statements.count, sql_statements.max_bound_parameters)
                 )
         assert counts[0] == counts[1]
+
+
+class TestSharedDocuments:
+    def test_requires_login(self, client: TestClient) -> None:
+        assert client.get("/api/v1/documents/shared?model_id=1").status_code == 401
+
+    def test_requires_model_access(
+        self, client: TestClient, make_collection, make_model, make_user
+    ) -> None:
+        model = make_model(collection=make_collection())
+        viewer = make_user("outsider")
+        response = client.get(
+            f"/api/v1/documents/shared?model_id={model.id}", headers=bearer(viewer)
+        )
+        assert response.status_code == 403
+
+    def test_shares_one_current_guide(
+        self,
+        client: TestClient,
+        make_collection,
+        make_model,
+        admin_headers,
+        markdown_doc,
+    ) -> None:
+        kit = make_collection("Kit")
+        models = [make_model(collection=kit) for _ in range(2)]
+        guide = markdown_doc("Assembly", collection_id=kit.id)
+        assert guide["model_visibility"] == "direct"
+        note = markdown_doc("Note", model_id=models[0].id)
+        path = f"/api/v1/documents/{guide['id']}"
+        before = client.get(path, headers=admin_headers)
+        saved = client.put(
+            path,
+            json={"name": "Revised"},
+            headers=admin_headers | {"If-Match": before.headers["ETag"]},
+        )
+        assert saved.status_code == 200
+        for model in models:
+            shared = client.get(
+                f"/api/v1/documents/shared?model_id={model.id}", headers=admin_headers
+            )
+            assert shared.json() == [
+                {
+                    "id": guide["id"],
+                    "name": "Revised",
+                    "collection_id": kit.id,
+                    "collection_name": "Kit",
+                }
+            ]
+            own = client.get(
+                f"/api/v1/documents?model_id={model.id}", headers=admin_headers
+            )
+            assert [doc["id"] for doc in own.json()] == (
+                [note["id"]] if model is models[0] else []
+            )
+
+    def test_filters_before_paging(
+        self,
+        client: TestClient,
+        db_session: Session,
+        markdown_doc,
+        make_collection,
+        make_model,
+        make_user,
+        make_multipart_model,
+        make_document,
+    ) -> None:
+        private = make_collection("Private")
+        kit = make_collection("Kit", parent=private)
+        parts = make_collection("Parts", parent=kit)
+        model = make_model(collection=parts)
+        viewer = make_user("viewer")
+        for source in (parts, kit):
+            _grant(db_session, viewer, source.id, CollectionRole.VIEW)
+        guide = markdown_doc(
+            "Assembly", collection_id=kit.id, model_visibility="subtree"
+        )
+        markdown_doc("Private", collection_id=private.id, model_visibility="subtree")
+        markdown_doc("Local", collection_id=kit.id)
+        markdown_doc("Hidden", collection_id=parts.id, model_visibility="collection")
+        aggregate = make_multipart_model(collection=parts)
+        markdown_doc("Multipart", multipart_model_id=aggregate.id)
+        make_document(collection_id=parts.id, trashed=True)
+        sibling = make_collection("Other", parent=kit)
+        _grant(db_session, viewer, sibling.id, CollectionRole.VIEW)
+        markdown_doc("Unrelated", collection_id=sibling.id, model_visibility="subtree")
+        local = markdown_doc("Part", collection_id=parts.id)
+        url = f"/api/v1/documents/shared?model_id={model.id}&limit=1"
+        pages = [
+            client.get(f"{url}&offset={offset}", headers=bearer(viewer)).json()
+            for offset in range(3)
+        ]
+        assert pages == [
+            [
+                {
+                    "id": local["id"],
+                    "name": "Part",
+                    "collection_id": parts.id,
+                    "collection_name": "Parts",
+                }
+            ],
+            [
+                {
+                    "id": guide["id"],
+                    "name": "Assembly",
+                    "collection_id": kit.id,
+                    "collection_name": "Kit",
+                }
+            ],
+            [],
+        ]
+
+    def test_follows_current_membership(
+        self,
+        client: TestClient,
+        db_session: Session,
+        admin_headers,
+        markdown_doc,
+        make_collection,
+        make_model,
+    ) -> None:
+        kit = make_collection("Kit")
+        model = make_model(collection=kit)
+        guide = markdown_doc(collection_id=kit.id)
+        url = f"/api/v1/documents/shared?model_id={model.id}"
+        assert client.get(url, headers=admin_headers).json()[0]["id"] == guide["id"]
+        model.collection_id = make_collection("Elsewhere").id
+        db_session.add(model)
+        db_session.commit()
+        assert client.get(url, headers=admin_headers).json() == []
+        assert (
+            client.delete(
+                f"/api/v1/models/{model.id}", headers=admin_headers
+            ).status_code
+            == 204
+        )
+        assert client.get(url, headers=admin_headers).status_code == 404
+        assert (
+            client.get(
+                f"/api/v1/documents/{guide['id']}", headers=admin_headers
+            ).status_code
+            == 200
+        )
+
+    @pytest.mark.parametrize(("scope", "status"), [("subtree", 400), ("invalid", 422)])
+    def test_rejects_invalid_visibility(
+        self,
+        client: TestClient,
+        db_session: Session,
+        admin_headers,
+        scope,
+        status,
+        make_model,
+    ) -> None:
+        model = make_model()
+        response = client.post(
+            "/api/v1/documents",
+            json={"name": "Note", "model_id": model.id, "model_visibility": scope},
+            headers=admin_headers,
+        )
+        assert response.status_code == status
+        assert db_session.exec(select(Document)).all() == []
+
+    def test_upload_scope_reaches_nested_models(
+        self, client: TestClient, admin_headers, make_collection, make_model
+    ) -> None:
+        kit = make_collection("Kit")
+        parts = make_collection("Parts", parent=kit)
+        model = make_model(collection=make_collection("Fasteners", parent=parts))
+        uploaded = client.post(
+            "/api/v1/documents/upload",
+            data={"collection_id": kit.id, "model_visibility": "subtree"},
+            files={"file": ("Assembly.pdf", PDF_BYTES, "application/pdf")},
+            headers=admin_headers,
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        shared = client.get(
+            f"/api/v1/documents/shared?model_id={model.id}", headers=admin_headers
+        )
+        assert [doc["id"] for doc in shared.json()] == [uploaded.json()["id"]]

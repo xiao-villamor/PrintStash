@@ -26,7 +26,7 @@ export async function collapseNavigationSidebar(page: Page): Promise<void> {
 
 /** Reveal a collection card that may be outside the initial strip. */
 export async function revealCollectionCard(page: Page, path: string): Promise<Locator> {
-  const shelf = page.getByRole("main").getByRole("region", { name: "Library", exact: true });
+  const shelf = page.getByRole("main").getByRole("region", { name: "Collections", exact: true });
   await settleLibraryRead(page, shelf);
   const card = shelf.locator(`[data-collection-path="${path}"]`);
   const more = shelf.getByRole("button", { name: /^\d+ more$/ });

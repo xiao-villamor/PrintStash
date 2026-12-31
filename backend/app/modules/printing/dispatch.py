@@ -53,6 +53,7 @@ from app.modules.printing import (
     printer_refusals,
     production_attempts,
     production_costing,
+    sent_files,
     spool_reservations,
     start_options,
 )
@@ -620,7 +621,8 @@ def dispatch_receipt(
     job_id = stored_id(job)
     file = job_names.job_files(session, reader, [job]).get(job.file_id)
     return PrintJobRead(
-        display_name=job_names.display_name(job, file),
+        **job_names.shown_names(job, file),
+        is_print=bool(sent_files.prints_among(session, {job_id})),
         feed_assignment=[
             FeedAssignmentRead.model_validate(row.model_dump())
             for row in feed_assignments.selections_for_jobs(

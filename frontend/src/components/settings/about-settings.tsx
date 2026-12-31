@@ -33,7 +33,7 @@ export function AboutSettings({ system }: { system: SystemStatus }) {
               disabled={!user?.is_superuser || releaseChecking}
               className={BTN_SECONDARY}
             >
-              {releaseChecking && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {releaseChecking && <Loader2 className="h-4 w-4 animate-spin" />}
               {releaseChecking ? uiText("Checking") : uiText("Check for updates")}
             </button>
           </div>

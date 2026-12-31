@@ -1,5 +1,6 @@
 import { Loader2, Scan } from "lucide-react";
 import { lazy, Suspense, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { Matrix4, Vector3 } from "three";
 import { Button } from "@/components/ui/button";
 import { RangeSegments } from "@/components/ui/range-segments";
 import { Switch } from "@/components/ui/switch";
@@ -15,6 +16,7 @@ import {
 import { summarizeDeviation, type DeviationSummary } from "@/lib/geometry-diff-summary";
 import type { GeometryDiffWorkerFactory } from "@/lib/geometry-diff-client";
 import { uiText } from "@/lib/locale";
+import type { MeshBounds } from "@/lib/measured-mesh";
 import { meshLoadPolicy } from "@/lib/mesh-load-policy";
 import {
   useGeometryDiff,
@@ -25,7 +27,14 @@ import {
 import { useMeshSource, type MeshSource } from "@/lib/use-mesh-source";
 import { stlPreviewMessage } from "@/lib/use-stl-preview";
 import type { DesignVersionRead, FileRead } from "@/types";
-import { pairVersionParts, type PartPair } from "./geometry-pairing";
+import {
+  linkParts,
+  pairKey,
+  pairVersionParts,
+  versionMeshes,
+  type PartLink,
+  type PartPair,
+} from "./geometry-pairing";
 import type { GeometryDiffView, GeometryDiffViewerProps, SceneFit } from "./geometry-diff-viewer";
 import { versionTag } from "./version-format";
 
@@ -91,6 +100,94 @@ function partLabel(pair: PartPair, names: DiffNames) {
   });
 }
 
+interface DiffSettings {
+  view: GeometryDiffView;
+  tolerance: DeviationTolerance;
+  showRemoved: boolean;
+}
+
+const DEFAULT_SETTINGS: DiffSettings = {
+  view: "deviation",
+  tolerance: DEFAULT_TOLERANCE,
+  showRemoved: true,
+};
+
+const selectClasses =
+  "h-9 max-w-80 rounded-md border border-field-edge bg-field-surface px-3 text-sm";
+
+function PartPicker({
+  files,
+  reference,
+  compare,
+  pairs,
+  pair,
+  names,
+  linked,
+  onChoose,
+  onLink,
+  onUnlink,
+}: {
+  files: readonly FileRead[];
+  reference: DesignVersionRead;
+  compare: DesignVersionRead;
+  pairs: PartPair[];
+  pair: PartPair;
+  names: DiffNames;
+  linked: boolean;
+  onChoose: (key: string) => void;
+  onLink: (link: PartLink) => void;
+  onUnlink: () => void;
+}) {
+  const kept = pair.reference ?? pair.compare!;
+  const others = versionMeshes(files, pair.reference ? compare.id : reference.id);
+  const matched = pair.reference && pair.compare ? pair.compare : null;
+  return (
+    <header className="flex flex-wrap items-center gap-3 px-4 py-3">
+      <label className="flex items-center gap-2 text-sm">
+        <span className="text-muted-foreground">{uiText("designVersions.part")}</span>
+        <select
+          value={pair.key}
+          onChange={(event) => onChoose(event.target.value)}
+          className={selectClasses}
+        >
+          {pairs.map((entry) => (
+            <option key={entry.key} value={entry.key}>
+              {partLabel(entry, names)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {others.length > 0 && (
+        <label className="flex items-center gap-2 text-sm">
+          <span className="text-muted-foreground">{uiText("designVersions.comparedWith")}</span>
+          <select
+            value={matched?.id ?? ""}
+            onChange={(event) => onLink([kept.id, Number(event.target.value)])}
+            className={selectClasses}
+          >
+            {!matched && (
+              <option value="" disabled>
+                {uiText("designVersions.chooseMatch")}
+              </option>
+            )}
+            {others.map((file) => (
+              <option key={file.id} value={file.id}>
+                {file.original_filename}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {linked && (
+        <Button type="button" variant="ghost" size="sm" onClick={onUnlink}>
+          {uiText("designVersions.pairByName")}
+        </Button>
+      )}
+    </header>
+  );
+}
+
+/** Compares paired parts. A swap of the versions keeps the pair and every setting. */
 export function GeometryDiffPanel({
   files,
   reference,
@@ -105,10 +202,13 @@ export function GeometryDiffPanel({
   seams?: GeometryDiffSeams;
 }) {
   const names = named ?? { reference: versionTag(reference), compare: versionTag(compare) };
+  const [links, setLinks] = useState<readonly PartLink[]>([]);
   const pairs = useMemo(
-    () => pairVersionParts(files, reference, compare),
-    [files, reference, compare],
+    () => pairVersionParts(files, reference, compare, links),
+    [files, reference, compare, links],
   );
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [placements, setPlacements] = useState<Readonly<Record<string, GeometryPlacement>>>({});
   const [chosen, setChosen] = useState<string | null>(null);
   const pair = pairs.find((entry) => entry.key === chosen) ?? pairs[0];
   return (
@@ -116,23 +216,22 @@ export function GeometryDiffPanel({
       aria-label={uiText("designVersions.viewGeometry")}
       className="flex min-w-0 shrink-0 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest"
     >
-      {pairs.length > 1 && (
-        <header className="flex flex-wrap items-center gap-3 px-4 py-3">
-          <label className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">{uiText("designVersions.part")}</span>
-            <select
-              value={pair?.key}
-              onChange={(event) => setChosen(event.target.value)}
-              className="h-9 max-w-80 rounded-md border border-input bg-field-surface px-3 text-sm"
-            >
-              {pairs.map((entry) => (
-                <option key={entry.key} value={entry.key}>
-                  {partLabel(entry, names)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </header>
+      {pair && pairs.length > 1 && (
+        <PartPicker
+          files={files}
+          reference={reference}
+          compare={compare}
+          pairs={pairs}
+          pair={pair}
+          names={names}
+          linked={links.some((link) => pairKey(...link) === pair.key)}
+          onChoose={setChosen}
+          onLink={(link) => {
+            setLinks(linkParts(links, link));
+            setChosen(pairKey(...link));
+          }}
+          onUnlink={() => setLinks(links.filter((link) => pairKey(...link) !== pair.key))}
+        />
       )}
       {!pair ? (
         <Note>{uiText("designVersions.noParts")}</Note>
@@ -157,6 +256,12 @@ export function GeometryDiffPanel({
           compare={pair.compare}
           names={names}
           seams={seams}
+          settings={settings}
+          onSettings={(change) => setSettings((current) => ({ ...current, ...change }))}
+          chosenPlacement={placements[pair.key] ?? null}
+          onPlacement={(placement) =>
+            setPlacements((current) => ({ ...current, [pair.key]: placement }))
+          }
         />
       )}
     </section>
@@ -183,6 +288,10 @@ interface PartProps {
   compare: FileRead;
   names: DiffNames;
   seams: GeometryDiffSeams;
+  settings: DiffSettings;
+  onSettings: (change: Partial<DiffSettings>) => void;
+  chosenPlacement: GeometryPlacement | null;
+  onPlacement: (placement: GeometryPlacement) => void;
 }
 
 function PartGate(props: PartProps) {
@@ -207,7 +316,7 @@ function PartGate(props: PartProps) {
 function PartMeshes(props: PartProps) {
   const Reader = props.seams.MeshReader ?? PartMeshReader;
   return (
-    <Reader file={props.reference}>
+    <Reader key={props.reference.id} file={props.reference}>
       {(a) => <Reader file={props.compare}>{(b) => <PartSources {...props} a={a} b={b} />}</Reader>}
     </Reader>
   );
@@ -267,12 +376,13 @@ function workingLabel(diff: GeometryDiff, props: PartProps): string {
   });
 }
 
-function describePlacement(matrix: number[]) {
+function describePlacement(matrix: number[], { min, max }: MeshBounds) {
   const [m00, , , , , m11, , , , , m22] = matrix;
+  const middle = new Vector3(...min).add(new Vector3(...max)).multiplyScalar(0.5);
   const cosine = Math.min(1, Math.max(-1, (m00 + m11 + m22 - 1) / 2));
   return {
     angle: (Math.acos(cosine) * 180) / Math.PI,
-    distance: Math.hypot(matrix[12], matrix[13], matrix[14]),
+    distance: middle.distanceTo(middle.clone().applyMatrix4(new Matrix4().fromArray(matrix))),
   };
 }
 
@@ -284,11 +394,10 @@ function Measured({
   referenceSoup: Float32Array<ArrayBuffer>;
   compareSoup: Float32Array<ArrayBuffer>;
 }) {
-  const [placement, setPlacement] = useState<GeometryPlacement>("original");
-  const [placementChosen, setPlacementChosen] = useState(false);
-  const [view, setView] = useState<GeometryDiffView>("deviation");
-  const [tolerance, setTolerance] = useState<DeviationTolerance>(DEFAULT_TOLERANCE);
-  const [showRemoved, setShowRemoved] = useState(true);
+  const { chosenPlacement, onSettings } = props;
+  const { view, tolerance, showRemoved } = props.settings;
+  const [autoAligned, setAutoAligned] = useState(false);
+  const placement = chosenPlacement ?? (autoAligned ? "aligned" : "original");
   const [fit, setFit] = useState<SceneFit | null>(null);
   const diff = useGeometryDiff(referenceSoup, compareSoup, placement, props.seams.createWorker);
   const Scene = props.seams.Scene ?? GeometryDiffViewer;
@@ -301,12 +410,7 @@ function Measured({
     shown.matrix === null &&
     summary !== null &&
     summary.changedFraction > MISPLACED_FRACTION;
-  if (misplaced && !placementChosen && placement === "original") setPlacement("aligned");
-  const autoAligned = !placementChosen && placement === "aligned";
-  const choosePlacement = (aligned: boolean) => {
-    setPlacementChosen(true);
-    setPlacement(aligned ? "aligned" : "original");
-  };
+  if (misplaced && placement === "original" && chosenPlacement === null) setAutoAligned(true);
   if (diff.state === "failed")
     return (
       <div className="border-border not-first:border-t p-4">
@@ -317,7 +421,13 @@ function Measured({
       </div>
     );
   const working = diff.state === "working" ? workingLabel(diff, props) : null;
-  const alignmentNote = alignmentSentence(shown, placement, autoAligned, misplaced, props.names);
+  const alignmentNote = alignmentSentence(
+    shown,
+    placement,
+    chosenPlacement === null,
+    misplaced,
+    props.names,
+  );
 
   return (
     <div className="grid border-border not-first:border-t @5xl:grid-cols-[minmax(0,1fr)_20rem]">
@@ -339,13 +449,15 @@ function Measured({
         ) : (
           <Working label={working ?? ""} />
         )}
-        {shown && <SceneControls view={view} onView={setView} fit={fit} />}
+        {shown && (
+          <SceneControls view={view} onView={(next) => onSettings({ view: next })} fit={fit} />
+        )}
         {shown && working && (
           <p
             role="status"
             className="absolute inset-x-0 bottom-3 mx-auto flex w-fit items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs text-card-foreground"
           >
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            <Loader2 className="size-4 animate-spin" aria-hidden />
             {working}
           </p>
         )}
@@ -354,13 +466,16 @@ function Measured({
         {summary && <DiffFigures summary={summary} tolerance={tolerance} />}
         <ViewLegend view={view} summary={summary} tolerance={tolerance} names={props.names} />
         <div className="flex flex-col gap-4 border-t border-border pt-4">
-          <ToleranceSelect tolerance={tolerance} onChange={setTolerance} />
+          <ToleranceSelect
+            tolerance={tolerance}
+            onChange={(next) => onSettings({ tolerance: next })}
+          />
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-3 text-sm">
               <span aria-hidden>{uiText("designVersions.alignParts")}</span>
               <Switch
                 checked={placement === "aligned"}
-                onChange={choosePlacement}
+                onChange={(aligned) => props.onPlacement(aligned ? "aligned" : "original")}
                 label={uiText("designVersions.alignParts")}
                 descriptionId={alignmentNote ? "geometry-alignment-note" : undefined}
                 stateLabels={null}
@@ -380,7 +495,7 @@ function Measured({
               </span>
               <Switch
                 checked={showRemoved}
-                onChange={setShowRemoved}
+                onChange={(next) => onSettings({ showRemoved: next })}
                 label={uiText("designVersions.showRemoved")}
                 stateLabels={null}
               />
@@ -526,7 +641,7 @@ function ToleranceSelect({
           const chosen = Number(event.target.value);
           if (isDeviationTolerance(chosen)) onChange(chosen);
         }}
-        className="h-9 rounded-md border border-input bg-field-surface px-3 text-sm text-foreground"
+        className="h-9 rounded-md border border-field-edge bg-field-surface px-3 text-sm text-foreground"
       >
         {DEVIATION_TOLERANCES.map((value) => (
           <option key={value} value={value}>
@@ -548,9 +663,9 @@ function alignmentSentence(
   names: DiffNames,
 ): string | null {
   if (placement === "original")
-    return misplaced ? uiText("designVersions.alignSuggestion", { compare: names.compare }) : null;
+    return misplaced ? uiText("designVersions.alignAdvice", { compare: names.compare }) : null;
   if (!shown?.matrix || shown.residual === null) return null;
-  const { angle, distance } = describePlacement(shown.matrix);
+  const { angle, distance } = describePlacement(shown.matrix, shown.pair.compare.bounds);
   const moved =
     distance < 0.05 && angle < 0.5
       ? uiText("designVersions.alignedKept")

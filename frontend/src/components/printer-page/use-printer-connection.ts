@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   FLEET_LIVE_REFRESH_MS,
@@ -74,7 +74,6 @@ export function usePrinterConnection(
   const [error, setError] = useState<string | null>(null);
   const lifetime = useRef(0);
   const requests = useRef(new AbortController());
-  const loadJobs = useCallback(() => refresh(printerKeys.jobs(printerId)), [refresh, printerId]);
 
   useEffect(() => {
     let disposed = false;
@@ -165,7 +164,8 @@ export function usePrinterConnection(
             if (msg.type !== "snapshot" && msg.type !== "update") return;
             if (!isSnapshotSection(msg.data)) return;
             const data: PrinterSnapshot = msg.data;
-            const at = Date.now();
+            const age = Number.isFinite(msg.age_s) ? Math.max(0, msg.age_s) : 0;
+            const at = Date.now() - age * 1000;
             const previous = latest.print_stats;
             latest = msg.type === "snapshot" ? data : mergeSnapshot(latest, data);
             report({ snapshot: latest, reported: data, full: msg.type === "snapshot", at });
@@ -175,10 +175,12 @@ export function usePrinterConnection(
                 ? FLEET_LIVE_REFRESH_MS
                 : PRINTER_JOBS_STALE_MS;
               const elapsed = performance.now();
-              if (!previous || printChanged(previous, stats) || elapsed - lastJobRead >= interval) {
+              const changed = previous !== undefined && printChanged(previous, stats);
+              if (!previous || changed || elapsed - lastJobRead >= interval) {
                 lastJobRead = elapsed;
-                void loadJobs();
+                void refresh(printerKeys.jobs(printerId));
               }
+              if (changed) void refresh(printerKeys.detail(printerId));
             }
           } catch {
             return;
@@ -216,7 +218,7 @@ export function usePrinterConnection(
       retire();
       disconnect("lost");
     };
-  }, [accessDenied, printerId, loadJobs, refreshAll, report, disconnectTelemetry, forgetHeaters]);
+  }, [accessDenied, printerId, refresh, refreshAll, report, disconnectTelemetry, forgetHeaters]);
 
   return {
     error,

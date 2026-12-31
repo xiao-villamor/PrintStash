@@ -79,6 +79,7 @@ DATA_ROOT_LAYOUT: dict[str, str] = {
     "thumb_dir": "thumbs",
     "staging_dir": "staging",
     "backup_dir": "backups",
+    "rustic_root": "repositories",
     "artifact_cache_root": "artifact-cache",
     "embedding_cache_dir": "ai-models",
     "failure_model_dir": "failure-model",
@@ -588,6 +589,7 @@ class Settings(BaseSettings):
     makerworld_cookie: str = ""
 
     backup_dir: Path = Field(default=None, validate_default=True)
+    rustic_root: Path = Field(default=None, validate_default=True)
     # Zero means eligible for cleanup immediately; negative retention is invalid.
     backup_retention_days: int = Field(default=30, ge=0)
     trash_retention_days: int = Field(default=30, ge=0)

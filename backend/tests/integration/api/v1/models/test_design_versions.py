@@ -29,6 +29,7 @@ from tests._env import use_local_storage
 from tests.factories import (
     build_design_version,
     build_file,
+    build_model,
     content,
 )
 from tests.integration.api.v1._ingest_assertions import drain_work
@@ -593,12 +594,71 @@ class TestPreflight:
 
         assert hidden.status_code == 200, hidden.text
         assert hidden.json() == {
-            "status": "conflict",
+            "status": "available",
             "design_version_id": None,
             "design_version_number": None,
             "model_id": None,
             "model_name": None,
         }
+
+    @pytest.fixture
+    def beside_a_private_twin(
+        self,
+        client,
+        db_session,
+        make_model,
+        make_collection,
+        make_user,
+        headers_for,
+        grant_role,
+        tmp_path,
+    ):
+        """An editor's own Model, and geometry a Model they cannot see owns."""
+        use_local_storage(tmp_path)
+        payload = content.binary_stl(triangles=21)
+        private = build_model(
+            db_session,
+            "Private",
+            collection=make_collection("Private"),
+            slug="private-twin",
+            hash=hashlib.sha256(payload).hexdigest(),
+        )
+        build_design_version(db_session, private)
+        shelf = make_collection("Shelf")
+        mine = make_model("Mine", collection=shelf)
+        v1 = build_design_version(db_session, mine)
+        editor = make_user()
+        grant_role(editor, shelf, CollectionRole.EDIT)
+        return mine, v1, payload, headers_for(editor), private
+
+    def test_a_private_twin_does_not_stop_a_new_version(
+        self, client, db_session, beside_a_private_twin
+    ) -> None:
+        mine, v1, payload, headers, private = beside_a_private_twin
+
+        _upload(client, headers, mine, payload, parent_version_ids=[v1.id])
+
+        db_session.expire_all()
+        added = db_session.exec(select(File).where(File.model_id == mine.id)).one()
+        assert added.sha256 == hashlib.sha256(payload).hexdigest()
+        assert db_session.get(DesignSourceHash, private.hash).model_id == private.id
+
+    def test_the_second_copy_beside_a_private_twin_is_a_duplicate(
+        self, client, beside_a_private_twin
+    ) -> None:
+        mine, v1, payload, headers, _private = beside_a_private_twin
+        _upload(client, headers, mine, payload, parent_version_ids=[v1.id])
+
+        again = client.post(
+            f"/api/v1/models/{mine.id}/design-versions/preflight",
+            json={
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "parent_version_ids": [v1.id],
+            },
+            headers=headers,
+        )
+
+        assert again.json()["status"] == "duplicate"
 
 
 class TestSharePinning:

@@ -13,9 +13,10 @@ when changing folders or pages. A folder checkbox selects or deselects its Model
 including subfolders; its counter shows the selection within that folder. A folder
 that exceeds the remaining space is left unselected so you can browse into it.
 **Select this page** selects the visible Models,
-up to 100 per set. Choose the destination collection separately, then create the
-set. Each selected Model starts as one Part with quantity one, and remains
-independently reusable. The set and its initial Parts are saved together.
+up to 100 per set. The models you picked stay in one row above the list, where
+you can remove them. Choose the destination collection separately, then create the
+set. It needs a name and at least one Model. Each selected Model starts as one
+Part with quantity one, and remains independently reusable. The set and its initial Parts are saved together.
 
 Choose **Collapse sets** in the bar above the collection tree to list a set once
 instead of repeating the Models inside it. On a phone the button is in the
@@ -49,6 +50,8 @@ Exports are not added to the library or to backups.
 STL and 3MF files can be exported; a part that has neither says so. From a 3MF file
 all its objects are exported together as one piece. Anyone who can see the set can
 export the files they can see. One export holds up to 100 parts and 1,000 copies.
+The result says how many of the requested pieces are in the file. When it does not
+hold the whole set, its name says how many parts and pieces it has.
 
 ## Describe a set and create a build
 
@@ -67,7 +70,11 @@ as unavailable; historical quantities and results remain.
 
 Specify how many pieces of this one type the selected file produces. PrintStash
 proposes enough jobs for the missing units, excluding units already active or
-awaiting review. Confirm any excess explicitly before queuing. Each job belongs
+awaiting review. Choose **Save plan** to keep the pieces per file, the number of
+prints and the printer for later without queueing anything. When you come back,
+PrintStash says whether the missing pieces, the Revision or the printer changed
+since you saved it. If the missing pieces change while you are deciding, nothing is
+queued until you review the new numbers. Confirm any excess explicitly before queuing. Each job belongs
 to one build piece; plates mixing several piece types are outside this workflow.
 
 A completed print suggests that all planned pieces are usable. A failed or

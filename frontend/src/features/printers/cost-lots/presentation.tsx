@@ -2,7 +2,7 @@ import { CircleAlert, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
-import { exactMoneyTitle, formatMoney } from "@/lib/currency";
+import { exactMoneyTitle, formatAmount, formatMoney } from "@/lib/currency";
 import { uiText } from "@/lib/locale";
 import { splitUnit } from "@/lib/statistics-readings";
 import { cn } from "@/lib/utils";
@@ -10,8 +10,8 @@ import { missingText } from "./format";
 import { lotText, type LotMessage } from "./text";
 
 /**
- * A lot amount at its currency's precision, its code drawn quieter so a
- * column of amounts reads as numbers; the stored decimal stays in the title.
+ * A lot amount at its currency's precision; the stored decimal stays in the
+ * title. `showUnit={false}` leaves the currency to the column's heading.
  */
 export function Money({
   value,
@@ -28,14 +28,14 @@ export function Money({
         {lotText("notPriced")}
       </span>
     );
-  const { number, space, unit } = splitUnit(formatMoney(value, currency));
+  const { number, space, unit } = splitUnit(
+    showUnit ? formatMoney(value, currency) : formatAmount(value, currency),
+  );
   return (
     <span title={exactMoneyTitle(value, currency)}>
       {number}
-      {showUnit && space}
-      {showUnit && unit && (
-        <span className="text-xs font-normal text-muted-foreground">{unit}</span>
-      )}
+      {space}
+      {unit && <span className="text-xs font-normal text-muted-foreground">{unit}</span>}
     </span>
   );
 }
@@ -53,7 +53,7 @@ export function MissingList({ codes, compact }: { codes: string[]; compact?: boo
         <li key={label} className="flex items-start gap-2">
           <CircleAlert
             aria-hidden
-            className={cn("shrink-0 text-warning", compact ? "mt-px size-3.5" : "mt-0.5 size-4")}
+            className={cn("shrink-0 text-warning", compact ? "mt-px size-4" : "mt-0.5 size-4")}
           />
           <span className="min-w-0">{label}</span>
         </li>

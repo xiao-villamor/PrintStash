@@ -651,6 +651,7 @@ describe("folder navigation", () => {
       collection_id: 1,
       collection_label: "Parts",
       part_count: 1,
+      available_part_count: 1,
       model_count: 1,
       guide_count: 0,
       cover_model_id: null,

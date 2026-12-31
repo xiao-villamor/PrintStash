@@ -122,6 +122,9 @@ class TestPythonRuntime:
 
         assert set(jobs) == {
             "select",
+            "static-python",
+            "static-web",
+            "first-tests",
             "backend",
             "printer-core",
             "native-kernels",
@@ -136,10 +139,23 @@ class TestPythonRuntime:
         }
         selection = runpy.run_path(str(REPO_ROOT / "scripts/ci_selection.py"))
         backend_partitions = selection["BACKEND_SUITES"]
-        frontend_shards = jobs["frontend-tests"]["strategy"]["matrix"]["shard"]
+        shards = {
+            name: jobs[name]["strategy"]["matrix"]["shard"]
+            for name in ("frontend-tests", "installations")
+        }
         assert len(backend_partitions) == 13
-        assert frontend_shards == [1, 2]
-        assert len(jobs) - 2 + len(backend_partitions) + len(frontend_shards) == 25
+        assert shards == {"frontend-tests": [1, 2], "installations": [1, 2]}
+
+    @pytest.mark.parametrize("job", ["static-python", "first-tests"])
+    def test_early_jobs_use_the_current_python(self, job: str) -> None:
+        declared = _workflow(REPO_ROOT / ".github/workflows/ci.yml")["jobs"][job]
+        places = [declared, *declared["steps"]]
+
+        assert [
+            place["env"]["UV_PYTHON"]
+            for place in places
+            if "UV_PYTHON" in place.get("env", {})
+        ] == [CURRENT_PYTHON]
 
     @pytest.mark.parametrize(
         "dockerfile",

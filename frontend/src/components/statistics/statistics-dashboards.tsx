@@ -73,7 +73,7 @@ function NameDialog({
           if (name.trim()) save.mutate();
         }}
       >
-        <label className="block space-y-1 text-sm">
+        <label className="field-label">
           {uiText("dashboards.name")}
           <Input
             value={name}

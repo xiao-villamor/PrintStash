@@ -26,8 +26,9 @@ import {
   type CatalogTopic,
   type PanelScope,
 } from "@/lib/catalog-panels";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
+import { hoursText } from "@/lib/statistics-readings";
 import { isMessageKey, uiText, type MessageKey, type MessageValues } from "@/lib/locale";
 
 export function costDashboardText(key: `costDashboards.${string}`, values?: MessageValues) {
@@ -36,6 +37,13 @@ export function costDashboardText(key: `costDashboards.${string}`, values?: Mess
 
 export function costMetricLabel(metric: CostReportMetric) {
   return costDashboardText(`costDashboards.${metric}`);
+}
+
+/** The rolling hours a cost panel reads, counted back from the moment it reads them. */
+export function costPanelRange({ days, currency }: Pick<CostReportPanel, "days" | "currency">) {
+  return days === 1
+    ? uiText("costDashboards.rangeDay", { currency })
+    : uiText("costDashboards.range", { days, currency });
 }
 
 const COST_CLOCKS = {
@@ -416,12 +424,12 @@ export function formatMeasure(measure: DashboardMeasure, value: number, currency
     case "success_rate":
       return `${formatNumber(value * 100, { maximumFractionDigits: 1 })}%`;
     case "print_hours":
-      return `${formatNumber(value, { maximumFractionDigits: 1 })} h`;
+      return hoursText(value, 1);
     case "filament_kg":
       return `${formatNumber(value, { maximumFractionDigits: 2 })} kg`;
     case "print_cost":
       return currency
-        ? formatCurrency(value, currency)
+        ? formatMoney(value, currency)
         : formatNumber(value, { maximumFractionDigits: 2 });
     default:
       return formatNumber(value, { maximumFractionDigits: 0 });

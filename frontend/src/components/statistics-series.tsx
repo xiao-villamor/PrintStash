@@ -1,3 +1,5 @@
+import { EmptyState } from "@/components/ui/empty-state";
+import { ChartLine } from "lucide-react";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect } from "react";
 
@@ -21,7 +23,7 @@ import {
   type BusinessMetricRow,
   type BusinessSeriesFilter,
 } from "@/lib/api/analytics";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { followAnalytics } from "@/lib/events";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
@@ -315,7 +317,7 @@ export function StatisticsSeries({
   const money = (amount: number) =>
     currency === null
       ? formatNumber(amount, { maximumFractionDigits: 2 })
-      : formatCurrency(amount, currency);
+      : formatMoney(amount, currency);
   const kilograms = (amount: number) =>
     `${formatNumber(amount, { maximumFractionDigits: amount < 10 ? 2 : 1 })} kg`;
   const nullable = (amount: number | null, format: (amount: number) => string) =>
@@ -380,7 +382,7 @@ export function StatisticsSeries({
                   domain={[0, 100]}
                 />
                 <MeasurePanel
-                  title={uiText("Cost")}
+                  title={uiText("Filament cost")}
                   summary={nullable(sum(costPoints), money)}
                   points={costPoints}
                   step={step}
@@ -396,9 +398,11 @@ export function StatisticsSeries({
               </div>
             </div>
           ) : (
-            <p className="rounded-lg border bg-card px-4 py-6 text-sm text-muted-foreground">
-              {uiText("stats.seriesUnavailable")}
-            </p>
+            <EmptyState
+              icon={ChartLine}
+              title={uiText("stats.seriesUnavailable")}
+              className="rounded-lg border bg-card"
+            />
           )
         }
       </Held>

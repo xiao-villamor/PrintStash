@@ -2,7 +2,8 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { useState } from "react";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { ProductionCosting } from "@/components/model-detail/production-costing";
 import {
   aMetadata,
@@ -105,7 +106,7 @@ describe("ProductionCosting", () => {
       "/profiles?tab=printers",
     );
     expect(form.queryByRole("button", { name: "Save pricing template" })).toBeNull();
-    expect(form.getByLabelText("Estimated time per copy")).not.toBeVisible();
+    expect(form.getByLabelText("Estimated time per print")).not.toBeVisible();
     expect(form.queryByLabelText("Tax (%)")).not.toBeInTheDocument();
     expect(form.queryByLabelText("Profit margin (%)")).not.toBeInTheDocument();
     expect(form.queryByRole("combobox", { name: "Pricing template" })).not.toBeInTheDocument();
@@ -140,9 +141,9 @@ describe("ProductionCosting", () => {
     );
 
     const summary = within(await screen.findByLabelText("Cost per piece"));
-    expect(summary.getByText("2.75 USD")).toBeVisible();
+    expect(summary.getByText("$2.75")).toBeVisible();
     expect(summary.getByText("Tax (10%)")).toBeVisible();
-    expect(summary.getByText("2.00 USD to make · 0.50 USD profit per piece")).toBeVisible();
+    expect(summary.getByText("$2.00 to make · $0.50 profit per piece")).toBeVisible();
   });
 
   it("lets an editor apply an updated printer failure rate to a saved estimate", async () => {
@@ -212,10 +213,10 @@ describe("ProductionCosting", () => {
     await user.click(apply);
 
     expect(summary.getByText("Expected reprints")).toBeVisible();
-    expect(summary.getByText("6.25 USD to make · 1.56 USD profit per piece")).toBeVisible();
-    expect(summary.getByText("0.78 USD")).toBeVisible();
+    expect(summary.getByText("$6.25 to make · $1.56 profit per piece")).toBeVisible();
+    expect(summary.getByText("$0.78")).toBeVisible();
     expect(summary.getByText("Tax (10%)")).toBeVisible();
-    expect(summary.getByText("8.59 USD")).toBeVisible();
+    expect(summary.getByText("$8.59")).toBeVisible();
     expect(apply).not.toBeInTheDocument();
     expect(view.requestsWithMethod("PUT")).toHaveLength(0);
   });
@@ -226,7 +227,7 @@ describe("ProductionCosting", () => {
       profiles: [{ id: 1, name: "Generic PLA", cost_per_kg: 20 }],
       embedded: 1,
       rate: 20,
-      total: "3.00 USD",
+      total: "$3.00",
     },
     {
       name: "falls back to the embedded rate when presets are ambiguous",
@@ -236,7 +237,7 @@ describe("ProductionCosting", () => {
       ],
       embedded: 1,
       rate: 10,
-      total: "2.00 USD",
+      total: "$2.00",
     },
     {
       name: "requires a price when no rate is available",
@@ -251,7 +252,7 @@ describe("ProductionCosting", () => {
       embedded: 1,
       multipleFilaments: true,
       rate: 10,
-      total: "2.00 USD",
+      total: "$2.00",
     },
   ])("$name", async ({ profiles, embedded, multipleFilaments, rate, total }) => {
     renderApp(
@@ -320,9 +321,9 @@ describe("ProductionCosting", () => {
     await user.clear(price);
     expect(save).toBeDisabled();
     await user.type(price, "40");
-    expect(finalPrice().getByText("5.00 USD")).toBeVisible();
+    expect(finalPrice().getByText("$5.00")).toBeVisible();
     await user.selectOptions(form.getByLabelText("Printer or cost profile"), "");
-    expect(finalPrice().getByText("4.00 USD")).toBeVisible();
+    expect(finalPrice().getByText("$4.00")).toBeVisible();
   });
 
   describe("printer assignment", () => {
@@ -538,9 +539,9 @@ describe("ProductionCosting", () => {
     const user = userEvent.setup();
     const form = within(await screen.findByRole("form", { name: "Production estimate" }));
     await user.click(form.getByRole("button", { name: "Edit inputs" }));
-    await user.type(form.getByLabelText("Estimated time per copy"), "30");
+    await user.type(form.getByLabelText("Estimated time per print"), "30");
     await user.type(form.getByLabelText("Material name"), "PETG");
-    await user.type(form.getByLabelText("Filament per copy"), "10");
+    await user.type(form.getByLabelText("Filament per print"), "10");
     await user.type(form.getByLabelText("Cost per kg (USD)"), "20");
     const save = form.getByRole("button", { name: "Save estimate" });
     await user.click(save);
@@ -553,6 +554,110 @@ describe("ProductionCosting", () => {
     await user.click(review);
     expect(form.getByLabelText("Material name")).toHaveValue("PETG");
     await waitFor(() => expect(save).toBeEnabled());
+  });
+
+  describe("the file being estimated", () => {
+    const first = aRevision({ id: 1, version: 1, original_filename: "clip-a.gcode" });
+    const second = aRevision({ id: 2, version: 2, original_filename: "clip-b.gcode" });
+    const receipt = (others: number[]): ArtifactCostingRead => ({
+      ...anEditingBase(),
+      currency: "USD",
+      pricing_defaults: { margin_percent: 0, tax_percent: 0 },
+      estimate: null,
+      costs: null,
+      other_estimate_file_ids: others,
+    });
+    const routes: RouteTable = {
+      "GET /api/v1/files/1/production-cost": json(receipt([])),
+      "GET /api/v1/files/2/production-cost": json(receipt([1])),
+    };
+    const costing = (opened: number) => (
+      <ProductionCosting
+        modelId={1}
+        files={[first, second]}
+        initialFileId={opened}
+        jobs={[]}
+        canEdit
+        admin={false}
+      />
+    );
+    function Page() {
+      const [opened, setOpened] = useState(1);
+      return (
+        <>
+          <button type="button" onClick={() => setOpened(2)}>
+            Follow the link
+          </button>
+          {costing(opened)}
+        </>
+      );
+    }
+
+    it("follows a link to another revision", async () => {
+      const user = userEvent.setup();
+      renderApp(<Page />, { routes });
+      expect(await screen.findByLabelText("File")).toHaveValue("1");
+      await user.click(screen.getByRole("button", { name: "Follow the link" }));
+
+      expect(screen.getByLabelText("File")).toHaveValue("2");
+    });
+
+    it("keeps the file the reader picks", async () => {
+      const user = userEvent.setup();
+      renderApp(costing(1), { routes });
+      await user.selectOptions(await screen.findByLabelText("File"), "2");
+
+      expect(screen.getByLabelText("File")).toHaveValue("2");
+    });
+
+    it("opens the estimate saved on another revision", async () => {
+      const user = userEvent.setup();
+      renderApp(costing(2), { routes });
+      const notice = within(await screen.findByRole("group", { name: "Other saved estimates" }));
+      await user.click(notice.getByRole("button", { name: "Rev 1 · clip-a.gcode" }));
+
+      expect(screen.getByLabelText("File")).toHaveValue("1");
+      expect(screen.queryByRole("group", { name: "Other saved estimates" })).toBeNull();
+    });
+  });
+
+  it("separates the filament of a print from the filament of each piece", async () => {
+    const user = userEvent.setup();
+    renderApp(
+      <ProductionCosting
+        modelId={1}
+        files={[
+          aRevision({ metadata: aMetadata({ filament_weight_g: 100, estimated_time_s: 3600 }) }),
+        ]}
+        initialFileId={1}
+        jobs={[]}
+        canEdit
+        admin={false}
+      />,
+      {
+        routes: {
+          "GET /api/v1/files/1/production-cost": json({
+            ...anEditingBase(),
+            currency: "USD",
+            pricing_defaults: { margin_percent: 0, tax_percent: 0 },
+            estimate: null,
+            costs: null,
+            slicer_filament_cost: 2,
+          }),
+        },
+      },
+    );
+    await user.click(await screen.findByRole("button", { name: "Edit inputs" }));
+    await user.clear(screen.getByLabelText("Pieces per print"));
+    await user.type(screen.getByLabelText("Pieces per print"), "3");
+
+    const print = within(screen.getByLabelText("Cost per print"));
+    expect(print.getAllByRole("definition").map((cost) => cost.textContent)).toEqual([
+      "$2.00",
+      "$2.00",
+    ]);
+    const piece = within(screen.getByLabelText("Cost per piece"));
+    expect(piece.getByText("Filament").closest("div")).toHaveTextContent("Filament$0.67100%");
   });
 
   describe("versioned budgets", () => {
@@ -711,8 +816,8 @@ describe("ProductionCosting", () => {
       expect(save).toBeDisabled();
       await user.click(screen.getByRole("button", { name: "Preview budget" }));
       // The line shows the currency's precision and keeps the stored decimal in its title.
-      expect(await screen.findByTitle("8.987648 KWD")).toHaveTextContent("8.988 KWD");
-      expect(screen.getAllByTitle("14.98456 KWD")).toHaveLength(2);
+      expect(await screen.findByTitle("KWD 8.987648")).toHaveTextContent("KWD 8.988");
+      expect(screen.getAllByTitle("KWD 14.98456")).toHaveLength(2);
       expect(screen.getAllByText("Failure provision")).toHaveLength(1);
       const request = JSON.parse(app.requestsWithMethod("POST")[0].body);
       expect(request.budget).toEqual({
@@ -755,6 +860,24 @@ describe("ProductionCosting", () => {
       expect(app.requestsWithMethod("POST")).toHaveLength(2);
     });
 
+    it("moves to the budget it previewed", async () => {
+      const shown: Parameters<Element["scrollIntoView"]>[] = [];
+      const scroll = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = (...options) => {
+        shown.push(options);
+      };
+      onTestFinished(() => {
+        Element.prototype.scrollIntoView = scroll;
+      });
+      renderBudget({ receipt: versioned, routes: { [`POST ${url}/preview`]: json(quote) } });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Preview budget" }));
+
+      const preview = await screen.findByRole("group", { name: "Production cost preview" });
+      expect(preview).toHaveFocus();
+      expect(shown).toEqual([[{ block: "start" }]]);
+    });
+
     it("invalidates the quote when a pricing input changes", async () => {
       renderBudget({ receipt: versioned, routes: { [`POST ${url}/preview`]: json(quote) } });
       const user = userEvent.setup();
@@ -773,7 +896,7 @@ describe("ProductionCosting", () => {
       const user = userEvent.setup();
       await user.selectOptions(await screen.findByLabelText("Expense scope"), "piece");
       expect(screen.getByDisplayValue("2")).toBeVisible();
-      expect(screen.getByText("1.123456 KWD / sleeve")).toBeVisible();
+      expect(screen.getByText("KWD 1.123456 / sleeve")).toBeVisible();
       expect(screen.queryByRole("button", { name: "Choose an expense template" })).toBeNull();
       await user.click(screen.getByRole("button", { name: "Preview budget" }));
       const request = JSON.parse(app.requestsWithMethod("POST")[0].body);

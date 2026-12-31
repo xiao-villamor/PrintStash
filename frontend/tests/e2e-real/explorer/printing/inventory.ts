@@ -31,7 +31,8 @@ export const PRINTING_WRITES = {
     updatePrinterRouting: by("drain-printer", "undrain-printer"),
     createMaintenanceWindow: MAINTENANCE,
     deleteMaintenanceWindow: MAINTENANCE,
-    createMaintenanceLog: MAINTENANCE,
+    recordService: MAINTENANCE,
+    updateCareIntervals: MAINTENANCE,
     deleteMaintenanceLog: MAINTENANCE,
     checkFleetCompatibility: { asks: "it says which printers fit a file" },
   },
@@ -69,6 +70,7 @@ export const PRINTING_WRITES = {
   },
   "printer-card": {
     deleteCardFile: BAMBU,
+    printRecording: BAMBU,
   },
   "printer-controls": {
     setPrinterLight: BAMBU,

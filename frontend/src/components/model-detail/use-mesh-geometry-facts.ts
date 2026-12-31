@@ -2,7 +2,8 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import { listDerivatives } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
-import type { FileRead } from "@/types";
+import { derivativeEvidenceKey, UNSETTLED } from "@/lib/queries/derivative-evidence";
+import type { DerivativeRead, FileRead } from "@/types";
 
 type MeasurementStatus = "pending" | "unavailable";
 
@@ -13,27 +14,34 @@ function meshDimensions(file: FileRead | null) {
     : null;
 }
 
-export function useMeshGeometryMeasurement(file: FileRead | null): MeasurementStatus {
-  const needsMeasurement = meshDimensions(file) === null || file?.metadata?.triangle_count == null;
-  const status = useQuery({
-    queryKey: ["mesh-measurement", file?.id, file?.sha256],
+function measurementStatus(
+  file: FileRead | null,
+  evidence: { data?: DerivativeRead[]; isError: boolean },
+): MeasurementStatus {
+  if (file === null || evidence.isError) return "unavailable";
+  if (meshDimensions(file) !== null && file.metadata?.triangle_count != null) return "unavailable";
+  if (evidence.data === undefined) return "pending";
+  const state = evidence.data.find((row) => row.kind === "metadata")?.state;
+  return state !== undefined && UNSETTLED.has(state) ? "pending" : "unavailable";
+}
+
+export function useMetadataEvidence(file: FileRead | null, enabled = file !== null) {
+  const query = useQuery({
+    queryKey: derivativeEvidenceKey(file?.id ?? null, "metadata"),
     queryFn: file === null ? skipToken : () => listDerivatives(file.id),
-    enabled: file !== null && needsMeasurement,
-    select: (rows) => rows.find((row) => row.kind === "metadata")?.state ?? null,
-    refetchInterval: (query) => {
-      const state = query.state.data?.find((row) => row.kind === "metadata")?.state;
-      return state === "pending" || state === "queued" || state === "running" ? 3000 : false;
+    enabled,
+    retry: false,
+    refetchInterval: ({ state }) => {
+      const current = state.data?.find((row) => row.kind === "metadata")?.state;
+      return current !== undefined && UNSETTLED.has(current) ? 3000 : false;
     },
   });
-  return !needsMeasurement ||
-    status.isError ||
-    status.data === "failed" ||
-    status.data === "cancelled" ||
-    status.data === "skipped" ||
-    status.data === "ready" ||
-    status.data === null
-    ? "unavailable"
-    : "pending";
+  return { query, measurement: measurementStatus(file, query) };
+}
+
+export function useMeshGeometryMeasurement(file: FileRead | null): MeasurementStatus {
+  const measured = meshDimensions(file) !== null && file?.metadata?.triangle_count != null;
+  return useMetadataEvidence(file, file !== null && !measured).measurement;
 }
 
 export function meshGeometryFacts(file: FileRead | null, status: MeasurementStatus) {

@@ -322,6 +322,29 @@ describe("CollectionsPaneHost", () => {
     });
   });
 
+  it("offers creation from Home to a keyboard user", async () => {
+    const user = userEvent.setup();
+    renderPane({ at: "/home" });
+    await user.click(screen.getByRole("button", { name: "Toggle pane" }));
+    const create = await screen.findByRole("button", { name: "New collection" });
+
+    create.focus();
+    await user.keyboard("{Enter}");
+
+    expect(create).toHaveAttribute("title", "New collection");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Location")).toHaveTextContent("newCollection=1"),
+    );
+  });
+
+  it("offers no creation at the root to a reader who is not an administrator", async () => {
+    renderPane({ at: "/inbox", auth: memberSession() });
+
+    await screen.findByRole("tree", { name: "Library" });
+
+    expect(screen.queryByRole("button", { name: "New collection" })).not.toBeInTheDocument();
+  });
+
   it("routes collection creation back to the existing Library command owner", async () => {
     const user = userEvent.setup();
     renderPane({ at: "/inbox" });

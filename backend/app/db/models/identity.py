@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -72,6 +73,7 @@ class PrinterPermission(SQLModel, table=True):
 
 class User(SQLModel, table=True):
     __tablename__ = "users"
+    avatar_version: ClassVar[Mapped[str | None]]
     __table_args__ = (
         UniqueConstraint("oidc_issuer", "oidc_subject", name="uq_users_oidc_identity"),
     )
@@ -98,6 +100,24 @@ class User(SQLModel, table=True):
     deleted_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class UserAvatar(SQLModel, table=True):
+    __tablename__ = "user_avatars"
+    __audit_exclude__: ClassVar[bool] = True
+
+    user_id: int = Field(primary_key=True, foreign_key="users.id", ondelete="CASCADE")
+    version: str = Field(max_length=32)
+    webp: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+
+
+User.avatar_version = column_property(
+    select(UserAvatar.version)
+    .where(UserAvatar.user_id == User.id)
+    .correlate_except(UserAvatar)
+    .scalar_subquery(),
+    deferred=True,
+)
 
 
 class RefreshToken(SQLModel, table=True):

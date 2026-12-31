@@ -1,10 +1,9 @@
-/** Queue advice warns about a failing combination and marks a corrected estimate. */
+/** Queue advice warns about a combination that has failed before. */
 import "@testing-library/jest-dom/vitest";
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { QueueCorrectedEstimate, QueueHistoryAdvice } from "@/components/queue-advice";
-import { formatDuration } from "@/lib/format";
+import { QueueHistoryAdvice } from "@/components/queue-advice";
 import { renderApp } from "@/test-support/render";
 
 describe("QueueHistoryAdvice", () => {
@@ -22,21 +21,5 @@ describe("QueueHistoryAdvice", () => {
     renderApp(<QueueHistoryAdvice risk={null} printerId={4} />);
 
     expect(screen.queryByRole("status")).toBeNull();
-  });
-});
-
-describe("QueueCorrectedEstimate", () => {
-  it("labels the corrected duration", () => {
-    renderApp(
-      <p>
-        <QueueCorrectedEstimate
-          estimate={{ slicer_seconds: 3600, corrected_seconds: 4500, factor: 1.25 }}
-        />
-      </p>,
-    );
-
-    expect(screen.getByText("(corrected)").parentElement).toHaveTextContent(
-      `${formatDuration(4500)} (corrected)`,
-    );
   });
 });

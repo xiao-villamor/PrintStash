@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
+import { toast } from "@/lib/toast";
 import { useMcpAccess } from "@/lib/queries/settings-mcp";
 
 /** The administrator's switch: a known address turns on at once, otherwise it is asked for. */
@@ -26,10 +27,11 @@ export function McpAccessRow() {
     );
   if (!access) return null;
 
+  const saved = { onSuccess: () => void toast.success(uiText("Saved.")) };
   const change = (enabled: boolean) => {
-    if (!enabled) mutation.mutate({ choice: { enabled: false }, base: access });
+    if (!enabled) mutation.mutate({ choice: { enabled: false }, base: access }, saved);
     else if (access.address)
-      mutation.mutate({ choice: { enabled: true, address: access.address }, base: access });
+      mutation.mutate({ choice: { enabled: true, address: access.address }, base: access }, saved);
     else setAsking(true);
   };
 

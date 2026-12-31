@@ -799,6 +799,9 @@ class S3StorageBackend(StorageBackend):
     def print_photo_key(self, job_id: int, name: str) -> str:
         return f"{self._prefix()}print-photos/{job_id}/{name}"
 
+    def revision_project_key(self, file_id: int, name: str) -> str:
+        return f"{self._prefix()}revision-projects/{file_id}/{name}"
+
     def exists(self, key: str) -> bool:
         return self.object_info(key) is not None
 

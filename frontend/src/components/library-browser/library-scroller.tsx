@@ -50,7 +50,7 @@ export function LibraryScroller({
       {selectionBar}
       {drop.dragging && canUpload && (
         <div className="pointer-events-none absolute inset-0 z-floating flex items-center justify-center border-2 border-dashed border-primary bg-primary/5">
-          <span className="bg-background border border-border rounded px-4 py-2 font-mono text-xs uppercase tracking-widest shadow">
+          <span className="bg-background border border-border rounded px-4 py-2 text-xs font-medium shadow">
             {uiText("Drop to upload")}
           </span>
         </div>

@@ -9,6 +9,7 @@ import {
 } from "@/lib/artifact-upload";
 import { bulkTargetCollection, type BulkItem } from "@/lib/bulk-upload";
 import { ApiError } from "@/lib/errors";
+import { fileDigest, type ConfirmedFiles } from "@/lib/known-files";
 import { uiMessage, type MessageDescriptor } from "@/lib/locale";
 import { refreshVaultAfterIngest } from "@/lib/library-changes";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
@@ -24,6 +25,15 @@ import { toast } from "@/lib/toast";
 import { releaseTaskUpload, stopTaskUpload, taskUploadController } from "@/lib/upload-activity";
 import { createUploadRetry } from "@/lib/upload-retry";
 import type { JobStatus } from "@/types";
+
+type ModelUpload = {
+  name: string;
+  collection: string;
+  tagsForUpload: string[];
+  libraryId: number | "";
+  confirmed?: ConfirmedFiles;
+  refreshAfter?: boolean;
+} & ModelUploadFiles;
 
 export type ModelUploadFiles = { mesh: File; gcode: File | null } | { mesh: null; gcode: File };
 
@@ -50,7 +60,10 @@ async function waitForJob(
   updateTask(taskId, {
     status: completeTask ? "completed" : "running",
     progress: completeTask ? 100 : progressEnd,
-    detail: completedDetail,
+    detail:
+      completeTask && status.result?.deduplicated
+        ? uiMessage("uploads.known.nothingAdded")
+        : completedDetail,
   });
   return status;
 }
@@ -188,6 +201,12 @@ export async function cancelModelUpload(
   }
 }
 
+function agreedModel({ model_id, result }: JobStatus, confirmed: boolean): number {
+  if (model_id == null) throw new Error("Mesh job completed but no model_id returned");
+  if (result?.deduplicated && !confirmed) throw new Error("upload_destination_changed");
+  return model_id;
+}
+
 export async function runModelUpload(
   {
     taskId,
@@ -197,15 +216,9 @@ export async function runModelUpload(
     collection,
     tagsForUpload,
     libraryId,
+    confirmed,
     refreshAfter = true,
-  }: {
-    taskId: string;
-    name: string;
-    collection: string;
-    tagsForUpload: string[];
-    libraryId: number | "";
-    refreshAfter?: boolean;
-  } & ModelUploadFiles,
+  }: ModelUpload & { taskId: string },
   onUploaded: (result?: UploadedModelResult) => Promise<void>,
   session = getSessionVersion(),
 ) {
@@ -224,8 +237,10 @@ export async function runModelUpload(
         tags: tagFormValue(tagsForUpload),
         source_hash: sourceHash,
         target_library_id: libraryId === "" ? undefined : libraryId,
+        ...confirmed?.get(file),
       },
       {
+        digest: fileDigest,
         signal: controller.signal,
         onProgress: reportProgress,
         onSession: (uploadSessionId) =>
@@ -269,12 +284,8 @@ export async function runModelUpload(
         return;
       }
 
-      if (meshStatus.model_id == null) {
-        throw new Error("Mesh job completed but no model_id returned");
-      }
-
+      const modelId = agreedModel(meshStatus, confirmed?.has(mesh) ?? false);
       requireSessionVersion(session);
-      const modelId = meshStatus.model_id;
       const connection = createUploadRetry({
         signal: controller.signal,
         onWaiting: () => updateTask(taskId, WAITING_FOR_CONNECTION),
@@ -287,7 +298,11 @@ export async function runModelUpload(
         progress: 60,
         uploadWaiting: false,
       });
-      const gcodeRes = await durableUpload(gcode, "gcode", full.hash);
+      const gcodeRes = await durableUpload(
+        gcode,
+        "gcode",
+        confirmed?.has(gcode) ? undefined : full.hash,
+      );
       requireSessionVersion(session);
       if (!gcodeRes.job_id) throw new Error("Upload completed without an ingestion job");
       linkTaskToJob(taskId, gcodeRes.job_id);
@@ -336,17 +351,36 @@ export async function runModelUpload(
 // the task center), then process sequentially to avoid hammering the vault
 // with concurrent uploads. Each file becomes its own model — no G-code
 // linking, which is what keeps this distinct from the "Files" tab.
+/** Start one upload under a task of its own, and name that task. */
+export function startModelUpload(
+  upload: ModelUpload,
+  onUploaded: (result?: UploadedModelResult) => Promise<void>,
+): string {
+  const { mesh, gcode, name } = upload;
+  const taskId = createTask({
+    title: uiMessage("Upload {value1}", { value1: name || mesh?.name || gcode?.name || "model" }),
+    detail: uiMessage("Preparing upload"),
+    status: "running",
+    progress: 5,
+    expectedJobCount: mesh && gcode ? 2 : 1,
+  });
+  void runModelUpload({ taskId, ...upload }, onUploaded);
+  return taskId;
+}
+
 export async function runBulkModelUpload(
   {
     files,
     collection,
     tagsForUpload,
     libraryId,
+    confirmed,
   }: {
     files: BulkItem[];
     collection: string;
     tagsForUpload: string[];
     libraryId: number | "";
+    confirmed?: ConfirmedFiles;
   },
   onUploaded: (result?: UploadedModelResult) => Promise<void>,
 ) {
@@ -382,6 +416,7 @@ export async function runBulkModelUpload(
           collection: targetCollection,
           tagsForUpload,
           libraryId,
+          confirmed,
           refreshAfter: false,
         },
         onUploaded,

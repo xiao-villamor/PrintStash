@@ -241,6 +241,7 @@ the default `docker-compose.yml` mounts one named volume, `printstash`, there:
 | `/data/thumbs` | Thumbnails |
 | `/data/staging` | Uploads and imports in progress |
 | `/data/backups` | Local backup archives |
+| `/data/repositories` | Encrypted incremental backup repositories |
 | `/data/artifact-cache` | Optional local cache for remote storage |
 | `/data/ai-models` | Downloaded AI search models |
 | `/data/failure-model` | [Failure detection model](failure-alerts.md), if you install it |
@@ -294,6 +295,7 @@ at it; `docker-compose.advanced.yml` shows each one, commented out.
 | `VAULT_THUMB_DIR` | `/data/thumbs` |
 | `VAULT_STAGING_DIR` | `/data/staging` |
 | `VAULT_BACKUP_DIR` | `/data/backups` |
+| `VAULT_RUSTIC_ROOT` | `/data/repositories` |
 | `VAULT_ARTIFACT_CACHE_ROOT` | `/data/artifact-cache` |
 | `VAULT_EMBEDDING_CACHE_DIR` | `/data/ai-models` |
 | `VAULT_FAILURE_MODEL_DIR` | `/data/failure-model` |
@@ -302,6 +304,22 @@ at it; `docker-compose.advanced.yml` shows each one, commented out.
 
 An empty value means the default. **Move `VAULT_DATA_DIR` and
 `VAULT_STAGING_DIR` together**, onto the same mount; see below for why.
+
+### Incremental backup storage
+
+The full image includes Rustic 0.12.1. Lite installations retain standalone
+archives. For [incremental backups](disaster-recovery.md#incremental-backups),
+mount a dedicated disk outside the managed folders, for example at
+`/mnt/backups`, and set `VAULT_RUSTIC_ROOT=/mnt/backups`. Provision that
+mount with permissions for the service user before starting PrintStash.
+An override outside the data root is managed by the operator. Make sure a
+missing host mount prevents startup. A second folder on the same disk cannot
+protect you from disk failure.
+
+In a split deployment, use the same full image, key, storage paths, repository
+mounts and backup directory on the API and worker. Keep the backup directory
+persistent because it holds prepared exports and recovery receipts. Confirm
+you can prepare and download a snapshot before enabling a schedule.
 
 ### Hard-linked imports
 
@@ -825,7 +843,7 @@ toolpaths. Optional multi-angle previews default to disabled; ordinary thumbnail
 
 Settings → Previews offers one thumbnail (the default), four consistent oblique
 views, or oblique views plus top and bottom. Multi-angle views render in the
-same pass as the cover, at the Model image quality setting, and need mesh
+same pass as the cover, at the Image quality setting, and need mesh
 processing enabled. Changing the angle selection
 regenerates existing view sets in the background. Single-thumbnail mode hides
 existing extra views without deleting them.

@@ -165,7 +165,7 @@ function EditFields({
         />
       ) : addingSource ? (
         <div className="space-y-1.5">
-          <label className="block space-y-1.5 text-sm font-medium">
+          <label className="field-label">
             {uiText("Source link")}
             <Input
               type="url"
@@ -190,7 +190,7 @@ function EditFields({
         </div>
       ) : (
         <>
-          <label className="block space-y-1.5 text-sm font-medium">
+          <label className="field-label">
             {uiText("Name")}
             <Input
               ref={nameInput}

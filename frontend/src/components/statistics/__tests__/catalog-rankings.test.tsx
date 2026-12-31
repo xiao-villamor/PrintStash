@@ -19,8 +19,15 @@ function measured(values: Record<string, number>) {
   return Object.fromEntries(Object.entries(values).map(([name, value]) => [name, { value, n: 1 }]));
 }
 
-function rankings(range: StatsRange) {
-  return <CatalogRankings range={range} currency="EUR" fallback={<p>Legacy rankings</p>} />;
+function rankings(range: StatsRange, withoutModel: number | null = null) {
+  return (
+    <CatalogRankings
+      range={range}
+      currency="EUR"
+      withoutModel={withoutModel}
+      fallback={<p>Legacy rankings</p>}
+    />
+  );
 }
 
 function renderRankings(routes: RouteTable = {}) {
@@ -71,6 +78,33 @@ function firstRow(table: HTMLElement) {
 }
 
 describe("CatalogRankings", () => {
+  it("counts prints without a Model beside an empty Model ranking", async () => {
+    renderApp(rankings({ kind: "preset", preset: "30d" }, 3), {
+      routes: { "GET /api/v1/analytics/metrics/": report([]) },
+    });
+
+    const models = await screen.findByRole("region", { name: "Most printed Models" });
+    expect(models).toHaveTextContent("Completed prints without a Model in the library: 3");
+    expect(models).not.toHaveTextContent("No data for this period");
+  });
+
+  it("reads a short print time in seconds", async () => {
+    renderRankings({
+      [`${METRICS}/collection_totals`]: report(
+        [
+          {
+            keys: { collection_id: 3 },
+            n: 1,
+            values: measured({ completed: 1, print_hours: 57 / 3600 }),
+          },
+        ],
+        { collections: { "3": "Brackets" } },
+      ),
+    });
+
+    expect(firstRow(await rankingTable("Top collections"))).toMatch(/57s/);
+  });
+
   it("names the most printed Models", async () => {
     renderRankings();
 
@@ -263,14 +297,14 @@ describe("A ranking larger than the rows it reads", () => {
       }),
     );
 
-    await sortCollections("Cost");
+    await sortCollections("Filament cost");
 
     await waitFor(async () =>
       expect(await collectionNames()).toEqual(["Folder 90", "Folder 80", "Folder 70"]),
     );
     expect(orders).toEqual(["total_cost desc"]);
-    expect(screen.getByText("Top 8 of 25000 by Cost")).toBeVisible();
-    expect(screen.getByRole("columnheader", { name: "Cost" })).toHaveAttribute(
+    expect(screen.getByText("Top 8 of 25000 by Filament cost")).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Filament cost" })).toHaveAttribute(
       "aria-sort",
       "descending",
     );
@@ -298,7 +332,7 @@ describe("A ranking larger than the rows it reads", () => {
         url.includes("sort_by") ? answer.promise : firstCollections(LEADERS),
     });
 
-    await sortCollections("Cost");
+    await sortCollections("Filament cost");
 
     expect((await collectionNames())[0]).toBe("Folder 1");
     answer.resolve(firstCollections([90]));
@@ -314,7 +348,7 @@ describe("A ranking larger than the rows it reads", () => {
       ),
     );
 
-    await sortCollections("Cost");
+    await sortCollections("Filament cost");
 
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect((await collectionNames())[0]).toBe("Folder 1");
@@ -333,13 +367,13 @@ describe("A ranking larger than the rows it reads", () => {
         return firstCollections(periods.size === 1 ? [90] : [77]);
       }),
     );
-    await sortCollections("Cost");
+    await sortCollections("Filament cost");
     await waitFor(async () => expect(await collectionNames()).toEqual(["Folder 90"]));
 
     rerender(rankings({ kind: "preset", preset: "90d" }));
 
     await waitFor(async () => expect(await collectionNames()).toEqual(["Folder 77"]));
-    expect(screen.getByText("Top 8 of 25000 by Cost")).toBeVisible();
+    expect(screen.getByText("Top 8 of 25000 by Filament cost")).toBeVisible();
   });
 });
 
@@ -349,7 +383,7 @@ describe("A ranking read whole", () => {
       [`${METRICS}/collection_totals`]: firstCollections([4, 9, 2], 3),
     });
 
-    await sortCollections("Cost");
+    await sortCollections("Filament cost");
 
     expect(await collectionNames()).toEqual(["Folder 9", "Folder 4", "Folder 2"]);
     expect(collectionReads(requests)).toHaveLength(1);

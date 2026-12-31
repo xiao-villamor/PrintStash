@@ -209,6 +209,12 @@ for published builds.
   and archive hash. Google Drive is beta and cannot prove an immutable delete,
   so automatic remote retention is disabled and its replicas never satisfy the
   independent S3 witness required for automatic Vault garbage collection.
+- [Incremental backups](disaster-recovery.md#incremental-backups) require the
+  full image, a local source Vault and a private staging copy of the library.
+  A snapshot can share data with many others. Its added bytes do not predict
+  how much space removing it would reclaim. Snapshot repositories do not
+  satisfy the independent backup rule for automatic Vault garbage collection.
+  Keep a qualifying conventional S3 archive for that purpose.
 - The built-in scheduler supports one opt-in backup per UTC day. It records the
   day's attempt before creating the archive so a failing destination cannot
   trigger an unbounded retry loop; operators should monitor backup availability
@@ -310,6 +316,11 @@ for published builds.
   libraries are not tested. The collection sidebar loads one level at a time,
   in pages. `GET /api/v1/collections` is deprecated and still returns the
   whole tree; API clients should use `GET /api/v1/collections/children`.
+- A file inside an archive or a Pending Import that matches one in Trash fails on its
+  own. Upload it directly to choose whether to restore it.
+- Deleting a collection does not name the Multipart Models that lose parts. Moving a Model
+  or a source file to Trash does.
+- The **Documents** filter shows up to 100 documents. Narrow the text to find the rest.
 - **Select all matching items** selects up to 250,000 items at once. A larger
   view asks you to narrow the search or the filters.
 - Metadata extraction is best for common G-code emitted by OrcaSlicer,
@@ -502,7 +513,9 @@ for published builds.
 - Automatic dispatch requires a provider that advertises both upload and start
   capabilities. Status/control-only integrations remain visible but are not
   eligible routing targets.
-- Maintenance windows are one-off. Recurring maintenance, deadlines,
+- Maintenance windows are one-off. [Care intervals](printer-maintenance.md) count
+  print hours and are the same on every printer; a care that is due does not plan a
+  window, stop jobs or send a notification. Recurring maintenance, deadlines,
   dependency graphs, production orders, and automatic print-failure recovery
   are not implemented.
 - Parts queued from a Multipart build start as soon as possible. The

@@ -214,31 +214,31 @@ jobs:
       matrix:
         include:
           # Mirror the PR partitions so expensive suites stay split under coverage.
-          - suite: unit
-            lane: full-ordinary
-          - suite: contract
-            lane: full-ordinary
           - suite: e2e-a
             lane: full-ordinary
           - suite: e2e-b
             lane: full-ordinary
-          - suite: integration-api-routes
+          - suite: integration-domains-b
             lane: full-ordinary
-          - suite: integration-api-domains
-            lane: full-ordinary
-          - suite: integration-migrations-a
-            lane: full-ordinary
-          - suite: integration-migrations-b
-            lane: full-ordinary
-          - suite: integration-platform
+          - suite: contract
             lane: full-ordinary
           - suite: integration-library-media
             lane: full-ordinary
+          - suite: repository
+            lane: full-ordinary
           - suite: integration-administration
             lane: full-ordinary
-          - suite: integration-domains-b
+          - suite: integration-migrations-b
             lane: full-ordinary
-          - suite: repository
+          - suite: integration-migrations-a
+            lane: full-ordinary
+          - suite: integration-platform
+            lane: full-ordinary
+          - suite: unit
+            lane: full-ordinary
+          - suite: integration-api-domains
+            lane: full-ordinary
+          - suite: integration-api-routes
             lane: full-ordinary
           - suite: services-postgres-migrations-a
             lane: full-resources
@@ -300,6 +300,9 @@ jobs:
           python-version: "3.14.10"
       - name: Install backend dependencies
         run: uv sync --extra dev --extra full --frozen
+      - name: Install the Rustic release the image pins
+        working-directory: .
+        run: bash scripts/install-rustic.sh "$RUNNER_TEMP/rustic"
       - name: Prepare PID namespace qualification
         run: bash ../scripts/prepare-ci-pid-namespace.sh prepare
       - name: Test backend
@@ -636,6 +639,8 @@ jobs:
       - name: Install backend
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen
+      - name: Install the Rustic release the image pins
+        run: bash scripts/install-rustic.sh "$RUNNER_TEMP/rustic"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10

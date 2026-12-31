@@ -5,6 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Cover } from "@/components/multipart-model-presentation";
 import type { ModelListItem } from "@/types";
 
+function showNewestPart(part: HTMLLIElement | null) {
+  const row = part?.parentElement;
+  if (row) row.scrollLeft = row.scrollWidth;
+}
+
 export function MultipartPartsSummary({
   models,
   limit,
@@ -31,19 +36,27 @@ export function MultipartPartsSummary({
         </p>
       </div>
       {models.length === 0 ? (
-        <p className="px-3 py-4 text-sm text-muted-foreground">{t("multipart.noPartsPicked")}</p>
+        <p className="flex h-21 items-center px-3 text-sm text-muted-foreground">
+          {t("multipart.noPartsPicked")}
+        </p>
       ) : (
-        <ul className="grid max-h-44 gap-2 overflow-y-auto p-2 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="flex h-21 items-start gap-2 overflow-x-auto overflow-y-hidden p-2">
           {models.map((model) => (
             <li
               key={model.id}
-              className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card p-1.5 pr-1"
+              ref={showNewestPart}
+              className="flex w-60 shrink-0 items-center gap-2 rounded-lg border border-border bg-card p-1.5 pr-1"
             >
               <span className="library-preview h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-border">
                 <Cover src={model.thumbnail_url} alt="" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{model.name}</span>
+                <span
+                  className="line-clamp-2 break-words text-field font-medium leading-tight"
+                  title={model.name}
+                >
+                  {model.name}
+                </span>
                 <span className="block truncate text-xs text-muted-foreground">
                   {model.collection_label ?? t("multipart.vaultOnly")}
                 </span>
@@ -57,7 +70,7 @@ export function MultipartPartsSummary({
                 aria-label={t("multipart.removePickedModel", { name: model.name })}
                 onClick={() => onRemove(model.id)}
               >
-                <X className="h-3.5 w-3.5" aria-hidden />
+                <X className="h-4 w-4" aria-hidden />
               </Button>
             </li>
           ))}

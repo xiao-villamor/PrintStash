@@ -16,6 +16,7 @@ from app.db.models import (
     CollectionRole,
     Document,
     File,
+    FileRevisionStatus,
     FileType,
     MultipartModel,
     MultipartModelChoice,
@@ -957,6 +958,37 @@ class TestMultipartModels:
             ("Short handle", 1, 1),
             ("Long handle", 1, 0),
         ]
+
+    def test_a_member_counts_its_validated_gcode_apart(
+        self, client, auth_headers, make_model, make_file
+    ) -> None:
+        member = make_model("Mixed revisions")
+        for status in (
+            None,
+            FileRevisionStatus.NEEDS_TEST,
+            FileRevisionStatus.KNOWN_GOOD,
+        ):
+            make_file(member, file_type=FileType.GCODE, status=status)
+        make_file(
+            member,
+            file_type=FileType.GCODE,
+            status=FileRevisionStatus.KNOWN_GOOD,
+            trashed=True,
+        )
+
+        created = client.post(
+            "/api/v1/multipart-models",
+            headers=auth_headers,
+            json={
+                "name": "Validated set",
+                "parts": [{"name": "Base", "choices": [{"model_id": member.id}]}],
+            },
+        )
+
+        assert created.status_code == 201, created.text
+        [shown] = created.json()["parts"][0]["models"]
+        assert shown["gcode_revision_count"] == 3
+        assert shown["known_good_revision_count"] == 1
 
     def test_metadata_patch_is_returned_by_searchable_list(
         self, client, auth_headers
@@ -1930,6 +1962,7 @@ class TestMultipartModels:
             "thumbnail_url": None,
             "source_file_count": 0,
             "gcode_revision_count": 0,
+            "known_good_revision_count": 0,
             "available": False,
         }
 
@@ -2136,6 +2169,66 @@ class TestMultipartModels:
 
         assert detail["parts"][0]["models"][0]["available"] is False
         assert detail["part_count"] == 1
+
+    @pytest.mark.parametrize("read", ["detail", "list"])
+    def test_counts_available_parts_apart_from_the_total(
+        self, client, auth_headers, db_session, make_model, read
+    ) -> None:
+        models = [make_model(name) for name in ("Base", "Lid", "Hinge")]
+        created = client.post(
+            "/api/v1/multipart-models",
+            headers=auth_headers,
+            json={
+                "name": "Box",
+                "parts": [
+                    {"name": model.name, "choices": [{"model_id": model.id}]}
+                    for model in models
+                ],
+            },
+        )
+        assert created.status_code == 201, created.text
+
+        def counts() -> tuple[int, int]:
+            path = f"/{created.json()['id']}" if read == "detail" else ""
+            body = client.get(
+                f"/api/v1/multipart-models{path}", headers=auth_headers
+            ).json()
+            item = body if read == "detail" else body[0]
+            return item["available_part_count"], item["part_count"]
+
+        before = counts()
+        trashed = client.delete(f"/api/v1/models/{models[1].id}", headers=auth_headers)
+        assert trashed.status_code < 300, trashed.text
+        withdrawn = counts()
+        restored = client.post(
+            f"/api/v1/models/{models[1].id}/restore", headers=auth_headers
+        )
+        assert restored.status_code < 300, restored.text
+
+        assert [before, withdrawn, counts()] == [(3, 3), (2, 3), (3, 3)]
+
+    def test_a_part_with_one_usable_choice_stays_available(
+        self, client, auth_headers, make_model
+    ) -> None:
+        kept, removed = make_model("Kept"), make_model("Removed")
+        client.post(
+            "/api/v1/multipart-models",
+            headers=auth_headers,
+            json={
+                "name": "Choices",
+                "parts": [
+                    {
+                        "name": "Panel",
+                        "choices": [{"model_id": kept.id}, {"model_id": removed.id}],
+                    }
+                ],
+            },
+        )
+        client.delete(f"/api/v1/models/{removed.id}", headers=auth_headers)
+
+        listed = client.get("/api/v1/multipart-models", headers=auth_headers).json()
+
+        assert listed[0]["available_part_count"] == 1
 
     def test_delete_preserves_member_files(
         self, client, auth_headers, make_model, make_file, db_session

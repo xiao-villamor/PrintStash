@@ -25,7 +25,7 @@
 .printer-reference-row h3 {
   margin: 0;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -112,5 +112,5 @@
 }
 .printer-maintenance-reference .fleet-plain-row h3 {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
 }

@@ -107,6 +107,9 @@ def remote(api, e2e_db, monkeypatch):
             user, capabilities, PrintStashOAuth("https://other.example.test/mcp")
         ),
         "unlinked": issue(other, ["printstash:read"]),
+        "camera-reader": issue(
+            printer_user, ["printstash:read", "printstash:printers:camera"]
+        ),
         "printer-reader": issue(
             printer_user, ["printstash:read", "printstash:printers:read"]
         ),
@@ -224,6 +227,7 @@ class TestRemoteMcp:
             "printstash:printers:queue",
             "printstash:printers:control",
             "printstash:dashboards",
+            "printstash:printers:camera",
         }
 
     async def test_printer_list_obeys_oauth_scopes(self, remote):
@@ -1169,11 +1173,31 @@ class TestRemoteMcp:
             "upload_revision",
             model_id=model.id,
             filename="comb.gcode",
-            content_base64=content,
+            content_base64=base64.b64encode(GCODE + b"G1 X2 Y2 E2\n").decode(),
         )
 
         assert first["structuredContent"]["gcode_revision_number"] == 1
         assert second["structuredContent"]["gcode_revision_number"] == 2
+
+    async def test_rejects_repeated_revision_bytes(
+        self, library_tool, e2e_db, local_storage
+    ):
+        model = build_model(e2e_db, "Cable comb")
+        upload = {
+            "model_id": model.id,
+            "filename": "comb.gcode",
+            "content_base64": base64.b64encode(GCODE).decode(),
+        }
+        first = await library_tool("upload_revision", **upload)
+        assert not first.get("isError"), first
+
+        again = await library_tool("upload_revision", **upload)
+
+        assert again["isError"]
+        assert "409" in again["content"][0]["text"]
+        saved = await library_tool("get_model", model_id=model.id)
+        (revision,) = saved["structuredContent"]["files"]
+        assert revision["id"] == first["structuredContent"]["file_id"]
 
     async def test_accepts_gcode_over_inline_size_limit(
         self, library_tool, api, e2e_db, local_storage
@@ -2347,6 +2371,32 @@ class TestRemoteConsent:
         assert shown.status_code == 200
         return shown
 
+    async def test_monitoring_omits_camera_access_on_refresh(self, remote, api):
+        client_id, url = await self.request_access(
+            remote,
+            scope="printstash:read printstash:printers:read printstash:printers:camera printstash:printers:queue printstash:admin",
+        )
+        shown = await self.review(remote, api, url)
+        assert "View private camera snapshots" in shown.text
+        assert "oauth.monitorAccess" in shown.text
+        async with remote() as client:
+            response = await client.post(
+                url,
+                params={"decision": "read_only"},
+                headers={"Origin": ISSUER, "Cookie": shown.request.headers["Cookie"]},
+            )
+            code = parse_qs(urlsplit(response.headers["location"]).query)["code"][0]
+        provider = PrintStashOAuth(RESOURCE)
+        registration = await provider.get_client(client_id)
+        authorization = await provider.load_authorization_code(registration, code)
+        tokens = await provider.exchange_authorization_code(registration, authorization)
+        refresh = await provider.load_refresh_token(registration, tokens.refresh_token)
+        rotated = await provider.exchange_refresh_token(registration, refresh, [])
+        assert set(rotated.scope.split()) == {
+            "printstash:read",
+            "printstash:printers:read",
+        }
+
     async def test_groups_permissions_by_what_they_reach(self, remote, api):
         _, url = await self.request_access(
             remote, scope="printstash:printers:queue printstash:read"
@@ -2571,3 +2621,211 @@ class TestRemotePrintOptions:
         else:
             assert ranked["options"] == []
             assert ranked["excluded"] == {"plate_selection_required": 1}
+
+
+@pytest.mark.asyncio
+class TestBotWorkflows:
+    @pytest.mark.parametrize("bearer", ["printer-reader", "read-only", "camera-reader"])
+    async def test_reader_discovers_only_granted_tools(self, remote, bearer):
+        response = await call(remote, "tools/list", bearer=bearer)
+        listed = response.json()["result"]["tools"]
+        names = {tool["name"] for tool in listed}
+        assert "search_models" in names
+        assert ("list_print_alerts" in names) == (bearer == "printer-reader")
+        assert ("get_camera_snapshot" in names) == (bearer == "camera-reader")
+        assert not names.intersection(
+            {
+                "get_vault_settings",
+                "get_upload_status",
+                "get_print_statistics",
+                "get_filament_inventory",
+            }
+        )
+        assert all(tool["annotations"]["readOnlyHint"] for tool in listed)
+
+    async def test_alert_cursor_resumes_within_a_timestamp(
+        self, remote, printer_workflow, e2e_db
+    ):
+        _, printer, artifact = printer_workflow
+        ended = utcnow().replace(tzinfo=None)
+        hidden = build_printer(e2e_db, "Other room")
+        failed = build_print_job(
+            e2e_db,
+            artifact,
+            printer=printer,
+            state=PrintJobState.FAILED,
+            finished_at=ended,
+            error="dispatch_outcome_unknown",
+        )
+        build_print_job(
+            e2e_db,
+            artifact,
+            printer=hidden,
+            state=PrintJobState.FAILED,
+            finished_at=ended,
+        )
+        done = build_print_job(
+            e2e_db,
+            artifact,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            finished_at=ended,
+        )
+
+        async def page(offset):
+            result = await printer_tool(
+                remote,
+                "list_print_alerts",
+                bearer="printer-reader",
+                after=ended.isoformat() + "Z",
+                after_job_id=offset,
+                limit=1,
+            )
+            return result["structuredContent"]
+
+        first = await page(0)
+        assert first["has_more"]
+        assert first["alerts"][0]["job_id"] == failed.id
+        assert first["alerts"][0]["outcome_unknown"]
+        second = await page(failed.id)
+        assert not second["has_more"]
+        assert second["alerts"][0]["job_id"] == done.id
+        assert not second["alerts"][0]["outcome_unknown"]
+        assert (await page(done.id))["alerts"] == []
+
+    async def test_alerts_require_printer_read(self, library_tool):
+        result = await library_tool("list_print_alerts", after=utcnow().isoformat())
+        assert "403" in result["content"][0]["text"]
+
+    @pytest.fixture
+    def camera(self, e2e_db, printer_workflow):
+        from tests.factories.credentials import build_printer_camera
+
+        _, printer, _ = printer_workflow
+        return build_printer_camera(e2e_db, printer.id)
+
+    async def test_camera_lists_only_public_labels(
+        self, library_tool, e2e_db, printer_workflow, camera
+    ):
+        from tests.factories import grant_camera_role
+
+        user, printer, _ = printer_workflow
+        grant_camera_role(e2e_db, user, printer)
+        result = await library_tool(
+            "list_printer_cameras", bearer="camera-reader", printer_id=printer.id
+        )
+        assert result["structuredContent"]["cameras"] == [
+            {"id": str(camera.id), "name": camera.name, "is_primary": camera.is_primary}
+        ]
+
+    async def test_snapshot_is_a_timestamped_mcp_image(
+        self, library_tool, e2e_db, printer_workflow, camera, monkeypatch
+    ):
+        from app.modules.printing.camera_media.frames import image_frame
+        from tests.factories import grant_camera_role
+        from tests.factories.print_photos import jpeg_bytes
+
+        user, printer, _ = printer_workflow
+        grant_camera_role(e2e_db, user, printer)
+        frame = image_frame(jpeg_bytes())
+        monkeypatch.setattr(
+            app.state,
+            "camera_capture",
+            SimpleNamespace(frame=AsyncMock(return_value=frame)),
+            raising=False,
+        )
+        result = await library_tool(
+            "get_camera_snapshot",
+            bearer="camera-reader",
+            printer_id=printer.id,
+            camera_id=str(camera.id),
+        )
+        stamp, image = result["content"]
+        assert frame.captured_at.isoformat() in stamp["text"]
+        assert image["type"] == "image"
+        assert image["mimeType"] == frame.media_type
+        assert base64.b64decode(image["data"]) == frame.data
+
+    @pytest.mark.parametrize("bearer", ["printer-reader", "camera-reader"])
+    async def test_camera_requires_both_grants(
+        self, library_tool, printer_workflow, camera, bearer, monkeypatch, e2e_db
+    ):
+        from tests.factories import grant_camera_role
+
+        user, printer, _ = printer_workflow
+        if bearer == "printer-reader":
+            grant_camera_role(e2e_db, user, printer)
+        capture = AsyncMock()
+        monkeypatch.setattr(app.state, "camera_capture", capture, raising=False)
+        result = await library_tool(
+            "get_camera_snapshot",
+            bearer=bearer,
+            printer_id=printer.id,
+            camera_id=str(camera.id),
+        )
+        assert "403" in result["content"][0]["text"]
+        capture.frame.assert_not_called()
+
+    async def test_url_capture_survives_reconnect(self, library_tool):
+        request = {"url": "https://8.8.8.8/bracket.stl", "on_ready": "review"}
+        result = await library_tool("import_model_url", **request)
+        item = result["structuredContent"]
+        assert item["state"] == "captured"
+        status = await library_tool("get_import_status", item_id=item["id"])
+        assert status["structuredContent"] == item
+        repeated = await library_tool("import_model_url", **request)
+        assert "409" in repeated["content"][0]["text"]
+
+    @pytest.mark.parametrize(
+        ("bearer", "url", "status"),
+        [
+            ("read-only", "https://8.8.8.8/file.stl", "403"),
+            ("valid", "http://127.0.0.1/file.stl", "400"),
+            ("valid", "https://user:pass@example.com/model", "400"),
+        ],
+    )
+    async def test_url_capture_refuses_unsafe_requests(
+        self, library_tool, bearer, url, status
+    ):
+        result = await library_tool("import_model_url", bearer=bearer, url=url)
+        assert status in result["content"][0]["text"]
+
+    async def test_admin_upload_cannot_read_another_owners_import(
+        self, library_tool, e2e_db
+    ):
+        from tests.factories.capture import build_inbox_item
+
+        item = build_inbox_item(e2e_db, build_user(e2e_db, "another-import-owner"))
+        result = await library_tool("get_import_status", item_id=item.id)
+        assert "404" in result["content"][0]["text"]
+
+    async def test_import_needs_a_destination(self, library_tool):
+        result = await library_tool(
+            "import_model_url", url="https://example.com/model.stl", on_ready="import"
+        )
+        assert "destination collection" in result["content"][0]["text"]
+
+    async def test_records_the_chosen_auto_import_destination(
+        self, library_tool, e2e_db
+    ):
+        collection = build_collection(e2e_db, "Incoming")
+        item = await library_tool(
+            "import_model_url",
+            url="https://8.8.8.8/model.stl",
+            collection_id=collection.id,
+            on_ready="import",
+        )
+        current = await library_tool(
+            "get_import_status", item_id=item["structuredContent"]["id"]
+        )
+        assert current["structuredContent"]["target_collection_id"] == collection.id
+        assert current["structuredContent"]["on_ready"] == "import"
+
+    @pytest.mark.parametrize(
+        "after", ["2026-01-01T10:00:00", "0001-01-01T00:00:00+05:00"]
+    )
+    async def test_alerts_reject_ambiguous_instants(self, library_tool, after):
+        result = await library_tool(
+            "list_print_alerts", bearer="printer-reader", after=after
+        )
+        assert result["isError"]

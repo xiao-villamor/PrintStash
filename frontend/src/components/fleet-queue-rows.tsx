@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/ui/empty-state";
 import { memo } from "react";
 import { ArrowDown, ArrowUp, FileBox, Layers3, Pencil, Trash2 } from "lucide-react";
 
@@ -10,14 +11,21 @@ import { printErrorText } from "@/features/printers/print-error";
 import { upcomingStart, waitsForStart } from "@/features/printers/start-schedule";
 import { knownUiText, uiText } from "@/lib/locale";
 import { isFileRefusal, queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
-import { hasUnknownOutcome } from "@/lib/print-outcome";
-import { blockedReasonText } from "@/features/printers/routing-hold";
-import type { visibleQueue } from "@/lib/queue-lanes";
+import {
+  OUTCOME_LABELS,
+  overruledReport,
+  shownOutcome,
+  type ShownOutcome,
+} from "@/features/printers/outcomes";
+import { blockedReasonText, waitingForPrinter } from "@/features/printers/routing-hold";
+import { jobsToTellApart, jobTitle } from "@/lib/queue-job-name";
+import { placeInLine, type visibleQueue } from "@/lib/queue-lanes";
 import type { PrinterRead, PrintJobRead } from "@/types";
 
 /** The waiting jobs. Live progress of an active print must not redraw them. */
 export const WaitingJobs = memo(function WaitingJobs({
   emptyState,
+  emptyHelp,
   emptyAction,
   queue,
   printers,
@@ -31,6 +39,7 @@ export const WaitingJobs = memo(function WaitingJobs({
   onDelete,
 }: {
   emptyState: string;
+  emptyHelp?: string;
   emptyAction: React.ReactNode;
   queue: ReturnType<typeof visibleQueue>;
   printers: Map<number, PrinterRead>;
@@ -51,17 +60,18 @@ export const WaitingJobs = memo(function WaitingJobs({
   return (
     <QueueSection
       emptyState={emptyState}
+      emptyHelp={emptyHelp}
       emptyAction={emptyAction}
       title={uiText("Queued")}
       jobs={queue.jobs}
       printers={printers}
       busy={busy}
       batchAction={startAction}
-      position={(index) => queue.indices[index] + 1}
+      place={(job, index) => placeInLine(queue.indices[index] + 1, job.id === queue.first)}
       actions={(job, index) => {
         const laneIndex = queue.indices[index];
         const laneSize = queue.sizes[job.priority ?? "normal"];
-        const name = { value1: job.display_name };
+        const name = { value1: jobTitle(job) };
         return (
           <>
             <div className="queue-register-decisions">
@@ -76,7 +86,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id || laneIndex === 0}
               onClick={() => move(job, laneIndex)}
             >
-              <ArrowUp className="h-3.5 w-3.5" />
+              <ArrowUp className="h-4 w-4" />
             </Button>
             <Button
               variant="ghost"
@@ -85,7 +95,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id || laneIndex === laneSize - 1}
               onClick={() => move(job, laneIndex + 2)}
             >
-              <ArrowDown className="h-3.5 w-3.5" />
+              <ArrowDown className="h-4 w-4" />
             </Button>
             <Button
               variant="ghost"
@@ -94,7 +104,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id}
               onClick={() => onEdit(job)}
             >
-              <Pencil className="h-3.5 w-3.5" />
+              <Pencil className="h-4 w-4" />
             </Button>
             <Button
               variant="ghost"
@@ -103,7 +113,7 @@ export const WaitingJobs = memo(function WaitingJobs({
               disabled={busy === job.id}
               onClick={() => onDelete(job)}
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-4 w-4" />
             </Button>
           </>
         );
@@ -128,7 +138,7 @@ export function StartNowButton({
       size="sm"
       aria-label={
         job.batch_id == null
-          ? uiText("fleet.start.nowNamed", { name: job.display_name })
+          ? uiText("fleet.start.nowNamed", { name: jobTitle(job) })
           : uiText("fleet.start.nowBatch", { id: job.batch_id })
       }
       disabled={disabled}
@@ -139,7 +149,21 @@ export function StartNowButton({
   );
 }
 
+const ENDED: ReadonlySet<ShownOutcome> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "unknown",
+  "sent",
+]);
+
 function QueueJobState({ job, printer }: { job: PrintJobRead; printer: PrinterRead | undefined }) {
+  const waiting =
+    job.state === "queued" && !job.hold_reason
+      ? waitingForPrinter(job.blocked_reason, printer)
+      : null;
+  const shown = shownOutcome(job);
+  const reported = overruledReport(job);
   return (
     <div
       className="queue-register-state"
@@ -149,22 +173,25 @@ function QueueJobState({ job, printer }: { job: PrintJobRead; printer: PrinterRe
         job.blocked_reason ||
         job.operator_gate_state === "pending"
           ? "held"
-          : job.state
+          : shown
       }
     >
       <strong>
         <i />
         <span className="first-letter:uppercase">
-          {hasUnknownOutcome(job) ? uiText("Print outcome unknown") : knownUiText(job.state)}
+          {ENDED.has(shown)
+            ? uiText(OUTCOME_LABELS[shown])
+            : (waiting?.title ?? knownUiText(job.state))}
         </span>
       </strong>
+      {reported && <small>{reported}</small>}
       {job.state === "queued" && upcomingStart(job.scheduled_start_at) && (
         <small>{upcomingStart(job.scheduled_start_at)}</small>
       )}
       {job.stock_held && <small>{uiText("fleet.reservations.held")}</small>}
       {job.hold_reason && <small>{queueHoldLabel(job.hold_reason)}</small>}
       {job.blocked_reason && (
-        <small>{blockedReasonText(job.blocked_reason, printer?.status)}</small>
+        <small>{waiting?.detail ?? blockedReasonText(job.blocked_reason, printer?.status)}</small>
       )}
       {job.error && (job.state === "failed" || isFileRefusal(job.error)) && (
         <small className="wrap-anywhere">{printErrorText(job.error)}</small>
@@ -186,24 +213,26 @@ function QueueJobState({ job, printer }: { job: PrintJobRead; printer: PrinterRe
 export function QueueSection({
   title,
   emptyState,
+  emptyHelp,
   emptyAction,
   jobs,
   printers,
   busy,
   actions,
   batchAction,
-  position,
+  place,
   focusRow,
 }: {
   title: string;
   emptyState: string;
+  emptyHelp?: string;
   emptyAction: React.ReactNode;
   jobs: PrintJobRead[];
   printers: Map<number, PrinterRead>;
   busy: number | null;
   actions?: (job: PrintJobRead, index: number) => React.ReactNode;
   batchAction?: (firstWaiting: PrintJobRead) => React.ReactNode;
-  position?: (index: number) => number;
+  place?: (job: PrintJobRead, index: number) => string;
   focusRow?: (element: HTMLDivElement | null) => void;
 }) {
   useUiLocale();
@@ -216,6 +245,7 @@ export function QueueSection({
       return result;
     }, new Map<string, Array<{ job: PrintJobRead; index: number }>>()),
   );
+  const sameModel = jobsToTellApart(jobs);
   const row = (job: PrintJobRead, index: number) => (
     <div
       key={job.id}
@@ -225,26 +255,25 @@ export function QueueSection({
     >
       <div className="queue-register-name">
         <span className="queue-file-mark">
-          <FileBox size={17} />
+          <FileBox className="size-4" />
         </span>
         <div>
           <strong title={job.display_name}>
-            {job.display_name}
+            {jobTitle(job)}
             {job.copy_index != null
               ? uiText(" · copy {value1}", { value1: String(job.copy_index) })
               : ""}
           </strong>
           <small>
-            {position
-              ? uiText("Position {value1}", { value1: String(position(index)) })
-              : "#" + job.id}
+            {place ? place(job, index) : "#" + job.id}
             {job.priority && job.priority !== "normal" && ` · ${knownUiText(job.priority)}`}
             {job.plate_index != null && " · " + uiText("Sliced plate") + " " + job.plate_index}
+            {sameModel.has(job.id) && ` · ${job.display_name}`}
           </small>
         </div>
       </div>
       <div className="queue-register-destination">
-        <Printer3D size={15} />
+        <Printer3D className="size-4" />
         <div>
           <strong>
             {job.printer_id
@@ -289,17 +318,19 @@ export function QueueSection({
         <div className="queue-register-entries">
           {jobs.length ? (
             <div className="queue-register-columns" aria-hidden="true">
-              <span>{uiText("Revision")}</span>
+              <span>{uiText("Model")}</span>
               <span>{uiText("Destination")}</span>
               <span>{uiText("Status")}</span>
               <span>{uiText("Actions")}</span>
             </div>
           ) : (
-            <div className="queue-register-empty">
-              <Layers3 size={22} />
-              <strong>{emptyState}</strong>
-              {emptyAction}
-            </div>
+            <EmptyState
+              icon={Layers3}
+              title={emptyState}
+              description={emptyHelp}
+              action={emptyAction}
+              className="py-10"
+            />
           )}
           {groups.map(([key, entries]) =>
             entries[0].job.batch_id == null ? (

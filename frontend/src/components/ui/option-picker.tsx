@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -10,6 +10,7 @@ interface Option<T> {
   value: T;
   label: string;
   description?: string;
+  badge?: ReactNode;
   disabled?: boolean;
 }
 
@@ -95,8 +96,8 @@ export function OptionPicker<T extends string | number>(props: OptionPickerProps
   }
 
   return (
-    <div className="min-w-0 space-y-1">
-      <label htmlFor={id} className="block text-sm font-medium">
+    <div className="min-w-0 space-y-1.5">
+      <label htmlFor={id} className="block text-field font-medium">
         {label}
       </label>
       <DropdownMenu
@@ -124,10 +125,14 @@ export function OptionPicker<T extends string | number>(props: OptionPickerProps
           >
             <span
               id={`${id}-selection`}
-              className="min-w-0 flex-1 truncate text-left"
-              title={selectionLabel}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
             >
-              {other?.selected ? other.label : (selectionLabel ?? placeholder ?? uiText("Select"))}
+              <span className="min-w-0 truncate" title={selectionLabel}>
+                {other?.selected
+                  ? other.label
+                  : (selectionLabel ?? placeholder ?? uiText("Select"))}
+              </span>
+              {selected.length === 1 && selected[0].badge}
             </span>
             <ChevronDown size={16} className="shrink-0 text-muted-foreground" aria-hidden />
           </Button>
@@ -184,7 +189,8 @@ export function OptionPicker<T extends string | number>(props: OptionPickerProps
                   </small>
                 )}
               </span>
-              {isSelected(option.value) && <Check size={15} className="shrink-0" aria-hidden />}
+              {option.badge}
+              {isSelected(option.value) && <Check size={16} className="shrink-0" aria-hidden />}
             </button>
           ))}
         </div>
@@ -204,7 +210,7 @@ export function OptionPicker<T extends string | number>(props: OptionPickerProps
               }}
             >
               {other.label}
-              {other.selected && <Check size={15} aria-hidden />}
+              {other.selected && <Check className="size-4" aria-hidden />}
             </button>
           </div>
         )}

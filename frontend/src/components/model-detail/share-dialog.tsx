@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { NewShareLink, ShareLinkAccess } from "@/components/share-link";
 import { copyReached, shareUrl } from "@/lib/share-link";
-import { ChoiceField } from "./choice-field";
+import { ChoiceField } from "@/components/ui/choice-field";
 import { Localized } from "@/components/ui/localized";
 
 type ShareDialogProps = {

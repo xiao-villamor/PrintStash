@@ -101,6 +101,7 @@ function aMultipartSet(override: Partial<MultipartModelListItem> = {}): Multipar
     collection_id: null,
     collection_label: null,
     part_count: 2,
+    available_part_count: 2,
     model_count: 2,
     guide_count: 0,
     cover_model_id: 1,
@@ -143,6 +144,7 @@ function aSavedView(override: Partial<SavedViewRead> = {}): SavedViewRead {
     id: 1,
     name: "PETG only",
     filters: EMPTY_VIEW_FILTERS,
+    destination: "library",
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     ...override,
@@ -296,6 +298,7 @@ function renderVault(
         ...collectionTreeRoutes(collections),
         ...outlinerRoutes(collections, [], multipartModels),
         "GET /api/v1/tags": json(tags),
+        "POST /api/v1/models/batch/trash-impact": json({ multipart_models: [] }),
         ...routes,
       },
       routerRoutes: withDetailRoute
@@ -383,6 +386,10 @@ async function openFilters() {
     await userEvent.click(screen.getAllByRole("button", { name: /^Filters(?: \d+)?$/ }).at(-1)!);
   }
   expect(await screen.findByRole("searchbox", { name: "Search filters or values…" })).toBeVisible();
+}
+
+function vaultParams() {
+  return new URL(screen.getByTestId("vault-location").textContent ?? "", "http://x").searchParams;
 }
 
 async function pageHeading(name: string) {
@@ -1200,6 +1207,51 @@ describe("ModelBrowser", () => {
       expect(whole).toEqual([]);
     });
 
+    it.each([
+      { from: "here", shown: "This folder only", pick: "With subfolders", to: "all" },
+      { from: "all", shown: "With subfolders", pick: "This folder only", to: "here" },
+    ])("offers $pick while showing $shown", async ({ from, shown, pick, to }) => {
+      const user = userEvent.setup();
+      const { requests } = renderVault({
+        at: `/?c=parts&scope=${from}`,
+        collections: [
+          aCollection({ id: 1, name: "Parts", path: "parts" }),
+          aCollection({ id: 2, name: "Brackets", path: "parts/brackets", parent_id: 1 }),
+        ],
+        models: [aModelListItem({ name: "Benchy", collection: "parts", collection_id: 1 })],
+      });
+      const main = within(screen.getByRole("main"));
+      const scope = await main.findByRole("combobox", { name: "Subfolders" });
+      await waitFor(() => expect(scope).toBeEnabled());
+      expect(scope).toHaveDisplayValue(shown);
+      await user.selectOptions(scope, pick);
+      await waitFor(() => expect(scope).toHaveValue(to));
+      await waitFor(() =>
+        expect(
+          requests()
+            .map((call) => new URL(call.url, "http://test"))
+            .filter((url) => url.pathname === "/api/v1/models/browse")
+            .at(-1)
+            ?.searchParams.get("direct"),
+        ).toBe(to === "here" ? "true" : null),
+      );
+    });
+
+    it("heads the folders of a collection with their number", async () => {
+      renderVault({
+        at: "/?c=parts",
+        collections: [
+          aCollection({ id: 1, name: "Parts", path: "parts" }),
+          aCollection({ id: 2, name: "Brackets", path: "parts/brackets", parent_id: 1 }),
+          aCollection({ id: 3, name: "Hinges", path: "parts/hinges", parent_id: 1 }),
+        ],
+        models: [aModelListItem({ name: "Benchy", collection: "parts", collection_id: 1 })],
+      });
+      const main = within(screen.getByRole("main"));
+      expect(await main.findByRole("heading", { name: "Collections · 2" })).toBeInTheDocument();
+      expect(main.getByRole("region", { name: "Collections" })).toBeInTheDocument();
+    });
+
     it("shows server-provided folder identity on its card", async () => {
       renderVault({
         at: "/?scope=all",
@@ -1855,6 +1907,21 @@ describe("ModelBrowser", () => {
   });
 
   describe("the documents tab", () => {
+    it("asks for this folder's own documents when its scope says so", async () => {
+      const app = renderVault({
+        at: "/?c=parts&cid=1&v=docs&scope=here&q=ajuste",
+        collections: [aCollection()],
+      });
+
+      await waitFor(() => {
+        const request = app.requests().find(({ url }) => url.startsWith("/api/v1/documents"));
+        const query = new URL(request?.url ?? "", "http://x").searchParams;
+        expect(query.get("collection")).toBe("parts");
+        expect(query.get("direct")).toBe("true");
+        expect(query.get("q")).toBe("ajuste");
+      });
+    });
+
     it("follows the document tab through browser history", async () => {
       const user = userEvent.setup();
       renderVault({ historyProbe: true });
@@ -2460,7 +2527,9 @@ describe("ModelBrowser", () => {
           requests().some((request) => request.url.startsWith("/api/v1/collections/lookup")),
         ).toBe(true),
       );
-      const create = screen.getByRole("button", { name: "New collection" });
+      const create = within(screen.getByRole("main")).getByRole("button", {
+        name: "New collection",
+      });
       expect(create).toBeDisabled();
 
       pending.resolve(json({ collection: aCollectionNode(), ancestors: [] }));
@@ -2479,7 +2548,9 @@ describe("ModelBrowser", () => {
       await within(screen.getByRole("main")).findByText("Benchy");
 
       await waitForLibraryActions();
-      await user.click(screen.getByRole("button", { name: "New collection" }));
+      await user.click(
+        within(screen.getByRole("main")).getByRole("button", { name: "New collection" }),
+      );
       await user.type(
         within(screen.getByRole("dialog", { name: "New collection" })).getByRole("textbox", {
           name: "Name",
@@ -2515,7 +2586,9 @@ describe("ModelBrowser", () => {
       await within(screen.getByRole("main")).findByText("Benchy");
 
       await waitForLibraryActions();
-      await user.click(screen.getByRole("button", { name: "New collection" }));
+      await user.click(
+        within(screen.getByRole("main")).getByRole("button", { name: "New collection" }),
+      );
       await user.type(
         within(screen.getByRole("dialog", { name: "New collection" })).getByRole("textbox", {
           name: "Name",
@@ -2543,7 +2616,9 @@ describe("ModelBrowser", () => {
       await within(screen.getByRole("main")).findByText("Benchy");
 
       await waitForLibraryActions();
-      await user.click(screen.getByRole("button", { name: "New collection" }));
+      await user.click(
+        within(screen.getByRole("main")).getByRole("button", { name: "New collection" }),
+      );
 
       await user.click(screen.getByRole("button", { name: "Create collection" }));
 
@@ -2555,7 +2630,9 @@ describe("ModelBrowser", () => {
       renderVault({ models: [aModelListItem({ name: "Benchy" })] });
       await within(screen.getByRole("main")).findByText("Benchy");
       await waitForLibraryActions();
-      await user.click(screen.getByRole("button", { name: "New collection" }));
+      await user.click(
+        within(screen.getByRole("main")).getByRole("button", { name: "New collection" }),
+      );
 
       await user.click(screen.getByRole("button", { name: "Cancel" }));
 
@@ -3100,13 +3177,28 @@ describe("ModelBrowser", () => {
         expect(within(latest).getByText("Theirs")).toBeVisible();
         expect(screen.getByRole("textbox", { name: "Collection name" })).toHaveValue("Mine");
 
-        await user.click(within(latest).getByRole("button", { name: /Save my draft/ }));
+        await user.click(screen.getByRole("button", { name: /Save my draft/ }));
 
         expect(await pageHeading("Mine")).toBeVisible();
         expect(versions).toEqual([
           expect.stringMatching(new RegExp(`-v${drafted}"$`)),
           expect.stringMatching(/-v5"$/),
         ]);
+      });
+
+      it("returns to the typed name without saving it", async () => {
+        const { user, versions } = await draftOver({ name: "Theirs", path: "parts" });
+        await user.keyboard("{Enter}");
+        await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+        expect(await screen.findByRole("region", { name: "Your version" })).toHaveTextContent(
+          "Mine",
+        );
+
+        await user.click(screen.getByRole("button", { name: "Keep editing" }));
+
+        expect(screen.getByRole("textbox", { name: "Collection name" })).toHaveValue("Mine");
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(versions).toHaveLength(1);
       });
 
       it("gives up the typed name for the latest one", async () => {
@@ -3905,6 +3997,102 @@ describe("ModelBrowser", () => {
     });
   });
 
+  describe("saved views of a collection", () => {
+    const parts = aCollection();
+    const ofParts = {
+      ...EMPTY_VIEW_FILTERS,
+      collection: "parts",
+      collection_id: parts.id,
+      section: "documents" as const,
+      scope: "here" as const,
+      q: "ajuste",
+    };
+
+    async function openViews(view: SavedViewRead, routes: RenderAppOptions["routes"] = {}) {
+      const app = renderVault({
+        historyProbe: true,
+        models: [aModelListItem({ name: "Benchy" })],
+        collections: [parts],
+        routes: { "GET /api/v1/saved-views": json([view]), ...routes },
+      });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await waitForLibraryActions();
+      await userEvent.click(screen.getByRole("button", { name: /Saved views/ }));
+      return app;
+    }
+
+    it("opens the documents of its collection with their scope", async () => {
+      await openViews(aSavedView({ filters: ofParts, destination: "collection" }));
+
+      await userEvent.click(await screen.findByRole("button", { name: /^PETG only/ }));
+
+      await waitFor(() => expect(vaultParams().get("v")).toBe("docs"));
+      const at = vaultParams();
+      expect(at.get("cid")).toBe(String(parts.id));
+      expect(at.get("scope")).toBe("here");
+      expect(at.get("q")).toBe("ajuste");
+    });
+
+    it("duplicates the section with everything else it holds", async () => {
+      const app = await openViews(aSavedView({ filters: ofParts, destination: "collection" }), {
+        "POST /api/v1/saved-views": json(aSavedView({ id: 2 }), 201),
+      });
+
+      await userEvent.click(await screen.findByRole("button", { name: "Duplicate PETG only" }));
+
+      const copies = () =>
+        app.requestsWithMethod("POST").filter(({ url }) => url === "/api/v1/saved-views");
+      await waitFor(() => expect(copies()).toHaveLength(1));
+      expect(JSON.parse(String(copies()[0].body))).toMatchObject({
+        name: "PETG only copy",
+        filters: {
+          section: "documents",
+          scope: "here",
+          collection_id: parts.id,
+          q: "ajuste",
+        },
+      });
+    });
+
+    it("asks which collection an unconfirmed view means before it opens", async () => {
+      const unconfirmed = aSavedView({
+        filters: { ...ofParts, collection: "alfa", collection_id: null },
+        destination: "unconfirmed",
+      });
+      const app = await openViews(unconfirmed, {
+        "PATCH /api/v1/saved-views/1": json(
+          aSavedView({ filters: ofParts, destination: "collection" }),
+        ),
+      });
+
+      await userEvent.click(await screen.findByRole("button", { name: /^PETG only/ }));
+      const dialog = await screen.findByRole("dialog", { name: "Choose where this view looks" });
+      expect(vaultParams().get("c")).toBeNull();
+      await userEvent.click(await within(dialog).findByRole("option", { name: /^parts/i }));
+
+      await waitFor(() => expect(vaultParams().get("cid")).toBe(String(parts.id)));
+      expect(JSON.parse(String(app.requestsWithMethod("PATCH")[0].body)).filters).toMatchObject({
+        collection_id: parts.id,
+        section: "documents",
+      });
+    });
+
+    it("does not say which collection an unavailable view had", async () => {
+      await openViews(
+        aSavedView({
+          filters: { ...ofParts, collection: null, collection_id: null },
+          destination: "unavailable",
+        }),
+      );
+
+      await userEvent.click(await screen.findByRole("button", { name: "PETG only" }));
+
+      expect(
+        await screen.findByRole("dialog", { name: "Choose where this view looks" }),
+      ).toHaveTextContent("The collection of “PETG only” is not available.");
+    });
+  });
+
   describe("saved views", () => {
     it("retires the rename draft after a denied list refresh", async () => {
       const user = userEvent.setup();
@@ -4295,6 +4483,38 @@ describe("ModelBrowser", () => {
   });
 
   describe("clearing filters", () => {
+    it.each([
+      { control: "Clear all", at: "/?c=parts&cid=1&v=docs&scope=here&q=mount&tag=functional" },
+      { control: "Clear all", at: "/?c=parts&cid=1&q=mount&tag=functional&type=multipart" },
+    ])(
+      "$control keeps the collection, its scope and the section of $at",
+      async ({ control, at }) => {
+        renderVault({ at, historyProbe: true, collections: [aCollection()] });
+        const before = new URLSearchParams(at.slice(2));
+
+        await userEvent.click(await screen.findByRole("button", { name: control }));
+
+        await waitFor(() => expect(vaultParams().get("tag")).toBeNull());
+        const after = vaultParams();
+        expect(after.get("q")).toBeNull();
+        expect(after.get("type")).not.toBe("multipart");
+        for (const key of ["c", "cid", "v", "scope"]) expect(after.get(key)).toBe(before.get(key));
+      },
+    );
+
+    it("shows that only multipart sets are listed until its chip is removed", async () => {
+      renderVault({
+        at: "/?type=multipart",
+        historyProbe: true,
+        multipartModels: [aMultipartSet()],
+      });
+
+      await userEvent.click(await screen.findByTitle("Remove Multipart sets only"));
+
+      await waitFor(() => expect(vaultParams().get("type")).toBe("all"));
+      expect(screen.queryByTitle("Remove Multipart sets only")).toBeNull();
+    });
+
     it("clears all filters while retaining sort", async () => {
       localStorage.setItem("ps-vault-sort", "name-asc");
       const { requests } = renderVault({
@@ -5536,36 +5756,64 @@ describe("ModelBrowser", () => {
   });
 
   describe("creating a folder without the rights for it", () => {
-    it("offers no way to create one inside a folder the user cannot administer", async () => {
-      // Creating inside a folder needs admin on *that* folder, and the server
-      // would 403 — refusing up front is the difference between a reason and a
-      // red banner.
-      renderVault({
-        at: "/?c=parts",
-        auth: memberSession(),
-        collections: [aCollection({ effective_role: "view" })],
-        models: [aModelListItem({ name: "Benchy" })],
-      });
+    const viewer = {
+      at: "/?c=parts",
+      auth: memberSession(),
+      collections: [aCollection({ effective_role: "view" })],
+      models: [aModelListItem({ name: "Benchy" })],
+    };
+
+    it("invites a reader of the folder to neither create nor upload", async () => {
+      renderVault(viewer);
       await within(screen.getByRole("main")).findByText("Benchy");
 
-      await waitForLibraryActions();
-      expect(screen.getByRole("button", { name: "New collection" })).toBeDisabled();
+      expect(await screen.findByText("View only")).toBeVisible();
+      const main = within(screen.getByRole("main"));
+      expect(main.queryByRole("button", { name: "New collection" })).not.toBeInTheDocument();
+      expect(main.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
     });
 
-    it("says why it is refused", async () => {
-      renderVault({
-        at: "/?c=parts",
-        auth: memberSession(),
-        collections: [aCollection({ effective_role: "view" })],
-        models: [aModelListItem({ name: "Benchy" })],
-      });
+    it("says who can give access", async () => {
+      renderVault(viewer);
       await within(screen.getByRole("main")).findByText("Benchy");
 
-      await waitForLibraryActions();
-      expect(screen.getByRole("button", { name: "New collection" })).toHaveAttribute(
-        "title",
-        "Admin access required for this collection",
+      expect(await screen.findByText("View only")).toHaveAccessibleDescription(
+        "You can open and download what is here. Ask an administrator for edit access to add to it.",
       );
+    });
+
+    it("keeps uploading for an editor who cannot create folders", async () => {
+      renderVault({ ...viewer, collections: [aCollection({ effective_role: "edit" })] });
+      await within(screen.getByRole("main")).findByText("Benchy");
+      await waitForLibraryActions();
+
+      const main = within(screen.getByRole("main"));
+      expect(main.getByRole("button", { name: "Upload" })).toBeEnabled();
+      expect(main.queryByRole("button", { name: "New collection" })).not.toBeInTheDocument();
+      expect(screen.queryByText("View only")).not.toBeInTheDocument();
+    });
+
+    it("explains an empty library to a reader without a writable folder", async () => {
+      renderVault({ auth: memberSession() });
+
+      expect(
+        await screen.findByText(
+          "Nothing has been shared with you yet, and you have no folder to add files to. Ask an administrator for access.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Upload files" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Import from URL" })).not.toBeInTheDocument();
+    });
+
+    it("explains a new collection link that the reader cannot use", async () => {
+      renderVault({ ...viewer, at: "/?c=parts&newCollection=1" });
+
+      const dialog = await screen.findByRole("dialog", { name: "New collection" });
+
+      expect(
+        await within(dialog).findByText("Admin access required for this collection"),
+      ).toBeVisible();
+      expect(within(dialog).getByRole("button", { name: "Create collection" })).toBeDisabled();
     });
   });
 
@@ -6730,7 +6978,7 @@ describe("ModelBrowser", () => {
         models: [aModelListItem({ name: "Benchy" })],
       });
       const card = await within(screen.getByRole("main")).findByText("Benchy");
-      await waitFor(() => expect(uploadButton()).toBeDisabled());
+      expect(await screen.findByText("View only")).toBeVisible();
 
       fireEvent.drop(card, {
         dataTransfer: {

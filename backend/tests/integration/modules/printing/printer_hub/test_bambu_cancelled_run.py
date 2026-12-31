@@ -18,7 +18,6 @@ from app.db.models import (
     PrintJobState,
 )
 from app.modules.administration.runtime_config import set_notifications_enabled
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import BambuLanProvider
 from tests.factories import (
     a_gcode_artifact,
@@ -28,6 +27,7 @@ from tests.factories import (
 )
 from tests.fakes.mock_bambu import make_mqtt_factory
 from tests.fakes.print_sim import PrintSim
+from tests.fakes.printer_hub import build_hub
 
 RUN = {"subtask_id": "1742", "gcode_file": "/cache/cube.3mf"}
 
@@ -111,7 +111,7 @@ class TestHandleStatus:
     async def test_records_how_the_run_ended(
         self, db_session, printing_job, reports, state
     ):
-        hub = PrinterHub()
+        hub = build_hub()
         for status in await _reported(reports):
             await hub._handle_status(
                 printing_job.printer_id, status, provider=PrinterProvider.BAMBU_LAN
@@ -128,7 +128,7 @@ class TestHandleStatus:
         build_notification_channel(
             db_session, events=["print_failed", "print_cancelled"]
         )
-        hub = PrinterHub()
+        hub = build_hub()
 
         for status in await _reported(LATE_CANCELLATION):
             await hub._handle_status(
@@ -149,7 +149,7 @@ class TestHandleStatus:
             return {}
 
         monkeypatch.setattr(BambuLanProvider, "cancel", accepted)
-        hub = PrinterHub()
+        hub = build_hub()
         statuses = [*await _reported(UNEXPLAINED), {"print_stats": {"state": "error"}}]
 
         async def tell(told):

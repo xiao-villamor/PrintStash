@@ -95,7 +95,7 @@ describe("ExpenseCatalogPanel", () => {
     });
     const row = await screen.findByRole("button", { name: /^Utilities/ });
     expect(row).toHaveTextContent(/Power/);
-    expect(within(row).getByTitle("1,234.56 JPY")).toHaveTextContent("1,235 JPY");
+    expect(within(row).getByTitle("¥1,234.56")).toHaveTextContent("¥1,235");
   });
 
   it("hides the catalog for a member", () => {
@@ -148,7 +148,7 @@ describe("ExpenseCatalogPanel", () => {
     expect(
       await dialog.findByText(/^Price from Feb 28, 2026|^Price from Mar 1, 2026/),
     ).toBeVisible();
-    expect(dialog.getAllByText(/12\.123 KWD/)[0]).toBeVisible();
+    expect(dialog.getAllByText(/KWD 12\.123/)[0]).toBeVisible();
   });
 
   it("loads the latest template before starting a revision", async () => {
@@ -261,6 +261,41 @@ describe("ExpenseCatalogPanel", () => {
       lines: [{ source: "catalog", scope: "period", item_id: 8, version: 2 }],
     });
     expect(view.requestsWithMethod("PATCH")).toHaveLength(0);
+  });
+
+  describe("a period that cannot be saved", () => {
+    async function record() {
+      const view = renderCatalog();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Record period expense" }));
+      const form = within(screen.getByRole("dialog"));
+      await user.type(form.getByLabelText("Period reference"), "March rent");
+      return { view, user, form };
+    }
+
+    it("asks for an expense when there is none", async () => {
+      const { view, user, form } = await record();
+      await user.click(form.getByRole("button", { name: "Save" }));
+
+      expect(form.getByRole("alert")).toHaveTextContent(/^Add at least one expense\.$/);
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    });
+
+    it("points at a negative expense", async () => {
+      const { view, user, form } = await record();
+      await user.click(form.getByRole("button", { name: "Add expense" }));
+      await user.type(form.getByRole("textbox", { name: "Label" }), "Refund");
+      await user.type(form.getByRole("textbox", { name: "Amount" }), "-3.40");
+      await user.click(form.getByRole("button", { name: "Save" }));
+
+      expect(form.getByRole("textbox", { name: "Amount" })).toHaveAccessibleDescription(
+        "Use 0 or more. An expense cannot be negative.",
+      );
+      expect(form.getByRole("alert")).toHaveTextContent(
+        /^Review the highlighted expenses\. Amounts cannot be negative\.$/,
+      );
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    });
   });
 
   describe("template editor", () => {

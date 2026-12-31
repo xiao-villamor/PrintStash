@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   narrowsLibrary,
   readLibraryFilters,
+  savedViewHref,
   writeLibraryFilters,
   sameLibraryFilters,
   structuredLibraryFilterLabel,
@@ -26,6 +27,55 @@ function view(overrides: Partial<SavedViewFilters> = {}): SavedViewFilters {
 }
 
 describe("Library filter projection", () => {
+  it("reads a file type however its case was written", () => {
+    expect(read("file_type=3MF").structured.file_type).toEqual(["3mf"]);
+    expect(read("file_type=3MF").params.getAll("file_type")).toEqual(["3mf"]);
+  });
+
+  it("carries a Documents view through its address", () => {
+    const saved = view({
+      section: "documents",
+      scope: "here",
+      collection: "parts",
+      collection_id: 13,
+      q: "ajuste",
+    });
+
+    const at = new URL(savedViewHref(saved, false), "http://x");
+
+    expect(at.pathname).toBe("/");
+    expect(read(at.search.slice(1), false).filters).toMatchObject({
+      section: "documents",
+      scope: "here",
+      collection: "parts",
+      collection_id: 13,
+      q: "ajuste",
+    });
+  });
+
+  it("opens a Search view on Search with its settings", () => {
+    const saved = view({
+      direct: false,
+      section: "search",
+      q: "Espátula",
+      sort: "relevance",
+      mode: "lexical",
+      result_types: ["document"],
+    });
+
+    expect(savedViewHref(saved, false)).toBe("/search?q=Esp%C3%A1tula&mode=lexical&type=document");
+  });
+
+  it.each([
+    { label: "the same collection after a rename", id: 13, same: true },
+    { label: "another collection at the same path", id: 24, same: false },
+  ])("compares $label by identity", ({ id, same }) => {
+    const saved = view({ collection: "alfa", collection_id: 13 });
+    const shown = view({ collection: id === 13 ? "beta" : "alfa", collection_id: id });
+
+    expect(sameLibraryFilters(saved, shown, false)).toBe(same);
+  });
+
   it("keeps resin sources selected in library URLs", () => {
     const state = read("file_type=resin");
     expect(state.filters.file_type).toEqual(["resin"]);

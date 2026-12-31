@@ -153,7 +153,10 @@ describe("TelegramPairingDialog", () => {
   describe("linked", () => {
     it.each([
       { kind: "person" as const, says: "Your Telegram is connected." },
-      { kind: "group" as const, says: "The group is connected. You find it under Channels." },
+      {
+        kind: "group" as const,
+        says: "The group is connected. Manage its channel in Notifications.",
+      },
     ])("says that the $kind is connected", async ({ kind, says }) => {
       renderDialog(kind);
       await screen.findByRole("timer");

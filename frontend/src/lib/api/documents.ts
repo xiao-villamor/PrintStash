@@ -1,7 +1,7 @@
 import type { EditingBase } from "@/types/editing";
 import { editHeaders, requireEditingReceipt } from "./editing";
 import { getJson, sendAction, sendForm, sendJson, type GetJsonOptions } from "@/lib/api/request";
-import type { DocumentListItem, DocumentRead } from "@/types";
+import type { DocumentListItem, DocumentRead, DocumentVisibility, SharedDocument } from "@/types";
 
 export const MODEL_DOCUMENT_PAGE_SIZE = 100;
 
@@ -18,12 +18,30 @@ export function listModelDocuments(
   return getJson<DocumentListItem[]>(`/api/v1/documents?${query}`, options);
 }
 
+export function listSharedDocuments(modelId: number, offset: number, signal: AbortSignal) {
+  const query = new URLSearchParams({
+    model_id: String(modelId),
+    limit: String(MODEL_DOCUMENT_PAGE_SIZE + 1),
+    offset: String(offset),
+  });
+  return getJson<SharedDocument[]>(`/api/v1/documents/shared?${query}`, { signal });
+}
+
+export interface DocumentListQuery {
+  collection: string | null;
+  direct: boolean;
+  q: string | null;
+}
+
 export function listDocuments(
-  collection: string | null,
+  { collection, direct, q }: DocumentListQuery,
   options?: GetJsonOptions,
 ): Promise<DocumentListItem[]> {
-  const qs = collection ? `?collection=${encodeURIComponent(collection)}` : "";
-  return getJson<DocumentListItem[]>(`/api/v1/documents${qs}`, options);
+  const query = new URLSearchParams();
+  if (collection) query.set("collection", collection);
+  if (direct) query.set("direct", "true");
+  if (q) query.set("q", q);
+  return getJson<DocumentListItem[]>(`/api/v1/documents${query.size ? `?${query}` : ""}`, options);
 }
 
 export function getDocument(id: number, signal?: AbortSignal): Promise<DocumentRead> {
@@ -36,6 +54,7 @@ export interface DocumentCreate {
   body?: string;
   multipart_model_id?: number | null;
   model_id?: number;
+  model_visibility?: DocumentVisibility;
 }
 
 /** Repeating a request with the same `key` returns the document it already created. */
@@ -47,21 +66,26 @@ export function uploadDocument(
   file: File,
   collectionId: number | null,
   name?: string,
-  owner?: { multipartModelId: number } | { modelId: number },
+  target?:
+    | { multipartModelId: number }
+    | { modelId: number }
+    | { modelVisibility: DocumentVisibility },
 ): Promise<DocumentRead> {
   const form = new FormData();
   form.append("file", file);
   if (collectionId != null) form.append("collection_id", String(collectionId));
+  if (target && "modelVisibility" in target)
+    form.append("model_visibility", target.modelVisibility);
   if (name) form.append("name", name);
-  if (owner && "multipartModelId" in owner)
-    form.append("multipart_model_id", String(owner.multipartModelId));
-  if (owner && "modelId" in owner) form.append("model_id", String(owner.modelId));
+  if (target && "multipartModelId" in target)
+    form.append("multipart_model_id", String(target.multipartModelId));
+  if (target && "modelId" in target) form.append("model_id", String(target.modelId));
   return sendForm<DocumentRead>("/api/v1/documents/upload", form);
 }
 
 export function updateDocument(
   id: number,
-  payload: { name?: string; body?: string },
+  payload: { name?: string; body?: string; model_visibility?: DocumentVisibility },
   base: EditingBase,
 ): Promise<DocumentRead> {
   return sendJson<DocumentRead>(

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ListFilter, MoreHorizontal } from "lucide-react";
+import { ArrowRight, Inbox, ListFilter, MoreHorizontal } from "lucide-react";
+import { SavedViewChoiceDialog } from "@/components/saved-view-choice-dialog";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Link } from "@/lib/link";
@@ -9,8 +10,9 @@ import { useI18n, useUiLocale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 import { usePathname, useRouter } from "@/lib/navigation";
 import { useNavigationShell } from "@/lib/navigation-shell";
+import { useSavedViewChoice } from "@/features/library/saved-view-choice";
 import { useSavedViews } from "@/features/library/saved-views";
-import { writeLibraryFilters } from "@/features/library/filters";
+import { savedViewHref } from "@/features/library/filters";
 import { useInboxCommands, useInboxSnapshot } from "@/lib/queries/inbox";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
@@ -35,13 +37,13 @@ export function PendingSidebar() {
   }
   return (
     <aside aria-label={t("inbox.title")} className="flex h-full w-full shrink-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-        <h2 className="font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-          {t("inbox.title")}
-        </h2>
+      <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 pl-4 pr-2">
+        <h2 className="text-xs font-medium text-muted-foreground">{t("inbox.title")}</h2>
         {pathname !== "/inbox" && (
-          <Button asChild size="xs" variant="outline">
-            <Link href="/inbox">{t("inbox.openInbox")}</Link>
+          <Button asChild size="icon-sm" variant="ghost" className="shrink-0">
+            <Link href="/inbox" aria-label={t("inbox.openInbox")} title={t("inbox.openInbox")}>
+              <ArrowRight className="size-4" aria-hidden />
+            </Link>
           </Button>
         )}
       </div>
@@ -60,7 +62,10 @@ export function PendingSidebar() {
           </div>
         )}
         {!query.isPending && !query.isError && pending.length === 0 && (
-          <p className="py-2 text-xs text-muted-foreground">{t("inbox.emptyQueueTitle")}</p>
+          <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-sm text-muted-foreground">
+            <Inbox className="size-6" aria-hidden />
+            <p>{t("inbox.emptyQueueTitle")}</p>
+          </div>
         )}
         {pending.map((item) => (
           <article key={item.id} className="border-b border-border py-3 first:pt-0">
@@ -109,12 +114,11 @@ export function SavedViewsSidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const shell = useNavigationShell();
+  const choice = useSavedViewChoice(owner.mutation.mutateAsync);
   return (
     <aside aria-label={uiText("Saved views")} className="flex h-full w-full shrink-0 flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
-        <h2 className="font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-          {uiText("Saved views")}
-        </h2>
+        <h2 className="text-xs font-medium text-muted-foreground">{uiText("Saved views")}</h2>
         <button
           type="button"
           aria-label={uiText("Manage saved views")}
@@ -162,18 +166,17 @@ export function SavedViewsSidebar() {
                   new CustomEvent("printstash:select-saved-view", { detail: view.id }),
                 );
               else
-                router.push(`/?${writeLibraryFilters(view.filters, user?.is_superuser === true)}`);
+                choice.settle(view, ({ filters }) =>
+                  router.push(savedViewHref(filters, user?.is_superuser === true)),
+                );
             }}
           >
-            <ListFilter
-              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-              strokeWidth={1.6}
-              aria-hidden
-            />
+            <ListFilter className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             <span className="truncate">{view.name}</span>
           </button>
         ))}
       </div>
+      <SavedViewChoiceDialog choice={choice} />
     </aside>
   );
 }

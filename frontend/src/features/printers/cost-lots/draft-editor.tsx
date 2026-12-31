@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { LeaveDocumentDialog } from "@/components/document-editor/leave-dialog";
+import { useLeaveGuard } from "@/components/document-editor/use-leave-guard";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Chip } from "@/components/ui/chip";
@@ -357,6 +359,13 @@ export function DraftFacts({ lot, buildName }: { lot: CostLot; buildName?: strin
   );
 }
 
+/** What the owner of the write does with a navigation held until the edits are safe. */
+export interface DraftExit {
+  release: () => void;
+  leave: () => void;
+  stay: () => void;
+}
+
 export function DraftEditor({
   access,
   lot,
@@ -371,7 +380,7 @@ export function DraftEditor({
   lot: CostLot | undefined;
   busy: boolean;
   saveUnavailable: boolean;
-  onSave: (intent: CostLotIntent) => void;
+  onSave: (intent: CostLotIntent, exit: DraftExit) => void;
   onCancel: (dirty: boolean) => void;
   onReload: () => void;
   reloading: boolean;
@@ -394,6 +403,19 @@ export function DraftEditor({
   const tooManyLines =
     draft.lot_lines.length > COST_LOT_LINE_LIMIT || draft.piece_lines.length > COST_LOT_LINE_LIMIT;
 
+  const form = useRef<HTMLFormElement>(null);
+  const guard = useLeaveGuard(dirty, String(base?.id ?? "new"));
+  const savable = !busy && !saveUnavailable && !frozen && !outdated && !tooManyLines;
+
+  function save(exit: DraftExit) {
+    const reference = draft.reference.trim();
+    if (!savable || !reference || (!dirty && base)) return exit.stay();
+    if (!base) return onSave({ kind: "create", body: { ...draft, reference } }, exit);
+    const changes = changed(fields(base), { ...draft, reference });
+    if (!Object.keys(changes).length) return exit.leave();
+    onSave({ kind: "edit", id: base.id, body: { version: base.version, ...changes } }, exit);
+  }
+
   function update<K extends keyof CostLotDraft>(key: K, value: CostLotDraft[K]) {
     if (key === "currency") setCurrencyEdited(true);
     setDraft((current) => ({ ...current, currency: draft.currency, [key]: value }));
@@ -401,29 +423,28 @@ export function DraftEditor({
 
   return (
     <form
+      ref={form}
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (
-          busy ||
-          saveUnavailable ||
-          frozen ||
-          outdated ||
-          tooManyLines ||
-          !draft.reference.trim() ||
-          (!dirty && base)
-        )
-          return;
-        const reference = draft.reference.trim();
-        if (base) {
-          const changes = changed(fields(base), { ...draft, reference });
-          if (Object.keys(changes).length)
-            onSave({ kind: "edit", id: base.id, body: { version: base.version, ...changes } });
-        } else {
-          onSave({ kind: "create", body: { ...draft, reference } });
-        }
+        save({ release: guard.release, leave: () => {}, stay: () => {} });
       }}
     >
+      <LeaveDocumentDialog
+        open={guard.held}
+        name={draft.reference.trim() || lotText("newLot")}
+        saving={busy}
+        canSave={savable}
+        onSave={() => {
+          if (form.current?.checkValidity()) save(guard);
+          else {
+            guard.stay();
+            form.current?.reportValidity();
+          }
+        }}
+        onDiscard={guard.leave}
+        onStay={guard.stay}
+      />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-lg font-semibold">{lotText(base ? "edit" : "newLot")}</h3>
         <div className="flex flex-wrap gap-2">
@@ -442,13 +463,7 @@ export function DraftEditor({
             {uiText("Cancel")}
           </Button>
           {!frozen && (
-            <Button
-              size="sm"
-              type="submit"
-              disabled={
-                busy || saveUnavailable || outdated || tooManyLines || (Boolean(base) && !dirty)
-              }
-            >
+            <Button size="sm" type="submit" disabled={!savable || (Boolean(base) && !dirty)}>
               {lotText("save")}
             </Button>
           )}
@@ -509,7 +524,7 @@ export function DraftEditor({
       )}
       <fieldset className="grid min-w-0 gap-5" disabled={busy || frozen}>
         <div className="grid max-w-3xl gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
-          <label className="grid gap-1 text-sm">
+          <label className="field-label">
             {lotText("reference")}
             <Input
               required
@@ -519,7 +534,7 @@ export function DraftEditor({
               onChange={(event) => update("reference", event.target.value)}
             />
           </label>
-          <label className="grid gap-1 text-sm">
+          <label className="field-label">
             {lotText("currency")}
             <Input
               required

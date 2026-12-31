@@ -1,6 +1,7 @@
 ARG PRINTSTASH_VARIANT=full
 # The SQLite release the image builds and verifies (sqlite-builder, base).
 ARG SQLITE_VERSION=3.54.1
+ARG RUSTIC_VERSION=0.12.1
 
 FROM python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS python-builder
 FROM rust:1.100-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a AS rust-builder
@@ -126,6 +127,42 @@ RUN sh /tmp/build-bgcode.sh
 FROM scratch AS bgcode-binary
 COPY --from=bgcode-builder /opt/libbgcode/bin/bgcode /bgcode
 
+FROM python-builder AS rustic-builder
+ARG RUSTIC_VERSION
+ARG RUSTIC_AMD64_SHA256=b1b9adaa4f41b4ebf52d4e1309e1715495bf5759afe6740d203dadbd400ee346
+ARG RUSTIC_ARM64_SHA256=4bf9b5286ca9c43b8659e29fac864f63890ef04326b0e0ae4b0674e4fa466784
+ARG RUSTIC_LICENSE_MIT_SHA256=18c5d5d24502c109cd5f1399a71f5513465020092255a6489f87853e4c6820fb
+ARG RUSTIC_LICENSE_APACHE_SHA256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+ARG TARGETARCH
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) machine=x86_64; digest="$RUSTIC_AMD64_SHA256" ;; \
+      arm64) machine=aarch64; digest="$RUSTIC_ARM64_SHA256" ;; \
+      *) echo "Rustic has no pinned release for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    source="https://raw.githubusercontent.com/rustic-rs/rustic/v${RUSTIC_VERSION}"; \
+    licenses=/opt/rustic/share/licenses/rustic; \
+    mkdir -p /opt/rustic/bin "$licenses"; \
+    curl -fsSL \
+      "https://github.com/rustic-rs/rustic/releases/download/v${RUSTIC_VERSION}/rustic-v${RUSTIC_VERSION}-${machine}-unknown-linux-musl.tar.gz" \
+      -o /tmp/rustic.tar.gz; \
+    curl -fsSL "$source/LICENSE-MIT" -o "$licenses/LICENSE-MIT"; \
+    curl -fsSL "$source/LICENSE-APACHE" -o "$licenses/LICENSE-APACHE"; \
+    printf '%s  %s\n' \
+      "$digest" /tmp/rustic.tar.gz \
+      "$RUSTIC_LICENSE_MIT_SHA256" "$licenses/LICENSE-MIT" \
+      "$RUSTIC_LICENSE_APACHE_SHA256" "$licenses/LICENSE-APACHE" \
+      | sha256sum -c -; \
+    tar -xzf /tmp/rustic.tar.gz -C /opt/rustic/bin --no-same-owner rustic; \
+    chmod 0755 /opt/rustic/bin/rustic; \
+    chmod 0644 "$licenses/LICENSE-MIT" "$licenses/LICENSE-APACHE"; \
+    rm /tmp/rustic.tar.gz
+
 # DuckDB 2.x publishes its x86-64 wheels for x86-64-v3 only (duckdb/duckdb#24391):
 # AVX2, BMI2 and FMA run without runtime dispatch, so an older CPU dies with
 # SIGILL on first use (issue #769). The amd64 image also carries the same locked
@@ -189,6 +226,7 @@ COPY --from=opendal-builder /wheels /opendal
 COPY --from=native-builder /out /native
 COPY --from=sqlite-builder /opt/sqlite /sqlite
 COPY --from=bgcode-builder /opt/libbgcode /bgcode
+COPY --from=rustic-builder /opt/rustic /rustic
 COPY --from=duckdb-baseline /opt/duckdb /duckdb
 
 FROM python:3.14.10-slim-trixie AS base
@@ -251,6 +289,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client libvulkan1 mesa-vulkan-drivers libegl1 libgl1 libgl1-mesa-dri libglx-mesa0 \
  && rm -rf /var/lib/apt/lists/* \
  && uv sync --frozen --no-dev --no-editable --extra analytics --extra full --extra gpu --no-install-workspace
+COPY --from=rustic-builder /opt/rustic/bin/rustic /usr/local/bin/rustic
+COPY --from=rustic-builder /opt/rustic/share/licenses/rustic /usr/local/share/licenses/rustic
 COPY --chmod=0644 packages/printstash-core/src ./packages/printstash-core/src
 RUN uv sync --frozen --no-dev --no-editable --extra analytics --extra full --extra gpu \
  && uv pip install --reinstall "/tmp/opendal-wheels/opendal-${OPENDAL_PYTHON_VERSION}-"*.whl \
@@ -261,6 +301,7 @@ RUN uv sync --frozen --no-dev --no-editable --extra analytics --extra full --ext
 
 FROM dependencies-${PRINTSTASH_VARIANT} AS runtime
 ARG PRINTSTASH_VARIANT
+ARG RUSTIC_VERSION
 ARG PRINTSTASH_DBOS_NOTIFICATIONS=true
 
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin printstash \
@@ -326,6 +367,15 @@ ENV VAULT_DATA_ROOT=/data \
     PUID=10001 \
     PGID=10001 \
     PRINTSTASH_IMAGE_VARIANT=${PRINTSTASH_VARIANT}
+
+RUN case "$PRINTSTASH_VARIANT" in \
+      full) \
+        installed="$(setpriv --reuid=printstash --regid=printstash --clear-groups rustic --version)" \
+        && [ "${installed##*[ v]}" = "$RUSTIC_VERSION" ] \
+        || { echo "Rustic $RUSTIC_VERSION does not run as printstash: $installed" >&2; exit 1; } ;; \
+      lite) \
+        if command -v rustic; then echo "The lite image must not carry Rustic" >&2; exit 1; fi ;; \
+    esac
 
 EXPOSE 8000
 

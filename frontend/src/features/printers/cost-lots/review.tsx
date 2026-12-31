@@ -727,7 +727,7 @@ export function OutputForm({
             <span className="text-sm text-muted-foreground">{lotText("outputHint")}</span>
           )}
         </legend>
-        <label className="grid min-w-24 gap-1 text-sm">
+        <label className="field-label min-w-24">
           {lotText("produced")}
           <Input
             className="w-28 font-mono tabular-nums"
@@ -736,7 +736,7 @@ export function OutputForm({
             onChange={(event) => onChange({ ...values, produced: event.target.value })}
           />
         </label>
-        <label className="grid min-w-24 gap-1 text-sm">
+        <label className="field-label min-w-24">
           {lotText("accepted")}
           <Input
             className="w-28 font-mono tabular-nums"

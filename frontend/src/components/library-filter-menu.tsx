@@ -39,7 +39,7 @@ export function LibraryFilterMenu({
           {count > 0 && (
             <span className="font-normal tabular-nums text-muted-foreground">({count})</span>
           )}
-          <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+          <ChevronDown className="h-4 w-4" aria-hidden />
         </Button>
       }
     >

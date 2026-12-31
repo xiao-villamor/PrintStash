@@ -5,15 +5,31 @@ import { translate } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { type ComponentType, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentType, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Download, Eye, FileText, Loader2 } from "lucide-react";
+import { ArrowLeft, Download, Loader2 } from "lucide-react";
 
 import { attachmentType, videoMediaType } from "@/lib/attachment-type";
 import { printMarkdown } from "@/lib/print-markdown";
-import { MarkdownView } from "@/components/markdown-view";
+import { combineDraft, documentFields } from "@/components/document-editor/draft";
+import { DocumentDraftRecovery } from "@/components/document-editor/draft-recovery";
+import { LeaveDocumentDialog } from "@/components/document-editor/leave-dialog";
+import { MarkdownEditor } from "@/components/document-editor/markdown-editor";
+import { DocumentSaveReview } from "@/components/document-editor/save-review";
+import {
+  useDocumentDraft,
+  type EditableDocument,
+  type NewDocument,
+} from "@/components/document-editor/use-document-draft";
+import { useDocumentSave } from "@/components/document-editor/use-document-save";
+import { useLeaveGuard } from "@/components/document-editor/use-leave-guard";
+import { DocumentVisibilitySelect } from "@/components/document-visibility-select";
+import { GuideView } from "@/components/guide-view";
 import { getAuthenticatedBlob, uploadDocumentImage } from "@/lib/api";
+import { LibraryBackLink } from "@/features/library/navigation";
+import { multipartDetailOptions } from "@/features/library/multipart";
 import { useAuth } from "@/lib/auth-context";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { Link } from "@/lib/link";
@@ -33,24 +49,12 @@ import NotFound from "./not-found";
 
 type ViewMode = "preview" | "edit";
 
-/** The name and body the editor is holding, tagged with the document it belongs to. */
-type NewDocument = Omit<DocumentRead, "edit_epoch" | "edit_version"> & {
-  edit_epoch: null;
-  edit_version: null;
-};
-type Draft = { docId: number; base: DocumentRead | NewDocument; name: string; body: string };
-type SaveAttempt =
-  | { kind: "conflict" }
-  | { kind: "uncertain"; submitted: { name: string; body: string } };
-type SaveRecovery =
-  | { docId: number; kind: "access" }
-  | (SaveAttempt & { docId: number; latest: "loading" | "ready" | "failed" });
 type BinaryPreview = {
   documentId: number;
   kind: DocumentRead["kind"];
 } & ({ state: "pdf"; blob: Blob } | { state: "media"; url: string } | { state: "failed" });
 
-function canEditDoc(doc: DocumentRead | NewDocument | null, isSuper: boolean): boolean {
+function canEditDoc(doc: EditableDocument | null, isSuper: boolean): boolean {
   if (isSuper) return true;
   return doc?.effective_role === "edit" || doc?.effective_role === "admin";
 }
@@ -123,6 +127,8 @@ export default function DocumentDetailPage({
   const searchParams = useSearchParams();
   const collectionParam = searchParams.get("c");
   const cidParam = searchParams.get("cid");
+  const returnParam = searchParams.get("return");
+  const returnQuery = returnParam ? `?${new URLSearchParams({ return: returnParam })}` : "";
   const collectionId = cidParam ? Number(cidParam) : null;
   const modelParam = searchParams.get("modelId");
   const attachmentModelId = modelParam && /^[1-9]\d*$/.test(modelParam) ? Number(modelParam) : null;
@@ -140,6 +146,7 @@ export default function DocumentDetailPage({
       collection_id: collectionId,
       multipart_model_id: null,
       model_id: attachmentModelId,
+      model_visibility: collectionId !== null && attachmentModelId === null ? "direct" : null,
       filename: null,
       effective_role: "edit",
       updated_at: "",
@@ -153,9 +160,7 @@ export default function DocumentDetailPage({
   const documentQuery = useDocument(isNew || invalidId ? null : docId);
   const mutations = useDocumentMutations();
   const [createKeys] = useState(createRequestKeys);
-  const [draft, setDraft] = useState<Draft | null>(null);
   const [modeChoice, setModeChoice] = useState<{ docId: number; mode: ViewMode } | null>(null);
-  const [recovery, setRecovery] = useState<SaveRecovery | null>(null);
   const routeRef = useLatest(id);
   const [savingKey, setSavingKey] = useState<number | null>(null);
   const [uploadingKey, setUploadingKey] = useState<number | null>(null);
@@ -168,18 +173,20 @@ export default function DocumentDetailPage({
   // Tagging the fetch results with their document id makes every derived value
   // below reset itself when the route moves to another document, so nothing from
   // the previous one survives into this render.
-  const doc = isNew
-    ? newDocument
-    : (documentQuery.data ?? (draft?.docId === docId ? draft.base : null));
+  const place = isNew
+    ? `new-${attachmentModelId === null ? `collection-${collectionId ?? "none"}` : `model-${attachmentModelId}`}`
+    : `document-${docId}`;
+  const draft = useDocumentDraft(user?.id ?? null, place);
+  const doc: EditableDocument | null = isNew ? newDocument : (documentQuery.data ?? draft.base);
   const notFound =
     invalidId || (documentQuery.error instanceof ApiError && documentQuery.error.status === 404);
   const docKey = isNew ? 0 : docId;
   const saving = savingKey === docKey;
   const uploading = uploadingKey === docKey;
-  const liveDraft = draft?.docId === docKey ? draft : null;
-  const draftName = liveDraft?.name ?? doc?.name ?? "";
-  const draftBody = liveDraft?.body ?? doc?.body ?? "";
-  const livePreviewBody = useDeferredValue(draftBody);
+  const fields = draft.fields ?? (doc && documentFields(doc));
+  const draftName = fields?.name ?? "";
+  const draftBody = fields?.body ?? "";
+  const visibility = fields?.model_visibility;
   const activeBinaryPreview =
     binaryPreview && binaryPreview.documentId === doc?.id && binaryPreview.kind === doc.kind
       ? binaryPreview
@@ -188,38 +195,33 @@ export default function DocumentDetailPage({
   // reader asks for one or the other.
   const mode: ViewMode =
     modeChoice?.docId === docKey ? modeChoice.mode : isNew || startEditing ? "edit" : "preview";
-  const activeRecovery = recovery?.docId === docKey ? recovery : null;
+  const documentSave = useDocumentSave({
+    place,
+    documentId: docId,
+    draft,
+    update: mutations.update,
+    refetch: documentQuery.refetch,
+    onSaved: () => setModeChoice({ docId: docKey, mode: "preview" }),
+  });
+  const activeRecovery = documentSave.recovery;
+  const guard = useLeaveGuard(draft.unsaved, place);
   const accessDenied =
     activeRecovery?.kind === "access" ||
     (documentQuery.error instanceof ApiError &&
       [401, 403, 404].includes(documentQuery.error.status));
 
   const canEdit = !accessDenied && canEditDoc(doc, !!user?.is_superuser);
-  const backHref =
-    doc?.model_id != null
+  const originSet = useQuery(multipartDetailOptions(doc?.multipart_model_id ?? null)).data;
+  const backHref = originSet
+    ? `/multipart-models/${originSet.id}`
+    : doc?.model_id != null
       ? `/models/${doc.model_id}?tab=documentation`
       : doc?.collection
         ? `/?c=${encodeURIComponent(doc.collection)}&v=docs`
         : "/?v=docs";
 
-  function setDraftName(name: string) {
-    if (!doc) return;
-    setDraft({ docId: docKey, base: liveDraft?.base ?? doc, name, body: draftBody });
-  }
-
   function editDraftBody(next: (current: string) => string) {
-    if (!doc) return;
-    setDraft((current) => {
-      const base =
-        current?.docId === docKey
-          ? current
-          : { docId: docKey, base: doc, name: draftName, body: draftBody };
-      return { ...base, body: next(base.body) };
-    });
-  }
-
-  function setDraftBody(body: string) {
-    editDraftBody(() => body);
+    if (doc) draft.edit(doc, ({ body }) => ({ body: next(body) }));
   }
 
   const isImage = doc !== null && attachmentType(doc) === "image";
@@ -298,89 +300,68 @@ export default function DocumentDetailPage({
     }
   }
 
-  async function recoverSave(attempt: SaveAttempt) {
+  async function create(leaving: boolean): Promise<boolean> {
     const session = getSessionVersion();
     const route = id;
-    setRecovery({ docId: docKey, ...attempt, latest: "loading" });
-    const result = await documentQuery.refetch();
-    if (getSessionVersion() !== session || routeRef.current !== route) return;
-    if (result.error) {
-      const denied =
-        result.error instanceof ApiError && [401, 403, 404].includes(result.error.status);
-      setRecovery(
-        denied
-          ? { docId: docKey, kind: "access" }
-          : { docId: docKey, ...attempt, latest: "failed" },
-      );
-      return;
+    const payload = {
+      name: draftName.trim() || uiText("Untitled document"),
+      collection_id: attachmentModelId === null ? collectionId : null,
+      model_id: attachmentModelId ?? undefined,
+      body: draftBody,
+      model_visibility: visibility ?? undefined,
+    };
+    try {
+      const created = await mutations.create.mutateAsync({
+        session,
+        payload,
+        key: createKeys.keyFor(JSON.stringify([session, payload])),
+      });
+      createKeys.settle();
+      if (getSessionVersion() !== session || routeRef.current !== route) return false;
+      draft.clear();
+      if (leaving) return true;
+      guard.release();
+      setModeChoice({ docId: created.id, mode: "edit" });
+      router.replace(`/documents/${created.id}${returnQuery}`);
+      return true;
+    } catch (err) {
+      if (parseApiError(err).code === "document_request_conflict") createKeys.settle();
+      if (getSessionVersion() === session && routeRef.current === route) toast.error(err);
+      return false;
     }
-    if (
-      attempt.kind === "uncertain" &&
-      result.data?.name === attempt.submitted.name &&
-      result.data.body === attempt.submitted.body
-    ) {
-      setDraft(null);
-      setRecovery(null);
-      setModeChoice({ docId: docKey, mode: "preview" });
-      toast.success(uiText("documents.saveConfirmed"));
-      return;
-    }
-    setRecovery({ docId: docKey, ...attempt, latest: "ready" });
   }
 
-  async function save() {
-    if (!doc || !canEdit || activeRecovery || uploading) return;
+  async function submit(send: () => Promise<boolean>): Promise<boolean> {
+    if (!canEdit || uploading || saving) return false;
     const session = getSessionVersion();
     const route = id;
-    const submitted = { name: draftName.trim() || (liveDraft?.base ?? doc).name, body: draftBody };
     setSavingKey(docKey);
     try {
-      if (isNew) {
-        const payload = {
-          name: draftName.trim() || uiText("Untitled document"),
-          collection_id: doc.model_id === null ? collectionId : null,
-          model_id: doc.model_id ?? undefined,
-          body: draftBody,
-        };
-        const created = await mutations.create.mutateAsync({
-          session,
-          payload,
-          key: createKeys.keyFor(JSON.stringify([session, payload])),
-        });
-        createKeys.settle();
-        if (getSessionVersion() !== session || routeRef.current !== route) return;
-        setModeChoice({ docId: created.id, mode: "edit" });
-        router.replace(`/documents/${created.id}`);
-        return;
-      }
-      const base = liveDraft?.base ?? doc;
-      if (base.edit_epoch === null || base.edit_version === null)
-        throw new Error("Existing document has no editing base");
-      await mutations.update.mutateAsync({
-        session,
-        id: doc.id,
-        editVersion: { edit_epoch: base.edit_epoch, edit_version: base.edit_version },
-        payload: submitted,
-      });
-      if (getSessionVersion() !== session || routeRef.current !== route) return;
-      setDraft(null);
-      setModeChoice({ docId: docKey, mode: "preview" });
-    } catch (err) {
-      const error = parseApiError(err);
-      if (error.code === "document_request_conflict") createKeys.settle();
-      if (getSessionVersion() !== session || routeRef.current !== route) return;
-      if (!isNew && error.status === 412 && error.code === "edit_conflict") {
-        await recoverSave({ kind: "conflict" });
-      } else if (!isNew && (error.status >= 500 || error.code === "network_unreachable")) {
-        await recoverSave({ kind: "uncertain", submitted });
-      } else if (!isNew && [401, 403, 404].includes(error.status)) {
-        setRecovery({ docId: docKey, kind: "access" });
-      } else {
-        toast.error(err);
-      }
+      return await send();
     } finally {
       if (getSessionVersion() === session && routeRef.current === route) setSavingKey(null);
     }
+  }
+
+  function save(leaving = false): Promise<boolean> {
+    return submit(async () => {
+      if (isNew) return create(leaving);
+      const base = draft.base ?? doc;
+      if (!fields || !base || activeRecovery) return false;
+      if (base.edit_epoch === null) throw new Error("Existing document has no editing base");
+      return documentSave.send(base, fields);
+    });
+  }
+
+  async function saveAndLeave() {
+    if (await save(true)) guard.leave();
+    else guard.stay();
+  }
+
+  function discardAndLeave() {
+    draft.clear();
+    documentSave.closeReview();
+    guard.leave();
   }
 
   async function exportPdf() {
@@ -412,8 +393,8 @@ export default function DocumentDetailPage({
 
   // During a setup check the hidden editor can outlive its route match.
   if (!embedded && !routeParams) return null;
-  if (notFound && !liveDraft) return <NotFound />;
-  if (accessDenied && !liveDraft) {
+  if (notFound && !draft.fields) return <NotFound />;
+  if (accessDenied && !draft.fields) {
     return (
       <PageFailure
         kind={
@@ -450,12 +431,13 @@ export default function DocumentDetailPage({
   }
 
   const isMarkdown = doc.kind === "markdown";
-  const editing = isMarkdown && mode === "edit";
+  const editableFile = !isMarkdown && visibility != null && !embedded;
+  const editing = (isMarkdown || editableFile) && mode === "edit";
   const hasMediaPreview = doc.kind === "pdf" || isImage || videoType !== null;
-  const unsaved =
-    isNew ||
-    (liveDraft !== null &&
-      (draftName !== liveDraft.base.name || draftBody !== (liveDraft.base.body ?? "")));
+  const latest = documentQuery.data;
+  const review = activeRecovery?.kind === "access" ? null : activeRecovery;
+  const unsaved = isNew || draft.unsaved;
+  const canSave = canEdit && !uploading && !saving;
 
   const actions = !accessDenied && (
     <DocumentActions
@@ -477,50 +459,70 @@ export default function DocumentDetailPage({
           </Button>
         </div>
       )}
-      {accessDenied && liveDraft && (
+      {accessDenied && draft.fields && (
         <div role="alert" className="p-4 text-sm text-destructive">
           {uiText("documents.accessChanged")}
         </div>
       )}
-      {activeRecovery && activeRecovery.kind !== "access" && (
-        <div role="alert" className="p-4 space-y-3 border-b border-border">
-          <p>
-            {uiText(
-              activeRecovery.kind === "conflict" ? "documents.conflict" : "documents.saveUncertain",
-            )}
-          </p>
-          {activeRecovery.latest === "ready" && documentQuery.data && !accessDenied && (
-            <section aria-label={uiText("documents.latestVersion")}>
-              <h2 className="font-semibold">{uiText("documents.latestVersion")}</h2>
-              <p>{documentQuery.data.name}</p>
-              <pre className="whitespace-pre-wrap text-sm max-h-48 overflow-auto">
-                {documentQuery.data.body}
-              </pre>
-              <Button
-                variant="outline"
-                disabled={!canEdit}
-                onClick={() => {
-                  const latest = documentQuery.data;
-                  if (!latest || !liveDraft) return;
-                  setDraft({ ...liveDraft, base: latest });
-                  setRecovery(null);
-                }}
-              >
-                {uiText("documents.reviewLatest")}
-              </Button>
-            </section>
+      {draft.owner &&
+        !embedded &&
+        canEdit &&
+        !draft.unsaved &&
+        !activeRecovery &&
+        (doc.kind === "markdown" || visibility != null) && (
+          <DocumentDraftRecovery
+            key={`${draft.owner.userId}-${place}`}
+            owner={draft.owner}
+            document={doc}
+            editorKey={draft.editorKey}
+            onRecover={(stored) => {
+              draft.recover(doc, stored);
+              setModeChoice({ docId: docKey, mode: "edit" });
+            }}
+          />
+        )}
+      {review && draft.base && fields && (
+        <DocumentSaveReview
+          reason={uiText(
+            review.kind === "conflict" ? "documents.conflict" : "documents.saveUncertain",
           )}
-          {activeRecovery.latest === "loading" && <p aria-busy="true">{uiText("Loading…")}</p>}
-          {activeRecovery.latest === "failed" && (
-            <div>
-              <p>{userMessage(documentQuery.error)}</p>
-              <Button variant="outline" onClick={() => void recoverSave(activeRecovery)}>
-                {uiText("Retry")}
-              </Button>
-            </div>
-          )}
-        </div>
+          read={
+            review.read === "failed"
+              ? {
+                  state: "failed",
+                  error: documentQuery.error,
+                  retry: () => documentSave.retryReview(),
+                }
+              : review.read === "ready" && latest
+                ? { state: "ready", saved: documentFields(latest) }
+                : { state: "loading" }
+          }
+          draft={fields}
+          conflicts={
+            latest
+              ? combineDraft(documentFields(draft.base), fields, documentFields(latest)).conflicts
+              : []
+          }
+          busy={saving}
+          canSave={canSave}
+          onSaveMine={() => {
+            if (latest) void submit(() => documentSave.saveMine(latest));
+          }}
+          onUseSaved={() => {
+            if (latest) documentSave.takeSaved(latest);
+          }}
+          onKeepEditing={documentSave.closeReview}
+        />
       )}
+      <LeaveDocumentDialog
+        open={guard.held}
+        name={draftName.trim() || doc.name}
+        saving={saving}
+        canSave={canSave && !activeRecovery}
+        onSave={() => void saveAndLeave()}
+        onDiscard={discardAndLeave}
+        onStay={guard.stay}
+      />
       <div
         className={
           embedded
@@ -532,29 +534,60 @@ export default function DocumentDetailPage({
           embedded.actionsSlot && createPortal(actions, embedded.actionsSlot)
         ) : (
           <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-surface-container-low px-4 py-3">
-            <Link
+            <LibraryBackLink
               href={backHref}
               className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
             >
               <ArrowLeft className="w-4 h-4" />
-              {uiText(doc.model_id === null ? " Back" : "Back to model")}
-            </Link>
-            {mode === "edit" ? (
+              {uiText(
+                returnParam !== null || (!originSet && doc.model_id === null)
+                  ? " Back"
+                  : originSet
+                    ? "build.backToSet"
+                    : "Back to model",
+              )}
+            </LibraryBackLink>
+            {editing ? (
               <Input
                 type="text"
                 aria-label={uiText("documents.name")}
                 readOnly={accessDenied || !!activeRecovery}
                 disabled={saving}
                 value={draftName}
-                onChange={(e) => setDraftName(e.target.value)}
+                onChange={(e) => {
+                  const name = e.target.value;
+                  draft.edit(doc, () => ({ name }));
+                }}
                 className="min-w-40 flex-1 text-base font-semibold"
               />
             ) : (
               <h1 className="min-w-0 flex-1 basis-40 wrap-anywhere text-2xl font-semibold leading-tight text-foreground">
-                {doc.name}
+                {draftName.trim() || doc.name}
               </h1>
             )}
 
+            {editing && visibility != null && (
+              <DocumentVisibilitySelect
+                label={uiText("documents.showIn")}
+                value={visibility}
+                onChange={(choice) => draft.edit(doc, () => ({ model_visibility: choice }))}
+                disabled={saving || !canEdit || !!activeRecovery}
+              />
+            )}
+            {editableFile && canEdit && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={saving || !!activeRecovery}
+                onClick={() => {
+                  if (editing) draft.clear();
+                  else draft.edit(doc, () => ({}));
+                  setModeChoice({ docId: docKey, mode: editing ? "preview" : "edit" });
+                }}
+              >
+                {uiText(editing ? "Cancel" : "Edit")}
+              </Button>
+            )}
             {isMarkdown && canEdit && (
               <TabBar<ViewMode>
                 variant="framed"
@@ -564,16 +597,7 @@ export default function DocumentDetailPage({
                 ]}
                 active={mode}
                 onChange={(next) => {
-                  if (next === "edit") {
-                    setDraft(
-                      liveDraft ?? {
-                        docId: doc.id,
-                        base: doc,
-                        name: doc.name,
-                        body: doc.body ?? "",
-                      },
-                    );
-                  }
+                  if (next === "edit") draft.edit(doc, () => ({}));
                   setModeChoice({ docId: docKey, mode: next });
                 }}
               />
@@ -587,13 +611,16 @@ export default function DocumentDetailPage({
                 {uiText("Preview")}
               </Button>
             )}
-            {editing && (
+            {!editing && unsaved && (
+              <span className="text-xs text-muted-foreground">{uiText("Unsaved changes")}</span>
+            )}
+            {(editing || unsaved) && (
               <Button
                 type="button"
                 size="sm"
-                onClick={save}
+                onClick={() => void save()}
                 loading={saving}
-                disabled={saving || uploading || !canEdit || !!activeRecovery}
+                disabled={!canSave || !!activeRecovery}
               >
                 {uiText("Save")}
               </Button>
@@ -617,74 +644,30 @@ export default function DocumentDetailPage({
           {isMarkdown &&
             (mode === "edit" ? (
               <>
-                <div className="grid min-h-0 flex-1 grid-cols-1 @min-[60rem]/document:grid-cols-2">
-                  <section
-                    className="flex min-h-0 min-w-0 flex-col bg-background"
-                    aria-label={uiText("Markdown source")}
-                  >
-                    <div className="flex items-center gap-2 border-b border-border bg-card px-4 py-2 text-xs font-medium text-muted-foreground">
-                      <FileText className="size-3.5" aria-hidden />
-                      {uiText("Markdown source")}
-                    </div>
-                    <textarea
-                      aria-label={uiText("Markdown source")}
-                      readOnly={accessDenied || !!activeRecovery}
-                      disabled={saving}
-                      ref={textareaRef}
-                      value={draftBody}
-                      onChange={(e) => setDraftBody(e.target.value)}
-                      onPaste={(e) => {
-                        if (e.clipboardData.files.length) {
-                          e.preventDefault();
-                          void handleImages(e.clipboardData.files);
-                        }
-                      }}
-                      onDrop={(e) => {
-                        if (e.dataTransfer.files.length) {
-                          e.preventDefault();
-                          void handleImages(e.dataTransfer.files);
-                        }
-                      }}
-                      placeholder={uiText(
-                        "# Document\n\nWrite markdown. Paste or drop images to embed them.",
-                      )}
-                      className="min-h-0 w-full flex-1 resize-none bg-surface-container-lowest px-5 py-4 font-mono text-sm leading-6 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-6"
-                    />
-                  </section>
-                  <section
-                    aria-label={uiText("Live preview")}
-                    className="hidden min-h-0 min-w-0 flex-col border-s border-border bg-card @min-[60rem]/document:flex"
-                  >
-                    <div className="flex items-center gap-2 border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground">
-                      <Eye className="size-3.5" aria-hidden />
-                      {uiText("Live preview")}
-                    </div>
-                    <div className="min-h-0 flex-1 overflow-auto px-5 py-4 sm:px-6">
-                      {livePreviewBody.trim() ? (
-                        <MarkdownView source={livePreviewBody} className="mx-auto max-w-3xl" />
-                      ) : (
-                        <p className="text-sm text-muted-foreground">
-                          {uiText("The preview updates as you write.")}
-                        </p>
-                      )}
-                    </div>
-                  </section>
-                </div>
+                <MarkdownEditor
+                  source={draftBody}
+                  textareaRef={textareaRef}
+                  readOnly={accessDenied || !!activeRecovery}
+                  disabled={saving}
+                  onChange={(body) => draft.edit(doc, () => ({ body }))}
+                  onFiles={(files) => void handleImages(files)}
+                />
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border bg-surface-container-low px-4 py-2 text-xs text-muted-foreground">
                   {uploading ? (
                     <span className="flex items-center gap-1.5">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 className="w-4 h-4 animate-spin" />
                       {uiText(" Uploading image…")}
                     </span>
                   ) : (
                     uiText("Markdown · paste or drop images to embed")
                   )}
+                  {draft.refused && <span role="status">{uiText("documents.draftNotKept")}</span>}
                   {unsaved && <span>{uiText("Unsaved changes")}</span>}
                 </div>
               </>
             ) : draftBody ? (
               <div ref={printableRef} className="mx-auto w-full max-w-3xl px-1 sm:px-4">
-                <MarkdownView source={draftBody} />
+                <GuideView source={draftBody} />
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">{uiText("This document is empty.")}</p>

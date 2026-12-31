@@ -8,11 +8,13 @@ import { PageHeader } from "@/components/ui/page-header";
 import { printerControlAvailability } from "@/features/printers/controls";
 import { printerKeys, type usePrinterResources } from "@/features/printers/queries";
 import { activePrintState } from "@/features/printers/telemetry";
+import { timeAgo } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { providerLabel } from "@/lib/printer-providers";
+import { useNow } from "@/lib/use-now";
 import type { PrinterRead, PrinterStatus } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
-import { connectionLabel, type PrinterTelemetry } from "./use-printer-telemetry";
+import { lastReadingAt, useCurrentReading, type PrinterTelemetry } from "./use-printer-telemetry";
 import type { PrinterTab } from "./use-printer-tabs";
 
 function EmergencyStop({ emergency }: { emergency: PrinterCommands["emergency"] }) {
@@ -26,15 +28,15 @@ function EmergencyStop({ emergency }: { emergency: PrinterCommands["emergency"] 
         }
         pending={false}
       />
-      <Button size="sm" variant="danger" disabled={emergency.sending} onClick={emergency.ask}>
-        <OctagonAlert className="size-3.5" aria-hidden="true" />
+      <Button size="sm" variant="destructive" disabled={emergency.sending} onClick={emergency.ask}>
+        <OctagonAlert className="size-4" aria-hidden="true" />
         {uiText("Emergency stop")}
       </Button>
     </div>
   );
 }
 
-function hasOwnActions(tab: PrinterTab, printer: PrinterRead) {
+function hasOwnRefresh(tab: PrinterTab, printer: PrinterRead) {
   return (
     tab === "cameras" ||
     tab === "materials" ||
@@ -91,9 +93,14 @@ function headingStatus(
   }
 }
 
+export function LastReading({ at }: { at: string }) {
+  useNow(30_000);
+  return uiText("Last reading {value1}", { value1: timeAgo(at) });
+}
+
 /**
- * Which printer this is, whether it answers, and the actions that concern all of it. Tabs
- * that carry their own refresh leave the page's out.
+ * Which printer this is, the one state it is in, and the actions that concern all of it. The
+ * emergency stop is on every tab. Tabs that carry their own refresh leave the page's out.
  */
 export function PrinterHeading({
   printer,
@@ -109,10 +116,8 @@ export function PrinterHeading({
   commands: PrinterCommands;
 }) {
   const availability = printerControlAvailability(printer, telemetry.snapshot, telemetry.live);
-  const connection =
-    telemetry.state === "lost"
-      ? uiText("Reconnecting…")
-      : connectionLabel(printer, telemetry.state);
+  const readAt = lastReadingAt(printer, telemetry);
+  const current = useCurrentReading(telemetry);
   return (
     <div className="flex items-start gap-4">
       <MachinePortrait printer={printer} />
@@ -122,15 +127,27 @@ export function PrinterHeading({
           description={
             <span className="inline-flex flex-wrap items-center gap-2">
               <PrinterStatusBadge status={headingStatus(printer, telemetry)} />
-              {providerLabel(printer)} · {connection}
+              <span>
+                {providerLabel(printer)}
+                {current ? (
+                  <> · {uiText("Live")}</>
+                ) : (
+                  readAt && (
+                    <>
+                      {" · "}
+                      <LastReading at={readAt} />
+                    </>
+                  )
+                )}
+              </span>
             </span>
           }
           actions={
-            hasOwnActions(tab, printer) ? null : (
-              <>
-                {tab === "status" && availability.moonraker && printer.access.can_control && (
-                  <EmergencyStop emergency={commands.emergency} />
-                )}
+            <>
+              {availability.moonraker && printer.access.can_control && (
+                <EmergencyStop emergency={commands.emergency} />
+              )}
+              {!hasOwnRefresh(tab, printer) && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -143,8 +160,8 @@ export function PrinterHeading({
                   <RefreshCw className="h-4 w-4" aria-hidden />
                   {uiText("Refresh")}
                 </Button>
-              </>
-            )
+              )}
+            </>
           }
         />
       </div>

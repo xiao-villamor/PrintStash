@@ -30,6 +30,8 @@ function statistics(): PrintStatisticsRead {
     end_at: "2026-01-31T00:00:00Z",
     total_prints: 12,
     outcomes: { failed: 0, cancelled: 0 },
+    left_out: [],
+    prints_without_model: 0,
     printer_failures: [],
     data_coverage: {
       recorded_time: 0,
@@ -148,7 +150,7 @@ describe("StatisticsSeries", () => {
     expect(outcomes.getByText("Cancelled").closest("li")).toHaveTextContent("1");
     // Six of the seven decided prints finished.
     expect((await panel("Success rate")).getByText(reading("86%"))).toBeVisible();
-    expect((await panel("Cost")).getByText("€13.50")).toBeVisible();
+    expect((await panel("Filament cost")).getByText("€13.50")).toBeVisible();
     // No bucket recorded any filament, so the total is unknown rather than zero.
     expect((await panel("Filament")).getByText("—")).toBeVisible();
   });
@@ -300,7 +302,7 @@ describe("StatisticsSeries", () => {
 
     it.each([
       ["Filament", "Filament0 kg"],
-      ["Cost", "Cost—"],
+      ["Filament cost", "Filament cost—"],
       ["Success rate", "Success rate—"],
     ])("reads its last day in %s as %s", async (name, reading) => {
       const user = userEvent.setup();

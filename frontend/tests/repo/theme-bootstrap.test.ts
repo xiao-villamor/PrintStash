@@ -15,12 +15,19 @@ import { describe, expect, it } from "vitest";
 const root = resolve(import.meta.dirname, "../..");
 const bootstrap = readFileSync(resolve(root, "public/theme-bootstrap.js"), "utf8");
 
-function runBootstrap(savedTheme: string | null, prefersDark: boolean) {
+function runBootstrap(
+  savedTheme: string | null,
+  prefersDark: boolean,
+  styles: Map<string, unknown> = new Map(),
+) {
   let dark = false;
   const favicon = { href: "", id: "", rel: "", type: "" };
 
   runInNewContext(bootstrap, {
     document: {
+      getElementById(id: string) {
+        return styles.has(id) ? { remove: () => styles.delete(id) } : null;
+      },
       documentElement: {
         classList: {
           toggle(_className: string, enabled: boolean) {
@@ -63,6 +70,16 @@ describe("theme bootstrap", () => {
       dark: false,
       faviconHref: "/icon-light.svg?v=6",
     });
+  });
+
+  it("drops only the styles OrcaSlicer adds to the pages it shows", () => {
+    const styles = new Map([
+      ["orca-plugin-defaults", "button{background:var(--orca-accent)}"],
+      ["orca-host-theme-vars", ":root{color-scheme:dark}"],
+      ["app-styles", "button{background:none}"],
+    ]);
+    runBootstrap("light", false, styles);
+    expect([...styles.keys()]).toEqual(["app-styles"]);
   });
 
   it("loads externally before the React entrypoint", () => {

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { CopyTextButton } from "@/components/copy-text-button";
 import { Button } from "@/components/ui/button";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -8,23 +9,49 @@ import { queryKeys } from "@/lib/query-client";
 import { toast } from "@/lib/toast";
 import type { EditingBase } from "@/types/editing";
 
+function KeepEditingButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
+  return (
+    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClick}>
+      {uiText("documents.keepEditing")}
+    </Button>
+  );
+}
+
+function Version({ title, copyLabel, text }: { title: string; copyLabel: string; text: string }) {
+  return (
+    <section aria-label={title} className="space-y-2">
+      <div className="flex min-h-8 items-center justify-between gap-2">
+        <h3 className="font-semibold">{title}</h3>
+        {text !== "" && <CopyTextButton text={text} label={copyLabel} />}
+      </div>
+      <pre className="max-h-48 overflow-auto font-sans text-sm whitespace-pre-wrap wrap-anywhere">
+        {text || uiText("None")}
+      </pre>
+    </section>
+  );
+}
+
 /**
  * Shows what is saved now beside a Collection draft refused as stale. The draft
- * stays with its editor, which either gives it up or sends it again on top of
- * the version shown here.
+ * stays with its editor, which gives it up, sends it again on top of the version
+ * shown here, or takes it back unchanged. Both texts can be copied first.
  */
 export function CollectionEditReview<Latest extends EditingBase>({
   busy,
   read,
-  show,
+  text,
+  draft,
   onUseLatest,
   onSaveDraft,
+  onKeepEditing,
 }: {
   busy: boolean;
   read: (signal: AbortSignal) => Promise<Latest>;
-  show: (latest: Latest) => ReactNode;
+  text: (latest: Latest) => string;
+  draft: string;
   onUseLatest: (latest: Latest) => void;
   onSaveDraft: (latest: Latest) => Promise<void>;
+  onKeepEditing: () => void;
 }) {
   useUiLocale();
   const client = useQueryClient();
@@ -65,9 +92,17 @@ export function CollectionEditReview<Latest extends EditingBase>({
     >
       <p>{uiText("library.editConflict")}</p>
       {latest ? (
-        <section aria-label={uiText("library.latestVersion")} className="space-y-3">
-          <h3 className="font-semibold">{uiText("library.latestVersion")}</h3>
-          {show(latest)}
+        <div className="space-y-3">
+          <Version
+            title={uiText("documents.yourVersion")}
+            copyLabel={uiText("documents.copyYours")}
+            text={draft}
+          />
+          <Version
+            title={uiText("library.latestVersion")}
+            copyLabel={uiText("documents.copySaved")}
+            text={text(latest)}
+          />
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -87,19 +122,23 @@ export function CollectionEditReview<Latest extends EditingBase>({
             >
               {uiText("library.retryDraft")}
             </Button>
+            <KeepEditingButton busy={busy} onClick={onKeepEditing} />
           </div>
-        </section>
+        </div>
       ) : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          loading={reading}
-          disabled={busy}
-          onClick={() => void review()}
-        >
-          {uiText("library.reviewLatest")}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            loading={reading}
+            disabled={busy}
+            onClick={() => void review()}
+          >
+            {uiText("library.reviewLatest")}
+          </Button>
+          <KeepEditingButton busy={busy} onClick={onKeepEditing} />
+        </div>
       )}
     </div>
   );

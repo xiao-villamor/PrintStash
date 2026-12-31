@@ -46,7 +46,7 @@ export function FolderArchives({ collectionId }: { collectionId: number | null }
               <p className="truncate text-sm" title={archive.name}>
                 {archive.name}
               </p>
-              <p className="truncate font-mono text-2xs text-muted-foreground">
+              <p className="truncate text-xs text-muted-foreground">
                 {[
                   archive.format.toUpperCase(),
                   formatBytes(archive.size_bytes),
@@ -62,7 +62,7 @@ export function FolderArchives({ collectionId }: { collectionId: number | null }
               aria-label={uiText("Download {value1}", { value1: archive.name })}
               onClick={() => void download(archive)}
             >
-              <Download className="h-3.5 w-3.5" aria-hidden />
+              <Download className="h-4 w-4" aria-hidden />
               {uiText("Download")}
             </Button>
           </li>

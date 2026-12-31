@@ -165,7 +165,7 @@ export function SearchPreparationStages({ generation }: { generation: SearchGene
             >
               <span
                 aria-hidden
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border text-2xs"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border text-xs"
               >
                 {state === "done" ? (
                   <Check className="h-3 w-3 text-muted-foreground" aria-hidden />

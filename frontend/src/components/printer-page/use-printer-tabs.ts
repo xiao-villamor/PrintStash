@@ -7,6 +7,7 @@ import type { PrinterCameras } from "./use-printer-cameras";
 const PRINTER_TABS = [
   "status",
   "telemetry",
+  "energy",
   "files",
   "jobs",
   "materials",
@@ -25,6 +26,8 @@ function allowedPrinterTab(
 ): PrinterTab {
   const requested = PRINTER_TABS.find((candidate) => candidate === tab);
   switch (requested) {
+    case "energy":
+      return printer?.access.can_view ? requested : "status";
     case "materials":
       return printer?.access.can_print || printer?.access.can_admin ? requested : "status";
     case "config":
@@ -58,6 +61,7 @@ export function usePrinterTabs(printer: PrinterRead | null, cameras: PrinterCame
       const next = new URLSearchParams(searchParams);
       if (tab === "status") next.delete("tab");
       else next.set("tab", tab);
+      if (tab !== "config") next.delete("file");
       const query = next.toString();
       return query ? `${pathname}?${query}` : pathname;
     },

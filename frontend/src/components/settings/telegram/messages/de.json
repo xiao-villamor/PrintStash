@@ -33,7 +33,7 @@
   "waiting": "Warten auf Telegram",
   "expired": "Dieser Code ist abgelaufen.",
   "linked.person": "Dein Telegram ist verbunden.",
-  "linked.group": "Die Gruppe ist verbunden. Du findest sie unter „Kanäle“.",
+  "linked.group": "Die Gruppe ist verbunden. Verwalte ihren Kanal unter Benachrichtigungen.",
   "unavailable": "Die Telegram-Einstellungen konnten nicht geladen werden.",
   "error.telegram_token_refused": "Telegram kennt diesen Token nicht. Kopiere ihn noch einmal bei @BotFather.",
   "error.telegram_bot_in_use": "Ein anderes Programm verwendet diesen Bot bereits. Erstelle einen neuen für PrintStash.",

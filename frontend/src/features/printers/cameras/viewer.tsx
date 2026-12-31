@@ -41,8 +41,8 @@ export function CameraViewer({ printer, cameras }: { printer: number; cameras: P
   return (
     <section aria-label={uiText("Camera viewer")} className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <label className="space-y-1">
-          <span className="block text-xs text-muted-foreground">{uiText("Camera")}</span>
+        <label className="field-label">
+          <span>{uiText("Camera")}</span>
           <select
             className={cn(inputClasses, "min-w-48")}
             value={selected.id}

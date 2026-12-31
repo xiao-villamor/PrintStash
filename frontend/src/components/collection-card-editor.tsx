@@ -138,7 +138,7 @@ function CoverImagePicker({
           <CollectionCoverArtwork image={savedImage} className="collection-card-collage bg-muted" />
         ) : (
           <div className="collection-card-collage grid place-content-center justify-items-center gap-2 bg-muted px-3 text-center text-muted-foreground">
-            <ImagePlus className="size-7" aria-hidden />
+            <ImagePlus className="size-5" aria-hidden />
             <span className="text-sm font-medium">{uiText("collection.coverDropImage")}</span>
           </div>
         )}
@@ -306,7 +306,9 @@ export function CollectionCardRename({
           read={async (signal) =>
             (await lookupCollectionById(collection.id, { signal })).collection
           }
-          show={(latest) => <p className="wrap-anywhere">{latest.name}</p>}
+          text={(latest) => latest.name}
+          draft={name}
+          onKeepEditing={() => setConflict(false)}
           onUseLatest={() => onEnd(true)}
           onSaveDraft={save}
         />

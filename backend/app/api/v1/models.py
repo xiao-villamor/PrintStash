@@ -57,6 +57,7 @@ from app.api.command_actor import (
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
 from app.api.revision_upload import RevisionUploadActor, authorize_revision_upload
+from app.api.upload_intake import stage_upload
 from app.api.v1 import model_batches, model_browse, model_selection
 from app.core.config import settings
 from app.core.security import (
@@ -136,7 +137,6 @@ from app.modules.printing import (
 from app.modules.printing.failure_categories import set_failure_category
 from app.modules.printing.printer_jobs import reproducibility_payload
 from app.modules.printing.printer_provider import get_provider_client
-from app.modules.storage import storage
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     cleanup_status,
@@ -172,6 +172,7 @@ from app.schemas.models import (
     OutlinerModelRead,
     PrintFailureCategoryEdit,
     PrintStatisticsRead,
+    RevisionStatusFilter,
     TagSetUpdate,
     TrashedModelRead,
     TrashPurgeRead,
@@ -248,18 +249,6 @@ def search_using_model(
 _GCODE_SUFFIXES = {".gcode", ".g", ".gco", ".bgcode"}
 
 
-def _stage_gcode_upload(upload: UploadFile, suffix: str) -> Path:
-    staged = settings.incoming_dir / f"{uuid.uuid4().hex}{suffix}"
-    try:
-        storage.stream_to_path(upload.file, staged, max_bytes=settings.max_upload_bytes)
-    except storage.UploadTooLarge as exc:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="upload_too_large",
-        ) from exc
-    return staged
-
-
 def _live_model(session: Session, model_id: int) -> Model:
     """Like ``get_or_404`` but also rejects soft-deleted rows."""
     m = session.exec(select(Model).where(Model.id == model_id, live(Model))).first()
@@ -319,7 +308,7 @@ def list_models(
     material_type: Optional[List[str]] = Query(None),
     slicer_name: Optional[List[str]] = Query(None),
     printer_model: Optional[List[str]] = Query(None),
-    revision_status: Optional[List[FileRevisionStatus]] = Query(None),
+    revision_status: Optional[List[RevisionStatusFilter]] = Query(None),
     printed: Optional[bool] = Query(None),
     print_outcome: Optional[List[PrintJobState]] = Query(None),
     storage_filter: Optional[List[Literal["vault", "external"]]] = Query(
@@ -392,7 +381,7 @@ def page_models(
     material_type: Optional[List[str]] = Query(None),
     slicer_name: Optional[List[str]] = Query(None),
     printer_model: Optional[List[str]] = Query(None),
-    revision_status: Optional[List[FileRevisionStatus]] = Query(None),
+    revision_status: Optional[List[RevisionStatusFilter]] = Query(None),
     printed: Optional[bool] = Query(None),
     print_outcome: Optional[List[PrintJobState]] = Query(None),
     storage_filter: Optional[List[Literal["vault", "external"]]] = Query(
@@ -468,7 +457,7 @@ def outliner_models(
     material_type: Optional[List[str]] = Query(None),
     slicer_name: Optional[List[str]] = Query(None),
     printer_model: Optional[List[str]] = Query(None),
-    revision_status: Optional[List[FileRevisionStatus]] = Query(None),
+    revision_status: Optional[List[RevisionStatusFilter]] = Query(None),
     printed: Optional[bool] = Query(None),
     print_outcome: Optional[List[PrintJobState]] = Query(None),
     storage_filter: Optional[List[Literal["vault", "external"]]] = Query(
@@ -530,7 +519,7 @@ def model_facets(
     material_type: Optional[List[str]] = Query(None),
     slicer_name: Optional[List[str]] = Query(None),
     printer_model: Optional[List[str]] = Query(None),
-    revision_status: Optional[List[FileRevisionStatus]] = Query(None),
+    revision_status: Optional[List[RevisionStatusFilter]] = Query(None),
     printed: Optional[bool] = Query(None),
     print_outcome: Optional[List[PrintJobState]] = Query(None),
     storage_filter: Optional[List[Literal["vault", "external"]]] = Query(
@@ -830,8 +819,9 @@ def heaviest_models(
     response_model=LibraryGrowthRead,
     summary="Library totals and Models added per week",
     description=(
-        "Counts the viewable live Models, their files and their collections, "
-        "and the Models added in each of the last weeks (Monday to Sunday, UTC)."
+        "Counts the viewable live Models, multipart sets, files and collections, "
+        "the collections that directly hold a Model or a set, and the Models "
+        "added in each of the last weeks (Monday to Sunday, UTC)."
     ),
 )
 def library_growth(
@@ -845,8 +835,11 @@ def library_growth(
 @router.get(
     "/stats/collections",
     response_model=list[CollectionSizeRead],
-    summary="Collections holding the most Models",
-    description="Lists collections by how many viewable live Models they hold directly.",
+    summary="Collections holding the most Models and sets",
+    description=(
+        "Lists collections by how many viewable live Models and multipart sets "
+        "they hold directly."
+    ),
 )
 def largest_collections(
     limit: int = Query(6, ge=1, le=50),
@@ -1089,6 +1082,7 @@ def patch_model_provenance(
 
 
 @router.get("/{model_id}/cover/content", summary="Read the Model's chosen cover")
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def get_model_cover(
     model_id: int,
     size: Literal["thumbnail", "original"] = "original",
@@ -1404,7 +1398,7 @@ def add_gcode_revision(
 
         assert model.id is not None
         design = design_versions.revision_target(session, model.id, design_version_id)
-        staged = _stage_gcode_upload(file, suffix)
+        staged, _size, _sha256 = stage_upload(file, suffix)
         try:
             # Hashing and publishing the bytes are blocking file I/O; parsing and
             # the thumbnail are derivatives and happen in their own Jobs.

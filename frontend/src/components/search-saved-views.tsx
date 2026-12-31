@@ -1,94 +1,96 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { SavedViewChoiceDialog } from "@/components/saved-view-choice-dialog";
 import { SavedViewSelector } from "@/components/saved-view-selector";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
-import {
-  createSavedView,
-  deleteSavedView,
-  listSavedViews,
-  updateSavedView,
-} from "@/lib/api/saved-views";
+import { savedViewCopyName, useSavedViewChoice } from "@/features/library/saved-view-choice";
+import { useSavedViews, type SavedViewCommand } from "@/features/library/saved-views";
 import { useI18n } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
-import type { SavedViewFilters, SavedViewRead } from "@/types";
+import type { SavedViewFilters } from "@/types";
 
 export function SearchSavedViews({
   filters,
   onSelect,
-  userId,
 }: {
   filters: SavedViewFilters;
   onSelect: (filters: SavedViewFilters) => void;
-  userId: number;
 }) {
   const { t } = useI18n();
-  const client = useQueryClient();
-  const key = ["search-saved-views", userId];
-  const views = useQuery({ queryKey: key, queryFn: listSavedViews });
+  const { query, views, mutation } = useSavedViews(true);
+  const choice = useSavedViewChoice(mutation.mutateAsync);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const save = useMutation({
-    mutationFn: () => createSavedView(name.trim(), filters),
-    onSuccess: () => {
+  const [saving, setSaving] = useState<"idle" | "busy" | "failed">("idle");
+  async function save() {
+    if (!name.trim()) return;
+    setSaving("busy");
+    try {
+      await mutation.mutateAsync({ kind: "create", name: name.trim(), filters });
       setOpen(false);
       setName("");
-      void client.invalidateQueries({ queryKey: key });
-    },
-  });
-  async function change(action: () => Promise<SavedViewRead | void>) {
+      setSaving("idle");
+    } catch {
+      setSaving("failed");
+    }
+  }
+  async function change(command: SavedViewCommand) {
     try {
-      await action();
-      await client.invalidateQueries({ queryKey: key });
+      await mutation.mutateAsync(command);
     } catch (error) {
       toast.error(error);
+      throw error;
     }
   }
   return (
     <>
+      <SavedViewChoiceDialog choice={choice} />
       <SavedViewSelector
         readState={
-          views.isError
-            ? { status: "error", retry: () => void views.refetch() }
-            : views.isPending
+          query.isError
+            ? { status: "error", retry: () => void query.refetch() }
+            : query.isPending
               ? { status: "loading" }
               : { status: "ready" }
         }
-        views={views.data ?? []}
+        views={views}
         activeId={null}
-        onSelect={(view) => onSelect(view.filters)}
+        onSelect={(view) => choice.settle(view, (settled) => onSelect(settled.filters))}
         onCreate={() => setOpen(true)}
-        onUpdate={(view) => change(() => updateSavedView(view.id, { filters }))}
-        onRename={(view, name) => change(() => updateSavedView(view.id, { name }))}
-        onDuplicate={(view) =>
-          change(() => createSavedView(`${view.name} ${t("aiSearch.copy")}`, view.filters))
+        onUpdate={(view) => change({ kind: "update", id: view.id, payload: { filters } })}
+        onRename={(view, next) => change({ kind: "update", id: view.id, payload: { name: next } })}
+        onDuplicate={async (view) =>
+          choice.settle(
+            view,
+            (settled) =>
+              void change({
+                kind: "create",
+                name: savedViewCopyName(settled.name, views),
+                filters: settled.filters,
+              }).catch(() => {}),
+          )
         }
-        onDelete={(view) => change(() => deleteSavedView(view.id))}
+        onDelete={(view) => change({ kind: "delete", id: view.id })}
       />
       <Modal open={open} onClose={() => setOpen(false)} title={t("aiSearch.saveView")}>
         <form
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            save.mutate();
+            void save();
           }}
         >
-          <label className="block space-y-1 text-sm">
+          <label className="field-label">
             {t("aiSearch.viewName")}
-            <Input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-              maxLength={128}
-            />
+            <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={128} />
           </label>
-          {save.isError && (
+          {saving === "failed" && (
             <p role="alert" className="text-sm text-destructive">
               {t("aiSearch.saveViewError")}
             </p>
           )}
-          <Button type="submit" loading={save.isPending}>
+          <Button type="submit" loading={saving === "busy"} disabled={!name.trim()}>
             {t("aiSearch.saveView")}
           </Button>
         </form>

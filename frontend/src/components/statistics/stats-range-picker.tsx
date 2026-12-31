@@ -6,29 +6,12 @@ import { RangeCalendar, RangePreset } from "@/components/ui/range-calendar";
 import { dayKey, parseDay, pickRangeDay, type DayRange } from "@/lib/calendar-days";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
-import {
-  STATS_PRESETS,
-  statsRangeDays,
-  type StatsPreset,
-  type StatsRange,
-} from "@/lib/stats-range";
+import { STATS_PRESETS, statsRangeDays, type StatsRange } from "@/lib/stats-range";
+import { STATS_RANGE_NAMES } from "@/lib/stats-range-name";
 import { cn } from "@/lib/utils";
 
-/** Each preset's name and its group: rolling ranges, calendar ones, then everything. */
-const PRESETS = {
-  "7d": { label: "stats.range.7d", group: "rolling" },
-  "30d": { label: "stats.range.30d", group: "rolling" },
-  "90d": { label: "stats.range.90d", group: "rolling" },
-  "1y": { label: "stats.range.1y", group: "rolling" },
-  thisMonth: { label: "stats.range.thisMonth", group: "calendar" },
-  lastMonth: { label: "stats.range.lastMonth", group: "calendar" },
-  thisQuarter: { label: "stats.range.thisQuarter", group: "calendar" },
-  thisYear: { label: "stats.range.thisYear", group: "calendar" },
-  all: { label: "stats.range.all", group: "all" },
-} as const satisfies Record<StatsPreset, { label: string; group: string }>;
-
 const GROUPS = (["rolling", "calendar", "all"] as const).map((group) =>
-  STATS_PRESETS.filter((preset) => PRESETS[preset].group === group),
+  STATS_PRESETS.filter((preset) => STATS_RANGE_NAMES[preset].group === group),
 );
 
 /**
@@ -54,7 +37,7 @@ export function StatsRangePicker({
   const dates = (start: Date, through: Date) =>
     uiText("stats.range.dates", { start: format.format(start), end: format.format(through) });
   const shown = statsRangeDays(range, now);
-  const title = range.kind === "preset" ? uiText(PRESETS[range.preset].label) : null;
+  const title = range.kind === "preset" ? uiText(STATS_RANGE_NAMES[range.preset].label) : null;
   const span = shown && dates(shown.start, shown.through);
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -131,7 +114,7 @@ export function StatsRangePicker({
                   selected={range.kind === "preset" && range.preset === preset}
                   onSelect={() => choose({ kind: "preset", preset })}
                 >
-                  {uiText(PRESETS[preset].label)}
+                  {uiText(STATS_RANGE_NAMES[preset].label)}
                 </RangePreset>
               ))}
             </ul>

@@ -1,3 +1,4 @@
+import { searchText } from "@/lib/search-text";
 import { useState } from "react";
 import { LibraryFilterMenu } from "@/components/library-filter-menu";
 import { LibraryFilterChoice } from "@/components/library-filter-choice";
@@ -30,7 +31,7 @@ export function LibraryBaseFilters({
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
-  const visibleTags = tags.filter((tag) => tag.name.toLowerCase().includes(query.toLowerCase()));
+  const visibleTags = tags.filter((tag) => searchText(tag.name).includes(searchText(query)));
   return (
     <>
       {canViewPrinters && (

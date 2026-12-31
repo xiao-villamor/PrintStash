@@ -12,9 +12,10 @@ import asyncio
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.core.logging import get_logger
+from app.core.time import utcnow
 from app.core.worker_context import finish_in_thread
 from app.db.session import SessionFactory
 from app.modules.printing import spool_consumption
@@ -22,6 +23,7 @@ from app.modules.printing.printer_reports import (
     NO_ACTIVE_JOB_STATES,
     TERMINAL_REPORT_STATES,
     ReportedRun,
+    reported_duration,
     reported_float,
 )
 from app.runtime.maintenance import begin_mutating_operation, end_mutating_operation
@@ -51,6 +53,8 @@ class SpoolUsageWindow:
     measured_mm: float | None = None
     duration_samples: dict[str, float] = field(default_factory=dict)
     invalidated: bool = False
+    rested_at: datetime | None = None
+    began_by: datetime | None = None
 
     def accept(self, fields: dict[str, object], *, active: bool) -> bool:
         """Take one frame of the run and say whether it proves a watched start."""
@@ -205,6 +209,31 @@ class SpoolUsageWatch:
         )
 
     def observe(
+        self,
+        printer_id: int,
+        connection: object,
+        state: str,
+        filename: str | None,
+        fields: dict[str, object],
+    ) -> tuple[SpoolUsageWindow, bool]:
+        previous = self._windows.get(printer_id)
+        window, new_start = self._observe(
+            printer_id, connection, state, filename, fields
+        )
+        if "state" in fields and state in (
+            *NO_ACTIVE_JOB_STATES,
+            *TERMINAL_REPORT_STATES,
+        ):
+            window.rested_at = utcnow()
+        elif previous is not None and previous.connection is connection:
+            window.rested_at = previous.rested_at
+        elapsed = reported_duration(fields.get("total_duration"))
+        if state in ("printing", "paused") and elapsed is not None:
+            began = utcnow() - timedelta(seconds=elapsed)
+            window.began_by = min(window.began_by or began, began)
+        return window, new_start
+
+    def _observe(
         self,
         printer_id: int,
         connection: object,

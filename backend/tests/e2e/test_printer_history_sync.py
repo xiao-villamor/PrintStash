@@ -23,6 +23,7 @@ from sqlmodel import col, select
 
 from app.core.time import utcnow
 from app.db.models import PrinterProvider, PrinterStatus, PrintJob
+from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
 from app.modules.printing import history_sync, job_import
 from app.modules.printing.printer_provider import MoonrakerProvider
@@ -118,7 +119,7 @@ class TestPrinterHistorySync:
                 created_at=utcnow() - timedelta(days=2),
             )
             for _ in range(2):
-                history_sync.request_for(printer.id)
+                history_sync.request_for(get_session_factory(), printer.id)
                 await asyncio.to_thread(work_engine.drain)
             response = await api.get(
                 f"/api/v1/models/stats/prints/printers/{printer.id}",
@@ -166,7 +167,7 @@ class TestPrinterHistorySync:
                 creality_url=f"ws://127.0.0.1:{server.port}",
             )
             assert printer.id is not None
-            history_sync.request_for(printer.id)
+            history_sync.request_for(get_session_factory(), printer.id)
             await asyncio.to_thread(work_engine.drain)
         finally:
             server.stop()
@@ -200,7 +201,7 @@ class TestPrinterHistorySync:
                 created_at=utcnow() - timedelta(days=2),
             )
             for _ in range(2):
-                history_sync.request_for(printer.id)
+                history_sync.request_for(get_session_factory(), printer.id)
                 work_engine.drain()
             response = await api.get(
                 f"/api/v1/models/stats/prints/printers/{printer.id}",
@@ -273,7 +274,7 @@ class TestPrinterHistorySync:
             moonraker_url=fractional_history,
             created_at=datetime.fromtimestamp(1729927668, UTC).replace(tzinfo=None),
         )
-        history_sync.request_for(printer.id)
+        history_sync.request_for(get_session_factory(), printer.id)
         reports = [
             history_sync.sync_printer(printer.id, MoonrakerProvider.build)
             for _ in range(6)
@@ -312,7 +313,7 @@ class TestPrinterHistorySync:
             _run_to_completion(state, artifact.original_filename)
 
             # What the hub does when the printer comes online.
-            history_sync.request_for(printer.id)
+            history_sync.request_for(get_session_factory(), printer.id)
             work_engine.drain()
 
             response = await api.get(
@@ -371,7 +372,7 @@ class TestPrinterHistorySync:
             printer_state.set_active_spool(1)
             _run_to_completion(printer_state, artifact.original_filename)
 
-            history_sync.request_for(printer.id)
+            history_sync.request_for(get_session_factory(), printer.id)
             work_engine.drain()
 
             job = e2e_db.exec(

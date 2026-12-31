@@ -6,8 +6,9 @@
  * G-code. The active version changes only through an explicit, confirmed
  * activation. A new version never becomes active by being uploaded.
  */
+import { FetchBackedXhr } from "@/test-support/fetch-backed-xhr";
 import "@testing-library/jest-dom/vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLocation } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,11 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelDetail } from "@/components/model-detail";
 import { NewVersionDialog } from "@/components/model-detail/design-versions/new-version-dialog";
 import { queryKeys } from "@/lib/query-client";
-import { aCollection, aModel, aRevision } from "@/test-support/factories";
+import { aCollection, aModel, anEditingBase, aRevision } from "@/test-support/factories";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { similarityStatus } from "@/test-support/similarity";
 import type { DesignVersionPage, DesignVersionRead, FileRead, ModelRead } from "@/types";
+import type { ArtifactCostingRead } from "@/types/production-costing";
 
 function aVersion(number: number, over: Partial<DesignVersionRead> = {}): DesignVersionRead {
   return {
@@ -198,21 +200,13 @@ describe("Design Versions on the Model page", () => {
     }
   });
 
-  it("lines names up from v9 to v10", async () => {
-    const versions = Array.from({ length: 10 }, (_, index) => aVersion(index + 1));
-    renderDetail({ at: "/models/1?tab=files", history: page(versions, 100) });
+  it("gives each version's number once, with its name when it has one", async () => {
+    renderDetail({ at: "/models/1?tab=files", history: page([v1, aVersion(2)], 10) });
 
     const history = await screen.findByRole("list", { name: "Design history" });
-    const tags = within(history)
-      .getAllByRole("button")
-      .map((row) => {
-        const tag = row.firstElementChild;
-        if (!(tag instanceof HTMLElement)) throw new Error("version tag missing");
-        return tag;
-      });
-    expect(tags.map((tag) => tag.textContent)).toContain("v9");
-    expect(new Set(tags.map((tag) => tag.style.minWidth)).size).toBe(1);
-    expect(tags[0].style.minWidth).toContain("3ch");
+    const [unnamed, named] = within(history).getAllByRole("button");
+    expect(unnamed.textContent?.match(/v2/g)).toHaveLength(1);
+    expect(within(named).getByText("v1 · Original design")).toBeVisible();
   });
 
   it("scrolls a long history within itself to the inspected version", async () => {
@@ -256,7 +250,7 @@ describe("Design Versions on the Model page", () => {
     expect(rows[2]).toHaveTextContent("Active");
   });
 
-  it("marks the newest version of each branch instead of every untested one", async () => {
+  it("calls only the newest version latest when branches are open", async () => {
     const branched = [
       aVersion(1, { label: "Original design" }),
       aVersion(2, { gcode_count: 0, recommended_file_id: null }),
@@ -268,7 +262,7 @@ describe("Design Versions on the Model page", () => {
     const history = await screen.findByRole("list", { name: "Design history" });
     const [v4row, v3row, v2row] = within(history).getAllByRole("button");
     expect(v4row).toHaveTextContent("Latest");
-    expect(v3row).toHaveTextContent("Latest");
+    expect(v3row).not.toHaveTextContent("Latest");
     expect(v2row).not.toHaveTextContent("Latest");
     expect(within(history).queryByText("Untested")).toBeNull();
   });
@@ -453,6 +447,27 @@ describe("Design Versions on the Model page", () => {
     );
   });
 
+  it("activates once when the confirmation is pressed twice", async () => {
+    const user = userEvent.setup();
+    const { requestsWithMethod } = renderDetail({
+      at: "/models/1?tab=files&version=2",
+      routes: { "POST /api/v1/models/1/design-versions/20/activate": json(page([v1, v2, v3], 20)) },
+    });
+    await user.click(await screen.findByRole("button", { name: "Activate v2" }));
+    const dialog = await screen.findByRole("dialog", { name: "Activate v2?" });
+    const confirm = within(dialog).getByRole("button", { name: "Activate v2" });
+
+    act(() => {
+      confirm.click();
+      confirm.click();
+    });
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(
+      requestsWithMethod("POST").filter((request) => request.url.endsWith("/activate")),
+    ).toHaveLength(1);
+  });
+
   it("warns that a version without G-code cannot be quick printed once active", async () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files&version=3" });
@@ -486,11 +501,18 @@ describe("Design Versions on the Model page", () => {
     );
   });
 
+  it("offers one way to compare, named after both versions", async () => {
+    renderDetail({ at: "/models/1?tab=files&version=2" });
+
+    expect(await screen.findByRole("button", { name: "Compare v1 with v2" })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /^Compare/ })).toHaveLength(1);
+  });
+
   it("compares two versions side by side with independent selectors", async () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files&version=2" });
 
-    await user.click(await screen.findByRole("button", { name: "Compare" }));
+    await user.click(await screen.findByRole("button", { name: "Compare v1 with v2" }));
 
     const compare = await screen.findByRole("region", { name: "Compare versions" });
     const reference = within(compare).getByRole("combobox", { name: "Reference" });
@@ -517,7 +539,7 @@ describe("Design Versions on the Model page", () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files" });
 
-    await user.click(await screen.findByRole("button", { name: "Compare with v3" }));
+    await user.click(await screen.findByRole("button", { name: "Compare v1 with v3" }));
 
     const compare = await screen.findByRole("region", { name: "Compare versions" });
     expect(within(compare).getByRole("combobox", { name: "Reference" })).toHaveDisplayValue(
@@ -533,7 +555,7 @@ describe("Design Versions on the Model page", () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files&version=2" });
 
-    await user.click(await screen.findByRole("button", { name: "Compare" }));
+    await user.click(await screen.findByRole("button", { name: "Compare v1 with v2" }));
     const compare = await screen.findByRole("region", { name: "Compare versions" });
     await user.click(within(compare).getByRole("button", { name: /^Back to / }));
 
@@ -545,7 +567,7 @@ describe("Design Versions on the Model page", () => {
     const user = userEvent.setup();
     renderDetail({ at: "/models/1?tab=files&version=2" });
 
-    await user.click(await screen.findByRole("button", { name: "Compare" }));
+    await user.click(await screen.findByRole("button", { name: "Compare v1 with v2" }));
     const compare = await screen.findByRole("region", { name: "Compare versions" });
     const views = within(compare).getByRole("tablist", { name: "Compare view" });
     expect(within(views).getByRole("tab", { name: "Side by side" })).toHaveAttribute(
@@ -565,6 +587,7 @@ describe("Design Versions on the Model page", () => {
   it("files a new G-code Revision under the inspected version", async () => {
     const user = userEvent.setup();
     let sent: FormData | null = null;
+    vi.stubGlobal("XMLHttpRequest", FetchBackedXhr);
     renderDetail({
       at: "/models/1?tab=revisions&version=2",
       routes: {
@@ -707,5 +730,137 @@ describe("NewVersionDialog", () => {
       version_notes: "Moved the slots.",
       filename: "offset.stl",
     });
+  });
+
+  it("creates one version for a double click", async () => {
+    const user = userEvent.setup();
+    const { requestsWithMethod, onCreated } = renderDialog({
+      "POST /api/v1/models/1/design-versions/preflight": json({ status: "available" }),
+      "POST /api/v1/artifact-uploads": json({ id: "up-1", state: "completed", job_id: null }),
+      "GET /api/v1/artifact-uploads/up-1/plan": json({
+        session_id: "up-1",
+        mode: "api_chunks",
+        chunk_size: 1024,
+        max_parallel: 1,
+        upload_path: "",
+        uploaded_parts: [{ index: 0, offset: 0, size_bytes: 7, sha256: "x" }],
+        expires_at: "2026-12-31T00:00:00Z",
+      }),
+      "POST /api/v1/artifact-uploads/up-1/finalize": json({
+        id: "up-1",
+        state: "completed",
+        job_id: null,
+      }),
+    });
+    await choose(user, new File(["solid b"], "offset.stl"));
+    const create = await screen.findByRole("button", { name: "Create version" });
+    await waitFor(() => expect(create).toBeEnabled());
+
+    act(() => {
+      create.click();
+      create.click();
+    });
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(
+      requestsWithMethod("POST").filter(({ url }) => url.endsWith("/artifact-uploads")),
+    ).toHaveLength(1);
+  });
+
+  it("refuses an empty file without asking the server", async () => {
+    const user = userEvent.setup();
+    const { requestsWithMethod } = renderDialog();
+    await user.type(await screen.findByRole("textbox", { name: /Version name/ }), "Offset mount");
+
+    await choose(user, new File([], "nothing.stl"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This file is empty (0 bytes). Choose another file.",
+    );
+    expect(screen.getByRole("textbox", { name: /Version name/ })).toHaveValue("Offset mount");
+    expect(requestsWithMethod("POST")).toEqual([]);
+  });
+});
+
+describe("Estimates saved in another Design Version", () => {
+  const costing = (over: Partial<ArtifactCostingRead> = {}) =>
+    json<ArtifactCostingRead>({
+      ...anEditingBase(),
+      currency: "USD",
+      pricing_defaults: { margin_percent: 0, tax_percent: 0 },
+      estimate: null,
+      costs: null,
+      other_estimate_file_ids: [],
+      ...over,
+    });
+  const saved: Partial<ArtifactCostingRead> = {
+    estimate: {
+      pieces: 1,
+      print_minutes: 30,
+      materials: [],
+      printer: null,
+      pricing: { margin_percent: 0, tax_percent: 0 },
+      currency: "USD",
+    },
+  };
+
+  it.each([
+    { kind: "G-code", id: 101, name: "v1 · Original design · Rev 1 · mount_v1.gcode" },
+    { kind: "mesh", id: 100, name: "v1 · Original design · STL · mount_v1.stl" },
+  ])("opens the version whose $kind keeps the estimate", async ({ id, name }) => {
+    const user = userEvent.setup();
+    renderDetail({
+      at: "/models/1?tab=costing&version=2",
+      routes: {
+        "GET /api/v1/files/201/production-cost": costing({ other_estimate_file_ids: [id] }),
+        [`GET /api/v1/files/${id}/production-cost`]: costing(),
+      },
+    });
+    const notice = within(await screen.findByRole("group", { name: "Other saved estimates" }));
+    await user.click(notice.getByRole("button", { name }));
+
+    await waitFor(() => expect(screen.getByLabelText("File")).toHaveValue(String(id)));
+    expect(screen.getByRole("option", { name: "STL · mount_v1.stl" })).toBeInTheDocument();
+  });
+
+  it("names them for a version without a printable file", async () => {
+    const empty = {
+      ...detailModel,
+      files: [
+        ...filesOf(1),
+        aRevision({
+          id: 300,
+          original_filename: "mount_v3.step",
+          file_type: "step",
+          design_version_id: 30,
+        }),
+      ],
+    };
+    renderDetail({
+      at: "/models/1?tab=costing&version=3",
+      model: empty,
+      routes: {
+        "GET /api/v1/files/100/production-cost": costing({ other_estimate_file_ids: [101] }),
+      },
+    });
+
+    const notice = await screen.findByRole("group", { name: "Other saved estimates" });
+    expect(notice).toHaveTextContent("v1 · Original design · Rev 1 · mount_v1.gcode");
+    expect(notice).not.toHaveTextContent("mount_v1.stl");
+  });
+
+  it("names the estimate it had to ask through", async () => {
+    renderDetail({
+      at: "/models/1?tab=costing&version=3",
+      model: {
+        ...detailModel,
+        files: [...filesOf(1), aRevision({ id: 300, file_type: "step", design_version_id: 30 })],
+      },
+      routes: { "GET /api/v1/files/100/production-cost": costing(saved) },
+    });
+
+    expect(await screen.findByRole("group", { name: "Other saved estimates" })).toHaveTextContent(
+      "mount_v1.stl",
+    );
   });
 });

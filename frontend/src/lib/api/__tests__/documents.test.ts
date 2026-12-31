@@ -45,7 +45,7 @@ describe("listDocuments", () => {
   it("lists every document when no collection is named", async () => {
     respondWith([]);
 
-    await listDocuments(null);
+    await listDocuments({ collection: null, direct: false, q: null });
 
     expectRequest("/api/v1/documents");
   });
@@ -53,7 +53,7 @@ describe("listDocuments", () => {
   it("filters by collection when one is named", async () => {
     respondWith([]);
 
-    await listDocuments("functional/brackets");
+    await listDocuments({ collection: "functional/brackets", direct: false, q: null });
 
     // The path is a user-typed string, so it has to survive URL encoding.
     expectRequest("/api/v1/documents?collection=functional%2Fbrackets");

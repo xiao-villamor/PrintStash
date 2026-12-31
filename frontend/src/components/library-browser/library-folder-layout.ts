@@ -82,7 +82,10 @@ export function libraryFolderLayout(
     overview,
     reservedCollections,
     awaiting,
-    showsScopeToggle: !address.favorites && browsing && !address.searchQuery && hasCollections,
+    showsScopeToggle:
+      !address.favorites &&
+      browsing &&
+      (address.scope !== null || (!address.searchQuery && hasCollections)),
     parentPath,
     showsCreateCard,
     compactHeader:

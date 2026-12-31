@@ -332,6 +332,8 @@ class JobKind(StrEnum):
     BACKUPS_AUTOMATIC = "backups.automatic"
     BACKUPS_CREATE = "backups.create"
     BACKUPS_RETRY_DESTINATION = "backups.retry_destination"
+    BACKUPS_SNAPSHOT = "backups.snapshot"
+    BACKUPS_SNAPSHOT_SCHEDULE = "backups.snapshot_schedule"
     BACKUPS_TRASH_GC = "backups.trash_gc"
     DERIVATIVES_CANONICAL_3MF = "derivatives.canonical_3mf"
     DERIVATIVES_GCODE = "derivatives.gcode"
@@ -374,6 +376,7 @@ class JobKind(StrEnum):
     PRINTING_BACKFILL = "printing.backfill"
     PRINTING_DISCOVER = "printing.discover"
     PRINTING_FINISH_PHOTO = "printing.finish_photo"
+    PRINTING_TIMELAPSE = "printing.timelapse"
     PRINTING_SPOOL_ESTIMATE = "printing.spool_estimate"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
@@ -598,6 +601,12 @@ class NotificationFailure(str, Enum):
     TRANSPORT = "transport"  # any other failure while sending
     CANCELLED = "cancelled"
     INSIGHT_SUBSCRIPTION_WITHDRAWN = "insight_subscription_withdrawn"
+
+
+class DocumentVisibility(StrEnum):
+    COLLECTION = "collection"
+    DIRECT = "direct"
+    SUBTREE = "subtree"
 
 
 class DocumentKind(str, Enum):

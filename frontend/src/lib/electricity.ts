@@ -41,6 +41,15 @@ export function formatEnergy(kwh: number | string) {
   return `${energyNumber(amount)} ${ENERGY_UNIT}`;
 }
 
+/**
+ * The energy of many prints together, for a report's figures. From one kilowatt-hour it reads
+ * to a tenth; a smaller total keeps its watt-hours.
+ */
+export function formatEnergyTotal(kwh: number | string) {
+  const amount = Number(kwh);
+  return amount < 1 ? formatEnergy(amount) : `${fixed(amount, 1)} ${ENERGY_UNIT}`;
+}
+
 /** A nominal power in watts as kilowatts, to price it per kilowatt-hour. */
 export function kilowattsFromWatts(watts: number) {
   return watts / 1000;

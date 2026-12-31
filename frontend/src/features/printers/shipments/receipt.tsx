@@ -8,10 +8,9 @@ import type {
   ShipmentRead,
 } from "@/lib/api/shipments";
 import { creditLineName, lotName, ordinalLabel, shipmentText as text } from "./presentation";
-import { splitUnit } from "@/lib/statistics-readings";
 import { formatNumber } from "@/lib/format";
 import { Reading } from "@/components/statistics/figure";
-import { formatMinorMoney, formatMoney } from "@/lib/currency";
+import { formatAmount, formatMinorMoney, formatMoney, minorUnitsToDecimal } from "@/lib/currency";
 
 /** Posted minor units at the exponent the receipt was issued with. */
 function postedMoney(minor: string, allocation: ShipmentAllocation) {
@@ -108,7 +107,10 @@ function Allocation({ value }: { value: ShipmentAllocation }) {
   }
   // The column heading carries the currency once for the whole ledger.
   function figure(minor: bigint) {
-    return splitUnit(money(minor)).number;
+    return formatAmount(
+      minorUnitsToDecimal(minor.toString(), value.currency_exponent),
+      value.currency,
+    );
   }
   const cell = "px-3 py-3 text-right whitespace-nowrap tabular-nums";
   return (
@@ -120,12 +122,12 @@ function Allocation({ value }: { value: ShipmentAllocation }) {
               <span className="text-muted-foreground">{text("manufacturing")}</span>
               <Reading size="md" shown={money(manufacturing)} />
             </div>
-            <Plus aria-hidden size={18} className="mt-6 text-muted-foreground" />
+            <Plus aria-hidden size={16} className="mt-6 text-muted-foreground" />
             <div className="grid gap-1">
               <span className="text-muted-foreground">{text("expenses")}</span>
               <Reading size="md" shown={money(total - manufacturing)} />
             </div>
-            <Equal aria-hidden size={18} className="mt-6 text-muted-foreground" />
+            <Equal aria-hidden size={16} className="mt-6 text-muted-foreground" />
           </>
         )}
         <div className="grid gap-1">

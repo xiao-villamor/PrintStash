@@ -41,7 +41,7 @@ function latestRevisionJob(jobs: ModelPrintJobRead[], fileId: number): ModelPrin
 
 export function RevisionStatusBadge({ status }: { status: FileRead["revision_status"] }) {
   return (
-    <Badge variant="outline" className="gap-1.5 text-sm">
+    <Badge variant="outline" className="gap-1.5 border-foreground/15 text-sm">
       <span
         aria-hidden
         className={`size-2 shrink-0 rounded-full ${status ? REVISION_STATUS_DOT[status] : "bg-muted-foreground"}`}
@@ -179,9 +179,19 @@ export function ModelPrintSummary({
             </span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           </button>
-          <RevisionStatusBadge status={revision.revision_status ?? "needs_test"} />
+          <RevisionStatusBadge status={revision.revision_status} />
           {revision.is_recommended && (
             <span className="text-sm text-muted-foreground">{uiText("Recommended")}</span>
+          )}
+          {revision.revision_status_automatic && (
+            <div className="flex w-full flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <span className="min-w-0 flex-1 basis-36">{uiText("modelDetail.markedByPrint")}</span>
+              {onMarkKnownGood && (
+                <Button size="sm" variant="outline" onClick={onMarkKnownGood}>
+                  {uiText("modelDetail.confirmKnownGood")}
+                </Button>
+              )}
+            </div>
           )}
         </div>
         <PropertyList>

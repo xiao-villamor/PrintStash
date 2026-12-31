@@ -22,6 +22,7 @@ from app.modules.printing import printer_hub, run_reconciliation
 from app.modules.printing.energy import alerts
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import PrinterProviderClient
+from app.runtime.realtime import InProcessBus
 from tests._statements import StatementLog
 from tests.factories import build_printer
 from tests.factories.energy_meters import Meter
@@ -127,6 +128,7 @@ def _intervals(db_session: Session) -> list[tuple[datetime, datetime]]:
 async def _run(printer_id: int, *providers: Provider) -> None:
     sessions = iter(providers)
     hub = PrinterHub(
+        InProcessBus(),
         session_factory=get_session_factory(),
         provider_builder=lambda _: cast(PrinterProviderClient, next(sessions)),
     )

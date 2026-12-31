@@ -1,8 +1,8 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 
-import { startsOnItsScreen } from "@/features/printers/bambu";
+import { startsOnItsScreen } from "@/features/printers/bambu/starts-on-its-screen";
 import {
   isSlicedRevision,
   printFormat,
@@ -10,6 +10,9 @@ import {
   type RevisionSelection,
 } from "@/features/printers/saved-revision";
 import { SavedRevisionPicker } from "@/components/saved-revision-picker";
+import { FailedDestinationNote } from "@/components/failed-destination";
+import { useElsewhereReview } from "@/components/use-elsewhere-review";
+import { useFailedDestination } from "@/components/use-failed-destination";
 import { Button } from "@/components/ui/button";
 import { inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
@@ -20,6 +23,16 @@ import { uiText } from "@/lib/locale";
 import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import type { PrinterRead } from "@/types";
+
+async function rereadPrinter(client: QueryClient, printerId: number, session: number) {
+  const keys = [printerKeys.files(printerId), printerKeys.jobs(printerId)];
+  await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey, exact: true })));
+  requireSessionVersion(session);
+  for (const queryKey of keys) {
+    void client.invalidateQueries({ queryKey, exact: true });
+  }
+  refreshFleet(client, session);
+}
 
 export function PrinterLibraryUpload({
   printer,
@@ -48,20 +61,21 @@ export function PrinterLibraryUpload({
   const canEdit = chosen.data?.effective_role === "edit" || chosen.data?.effective_role === "admin";
   const formatAccepted =
     file !== undefined && printer.capabilities.accepted_print_formats.includes(printFormat(file));
+  const lastFailure = useFailedDestination(file?.id ?? null);
   const canSubmit =
     printer.access.can_print &&
     printer.capabilities.can_upload &&
     formatAccepted &&
     canEdit &&
     !pickerOpen &&
+    lastFailure.problem === null &&
     (!sliced || (plates.isSuccess && plateIndex !== null));
 
   function close() {
     if (!submitting.current) onClose();
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function upload() {
     if (!file || !canSubmit || submitting.current) return;
     submitting.current = true;
     setBusy(true);
@@ -74,13 +88,7 @@ export function PrinterLibraryUpload({
         start_print: false,
       });
       requireSessionVersion(session);
-      const keys = [printerKeys.files(printer.id), printerKeys.jobs(printer.id)];
-      await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey, exact: true })));
-      requireSessionVersion(session);
-      for (const queryKey of keys) {
-        void client.invalidateQueries({ queryKey, exact: true });
-      }
-      refreshFleet(client, session);
+      await rereadPrinter(client, printer.id, session);
       onUploaded(receipt.remote_filename);
     } catch (cause) {
       if (session === getSessionVersion()) setError(userMessage(cause));
@@ -88,6 +96,14 @@ export function PrinterLibraryUpload({
       submitting.current = false;
       if (session === getSessionVersion()) setBusy(false);
     }
+  }
+
+  const draft = file && canSubmit ? `${file.id}/${plateIndex}` : null;
+  const elsewhere = useElsewhereReview(lastFailure, [printer], draft, upload);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    elsewhere.ask();
   }
 
   return (
@@ -106,7 +122,7 @@ export function PrinterLibraryUpload({
         </>
       }
     >
-      <form id={formId} onSubmit={(event) => void submit(event)} className="space-y-4">
+      <form id={formId} onSubmit={submit} className="space-y-4">
         <p className="text-sm">
           <span className="text-muted-foreground">{uiText("Printer")} · </span>
           {printer.name}
@@ -123,6 +139,7 @@ export function PrinterLibraryUpload({
             file={file}
             chosen={chosen}
           />
+          <FailedDestinationNote {...lastFailure} />
           {file && !canEdit && (
             <p role="status" className="text-sm text-muted-foreground">
               {uiText("Model edit access is required to upload this Revision.")}
@@ -161,7 +178,7 @@ export function PrinterLibraryUpload({
                 )}
               </p>
             ) : (
-              <label className="grid gap-1.5 text-sm">
+              <label className="field-label">
                 {uiText("Sliced plate")}
                 <select
                   className={inputClasses}
@@ -204,6 +221,7 @@ export function PrinterLibraryUpload({
           </p>
         )}
       </form>
+      {elsewhere.dialog}
     </Modal>
   );
 }

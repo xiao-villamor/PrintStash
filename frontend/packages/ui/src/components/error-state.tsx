@@ -49,7 +49,7 @@ export function ErrorState({
       )}
     >
       <AlertCircle
-        className={cn("shrink-0 text-destructive", layout === "block" ? "size-6" : "size-4")}
+        className={cn("shrink-0 text-destructive", layout === "block" ? "size-5" : "size-4")}
         aria-hidden
       />
       <div className="min-w-0 flex-1 text-foreground">

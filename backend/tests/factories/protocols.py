@@ -27,6 +27,7 @@ from app.db.models import (
     ApiKeyAccess,
     ArtifactDerivative,
     ArtifactProvenanceLink,
+    BedPhotoAccess,
     CaptureUploadSlot,
     Collection,
     CollectionPermission,
@@ -99,6 +100,7 @@ from app.db.models import (
     PrintReview,
     PrintVerdict,
     ProvenanceCapture,
+    RevisionProject,
     SearchGenerationLease,
     SearchIndexFailure,
     SearchLexicalPosting,
@@ -329,7 +331,12 @@ class MakeDiscoveredPrinter(Protocol):
 
 class MakePrinterBedLabel(Protocol):
     def __call__(
-        self, printer: Printer, *, token: str | None = None, **overrides: Any
+        self,
+        printer: Printer,
+        *,
+        token: str | None = None,
+        photo_access: BedPhotoAccess = ...,
+        **overrides: Any,
     ) -> PrinterBedLabel: ...
 
 
@@ -385,6 +392,10 @@ class MakePrintPhoto(Protocol):
         kind: PrintPhotoKind = ...,
         **overrides: Any,
     ) -> PrintPhoto: ...
+
+
+class MakeRevisionProject(Protocol):
+    def __call__(self, revision: File, **overrides: Any) -> RevisionProject: ...
 
 
 class MakeFailureDetector(Protocol):
@@ -707,6 +718,7 @@ __all__ = [
     "GrantCameraRole",
     "MakePrintJob",
     "MakePrintPhoto",
+    "MakeRevisionProject",
     "MakePrintReview",
     "MakeFailureAlert",
     "MakeFailureDetector",

@@ -17,6 +17,8 @@ import {
   Tags,
   type LucideIcon,
 } from "lucide-react";
+import { LibraryReadyFilter } from "@/components/library-browser/library-ready-filter";
+import type { ReadyFilter } from "@/types/ready-filter";
 import { Printer3D } from "@/components/ui/printer-3d";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +38,7 @@ import {
 } from "@/components/library-filter-categories";
 import { FILTER_SECTIONS, QUICK_FILTERS } from "@/features/library/filter-sections";
 import { filterValueText } from "@/lib/filter-labels";
+import { searchText } from "@/lib/search-text";
 import { useI18n } from "@/lib/i18n";
 import type { ModelFacetsRead, PrinterRead, SavedViewFilters, TagRead } from "@/types";
 
@@ -48,6 +51,7 @@ export interface LibraryFilterSource {
   printers: PrinterRead[];
   canViewPrinters: boolean;
   onChange: ChangeLibraryFilter;
+  onReadyChange?: (value: ReadyFilter | null) => void;
 }
 
 const ICONS = {
@@ -238,7 +242,7 @@ function CategoryRow({
       <span
         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-sm ${active ? "bg-accent text-accent-foreground" : "bg-muted text-muted-foreground"}`}
       >
-        <Icon className="h-3.5 w-3.5" aria-hidden />
+        <Icon className="h-4 w-4" aria-hidden />
       </span>
       <span className="shrink-0">{group.label}</span>
       <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
@@ -247,12 +251,12 @@ function CategoryRow({
       {active > 1 && (
         <span
           aria-hidden
-          className="shrink-0 rounded-sm bg-accent px-1 text-2xs tabular-nums text-accent-foreground"
+          className="shrink-0 rounded-sm bg-accent px-1 text-xs tabular-nums text-accent-foreground"
         >
           {active}
         </span>
       )}
-      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
     </button>
   );
 }
@@ -267,7 +271,7 @@ function QuickFilterRow({
   const label = (
     <>
       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
-        <Icon className="h-3.5 w-3.5" aria-hidden />
+        <Icon className="h-4 w-4" aria-hidden />
       </span>
       <span className={FILTER_LAYOUT.quickLabel}>{group.label}</span>
     </>
@@ -359,8 +363,12 @@ export function LibraryFilterResults({
 }) {
   const { t } = useI18n();
   const { filters, onChange } = source;
-  const needle = query.trim().toLocaleLowerCase();
-  const matches = (label: string) => label.toLocaleLowerCase().includes(needle);
+  const needle = searchText(query);
+  const matches = (label: string) => searchText(label).includes(needle);
+  const ready =
+    !category && source.onReadyChange && matches(t("ready.title")) ? (
+      <LibraryReadyFilter value={filters.ready ?? null} onChange={source.onReadyChange} />
+    ) : null;
   const groups = filterGroups(source, t);
   const visible = groups.flatMap((group) => {
     if (category && category !== group.id) return [];
@@ -369,7 +377,8 @@ export function LibraryFilterResults({
   });
   return (
     <>
-      {visible.length === 0 && (
+      {needle && ready}
+      {!ready && visible.length === 0 && (
         <p role="status" className="px-3 py-5 text-sm text-muted-foreground">
           {t("library.filters.noMatches")}
         </p>
@@ -381,6 +390,7 @@ export function LibraryFilterResults({
             className={FILTER_LAYOUT.quickSection}
           >
             <h3 className={FILTER_LAYOUT.heading}>{t("library.filters.sectionQuick")}</h3>
+            {ready}
             {QUICK_FILTERS.map((id) => {
               const group = groups.find((item) => item.id === id);
               return group ? (
@@ -417,7 +427,7 @@ export function LibraryFilterResults({
               {group.id === "uploaded" ? (
                 <div className="grid grid-cols-2 gap-2 px-2 py-2">
                   {(["uploaded_after", "uploaded_before"] as const).map((key) => (
-                    <label key={key} className="space-y-1 text-xs text-muted-foreground">
+                    <label key={key} className="field-label">
                       {t(key === "uploaded_after" ? "After" : "Before")}
                       <Input
                         type="date"

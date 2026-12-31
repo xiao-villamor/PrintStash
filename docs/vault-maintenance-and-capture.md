@@ -237,8 +237,9 @@ the same number and name. The Models and files themselves are always exported. T
 log says how many sources were changed, and how many sources and file links were left
 out.
 
-If a Model in the archive is in Trash, the import restores it, as uploading the same
-file does. The Model keeps its name, description and collection, or goes to the library
+If a Model in the archive is in Trash, the import restores it. A normal upload is
+different: it [asks before restoring anything](#upload-a-file-you-already-have). The
+Model keeps its name, description and collection, or goes to the library
 root if that collection was deleted. Its source images and part options come from the
 archive.
 
@@ -256,22 +257,111 @@ diffs, or capture errors.
 The model browser supports URL-restorable filters for Artifact type, material,
 slicer, printer model, Revision status, printed state, print outcome, vault or
 external storage, and upload date. Values within one group use OR; different
-groups use AND; repeated tags retain AND behavior. Saved Views store the same
-contract, so old views continue to load and new views restore all active filters.
+groups use AND; repeated tags retain AND behavior.
 
+## Saved views
+
+A saved view opens the screen it was saved on, Models, Documents or Search, with its
+filters, its order and whether it covers a folder alone or with its subfolders. The
+Library menu and Search open the same view alike.
+
+A view saved in a collection follows that collection when it is renamed or moved. If
+another collection takes the old name, the view still opens the original. Views saved
+before this change hold only an address, which may belong to another collection by now.
+PrintStash asks once which collection each of those views means and remembers the answer.
+It also asks when the collection is deleted or no longer shared with you, without giving
+its name.
+
+An imported view is not linked to a collection because the names match. It asks where
+to look the first time you open it. A library export leaves out views whose collection
+is not available.
+
+## Search by text
+
+Search ignores accents and capitals, so `calibracion` finds `Calibración`. Results show
+each name as it was written. After an upgrade, the text index is rebuilt once in the
+background.
+
+When only an older Revision of a Model matches, the result names that Revision and links
+to it. The recommended Revision does not change.
+
+Search lists the guides kept in collections. A guide attached to a Model is not listed:
+open the Model and read it in **Documentation**. The **Documents** section of the Library
+has its own filter, which also looks inside Markdown guides.
+
+## Upload a file you already have
+
+When the Library already holds the same file, PrintStash asks before changing anything:
+
+- **Use existing Model** keeps the Model's name and collection and adds the tags you chose.
+- **Restore and use** brings the file or its Model back from Trash first.
+- **Back to upload** returns to the form as you left it.
+
+In an upload of several files, **Upload only the new files** leaves the known ones as they
+are. You are only told about Models you can edit. Empty files are refused before they are
+sent.
+
+## Move a Model to Trash
+
+Before a Model or one of its source files goes to Trash, PrintStash names the Multipart
+Models that use it, with the parts they have available now and afterwards. Restoring it
+fills those parts again.
+
+## Collection documents on Model pages
+
+Keep one copy of a guide in the Collection that owns it. In **Documents**, choose
+**Show upload in** before uploading a file. For a new Markdown note or an existing
+document, use **Show in** in the editor and save the change.
+
+- **This collection only** keeps the document off Model pages.
+- **This collection and its models** also shows it on Models directly in the
+  Collection. This is the default, including for existing Collection documents.
+- **This collection and all models in its tree** includes Models in subcollections
+  at every depth.
+
+Open **Documentation** on a Model to find its attachments and a separate group
+for each Collection sharing a guide. The links open the original, so a change
+applies everywhere. Readers need access to the source Collection. Moving a
+Model updates the links. Deleting a Model leaves the shared guides intact.
+
+For instructions that apply to just one Model, use **Add attachment** on that
+Model. Multipart guides stay with their Multipart Model.
+
+### Edit a guide
+
+Saving sends only what you changed. If someone else changed another part of the document,
+such as its title, both changes are kept. If you both changed the text, PrintStash shows
+the two versions. You can copy either one, save yours, use the saved one or keep editing.
+
+Leaving a guide with unsaved changes asks whether to save them. If the browser closes
+first, **Recover draft** offers the text the next time you open that guide. The draft stays
+in that browser for 30 days after its last change and is offered only to the account that
+wrote it. A draft keeps the version it started from, so saving it never replaces a newer
+version without asking. Discarding a draft in one tab does not discard text that is still
+open in another.
+
+A link to a heading, such as `[Assembly](#assembly)` in a table of contents, goes to that
+section in the same tab. **Back** returns to where you were.
 
 ## Archive review
 
 Before importing an archive, review its structure and destination collection.
-Choose separate Models or a Multipart Model with editable piece names. Each
+Choose separate Models or a Multipart Model with editable piece names. Pieces that
+share a filename get their folder in the suggested name, and two pieces cannot have
+the same name. The review lists the full path of every collection the import fills.
+Your selection, mode and destination stay in this browser until you import, or until
+the prepared ZIP expires. Each
 piece creates or reuses a Model; the Multipart references those Models. It is
 created only after every required piece and selected guide has imported.
 
 Select PDF, Markdown, text files or images to preserve as Documents. In Multipart
 mode they become its guides; in separate mode they remain Documents in the
-archive's collection. Unselected and unsupported files are shown as omitted.
+archive's collection. An archive with guides or images and no 3D files can be
+imported as Documents. Unselected and unsupported files are shown as omitted.
 Retries reuse committed pieces and guides; they do not restore deleted guides
-or reassign a guide that you attached elsewhere. Tasks links to saved results.
+or reassign a guide that you attached elsewhere. If some files fail, Tasks shows
+**Partially completed** and a retry resumes only those files. Tasks links to the
+saved Models and to the folder or Multipart Model that holds the guides.
 
 Folder selection in Bulk retains auxiliary files and defaults to the same review.
 The browser prepares a lossless archive, up to 256 MiB and 2,000 files. For larger

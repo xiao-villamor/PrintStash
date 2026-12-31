@@ -1,6 +1,14 @@
 import type { GcodePlateMetadata } from "@/lib/api/plates";
 import { useGcodePlates } from "@/lib/queries/file-plates";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type FormEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -8,7 +16,11 @@ import { FormField } from "@/components/ui/form-field";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/error-state";
-import { productionCostOptions, useProductionCostCommands } from "@/features/library/model-detail";
+import {
+  productionCostOptions,
+  productionCostsKey,
+  useProductionCostCommands,
+} from "@/features/library/model-detail";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { spoolmanErrorMessage } from "@/lib/spoolman-failures";
 import { formatMoney } from "@/lib/currency";
@@ -53,6 +65,8 @@ import {
   matchingPrinterPresets,
   previewPieceCosts,
 } from "./costing-defaults";
+import { fileLabel, revisionLabel } from "./file-label";
+import { EstimatesElsewhere, OtherEstimates, type EstimateLinks } from "./other-estimates";
 import { Link } from "@/lib/link";
 
 type PlateCostInput = {
@@ -223,13 +237,18 @@ function CostBreakdown({
     [uiText("Print time"), formatDuration(estimate.print_minutes * 60)],
   ];
 
+  const wholePrint = [
+    [uiText("Filament"), costs.material],
+    [uiText("Production cost"), costs.production],
+  ] as const;
+
   return (
     <InspectorSection title={title}>
       <SoftCard className="divide-y-0 p-3">
         <dl aria-label={uiText("Cost per piece")} className="space-y-3 text-sm">
           <div className="rounded-md border border-outline-variant bg-surface-container-low p-3">
             <dt className="text-sm text-muted-foreground">{uiText("Final price")}</dt>
-            <dd className="text-3xl font-bold tracking-tight tabular-nums">
+            <dd className="text-3xl font-semibold tracking-tight tabular-nums">
               {money(costs.final_price)}
             </dd>
             <dd className="mt-1 text-xs text-muted-foreground">
@@ -242,7 +261,15 @@ function CostBreakdown({
 
           <div className="space-y-1.5">
             <div className="flex flex-wrap justify-between gap-x-2 font-semibold">
-              <dt>{uiText("Production cost")}</dt>
+              <dt>
+                {uiText("Production cost")}
+                {estimate.pieces > 1 && (
+                  <span className="font-normal text-muted-foreground">
+                    {" · "}
+                    {catalogText("piece")}
+                  </span>
+                )}
+              </dt>
               <dd className="tabular-nums">{money(costs.production)}</dd>
             </div>
             <div aria-hidden="true" className="flex h-3 overflow-hidden rounded-full bg-muted">
@@ -283,6 +310,25 @@ function CostBreakdown({
             ))}
           </div>
         </dl>
+        {estimate.pieces > 1 && (
+          <div className="mt-3 space-y-1.5 border-t border-border pt-3 text-sm">
+            <h3 className="font-semibold">
+              {uiText("costReports.perPrint")}
+              <span className="font-normal text-muted-foreground">
+                {" · "}
+                {uiText("Pieces per print")}: {formatNumber(estimate.pieces)}
+              </span>
+            </h3>
+            <dl aria-label={uiText("costReports.perPrint")} className="space-y-1.5">
+              {wholePrint.map(([label, piece]) => (
+                <div key={label} className="flex flex-wrap justify-between gap-x-2">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="font-medium tabular-nums">{money(piece * estimate.pieces)}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
         {!hasMachine && (
           <p className="mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
             {uiText("Machine expenses are excluded.")}{" "}
@@ -294,15 +340,31 @@ function CostBreakdown({
   );
 }
 
-function revisionLabel(file: FileRead) {
-  return file.file_type === "gcode"
-    ? uiText("Rev {value1}", { value1: String(file.gcode_revision_number ?? file.version) })
-    : file.file_type.toUpperCase();
+function FocusableBreakdown({
+  ref,
+  ...breakdown
+}: ComponentProps<typeof CostBreakdown> & { ref: Ref<HTMLDivElement> }) {
+  return (
+    <div
+      ref={ref}
+      role="group"
+      tabIndex={-1}
+      aria-label={uiText(
+        breakdown.preview ? "Production cost preview" : "Production cost breakdown",
+      )}
+      className="scroll-mt-20 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <CostBreakdown {...breakdown} />
+    </div>
+  );
 }
 
 export function ProductionCosting({
   modelId,
   files,
+  modelFiles = files,
+  versionOf = () => null,
+  onOpenFile,
   initialFileId,
   plateEstimate,
   jobs,
@@ -313,6 +375,9 @@ export function ProductionCosting({
 }: {
   modelId: number;
   files: FileRead[];
+  modelFiles?: FileRead[];
+  versionOf?: (file: FileRead) => string | null;
+  onOpenFile?: (file: FileRead) => void;
   initialFileId: number | null;
   plateEstimate?: PlateCostInput;
   jobs: ModelPrintJobRead[];
@@ -321,8 +386,15 @@ export function ProductionCosting({
   onAddRevision?: () => void;
   onFiles?: () => void;
 }) {
-  const [selected, setSelected] = useState(initialFileId);
+  const [picked, setPicked] = useState({ over: initialFileId, id: initialFileId });
+  const selected = picked.over === initialFileId ? picked.id : initialFileId;
+  const pick = (id: number) => setPicked({ over: initialFileId, id });
   const file = files.find((item) => item.id === selected) ?? files[0];
+  const links: EstimateLinks = {
+    modelFiles,
+    versionOf,
+    onOpen: (item) => (files.includes(item) ? pick(item.id) : onOpenFile?.(item)),
+  };
 
   if (!file)
     return (
@@ -331,6 +403,9 @@ export function ProductionCosting({
         <p className="text-sm text-muted-foreground">
           {uiText("Add an STL or G-code file to estimate production costs.")}
         </p>
+        {modelFiles[0] && (
+          <EstimatesElsewhere modelId={modelId} through={modelFiles[0]} {...links} />
+        )}
         <div className="flex flex-wrap gap-2">
           {onAddRevision && (
             <Button size="sm" onClick={onAddRevision}>
@@ -356,13 +431,11 @@ export function ProductionCosting({
             id="costing-file"
             className={`${inputClasses} h-8 min-w-0 max-w-full flex-1`}
             value={file.id}
-            onChange={(event) => setSelected(Number(event.target.value))}
+            onChange={(event) => pick(Number(event.target.value))}
           >
             {files.map((item) => (
               <option key={item.id} value={item.id}>
-                {revisionLabel(item)}
-                {" · "}
-                {item.original_filename}
+                {fileLabel(item)}
               </option>
             ))}
           </select>
@@ -372,6 +445,7 @@ export function ProductionCosting({
         key={`${modelId}:${file.id}:${getSessionVersion()}`}
         modelId={modelId}
         file={file}
+        elsewhere={links}
         plate={plateEstimate?.fileId === file.id ? plateEstimate : undefined}
         jobs={jobs}
         canEdit={canEdit}
@@ -384,6 +458,7 @@ export function ProductionCosting({
 function ArtifactEstimate({
   modelId,
   file,
+  elsewhere,
   plate,
   jobs,
   canEdit,
@@ -391,6 +466,7 @@ function ArtifactEstimate({
 }: {
   modelId: number;
   file: FileRead;
+  elsewhere: EstimateLinks;
   plate?: PlateCostInput;
   jobs: ModelPrintJobRead[];
   canEdit: boolean;
@@ -419,7 +495,7 @@ function ArtifactEstimate({
       await client.cancelQueries({ queryKey: options.queryKey, exact: true });
       requireSessionVersion(session);
       client.setQueryData(options.queryKey, receipt);
-      void client.invalidateQueries({ queryKey: options.queryKey, exact: true });
+      void client.invalidateQueries({ queryKey: productionCostsKey(modelId) });
       void client.invalidateQueries({ queryKey: queryKeys.model(modelId), exact: true });
     },
   });
@@ -519,6 +595,13 @@ function ArtifactEstimate({
 
   return (
     <div className="space-y-5">
+      <OtherEstimates
+        ids={row.other_estimate_file_ids ?? []}
+        help={uiText(
+          row.estimate ? "costing.otherEstimatesHelp" : "costing.onlyOtherEstimatesHelp",
+        )}
+        {...elsewhere}
+      />
       {canEdit ? (
         <EstimateForm
           key={`${file.id}-${formVersion}-${fileEstimate === null ? "waiting" : "ready"}`}
@@ -666,6 +749,7 @@ function EstimateForm({
   const [quoteMessage, setQuoteMessage] = useState<string | null>(null);
   const [quoting, setQuoting] = useState(false);
   const previewRequest = useRef<AbortController | null>(null);
+  const breakdown = useRef<HTMLDivElement>(null);
   useEffect(() => () => previewRequest.current?.abort(), []);
   const [estimatePlate] = useState(() => (row.estimate ? undefined : plate));
   const [initialDraft] = useState(() => makeDraft(file, row, estimatePlate, fileEstimate));
@@ -874,6 +958,8 @@ function EstimateForm({
         return;
       }
       setQuote({ identity: quoteIdentity, receipt });
+      breakdown.current?.focus({ preventScroll: true });
+      breakdown.current?.scrollIntoView({ block: "start" });
     } catch (error) {
       if (!controller.signal.aborted && getSessionVersion() === session && error instanceof Error) {
         setQuoteError(error);
@@ -906,7 +992,8 @@ function EstimateForm({
       onSubmit={submit}
     >
       <fieldset disabled={saving || quoting} className="space-y-5">
-        <CostBreakdown
+        <FocusableBreakdown
+          ref={breakdown}
           estimate={currentQuote?.estimate ?? (preview ? { ...estimate, currency } : row.estimate)}
           costs={currentQuote?.costs ?? (preview ? previewPieceCosts(estimate) : row.costs)}
           preview={preview || !!currentQuote}
@@ -1135,7 +1222,7 @@ function EstimateForm({
               )}
               <div className="grid grid-cols-2 items-start gap-3 p-4">
                 <FormField
-                  label={uiText("Estimated time per copy")}
+                  label={uiText("costing.timePerPrint")}
                   hint={[uiText("Minutes"), fileOrigin].filter(Boolean).join(" · ")}
                 >
                   <Input
@@ -1199,7 +1286,7 @@ function EstimateForm({
                       />
                     </FormField>
                     <FormField
-                      label={uiText("Filament per copy")}
+                      label={uiText("Filament per print")}
                       hint={[uiText("Grams"), fileOrigin].filter(Boolean).join(" · ")}
                     >
                       <Input

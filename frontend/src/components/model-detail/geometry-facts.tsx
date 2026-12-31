@@ -1,46 +1,29 @@
-import { useQuery } from "@tanstack/react-query";
-import { getJson } from "@/lib/api/request";
-import {
-  derivativeEvidenceKey,
-  useDerivativeEvidenceUpdates,
-} from "@/lib/queries/derivative-evidence";
+import { useDerivativeEvidenceUpdates } from "@/lib/queries/derivative-evidence";
 import { derivativeFailureCause, derivativeFailureMessage } from "@/lib/derivative-failures";
-import type { DerivativeRead, FileRead } from "@/types";
+import type { FileRead } from "@/types";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { geometryChecks, geometryAnalysis, geometryExplanation } from "@/lib/geometry-checks";
 import { PropertyRow } from "./inspector-section";
-import { meshGeometryFacts, type useMeshGeometryMeasurement } from "./use-mesh-geometry-facts";
+import { meshGeometryFacts, useMetadataEvidence } from "./use-mesh-geometry-facts";
 
 /**
  * Measured geometry and advisory checks of one source file, as fact rows for
  * its card. Evidence only: it never certifies that a file is safe to print.
  */
-export function GeometryFacts({
-  modelId,
-  sourceFile,
-  measurement = "unavailable",
-}: {
-  modelId: number;
-  sourceFile: FileRead;
-  measurement?: ReturnType<typeof useMeshGeometryMeasurement>;
-}) {
+export function GeometryFacts({ modelId, sourceFile }: { modelId: number; sourceFile: FileRead }) {
   useUiLocale();
   const volume = sourceFile.metadata?.volume_measurement ?? null;
   const fileId = sourceFile.file_type === "gcode" ? null : sourceFile.id;
+  const { query, measurement } = useMetadataEvidence(sourceFile, fileId !== null);
   const geometry = meshGeometryFacts(sourceFile, measurement);
   const checks = geometryChecks(volume);
-  const query = useQuery({
-    queryKey: derivativeEvidenceKey(fileId, "metadata"),
-    queryFn: ({ signal }) =>
-      getJson<DerivativeRead[]>(`/api/v1/files/${fileId}/derivatives`, { signal }),
-    enabled: fileId !== null,
-    retry: false,
-  });
   useDerivativeEvidenceUpdates(modelId, fileId, "metadata");
   const derivative = query.data?.find((item) => item.kind === "metadata") ?? null;
   const analysis = geometryAnalysis(derivative);
-  const explanation = geometryExplanation(volume);
+  const settledWithoutVolume =
+    volume?.cause === "enrichment_pending" && measurement === "unavailable";
+  const explanation = settledWithoutVolume ? null : geometryExplanation(volume);
   const labels = {
     passed: uiText("Passed"),
     warning: uiText("Warning"),

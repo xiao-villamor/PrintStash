@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { LibraryModelInspector } from "@/components/library-model-inspector";
-import { aModel, aModelListItem, aPrinter, aRevision } from "@/test-support/factories";
+import { aModel, aModelListItem, aPrinter, aPrintJob, aRevision } from "@/test-support/factories";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 import { NO_PREVIEWS } from "@/types/previews";
 
@@ -99,6 +99,35 @@ describe("Library model inspector", () => {
     expect(print.getByText(`Rev 1 · ${longLabel}`)).toBeVisible();
     expect(print.getByRole("button", { name: "Send to printer" })).toBeEnabled();
     expect(print.getByRole("button", { name: "Download G-code" })).toBeEnabled();
+  });
+
+  it("asks before a failed file goes to the printer chosen in the panel", async () => {
+    const app = setup({
+      "GET /api/v1/models/1/printer-files": json([]),
+      "GET /api/v1/fleet/failed-destination": json({ printer: { id: 99, name: "Neptune 4" } }),
+      "POST /api/v1/fleet/compatibility": json({
+        file_id: file.id,
+        requirements: [],
+        nozzle_diameter_mm: null,
+        printers: [],
+      }),
+      [`POST /api/v1/printers/${printer.id}/send`]: json(
+        aPrintJob({ file_id: file.id, printer_id: printer.id }),
+      ),
+    });
+    await ready();
+    await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+    const composer = within(await screen.findByRole("dialog"));
+    await composer.findByText("The last print of this file failed on Neptune 4.");
+    expect(composer.getByRole("button", { name: "Destination" })).toHaveTextContent(printer.name);
+    await userEvent.click(composer.getByRole("button", { name: "Send to printer" }));
+
+    const review = within(await screen.findByRole("dialog", { name: "Use another printer?" }));
+    const sent = () => app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/send"));
+    expect(sent()).toHaveLength(0);
+    await userEvent.click(review.getByRole("button", { name: "Use this printer" }));
+
+    await waitFor(() => expect(sent()).toHaveLength(1));
   });
 
   it("offers download when there is no configured printer", async () => {

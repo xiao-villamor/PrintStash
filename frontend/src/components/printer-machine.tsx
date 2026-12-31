@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { MoonrakerSpoolReference } from "@/components/printer-material-observation";
 import { stationSpoolReference } from "@/features/printers/spool-display";
@@ -45,16 +45,24 @@ export function MachineIdentity({
   printer,
   status,
   nozzle,
+  address,
   summary,
+  children,
 }: {
   printer: PrinterRead;
-  status: string;
+  status: ReactNode;
   nozzle: number | null | undefined;
+  address?: ReactNode;
   summary?: { live: boolean; chamber?: number; cardPresent?: boolean; openSettings?: () => void };
+  children?: ReactNode;
 }) {
   const model = printer.model_name || printer.detected_model;
   return (
-    <section className="printer-desk-section" aria-label={uiText("Machine")}>
+    <section
+      className="printer-desk-section content-start"
+      data-panel="machine"
+      aria-label={uiText("Machine")}
+    >
       <div className="printer-desk-heading">
         <h2>{uiText("Machine")}</h2>
         {summary && (
@@ -82,6 +90,7 @@ export function MachineIdentity({
                 <span>{uiText("{value1} mm", { value1: formatNumber(nozzle) })}</span>
               </>
             )}
+            {address}
           </div>
         </div>
         {summary?.openSettings && (
@@ -119,11 +128,12 @@ export function MachineIdentity({
           )}
         </dl>
       )}
+      {children}
     </section>
   );
 }
 
-function MachineFact({ label, value }: { label: string; value: string }) {
+function MachineFact({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div>
       <dt>{label}</dt>
@@ -165,7 +175,7 @@ export function MachineMaterials({
           {banks.map(({ bank, unit, name, slots: positions }) => (
             <section key={bank} aria-label={name} className="space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                <h3 className="font-mono text-xs font-medium text-muted-foreground">{name}</h3>
+                <h3 className="text-xs font-medium text-muted-foreground">{name}</h3>
                 {snapshot && <AmsCondition snapshot={snapshot} unit={unit} />}
               </div>
               <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">

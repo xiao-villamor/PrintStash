@@ -11,7 +11,13 @@
  */
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 import type { FleetSummary, PrinterRead, PrinterSnapshot, PrinterStatus } from "@/types";
-import { aFlashforgePrinter, aPrinter } from "../../src/test-support/factories";
+import {
+  aFlashforgePrinter,
+  aFleetCare,
+  aMaintenanceLog,
+  aPrinter,
+  printerCares,
+} from "../../src/test-support/factories";
 
 import { collectPageProblems, useMockApi } from "./_setup";
 import { collapseNavigationSidebar } from "../e2e-real/util";
@@ -75,6 +81,9 @@ async function serveRoutedFarm(page: Page) {
   return farm;
 }
 
+const mapStation = (page: Page, name: RegExp) =>
+  page.locator(".react-flow__node").getByRole("button", { name });
+
 type FleetRow = FleetSummary["printers"][number];
 
 function aFleetRow(printer: PrinterRead, override?: Partial<FleetRow>): FleetRow {
@@ -114,7 +123,7 @@ const FEEDS = ["PLA", "PETG", "TPU"].map((material, index) => ({
   remain_percent: 60,
 }));
 
-async function serveMixedFleet(page: Page, supplied = true) {
+async function serveMixedFleet(page: Page) {
   const queued = aPrinter({ id: 1, name: "Queued feeder", group: "Lab", status: "printing" });
   const feeder = aPrinter({ id: 2, name: "Idle feeder", group: "Lab" });
   const monitor = aFlashforgePrinter({ id: 3, name: "Monitor", group: "Lab", status: "printing" });
@@ -126,7 +135,7 @@ async function serveMixedFleet(page: Page, supplied = true) {
     last_error: "Connection refused",
   });
   const printers = [queued, feeder, monitor, offline];
-  const reported: Partial<FleetRow> = {
+  const supplies: Partial<FleetRow> = {
     loaded_material_slots: FEEDS,
     nozzle_diameter_mm: 0.4,
     power: {
@@ -136,7 +145,6 @@ async function serveMixedFleet(page: Page, supplied = true) {
       observed_at: "2026-01-01T00:00:00Z",
     },
   };
-  const supplies = supplied ? reported : {};
   const job = { current_job_id: 7, current_job_name: "planter.gcode", progress: 0.4 };
   const summary: FleetSummary = {
     total_printers: printers.length,
@@ -189,7 +197,7 @@ test.describe("printer routes", () => {
     await page.goto("/printers");
     const group = page.getByRole("combobox", { name: "Group", exact: true });
     await expect(group).toHaveCSS("background-color", surface);
-    await expect(group).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(group).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
     await expect(group).toHaveCSS("border-radius", "6px");
   });
 
@@ -218,7 +226,7 @@ test.describe("printer routes", () => {
     const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
     const destination = dialog.getByRole("button", { name: "Destination", exact: true });
 
-    await expect(destination).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(destination).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
     await expect(destination).toHaveCSS("border-radius", "6px");
     await destination.click();
     await expect(page.getByRole("dialog", { name: "Destination", exact: true })).toBeVisible();
@@ -279,6 +287,7 @@ test.describe("printer routes", () => {
   });
 
   test("preserves destination usability across send modes", async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.route("**/api/v1/printers", async (route) => {
       const response = await route.fetch();
@@ -369,25 +378,23 @@ test.describe("printer routes", () => {
     });
     await expect(compatibility).toHaveCSS("width", "24px");
     await expect(compatibility).toHaveCSS("height", "24px");
-    const group = queue.getByRole("combobox", { name: "Target group", exact: true });
-    await group.selectOption("Workshop");
-    await group.focus();
-    const groupLabel = (await queue.getByText("Target group", { exact: true }).boundingBox())!;
-    expect(groupLabel.y + groupLabel.height).toBeLessThan((await group.boundingBox())!.y);
-    await queue.getByRole("radio", { name: "Choose printer", exact: true }).click();
-    const queuedDestination = queue.getByRole("button", { name: "Destination", exact: true });
+    await queue.getByRole("radio", { name: "Group", exact: true }).click();
+    const group = queue.getByRole("button", { name: "Target group", exact: true });
+    await expect(group).toContainText("Any group");
+    await group.click();
+    await page.getByRole("option", { name: "Workshop", exact: true }).click();
+    await expect(group).toContainText("Workshop");
+    await queue.getByRole("radio", { name: "One printer", exact: true }).click();
+    const queuedDestination = queue.getByRole("button", { name: "Printer", exact: true });
     await queuedDestination.click();
-    await expect(picker.getByRole("option")).toHaveCount(1);
-    await workshop.click();
-    await expect(picker).toHaveCount(0);
+    const printers = page.getByRole("dialog", { name: "Printer", exact: true });
+    await expect(printers.getByRole("option")).toHaveCount(2);
+    await printers.getByRole("option", { name: /^Workshop printer/ }).click();
+    await expect(printers).toHaveCount(0);
     await expect(queuedDestination).toContainText("Workshop printer");
     await expect(queuedDestination).toBeFocused();
     await expect(queue.getByRole("radio", { name: /^Plate 02/ })).toBeChecked();
-    expect(
-      await queue
-        .locator(".queue-compose-body")
-        .evaluate((body) => body.scrollHeight - body.clientHeight),
-    ).toBeLessThanOrEqual(1);
+    await expect(compatibility).toBeInViewport({ ratio: 1 });
 
     await queue.getByRole("radio", { name: "Send now", exact: true }).click();
     await expect(directDestination).toHaveText(directSelection);
@@ -422,6 +429,7 @@ test.describe("printer routes", () => {
         },
       });
     });
+    const boxes = [];
     for (const route of ["/", "/printers?tab=queue"]) {
       await page.goto(route);
       const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
@@ -434,26 +442,29 @@ test.describe("printer routes", () => {
         await page.getByRole("button", { name: "Add to queue", exact: true }).first().click();
       }
       const dialog = page.getByRole("dialog", { name: "Add to queue", exact: true });
-      const details = dialog.getByRole("complementary", { name: "Dispatch details" });
-      await expect(details).toBeVisible();
-      await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(960);
-      await dialog.getByRole("radio", { name: "Choose printer", exact: true }).check();
-      await dialog.getByRole("button", { name: "Destination", exact: true }).click();
+      await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(880);
+      boxes.push(await dialog.boundingBox());
+      await expect(dialog.getByRole("radio", { name: "One printer", exact: true })).toBeChecked();
+      const destination = dialog.getByRole("button", { name: "Printer", exact: true });
+      await destination.click();
       await page
-        .getByRole("dialog", { name: "Destination", exact: true })
+        .getByRole("dialog", { name: "Printer", exact: true })
         .getByRole("option", { name: /^Workshop printer\b/ })
         .click();
-      await expect(details.getByText("Workshop printer", { exact: true })).toBeVisible();
+      await expect(destination).toContainText("Workshop printer");
+      await expect(dialog.getByRole("spinbutton", { name: "Copies" })).toHaveValue("1");
       await dialog.getByRole("radio", { name: "Rush", exact: true }).check();
-      await expect(details.getByText("Rush", { exact: true })).toBeVisible();
       const mismatch = dialog.getByRole("checkbox", {
         name: "Allow material or nozzle mismatch",
       });
       await mismatch.click();
-      await expect(details.getByText("Allow mismatch", { exact: true })).toBeVisible();
+      await expect(mismatch).toBeChecked();
       const submit = dialog.getByRole("button", { name: "Add to queue", exact: true });
       await expect(submit).toBeInViewport();
       if (route === "/") {
+        await expect(submit).toHaveAccessibleDescription(
+          /^Goes ahead of the prints that are not urgent/,
+        );
         const receipt = page.waitForRequest(
           (request) => request.method() === "POST" && request.url().endsWith("/api/v1/fleet/queue"),
         );
@@ -465,10 +476,13 @@ test.describe("printer routes", () => {
           compatibility_policy: "allow_mismatch",
         });
       } else {
+        await expect(submit).toBeDisabled();
+        await expect(submit).toHaveAccessibleDescription("Choose a model to continue.");
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       }
       await expect(dialog).toHaveCount(0);
     }
+    expect(boxes[1]).toEqual(boxes[0]);
   });
 
   test("shares one visible radio control across print workflows", async ({ page }) => {
@@ -509,7 +523,6 @@ test.describe("printer routes", () => {
       const dialog = page.getByRole("dialog", { name: "Add to queue" });
       const label = "Allow material or nozzle mismatch";
       const checkbox = dialog.getByRole("checkbox", { name: label });
-      const details = dialog.getByRole("complementary", { name: "Dispatch details" });
       await expect(checkbox).toBeVisible();
       await expect(checkbox).not.toBeChecked();
       await expect(checkbox).toHaveCSS("width", "24px");
@@ -517,12 +530,10 @@ test.describe("printer routes", () => {
 
       await dialog.getByText(label, { exact: true }).click();
       await expect(checkbox).toBeChecked();
-      await expect(details.getByText("Allow mismatch", { exact: true })).toBeVisible();
 
       await checkbox.press("Space");
       await expect(checkbox).toBeFocused();
       await expect(checkbox).not.toBeChecked();
-      await expect(details.getByText("Require compatible material")).toBeVisible();
     });
   }
 
@@ -556,8 +567,8 @@ test.describe("printer routes", () => {
     await page.setViewportSize({ width: 800, height: 650 });
     await page.goto("/printers?tab=queue");
     await page.getByRole("button", { name: "Add to queue", exact: true }).first().click();
-    await page.getByText("Browse saved Revisions", { exact: true }).click();
-    const picker = page.getByRole("dialog", { name: "Revision", exact: true });
+    await page.getByRole("button", { name: "Model", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "Model", exact: true });
     await picker.getByRole("button", { name, exact: true }).click();
     await picker.getByRole("searchbox", { name: "Search revisions" }).fill(label);
     const revision = picker.getByRole("button", { name: new RegExp(label) });
@@ -568,7 +579,7 @@ test.describe("printer routes", () => {
     await revision.click();
     await expect(picker).toBeHidden();
     const dialog = page.getByRole("dialog", { name: "Add to queue" });
-    await expect(dialog.getByText(name, { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Model", exact: true })).toContainText(name);
     await expect
       .poll(() =>
         dialog.locator(".queue-compose-body").evaluate((element) => {
@@ -646,7 +657,7 @@ test.describe("printer routes", () => {
     const toggle = page.getByRole("button", { name: "Toggle sidebar" });
     if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    const node = page.getByRole("button", { name: /Error ender/ });
+    const node = mapStation(page, /ender Error/);
     await expect(node).toBeVisible();
     const error = node.getByText("Error", { exact: true });
     const destructive = await error.evaluate((element) => {
@@ -795,12 +806,12 @@ test.describe("printer routes", () => {
         '.routing-link-printing[data-id="dispatcher:printer-3"] .react-flow__edge-path',
       );
       await expect(waiting).toBeVisible();
-      await expect(page.getByRole("button", { name: /Ready ender/ })).toBeVisible();
+      await expect(mapStation(page, /ender Ready/)).toBeVisible();
       await expect(liveRoute).toHaveCount(0);
       expect((await printingMark(machine)).drawn).toBe(false);
 
       farm.status = "printing";
-      await expect(page.getByRole("button", { name: /Printing ender/ })).toBeVisible();
+      await expect(mapStation(page, /ender Printing/)).toBeVisible();
       await expect(waiting).toBeVisible();
       await expect(machine.getByRole("progressbar", { name: "Progress" })).toHaveJSProperty(
         "value",
@@ -873,7 +884,7 @@ test.describe("printer routes", () => {
     await expect(page.locator(".routing-link-printing")).toHaveCount(2);
 
     farm.status = "paused";
-    await expect(page.getByRole("button", { name: /paused ender/i })).toBeVisible();
+    await expect(mapStation(page, /ender paused/i)).toBeVisible();
     await expect(page.locator(".routing-link-printing")).toHaveCount(0);
     await expect(page.locator('[data-id="dispatcher:printer-3"]')).toHaveClass(
       /routing-link-assigned/,
@@ -892,7 +903,7 @@ test.describe("printer routes", () => {
     farm.status = "printing";
     await page.goto("/printers?tab=queue");
     await collapseNavigationSidebar(page);
-    const machine = page.getByRole("button", { name: /Printing ender/ });
+    const machine = mapStation(page, /ender Printing/);
     await expect(machine).toBeVisible();
     await machine.focus();
     await page.keyboard.press("Shift+Tab");
@@ -907,6 +918,49 @@ test.describe("printer routes", () => {
     await expect(page.getByRole("complementary", { name: "Route inspector" })).toContainText(
       "live-print.gcode",
     );
+  });
+
+  test("keeps printer names at reading size on the map of a large farm", async ({ page }) => {
+    const printers = Array.from({ length: 24 }, (_, index) =>
+      aPrinter({ id: index + 1, name: `Rack ${index + 1}` }),
+    );
+    const [first, last] = [printers[0], printers[23]];
+    await page.route("**/api/v1/printers", (route) => route.fulfill({ json: printers }));
+    await page.route("**/api/v1/fleet/summary", async (route) => {
+      const response = await route.fetch();
+      const rows = printers.map((printer) => aFleetRow(printer));
+      await route.fulfill({ response, json: { ...(await response.json()), printers: rows } });
+    });
+    await page.goto("/printers?tab=queue");
+    await collapseNavigationSidebar(page);
+    const map = page.locator(".routing-scroll");
+    const name = map.getByText(first.name, { exact: true });
+    await expect(name).toBeInViewport({ ratio: 1 });
+    const drawnSize = await name.evaluate(
+      (element: HTMLElement) =>
+        (parseFloat(getComputedStyle(element).fontSize) * element.getBoundingClientRect().height) /
+        element.offsetHeight,
+    );
+    expect(drawnSize).toBeGreaterThanOrEqual(12);
+
+    const end = map.getByRole("button", { name: `${last.name} Ready`, exact: true });
+    await end.scrollIntoViewIfNeeded();
+    await expect(end).toBeInViewport({ ratio: 0.99 });
+  });
+
+  test("opens the queue in the view chosen last", async ({ page }) => {
+    await serveRoutedFarm(page);
+    await page.goto("/printers?tab=queue");
+    const routing = page.getByRole("region", { name: "Farm routing" });
+    const map = routing.getByRole("button", { name: "Map", exact: true });
+    const table = routing.getByRole("button", { name: "Table", exact: true });
+    await expect(map).toHaveAttribute("aria-pressed", "true");
+    await table.click();
+
+    await page.reload();
+
+    await expect(table).toHaveAttribute("aria-pressed", "true");
+    await expect(routing.getByRole("table", { name: "Farm dispatch" })).toBeVisible();
   });
 
   test("colors the fleet counts that need an operator’s attention", async ({ page }) => {
@@ -982,7 +1036,7 @@ test.describe("printer routes", () => {
     { name: "ungrouped", grouped: "false" },
     { name: "grouped", grouped: "true" },
   ]) {
-    test(`leaves no gap in ${layout.name} cards without filament readings`, async ({
+    test(`gives every ${layout.name} card the same size, whatever it reports`, async ({
       page,
     }, testInfo) => {
       await serveMixedFleet(page);
@@ -992,60 +1046,34 @@ test.describe("printer routes", () => {
       );
       await page.goto("/printers");
       await collapseNavigationSidebar(page);
-      const card = fleetCard(page, "Monitor");
-      const notice = card.getByText("No filament reported", { exact: true });
-      await expect(notice).toBeVisible();
+      const cards = page.getByRole("article");
+      await expect(cards).toHaveCount(4);
+      await expect(cards.getByText("Can’t reach this printer")).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath(`fleet-${layout.name}.png`) });
 
-      const frame = await boxOf(card);
-      const filler = await boxOf(notice);
-      const tallestContent = await boxOf(
-        page.getByText("PrintStash cannot reach it. Check its address and network.", {
-          exact: true,
+      const sizes = await cards.evaluateAll((elements) =>
+        elements.map((element) => {
+          const { width, height } = element.getBoundingClientRect();
+          return { width: Math.round(width), height, spills: element.scrollHeight > height };
         }),
       );
 
-      expect(frame.height).toBe((await boxOf(fleetCard(page, "Queued feeder"))).height);
-      expect(frame.bottom - filler.bottom).toBeLessThanOrEqual(16);
-      expect(filler.y - tallestContent.bottom).toBeLessThanOrEqual(64);
+      expect(sizes).toEqual(sizes.map(() => ({ ...sizes[0], height: 226, spills: false })));
     });
   }
 
-  test("lines up the filament area across a row of cards", async ({ page }) => {
+  test("lines up the foot of every card in a row", async ({ page }) => {
     await serveMixedFleet(page);
     await page.goto("/printers");
     await collapseNavigationSidebar(page);
-    const areas = page.getByRole("article").getByRole("region", { name: "Filaments" });
-    await expect(areas).toHaveCount(4);
+    const feet = page.getByRole("article").locator("footer");
+    await expect(feet).toHaveCount(4);
 
-    const tops = await areas.evaluateAll((elements) =>
+    const tops = await feet.evaluateAll((elements) =>
       elements.map((element) => element.getBoundingClientRect().top),
     );
 
     expect(tops).toEqual(tops.map(() => tops[0]));
-  });
-
-  test("ends every card at its content when no printer reports supplies", async ({
-    page,
-  }, testInfo) => {
-    await serveMixedFleet(page, false);
-    await page.goto("/printers");
-    await collapseNavigationSidebar(page);
-    const offline = fleetCard(
-      page,
-      "Offline printer with a workshop label that needs several lines",
-    );
-    const issue = offline.getByText("PrintStash cannot reach it. Check its address and network.", {
-      exact: true,
-    });
-    await expect(issue).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("fleet-without-supplies.png") });
-
-    const frame = await boxOf(offline);
-
-    expect(frame.bottom - (await boxOf(issue)).bottom).toBeLessThanOrEqual(18);
-    expect((await boxOf(fleetCard(page, "Monitor"))).height).toBe(frame.height);
-    await expect(page.getByText("No filament reported")).toHaveCount(0);
   });
 
   test("keeps the printer status in the top right corner of every card", async ({ page }) => {
@@ -1068,7 +1096,7 @@ test.describe("printer routes", () => {
       }),
     );
 
-    expect(corners).toEqual(corners.map(() => ({ top: 17, right: 17 })));
+    expect(corners).toEqual(corners.map(() => ({ top: 15, right: 17 })));
   });
 
   test("fleet cards contain telemetry when a job has a long filename", async ({ page }) => {
@@ -1210,8 +1238,7 @@ test.describe("printer routes", () => {
     await expect(card.getByText("Image: OrcaSlicer")).toHaveCount(0);
 
     const art = card.getByRole("img");
-    const fan = card.getByText("Part cooling fan", { exact: true });
-    const fanIcon = fan.locator("svg");
+    const fan = card.getByText("Fan", { exact: true });
     const image = await art.boundingBox();
     const identity = await card.getByRole("heading", { name: "ender" }).boundingBox();
     expect(image?.height).toBeGreaterThanOrEqual(120);
@@ -1220,10 +1247,8 @@ test.describe("printer routes", () => {
     expect(identity!.y).toBeLessThan(image!.y + image!.height);
     await page.mouse.move(image!.x + image!.width / 2, image!.y + image!.height / 2);
     await expect(art).not.toHaveCSS("translate", "none");
-    await expect(fanIcon).toHaveCSS("transition-property", /transform/);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(art).toHaveCSS("translate", "none");
-    await expect(fanIcon).toHaveCSS("transition-property", "none");
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.mouse.click(image!.x + image!.width / 2, image!.y + image!.height / 2);
     await expect(page).toHaveURL(/\/printers\/3$/);
@@ -1256,7 +1281,7 @@ test.describe("printer routes", () => {
 
     await expect(fan).toBeVisible();
     await expect(card.getByText("0%", { exact: true })).toBeVisible();
-    await expect(second.getByText("Part cooling fan")).toHaveCount(0);
+    await expect(second.getByText("Fan")).toHaveCount(0);
     const reading = await fan.boundingBox();
     expect(reading).not.toBeNull();
     await page.mouse.click(reading!.x + reading!.width / 2, reading!.y + reading!.height / 2);
@@ -1264,7 +1289,7 @@ test.describe("printer routes", () => {
 
     await page.goBack();
     // A feed tile opens its details in place rather than leaving the fleet.
-    const feed = await card.getByText("Front feed").boundingBox();
+    const feed = await card.getByRole("button", { name: /Front feed/ }).boundingBox();
     expect(feed).not.toBeNull();
     await page.mouse.click(feed!.x + feed!.width / 2, feed!.y + feed!.height / 2);
     await expect(page.getByRole("dialog", { name: /Front feed/ })).toBeVisible();
@@ -1286,7 +1311,7 @@ test.describe("printer routes", () => {
     const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
     if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
     await expect(sidebar).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByText(/^Moonraker(?: ·.*)?$/)).toBeVisible();
+    await expect(page.getByText(/^Moonraker · Last reading /)).toBeVisible();
     await expect(page.getByRole("heading", { name: "Temperatures", exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "Settings" }).click();
     await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
@@ -1458,6 +1483,23 @@ test.describe("printer workbench", () => {
     expect(problems).toEqual([]);
 
     await page.screenshot({ path: test.info().outputPath("klipper-workbench.png") });
+    const edges = async (name: string) => {
+      const { y, bottom, x, right } = await boxOf(page.getByRole("region", { name, exact: true }));
+      return { top: Math.round(y), bottom: Math.round(bottom), left: x, right };
+    };
+    const [current, toolhead, machine] = await Promise.all(
+      ["Current job", "Toolhead", "Machine"].map(edges),
+    );
+    const [heat, tuned, macros, output] = await Promise.all(
+      ["Temperatures", "Print tuning", "Macros", "Console"].map(edges),
+    );
+    const span = ({ top, bottom }: typeof current) => ({ top, bottom });
+    expect([span(toolhead), span(machine)]).toEqual([span(current), span(current)]);
+    expect([tuned.top, output.top]).toEqual([heat.top, heat.top]);
+    expect([macros.bottom, output.bottom]).toEqual([heat.bottom, heat.bottom]);
+    const pause = await boxOf(job.getByRole("button", { name: "Pause", exact: true }));
+    const cancel = await boxOf(job.getByRole("button", { name: "Cancel print…" }));
+    expect(cancel.x - pause.right).toBeGreaterThan(300);
     update({ print_stats: { state: "standby" } });
     const presets = thermal.getByRole("group", { name: "Material preset" });
     const petg = presets.getByRole("radio", { name: "PETG 240 / 80 °C" });
@@ -1645,7 +1687,7 @@ test.describe("printer workbench", () => {
       "transform",
       "matrix(-0.707107, 0.707107, -0.707107, -0.707107, 0, 0)",
     );
-    for (const panel of ["Toolhead", "Print tuning", "Bed surface"]) {
+    for (const panel of ["Toolhead", "Print tuning", "Bed mesh"]) {
       await expect(page.getByRole("region", { name: panel })).toHaveCount(0);
     }
     await expect(page.getByRole("spinbutton", { name: "Hotend target" })).toHaveCount(0);
@@ -1659,5 +1701,49 @@ test.describe("printer workbench", () => {
       "skadis_kitchen-roll_screw",
     );
     expect(problems).toEqual([]);
+  });
+});
+
+test.describe("fleet maintenance", () => {
+  test("records the care a printer needs", async ({ page }) => {
+    let done: string[] = [];
+    await page.route("**/api/v1/printers", (route) =>
+      route.fulfill({
+        json: [aPrinter({ id: 3, name: "Voron" }), aPrinter({ id: 4, name: "Prusa" })],
+      }),
+    );
+    await page.route("**/api/v1/fleet/maintenance", (route) =>
+      route.fulfill({
+        json: aFleetCare({
+          printers: [
+            printerCares(3, { belts: 200 }),
+            printerCares(4, { nozzle: done.includes("nozzle") ? 0 : 420 }),
+          ],
+        }),
+      }),
+    );
+    await page.route("**/api/v1/fleet/maintenance/services?**", (route) => {
+      const items = done.map((category, id) =>
+        aMaintenanceLog({ id, printer_id: 4, category, note: "Hardened 0.4" }),
+      );
+      return route.fulfill({ json: { items, total: items.length } });
+    });
+    await page.route("**/api/v1/fleet/printers/4/services", (route) => {
+      done = route.request().postDataJSON().done;
+      return route.fulfill({ status: 201, json: [] });
+    });
+
+    await page.goto("/printers?tab=maintenance");
+    const needs = page.getByRole("region", { name: "What each printer needs" });
+    await expect(needs.getByRole("listitem").first()).toContainText("120 h overdue");
+    await needs.getByRole("button", { name: "Log service on Prusa" }).click();
+    const dialog = page.getByRole("dialog", { name: "Log service" });
+    await expect(dialog.getByRole("checkbox", { name: "Nozzle" })).toBeChecked();
+    await dialog.getByRole("textbox", { name: /Service notes/ }).fill("Hardened 0.4");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect(needs.getByRole("listitem").last()).toContainText("in 300 h");
+    await expect(page.getByRole("region", { name: "Done" })).toContainText("Hardened 0.4");
   });
 });

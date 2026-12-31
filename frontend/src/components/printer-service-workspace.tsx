@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FleetMaintenancePanel } from "@/components/fleet-panels";
+import { PrinterMaintenancePanel } from "@/components/printer-maintenance-panel";
 import { PrinterMaterials } from "@/components/printer-materials";
 import { PrinterSpoolmanOwnership } from "@/components/printer-spoolman-ownership";
 import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
@@ -53,11 +53,10 @@ export function PrinterServiceWorkspace({
             <h2>{uiText("Maintenance")}</h2>
             <div ref={setActions} />
           </header>
-          <FleetMaintenancePanel
-            compact
+          <PrinterMaintenancePanel
+            printer={printer}
+            onPrinterChanged={onRoutingChanged}
             actionsHost={actions}
-            printers={[printer]}
-            onPrintersChanged={onRoutingChanged}
           />
         </section>
       )}

@@ -3,9 +3,11 @@ import { useRef, useState } from "react";
 import { useDocumentMutations } from "@/lib/queries/documents";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
-import type { DocumentRead } from "@/types";
+import type { DocumentRead, DocumentVisibility } from "@/types";
 
-type UploadOwner = { collectionId: number | null } | { modelId: number };
+type UploadOwner =
+  | { collectionId: number | null; modelVisibility?: DocumentVisibility }
+  | { modelId: number };
 
 /**
  * Uploads files one after another; a refused file is reported and the rest go
@@ -30,8 +32,7 @@ export function useDocumentUploads(
         try {
           const document = await upload.mutateAsync({
             file,
-            collectionId: "collectionId" in owner ? owner.collectionId : null,
-            modelId: "modelId" in owner ? owner.modelId : undefined,
+            ...owner,
             session,
           });
           if (getSessionVersion() !== session || !onUploaded(document)) return;

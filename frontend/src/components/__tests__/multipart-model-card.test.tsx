@@ -27,6 +27,7 @@ const item: MultipartModelListItem = {
   collection_id: null,
   collection_label: null,
   part_count: 3,
+  available_part_count: 3,
   model_count: 3,
   guide_count: 0,
   cover_model_id: null,

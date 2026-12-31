@@ -12,6 +12,7 @@ import { Activity, AlertTriangle, Cpu, Layers, Server, RefreshCw } from "lucide-
 import { listingLocation } from "@/lib/task-center";
 import { Link } from "@/lib/link";
 
+import { WorkFailedFiles } from "@/components/work-failed-files";
 import { WorkProcessingCard } from "@/components/work-processing-card";
 import { SettingsCard, SettingsEmptyRow } from "@/components/settings-card";
 import { formatDateTime } from "@/components/settings/settings-format";
@@ -69,6 +70,8 @@ const JOB_LABELS = {
   "backups.automatic": "Automatic backups",
   "backups.create": "Backups",
   "backups.retry_destination": "Backup destination retries",
+  "backups.snapshot": "snapshots.job",
+  "backups.snapshot_schedule": "snapshots.scheduleJob",
   "backups.trash_gc": "Deleting what left the trash",
   "derivatives.canonical_3mf": "Compact 3MF downloads",
   "derivatives.gcode": "Sliced files",
@@ -102,6 +105,7 @@ const JOB_LABELS = {
   "notifications.retention": "Notification history retention",
   "printing.dispatch": "Sending prints to printers",
   "printing.finish_photo": "Photos of finished prints",
+  "printing.timelapse": "Save print timelapse",
   "printing.spool_estimate": "spoolman.estimate.jobLabel",
   "printing.history_sync": "Printer history sync",
   "printing.energy": "energy.jobLabel",
@@ -341,7 +345,9 @@ function BackgroundWorkView({
   }
 
   function savePolicy(policy: WorkDerivativePolicy) {
-    void act("policy", { kind: "policy", body: policy }, () => {});
+    void act("policy", { kind: "policy", body: policy }, () => {
+      toast.success(uiText("Saved."));
+    });
   }
 
   function saveLane(lane: WorkLane, concurrency: number | null) {
@@ -420,12 +426,17 @@ function BackgroundWorkView({
               { label: uiText("Waiting to start"), value: waiting, icon: Layers },
               {
                 label: uiText("Files with something missing"),
-                value: overview.failed_derivatives,
+                value: overview.failed_files,
+                note:
+                  overview.failed_derivatives > 0
+                    ? uiText("work.failedOperations", { count: overview.failed_derivatives })
+                    : undefined,
                 icon: AlertTriangle,
               },
-            ].map(({ label, value, icon: Icon }) => (
+            ].map(({ label, value, note, icon: Icon }) => (
               <div
                 key={label}
+                data-work-figure
                 className="py-2 sm:border-l sm:border-border sm:px-4 sm:first:border-0 sm:first:pl-0"
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -433,6 +444,7 @@ function BackgroundWorkView({
                   <Icon className="h-4 w-4" aria-hidden />
                 </div>
                 <p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p>
+                {note && <p className="text-xs tabular-nums text-muted-foreground">{note}</p>}
               </div>
             ))}
           </div>
@@ -497,11 +509,13 @@ function BackgroundWorkView({
               { count: overview.failed_derivatives },
             )}
           >
-            {overview.failed_jobs.length === 0 ? (
+            <WorkFailedFiles files={overview.failed_file_details} total={overview.failed_files} />
+            {overview.failed_jobs.length === 0 && overview.failed_files === 0 && (
               <p className="border-b px-4 py-4 text-sm text-muted-foreground sm:px-5">
                 {uiText("No recent failures.")}
               </p>
-            ) : (
+            )}
+            {overview.failed_jobs.length > 0 && (
               <div className="border-b">
                 <ul className="divide-y divide-border">
                   {(showAllFailures
@@ -641,7 +655,7 @@ function BackgroundWorkView({
                     >
                       <span className="text-sm font-medium">{executor.hostname}</span>
                       <Badge variant="outline">{executor.role}</Badge>
-                      <span className="text-2xs text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {uiText("v{value1}", { value1: executor.app_version })}
                       </span>
                       {executor.stale ? (
@@ -671,7 +685,7 @@ function BackgroundWorkView({
                           <span className="text-sm font-medium">
                             {uiText(JOB_LABELS[definition.name])}
                           </span>
-                          <span className="text-2xs text-muted-foreground">
+                          <span className="text-xs text-muted-foreground">
                             {uiText(LANE_LABELS[definition.lane])}
                           </span>
                           {definition.failed > 0 && (
@@ -723,7 +737,7 @@ function BackgroundWorkView({
                             <span className="block text-sm font-medium">
                               {derivativeLabel(kind)}
                             </span>
-                            <span className="text-2xs text-muted-foreground">{kind}</span>
+                            <span className="text-xs text-muted-foreground">{kind}</span>
                           </span>
                           <div className="flex flex-wrap gap-2">
                             <Button

@@ -19,6 +19,7 @@ TEST_STEPS = (
     "Test backend once ",
     "Run .venv/bin/pytest ",
     "Run pnpm exec vitest ",
+    "Run the edited tests early",
     "Run pnpm --filter @printstash/domain test",
     "Run pnpm --filter @printstash/ui test",
     "Run cargo test ",

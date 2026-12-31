@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { Loader2 } from "lucide-react";
+import { Grid2X2, Loader2, Maximize } from "lucide-react";
 
 import { MeshPreviewGate } from "@/components/mesh-preview-gate";
 import type { ViewerDisplayMode } from "@/components/stl-viewer";
@@ -42,6 +42,7 @@ export function MeshDisplayControls({ display }: { display: MeshDisplay }) {
           onClick={() => display.setShowGrid((current) => !current)}
           className={previewButtonClass}
         >
+          <Grid2X2 className="size-4" aria-hidden />
           {uiText("Grid")}
         </Button>
         <Button
@@ -50,6 +51,7 @@ export function MeshDisplayControls({ display }: { display: MeshDisplay }) {
           onClick={display.fit}
           className={previewButtonClass}
         >
+          <Maximize className="size-4" aria-hidden />
           {uiText("Fit")}
         </Button>
       </div>
@@ -77,7 +79,7 @@ export function SharedMesh({
     <Suspense
       fallback={
         <div className="flex h-full items-center justify-center">
-          <Loader2 className="h-6 w-6 animate-spin text-on-surface-variant" />
+          <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />
         </div>
       }
     >

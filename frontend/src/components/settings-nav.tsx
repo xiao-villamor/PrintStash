@@ -1,3 +1,5 @@
+import type { StoredUser } from "@/lib/auth-store";
+import { UserAvatar } from "@/components/user-avatar";
 import { ChevronLeft, List, Search, X, type LucideIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Input } from "@/components/ui/input";
@@ -35,7 +37,7 @@ interface SettingsNavProps {
   shortcuts?: readonly SettingsNavShortcut[];
   active: string;
   onChange: (id: string) => void;
-  account?: { name: string; role: string };
+  account?: { user: StoredUser; role: string };
   onBack?: () => void;
   className?: string;
 }
@@ -175,15 +177,10 @@ export function SettingsNav({
         )}
         {account && (
           <div className="flex items-center gap-2.5 px-2">
-            <span
-              aria-hidden
-              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-xs font-semibold uppercase text-foreground"
-            >
-              {account.name.slice(0, 1)}
-            </span>
+            <UserAvatar user={account.user} className="size-7 text-xs text-foreground" />
             <span className="min-w-0 leading-tight">
               <span className="block truncate text-sm font-semibold text-foreground">
-                {account.name}
+                {account.user.username}
               </span>
               <span className="block truncate text-sm text-muted-foreground">{account.role}</span>
             </span>
@@ -195,7 +192,7 @@ export function SettingsNav({
           </label>
           <Search
             aria-hidden
-            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
           />
           <Input
             id={searchId}
@@ -222,9 +219,7 @@ export function SettingsNav({
         )}
         {filtered.map((group) => (
           <div key={group.id} className="px-1 py-2">
-            <p className="px-2 pb-1 font-mono text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-              {group.label}
-            </p>
+            <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{group.label}</p>
             {group.sections.map((section) => {
               const Icon = section.icon;
               const isActive = section.id === active;
@@ -250,7 +245,7 @@ export function SettingsNav({
         ))}
         {elsewhere.length > 0 && (
           <div className="px-1 py-2">
-            <p className="px-2 pb-1 font-mono text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+            <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">
               {uiText("Elsewhere")}
             </p>
             {elsewhere.map((shortcut) => {

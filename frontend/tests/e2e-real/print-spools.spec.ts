@@ -148,6 +148,7 @@ test.describe("print spools", () => {
     request,
   }, testInfo) => {
     const suffix = Date.now();
+    const printerName = `Spool Klipper ${suffix}`;
     const modelName = `Spool coupon ${suffix}`;
     const filename = `spool-coupon-${suffix}.gcode`;
     const ingest = await page.request.post("/api/v1/ingest/orca", {
@@ -223,7 +224,7 @@ test.describe("print spools", () => {
 
       // ── The printer joins PrintStash after the run ──
       const registered = await page.request.post("/api/v1/printers", {
-        data: { name: `Spool Klipper ${suffix}`, provider: "moonraker", moonraker_url: emulator },
+        data: { name: printerName, provider: "moonraker", moonraker_url: emulator },
       });
       expect(registered.status()).toBe(201);
       const printer: PrinterRead = await registered.json();
@@ -271,10 +272,10 @@ test.describe("print spools", () => {
       // ── Activity and Queue again show the unverified report ──
       await page.goto(`/models/${modelId}?tab=history`);
       await collapseNavigationSidebar(page);
-      const attempt = page
-        .getByRole("article")
-        .filter({ hasText: "Printer-reported Spoolman numbers (unverified):" });
-      await expect(attempt).toHaveCount(1);
+      const prints = page.getByRole("list", { name: "Print history" }).getByRole("button");
+      const attempt = page.getByRole("dialog", { name: new RegExp(` on ${printerName}$`) });
+      await expect(prints).toHaveCount(1);
+      await prints.click();
       await expect(attempt.getByRole("term")).toHaveText([
         "Printer-reported Spoolman numbers (unverified):",
       ]);
@@ -288,7 +289,9 @@ test.describe("print spools", () => {
       }
       const beforeDialog = await jobIds();
       await attempt.getByRole("button", { name: "Queue again" }).click();
-      const dialog = page.getByRole("dialog");
+      const dialog = page
+        .getByRole("dialog")
+        .filter({ has: page.getByRole("group", { name: "Spools" }) });
       const spools = dialog.getByRole("group", { name: "Spools" });
       const spoolChoice = spools.getByRole("button", { name: /^Spool/ });
       await expect(spoolChoice).toContainText("No spool");
@@ -322,10 +325,16 @@ test.describe("print spools", () => {
       });
       expect(await spoolsOf(first.id)).toEqual({ planned: [], reported });
       await page.reload();
-      const repeated = page.getByRole("article").filter({ hasText: "Planned spools:" });
-      await expect(repeated).toHaveCount(1);
-      await expect(repeated.getByRole("definition")).toContainText(`(#${SPOOL_ID})`);
-      await expect(attempt).toBeVisible();
+      await expect(prints).toHaveCount(2);
+      await prints.first().click();
+      await expect(attempt.getByText("Planned spools:")).toBeVisible();
+      await expect(attempt.getByRole("definition")).toContainText(`(#${SPOOL_ID})`);
+      await page.keyboard.press("Escape");
+      await expect(attempt).toHaveCount(0);
+      await prints.last().click();
+      await expect(attempt.getByRole("term")).toHaveText([
+        "Printer-reported Spoolman numbers (unverified):",
+      ]);
     } finally {
       await request.post(`${emulator}/server/spoolman/spool_id`, { data: { spool_id: null } });
       await request.delete(`${emulator}/server/files/gcodes/${filename}`);

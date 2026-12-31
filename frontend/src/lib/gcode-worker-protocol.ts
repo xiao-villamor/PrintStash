@@ -39,6 +39,8 @@ export function isToolpathWorkerReply(
     Array.isArray(data.layerRanges) &&
     "totalLayers" in data &&
     data.totalLayers === data.layerRanges.length &&
+    "declaredLayers" in data &&
+    (data.declaredLayers === null || Number.isInteger(data.declaredLayers)) &&
     "cumulativeVertices" in data &&
     data.cumulativeVertices instanceof Uint32Array &&
     data.cumulativeVertices.length === data.totalLayers + 1 &&

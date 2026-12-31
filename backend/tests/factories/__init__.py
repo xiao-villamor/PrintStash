@@ -186,6 +186,11 @@ from tests.factories.provenance import (
     leave_unadopted_cover,
     publish_source_cover,
 )
+from tests.factories.revision_projects import (
+    build_revision_project,
+    build_stored_revision_project,
+    project_bytes,
+)
 from tests.factories.scenarios import (
     a_gcode_artifact,
     a_member_who_can_see_one_collection,
@@ -331,6 +336,9 @@ __all__ = [
     "build_print_photo",
     "build_print_review",
     "build_stored_print_photo",
+    "build_revision_project",
+    "build_stored_revision_project",
+    "project_bytes",
     "jpeg_bytes",
     "build_printer",
     "build_printer_dispatch_grant",

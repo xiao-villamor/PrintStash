@@ -1,6 +1,6 @@
 /** What places the category list, shared so that its placeholder cannot drift from it. */
 export const FILTER_LAYOUT = {
-  heading: "px-2 pb-1 pt-1.5 font-mono text-3xs uppercase tracking-wider text-muted-foreground",
+  heading: "px-2 pb-1 pt-1.5 text-xs font-medium text-muted-foreground",
   quickSection: "mb-1 border-b border-border px-1 pb-2 pt-1",
   section: "px-1 py-1",
   quickRow: "flex min-h-9 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-2 py-1 text-sm",

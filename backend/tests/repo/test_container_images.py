@@ -198,6 +198,7 @@ class TestBakeFile:
             ("native-builder", "rust-builder"),
             ("sqlite-builder", "python-builder"),
             ("bgcode-builder", "python-builder"),
+            ("rustic-builder", "python-builder"),
             ("duckdb-requirement", "python-builder"),
             ("duckdb-baseline", "python-builder"),
         ],

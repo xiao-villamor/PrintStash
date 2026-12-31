@@ -1,35 +1,17 @@
 "use client";
 
-import { knownUiText, uiText } from "@/lib/locale";
-import { useUiLocale } from "@/lib/i18n";
-
 import { lazy, Suspense, useState } from "react";
 
-import { usePrinters } from "@/lib/queries";
-import { formatCost, timeAgo } from "@/lib/format";
-import type { FileRead, ModelPrintJobRead } from "@/types";
-import { PrintFailureCategoryControl } from "@/components/print-failure-category";
-import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
-import { AttemptHistoryAction } from "@/features/printers/attempts";
-import { useObservedText } from "@/features/printers/observed/text";
-import { printErrorText } from "@/features/printers/print-error";
-import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
-import { PrintJobCost } from "@/components/print-job-cost";
-import { PrintJobSpools } from "@/components/print-job-spools";
-import { printJobArtifactLabel } from "@/lib/print-job-reproducibility";
-
-import { formatPlateEstimate } from "./format-plate-estimate";
-import { PrintStateBadge } from "./print-state-badge";
-import type { RecordMode } from "./record-result/record-result-dialog";
 import { Button } from "@/components/ui/button";
 import { inputClasses } from "@/components/ui/input";
 import { Localized } from "@/components/ui/localized";
+import { useUiLocale } from "@/lib/i18n";
+import { uiText } from "@/lib/locale";
+import type { FileRead, ModelPrintJobRead } from "@/types";
 
-const QueueAgain = lazy(() =>
-  import("@/components/fleet-add-job").then((module) => ({
-    default: module.FleetQueueAgainAction,
-  })),
-);
+import { PrintDetailDialog } from "./print-detail-dialog";
+import { PrintHistoryRow } from "./print-history-row";
+import type { RecordMode } from "./record-result/record-result-dialog";
 
 const RecordResultDialog = lazy(() =>
   import("./record-result/record-result-dialog").then((module) => ({
@@ -42,39 +24,6 @@ interface RecordSession {
   mode: RecordMode;
   fileId: number | null;
   asked: "completed" | "failed" | null;
-}
-
-function printJobErrorText(job: ModelPrintJobRead, error: string): string {
-  return job.source === "manual" ? error : printErrorText(error);
-}
-
-function JobError({ job, error }: { job: ModelPrintJobRead; error: string }) {
-  const t = useObservedText();
-  const { fault } = job;
-  return (
-    <p className="break-words text-sm text-error">
-      {fault ? (
-        <>
-          {t?.(`fault.${fault.cause ?? fault.part ?? "printer"}`)}{" "}
-          <span className="font-mono text-xs">{fault.code}</span>
-        </>
-      ) : (
-        printJobErrorText(job, error)
-      )}
-    </p>
-  );
-}
-
-function JobOutcome({ job }: { job: ModelPrintJobRead }) {
-  return (
-    <div className="flex flex-col items-start gap-2">
-      <PrintStateBadge job={job} className="min-w-24" />
-      <PrintPhoto
-        photo={finishPhotoOf(job, job.printer_id, printJobArtifactLabel(job))}
-        className="w-24"
-      />
-    </div>
-  );
 }
 
 export function PrintHistorySection({
@@ -115,7 +64,7 @@ export function PrintHistorySection({
       : null,
   );
   const [recordOpen, setRecordOpen] = useState(record !== null);
-  const printers = usePrinters().data ?? [];
+  const [detail, setDetail] = useState<{ jobId: number; open: boolean } | null>(null);
 
   function openRecord(mode: RecordMode) {
     setRecord({
@@ -129,6 +78,7 @@ export function PrintHistorySection({
 
   const visibleJobs =
     revisionFilter === null ? jobs : jobs.filter((job) => job.file_id === revisionFilter);
+  const detailJob = showHistory && detail ? jobs.find((job) => job.id === detail.jobId) : undefined;
 
   return (
     <Localized>
@@ -225,89 +175,33 @@ export function PrintHistorySection({
                 )}
               </div>
             ) : (
-              visibleJobs.map((job) => {
-                const revision = gcodeFiles.find((file) => file.id === job.file_id);
-                const printer = printers.find((candidate) => candidate.id === job.printer_id);
-                return (
-                  <article
+              <ul aria-label={uiText("Print history")}>
+                {visibleJobs.map((job) => (
+                  <PrintHistoryRow
                     key={job.id}
-                    className="flex flex-wrap items-start gap-3 border-t border-border px-3.5 py-3 text-sm first:border-t-0"
-                  >
-                    <JobOutcome job={job} />
-                    <div className="flex min-w-0 flex-1 basis-52 flex-col gap-1 wrap-anywhere">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <span className="break-words">
-                          {job.source === "external"
-                            ? printJobArtifactLabel(job)
-                            : uiText("Rev {value1}", {
-                                value1: String(job.gcode_revision_number ?? "—"),
-                              })}
-                          {" · "}
-                          {job.printer_name}
-                        </span>
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <AttemptHistoryAction jobId={job.id} />
-                          {printer && (
-                            <Suspense fallback={null}>
-                              <QueueAgain job={{ ...job, model_id: modelId }} printer={printer} />
-                            </Suspense>
-                          )}
-                          {revision && onOpenRevision && (
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => onOpenRevision(revision.id)}
-                            >
-                              {uiText("modelDetail.viewRevision")}
-                            </Button>
-                          )}
-                        </span>
-                      </div>
-                      <p className="text-sm text-muted-foreground tabular-nums">
-                        {timeAgo(job.finished_at ?? job.started_at ?? job.created_at)}
-                        {job.material_type ? ` · ${job.material_type}` : ""}
-                        {job.actual_duration_s != null
-                          ? ` · ${formatPlateEstimate("estimated_time_s", job.actual_duration_s)}`
-                          : ""}
-                        {job.filament_used_g != null
-                          ? ` · ${formatPlateEstimate("filament_weight_g", job.filament_used_g)}`
-                          : ""}
-                        {job.filament_cost != null && job.production_cost == null
-                          ? ` · ${formatCost(job.filament_cost)}`
-                          : ""}
-                        {!job.is_print && job.finished_at !== null
-                          ? ` · ${uiText("No print start recorded")}`
-                          : ""}
-                      </p>
-                      {job.source === "external" && (
-                        <p className="text-xs uppercase tracking-wider text-muted-foreground">
-                          {knownUiText(job.artifact_evidence)}
-                        </p>
-                      )}
-                      <PrintJobReproducibility
-                        job={job}
-                        previewHref={`/models/${modelId}`}
-                        presentation="history"
-                      />
-                      {job.production_cost && <PrintJobCost cost={job.production_cost} />}
-                      <PrintJobSpools planned={job.planned_spools} reported={job.reported_spools} />
-                      <div className="self-start empty:hidden">
-                        <PrintReviewControl job={job} modelId={modelId} variant="compact" />
-                      </div>
-                      {job.is_print && job.failure_category && !job.review && (
-                        <PrintFailureCategoryControl
-                          jobId={job.id}
-                          category={job.failure_category}
-                          onSaved={onCategorySaved}
-                        />
-                      )}
-                      {job.error && <JobError job={job} error={job.error} />}
-                    </div>
-                  </article>
-                );
-              })
+                    job={job}
+                    showRevision={gcodeFiles.length > 1 && revisionFilter === null}
+                    onOpen={() => setDetail({ jobId: job.id, open: true })}
+                  />
+                ))}
+              </ul>
             )}
           </div>
+        )}
+        {detailJob && (
+          <PrintDetailDialog
+            key={detailJob.id}
+            open={detail?.open === true}
+            onClose={() => setDetail({ jobId: detailJob.id, open: false })}
+            job={detailJob}
+            modelId={modelId}
+            onCategorySaved={onCategorySaved}
+            onOpenRevision={
+              onOpenRevision && gcodeFiles.some((file) => file.id === detailJob.file_id)
+                ? () => onOpenRevision(detailJob.file_id)
+                : undefined
+            }
+          />
         )}
       </section>
     </Localized>

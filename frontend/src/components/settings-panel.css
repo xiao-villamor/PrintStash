@@ -248,6 +248,10 @@
   border-top: 1px solid var(--border);
 }
 
+.settings-preference-row + .settings-card-foot {
+  border-top: 0;
+}
+
 /* A translated action can be wider than a phone-width card. It wraps inside the
    card instead of overflowing past its start, and keeps one-line height otherwise. */
 .settings-card-foot > * {

@@ -45,6 +45,10 @@ def list_expense_items(
     q: Search = None,
     category: ExpenseCategory | None = None,
     include_archived: bool = False,
+    upcoming: Annotated[
+        bool,
+        Query(description="List the templates whose first price starts after `at`."),
+    ] = False,
     at: AwareDatetime | None = None,
 ) -> Page[ExpenseItemRead]:
     return catalog.list_items(
@@ -55,6 +59,7 @@ def list_expense_items(
         q=q,
         category=category,
         include_archived=include_archived,
+        upcoming=upcoming,
         at=at if at is not None else utcnow(),
     )
 

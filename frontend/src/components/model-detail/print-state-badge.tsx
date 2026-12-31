@@ -11,6 +11,16 @@ const STATE_DOT = new Map<PrintJobState, string>([
   ["cancelled", "bg-warning"],
 ]);
 
+/** The state colour alone; the word beside it carries the meaning. */
+export function PrintStateDot({ state }: { state: PrintJobState | "unknown" }) {
+  return (
+    <span
+      aria-hidden
+      className={`size-2 shrink-0 rounded-full ${(state !== "unknown" && STATE_DOT.get(state)) || "bg-muted-foreground"}`}
+    />
+  );
+}
+
 function stateLabel(state: PrintJobState): string {
   return state === "completed" ? uiText("Success") : PRINT_JOB_PRESENTATION[state].label;
 }
@@ -23,13 +33,9 @@ export function PrintStateBadge({
   className?: string;
 }) {
   const unknown = hasUnknownOutcome(job);
-  const dot = unknown ? undefined : STATE_DOT.get(job.state);
   return (
     <Badge variant="outline" className={`gap-1.5 text-sm ${className}`}>
-      <span
-        aria-hidden
-        className={`size-2 shrink-0 rounded-full ${dot ?? "bg-muted-foreground"}`}
-      />
+      <PrintStateDot state={unknown ? "unknown" : job.state} />
       {unknown ? uiText("Print outcome unknown") : stateLabel(job.state)}
     </Badge>
   );

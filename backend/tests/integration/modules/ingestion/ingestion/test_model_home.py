@@ -17,6 +17,7 @@ from sqlmodel import Session
 from app.core.time import utcnow
 from app.db.models import FileType, Model
 from app.modules.ingestion import ingestion
+from app.modules.ingestion.known_files import Confirmation
 from app.modules.library.model_views.browse import revision
 from tests._env import use_local_storage
 from tests.factories import library
@@ -24,14 +25,14 @@ from tests.factories.geometry import tetrahedron
 
 
 def _staged(
-    tmp_path: Path, name: str, collection: str | None
+    tmp_path: Path, name: str, collection: str | None, **options
 ) -> ingestion.StagedArtifact:
     source = tmp_path / f"{name}.stl"
     mesh = tetrahedron()
     mesh.apply_scale(len(name))  # distinct bytes per name, same bytes per twin
     source.write_bytes(mesh.export(file_type="stl"))
     return ingestion.StagedArtifact(
-        source, source.name, name, FileType.STL, collection=collection
+        source, source.name, name, FileType.STL, collection=collection, **options
     )
 
 
@@ -123,7 +124,7 @@ class TestNewModelHome:
     @pytest.mark.parametrize(
         ("target", "home"), [(None, None), ("Elsewhere", "elsewhere")]
     )
-    def test_a_duplicate_leaves_the_collection_deleted_after_it(
+    def test_a_restored_duplicate_leaves_the_collection_deleted_after_it(
         self, tmp_path: Path, db_session: Session, target: str | None, home: str | None
     ) -> None:
         use_local_storage(tmp_path)
@@ -136,7 +137,13 @@ class TestNewModelHome:
         db_session.commit()
 
         ingestion.commit_staged_artifact(
-            _staged(tmp_path, "orphan", target), ingestion_key="home-11"
+            _staged(
+                tmp_path,
+                "orphan",
+                target,
+                confirmation=Confirmation(first.model_id, restore=True),
+            ),
+            ingestion_key="home-11",
         )
 
         db_session.refresh(model)

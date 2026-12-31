@@ -11,7 +11,6 @@ import pytest_asyncio
 
 from app.db.models import FileType, PrinterProvider, PrinterStatus
 from app.modules.derivatives.producers import derive_gcode
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import BambuLanProvider
 from app.modules.storage.storage_backend.runtime import get_backend
@@ -25,6 +24,7 @@ from tests.fakes.mock_bambu import (
     normal_ams,
 )
 from tests.fakes.print_sim import PrintSim
+from tests.fakes.printer_hub import build_hub
 from tests.fixtures.three_mf_projects import build_sliced_project
 
 
@@ -112,7 +112,7 @@ class TestBambuFeedAssignment:
 
         async def publish_to_routing():
             status = await provider.query_status()
-            await PrinterHub()._handle_status(printer.id, status["result"]["status"])
+            await build_hub()._handle_status(printer.id, status["result"]["status"])
 
         await publish_to_routing()
         request = {"file_id": artifact.id, "plate_index": 2, "printer_id": printer.id}
@@ -239,7 +239,7 @@ class TestBambuFeedAssignment:
         with emulated_printer(monkeypatch, tmp_path) as bambu:
             bambu.panel.feeds = [normal_ams(0), ams_ht(128)]
             status = await bambu.provider.query_status()
-            await PrinterHub()._handle_status(printer.id, status["result"]["status"])
+            await build_hub()._handle_status(printer.id, status["result"]["status"])
             refused = await api.post(
                 "/api/v1/fleet/queue",
                 json={
@@ -425,7 +425,7 @@ async def managed_bambu_mapping(api, superuser_headers, e2e_db, monkeypatch, req
     ftp = FakeFtpTls()
     monkeypatch.setattr(provider, "_ftps_client", lambda: ftp)
     status = await provider.query_status()
-    await PrinterHub()._handle_status(printer.id, status["result"]["status"])
+    await build_hub()._handle_status(printer.id, status["result"]["status"])
 
     runtime_config.set_spoolman_config(e2e_db, base_url="http://ams-stock.invalid")
     runtime_config.set_spoolman_enabled(e2e_db, True)
@@ -615,7 +615,7 @@ class TestManagedBambuConsumption:
         history = f"/api/v1/printers/{printer_id}/jobs"
         jobs = await api.get(history, headers=superuser_headers)
         (sent,) = [row for row in jobs.json() if row["id"] == job_id]
-        hub = PrinterHub()
+        hub = build_hub()
         report = wires[0].pushall_report["print"]
         report.update(
             gcode_file=sent["remote_filename"], subtask_id=start["subtask_id"]

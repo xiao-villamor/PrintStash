@@ -235,6 +235,7 @@ def _publish_facts(
 
     Detected profiles follow in their own: they are optional.
     """
+    from app.modules.printing import direct_prints
     from app.modules.printing.expenses import jobs as settlement_jobs
     from app.modules.printing.expenses import late_material
     from app.modules.printing.profile_detection import upsert_detected_profiles
@@ -273,6 +274,7 @@ def _publish_facts(
         if is_container(file_row):
             _replace_plates(session, file_id, facts)
         if published_file.file_type is FileType.GCODE:
+            direct_prints.adopt(session, published_file)
             late_material.publish(
                 session,
                 published_file,

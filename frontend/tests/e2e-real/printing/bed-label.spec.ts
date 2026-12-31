@@ -28,7 +28,7 @@ test.describe("Bed label", () => {
     await expect.poll(async () => (await job(shop, first.id)).state).toBe("completed");
     const second = await enqueue(shop, await importPlate(page, "second-plate"));
 
-    await page.goto(`/printers/${printer.id}?tab=settings`);
+    await page.goto(`/printers/${printer.id}`);
     await page.getByRole("button", { name: "Bed label", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Bed label", exact: true });
     await dialog.getByRole("button", { name: "Create label", exact: true }).click();

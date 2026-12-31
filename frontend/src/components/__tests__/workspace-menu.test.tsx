@@ -51,7 +51,6 @@ describe("WorkspaceMenu", () => {
         .getAllByRole("menuitem")
         .map((x) => x.textContent),
     ).toEqual([
-      "Statistics",
       "Settings",
       "LanguageEnglish",
       "Connect MCP",
@@ -299,9 +298,8 @@ describe("WorkspaceMenu", () => {
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(menu).not.toBeInTheDocument());
     await userEvent.keyboard("?");
-    expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toHaveTextContent(
-      "Find and move around",
-    );
+    const help = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(await within(help).findByText("Find and move around")).toBeVisible();
   });
   it("logs out through the authenticated shell owner", async () => {
     const logout = vi.fn<() => Promise<void>>().mockResolvedValue();

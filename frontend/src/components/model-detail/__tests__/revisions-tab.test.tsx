@@ -190,8 +190,10 @@ describe("RevisionsTab", () => {
       ],
     });
 
-    expect(screen.getByText("Workshop · 1 failed print")).toBeVisible();
-    expect(screen.getByText("Workshop · Print outcome unknown: 2")).toBeVisible();
+    const printed = within(screen.getByRole("list", { name: "Results by printer" }));
+    expect(printed.getByRole("listitem")).toHaveTextContent(
+      /^Workshop1\sfailed · 2\sprint\soutcome\sunknown$/,
+    );
   });
 
   it("counts no print for a file that was sent or could not be", () => {
@@ -203,7 +205,8 @@ describe("RevisionsTab", () => {
       jobs: [job(1, "completed", true), job(2, "completed", false), job(3, "failed", false)],
     });
 
-    expect(screen.getByText("Workshop · 1 successful print")).toBeVisible();
+    const results = screen.getByRole("list", { name: "Results by printer" });
+    expect(within(results).getByRole("listitem")).toHaveTextContent(/^Workshop1 good$/);
     expect(screen.getByText(/^1 print ·/)).toBeVisible();
   });
 
@@ -494,6 +497,23 @@ describe("RevisionsTab", () => {
       },
     );
 
+    it("leaves an automatic status automatic when only the notes change", async () => {
+      const user = userEvent.setup();
+      const view = renderRevisions({
+        revisions: [aRevision({ revision_status: "known_good", revision_status_automatic: true })],
+        routes: { "PATCH /api/v1/models/1/files/20/revision": json({ id: 1 }) },
+      });
+      expect(screen.getByText(/^Marked automatically from a print result/)).toBeVisible();
+      await user.click((await screen.findAllByRole("button", { name: "Edit revision" }))[0]);
+      await user.type(screen.getByLabelText("Notes"), "Dry run");
+      await user.click(screen.getByRole("button", { name: "Save Revision" }));
+
+      await waitFor(() => expect(view.requestsWithMethod("PATCH")).toHaveLength(1));
+      const patch = JSON.parse(view.requestsWithMethod("PATCH")[0].body ?? "{}");
+      expect(patch.revision_notes).toBe("Dry run");
+      expect(patch).not.toHaveProperty("revision_status");
+    });
+
     it("PATCHes what the user typed", async () => {
       // The status is how a failed slice is recorded, so sending back the value
       // that was loaded silently discards the correction.
@@ -543,6 +563,44 @@ describe("RevisionsTab", () => {
 
     await waitFor(() => expect(view.onModel).toHaveBeenCalledOnce());
     expect(JSON.parse(view.requestsWithMethod("PATCH")[0].body ?? "{}")).toEqual(patch);
+  });
+
+  describe("the project a slicer sent", () => {
+    it("downloads the one kept with the revision", async () => {
+      const user = userEvent.setup();
+      const saved = vi.fn<(filename: string) => void>();
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+        function (this: HTMLAnchorElement) {
+          saved(this.download);
+        },
+      );
+      vi.stubGlobal(
+        "URL",
+        Object.assign(URL, { createObjectURL: () => "blob:project", revokeObjectURL: () => {} }),
+      );
+      renderRevisions({
+        revisions: [aRevision({ project: { size_bytes: 7, created_at: FROZEN_NOW } })],
+        routes: {
+          "GET /api/v1/files/20/project": new Response("project", {
+            headers: { "content-disposition": 'attachment; filename="part_0.2mm.3mf"' },
+          }),
+        },
+      });
+
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
+      await user.click(screen.getByRole("menuitem", { name: "Download 3MF project" }));
+
+      await waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith("part_0.2mm.3mf"));
+    });
+
+    it("offers nothing for a revision without one", async () => {
+      const user = userEvent.setup();
+      renderRevisions();
+
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
+
+      expect(screen.queryByRole("menuitem", { name: "Download 3MF project" })).toBeNull();
+    });
   });
 
   describe("deleting a revision", () => {

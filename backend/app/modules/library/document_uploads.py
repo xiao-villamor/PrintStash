@@ -20,12 +20,14 @@ from app.db.models import (
     CollectionRole,
     Document,
     DocumentKind,
+    DocumentVisibility,
     Model,
     MultipartModel,
     User,
 )
 from app.db.projections import content_changed
 from app.modules.identity import rbac
+from app.modules.library import document_access
 from app.modules.storage.storage_backend.contracts import StorageCollisionError
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import (
@@ -71,6 +73,7 @@ def publish(
     aggregate: MultipartModel | None = None,
     model: Model | None = None,
     intent: UploadIntent | None = None,
+    model_visibility: DocumentVisibility | None = None,
 ) -> Document:
     """Create or recover one upload; original stream ownership remains with caller."""
     if model is not None:
@@ -114,6 +117,8 @@ def publish(
         created_by=user.id,
         updated_by=user.id,
     )
+
+    document_access.set_visibility(doc, model_visibility)
 
     def commit() -> None:
         session.flush()

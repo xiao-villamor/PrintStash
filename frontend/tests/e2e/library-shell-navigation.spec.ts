@@ -129,7 +129,7 @@ test.describe("Collection loading geometry", () => {
     await expect(
       page.getByRole("heading", { name: "Library", level: 1, exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole("region", { name: "Library", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Collections", exact: true })).toBeVisible();
   });
 
   test("cold leaf load never reserves a collection strip", async ({ page }) => {
@@ -192,7 +192,7 @@ test.describe("Collection loading geometry", () => {
 
     await expect(page.getByRole("heading", { name: "Visible model", exact: true })).toBeVisible();
     const populated = await page
-      .getByRole("region", { name: "Library", exact: true })
+      .getByRole("region", { name: "Collections", exact: true })
       .boundingBox();
     expect(populated?.height).toBe(reserved?.height);
     expect(populated?.width).toBe(reserved?.width);

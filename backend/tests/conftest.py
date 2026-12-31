@@ -21,7 +21,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool, StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from tests._storage_root import owned_storage_root
+from tests._storage_root import isolate_settings, owned_storage_root
 
 _COLLECTION_OUTPUT = sys.stdout
 
@@ -32,20 +32,7 @@ _COLLECTION_OUTPUT = sys.stdout
 # the frozen default is the container path /data, which a non-root process
 # can't create. `_data/` is gitignored, so this needs no cleanup.
 _TEST_STORAGE_ROOT = owned_storage_root(Path(__file__).parent / "_data", os.environ)
-os.environ["VAULT_DATA_ROOT"] = str(_TEST_STORAGE_ROOT)
-os.environ["VAULT_PRINTER_DISCOVERY_NETWORK"] = "off"
-for _override in (
-    "VAULT_DATA_DIR",
-    "VAULT_THUMB_DIR",
-    "VAULT_STAGING_DIR",
-    "VAULT_BACKUP_DIR",
-    "VAULT_ARTIFACT_CACHE_ROOT",
-    "VAULT_EMBEDDING_CACHE_DIR",
-    "VAULT_FAILURE_MODEL_DIR",
-    "VAULT_SECRETS_KEY_FILE",
-    "VAULT_DB_URL",
-):
-    os.environ.pop(_override, None)
+isolate_settings(os.environ, _TEST_STORAGE_ROOT)
 for _directory in ("files", "thumbs", "staging", "backups", "db"):
     (_TEST_STORAGE_ROOT / _directory).mkdir(parents=True, exist_ok=True)
 
@@ -771,9 +758,9 @@ def client(app: FastAPI) -> TestClient:
 
 @pytest.fixture
 def hub() -> PrinterHub:
-    from app.runtime.realtime import InProcessBus
+    from tests.fakes.printer_hub import build_hub
 
-    return PrinterHub(InProcessBus(), session_factory=get_session_factory())
+    return build_hub()
 
 
 @pytest.fixture

@@ -24,12 +24,8 @@
   gap: 12px;
 }
 .routing-map-heading {
-  gap: 9px;
-  font-size: 16px;
-  font-weight: 650;
-}
-.routing-map-heading svg {
-  color: var(--primary);
+  font-size: 14px;
+  font-weight: 600;
 }
 .routing-map-actions {
   gap: 2px;
@@ -52,7 +48,8 @@
   grid-template-columns: minmax(0, 1fr) clamp(238px, 19%, 310px);
 }
 .routing-stage {
-  height: clamp(365px, 39vh, 470px);
+  --map-least: clamp(365px, 39vh, 470px);
+  height: clamp(var(--map-least), var(--map-height, 0px), max(var(--map-least), 70vh));
   min-width: 0;
   position: relative;
   isolation: isolate;
@@ -66,7 +63,7 @@
 .routing-station {
   pointer-events: auto;
   --port: var(--primary);
-  width: 225px;
+  width: 100%;
   background: var(--card);
   color: var(--foreground);
   border: 1px solid color-mix(in srgb, var(--port) 38%, var(--border));
@@ -90,7 +87,7 @@
 .routing-station[data-printer-status="printing"] {
   --port: var(--primary);
 }
-.routing-station[data-printer-status="paused"] {
+.routing-station:is([data-printer-status="paused"], [data-printer-status="offline"]) {
   --port: var(--warning);
 }
 .routing-station[data-held="true"] {
@@ -98,6 +95,10 @@
 }
 .routing-station[data-printer-status="error"] {
   --port: var(--destructive);
+}
+.routing-directory small[data-printer-status="offline"],
+.routing-inspector dd[data-printer-status="offline"] {
+  color: var(--warning);
 }
 .routing-directory small[data-printer-status="error"],
 .routing-inspector dd[data-printer-status="error"] {
@@ -114,8 +115,8 @@
   align-items: center;
   text-align: start;
   width: 100%;
-  gap: 10px;
-  padding: 13px;
+  gap: 12px;
+  padding: 7px 12px 7px 11px;
   background: none;
   border: 0;
   color: inherit;
@@ -123,8 +124,8 @@
 .routing-station-glyph {
   display: grid;
   place-items: center;
-  width: 39px;
-  height: 43px;
+  width: 40px;
+  height: 40px;
   flex: none;
   background: color-mix(in srgb, var(--port) 10%, var(--card));
   color: var(--port);
@@ -137,7 +138,6 @@
 }
 .routing-station-copy {
   display: grid;
-  gap: 2px;
   min-width: 0;
 }
 .routing-station-copy > * {
@@ -145,18 +145,18 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.routing-station-copy small {
-  color: color-mix(in srgb, var(--port) 55%, var(--foreground));
-  font-size: 11px;
-  font-weight: 650;
-}
 .routing-station-copy strong {
-  font-size: 15px;
-  line-height: 1.4;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
 }
 .routing-station-copy > span {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--muted-foreground);
+}
+.routing-station:is([data-kind="printer"], [data-held="true"]) .routing-station-copy > span {
+  color: color-mix(in srgb, var(--port) 55%, var(--foreground));
 }
 .routing-station .react-flow__handle {
   width: 13px;
@@ -169,7 +169,7 @@
   background: var(--port);
 }
 .routing-print-progress {
-  margin: 0 13px 10px;
+  margin: 0 12px 8px;
   border-top: 1px solid var(--border);
   padding-top: 5px;
   color: var(--muted-foreground);
@@ -178,7 +178,7 @@
   display: flex;
   justify-content: space-between;
   gap: 6px;
-  font-size: 10px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .routing-print-progress strong {
@@ -250,9 +250,7 @@
   height: 32px;
 }
 .routing-pager {
-  left: auto;
-  right: 14px;
-  bottom: 21px;
+  left: 124px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -271,14 +269,9 @@
   align-items: flex-start;
   gap: 8px;
 }
-.routing-inspector-title svg {
-  color: var(--primary);
-  flex: none;
-  margin-top: 3px;
-}
 .routing-inspector-title h3 {
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .routing-inspector dl {
@@ -294,7 +287,7 @@
 .routing-inspector dd {
   text-align: end;
   overflow-wrap: anywhere;
-  font-weight: 550;
+  font-weight: 500;
 }
 .routing-key {
   margin-top: auto;
@@ -372,11 +365,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-weight: 550;
+  font-weight: 500;
   font-size: 12px;
 }
 .routing-capacity strong {
-  font-size: 22px;
+  font-size: 24px;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
@@ -430,7 +423,7 @@
   color: var(--foreground);
 }
 .routing-directory small {
-  font-size: 11px;
+  font-size: 12px;
 }
 .routing-stage .routing-key {
   position: absolute;
@@ -448,7 +441,7 @@
   pointer-events: none;
 }
 .routing-stage .react-flow__attribution {
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .routing-stage .react-flow__attribution {
@@ -458,9 +451,9 @@
   color: var(--muted-foreground);
 }
 
-.routing-scroll,
-.routing-canvas {
+.routing-scroll {
   height: 100%;
+  overflow: auto;
 }
 
 /* The compact diagram grows down the page. Zoom enlarges the scrollable
@@ -484,10 +477,6 @@
 
 .routing-stage:not([data-layout="wide"]) .react-flow__pane {
   touch-action: auto;
-}
-
-.routing-stage:not([data-layout="wide"]) .routing-station {
-  width: 100%;
 }
 
 .routing-stage:not([data-layout="wide"]) .routing-station-copy strong {

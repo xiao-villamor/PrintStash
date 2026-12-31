@@ -391,6 +391,7 @@ def _costing_read(
     return ArtifactCostingRead(
         slicer_filament_cost=metadata.filament_cost if metadata is not None else None,
         multiple_filaments=len(tools) > 1,
+        other_estimate_file_ids=budgets.other_estimates(session, artifact),
         currency=currency,
         pricing_defaults=runtime_config.pricing_defaults(session),
         estimate=estimate,
@@ -702,6 +703,7 @@ def slicer_download_url(
     "/{file_id}/thumbnail",
     summary="Get the thumbnail extracted from the file (if any)",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def file_thumbnail(
     file_id: int,
     request: Request,

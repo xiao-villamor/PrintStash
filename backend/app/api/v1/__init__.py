@@ -9,6 +9,7 @@ from app.api.v1 import (
     artifact_uploads,
     attempt_receipts,
     auth,
+    avatars,
     backup,
     bed_labels,
     config,
@@ -45,8 +46,10 @@ from app.api.v1 import (
     print_photos,
     print_requests,
     print_reviews,
+    print_timelapses,
     printer_cameras,
     printer_card,
+    printer_care,
     printer_config_files,
     printer_controls,
     printer_diagnostics,
@@ -55,12 +58,14 @@ from app.api.v1 import (
     printer_profiles,
     printers,
     provider_connections,
+    revision_projects,
     saved_views,
     setup,
     share,
     shared_collections,
     shipments,
     slicer_profiles,
+    snapshots,
     source_archives,
     spool_reservations,
     spoolman,
@@ -89,6 +94,7 @@ api_router.include_router(vault_migration.router)
 api_router.include_router(storage_connections.router)
 api_router.include_router(system.router)
 api_router.include_router(auth.router)
+api_router.include_router(avatars.router)
 api_router.include_router(provider_connections.router)
 api_router.include_router(provider_connections.pairing_router)
 api_router.include_router(admin.router)
@@ -109,6 +115,7 @@ api_router.include_router(multipart_builds.router)
 api_router.include_router(saved_views.router)
 install_search_routes(api_router)
 api_router.include_router(files.router)
+api_router.include_router(revision_projects.router)
 api_router.include_router(filaments.router)
 api_router.include_router(printer_profiles.router)
 api_router.include_router(pricing_templates.router)
@@ -117,6 +124,7 @@ api_router.include_router(taxonomy.router)
 api_router.include_router(documents.router)
 api_router.include_router(printer_cameras.router)
 api_router.include_router(print_photos.router)
+api_router.include_router(print_timelapses.router)
 api_router.include_router(print_reviews.router)
 api_router.include_router(energy.router)
 api_router.include_router(energy_alerts.router)
@@ -137,6 +145,7 @@ api_router.include_router(printer_inspection.router)
 api_router.include_router(printer_discovery.router)
 api_router.include_router(octoprint_keys.router)
 api_router.include_router(backup.router)
+api_router.include_router(snapshots.router)
 api_router.include_router(config.router)
 api_router.include_router(artifact_cache.router)
 api_router.include_router(mcp_access.router)
@@ -145,6 +154,7 @@ api_router.include_router(artifact_uploads.router)
 api_router.include_router(external_libraries.router)
 api_router.include_router(source_archives.router)
 api_router.include_router(fleet.router)
+api_router.include_router(printer_care.router)
 api_router.include_router(notifications.router)
 api_router.include_router(telegram.router)
 api_router.include_router(spoolman.router)

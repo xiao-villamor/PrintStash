@@ -43,7 +43,7 @@ from app.db.models import (
 )
 from app.db.models.types import MONITORING_PROVIDERS
 from app.db.scopes import live
-from app.db.session import SessionFactory, get_session_factory
+from app.db.session import SessionFactory
 from app.modules.notifications import notifications
 from app.modules.printing import (
     dispatch_leases,
@@ -93,7 +93,7 @@ from app.modules.printing.spool_usage_windows import (
     unwatched_completion_evidence,
 )
 from app.runtime.maintenance import begin_mutating_operation, end_mutating_operation
-from app.runtime.realtime import InProcessBus, MessageSink, RealtimeBus
+from app.runtime.realtime import MessageSink, RealtimeBus
 
 from . import observations
 from .observations import LivePrintObservation
@@ -212,20 +212,23 @@ def _merge_frame(
 
 
 def _reconciliation_facts(
-    print_stats: dict[str, object],
+    snap: Mapping[str, dict[str, object]],
     status: Mapping[str, object],
     client: PrinterProviderClient | None,
     provider: PrinterProvider | None,
 ) -> dict[str, object]:
     """Copy the merged print fields and add only what this process vouches for."""
-    facts = dict(print_stats)
+    facts = dict(snap.get("print_stats", {}))
     for key in (
         "_moonraker_pending_start",
         "_moonraker_pending_invalidated",
         "_moonraker_pending_terminal",
         "_moonraker_resume_active",
+        "_moonraker_rested_at",
+        "_moonraker_began_by",
     ):
         facts.pop(key, None)
+    facts["_file_size"] = snap.get("virtual_sdcard", {}).get("file_size")
     if (
         client is not None
         and isinstance(client, ArtifactCaptureClient)
@@ -234,10 +237,7 @@ def _reconciliation_facts(
         facts["_capture_available"] = True
     if isinstance(rfid := status.get("bambu_rfid"), dict):
         facts["_bambu_rfid"] = rfid
-    if (
-        provider is PrinterProvider.ELEGOO_CENTAURI
-        and print_stats.get("state") == "error"
-    ):
+    if provider is PrinterProvider.ELEGOO_CENTAURI and facts.get("state") == "error":
         facts["_error_without_job"] = True
     return facts
 
@@ -246,6 +246,8 @@ def _add_provisional_start(
     facts: dict[str, object], window: SpoolUsageWindow, state: str, *, resumed: bool
 ) -> None:
     """Tell reconciliation which command this connection already tied to the run."""
+    facts["_moonraker_rested_at"] = window.rested_at
+    facts["_moonraker_began_by"] = window.began_by
     if resumed and not window.invalidated:
         facts["_moonraker_resume_active"] = True
     if window.pending_start is None:
@@ -282,14 +284,34 @@ def _start_is_recent(window: SpoolUsageWindow, received_at: datetime) -> bool:
     )
 
 
+def _answered(status: PrinterStatus, error: str | None) -> bool:
+    """Whether a status came from the printer, not from a failed attempt to reach it."""
+    match status:
+        case PrinterStatus.READY | PrinterStatus.PRINTING | PrinterStatus.PAUSED:
+            return True
+        case PrinterStatus.ERROR:
+            return error is None
+        case PrinterStatus.OFFLINE | PrinterStatus.UNKNOWN:
+            return False
+
+
 class PrinterHub:
     def __init__(
         self,
-        bus: RealtimeBus | None = None,
+        bus: RealtimeBus,
         *,
-        session_factory: SessionFactory | None = None,
-        provider_builder: Callable[[Printer], PrinterProviderClient] | None = None,
+        session_factory: SessionFactory,
+        provider_builder: Callable[[Printer], PrinterProviderClient],
     ) -> None:
+        if bus is None:
+            raise TypeError("bus is required")
+        if session_factory is None:
+            raise TypeError("session_factory is required")
+        if not callable(provider_builder):
+            raise TypeError("provider_builder must be callable")
+        self.bus = bus
+        self._session_factory = session_factory
+        self._provider_builder = provider_builder
         self.snapshots: dict[int, dict[str, dict[str, Any]]] = {}
         self.live_print_observations: dict[int, LivePrintObservation] = {}
         self._live_runs: dict[int, _LiveRun] = {}
@@ -299,11 +321,6 @@ class PrinterHub:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._refresh: Future[None] | None = None
         self._subscriptions: dict[int, tuple[int, str]] = {}
-        self.bus: RealtimeBus = bus if bus is not None else InProcessBus()
-        self._session_factory = (
-            session_factory if session_factory is not None else get_session_factory()
-        )
-        self._provider_builder = provider_builder
         self._usage = SpoolUsageWatch(self._session_factory, self._is_connected)
         self._runs = RunMemory()
         self._unsettled_idle: set[int] = set()
@@ -327,10 +344,19 @@ class PrinterHub:
 
     async def attach(self, printer_id: int, ws: MessageSink) -> None:
         await self.bus.subscribe(self._channel(printer_id), ws)
-        snap = await asyncio.to_thread(self._initial_snapshot, printer_id)
-        if snap is not None:
+        latest = await asyncio.to_thread(self._initial_snapshot, printer_id)
+        if latest is not None:
+            snap, observed_at = latest
+            age = max(0.0, (utcnow() - ensure_utc(observed_at)).total_seconds())
             try:
-                await ws({"type": "snapshot", "printer_id": printer_id, "data": snap})
+                await ws(
+                    {
+                        "type": "snapshot",
+                        "printer_id": printer_id,
+                        "data": snap,
+                        "age_s": round(age, 1),
+                    }
+                )
             except Exception:  # noqa: BLE001 — best-effort initial send; drop on failure
                 pass
 
@@ -358,9 +384,9 @@ class PrinterHub:
         log = self._message_logs.get(printer_id)
         return None if log is None else log.entries()
 
-    def _initial_snapshot(self, printer_id: int) -> dict | None:
+    def _initial_snapshot(self, printer_id: int) -> tuple[dict, datetime] | None:
         with self._session_factory.scoped_session() as session:
-            return observations.snapshots(session, {printer_id}).get(printer_id)
+            return observations.latest(session, printer_id)
 
     async def detach(self, printer_id: int, ws: MessageSink) -> None:
         await self.bus.unsubscribe(self._channel(printer_id), ws)
@@ -519,10 +545,6 @@ class PrinterHub:
                 log = self._message_logs.setdefault(printer_id, MessageLog())
                 log.protect(secrets_of(printer))
                 try:
-                    if self._provider_builder is None:
-                        raise RuntimeError(
-                            "PrinterHub requires a provider builder from the composition root"
-                        )
                     client = self._provider_builder(printer)
                 except ProviderError as exc:
                     log.problem(exc)
@@ -645,7 +667,9 @@ class PrinterHub:
         if printer_id in self._history_requested or not begin_mutating_operation():
             return
         try:
-            await finish_in_thread(history_wait.mark_unread, printer_id)
+            await finish_in_thread(
+                history_wait.mark_unread, self._session_factory, printer_id
+            )
         finally:
             end_mutating_operation()
 
@@ -658,7 +682,9 @@ class PrinterHub:
         if printer_id in self._history_requested or not begin_mutating_operation():
             return
         try:
-            await finish_in_thread(history_sync.request_for, printer_id)
+            await finish_in_thread(
+                history_sync.request_for, self._session_factory, printer_id
+            )
             self._history_requested.add(printer_id)
         except Exception:
             logger.exception(
@@ -803,7 +829,7 @@ class PrinterHub:
         changes = _merge_frame(snap, status, provider)
         print_stats = snap.get("print_stats", {})
         reported_stats = changes.get("print_stats", {})
-        facts = _reconciliation_facts(print_stats, status, client, provider)
+        facts = _reconciliation_facts(snap, status, client, provider)
         print_stats.pop("external_artifact_path", None)
         ms_state, vault_status = derive_printer_status(snap, provider)
         if ms_state not in NO_ACTIVE_JOB_STATES:
@@ -1175,7 +1201,7 @@ class PrinterHub:
             if prev_status != status or p.last_error != error:
                 p.updated_at = now
             p.status = status
-            if status != PrinterStatus.OFFLINE:
+            if _answered(status, error):
                 p.last_seen_at = now
             p.last_error = error
             session.add(p)

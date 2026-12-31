@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AttentionWidget,
+  MostPrintedWidget,
   PrinterActivityWidget,
   PrintMonthWidget,
 } from "@/features/workshop-home/widgets/workshop";
@@ -290,6 +291,8 @@ describe("the month's prints", () => {
     top_printers: [],
     cost_over_time: [{ bucket: "2026-03-10", cost: 20, filament_g: null, print_count: 3 }],
     outcomes: { failed: 1, cancelled: 0 },
+    left_out: [],
+    prints_without_model: 0,
     printer_failures: [],
     data_coverage: {
       recorded_time: 0,
@@ -324,7 +327,7 @@ describe("the month's prints", () => {
   it("does not price the month in a currency it could not read", async () => {
     show({}, null);
 
-    expect(await figure("Total cost")).toHaveTextContent("Cost unavailable");
+    expect(await figure("Filament cost")).toHaveTextContent("Cost unavailable");
     expect(await figure("Filament used")).toHaveTextContent("2.5 kg");
   });
 
@@ -333,8 +336,38 @@ describe("the month's prints", () => {
 
     expect(await figure("Filament used")).toHaveTextContent(/^Filament used—$/);
     await waitFor(async () =>
-      expect(await figure("Total cost")).toHaveTextContent(/^Total cost—$/),
+      expect(await figure("Filament cost")).toHaveTextContent(/^Filament cost—$/),
     );
+  });
+
+  it("counts prints without a Model instead of denying them", async () => {
+    renderApp(<MostPrintedWidget />, {
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/models/stats/prints": json({ ...month, prints_without_model: 3 }),
+        "GET /api/v1/config": json(aVaultConfig()),
+      },
+    });
+
+    expect(
+      await screen.findByText("Completed prints without a Model in the library: 3"),
+    ).toBeVisible();
+    expect(screen.queryByText("No prints finished in the last 30 days.")).toBeNull();
+  });
+
+  it("leaves an unrecorded print time blank", async () => {
+    show({ total_print_time_s: 0 });
+
+    expect(await figure("Print time")).toHaveTextContent(/^Print time—$/);
+  });
+
+  it("shows seconds of printing", async () => {
+    show({
+      total_print_time_s: 57,
+      data_coverage: { ...month.data_coverage, recorded_time: 1 },
+    });
+
+    expect(await figure("Print time")).toHaveTextContent(/^Print time57s$/);
   });
 
   it("claims no success rate when every job was cancelled", async () => {

@@ -14,7 +14,6 @@ import {
   type ReviewedMismatch,
 } from "@/features/printers/compatibility-confirmation";
 import { useQueueAdvice } from "@/lib/queries/insights";
-import { ReadFailure } from "@/components/read-failure";
 import { ErrorState } from "@/components/ui/error-state";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { isSpoolSelectionTargetChanged, spoolmanErrorMessage } from "@/lib/spoolman-failures";
@@ -35,15 +34,16 @@ import { uiMessage } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "@/lib/link";
-import { ExternalLink, Info, Loader2, Minus, Plus, Send, WifiOff, X } from "lucide-react";
+import { ArrowUpRight, Loader2, Send, WifiOff, X } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 
 import {
   checkFleetCompatibility,
   createFleetBatch,
   enqueueFleetJob,
+  getFailedDestination,
   sendToPrinter,
 } from "@/lib/api";
 import { currentPickerStock, usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
@@ -64,25 +64,28 @@ import {
   QueueJobCreate,
   RoutingStrategy,
 } from "@/types";
-import { formatPlateEstimate } from "./format-plate-estimate";
 import { revisionStatusLabel } from "./presentation";
-import { ChoiceField } from "./choice-field";
 import { PrintFilaments, PrintSlots } from "./print-materials";
-import { QueueCorrectedEstimate, QueueHistoryAdvice } from "@/components/queue-advice";
+import { QueueHistoryAdvice } from "@/components/queue-advice";
 import { revisionLabel } from "@/features/printers/saved-revision";
+import { copyCount, plateFacts, printDialogSize, queueSummary } from "@/components/print-dialog";
 import {
+  PrintDialogColumns,
+  PrintDialogFooter,
   QueueCompatibilityField,
-  QueueDialogActions,
-  QueueDispatchDetails,
+  QueueCopiesField,
+  QueueDestinationField,
   QueuePriorityField,
-  QueueRevisionPanel,
-  QueueRoutingField,
-  QueueTargetGroupField,
 } from "@/components/queue-composer";
+import { SlicedPlateField } from "@/components/sliced-plate-field";
+import { openingPrinters } from "@/features/printers/suggested-printer";
+import { useFailedDestination } from "@/components/use-failed-destination";
+import { FailedDestinationNote } from "@/components/failed-destination";
+import { useElsewhereReview } from "@/components/use-elsewhere-review";
+import { useDraftIdentity } from "./use-draft-identity";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { providerLabel } from "@/lib/printer-providers";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Localized } from "@/components/ui/localized";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
@@ -115,6 +118,7 @@ export interface SendToCommands {
   createFleetBatch: typeof createFleetBatch;
   enqueueFleetJob: typeof enqueueFleetJob;
   sendToPrinter: typeof sendToPrinter;
+  getFailedDestination: typeof getFailedDestination;
 }
 
 interface MismatchReview {
@@ -128,21 +132,8 @@ const API_COMMANDS: SendToCommands = {
   createFleetBatch,
   enqueueFleetJob,
   sendToPrinter,
+  getFailedDestination,
 };
-
-function useDraftIdentity(draftKey: string | null) {
-  // Reopening the same selections starts a new draft for receipt handling.
-  const draftIdentity = useMemo(() => (draftKey === null ? null : Symbol()), [draftKey]);
-  const latestDraft = useRef<symbol | null>(null);
-  useLayoutEffect(() => {
-    latestDraft.current = draftIdentity;
-    return () => {
-      latestDraft.current = null;
-    };
-  }, [draftIdentity]);
-
-  return { draftIdentity, latestDraft };
-}
 
 export function SendToButtons({
   modelName,
@@ -267,14 +258,12 @@ export function SendToButtons({
     setPreviousMode(initialDeliveryMode);
     setDeliveryMode(initialDeliveryMode);
   }
-  const [requestedStrategy, setRoutingStrategy] = useState<RoutingStrategy>(
-    preparingModel ? "manual" : "least_busy",
-  );
+  const [requestedStrategy, setRoutingStrategy] = useState<RoutingStrategy>("manual");
   const routingStrategy = user?.is_superuser ? requestedStrategy : "manual";
   const [copies, setCopies] = useState(String(initialCopies));
-  const quantity = Number(copies);
-  const validQuantity = Number.isSafeInteger(quantity) && quantity > 0;
-  const copiesErrorId = useId();
+  const validCopies = copyCount(copies);
+  const validQuantity = validCopies !== null;
+  const quantity = validCopies ?? 1;
   const estimate = sliced
     ? platesQuery.data?.plate_metadata?.find((plate) => plate.number === plateIndex)?.metadata
     : selectedFileDetails?.metadata;
@@ -333,13 +322,17 @@ export function SendToButtons({
   const displayError = error ?? (printersQuery.error ? userMessage(printersQuery.error) : null);
 
   const availablePrinters = printers.filter((printer) => acceptsPrint(printer, selectedFileFormat));
+  const lastFailure = useFailedDestination(showSend ? selectedFile : null, commands);
+  const { failed } = lastFailure;
   // Capture an automatic destination once per revision. A fleet refresh can
   // revoke that destination, but must never choose a different one for us.
   const [destination, setDestination] = useState<{
     preselectPrinterId: number | undefined;
     fileId: number | null;
+    failedAt: string | null;
     edited: boolean;
   } | null>(null);
+  const failedAt = failed && String(failed.printer?.id);
   if (openingChanged && !showSend) {
     setDestination(null);
     setQueueAllowMismatch(false);
@@ -350,24 +343,21 @@ export function SendToButtons({
     showSend &&
     selectedFile !== null &&
     !printersLoading &&
+    !lastFailure.problem &&
     (!destination ||
       (!destination.edited &&
         (destination.preselectPrinterId !== preselectPrinterId ||
-          destination.fileId !== selectedFile)))
+          destination.fileId !== selectedFile ||
+          destination.failedAt !== failedAt)))
   ) {
-    const suggested =
-      preselectPrinterId !== undefined
-        ? availablePrinters.find((printer) => printer.id === preselectPrinterId)
-        : !preparingModel || availablePrinters.length === 1
-          ? availablePrinters[0]
-          : undefined;
-    setDestination({ preselectPrinterId, fileId: selectedFile, edited: false });
-    setSelectedPrinterIds(suggested ? [suggested.id] : []);
-    setQueuePrinterId(preparingModel ? (suggested?.id ?? null) : null);
+    const opening = openingPrinters(availablePrinters, preselectPrinterId, failed, !preparingModel);
+    setDestination({ preselectPrinterId, fileId: selectedFile, failedAt, edited: false });
+    setSelectedPrinterIds(opening.send ? [opening.send.id] : []);
+    setQueuePrinterId(opening.queue?.id ?? null);
   }
 
   function editDestination() {
-    setDestination({ preselectPrinterId, fileId: selectedFile, edited: true });
+    setDestination({ preselectPrinterId, fileId: selectedFile, failedAt, edited: true });
   }
   const verifiedDirectStart = startPrint && !!spoolChoice?.spool_selection_target;
   const retiredForStart = startPrint && retiredDirectIds.length > 0;
@@ -400,16 +390,9 @@ export function SendToButtons({
         .flatMap((printer) => (printer.group ? [printer.group] : [])),
     ),
   ).sort();
-  const queuePrinters = availablePrinters.filter(
-    (printer) => !targetGroup || printer.group === targetGroup,
-  );
-  const requestedQueuePrinterId = queuePrinterId ?? preselectPrinterId ?? selectedPrinters[0]?.id;
-  const queuePrinter = preparingModel
-    ? queuePrinters.find((printer) => printer.id === queuePrinterId)
-    : (queuePrinters.find((printer) => printer.id === requestedQueuePrinterId) ??
-      (queuePrinterId === null && preselectPrinterId === undefined ? queuePrinters[0] : undefined));
-  const missingGroup =
-    preparingModel && routingStrategy !== "manual" && !groups.includes(targetGroup);
+  const queuePrinter = availablePrinters.find((printer) => printer.id === queuePrinterId);
+  const queueGroup = routingStrategy === "least_busy" ? targetGroup : "";
+  const missingGroup = queueGroup !== "" && !groups.includes(queueGroup);
 
   const plateFilaments = sliced
     ? plateIndex === null
@@ -446,7 +429,7 @@ export function SendToButtons({
           plate_index: sliced ? plateIndex : undefined,
           strategy: routingStrategy,
           printer_id: routingStrategy === "manual" ? queuePrinter?.id : undefined,
-          target_group: targetGroup.trim() || null,
+          target_group: queueGroup || null,
         }
       : null;
   const start = useQueueStart(showSend && deliveryMode === "queue" ? route : null);
@@ -551,6 +534,11 @@ export function SendToButtons({
     setRejectedSpoolTarget(choice?.spool_selection_target);
     void spoolsQuery.refetch();
   }
+
+  const queuedTo = routingStrategy === "manual" ? queuePrinter : undefined;
+  const destinations = deliveryMode === "send" ? selectedPrinters : [queuedTo];
+  const sendDraft = () => void send(queuing && queueAllowMismatch);
+  const elsewhere = useElsewhereReview(lastFailure, destinations, draftIdentity, sendDraft);
 
   async function send(allowMismatch = false, review?: MismatchReview) {
     const submittedDraft = latestDraft.current;
@@ -886,18 +874,9 @@ export function SendToButtons({
         }
       : null,
   );
-  const plateFacts = [
-    advice?.estimate
-      ? `${formatPlateEstimate("estimated_time_s", advice.estimate.corrected_seconds)} ${uiText("(corrected)")}`
-      : estimate?.estimated_time_s == null
-        ? null
-        : formatPlateEstimate("estimated_time_s", estimate.estimated_time_s),
-    estimate?.filament_weight_g == null
-      ? null
-      : formatPlateEstimate("filament_weight_g", estimate.filament_weight_g),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const facts = selectedFileDetails
+    ? plateFacts(estimate, advice?.estimate?.corrected_seconds)
+    : [];
   // The selected spool belongs to one file or selected plate.
   const requiredWeightG = estimate?.filament_weight_g ?? null;
   const ready = compact ? printers.filter((printer) => printer.status === "ready").length : 0;
@@ -934,56 +913,48 @@ export function SendToButtons({
       : null;
 
   const queuing = deliveryMode === "queue";
-  const blockedReasonId = useId();
   // Say what is missing beside the disabled primary action instead of leaving it silent.
   const blockedReason = !selectedFile
     ? uiText("Choose a revision")
-    : feeds.loading
-      ? uiText("Loading AMS feeds…")
-      : feeds.problem
-        ? feeds.problem
-        : usesSpoolChoice && spoolChanged
-          ? uiText("spoolman.selection.footer")
-          : sliced && !plateReady
-            ? platesQuery.isPending
-              ? uiText("Loading sliced plates…")
-              : platesQuery.isError
-                ? uiText("Couldn’t load sliced plates")
-                : uiText("modelDetail.chooseSlicedPlate")
-            : queuing
-              ? missingGroup
-                ? uiText("Choose a target group to continue.")
-                : routingStrategy === "manual" && !queuePrinter
-                  ? uiText("modelDetail.chooseQueuePrinter")
-                  : !validQuantity
-                    ? uiText("Enter a whole number of copies, at least 1.")
-                    : start.problem && uiText(start.problem)
-              : selectedPrinters.length === 0
-                ? uiText("modelDetail.choosePrinter")
-                : preparingModel && onlineCount !== selectedPrinters.length
-                  ? uiText("Choose online printers to send now.")
-                  : occupied && (startPrint || !occupied.takesFile)
-                    ? occupied.reason
-                    : null;
-  const queueDestination =
-    routingStrategy === "manual"
-      ? (queuePrinter?.name ?? uiText("Choose printer"))
-      : preparingModel && targetGroup
-        ? targetGroup
-        : routingStrategy === "default"
-          ? uiText("Default printer")
-          : uiText("Least busy");
-  const readySummary =
-    blockedReason === null && selectedFileDetails
-      ? deliverySummary({
-          revision: selectedFileDetails.gcode_revision_number ?? selectedFileDetails.version,
-          plate: sliced ? plateIndex : null,
-          destination: queuing
-            ? queueDestination
-            : selectedPrinters.map((printer) => printer.name).join(", "),
-          start: queuing ? start.planned : null,
-        })
-      : null;
+    : lastFailure.problem
+      ? uiText(lastFailure.problem)
+      : feeds.loading
+        ? uiText("Loading AMS feeds…")
+        : feeds.problem
+          ? feeds.problem
+          : usesSpoolChoice && spoolChanged
+            ? uiText("spoolman.selection.footer")
+            : sliced && !plateReady
+              ? platesQuery.isPending
+                ? uiText("Loading sliced plates…")
+                : platesQuery.isError
+                  ? uiText("Couldn’t load sliced plates")
+                  : uiText("modelDetail.chooseSlicedPlate")
+              : queuing
+                ? missingGroup
+                  ? uiText("Choose a target group to continue.")
+                  : routingStrategy === "manual" && !queuePrinter
+                    ? uiText("modelDetail.chooseQueuePrinter")
+                    : !validQuantity
+                      ? uiText("Enter a whole number of copies, at least 1.")
+                      : start.problem && uiText(start.problem)
+                : selectedPrinters.length === 0
+                  ? uiText("modelDetail.choosePrinter")
+                  : preparingModel && onlineCount !== selectedPrinters.length
+                    ? uiText("Choose online printers to send now.")
+                    : occupied && (startPrint || !occupied.takesFile)
+                      ? occupied.reason
+                      : startPrint && !selectedPrintersCanStart
+                        ? uiText("One or more selected printers support upload only.")
+                        : null;
+  function deliveryPlan() {
+    if (queuing) return queueSummary({ priority, start: start.planned, copies: quantity, facts });
+    return deliverySummary({
+      revision: selectedFileDetails?.gcode_revision_number ?? selectedFileDetails?.version ?? 0,
+      plate: sliced ? plateIndex : null,
+      destination: selectedPrinters.map((printer) => printer.name).join(", "),
+    });
+  }
 
   return (
     <Localized>
@@ -993,7 +964,7 @@ export function SendToButtons({
           onClose={() => setMismatchReview(null)}
           onConfirm={() => {
             setMismatchReview(null);
-            if (mismatchReview) void send(true, mismatchReview);
+            if (mismatchReview) elsewhere.recheck(() => void send(true, mismatchReview));
           }}
           {...mismatchReviewCopy(mismatchReview?.mismatches ?? [])}
           confirmLabel={uiText("Print anyway")}
@@ -1011,6 +982,7 @@ export function SendToButtons({
             </ul>
           )}
         </ConfirmModal>
+        {elsewhere.dialog}
         {showPrinterStatus && (
           <div className={compact ? "detail-printer-status" : "space-y-3"}>
             {compact ? (
@@ -1043,28 +1015,24 @@ export function SendToButtons({
               </div>
             ) : (
               <div className="flex items-center justify-between gap-3">
-                <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                <span className="text-xs font-medium text-muted-foreground">
                   {uiText("Printer status")}
                 </span>
                 <div className="flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1">
                   {printersLoading ? (
                     <>
                       <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {uiText("Checking…")}
-                      </span>
+                      <span className="text-xs text-muted-foreground">{uiText("Checking…")}</span>
                     </>
                   ) : printers.length === 0 ? (
                     <>
                       <WifiOff className="h-3 w-3 text-muted-foreground" />
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {uiText("No printers")}
-                      </span>
+                      <span className="text-xs text-muted-foreground">{uiText("No printers")}</span>
                     </>
                   ) : selectedPrinters.length > 0 && onlineCount > 0 ? (
                     <>
                       <span className="h-2 w-2 rounded-full bg-success" />
-                      <span className="font-mono text-xs font-bold tracking-wider text-success">
+                      <span className="text-xs font-semibold text-success">
                         {uiText("{value1}/{value2} online", {
                           value1: String(onlineCount ?? ""),
                           value2: String(selectedPrinters.length ?? ""),
@@ -1074,7 +1042,7 @@ export function SendToButtons({
                   ) : (
                     <>
                       <WifiOff className="h-3 w-3 text-warning" />
-                      <span className="font-mono text-xs capitalize text-warning">
+                      <span className="text-xs capitalize text-warning">
                         {uiText("No selected printer online")}
                       </span>
                     </>
@@ -1083,7 +1051,7 @@ export function SendToButtons({
               </div>
             )}
             {displayError && !showSend && (
-              <div className="rounded border border-error/30 bg-error-container/20 p-2 text-2xs text-error font-mono break-words">
+              <div className="rounded border border-error/30 bg-error-container/20 p-2 text-xs text-error break-words">
                 {displayError}
               </div>
             )}
@@ -1096,11 +1064,11 @@ export function SendToButtons({
               <div className="space-y-2 rounded border border-outline-variant bg-surface-container-lowest p-3">
                 <div className="flex items-center gap-2">
                   <WifiOff className="h-4 w-4 text-on-surface-variant" />
-                  <span className="font-mono text-xs uppercase tracking-wider text-on-surface">
+                  <span className="text-xs font-medium text-on-surface">
                     {uiText("No printers configured")}
                   </span>
                 </div>
-                <p className="font-mono text-2xs text-on-surface-variant leading-relaxed">
+                <p className="text-xs text-on-surface-variant leading-relaxed">
                   {uiText("Connect a supported printer to send files directly from the Vault.")}
                 </p>
                 <Button asChild size="sm" className="mt-1 w-full">
@@ -1214,242 +1182,133 @@ export function SendToButtons({
             </fieldset>
           }
           footer={
-            queuing ? (
-              <>
-                {blockedReason === null && readySummary && (
-                  <p className="me-auto text-sm text-muted-foreground">{readySummary}</p>
-                )}
-                {blockedReason && (
-                  <p
-                    id={blockedReasonId}
-                    className="me-auto flex items-center gap-2 text-sm text-muted-foreground"
-                  >
-                    <Info className="size-4 shrink-0" aria-hidden />
-                    {blockedReason}
-                  </p>
-                )}
-                <QueueDialogActions
-                  busy={sending}
-                  canSubmit={blockedReason === null}
-                  onClose={() => setShowSend(false)}
-                  submit={{ onClick: () => void send(queueAllowMismatch) }}
-                />
-              </>
-            ) : (
-              <>
-                {blockedReason === null && readySummary && (
-                  <p className="me-auto text-sm text-muted-foreground">{readySummary}</p>
-                )}
-                {blockedReason && (
-                  <p
-                    id={blockedReasonId}
-                    className="me-auto flex items-center gap-2 text-sm text-muted-foreground"
-                  >
-                    <Info className="size-4 shrink-0" aria-hidden />
-                    {blockedReason}
-                  </p>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setShowSend(false)}
-                  disabled={sending}
-                >
-                  {uiText("Cancel")}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => void send()}
-                  aria-describedby={blockedReason ? blockedReasonId : undefined}
-                  loading={sending}
-                  disabled={blockedReason !== null || (startPrint && !selectedPrintersCanStart)}
-                >
-                  {sending
-                    ? uiText("Sending…")
+            <PrintDialogFooter
+              blocked={blockedReason}
+              summary={deliveryPlan()}
+              busy={sending}
+              onClose={() => setShowSend(false)}
+              command={{ onClick: elsewhere.ask }}
+            >
+              {uiText(
+                queuing
+                  ? sending
+                    ? "Queuing…"
+                    : "Add to queue"
+                  : sending
+                    ? "Sending…"
                     : startPrint
-                      ? uiText("Send & start print")
-                      : uiText("Send to printer")}
-                </Button>
-              </>
-            )
+                      ? "Send & start print"
+                      : "Send to printer",
+              )}
+            </PrintDialogFooter>
           }
-          className={preparingModel ? "h-180 max-w-220" : "print-task-dialog max-w-240"}
-          bodyClassName="queue-compose-body flex-1 p-0"
+          {...printDialogSize}
         >
-          <div data-testid="send-dialog-scroll-region" className="flex min-h-full min-w-0 flex-col">
-            <div className={queuing && !preparingModel ? "queue-compose flex-1" : "flex-1 p-6"}>
-              <div
-                className={
-                  queuing && !preparingModel ? "queue-compose-fields" : "detail-delivery-layout"
-                }
-              >
-                <div className="min-w-0 space-y-5">
-                  <h3 className="prepare-group-heading">{uiText("What to print")}</h3>
-                  <div className="space-y-4">
-                    <QueueRevisionPanel>
-                      <OptionPicker
-                        label={uiText("Revision")}
-                        searchPlaceholder={uiText("Search revisions")}
-                        disabled={sending}
-                        placeholder={uiText("Choose a revision")}
-                        value={selectedFile}
-                        onChange={(fileId) =>
-                          setRevision({ ...revision, edited: true, fileId, plate: null })
-                        }
-                        options={gcodeFiles.map((file) => ({
-                          value: file.id,
-                          label: `${uiText("Rev ")}${file.gcode_revision_number ?? file.version}${file.revision_label ? ` · ${file.revision_label}` : ""}${file.is_recommended ? uiText(" · Recommended") : ""}`,
-                          description:
-                            [
-                              file.original_filename,
-                              file.metadata?.material_type,
-                              file.metadata?.layer_height_mm != null
-                                ? `${file.metadata.layer_height_mm} mm`
-                                : null,
-                              file.metadata?.nozzle_diameter_mm != null
-                                ? `${file.metadata.nozzle_diameter_mm} mm ${uiText("Nozzle")}`
-                                : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ") || file.original_filename,
-                        }))}
-                      />
-                    </QueueRevisionPanel>
-                    {printerFilesUnavailable && (
-                      <ErrorState
-                        title={uiText("Couldn't check which files are already on the printers.")}
-                        message={userMessage(printerFilesUnavailable.error)}
-                        retryLabel={uiText("Retry")}
-                        onRetry={printerFilesUnavailable.retry}
-                        retrying={printerFilesUnavailable.retrying}
-                      />
-                    )}
-                    {preparingModel && selectedFileDetails && !sliced && (
-                      <SinglePlate label={uiText("Single plate")} facts={plateFacts} />
-                    )}
-                    {sliced && (
-                      <div className="space-y-2">
-                        {platesQuery.isError ? (
-                          <ReadFailure
-                            title={uiText("Couldn’t load sliced plates")}
-                            error={platesQuery.error}
-                            onRetry={() => void platesQuery.refetch()}
-                            retrying={platesQuery.isFetching}
-                          />
-                        ) : platesQuery.isPending ? (
-                          <p role="status">{uiText("Loading sliced plates…")}</p>
-                        ) : plates.length === 0 ? (
-                          <p role="alert">
-                            {uiText(
-                              "This 3MF has no sliced G-code. Slice it in Bambu Studio or OrcaSlicer, then upload the sliced file.",
-                            )}
-                          </p>
-                        ) : preparingModel && plates.length === 1 ? (
-                          <SinglePlate
-                            label={uiText("Plate {value1}", {
-                              value1: String(plates[0]).padStart(2, "0"),
+          <div data-testid="send-dialog-scroll-region">
+            <PrintDialogColumns
+              error={displayError}
+              what={
+                <>
+                  <OptionPicker
+                    label={uiText("Revision")}
+                    searchPlaceholder={uiText("Search revisions")}
+                    disabled={sending}
+                    placeholder={uiText("Choose a revision")}
+                    value={selectedFile}
+                    onChange={(fileId) =>
+                      setRevision({ ...revision, edited: true, fileId, plate: null })
+                    }
+                    options={gcodeFiles.map((file) => ({
+                      value: file.id,
+                      label: `${uiText("Rev ")}${file.gcode_revision_number ?? file.version}${file.revision_label ? ` · ${file.revision_label}` : ""}${file.is_recommended ? uiText(" · Recommended") : ""}`,
+                      description:
+                        [
+                          file.original_filename,
+                          revisionStatusLabel(file.revision_status),
+                          file.metadata?.material_type,
+                          file.metadata?.layer_height_mm != null
+                            ? `${file.metadata.layer_height_mm} mm`
+                            : null,
+                          file.metadata?.nozzle_diameter_mm != null
+                            ? `${file.metadata.nozzle_diameter_mm} mm ${uiText("Nozzle")}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || file.original_filename,
+                    }))}
+                  />
+                  {printerFilesUnavailable && (
+                    <ErrorState
+                      title={uiText("Couldn't check which files are already on the printers.")}
+                      message={userMessage(printerFilesUnavailable.error)}
+                      retryLabel={uiText("Retry")}
+                      onRetry={printerFilesUnavailable.retry}
+                      retrying={printerFilesUnavailable.retrying}
+                    />
+                  )}
+                  {selectedFileDetails && (
+                    <SlicedPlateField
+                      sliced={sliced}
+                      query={platesQuery}
+                      value={plateIndex}
+                      facts={facts}
+                      previewed={selectedFile === preselectFileId ? preselectPlate : null}
+                      disabled={sending}
+                      onChange={(plate) => setRevision({ ...revision, edited: true, plate })}
+                    />
+                  )}
+                  {recordedSlotPrinter && needsShown && (
+                    <PrintFilaments
+                      printer={recordedSlotPrinter}
+                      fileId={selectedFile}
+                      plate={plateFilaments}
+                      fileWeightG={estimate?.filament_weight_g ?? null}
+                      read={commands.checkFleetCompatibility}
+                    />
+                  )}
+                  {spoolmanEnabled && spoolsQuery.isError && (
+                    <ErrorState
+                      title={uiText("Couldn't load Spoolman spools.")}
+                      message={spoolmanErrorMessage(spoolsQuery.error)}
+                      retryLabel={uiText("Retry")}
+                      onRetry={() => void spoolsQuery.refetch()}
+                      retrying={spoolsQuery.isFetching}
+                    />
+                  )}
+                  {usesSpoolChoice && spoolChanged && spoolChoice && (
+                    <div className="space-y-2">
+                      <p role="status" className="text-sm text-muted-foreground">
+                        {spoolAccessDenied
+                          ? uiText("spoolman.selection.unavailable")
+                          : uiText("spoolman.selection.changed", {
+                              spool: spoolChoice.spool_name,
+                              clear: uiText(
+                                canChooseSpools ? "No spool" : "spoolman.selection.clear",
+                              ),
                             })}
-                            facts={plateFacts}
-                          />
-                        ) : (
-                          <ChoiceField
-                            label={uiText("Sliced plate")}
-                            value={plateIndex}
-                            disabled={sending}
-                            options={plates.map((index) => {
-                              const number = uiText("Plate {value1}", {
-                                value1: String(index).padStart(2, "0"),
-                              });
-                              const name = platesQuery.data?.identities?.find(
-                                (plate) => plate.number === index,
-                              )?.name;
-                              const metadata = platesQuery.data?.plate_metadata?.find(
-                                (plate) => plate.number === index,
-                              )?.metadata;
-                              const facts = [
-                                metadata?.estimated_time_s == null
-                                  ? null
-                                  : formatPlateEstimate(
-                                      "estimated_time_s",
-                                      metadata.estimated_time_s,
-                                    ),
-                                metadata?.filament_weight_g == null
-                                  ? null
-                                  : formatPlateEstimate(
-                                      "filament_weight_g",
-                                      metadata.filament_weight_g,
-                                    ),
-                              ].filter(Boolean);
-                              return {
-                                value: index,
-                                label: name ? `${number} · ${name}` : number,
-                                description: [
-                                  ...facts,
-                                  ...(selectedFile === preselectFileId && index === preselectPlate
-                                    ? [uiText("Selected in preview")]
-                                    : []),
-                                ].join(" · "),
-                              };
-                            })}
-                            onChange={(plate) => setRevision({ ...revision, edited: true, plate })}
-                          />
-                        )}
-                      </div>
-                    )}
-                    {recordedSlotPrinter && needsShown && (
-                      <PrintFilaments
-                        printer={recordedSlotPrinter}
-                        fileId={selectedFile}
-                        plate={plateFilaments}
-                        fileWeightG={estimate?.filament_weight_g ?? null}
-                        read={commands.checkFleetCompatibility}
-                      />
-                    )}
-                    {spoolmanEnabled && spoolsQuery.isError && (
-                      <ErrorState
-                        title={uiText("Couldn't load Spoolman spools.")}
-                        message={spoolmanErrorMessage(spoolsQuery.error)}
-                        retryLabel={uiText("Retry")}
-                        onRetry={() => void spoolsQuery.refetch()}
-                        retrying={spoolsQuery.isFetching}
-                      />
-                    )}
-                    {usesSpoolChoice && spoolChanged && spoolChoice && (
-                      <div className="space-y-2">
-                        <p role="status" className="text-sm text-muted-foreground">
-                          {spoolAccessDenied
-                            ? uiText("spoolman.selection.unavailable")
-                            : uiText("spoolman.selection.changed", {
-                                spool: spoolChoice.spool_name,
-                                clear: uiText(
-                                  canChooseSpools ? "No spool" : "spoolman.selection.clear",
-                                ),
-                              })}
-                        </p>
-                        {!canChooseSpools && (
-                          <Button variant="outline" size="sm" onClick={() => selectSpool(null)}>
-                            {uiText("spoolman.selection.clear")}
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                    {usesSpoolChoice && canChooseSpools && (
-                      <SpoolPicker
-                        label={uiText("Spool")}
-                        value={selectedSpool?.id ?? null}
-                        selectionChanged={spoolChanged}
-                        onChange={selectSpool}
-                        disabled={sending}
-                        inventory={spools}
-                      />
-                    )}
-                  </div>
-
+                      </p>
+                      {!canChooseSpools && (
+                        <Button variant="outline" size="sm" onClick={() => selectSpool(null)}>
+                          {uiText("spoolman.selection.clear")}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {usesSpoolChoice && canChooseSpools && (
+                    <SpoolPicker
+                      label={uiText("Spool")}
+                      value={selectedSpool?.id ?? null}
+                      selectionChanged={spoolChanged}
+                      onChange={selectSpool}
+                      disabled={sending}
+                      inventory={spools}
+                    />
+                  )}
                   {reservationInput && (
                     <ComposerReservationPreview
                       query={reservation}
                       printer={(id) => printers.find((printer) => printer.id === id)?.name}
-                      group={deliveryMode === "queue" ? targetGroup || null : null}
+                      group={deliveryMode === "queue" ? queueGroup || null : null}
                     />
                   )}
                   {deliveryMode === "send" &&
@@ -1465,126 +1324,32 @@ export function SendToButtons({
                       {spoolCoverageWarning}
                     </div>
                   )}
-                </div>
-                <div className="min-w-0 space-y-5">
-                  <h3 className="prepare-group-heading">
-                    {uiText(deliveryMode === "queue" ? "Where to queue" : "Where to send")}
-                  </h3>
-                  {deliveryMode === "queue" && (
-                    <div className="grid gap-4">
-                      {preparingModel && user?.is_superuser && (
-                        <ChoiceField<"manual" | "least_busy">
-                          label={uiText("Destination")}
-                          value={routingStrategy === "manual" ? "manual" : "least_busy"}
-                          options={[
-                            { value: "least_busy", label: uiText("Target group") },
-                            { value: "manual", label: uiText("One printer") },
-                          ]}
-                          inline
-                          disabled={sending}
-                          onChange={(strategy) => {
-                            setTargetGroup("");
-                            setRoutingStrategy(strategy);
-                          }}
-                        />
-                      )}
-                      {!preparingModel && user?.is_superuser && (
-                        <QueueRoutingField
-                          value={routingStrategy}
-                          onChange={setRoutingStrategy}
-                          disabled={sending}
-                        />
-                      )}
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="min-w-0 space-y-1">
-                          <label
-                            htmlFor={`${copiesErrorId}-input`}
-                            className="block text-sm font-medium"
-                          >
-                            {uiText("Copies")}
-                          </label>
-                          <div className="flex items-center gap-1">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="icon-sm"
-                              aria-label={uiText("Fewer copies")}
-                              disabled={sending || !(Number(copies) > 1)}
-                              onClick={() =>
-                                setCopies(String(Math.max(1, Math.floor(Number(copies)) - 1)))
-                              }
-                            >
-                              <Minus className="size-4" aria-hidden />
-                            </Button>
-                            <Input
-                              id={`${copiesErrorId}-input`}
-                              type="number"
-                              min={1}
-                              step={1}
-                              value={copies}
-                              disabled={sending}
-                              className="w-16 text-center"
-                              aria-invalid={!validQuantity}
-                              aria-describedby={!validQuantity ? copiesErrorId : undefined}
-                              onChange={(event) => setCopies(event.target.value)}
-                            />
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="icon-sm"
-                              aria-label={uiText("More copies")}
-                              disabled={sending || !validQuantity}
-                              onClick={() => setCopies(String(Math.floor(Number(copies)) + 1))}
-                            >
-                              <Plus className="size-4" aria-hidden />
-                            </Button>
-                          </div>
-                          {!validQuantity && (
-                            <span id={copiesErrorId} className="block text-xs text-destructive">
-                              {uiText("Enter a whole number of copies, at least 1.")}
-                            </span>
-                          )}
-                        </div>
-                        {preparingModel && routingStrategy !== "manual" && (
-                          <OptionPicker
-                            label={uiText("Target group")}
-                            value={targetGroup || null}
-                            options={groups.map((group) => ({ value: group, label: group }))}
-                            onChange={setTargetGroup}
-                            disabled={sending}
-                          />
-                        )}
-                        {!preparingModel && (
-                          <QueueTargetGroupField
-                            groups={groups}
-                            value={targetGroup}
-                            onChange={(value) => {
-                              setTargetGroup(value);
-                              setQueuePrinterId(null);
-                            }}
-                            disabled={sending}
-                          />
-                        )}
-                      </div>
-                      {routingStrategy === "manual" && (
-                        <OptionPicker
-                          label={uiText(preparingModel ? "Printer" : "Destination")}
-                          searchPlaceholder={uiText("Search printers")}
-                          placeholder={uiText("Choose printer")}
-                          value={queuePrinter?.id ?? null}
-                          options={queuePrinters.map((printer) => ({
-                            value: printer.id,
-                            label: printer.name,
-                            description: providerLabel(printer),
-                          }))}
-                          onChange={(id) => {
-                            editDestination();
-                            setQueuePrinterId(id);
-                          }}
-                          disabled={sending}
-                        />
-                      )}
-                      {preparingModel && queuePrinter && (
+                </>
+              }
+              whereTitle={uiText(queuing ? "Where to queue" : "Where to send")}
+              where={
+                <>
+                  <FailedDestinationNote {...lastFailure} />
+                  {queuing && (
+                    <>
+                      <QueueDestinationField
+                        administrator={user?.is_superuser === true}
+                        strategy={routingStrategy}
+                        onStrategyChange={setRoutingStrategy}
+                        printers={availablePrinters}
+                        printer={queuePrinter}
+                        onPrinterChange={(id) => {
+                          editDestination();
+                          setQueuePrinterId(id);
+                        }}
+                        groups={groups}
+                        group={targetGroup}
+                        onGroupChange={setTargetGroup}
+                        disabled={sending}
+                      >
+                        <QueueCopiesField value={copies} onChange={setCopies} disabled={sending} />
+                      </QueueDestinationField>
+                      {routingStrategy === "manual" && queuePrinter && (
                         <QueueHistoryAdvice
                           risk={advice?.risk ?? null}
                           printerId={queuePrinter.id}
@@ -1604,9 +1369,8 @@ export function SendToButtons({
                         onChange={setQueueAllowMismatch}
                         disabled={sending}
                       />
-                    </div>
+                    </>
                   )}
-
                   {deliveryMode === "send" && printers.length > 0 && (
                     <div className="space-y-3">
                       <OptionPicker
@@ -1734,7 +1498,7 @@ export function SendToButtons({
                                 title={uiText("Opens in a new tab")}
                               >
                                 {uiText("Manage printers")}
-                                <ExternalLink aria-hidden="true" className="size-3.5" />
+                                <ArrowUpRight aria-hidden="true" className="size-4" />
                               </Link>
                             </Button>
                           )}
@@ -1770,83 +1534,12 @@ export function SendToButtons({
                       })}
                     </div>
                   )}
-                </div>
-              </div>
-              {queuing && !preparingModel && (
-                <QueueDispatchDetails
-                  model={selectedFileDetails ? fileContext : undefined}
-                  revision={selectedFileDetails ? revisionLabel(selectedFileDetails) : undefined}
-                  destination={queueDestination}
-                  destinationStatus={
-                    routingStrategy === "manual" && queuePrinter
-                      ? queuePrinter.drain_mode
-                        ? uiText("printers.hold.noNewJobs")
-                        : knownUiText(queuePrinter.status)
-                      : undefined
-                  }
-                  priority={priority}
-                  start={start.planned}
-                  policy={queueAllowMismatch ? "allow_mismatch" : "safe"}
-                  plate={sliced ? plateIndex : null}
-                  copies={validQuantity ? quantity : undefined}
-                >
-                  <div>
-                    {selectedFileDetails && (
-                      <dl aria-label={uiText("Queue details")}>
-                        <dt>{uiText("Revision test status")}</dt>
-                        <dd>{revisionStatusLabel(selectedFileDetails.revision_status)}</dd>
-                        {(!sliced || plateIndex !== null) && (
-                          <>
-                            <dt>{uiText("Estimated time per copy")}</dt>
-                            <dd className="tabular-nums">
-                              {advice?.estimate ? (
-                                <QueueCorrectedEstimate estimate={advice.estimate} />
-                              ) : (
-                                formatPlateEstimate("estimated_time_s", estimate?.estimated_time_s)
-                              )}
-                            </dd>
-                            <dt>{uiText("Filament per copy")}</dt>
-                            <dd className="tabular-nums">
-                              {formatPlateEstimate(
-                                "filament_weight_g",
-                                estimate?.filament_weight_g,
-                              )}
-                            </dd>
-                          </>
-                        )}
-                      </dl>
-                    )}
-                  </div>
-                  {queuePrinter && (
-                    <QueueHistoryAdvice risk={advice?.risk ?? null} printerId={queuePrinter.id} />
-                  )}
-                </QueueDispatchDetails>
-              )}
-            </div>
-            {displayError && (
-              <div
-                role="alert"
-                className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-              >
-                {displayError}
-              </div>
-            )}
+                </>
+              }
+            />
           </div>
         </Modal>
       </>
     </Localized>
-  );
-}
-
-/** The one plate a file has, shown as the same card a plate choice would use. */
-function SinglePlate({ label, facts }: { label: string; facts: string }) {
-  return (
-    <fieldset className="detail-choice-field">
-      <legend>{uiText("Sliced plate")}</legend>
-      <div className="flex min-w-0 items-center justify-between gap-3 rounded-md border border-border px-3 py-2.5 text-sm">
-        <span className="min-w-0 font-medium wrap-anywhere">{label}</span>
-        {facts && <span className="shrink-0 text-xs text-muted-foreground">{facts}</span>}
-      </div>
-    </fieldset>
   );
 }

@@ -1,4 +1,4 @@
-import { ArrowRight, Check } from "lucide-react";
+import { ChevronRight, Check } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ConnectedBrowsersCard } from "@/components/settings/connected-browsers-card";
@@ -134,7 +134,7 @@ export function ExtensionSettings({
               <Button asChild variant="outline" size="sm">
                 <Link href="/inbox">
                   {uiText("Open Pending Imports")}
-                  <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
+                  <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
                 </Link>
               </Button>
             </div>

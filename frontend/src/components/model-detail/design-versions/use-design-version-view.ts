@@ -3,8 +3,8 @@ import { useLocation } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   activationSuggestion,
-  comparisonFor,
   designVersionsKey,
+  requestedRevisionId,
   requestedVersionNumber,
   selectedDesignVersion,
   useActivateDesignVersion,
@@ -13,7 +13,7 @@ import {
 } from "@/features/library/design-versions";
 import { versionFiles } from "@/features/library/version-files";
 import { useRouter, useSearchParams } from "@/lib/navigation";
-import type { DesignVersionRead, ModelRead } from "@/types";
+import type { DesignVersionRead, FileRead, ModelRead } from "@/types";
 import type { TabKey } from "../presentation";
 
 const NO_VERSIONS: DesignVersionRead[] = [];
@@ -37,9 +37,12 @@ export function useDesignVersionView(
   const queryClient = useQueryClient();
   const query = useDesignVersions(model.id, model.design_version_count > 0);
   const versions = query.data?.items ?? NO_VERSIONS;
+  const requestedRevision = model.files.find(
+    (file) => file.id === requestedRevisionId(searchParams.get("revision")),
+  );
   const selected = selectedDesignVersion(
     versions,
-    model.active_design_version_id,
+    requestedRevision?.design_version_id ?? model.active_design_version_id,
     requestedVersionNumber(searchParams.get("version")),
   );
   const active = versions.find((version) => version.id === model.active_design_version_id) ?? null;
@@ -56,6 +59,7 @@ export function useDesignVersionView(
 
   function showVersion(number: number | null, tab?: TabKey) {
     const params = new URLSearchParams(searchParams);
+    params.delete("revision");
     if (number === null) params.delete("version");
     else params.set("version", String(number));
     if (tab) {
@@ -67,6 +71,15 @@ export function useDesignVersionView(
       state: location.state,
     });
   }
+  function showFile(file: FileRead) {
+    const version = versions.find((item) => item.id === file.design_version_id);
+    const params = new URLSearchParams(searchParams);
+    for (const name of ["revision", "version", "artifact"]) params.delete(name);
+    if (file.file_type === "gcode") params.set("revision", String(file.id));
+    else params.set("artifact", String(file.id));
+    if (version) params.set("version", String(version.number));
+    router.push(`/models/${model.id}?${params}`, { resetScroll: false, state: location.state });
+  }
   function compare(reference: DesignVersionRead, other: DesignVersionRead) {
     setComparing({ left: reference.id, right: other.id });
   }
@@ -74,6 +87,7 @@ export function useDesignVersionView(
   return {
     modelId: model.id,
     versions,
+    requestedRevisionId: requestedRevision?.id ?? null,
     selected,
     active,
     multiple,
@@ -82,15 +96,11 @@ export function useDesignVersionView(
     suggested: canChange ? activationSuggestion(versions, model.active_design_version_id) : null,
     filesView: filesView ?? (multiple ? "versions" : "files"),
     setFilesView,
-    comparing: comparing !== null,
     compared: left && right ? { left, right } : null,
     compare,
     stopComparing: () => setComparing(null),
-    startComparing() {
-      const pair = selected && comparisonFor(selected, active, versions);
-      if (pair) compare(pair.reference, pair.compare);
-    },
     showVersion,
+    showFile,
     activate,
     remove,
     newVersionOpen,

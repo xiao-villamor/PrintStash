@@ -1331,6 +1331,45 @@ describe("syncImportJobs", () => {
     });
   });
 
+  describe("a partial import retried from its row", () => {
+    const zipImport = (over: Partial<JobStatus>) =>
+      aJob({ job_id: "zip", kind: "ingestion.archive_selection", state: "completed", ...over });
+    const refused = zipImport({
+      completion: "partial",
+      failed: 1,
+      retryable: true,
+      failed_items: [{ name: "Drawer", reason: "ingest_failed", retryable: true }],
+    });
+
+    async function retried() {
+      listJobs.mockResolvedValue([refused]);
+      tc.trackImportJob("zip", "Import parts.zip");
+      await tc.syncImportJobs();
+      const heard = vi.fn<(job: JobStatus) => void>();
+      onTestFinished(tc.subscribeImportJobCompletions(heard));
+      tc.resumeRetriedJob(tc.listTasks()[0].id, zipImport({ state: "queued", completion: null }));
+      return heard;
+    }
+
+    it("drops what had failed while it runs again", async () => {
+      await retried();
+
+      const [task] = tc.listTasks();
+      expect(task.status).toBe("pending");
+      expect(task.failedItems).toBeUndefined();
+    });
+
+    it("announces the second ending too", async () => {
+      const heard = await retried();
+      listJobs.mockResolvedValue([zipImport({ completion: "complete", failed: 0 })]);
+
+      await tc.syncImportJobs();
+
+      expect(heard).toHaveBeenCalledOnce();
+      expect(tc.finishedPartially(tc.listTasks()[0])).toBe(false);
+    });
+  });
+
   describe("a Job first seen after it ended", () => {
     function endedAt(updated_at: string) {
       return aJob({ job_id: "quick-import", kind: "ingestion.inbox_import", updated_at });
@@ -1425,6 +1464,29 @@ describe("syncImportJobs", () => {
     await tc.syncImportJobs();
 
     expect(tc.taskDetail(tc.listTasks()[0])).toBe("Backup created; some destinations failed");
+  });
+
+  it.each([
+    { outcome: "a finished one", job: { state: "completed" }, expected: "completed" },
+    {
+      outcome: "a failed one",
+      job: { state: "failed", error: "rustic_repository_damaged" },
+      expected: "The task failed. Settings, Backups says why.",
+    },
+    {
+      outcome: "a stopped one",
+      job: { state: "cancelled", error: "rustic_cancelled" },
+      expected: "Cancelled",
+    },
+  ] as const)("describes an incremental backup task: $outcome", async ({ job, expected }) => {
+    tc.trackImportJob("snapshot-job", "Snapshot");
+    listJobs.mockResolvedValue([
+      aJob({ job_id: "snapshot-job", kind: "backups.snapshot", ...job }),
+    ]);
+
+    await tc.syncImportJobs();
+
+    expect(tc.taskDetail(tc.listTasks()[0])).toBe(expected);
   });
 
   it("titles a discovered scratch cleanup Job with its supplied label", async () => {

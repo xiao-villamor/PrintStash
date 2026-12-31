@@ -17,7 +17,8 @@ of them. This module owns the three decisions every writer shares:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol, TypedDict
 
@@ -122,6 +123,7 @@ def check_new_version(
     model_id: int,
     parent_ids: tuple[int, ...],
     source_sha256: str | None,
+    actor: User | None = None,
 ) -> None:
     """Check a requested version before its bytes move; recording checks again."""
     existing = dict(
@@ -136,7 +138,7 @@ def check_new_version(
     except DesignHistoryError as exc:
         raise OperationError(exc.code) from exc
     if source_sha256 is not None:
-        claim_source(session, model_id, source_sha256)
+        claim_source(session, model_id, source_sha256, actor)
 
 
 def model_for_source(session: Session, sha256: str) -> Model | None:
@@ -312,7 +314,9 @@ def _create_first(session: Session, model_id: int, sha256: str) -> DesignVersion
 
 def _create(session: Session, model_id: int, target: NewDesign) -> DesignVersion:
     """Create a version with its ancestry and claim its geometry's digest."""
-    check_new_version(session, model_id, target.parent_ids, target.source_sha256)
+    actor = None if target.created_by is None else session.get(User, target.created_by)
+    check_new_version(session, model_id, target.parent_ids, None)
+    identity = claim_source(session, model_id, target.source_sha256, actor)
     parents = target.parent_ids
     version = _insert_version(
         session,
@@ -334,7 +338,7 @@ def _create(session: Session, model_id: int, target: NewDesign) -> DesignVersion
         )
     session.add(
         DesignSourceHash(
-            sha256=target.source_sha256,
+            sha256=identity,
             model_id=model_id,
             design_version_id=version.id,
         )
@@ -347,17 +351,57 @@ def _create(session: Session, model_id: int, target: NewDesign) -> DesignVersion
     return version
 
 
-def claim_source(session: Session, model_id: int, sha256: str) -> None:
-    """Refuse geometry some version already owns, in this Model or another.
+def _hidden_from(session: Session, actor: User | None, owner: Model) -> bool:
+    return actor is not None and not rbac.role_allows(
+        rbac.effective_collection_role(session, actor, owner.collection_id),
+        CollectionRole.VIEW,
+    )
 
-    The identity primary key is the final arbiter of a concurrent claim; this
-    check turns the common case into a precise error before any row is staged.
+
+def _beside_hidden_owner(model_id: int, sha256: str) -> str:
+    """The identity geometry takes in a Model when a hidden one owns its digest."""
+    return hashlib.sha256(f"own-version-v1:{model_id}:{sha256}".encode()).hexdigest()
+
+
+def _held_version(
+    session: Session, model_id: int, sha256: str
+) -> tuple[bool, int | None]:
+    """Whether this Model already holds the geometry, and in which version."""
+    for identity in (sha256, _beside_hidden_owner(model_id, sha256)):
+        owner = session.get(DesignSourceHash, identity)
+        if owner is not None and owner.model_id == model_id:
+            return True, owner.design_version_id
+    present = session.exec(
+        select(File.design_version_id)
+        .where(File.model_id == model_id, File.sha256 == sha256, live(File))
+        .order_by(col(File.id))
+        .limit(1)
+    ).all()
+    if present:
+        return True, present[0]
+    legacy = session.exec(
+        select(Model.id).where(Model.id == model_id, Model.hash == sha256)
+    ).first()
+    return legacy is not None, None
+
+
+def claim_source(
+    session: Session, model_id: int, sha256: str, actor: User | None = None
+) -> str:
+    """Refuse geometry some version already owns; return the identity to record.
+
+    An owner *actor* may not see never refuses it, or the refusal would tell that
+    it exists: the geometry is recorded under an identity of its own. The identity
+    primary key is the final arbiter of a concurrent claim; this check turns the
+    common case into a precise error before any row is staged.
     """
+    if _held_version(session, model_id, sha256)[0]:
+        raise OperationError("design_version_duplicate", kind=ErrorKind.CONFLICT)
     owner = model_for_source(session, sha256)
     if owner is None:
-        return
-    if owner.id == model_id:
-        raise OperationError("design_version_duplicate", kind=ErrorKind.CONFLICT)
+        return sha256
+    if _hidden_from(session, actor, owner):
+        return _beside_hidden_owner(model_id, sha256)
     raise OperationError("design_source_conflict", kind=ErrorKind.CONFLICT)
 
 
@@ -591,40 +635,31 @@ def preflight(
     *,
     sha256: str,
     parent_ids: tuple[int, ...],
-    can_view: Callable[[int | None], bool],
 ) -> DesignVersionPreflightRead:
     """Answer whether geometry could found a new version, before its upload.
 
-    A digest owned by a Model the caller cannot view is reported as a
-    conflict without naming that Model.
+    A digest owned by a Model the caller cannot view is available: nothing here
+    tells that the other Model exists.
     """
     _editable_model(session, actor, model_id)
     check_new_version(session, model_id, parent_ids, None)
-    owner = session.get(DesignSourceHash, sha256)
-    owner_model = (
-        session.get(Model, owner.model_id)
-        if owner is not None
-        else session.exec(select(Model).where(Model.hash == sha256)).first()
-    )
-    if owner_model is None:
-        return DesignVersionPreflightRead(status="available")
-    if owner_model.id == model_id:
-        version = (
-            session.get(DesignVersion, owner.design_version_id)
-            if owner is not None and owner.design_version_id is not None
-            else None
-        )
+    held, version_id = _held_version(session, model_id, sha256)
+    if held:
+        version = None if version_id is None else session.get(DesignVersion, version_id)
         return DesignVersionPreflightRead(
             status="duplicate",
             design_version_id=None if version is None else version.id,
             design_version_number=None if version is None else version.number,
             model_id=model_id,
         )
-    if owner_model.deleted_at is None and can_view(owner_model.collection_id):
-        return DesignVersionPreflightRead(
-            status="conflict", model_id=owner_model.id, model_name=owner_model.name
-        )
-    return DesignVersionPreflightRead(status="conflict")
+    owner = model_for_source(session, sha256)
+    if owner is None or _hidden_from(session, actor, owner):
+        return DesignVersionPreflightRead(status="available")
+    if owner.deleted_at is not None:
+        return DesignVersionPreflightRead(status="conflict")
+    return DesignVersionPreflightRead(
+        status="conflict", model_id=owner.id, model_name=owner.name
+    )
 
 
 class PortableVersion(TypedDict):

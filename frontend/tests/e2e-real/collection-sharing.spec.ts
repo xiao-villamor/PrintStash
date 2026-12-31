@@ -7,13 +7,14 @@
  */
 import type { Browser, Page } from "@playwright/test";
 import type { PrinterRead } from "@/types";
+import { DESKTOP_CHROMIUM } from "../playwright-desktop";
 import { expect, test } from "./helpers";
-import { ingestModelFixture } from "./util";
+import { collapseNavigationSidebar, ingestModelFixture } from "./util";
 
 const emulator = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? 7530}`;
 
 async function withVisitor(browser: Browser, use: (page: Page) => Promise<void>) {
-  const context = await browser.newContext();
+  const context = await browser.newContext(DESKTOP_CHROMIUM);
   try {
     await use(await context.newPage());
   } finally {
@@ -31,11 +32,25 @@ async function addPrinter(page: Page, name: string): Promise<PrinterRead> {
 
 async function shareCollection(page: Page, collection: string): Promise<string> {
   await page.goto(`/?c=${encodeURIComponent(collection)}`);
+  await page.waitForURL((url) => url.searchParams.has("cid"));
+  await collapseNavigationSidebar(page);
   await expect(page.getByRole("heading", { name: collection, level: 1 })).toBeVisible();
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Share collection" }).click();
-  const dialog = page.getByRole("dialog", { name: `Share ${collection}` });
+  const dialog = page.getByRole("dialog", { name: `Share collection “${collection}”` });
+  const switches = dialog.getByRole("switch");
+  await expect(switches).toHaveCount(3);
+  const positions = () =>
+    switches.evaluateAll((items) =>
+      items.map((item) => {
+        if (!(item instanceof HTMLButtonElement)) throw new Error("Missing switch button");
+        return item.offsetLeft;
+      }),
+    );
+  const before = await positions();
+  expect(new Set(before).size).toBe(1);
   await dialog.getByRole("switch", { name: "Allow print requests" }).click();
+  expect(await positions()).toEqual(before);
   await dialog.getByRole("button", { name: "Create link" }).click();
   const link = dialog.locator("input[readonly]");
   await expect(link).toBeVisible();
@@ -96,13 +111,43 @@ test.describe("shared collections", () => {
     }
   });
 
-  test("a revoked link stops answering", async ({ page, browser }) => {
-    const name = `revoked-${Date.now()}`;
-    await ingestModelFixture(page, name, "stl", { collection: name });
+  test("preserves the filtered list when returning from a model", async ({ page, browser }) => {
+    const name = `fittings-${Date.now()}`;
+    const model = "Gauge Ø 10.0 mm · STL";
+    await ingestModelFixture(page, model, "stl", { collection: name });
     const link = await shareCollection(page, name);
     await withVisitor(browser, async (visitor) => {
       await visitor.goto(link);
-      await expect(visitor.getByRole("link", { name, exact: true })).toBeVisible();
+      const grid = visitor.getByRole("button", { name: "Grid view" });
+      const list = visitor.getByRole("button", { name: "List view" });
+      await expect(grid).toHaveAttribute("aria-pressed", "true");
+      await list.click();
+      const search = visitor.getByRole("searchbox");
+      await search.fill("Gauge");
+      await search.press("Enter");
+      await expect(visitor).toHaveURL((url) => url.searchParams.get("q") === "Gauge");
+      await visitor.getByRole("link", { name: model, exact: true }).click();
+      await visitor.getByRole("link", { name, exact: true }).click();
+      await expect(search).toHaveValue("Gauge");
+      await expect(list).toHaveAttribute("aria-pressed", "true");
+      await grid.click();
+      await expect(grid).toHaveAttribute("aria-pressed", "true");
+      await expect(visitor.getByRole("link", { name: model, exact: true })).toBeVisible();
+    });
+  });
+
+  test("a revoked link stops answering", async ({ page, browser }) => {
+    const name = `revoked-${Date.now()}`;
+    const modelName = `Gauge ${name}`;
+    await ingestModelFixture(page, modelName, "stl", { collection: name });
+    const link = await shareCollection(page, name);
+    await withVisitor(browser, async (visitor) => {
+      await visitor.goto(link);
+      const model = visitor.getByRole("link", { name: modelName, exact: true });
+      await model.click();
+      await expect(visitor.getByRole("heading", { name: modelName, exact: true })).toBeVisible();
+      await visitor.getByRole("link", { name, exact: true }).click();
+      await expect(model).toBeVisible();
       await page.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
       await expect(page.getByText("No share links yet.")).toBeVisible();
       await visitor.reload();

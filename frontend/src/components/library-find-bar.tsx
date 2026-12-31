@@ -3,9 +3,10 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
+import { searchText } from "@/lib/search-text";
 
-export interface FindableModel {
-  id: number;
+export interface FindableItem {
+  key: string;
   name: string;
 }
 
@@ -14,29 +15,26 @@ export interface FindableModel {
  * time instead of filtering the grid, so the collection keeps its place.
  */
 export function LibraryFindBar({
-  models,
+  items,
   onReveal,
   onClose,
 }: {
-  models: readonly FindableModel[];
+  items: readonly FindableItem[];
   /** Bring one match into view; null once nothing is matched. */
-  onReveal: (id: number | null) => void;
+  onReveal: (key: string | null) => void;
   onClose: () => void;
 }) {
   useUiLocale();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [current, setCurrent] = useState(0);
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = searchText(query);
   const matches = useMemo(
-    () =>
-      needle === ""
-        ? []
-        : models.filter((model) => model.name.toLocaleLowerCase().includes(needle)),
-    [models, needle],
+    () => (needle === "" ? [] : items.filter((item) => searchText(item.name).includes(needle))),
+    [items, needle],
   );
   const position = matches.length === 0 ? 0 : Math.min(current, matches.length - 1);
-  const target = matches[position]?.id ?? null;
+  const target = matches[position]?.key ?? null;
 
   useEffect(() => {
     input.current?.focus();
@@ -85,7 +83,7 @@ export function LibraryFindBar({
             onClose();
           }
         }}
-        className="h-8 w-56 rounded-md border border-input bg-field-surface px-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-8 w-56 rounded-md border border-field-edge bg-field-surface px-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
       <span
         role="status"

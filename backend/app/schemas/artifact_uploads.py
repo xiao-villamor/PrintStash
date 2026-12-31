@@ -33,6 +33,8 @@ class ArtifactUploadCreate(BaseModel):
     tags: str | None = Field(default=None, max_length=2048)
     source_hash: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
     target_library_id: int | None = Field(default=None, ge=1)
+    existing_model_id: int | None = Field(default=None, ge=1)
+    restore_existing: bool = False
     revision_label: str | None = Field(default=None, max_length=128)
     revision_status: FileRevisionStatus | None = FileRevisionStatus.NEEDS_TEST
     revision_notes: str | None = Field(default=None, max_length=4096)

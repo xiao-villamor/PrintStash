@@ -37,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Find what the pull request of a push already proved
+      - name: Find what an earlier run already proved
         id: proven
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -49,6 +49,126 @@ jobs:
         env:
           PROVEN: ${{ steps.proven.outputs.proven }}
         run: python3 scripts/ci_selection.py --event "$GITHUB_EVENT_NAME" --into "$GITHUB_BASE_REF" --base HEAD^1 --proven "$PROVEN"
+      - name: Name the merge this run tests
+        if: github.event_name == 'pull_request'
+        run: echo "$GITHUB_SHA" > "$RUNNER_TEMP/tested-merge"
+      - name: Let the next run of this pull request compare with it
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-merge-${{ github.sha }}
+          path: ${{ runner.temp }}/tested-merge
+          retention-days: 3
+          overwrite: true
+
+  static-python:
+    name: Static checks (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      UV_PYTHON: "3.14.10"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install backend
+        working-directory: backend
+        run: uv sync --extra dev --extra full --frozen
+      - name: Run every check and report every failure
+        run: python3 scripts/ci_checks.py python --base HEAD^1
+
+  static-web:
+    name: Static checks (web)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install frontend
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Generate the routes the checks read
+        working-directory: frontend
+        run: pnpm exec tsr generate
+      - name: Run every check and report every failure
+        run: python3 scripts/ci_checks.py web
+
+  first-tests:
+    name: First tests (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [python, web]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Find the tests this change edits
+        id: tests
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          targets=$(python3 scripts/ci_first_tests.py "$GROUP" --base HEAD^1 --list)
+          echo "$targets"
+          echo "any=${targets:+true}" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: matrix.group == 'python' && steps.tests.outputs.any == 'true'
+        with:
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install backend
+        if: matrix.group == 'python' && steps.tests.outputs.any == 'true'
+        working-directory: backend
+        env:
+          UV_PYTHON: "3.14.10"
+        run: uv sync --extra dev --extra full --frozen
+      - name: Install the Rustic release the image pins
+        if: matrix.group == 'python' && steps.tests.outputs.any == 'true'
+        run: bash scripts/install-rustic.sh "$RUNNER_TEMP/rustic"
+      - name: Prepare PID namespace qualification
+        if: matrix.group == 'python' && steps.tests.outputs.any == 'true'
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare --user --map-root-user --pid --fork /usr/bin/true
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: matrix.group == 'web'
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.group == 'web'
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install frontend
+        if: matrix.group == 'web'
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Run the edited tests early
+        if: steps.tests.outputs.any == 'true'
+        env:
+          GROUP: ${{ matrix.group }}
+        run: python3 scripts/ci_first_tests.py "$GROUP" --base HEAD^1
 
   backend:
     name: Backend quick (${{ matrix.suite }})
@@ -66,7 +186,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ matrix.suite == 'repository' && 2 || 1 }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -75,6 +194,9 @@ jobs:
         with:
           python-version: "3.14.10"
       - run: uv sync --extra dev --extra full --frozen
+      - name: Install the Rustic release the image pins
+        working-directory: .
+        run: bash scripts/install-rustic.sh "$RUNNER_TEMP/rustic"
       - name: Name the native module of these sources
         id: native
         run: |
@@ -86,64 +208,6 @@ jobs:
         with:
           path: ~/.cache/printstash/native-tests
           key: native-tests-${{ steps.native.outputs.key }}
-      - name: Check new code comments
-        if: matrix.suite == 'repository'
-        working-directory: .
-        run: |
-          runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
-          "${runner[@]}" scripts/test_check_comments.py
-          "${runner[@]}" scripts/check_comments.py --base HEAD^1
-      - name: Keep long files and functions from growing
-        if: matrix.suite == 'repository'
-        working-directory: .
-        run: |
-          runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
-          "${runner[@]}" scripts/test_check_sizes.py
-          "${runner[@]}" scripts/check_sizes.py --base HEAD^1
-      - name: Keep React effects out of screens
-        if: matrix.suite == 'repository'
-        working-directory: .
-        run: |
-          runner=(uv run --no-project --python 3.14 --with-requirements scripts/comment-requirements.txt python)
-          "${runner[@]}" scripts/test_check_effects.py
-          "${runner[@]}" scripts/check_effects.py --base HEAD^1
-      - name: Preserve merged Alembic revisions
-        if: matrix.suite == 'repository'
-        run: uv run --locked python scripts/check_migrations.py --base HEAD^1
-      - name: Keep type-checked files checked
-        if: matrix.suite == 'repository'
-        run: uv run --locked python scripts/check_type_scope.py --base HEAD^1
-      - name: Keep private names inside their module
-        if: matrix.suite == 'repository'
-        run: uv run --locked python scripts/architecture.py --base HEAD^1
-      - name: Verify optional dependency boundary
-        if: matrix.suite == 'unit'
-        run: |
-          core_dependencies=$(uv export --no-dev --frozen) || exit $?
-          if [[ "$core_dependencies" == *aiosqlite* ]]; then
-            echo "aiosqlite leaked into the core dependency set"
-            exit 1
-          fi
-          if grep -E '^name = "(asyncpg|psycopg2-binary)"' uv.lock; then
-            echo "a retired PostgreSQL driver remains in uv.lock"
-            exit 1
-          else
-            grep_status=$?
-            if (( grep_status != 1 )); then
-              exit "$grep_status"
-            fi
-          fi
-      - if: matrix.suite == 'repository'
-        run: uv run ruff check app/ tests/
-      - if: matrix.suite == 'unit'
-        run: uv run ruff format --check app/core app/db app/schemas packages/printstash-core/src
-      - if: matrix.suite == 'unit'
-        run: uv run deptry app/
-      - if: matrix.suite == 'unit'
-        run: uv run --locked python scripts/check_pyright.py
-      - name: Check required modules with ty
-        if: matrix.suite == 'unit'
-        run: uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
       - name: Prepare PID namespace qualification
         if: matrix.suite == 'integration-platform'
         run: |
@@ -298,12 +362,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm format:check
-      - run: pnpm lint
-      # build already runs typecheck, so there is no second typecheck pass.
-      - run: pnpm build
-      # What a cold visit downloads before its first screen, against its budget.
-      - run: pnpm budget:startup
       - name: Build the web image
         working-directory: .
         env:
@@ -340,7 +398,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Native Vitest sharding partitions the complete app + repository suite.
       # Workspace packages run once in frontend; coverage stays in Deep CI.
-      - run: pnpm exec vitest run --shard=${{ matrix.shard }}/2
+      - run: pnpm exec vitest run --shard=${{ matrix.shard }}/2 --maxWorkers=100%
 
   browser-smoke:
     name: Real-browser smoke
@@ -363,6 +421,8 @@ jobs:
       - name: Install backend
         working-directory: backend
         run: uv sync --extra dev --frozen
+      - name: Install the Rustic release the image pins
+        run: bash scripts/install-rustic.sh "$RUNNER_TEMP/rustic"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
@@ -511,11 +571,15 @@ jobs:
           if-no-files-found: ignore
 
   installations:
-    name: Restore between installations
+    name: Restore between installations (${{ matrix.shard }}/2)
     needs: select
     if: contains(fromJSON(needs.select.outputs.jobs), 'installations')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -555,12 +619,12 @@ jobs:
         timeout-minutes: 10
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/installations
-        run: pnpm test:e2e:installations --fail-on-flaky-tests --output=test-results/installations
+        run: pnpm test:e2e:installations --fail-on-flaky-tests --output=test-results/installations --shard=${{ matrix.shard }}/2
       - name: Upload failure evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-installations
+          name: playwright-report-installations-${{ matrix.shard }}
           path: |
             frontend/playwright-report/
             frontend/test-results/
@@ -617,7 +681,7 @@ jobs:
   gate:
     name: PR gate
     runs-on: ubuntu-latest
-    needs: [select, backend, printer-core, native-kernels, frontend, frontend-tests, browser-smoke, browser-viewer, browser-harness, installations, browser-extension]
+    needs: [select, static-python, static-web, first-tests, backend, printer-core, native-kernels, frontend, frontend-tests, browser-smoke, browser-viewer, browser-harness, installations, browser-extension]
     if: ${{ always() }}
     env:
       NEEDS_JSON: ${{ toJSON(needs) }}
@@ -628,6 +692,7 @@ jobs:
             (["backend", "printer-core", "native-kernels", "frontend",
               "frontend-tests", "browser-smoke", "browser-viewer",
               "browser-harness", "installations", "browser-extension"]) as $all
+            | (["static-python", "static-web", "first-tests"]) as $always
             | (["unit", "contract", "e2e-a", "e2e-b", "integration-api-routes",
                 "integration-api-domains", "integration-migrations-a",
                 "integration-migrations-b", "integration-platform",
@@ -643,12 +708,13 @@ jobs:
             and ($matrix | type == "array" and all(.[]; keys == ["suite"]))
             and (.select.outputs.workflows == "true"
               or ($event == "pull_request" and .select.outputs.workflows == "false"))
-            and keys == ($all + ["select"] | sort)
+            and keys == ($all + $always + ["select"] | sort)
+            and all($always[] as $job | .[$job].result; . == "success")
             and ($selected | index("backend")) != null
             and $selected - $all == []
             and $rows - $suites == [] and ($rows | unique) == $rows
             and ($rows | index("repository")) != null
-            and ($proven.targets == [] or ($event == "push" and ($proven.run | type) == "string"))
+            and ($proven.targets == [] or (($event | IN("push", "pull_request")) and ($proven.run | type) == "string"))
             and ($event == "pull_request" or ($all - $selected - $proven_jobs == [] and $suites - $rows - $proven_suites == []))
             and all($all[] as $job | {job: $job, result: .[$job].result};
               .result == (if .job | IN($selected[]) then "success" else "skipped" end))

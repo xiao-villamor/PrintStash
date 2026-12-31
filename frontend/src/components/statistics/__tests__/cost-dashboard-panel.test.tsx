@@ -89,7 +89,7 @@ describe("Cost report dashboard panels", () => {
   it("reads a rolling report for the panel's currency", async () => {
     const { requests } = renderApp(grid([delivery]), { routes: { [`GET ${path}`]: readings } });
 
-    expect(await screen.findByText(reading("173 JPY"))).toBeVisible();
+    expect(await screen.findByText(reading("¥173"))).toBeVisible();
     const [report] = requests().filter(({ url }) => url.startsWith(path));
     const params = new URL(report.url, location.origin).searchParams;
     expect(Object.fromEntries(params)).toEqual({
@@ -106,7 +106,7 @@ describe("Cost report dashboard panels", () => {
 
     // A recorded zero for the loss lots; the failed attempts have no cost at all.
     const lots = await screen.findByText(`${t("costDashboards.lossLots")} (1)`);
-    expect(lots.nextElementSibling).toHaveTextContent(/^0\.00 EUR$/);
+    expect(lots.nextElementSibling).toHaveTextContent(/^€0\.00$/);
     const attempts = screen.getByText(`${t("costDashboards.lossAttempts")} (1)`);
     expect(attempts.nextElementSibling).toHaveTextContent(/^—$/);
   });
@@ -114,18 +114,64 @@ describe("Cost report dashboard panels", () => {
   it.each([
     // Report decimals read at plug resolution, like every other energy figure.
     ["attempt_energy", ["14.300 kWh", "8.123 kWh"]],
-    ["manufacturing", ["891 JPY", "1.250 kWh"]],
-    ["delivery", ["173 JPY"]],
-    ["period_expenses", ["38 JPY", "-5 JPY"]],
+    ["manufacturing", ["¥891", "1.250 kWh"]],
+    ["delivery", ["¥173"]],
+    ["period_expenses", ["¥38", "-¥5"]],
   ] as const)("projects the %s report metric", async (metric, amounts) => {
     renderApp(grid([{ ...delivery, metric }]), { routes: { [`GET ${path}`]: readings } });
 
     const panel = within(screen.getByRole("region", { name: costMetricLabel(metric) }));
-    expect(await panel.findByRole("link", { name: t("costDashboards.detail") })).toHaveAttribute(
-      "href",
-      "/statistics?tab=costs&view=reports",
-    );
+    expect(await panel.findByRole("link", { name: t("costDashboards.detail") })).toBeVisible();
     for (const amount of amounts) expect(panel.getAllByText(reading(amount))[0]).toBeVisible();
+  });
+
+  it.each([
+    ["attempt_energy", "attemptEnergy"],
+    ["manufacturing", "manufacturing"],
+  ] as const)("opens the %s report on the window it read", async (metric, indicator) => {
+    const { requests } = renderApp(grid([{ ...delivery, metric, days: 7, currency: "EUR" }]), {
+      routes: { [`GET ${path}`]: readings },
+    });
+
+    const link = await screen.findByRole("link", { name: t("costDashboards.detail") });
+    const read = new URL(requests().find(({ url }) => url.startsWith(path))!.url, location.origin);
+    const opened = new URL(link.getAttribute("href")!, location.origin).searchParams;
+    expect(Object.fromEntries(opened)).toEqual({
+      tab: "costs",
+      view: "reports",
+      report: "trends",
+      reportMetric: indicator,
+      reportStart: read.searchParams.get("start"),
+      reportEnd: read.searchParams.get("end"),
+      reportZone: "Asia/Tokyo",
+      reportAsOf: "2026-03-01T00:00:00Z",
+      currency: "EUR",
+    });
+  });
+
+  it("names both ends of a rolling window with their hours", async () => {
+    renderApp(grid([delivery]), {
+      routes: {
+        [`GET ${path}`]: (url) =>
+          readings(
+            url.replace(
+              /start=[^&]+&end=[^&]+/,
+              "start=2026-03-01T08:40:00Z&end=2026-03-02T08:40:00Z",
+            ),
+          ),
+      },
+    });
+
+    expect(await screen.findByText(/Mar 1, 2026, 5:40\sPM – Mar 2, 2026, 5:40\sPM/)).toBeVisible();
+  });
+
+  it.each([
+    [1, "Last 24 hours · JPY"],
+    [7, "Last 7 days up to now · JPY"],
+  ])("describes a rolling range of %s", async (days, text) => {
+    renderApp(grid([{ ...delivery, days }]), { routes: { [`GET ${path}`]: readings } });
+
+    expect(await screen.findByText(text)).toBeVisible();
   });
 
   it("says how many attempts the energy covers", async () => {
@@ -150,16 +196,16 @@ describe("Cost report dashboard panels", () => {
   it("clears every panel's results on a forbidden refresh", async () => {
     const user = userEvent.setup();
     const app = renderApp(grid([delivery, loss]), { routes: { [`GET ${path}`]: readings } });
-    expect(await screen.findByText(reading("173 JPY"))).toBeVisible();
-    expect((await screen.findAllByText(reading("0.00 EUR")))[0]).toBeVisible();
+    expect(await screen.findByText(reading("¥173"))).toBeVisible();
+    expect((await screen.findAllByText(reading("€0.00")))[0]).toBeVisible();
     app.route({ [`GET ${path}?currency=JPY`]: json({ detail: "admin_required" }, 403) });
 
     const panel = within(screen.getByRole("region", { name: costMetricLabel(delivery.metric) }));
     await user.click(panel.getByRole("button", { name: t("costDashboards.refresh") }));
 
     expect(await screen.findAllByText("Only administrators can read this panel.")).toHaveLength(2);
-    expect(screen.queryByText(reading("173 JPY"))).toBeNull();
-    expect(screen.queryByText(reading("0.00 EUR"))).toBeNull();
+    expect(screen.queryByText(reading("¥173"))).toBeNull();
+    expect(screen.queryByText(reading("€0.00"))).toBeNull();
     expect(screen.queryByRole("link", { name: t("costDashboards.detail") })).toBeNull();
     expect(app.client.getQueriesData({ queryKey: ["cost-dashboard-reports"] })).toEqual([]);
   });
@@ -172,7 +218,7 @@ describe("Cost report dashboard panels", () => {
         routes: { [`GET ${path}`]: readings },
       },
     );
-    expect(await screen.findByText(reading("173 JPY"))).toBeVisible();
+    expect(await screen.findByText(reading("¥173"))).toBeVisible();
 
     app.rerender(
       <AuthContext.Provider value={memberSession()}>
@@ -180,7 +226,7 @@ describe("Cost report dashboard panels", () => {
       </AuthContext.Provider>,
     );
 
-    expect(screen.queryByText(reading("173 JPY"))).toBeNull();
+    expect(screen.queryByText(reading("¥173"))).toBeNull();
     expect(screen.getByText("Only administrators can read this panel.")).toBeVisible();
     expect(app.client.getQueriesData({ queryKey: ["cost-dashboard-reports"] })).toEqual([]);
   });
@@ -202,13 +248,13 @@ describe("Cost report dashboard panels", () => {
     });
     await waitFor(() => expect(staleUrl).not.toBe(""));
     app.rerender(grid([{ ...delivery, currency: "EUR" }]));
-    expect(await screen.findByText(reading("173.01 EUR"))).toBeVisible();
+    expect(await screen.findByText(reading("€173.01"))).toBeVisible();
 
     finish(readings(staleUrl));
 
     await waitFor(() =>
       expect(app.client.getQueriesData({ queryKey: ["cost-dashboard-reports"] })).toHaveLength(1),
     );
-    expect(screen.queryByText(reading("173 JPY"))).toBeNull();
+    expect(screen.queryByText(reading("¥173"))).toBeNull();
   });
 });

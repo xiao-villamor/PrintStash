@@ -20,6 +20,11 @@ purging a Model and restoring it through Settings, then compares the recovered
 Artifact bytes. Historical release archives are checked separately by the
 [backup compatibility script](../../../scripts/check-backup-compatibility.sh).
 
+`snapshot-recovery.spec.ts` creates an incremental backup repository in Settings,
+takes one snapshot before purging a Model and one after, restores the older one and
+compares the recovered Artifact bytes. It needs a supported `rustic` on `PATH`
+(`scripts/install-rustic.sh <directory>`).
+
 `playwright.real.config.ts` chooses three free loopback ports for the API,
 Vite and the Moonraker/Spoolman emulator. You can pin them with
 `PLAYWRIGHT_REAL_API_PORT`, `PLAYWRIGHT_REAL_PORT` and
@@ -385,6 +390,22 @@ panel choice after recording a failed print on a manually named printer. It also
 selects a registered printer, checks its G-code revision results, and filters
 the underlying job list to failures.
 
+`cost-reading.spec.ts` checks what the figures cover: the file and run a budget
+prices, expenses that start later or count later, a lot draft kept on leaving,
+prints left out for a Model in the trash, the receipt of a deleted print, the
+period of a report opened from a dashboard, 93 local dates across a clock change,
+the entries Home counts, and recorded storage sizes. It shares report dates
+with the other tabs, finds an estimate in another design version, and reads prints
+without a Model, a time or a filament cost. It also saves the Spoolman
+address after switching it on and leaves an open configuration file by tab.
+
+`print-outcomes.spec.ts` keeps a sent file, a cancelled print and the answer to
+whether it came out well apart in a printer's history. `printer-reception.spec.ts`
+opens one printer in two tabs and silences one of them. `failed-destination.spec.ts`
+asks before a file that failed on one printer goes to another, from the Library card,
+the inspector and Model detail. `library-revision.spec.ts` checks that the card, the
+inspector and their print dialogs all use the recommended Revision when a newer one exists.
+
 `library-inspector.spec.ts` uploads a real G-code Model, selects a loopback printer
 emulator, records a failed outcome through the inline inspector's revision shortcut
 and Mod+Enter note action, verifies the exact persisted record, then reloads the
@@ -401,7 +422,11 @@ or remote file.
 
 `collection-sharing.spec.ts` shares a Collection, asks for two copies from a browser
 without an account, accepts them into the print queue and marks them ready. A second
-case revokes the link while the visitor is on the page.
+case opens a Model, returns to the Collection and revokes the link while the visitor is on the page.
+
+`avatar.spec.ts` adds, changes and removes a member’s profile photo. It checks
+that a rejected upload preserves the current photo and that the administrator
+sees changes in Users after reload.
 
 Dropdown placement covers Statistics customization at phone width, an open-menu
 resize, a short viewport, and member Model actions. Checkbox choices survive a
@@ -578,7 +603,7 @@ sends no further setup probe.
 - `slicer-profiles.spec.ts`: real G-code uploads group repeated filament/printer settings, preserve changed values, and expose source/process details at desktop and mobile widths. Consultation opens without editable fields; the explicit editor and overview fit both widths without horizontal scrolling.
 
 - `resin.spec.ts`: CTB/GOO source upload, persisted print metadata, rendered embedded preview, original-byte download.
-- `documents.spec.ts`: collection spreadsheets and binary resin attachments remain downloadable with their original filenames and bytes.
+- `documents.spec.ts`: a shared PDF opens from a Model and disappears there after a collection-only edit and reload. Collection spreadsheets and binary resin attachments remain downloadable with their original filenames and bytes.
 
 - `model-covers.spec.ts`: source selection, upload, real 3D-view capture, preservation through thumbnail regeneration, and reset to automatic.
 - `gcode-plates.spec.ts`: upload sliced 3MF exports with or without meshes, then switch between distinct plate toolpaths in the real viewer.

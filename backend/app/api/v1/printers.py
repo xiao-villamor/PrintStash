@@ -1386,7 +1386,7 @@ def list_jobs(
     return [
         PrintJobRead(
             **outcomes[stored_id(j)],
-            display_name=job_names.display_name(j, file),
+            **job_names.shown_names(j, file),
             feed_assignment=[
                 FeedAssignmentRead(**row.model_dump())
                 for row in assignments.get(stored_id(j), [])
@@ -1440,7 +1440,7 @@ async def printer_ws(
 
     Pushes JSON messages of the form::
 
-        {"type": "snapshot", "printer_id": <id>, "data": {...full snapshot...}}
+        {"type": "snapshot", "printer_id": <id>, "data": {...}, "age_s": <seconds>}
         {"type": "update",   "printer_id": <id>, "data": {...changed objects...}}
         {"type": "offline",  "printer_id": <id>}
         {"type": "alive",    "printer_id": <id>}

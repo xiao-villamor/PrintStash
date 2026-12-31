@@ -58,7 +58,7 @@ const card = (name: string) => `  - article:
 `;
 const ROOT = `${TREE}- main:
   - heading "Library" [level=1]
-  - region "Library":
+  - region "Collections":
     - checkbox "Select folder Parts"
     - button "Parts 1 model"
   - radio "All 1" [checked]
@@ -160,7 +160,7 @@ const NOTED: Stored = {
 const headed = (tags: string[], told: string) => `- main:
   - heading "Parts" [level=1]
 ${tags.map((tag) => `  - button "Remove tag ${tag}"\n`).join("")}  - button "Add tag"
-${told}  - region "Library"
+${told}  - region "Collections"
 `;
 const TOLD = '  - paragraph: Shelf A\n  - button "Edit"\n';
 const REVISIONS = `- main:
@@ -436,9 +436,10 @@ describe("page facts", () => {
       card("bracket") + card('gear: "big"'),
     );
     expect(subjects("/", deep)).toEqual(["cards", "total"]);
-    const pressed = '  - button "Include subfolders" [pressed]\n  - radio';
-    expect(subjects("/", deep.replace("  - radio", pressed))).toEqual([]);
-    expect(subjects("/", ROOT.replace("  - radio", pressed))).toEqual(["cards", "total"]);
+    const chosen =
+      '  - combobox "Subfolders":\n    - option "With subfolders" [selected]\n    - option "This folder only"\n  - radio';
+    expect(subjects("/", deep.replace("  - radio", chosen))).toEqual([]);
+    expect(subjects("/", ROOT.replace("  - radio", chosen))).toEqual(["cards", "total"]);
   });
   describe("incomplete pages", () => {
     const MODEL = ["name", "favorite", "revisions", "description", "collection", "tags"];

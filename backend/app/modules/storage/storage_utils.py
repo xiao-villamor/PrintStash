@@ -25,6 +25,8 @@ from app.db.models import (
     ModelSourceCover,
     MultipartModel,
     PrintPhoto,
+    PrintTimelapse,
+    RevisionProject,
 )
 from app.modules.storage.collection_images import cover_filename
 from app.modules.storage.storage_backend.contracts import StorageBackend
@@ -73,6 +75,36 @@ def _photo_blobs(session: Session, backend: StorageBackend) -> list[OwnedBlob]:
         )
         for photo in session.exec(select(PrintPhoto))
         if photo.id is not None
+    ]
+
+
+def _timelapse_blobs(session: Session, backend: StorageBackend) -> list[OwnedBlob]:
+    return [
+        OwnedBlob(
+            key=backend.print_photo_key(video.job_id, video.token),
+            resource_type="print_timelapse",
+            resource_id=video.job_id,
+            expected_size=video.size_bytes,
+            expected_sha256=video.sha256,
+            display_name=video.name,
+        )
+        for video in session.exec(
+            select(PrintTimelapse).where(col(PrintTimelapse.sha256).is_not(None))
+        )
+    ]
+
+
+def _project_blobs(session: Session, backend: StorageBackend) -> list[OwnedBlob]:
+    return [
+        OwnedBlob(
+            key=backend.revision_project_key(project.file_id, project.filename),
+            resource_type="revision_project",
+            resource_id=project.file_id,
+            expected_size=project.size_bytes,
+            expected_sha256=project.sha256,
+            display_name=project.filename,
+        )
+        for project in session.exec(select(RevisionProject))
     ]
 
 
@@ -249,6 +281,8 @@ def ownership_snapshot(
             )
         )
     result.primary.extend(_photo_blobs(session, backend))
+    result.primary.extend(_timelapse_blobs(session, backend))
+    result.primary.extend(_project_blobs(session, backend))
     if discover:
         result.discovered_keys.update(backend.walk_keys())
         # Local storage keeps derived objects under a separate root. S3's

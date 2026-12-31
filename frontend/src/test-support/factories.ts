@@ -332,8 +332,10 @@ export function aPrintJob(override?: Partial<PrintJobRead>): PrintJobRead {
     file_id: 1,
     model_id: 1,
     display_name: override?.remote_filename ?? "bracket.gcode",
+    model_name: null,
     remote_filename: "bracket.gcode",
     state: "queued",
+    is_print: !["queued", "uploading"].includes(override?.state ?? "queued"),
     progress: 0,
     source: "vault",
     external_display_name: null,
@@ -754,6 +756,7 @@ export function aBuildPart(
     queueable: true,
     choices: [{ choice_id: 1, model_id: 1, name: "Leg", available: true }],
     attempts: [],
+    plan: null,
     ...override,
   };
 }
@@ -791,6 +794,7 @@ export function aMultipartModel(
     collection_id: null,
     collection_label: null,
     part_count: 1,
+    available_part_count: 1,
     model_count: 1,
     guide_count: 0,
     cover_model_id: null,
@@ -1017,6 +1021,8 @@ export function aWorkOverview(override?: Partial<WorkOverview>): WorkOverview {
     ],
     failed_jobs: [],
     failed_derivatives: 0,
+    failed_files: 0,
+    failed_file_details: [],
     ...override,
   };
 }
@@ -1226,6 +1232,36 @@ export function aMaintenanceLog(
     counter_unit: null,
     created_at: FROZEN_NOW,
     updated_at: FROZEN_NOW,
+    ...override,
+  };
+}
+
+/** One printer with the print hours since each kind of care that was recorded. */
+export function printerCares(
+  printerId: number,
+  hoursSince: Partial<Record<import("@/types").MaintenanceCare, number>>,
+): import("@/types").PrinterCares {
+  const cares = (["lubrication", "belts", "nozzle"] as const).flatMap((care) => {
+    const hours = hoursSince[care];
+    return hours === undefined
+      ? []
+      : [{ care, last_done_at: FROZEN_NOW, print_hours_since: hours }];
+  });
+  return { printer_id: printerId, print_hours: 1000, cares };
+}
+
+/** The care of a fleet with the default intervals. */
+export function aFleetCare(
+  override?: Partial<import("@/types").FleetCare>,
+): import("@/types").FleetCare {
+  return {
+    intervals: [
+      { care: "lubrication", print_hours: 500 },
+      { care: "belts", print_hours: 800 },
+      { care: "nozzle", print_hours: 300 },
+    ],
+    printers: [],
+    planned: [],
     ...override,
   };
 }

@@ -48,6 +48,10 @@ def _selected(job: str) -> str:
     return f"contains(fromJSON(needs.select.outputs.jobs), '{job}')"
 
 
+ALWAYS = ("static-python", "static-web", "first-tests")
+"""The jobs no selection can leave out. They start at once, without waiting for it."""
+
+
 def _commands(job: dict) -> str:
     return "\n".join(str(step.get("run", "")) for step in job["steps"])
 
@@ -205,27 +209,6 @@ class TestInstallationNamespaces:
 
 
 class TestOptionalDependencyBoundary:
-    @staticmethod
-    def _step() -> dict:
-        job = _workflow("ci.yml")["jobs"]["backend"]
-        [step] = [
-            item
-            for item in job["steps"]
-            if item.get("name") == "Verify optional dependency boundary"
-        ]
-        return step
-
-    def test_runs_in_unit(self) -> None:
-        job = _workflow("ci.yml")["jobs"]["backend"]
-        step = self._step()
-
-        assert step["if"] == "matrix.suite == 'unit'"
-        assert not step.get("continue-on-error")
-        assert (
-            step.get("working-directory", job["defaults"]["run"]["working-directory"])
-            == "backend"
-        )
-
     def _run(
         self, tmp_path: Path, *, export: str = "idna==3.10", status: int = 0
     ) -> subprocess.CompletedProcess[str]:
@@ -238,7 +221,7 @@ class TestOptionalDependencyBoundary:
         )
         uv.chmod(0o755)
         result = subprocess.run(
-            ["bash", "-e", "-c", self._step()["run"]],
+            ["bash", str(REPO_ROOT / "scripts/check_optional_dependencies.sh")],
             cwd=tmp_path,
             env={
                 **os.environ,
@@ -333,60 +316,7 @@ def _test_file(root: Path, path: str) -> None:
     file.touch()
 
 
-def _registered(name: str) -> list[str]:
-    return json.loads((REPO_ROOT / "backend" / name).read_text())["include"]
-
-
-CHECK_PYRIGHT = "uv run --locked python scripts/check_pyright.py"
-
-
 class TestRequiredTypeCheck:
-    @staticmethod
-    def _step() -> dict:
-        [step] = [
-            item
-            for job in _workflow("ci.yml")["jobs"].values()
-            for item in job["steps"]
-            if "check_ty.py" in item.get("run", "")
-        ]
-        return step
-
-    def test_runs_beside_pyright_in_one_partition(self) -> None:
-        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
-        [pyright] = [step for step in steps if step.get("run") == CHECK_PYRIGHT]
-        step = self._step()
-
-        assert steps.index(step) == steps.index(pyright) + 1
-        assert step["if"] == pyright["if"] == "matrix.suite == 'unit'"
-        assert not step.get("continue-on-error")
-        assert not pyright.get("continue-on-error")
-
-    @pytest.mark.parametrize("status", [0, 1, 2, 101], ids=str)
-    def test_returns_the_status_of_the_registered_check(
-        self, tmp_path: Path, status: int
-    ) -> None:
-        uv = tmp_path / "uv"
-        uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*"\nexit "$STATUS"\n')
-        uv.chmod(0o755)
-
-        result = subprocess.run(
-            ["bash", "-e", "-c", self._step()["run"]],
-            cwd=tmp_path,
-            env={
-                **os.environ,
-                "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
-                "STATUS": str(status),
-            },
-            capture_output=True,
-            text=True,
-        )
-
-        assert result.returncode == status, result.stderr
-        assert result.stdout == (
-            "run --locked --extra dev --extra full --extra gpu "
-            "python scripts/check_ty.py --required\n"
-        )
-
     def test_core_is_checked_from_its_own_environment(self) -> None:
         for workflow in ("ci.yml", "deep-ci.yml"):
             runs = [
@@ -419,29 +349,6 @@ class TestRequiredTypeCheck:
 
         assert max(tests) < pin
         assert "check_pyright.py" in steps[pin + 1]
-
-    @pytest.mark.parametrize(
-        "script",
-        [
-            "scripts/check_migrations.py",
-            "scripts/check_type_scope.py",
-            "scripts/architecture.py",
-            "scripts/check_sizes.py",
-            "scripts/check_effects.py",
-        ],
-        ids=["migrations", "type-scope", "private-names", "sizes", "effects"],
-    )
-    def test_ratchet_is_compared_with_the_commit_a_change_starts_from(
-        self, script: str
-    ) -> None:
-        backend = _workflow("ci.yml")["jobs"]["backend"]
-        checkout = backend["steps"][0]
-        [step] = [item for item in backend["steps"] if script in str(item)]
-
-        assert step["run"].strip().endswith(f"{script} --base HEAD^1")
-        assert step["if"] == "matrix.suite == 'repository'"
-        assert "matrix.suite == 'repository' && 2" in checkout["with"]["fetch-depth"]
-        assert not step.get("continue-on-error")
 
 
 class TestQuickGate:
@@ -528,7 +435,7 @@ class TestQuickGate:
         gate = jobs["gate"]
 
         assert set(gate["needs"]) == set(jobs) - {"gate"}
-        assert set(gate["needs"]) == {"select", *_selection()["JOBS"]}
+        assert set(gate["needs"]) == {"select", *ALWAYS, *_selection()["JOBS"]}
         assert gate["if"] == "${{ always() }}"
         assert gate["env"] == {"NEEDS_JSON": "${{ toJSON(needs) }}"}
         assert all(
@@ -551,7 +458,7 @@ class TestQuickGate:
                 assert jobs[name]["if"] == _selected(name)
 
     def test_selection_compares_the_change_with_its_base(self) -> None:
-        checkout, proof, step = _workflow("ci.yml")["jobs"]["select"]["steps"]
+        checkout, proof, step, *_ = _workflow("ci.yml")["jobs"]["select"]["steps"]
 
         assert checkout["with"]["fetch-depth"] == 2
         assert proof["id"] == "proven"
@@ -592,6 +499,7 @@ class TestQuickGate:
                 }
                 for job in module["JOBS"]
             },
+            **{job: {"result": "success", "outputs": {}} for job in ALWAYS},
         }
 
     @pytest.mark.parametrize(
@@ -599,6 +507,22 @@ class TestQuickGate:
     )
     def test_gate_accepts_what_the_selection_left_out(self, path: str) -> None:
         assert self._gate(self._needs(path))
+
+    @pytest.mark.parametrize("job", ALWAYS)
+    @pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
+    def test_gate_requires_the_early_jobs(self, job: str, result: str) -> None:
+        needs = self._needs("docs/README.md")
+        needs[job]["result"] = result
+
+        assert not self._gate(needs)
+
+    @pytest.mark.parametrize("job", ALWAYS)
+    def test_early_jobs_wait_for_nothing(self, job: str) -> None:
+        declared = _workflow("ci.yml")["jobs"][job]
+
+        assert "needs" not in declared
+        assert "if" not in declared
+        assert "continue-on-error" not in declared
 
     @pytest.mark.parametrize("event", ["pull_request", "push"])
     def test_gate_refuses_substituted_paths(self, event: str) -> None:
@@ -610,6 +534,19 @@ class TestQuickGate:
         outputs["backend"] = json.dumps(rows)
 
         assert not self._gate(needs, event=event)
+
+    def test_edited_tests_may_create_a_process_namespace(self) -> None:
+        jobs = _workflow("ci.yml")["jobs"]
+        [suite], [early] = (
+            [
+                step["run"]
+                for step in jobs[job]["steps"]
+                if step.get("name") == "Prepare PID namespace qualification"
+            ]
+            for job in ("backend", "first-tests")
+        )
+
+        assert early == suite
 
     def test_backend_invocation_resolves_declared_targets(self) -> None:
         backend = REPO_ROOT / "backend"
@@ -735,6 +672,7 @@ class TestQuickGate:
                 job: {"result": "success" if job in selected else "skipped"}
                 for job in module["JOBS"]
             },
+            **{job: {"result": "success", "outputs": {}} for job in ALWAYS},
         }
 
     def test_gate_accepts_a_push_its_pull_request_proved(self) -> None:
@@ -742,9 +680,11 @@ class TestQuickGate:
             self._proven_needs("backend:unit", "installations"), event="push"
         )
 
-    @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
-    def test_gate_accepts_a_proof_only_for_a_push(self, event: str) -> None:
-        assert not self._gate(self._proven_needs("installations"), event=event)
+    def test_gate_accepts_what_an_earlier_run_of_the_pull_request_proved(self) -> None:
+        assert self._gate(self._proven_needs("installations"), event="pull_request")
+
+    def test_gate_accepts_no_proof_for_a_merge_group(self) -> None:
+        assert not self._gate(self._proven_needs("installations"), event="merge_group")
 
     def test_gate_rejects_a_proof_without_its_run(self) -> None:
         needs = self._proven_needs("installations", run=None)
@@ -844,6 +784,11 @@ class TestQuickGate:
         ):
             assert command in step["run"]
 
+    def test_restore_partitions_cover_every_shard_once(self) -> None:
+        job = _workflow("ci.yml")["jobs"]["installations"]
+
+        assert job["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2]}}
+
     def test_frontend_app_partitions_cover_every_shard_once(self) -> None:
         job = _workflow("ci.yml")["jobs"]["frontend-tests"]
         commands = _commands(job)
@@ -851,7 +796,7 @@ class TestQuickGate:
         assert job["strategy"]["matrix"] == {"shard": [1, 2]}
         assert [
             step["run"] for step in job["steps"] if "vitest run" in step.get("run", "")
-        ] == ["pnpm exec vitest run --shard=${{ matrix.shard }}/2"]
+        ] == ["pnpm exec vitest run --shard=${{ matrix.shard }}/2 --maxWorkers=100%"]
         assert commands.count("vitest run") == 1
         assert not any(
             option in commands
@@ -859,14 +804,10 @@ class TestQuickGate:
         )
         assert job["strategy"]["fail-fast"] is False
 
-    def test_frontend_checks_retain_complete_quality_gate(self) -> None:
+    def test_every_package_suite_runs_once(self) -> None:
         commands = _commands(_workflow("ci.yml")["jobs"]["frontend"])
         package = json.loads((REPO_ROOT / "frontend/package.json").read_text())
 
-        assert "pnpm format:check" in commands
-        assert "pnpm lint" in commands
-        assert "pnpm build" in commands
-        assert package["scripts"]["build"].startswith("pnpm run typecheck && ")
         assert package["scripts"]["test"].split(" && ") == [
             "vitest run",
             "pnpm --filter @printstash/ui test",
@@ -923,41 +864,6 @@ class TestQuickGate:
             in runner
         )
         assert "export PRINTSTASH_TEST_NO_EXTERNAL=1" in runner
-
-    def test_each_static_check_runs_once_wherever_what_it_reads_changes(self) -> None:
-        module = _selection()
-        reads = {
-            "ruff check": ["app", "tests"],
-            "ruff format": [
-                *("app/core", "app/db", "app/schemas"),
-                "packages/printstash-core/src",
-            ],
-            "deptry": ["app", "pyproject.toml"],
-            "check_pyright.py": _registered("pyrightconfig.json"),
-            "check_ty.py": _registered("ty-required.json"),
-        }
-        steps = _workflow("ci.yml")["jobs"]["backend"]["steps"]
-        tracked = subprocess.check_output(
-            ["git", "ls-files", "backend"], cwd=REPO_ROOT, text=True
-        ).splitlines()
-
-        for check, places in reads.items():
-            [step] = [step for step in steps if check in step.get("run", "")]
-            suite = step["if"].removeprefix("matrix.suite == '").removesuffix("'")
-            read = [
-                path
-                for path in tracked
-                if any(
-                    path == f"backend/{place}" or path.startswith(f"backend/{place}/")
-                    for place in places
-                )
-            ]
-            assert read, check
-            assert [
-                path
-                for path in read
-                if f"backend:{suite}" not in module["select"]([path])
-            ] == [], check
 
     def test_backend_shards_cover_every_test_file_once(self) -> None:
         strategy = _workflow("ci.yml")["jobs"]["backend"]["strategy"]
@@ -1072,8 +978,9 @@ class TestQuickGate:
             if item.get("run", "").split()[:2] == ["pnpm", script]
         ]
         assert step["working-directory"] == "frontend"
+        shard = " --shard=${{ matrix.shard }}/2" if "strategy" in job else ""
         assert step["run"] == (
-            f"pnpm {script} --fail-on-flaky-tests --output=test-results/{folder}"
+            f"pnpm {script} --fail-on-flaky-tests --output=test-results/{folder}{shard}"
         )
         assert (
             step["env"]["PLAYWRIGHT_HTML_OUTPUT_DIR"] == f"playwright-report/{folder}"
@@ -1208,6 +1115,7 @@ class TestQuickGate:
         assert tagged == {
             "models.spec.ts": 1,
             "backup-recovery.spec.ts": 1,
+            "snapshot-recovery.spec.ts": 1,
             "documents.spec.ts": 1,
             "printer-cameras.spec.ts": 1,
             "printer-file-history.spec.ts": 1,
@@ -1490,7 +1398,11 @@ class TestDeepSuite:
                 render(step["run"]).replace("./scripts/test.sh", "printf '%s\\n'"),
             ],
             cwd=REPO_ROOT / "backend",
-            env={**os.environ, **{k: render(v) for k, v in step["env"].items()}},
+            env={
+                **os.environ,
+                "LC_ALL": "C",
+                **{k: render(v) for k, v in step["env"].items()},
+            },
             capture_output=True,
             text=True,
         )

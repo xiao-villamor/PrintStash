@@ -27,7 +27,8 @@
     "playwright.explore.config.ts",
     "scripts/capture.ts",
     "scripts/explore.ts",
-    "scripts/library-explore.ts"
+    "scripts/library-explore.ts",
+    "scripts/warm-servers.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

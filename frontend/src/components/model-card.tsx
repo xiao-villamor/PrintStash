@@ -18,7 +18,7 @@ import {
   type ReactNode,
 } from "react";
 import { ModelListItem, FileRevisionStatus } from "@/types";
-import { ScanSearch, ArrowUpRight, Maximize2, PanelRight, Star, Tags } from "lucide-react";
+import { ScanSearch, ChevronRight, Maximize2, PanelRight, Star, Tags } from "lucide-react";
 import { cardDimensions } from "@/features/library/card-detail";
 import { useCardRevision } from "@/features/library/card-revisions";
 import { CardContextFooter, ModelCardRevision } from "@/components/model-card-revision";
@@ -384,7 +384,7 @@ function ModelCardInner({
               <div className="px-3 pt-4 pb-2 flex min-w-0 items-start justify-between gap-2">
                 <h3
                   title={model.name}
-                  className="min-w-0 break-words text-sm font-semibold text-foreground tracking-tight line-clamp-2 leading-snug [&:lang(ja)]:tracking-normal"
+                  className="min-w-0 whitespace-pre-wrap break-words text-sm font-semibold text-foreground tracking-tight line-clamp-2 leading-snug [&:lang(ja)]:tracking-normal"
                 >
                   {displayModelName(model.name)}
                 </h3>
@@ -392,7 +392,7 @@ function ModelCardInner({
 
               {Boolean(model.similarity?.open_candidates) && (
                 <p className="flex items-center gap-1 px-3 pb-2 text-xs text-primary">
-                  <ScanSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                  <ScanSearch className="h-4 w-4" aria-hidden="true" />
                   {uiText("similarity.openCount", {
                     count: model.similarity?.open_candidates ?? 0,
                   })}
@@ -401,9 +401,7 @@ function ModelCardInner({
               <div className="mx-3 mt-1 flex min-h-8 flex-wrap items-center gap-1.5 border-t border-border pt-2 text-xs">
                 {model.recommended_revision_label ? (
                   <>
-                    <span className="font-mono font-semibold [&:lang(ja)]:font-sans">
-                      {model.recommended_revision_label}
-                    </span>
+                    <span className="font-semibold">{model.recommended_revision_label}</span>
                     <span className="text-muted-foreground">★ {uiText("Recommended")}</span>
                   </>
                 ) : (
@@ -419,11 +417,11 @@ function ModelCardInner({
           ) : (
             <div className="library-card-content library-card-standard">
               <h3 title={model.name}>
-                <span>{displayModelName(model.name)}</span>
+                <span className="whitespace-pre-wrap">{displayModelName(model.name)}</span>
               </h3>
               {Boolean(model.similarity?.open_candidates) && (
                 <p className="flex items-center gap-1 text-xs text-primary">
-                  <ScanSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                  <ScanSearch className="h-4 w-4" aria-hidden="true" />
                   {uiText("similarity.openCount", {
                     count: model.similarity?.open_candidates ?? 0,
                   })}
@@ -514,7 +512,7 @@ function ModelCardInner({
             className="library-card-menu-item"
             onClick={() => setMenuOpen(false)}
           >
-            <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+            <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
             {uiText("Open page")}
           </LibraryItemLink>
           {onInspect && !selectable && (

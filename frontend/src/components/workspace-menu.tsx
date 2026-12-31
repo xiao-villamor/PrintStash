@@ -1,14 +1,15 @@
 "use client";
 
+import { UserAvatar } from "@/components/user-avatar";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 
 import {
   BarChart3,
   Compass,
-  ExternalLink,
+  ArrowUpRight,
   Layers,
   LogOut,
-  MessageSquareText,
+  ClipboardList,
   Monitor,
   Moon,
   Sun,
@@ -35,6 +36,7 @@ export function WorkspaceMenu({
   pathname,
   username,
   userId,
+  avatarVersion,
   printersInQuickAccess,
   isAdmin,
   onNavigate,
@@ -44,6 +46,7 @@ export function WorkspaceMenu({
   pathname: string;
   username: string;
   userId: number | null;
+  avatarVersion?: string | null;
   printersInQuickAccess: boolean;
   isAdmin: boolean;
   onNavigate: () => void;
@@ -69,7 +72,7 @@ export function WorkspaceMenu({
   const statistics = { href: "/statistics", text: t("nav.statistics"), icon: BarChart3 };
   const guide = { href: "/getting-started", text: t("nav.gettingStarted"), icon: Compass };
   const settings = { href: "/settings", text: t("nav.settings"), icon: Settings };
-  const requests = { href: "/requests", text: t("requests.title"), icon: MessageSquareText };
+  const requests = { href: "/requests", text: t("requests.title"), icon: ClipboardList };
   const { data: received } = usePrintRequestSummary(mobile);
   const materials = { href: "/materials", text: t("nav.materials"), icon: FilamentSpool };
   const items = mobile
@@ -86,7 +89,6 @@ export function WorkspaceMenu({
         ...(printersInQuickAccess
           ? []
           : [favorites, profiles, similar, ...(isAdmin ? [trash] : [])]),
-        ...(isAdmin ? [statistics] : []),
         settings,
       ];
 
@@ -131,8 +133,7 @@ export function WorkspaceMenu({
         )}
       >
         <item.icon
-          className={cn("shrink-0", tile ? "size-5.5" : "size-4 text-muted-foreground")}
-          strokeWidth={tile ? (active ? 2 : 1.75) : 1.6}
+          className={cn("shrink-0", tile ? "size-5" : "size-4 text-muted-foreground")}
           aria-hidden
         />
         <span className={tile ? "text-balance" : "flex-1"}>{item.text}</span>
@@ -157,15 +158,15 @@ export function WorkspaceMenu({
             : "mb-1 gap-2.5 border-b border-border px-2 pb-2.5 pt-2",
         )}
       >
-        <span
-          aria-hidden
-          className={cn(
-            "flex shrink-0 items-center justify-center rounded-full border border-input bg-accent font-semibold text-accent-foreground",
-            mobile ? "size-10 text-base" : "size-7 text-xs",
-          )}
-        >
-          {username.charAt(0).toUpperCase()}
-        </span>
+        {userId !== null && (
+          <UserAvatar
+            user={{ id: userId, username, avatar_version: avatarVersion }}
+            className={cn(
+              "rounded-full border border-input bg-accent text-accent-foreground",
+              mobile ? "size-10 text-base" : "size-7 text-xs",
+            )}
+          />
+        )}
         <div className="min-w-0">
           <p
             className={cn("truncate font-semibold", mobile ? "text-base" : "text-field")}
@@ -256,7 +257,7 @@ export function WorkspaceMenu({
           onClick={onNavigate}
           className="flex min-h-9 items-center gap-2.5 rounded-md px-2.5 text-field hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <ExternalLink className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} aria-hidden />
+          <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden />
           <span className="flex-1">{uiText("Docs")}</span>
           {!mobile && (
             <small className="text-xs text-muted-foreground">{uiText("printstash.org")}</small>
@@ -270,7 +271,7 @@ export function WorkspaceMenu({
         onClick={onLogout}
         className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-field hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <LogOut className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} aria-hidden />
+        <LogOut className="h-4 w-4 text-muted-foreground" aria-hidden />
         {t("nav.logOut")}
       </button>
     </div>

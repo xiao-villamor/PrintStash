@@ -9,7 +9,9 @@ import pytest
 from app.db.models import FileRevisionStatus, FileType
 from app.modules.library.model_views import browse, browse_entries
 from app.modules.library.model_views.browse import page_items, selection_items
+from app.modules.library.model_views.facets import facets
 from app.schemas.library_browse import BrowseQuery, BrowseSelectionQuery, LibraryView
+from app.schemas.models import ModelFilters
 from tests._browse_orders import entry
 from tests.factories import build_design_version
 from tests.factories.library_scale import build_library_at_scale
@@ -322,3 +324,51 @@ class TestRevisionStatusFilter:
 
         small = work(20)
         assert work(180) <= max(500, small * 2)
+
+
+class TestUnmarkedRevisions:
+    @pytest.fixture
+    def library(self, make_user, make_model, make_file):
+        """One Model per state a revision can have, beside one with only a mesh."""
+
+        def revision(name, status):
+            model = make_model(name)
+            make_file(model, file_type=FileType.STL)
+            make_file(model, file_type=FileType.GCODE, status=status)
+            return model
+
+        mesh = make_model("Mesh only")
+        make_file(mesh, file_type=FileType.STL)
+        trashed = make_model("Trashed revision")
+        make_file(trashed, file_type=FileType.GCODE, status=None, trashed=True)
+        return (
+            make_user(superuser=True),
+            revision("Unmarked", None),
+            revision("Needs test", FileRevisionStatus.NEEDS_TEST),
+        )
+
+    @pytest.mark.parametrize(
+        ("wanted", "names"),
+        [
+            (["unmarked"], {"Unmarked"}),
+            (["needs_test"], {"Needs test"}),
+            (["unmarked", "needs_test"], {"Unmarked", "Needs test"}),
+        ],
+        ids=["unmarked", "needs-test", "both"],
+    )
+    def test_keeps_unmarked_apart_from_needs_test(
+        self, db_session, library, wanted, names
+    ):
+        query = BrowseQuery.model_validate({"revision_status": wanted})
+
+        page = page_items(db_session, library[0], query)
+
+        assert {item.model.name for item in page.items} == names
+
+    def test_counts_only_revisions(self, db_session, library):
+        counted = facets(db_session, library[0], ModelFilters())
+
+        assert {item.value: item.count for item in counted.revision_status} == {
+            "unmarked": 1,
+            "needs_test": 1,
+        }

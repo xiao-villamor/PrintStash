@@ -805,15 +805,23 @@ the printer is a hint. Check the physical feed and choose the matching
 spool in the current inventory yourself.
 Nothing is recorded until the new attempt is submitted.
 
+If the last print of a file failed on one printer and you send or queue it to another,
+or let the queue choose, PrintStash names the printer where it failed and asks you to
+confirm.
+
 ### Fleet cards
 
-Each printer card on **Printers → Fleet** lists its loaded feeds under
-**Filaments**. A tile shows the feed number in the filament's colour, the
-material and the recorded spool. The gauge uses the Spoolman balance of the
-recorded spool. Without one, it uses the fill level the printer reports, such
-as a Bambu AMS estimate. Select a tile for its feed, material, colour and
-amount left, and for **Assign spool** or **Change spool**, which opens the
-printer's **Materials & maintenance** tab.
+The foot of each printer card on **Printers → Fleet** shows its first four
+loaded feeds, each with the filament's color, its material and a gauge. **+N**
+opens the rest on the printer's **Materials & maintenance** tab. The gauge uses
+the Spoolman balance of the recorded spool. Without one, it uses the fill level
+the printer reports, such as a Bambu AMS estimate. Press a feed for its spool,
+material, color and amount left, and for **Assign spool** or **Change spool**,
+which opens the same tab.
+
+A printer that PrintStash cannot reach says so in place of its job, with when it
+last answered. **Check connection** opens the printer's **Diagnostics** for
+administrators, where the technical reason is.
 
 Anyone who can view the printer sees these levels. They come from
 `GET /api/v1/fleet/spool-levels`, which returns only the spools loaded in the
@@ -822,8 +830,8 @@ only when the current Spoolman spool has the filament recorded on the feed.
 A spool number from another inventory, or a feed saved without its filament,
 shows no gauge.
 
-A printer bound to a smart outlet shows **Power** with the outlet name and its
-latest power reading. When no reading arrived in the last ten minutes the card
+A printer bound to a smart outlet shows its latest power reading beside the
+feeds, and the outlet name when you point at it. When no reading arrived in the last ten minutes the card
 says **No recent reading**, and an outlet that needs attention shows its state
 instead.
 Administrators can assign, change or remove the outlet from the card's
@@ -870,8 +878,15 @@ After a Revision is withdrawn, choose an available Revision and upload it
 before starting. A name or size match alone cannot confirm
 which Revision was uploaded.
 
+A print sent from a slicer to a Klipper printer is linked to the Revision with the same
+file name and size, even when PrintStash receives the G-code after the print. The size
+tells apart files that share a name. If no size matches, only a name that one Model
+uses links the print, once it ends. Two Models with the same file leave it unlinked.
+
 In **Jobs**, search runs or filter by outcome, then select a run for timestamps,
-evidence and repeat printing. **Materials & maintenance** puts the loaded feeds,
+evidence and repeat printing. A file that was only transferred reads **Sent to printer**
+and does not count as a print. When the printer has sent nothing for two minutes, the page
+shows **Last reading** with its age, even while the page itself is connected. **Materials & maintenance** puts the loaded feeds,
 nozzle, service history and scheduling controls together. **Diagnostics** shows
 individual check results and the capabilities reported for the integration.
 
@@ -967,9 +982,10 @@ goes on after 5 minutes. This was tested against simulators, not tried on a prin
 
 ### Bed label
 
-A printer that waits for a clear bed has a **Bed label** in its settings. Select
-**Create label**, print it and stick it next to the printer. Whoever takes the part off
-scans it with a phone and selects **The bed is clear**.
+When a printer waits for a clear bed, its administrators can open **Bed label**
+under **Current job** or in its settings. Select **Create label**, print it and stick it next to the
+printer. Whoever takes the part off scans it with a phone and selects **The bed is
+clear**.
 
 Choose who can use it. You can change this later without printing another label:
 
@@ -978,10 +994,17 @@ Choose who can use it. You can change this later without printing another label:
 - **Only people who sign in**: the phone asks for an account that can print on this
   printer, and the decision is recorded in its name.
 
+Under **Finish photo**, choose who sees a [saved photo](cameras.md#photo-when-a-print-ends)
+while the print waits on the bed. The default is **Hidden**, including for existing
+labels. **People with camera access** requires a signed-in account with camera
+permission. **Anyone who can open this label** follows the sign-in choice above.
+Only a printer administrator who can also manage its cameras can turn on this
+last option. With an open label, anyone with a copy of the QR code can see the photo.
+
 The label opens one screen for that printer: its state, the prints on its bed, the
 current print and the next one. There a person can say how a print came out and confirm
 the bed. Scanning alone changes nothing. The label cannot pause or cancel a print, show
-the camera or open anything else, and it never replaces what somebody already said about
+live video or open anything else, and it never replaces what somebody already said about
 a print.
 
 With **Anyone with the label**, a photo of it works too if the phone reaches PrintStash.
@@ -1155,7 +1178,7 @@ missing. A dedicated chamber sensor takes priority over a chamber heater,
 including at 0 °C. SV08, SV08 MAX and Zero use the part cooling channel
 `fan0` when the standard fan is absent.
 
-Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. **Refresh macros** reloads the list after a Klipper configuration change.
+Printer admins can send a single G-code command from **Status → Console**. The console shows the latest 100 commands and firmware replies, newest first. Select a past command or a loaded macro to edit it in the prompt, then press Enter or **Send**. While the printer prints, only `M600` can be chosen from the list. The others come back when the print pauses or ends. **Refresh macros** reloads the list after a Klipper configuration change.
 
 Support level: stable.
 
@@ -1174,8 +1197,8 @@ Current behavior:
 - part-cooling fan (0–100%), print speed (50–150%) and extrusion flow
   (50–150%) tuning on ready, printing, and paused machines. Fan tuning
   requires a configured Klipper `fan`.
-- Bed surface inspection on the printer dashboard when Klipper reports
-  an active mesh, including the probe grid, profile, extents and height variation
+- how uneven the bed is, on the printer dashboard, when Klipper reports an
+  active mesh. **View mesh** opens the probe grid, profile and extents
 - Measure bed for Control operators on a ready, idle printer with X, Y and Z
   homed, a configured Klipper bed mesh and an automatic probe. Clear the bed
   before confirming. The measured mesh becomes active for the current firmware
@@ -1359,7 +1382,7 @@ Current behavior:
 - upload plain-text G-code and sliced Library projects over LAN FTPS. File transfers offer the authenticated TLS session on the passive data connection for firmware that requires session reuse. When a printer confirms an upload late, never or with an error, PrintStash compares the size of the file on the printer instead of sending it again
 - use **Files → Sync printer files** to browse G-code and 3MF files under
   `/cache`, including nested folders. **Start** accepts plain-text G-code and a PrintStash-uploaded project with a recorded plate. For other projects, import the sliced Revision and select its plate.
-- choose upload only, send and start, or queue. The Queue map connects each queued Revision to its routing rule and assigned printer. A job that waits for a printer shows how many it can use; select the job, or a printer, to see those possible routes. Drag its output port to another printer, or select the job and choose **Edit routing**, then **Save job**. Printer nodes show reported progress and time remaining during a print. Select a printer to inspect its current job and next job. Switch to **Table** for a list of printers and routing holds.
+- choose upload only, send and start, or queue. The Queue map connects each queued Revision to its routing rule and assigned printer. A job that waits names its printer and says whether it is offline or busy. One without a printer yet shows how many it can use; select the job, or a printer, to see those possible routes. Drag its output port to another printer, or select the job and choose **Edit routing**, then **Save job**. Printer nodes show reported progress and time remaining during a print. Select a printer to inspect its current job and next job. Switch to **Table** for a list of printers and routing holds; the queue opens in the view you chose last.
 - pause, resume, and cancel controls
 - [light, speed, start options and the memory card](#light-speed-start-options-and-memory-card),
   implemented, not tested on a printer
@@ -1528,6 +1551,17 @@ folder and the top folder. PrintStash reads a folder when you open it and lists
 only prints and videos directly in it, at most 1,000. It never opens another folder by path.
 Prints outside `/cache` can be downloaded and deleted, not started. A deletion
 needs a confirmation. It is refused if the file changed after you saw the list.
+
+**Save a timelapse.** In the printer’s history, select a completed run and open
+**Timelapse**. Check the run number and time. Download a candidate to inspect
+it if needed, then choose **Attach**. Printer administrators can save one MP4
+or AVI up to 512 MiB per run. Wait for the recording to finish first. A changed
+file or interrupted transfer requires a new selection.
+
+Open **Timelapse** again to download the saved copy even without the card.
+Only printer administrators can access it. **Remove copy** lets you correct a
+selection and leaves the original on the card. Otherwise the copy stays until
+the print is permanently deleted. Attaching a video never starts recording.
 
 H2, P2S and X2D printers can store files in their internal memory. PrintStash
 reads only what the printer offers over FTPS, so those files may not appear.

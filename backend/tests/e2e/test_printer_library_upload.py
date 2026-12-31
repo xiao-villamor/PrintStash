@@ -14,6 +14,7 @@ from tests.factories import a_gcode_artifact, build_printer, content
 from tests.fakes.mock_octoprint import create_app as create_octoprint
 from tests.fakes.mock_printer import create_app
 from tests.fakes.mock_prusalink import create_app as create_prusalink
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 
@@ -330,7 +331,6 @@ class TestBambuReconnect:
         """A recent local start needs an identified active report to own the outcome."""
         from app.main import app
         from app.modules.printing.bambu_adapter import BambuLanProvider
-        from app.modules.printing.printer_hub import PrinterHub
         from tests.fakes.mock_bambu import make_mqtt_factory
 
         printer, _, _, sim = bambu_cache
@@ -361,7 +361,7 @@ class TestBambuReconnect:
 
         # Recreate process-local observer state, retaining the application DB.
         # The public MQTT double replays the printer's first identified report.
-        hub = PrinterHub()
+        hub = build_hub()
         monkeypatch.setattr(app.state, "printer_hub", hub)
         packet = {
             "print": {

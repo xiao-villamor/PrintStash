@@ -17,20 +17,42 @@ export function partName(filename: string): string {
   return name.replace(/[\s._-]+/g, " ").trim();
 }
 
-function pair(reference: FileRead | null, compare: FileRead | null): PartPair {
-  return { key: `${reference?.id ?? "none"}:${compare?.id ?? "none"}`, reference, compare };
+/** Two parts a person matched by hand, in either order. */
+export type PartLink = readonly [number, number];
+
+/** The same for a pair and its swap, so a choice outlives trading the sides. */
+export function pairKey(...ids: number[]): string {
+  return ids.sort((a, b) => a - b).join(":");
 }
 
-/** Every mesh of both versions, paired; the versions' primary parts first. */
+function pair(reference: FileRead | null, compare: FileRead | null): PartPair {
+  const ids = [reference, compare].flatMap((file) => (file ? [file.id] : []));
+  return { key: pairKey(...ids), reference, compare };
+}
+
+export function linkParts(links: readonly PartLink[], link: PartLink): PartLink[] {
+  return [...links.filter((other) => !other.some((id) => link.includes(id))), link];
+}
+
+export function versionMeshes(files: readonly FileRead[], versionId: number): FileRead[] {
+  return inspectorMeshFiles(files.filter((file) => file.design_version_id === versionId));
+}
+
+/** Every mesh of both versions, paired by hand or by name; the versions' primary parts first. */
 export function pairVersionParts(
   files: readonly FileRead[],
   reference: { id: number; primary_file_id: number | null },
   compare: { id: number; primary_file_id: number | null },
+  links: readonly PartLink[] = [],
 ): PartPair[] {
-  const left = inspectorMeshFiles(files.filter((file) => file.design_version_id === reference.id));
-  const right = inspectorMeshFiles(files.filter((file) => file.design_version_id === compare.id));
+  const left = versionMeshes(files, reference.id);
+  const unmatched = versionMeshes(files, compare.id);
   const pairs: PartPair[] = [];
-  const unmatched = [...right];
+  for (const link of links) {
+    const from = left.findIndex((file) => link.includes(file.id));
+    const to = unmatched.findIndex((file) => link.includes(file.id));
+    if (from >= 0 && to >= 0) pairs.push(pair(left.splice(from, 1)[0], unmatched.splice(to, 1)[0]));
+  }
   const leftovers: FileRead[] = [];
   for (const file of left) {
     const name = partName(file.original_filename);

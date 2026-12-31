@@ -82,7 +82,10 @@ Keep release evidence and manual validation records private under `reports/`.
 - [ ] Tag that exact `main` commit:
       `git tag vX.Y.Z && git push origin vX.Y.Z`. CI publishes the GHCR image
       and the tag guard checks the version triple.
-- [ ] `gh release create vX.Y.Z` with the format below.
+- [ ] `gh release create vX.Y.Z` with the format below. Then check that the
+      `OrcaSlicer plugin` workflow attached `PrintStash.whl`; Settings links to it.
+      Raise the version in `integrations/orcaslicer/pyproject.toml` in the release
+      that changes the plugin.
 - [ ] Update the app stores, following each store's section of
       `catalogues/README.md` (it is the source of truth for paths, pinning and
       per-store checks):

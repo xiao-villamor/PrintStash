@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from printstash_core.library import RevisionError
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import undefer
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
@@ -85,7 +86,12 @@ _RESOURCE_MODEL = {
 
 @router.get("/users", response_model=list[UserRead])
 def list_users(session: Session = Depends(get_session)) -> list[UserRead]:
-    rows = session.exec(select(User).where(live(User)).order_by(User.username)).all()
+    rows = session.exec(
+        select(User)
+        .options(undefer(User.avatar_version))
+        .where(live(User))
+        .order_by(User.username)
+    ).all()
     return [UserRead.model_validate(row) for row in rows]
 
 

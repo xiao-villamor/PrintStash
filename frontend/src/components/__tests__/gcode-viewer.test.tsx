@@ -393,7 +393,24 @@ describe("GcodeViewer", () => {
     await user.click(screen.getByRole("tab", { name: "View" }));
     expect(screen.getByRole("combobox", { name: "Camera view" })).toHaveValue("top");
     await user.click(screen.getByRole("button", { name: "Fit to view" }));
-    expect(screen.getByRole("combobox", { name: "Camera view" })).toHaveValue("isometric");
+    expect(screen.getByRole("combobox", { name: "Camera view" })).toHaveValue("top");
+  });
+
+  it("tells the calculated layers from the ones the slicer declares", async () => {
+    fetchMock.mockResolvedValue(
+      textResponse(";LAYER_COUNT:25\nG1 Z0.2 F600\nG1 X1 Y1 E1\nG1 Z0.4\nG1 X2 Y2 E2\n"),
+    );
+    render(
+      <I18nProvider>
+        <GcodeViewer
+          url="/api/v1/files/7/toolpath-preview"
+          canvasRenderer={TestCanvas}
+          toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
+        />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("Layers calculated from the toolpath: 2")).toBeVisible();
+    expect(screen.getByText("Layers declared by the slicer: 25")).toBeVisible();
   });
 
   it("isolates the layer selected with the rail", async () => {

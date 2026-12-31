@@ -8,8 +8,11 @@ import {
   type GetJsonOptions,
 } from "@/lib/api/request";
 import type {
+  CareInterval,
   CheapestStart,
+  FleetCare,
   FleetSummary,
+  MaintenanceCare,
   MaintenanceLog,
   MaintenanceWindow,
   PrinterRoutingUpdate,
@@ -21,6 +24,7 @@ import type {
   PrintBatchRead,
   PrintJobSpoolsRead,
   RoutingStrategy,
+  ServicePage,
   FleetSpoolLevels,
 } from "@/types";
 
@@ -163,14 +167,38 @@ export function listMaintenanceLog(
   return getJson<MaintenanceLog[]>(`/api/v1/fleet/printers/${id}/maintenance-log`, options);
 }
 
-export function createMaintenanceLog(
+/** One visit to a printer: one record for each thing done. */
+export function recordService(
   id: number,
-  payload: { category: string; note: string; performed_at?: string },
-): Promise<MaintenanceLog> {
-  return requestApi<MaintenanceLog>(`/api/v1/fleet/printers/${id}/maintenance-log`, {
+  payload: { done: string[]; note: string | null; performed_at?: string },
+): Promise<MaintenanceLog[]> {
+  return requestApi<MaintenanceLog[]>(`/api/v1/fleet/printers/${id}/services`, {
     method: "POST",
     headers: jsonHeaders(),
     body: JSON.stringify(payload),
+  });
+}
+
+export function getFleetCare(options?: GetJsonOptions): Promise<FleetCare> {
+  return getJson<FleetCare>("/api/v1/fleet/maintenance", options);
+}
+
+export function listServices(
+  { printerId, limit, offset }: { printerId: number | null; limit: number; offset: number },
+  options?: GetJsonOptions,
+): Promise<ServicePage> {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (printerId !== null) query.set("printer_id", String(printerId));
+  return getJson<ServicePage>(`/api/v1/fleet/maintenance/services?${query}`, options);
+}
+
+export function updateCareIntervals(
+  printHours: Partial<Record<MaintenanceCare, number>>,
+): Promise<CareInterval[]> {
+  return requestApi<CareInterval[]>("/api/v1/fleet/maintenance/intervals", {
+    method: "PATCH",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ print_hours: printHours }),
   });
 }
 
@@ -202,6 +230,17 @@ export function getQueueAdvice(
   if (choice.spoolFilamentId !== undefined)
     query.set("spool_filament_id", String(choice.spoolFilamentId));
   return getJson<QueueAdvice>(`/api/v1/fleet/queue-advice?${query}`, { signal });
+}
+
+/** The printer where a file last failed, or null when it is gone or this user may not see it. */
+export interface FailedDestination {
+  printer: { id: number; name: string } | null;
+}
+
+export function getFailedDestination(fileId: number, signal: AbortSignal) {
+  return getJson<FailedDestination | null>(`/api/v1/fleet/failed-destination?file_id=${fileId}`, {
+    signal,
+  });
 }
 
 export function getCheapestStart(

@@ -35,7 +35,10 @@ from __future__ import annotations
 
 import ast
 import re
+from functools import cache
 from pathlib import Path
+
+import pytest
 
 TESTS_ROOT = Path(__file__).resolve().parents[1]
 
@@ -178,6 +181,12 @@ def _all_test_modules() -> list[Path]:
     )
 
 
+@cache
+def _tree(module: Path) -> ast.Module:
+    """Most rules read every file, and parsing them all takes seconds."""
+    return ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+
+
 def _relative(path: Path) -> str:
     return str(path.relative_to(TESTS_ROOT.parent))
 
@@ -213,6 +222,8 @@ def _mirror_of(module: Path) -> Path | None:
       code lives in its own `__init__`, named for itself.
     * `<tier>/scripts/test_<script>.py` → `<backend or repo>/scripts/<script>.py` — shipped
       standalone hooks live outside the application package by design.
+    * `<tier>/integrations/<name>/test_<mod>.py` → `<repo>/integrations/<name>/printstash/<mod>.py`
+      — what runs inside another program; `test_<name>.py` is the package itself.
     """
     for tests_root, source_root in MIRROR_ROOTS.items():
         if not module.is_relative_to(tests_root):
@@ -235,6 +246,15 @@ def _mirror_of(module: Path) -> Path | None:
                     ),
                     None,
                 )
+            if relative.parts[1:2] == ("integrations",):
+                name = relative.parts[2]
+                stem = relative.name.removeprefix("test_").removesuffix(".py")
+                package = (
+                    TESTS_ROOT.parent.parent / "integrations" / name / "printstash"
+                )
+                module_file = "__init__.py" if stem == name else f"{stem}.py"
+                shipped = package / module_file
+                return shipped if shipped.exists() else None
             relative = Path(*relative.parts[1:])
         stem = relative.name.removeprefix("test_").removesuffix(".py")
         candidates = [
@@ -295,14 +315,27 @@ class TestSuiteHygiene:
             == TESTS_ROOT.parent / "scripts/bench_thumbnails.py"
         )
 
+    @pytest.mark.parametrize(
+        ("test_file", "module"),
+        [
+            pytest.param("test_outbox.py", "outbox.py", id="module"),
+            pytest.param("test_orcaslicer.py", "__init__.py", id="package"),
+        ],
+    )
+    def test_integration_retains_its_mirror(self, test_file, module):
+        integration = TESTS_ROOT.parent.parent / "integrations/orcaslicer/printstash"
+
+        assert (
+            _mirror_of(TESTS_ROOT / "unit/integrations/orcaslicer" / test_file)
+            == integration / module
+        )
+
     def test_every_test_belongs_to_a_group(self) -> None:
         """A class groups tests by production unit so its coverage is easy to find."""
         offenders = [
             f"{_relative(module)}::{node.name}"
             for module in _all_test_modules()
-            for node in ast.parse(
-                module.read_text(encoding="utf-8"), filename=str(module)
-            ).body
+            for node in _tree(module).body
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name.startswith("test_")
         ]
@@ -317,9 +350,7 @@ class TestSuiteHygiene:
         missing = [
             _relative(module)
             for module in _all_test_modules()
-            if not ast.get_docstring(
-                ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
-            )
+            if not ast.get_docstring(_tree(module))
         ]
 
         assert not missing, (
@@ -366,7 +397,7 @@ class TestSuiteHygiene:
     def test_no_test_module_imports_another_test_module(self) -> None:
         offenders = []
         for module in _test_modules():
-            tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+            tree = _tree(module)
             offenders.extend(
                 f"{_relative(module)} imports {node.module}"
                 for node in ast.walk(tree)
@@ -401,7 +432,7 @@ class TestSuiteHygiene:
         """
         offenders: set[str] = set()
         for module in _factory_checked_modules():
-            tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+            tree = _tree(module)
             for node in ast.walk(tree):
                 if (
                     isinstance(node, ast.Call)
@@ -437,7 +468,7 @@ class TestSuiteHygiene:
         for module in _test_modules():
             if _is_allowed(module):
                 continue
-            tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+            tree = _tree(module)
             for node in tree.body:
                 if isinstance(node, ast.FunctionDef) and BUILDER_NAME.match(node.name):
                     definitions[node.name] = definitions.get(node.name, 0) + 1
@@ -474,7 +505,7 @@ class TestSuiteHygiene:
         """
         offenders = []
         for module in _all_test_modules():
-            tree = ast.parse(module.read_text(encoding="utf-8"))
+            tree = _tree(module)
             for node in ast.walk(tree):
                 if (
                     isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))

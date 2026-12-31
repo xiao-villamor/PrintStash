@@ -671,6 +671,24 @@ describe("InboxDetailPage", () => {
     expect(api.getPendingImport).toHaveBeenCalledTimes(2);
   });
 
+  it("sends a page only the extension can capture to the extension", async () => {
+    vi.mocked(api.getPendingImport).mockResolvedValue({
+      ...reviewItem,
+      state: "failed",
+      error_code: "thingiverse_extension_required",
+      retryable: true,
+    });
+
+    renderPage();
+
+    const problem = within(await screen.findByRole("alert"));
+    expect(problem.getByRole("link", { name: "Get the extension" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("chromewebstore.google.com"),
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
   it("shows partial results and retries only failed files", async () => {
     const partialItem: InboxItem = {
       ...reviewItem,

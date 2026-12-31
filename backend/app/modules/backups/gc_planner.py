@@ -46,7 +46,9 @@ from app.db.models import (
     Printer,
     PrintJob,
     PrintPhoto,
+    PrintTimelapse,
     RestoreMarker,
+    RevisionProject,
     StorageObjectState,
 )
 from app.db.scopes import trashed
@@ -182,7 +184,27 @@ def _photo_bytes(session: Session, jobs: ColumnElement[bool]) -> int:
             .join(PrintJob, col(PrintJob.id) == col(PrintPhoto.job_id))
             .where(jobs)
         ).one()
+    ) + int(
+        session.exec(
+            select(func.coalesce(func.sum(col(PrintTimelapse.size_bytes)), 0))
+            .select_from(PrintTimelapse)
+            .join(PrintJob, col(PrintJob.id) == col(PrintTimelapse.job_id))
+            .where(jobs, col(PrintTimelapse.sha256).is_not(None))
+        ).one()
     )
+
+
+def _project_metrics(session: Session, files: ColumnElement[bool]) -> tuple[int, int]:
+    """The projects that leave with these Revisions, at most one for each."""
+    count, size = session.exec(
+        select(
+            func.count(), func.coalesce(func.sum(col(RevisionProject.size_bytes)), 0)
+        )
+        .select_from(RevisionProject)
+        .join(File, col(File.id) == col(RevisionProject.file_id))
+        .where(files)
+    ).one()
+    return int(count), int(size)
 
 
 def _trash_snapshot(row: _Resource | _ExpiredModel) -> tuple[int, datetime]:
@@ -200,6 +222,11 @@ def _model_candidate(session: Session, row: Model | _ExpiredModel) -> _Candidate
         file_keys, file_bytes = _file_metrics(file_row)
         key_count += file_keys
         size_bytes += file_bytes
+    project_keys, project_bytes = _project_metrics(
+        session, col(File.model_id) == row.id
+    )
+    key_count += project_keys
+    size_bytes += project_bytes
     chosen_cover = session.get(ModelCover, row.id)
     if chosen_cover is not None:
         key_count += 1
@@ -261,6 +288,9 @@ def _multipart_candidate(row: MultipartModel) -> _Candidate:
 def _file_candidate(session: Session, row: File) -> _Candidate:
     resource_id, deleted_at = _trash_snapshot(row)
     key_count, size_bytes = _file_metrics(row)
+    project_keys, project_bytes = _project_metrics(session, col(File.id) == row.id)
+    key_count += project_keys
+    size_bytes += project_bytes
     size_bytes += _photo_bytes(session, col(PrintJob.file_id) == row.id)
     return _Candidate(
         kind="file",

@@ -9,7 +9,7 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import type { AnalyticsPanel, DashboardPanel, ListOrder, PanelWidth } from "@/lib/api/dashboards";
 import { CATALOG_METRICS, CATALOG_SPECS } from "@/lib/catalog-panels";
 import {
-  costDashboardText,
+  costPanelRange,
   groupingLabel,
   groupingOf,
   groupingsFor,
@@ -143,7 +143,7 @@ function HeaderPicker<T extends string | number | null>({
           onClick={() => setOpen((shown) => !shown)}
         >
           {current}
-          <ChevronDown aria-hidden className="size-3.5 text-muted-foreground" />
+          <ChevronDown aria-hidden className="size-4 text-muted-foreground" />
         </Button>
       }
     >
@@ -450,11 +450,7 @@ function EditingHeader({
 
 /** What the panel is narrowed to, for the header while it is not being edited. */
 function scopeSummary(panel: DashboardPanel, choices: ScopeChoices) {
-  if (panel.kind === "cost_report")
-    return costDashboardText("costDashboards.range", {
-      days: panel.days,
-      currency: panel.currency,
-    });
+  if (panel.kind === "cost_report") return costPanelRange(panel);
   // A panel over every printer says nothing; only a narrowed one names its scope.
   const printer = printerOf(panel);
   const parts = [
@@ -583,7 +579,7 @@ export function DashboardPanelCard({
                   aria-label={uiText("dashboards.editPanel", { title })}
                   onClick={onEdit}
                 >
-                  <Pencil aria-hidden className="size-3.5" />
+                  <Pencil aria-hidden className="size-4" />
                 </Button>
               )}
             </>

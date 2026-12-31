@@ -16,7 +16,7 @@ import { createTask, updateTask } from "@/lib/task-center";
 import { toast } from "@/lib/toast";
 import { formatBytes } from "@/lib/format";
 import type { ModelLibrarySource, ModelRead } from "@/types";
-import { ChoiceField } from "./choice-field";
+import { ChoiceField } from "@/components/ui/choice-field";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
@@ -32,6 +32,25 @@ function VersionFact({ name }: { name: string }) {
     </>
   );
 }
+function sendingLabel(percent: number | null) {
+  return percent !== null && percent < 100
+    ? uiText("revisions.uploading", { percent })
+    : uiText("Adding revision…");
+}
+
+function showUploaded(taskId: string, share: number) {
+  const percent = Math.round(share * 100);
+  updateTask(taskId, {
+    detail:
+      percent < 100
+        ? uiMessage("Uploading G-code revision")
+        : uiMessage("Adding revision to model"),
+    status: "running",
+    progress: Math.min(percent, 95),
+  });
+  return percent;
+}
+
 export function AddGcodeRevisionModal({
   modelId,
   modelName,
@@ -58,9 +77,12 @@ export function AddGcodeRevisionModal({
   const [notes, setNotes] = useState("");
   const [recommended, setRecommended] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [sentPercent, setSentPercent] = useState<number | null>(null);
+  const [failed, setFailed] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const inFlight = useRef(false);
 
   function selectFile(nextFile: File | null) {
     if (nextFile && !isGcodeFile(nextFile.name)) {
@@ -68,8 +90,14 @@ export function AddGcodeRevisionModal({
       setError(uiText("Choose a .gcode, .g, .gco, .bgcode, or .gcode.3mf file."));
       return;
     }
+    if (nextFile?.size === 0) {
+      setFile(null);
+      setError(uiText("uploads.error.empty"));
+      return;
+    }
     setFile(nextFile);
     setError(null);
+    setFailed(false);
   }
 
   function onDrop(event: ReactDragEvent<HTMLElement>) {
@@ -80,18 +108,20 @@ export function AddGcodeRevisionModal({
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (submitting) return;
+    if (inFlight.current) return;
     if (!file) {
       setError(uiText("Choose a G-code file first."));
       return;
     }
+    inFlight.current = true;
     const taskId = createTask({
       title: uiMessage("Upload revision {value1}", { value1: String(file.name) }),
       detail: uiMessage("Uploading G-code revision"),
       status: "running",
-      progress: 20,
+      progress: 0,
     });
     setSubmitting(true);
+    setSentPercent(null);
     setError(null);
     try {
       const form = new FormData();
@@ -101,14 +131,11 @@ export function AddGcodeRevisionModal({
       form.append("revision_status", "needs_test");
       form.append("is_recommended", String(recommended));
       if (designVersion) form.append("design_version_id", String(designVersion.id));
-      updateTask(taskId, {
-        detail: uiMessage("Adding revision to model"),
-        status: "running",
-        progress: 70,
-      });
       onUploaded(
         await libraryWrite(client, savedEntry(client, "model"), () =>
-          addGcodeRevision(modelId, form),
+          addGcodeRevision(modelId, form, new AbortController().signal, (loaded, total) =>
+            setSentPercent(showUploaded(taskId, loaded / total)),
+          ),
         ),
       );
       updateTask(taskId, {
@@ -118,6 +145,7 @@ export function AddGcodeRevisionModal({
       });
     } catch (e: any) {
       setError(userMessage(e));
+      setFailed(true);
       updateTask(taskId, {
         // A failed task's detail is a code; the task list words it.
         detail: parseApiError(e).code,
@@ -126,6 +154,7 @@ export function AddGcodeRevisionModal({
       });
       toast.error(e);
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   }
@@ -147,7 +176,7 @@ export function AddGcodeRevisionModal({
               {uiText("Cancel")}
             </Button>
             <Button type="submit" form={formId} loading={submitting}>
-              {submitting ? uiText("Adding revision…") : uiText("Add revision")}
+              {submitting ? sendingLabel(sentPercent) : uiText(failed ? "Retry" : "Add revision")}
             </Button>
           </>
         }
@@ -188,7 +217,9 @@ export function AddGcodeRevisionModal({
           />
 
           <div className="space-y-1.5">
-            <span className="text-sm font-medium text-foreground">{uiText("G-code file")}</span>
+            <span className="block text-field font-medium text-foreground">
+              {uiText("G-code file")}
+            </span>
             {file ? (
               <div
                 onDragEnter={(event) => {
@@ -208,7 +239,7 @@ export function AddGcodeRevisionModal({
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="wrap-anywhere text-sm font-medium text-foreground">{file.name}</p>
-                  <p className="mt-0.5 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+                  <p className="mt-0.5 text-xs font-medium text-muted-foreground">
                     {uiText("{value1} · G-code", { value1: String(formatBytes(file.size) ?? "") })}
                   </p>
                 </div>
@@ -284,9 +315,11 @@ export function AddGcodeRevisionModal({
           )}
 
           <div className="grid gap-4">
-            <label className="space-y-1.5 text-sm font-medium text-foreground">
-              {uiText("Revision label ")}
-              <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+            <label className="field-label">
+              <span>
+                {uiText("Revision label ")}
+                <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+              </span>
               <Input
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
@@ -294,9 +327,11 @@ export function AddGcodeRevisionModal({
                 placeholder={uiText("e.g. Stronger walls")}
               />
             </label>
-            <label className="space-y-1.5 text-sm font-medium text-foreground">
-              {uiText("Notes ")}
-              <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+            <label className="field-label">
+              <span>
+                {uiText("Notes ")}
+                <span className="font-normal text-muted-foreground">{uiText("Optional")}</span>
+              </span>
               <textarea
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}

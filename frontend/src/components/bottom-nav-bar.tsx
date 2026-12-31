@@ -43,9 +43,9 @@ function BottomNavLabel({
       <span
         className={`relative flex h-7 w-12 items-center justify-center rounded-lg ${selected ? "bg-accent text-accent-foreground" : "text-muted-foreground group-hover:bg-muted"}`}
       >
-        <Icon className="size-5.5" strokeWidth={selected ? 2 : 1.75} aria-hidden />
+        <Icon className="size-5" aria-hidden />
         {count !== undefined && count > 0 && (
-          <span className="absolute -top-1 left-[calc(50%+4px)] min-w-4 rounded-full bg-secondary px-1 font-mono text-3xs leading-4 tracking-normal text-secondary-foreground">
+          <span className="absolute -top-1 left-[calc(50%+4px)] min-w-4 rounded-full bg-secondary px-1 font-mono text-xs leading-4 tracking-normal text-secondary-foreground">
             {count > 99 ? "99+" : count}
           </span>
         )}
@@ -99,7 +99,7 @@ export function BottomNavBar({ canBrowsePrinters = false }: { canBrowsePrinters?
   return (
     <nav
       aria-label={t("Navigation")}
-      className="shell-bottom-nav relative z-nav grid w-full shrink-0 grid-cols-5 bg-card pb-safe text-2xs before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:border-t before:border-border min-[375px]:text-xs md:hidden"
+      className="shell-bottom-nav relative z-nav grid w-full shrink-0 grid-cols-5 bg-card pb-safe text-xs before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:border-t before:border-border md:hidden"
     >
       {tabs.map((item) => {
         const href = item.href === "/" ? libraryHref : item.href;
@@ -173,6 +173,7 @@ export function BottomNavBar({ canBrowsePrinters = false }: { canBrowsePrinters?
           pathname={pathname}
           username={user?.username ?? t("nav.account")}
           userId={user?.id ?? null}
+          avatarVersion={user?.avatar_version}
           printersInQuickAccess={printersInQuickAccess}
           isAdmin={!!user?.is_superuser}
           onNavigate={() => {

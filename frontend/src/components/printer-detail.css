@@ -18,6 +18,11 @@
   padding: 18px 20px;
 }
 
+.printer-desk-fill {
+  display: flex;
+  flex-direction: column;
+}
+
 .printer-desk-heading {
   display: flex;
   flex-wrap: wrap;
@@ -28,7 +33,7 @@
 
 .printer-desk-heading h2 {
   font-size: 0.875rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .printer-desk-heading > span,
@@ -83,7 +88,7 @@
   overflow-wrap: anywhere;
   text-align: right;
   font-size: 0.75rem;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 @container page (min-width: 1024px) {
@@ -154,7 +159,7 @@
   border-bottom: 1px solid var(--border);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
+.printer-workbench:is([data-layout="bambu"], [data-layout="telemetry"], [data-layout="energy"])
   .printer-workbench-column {
   gap: 0;
   border: 1px solid var(--border);
@@ -163,22 +168,31 @@
   background: var(--card);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
+.printer-workbench:is([data-layout="bambu"], [data-layout="telemetry"], [data-layout="energy"])
   .printer-desk-section {
   border: 0;
   background: transparent;
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
+.printer-workbench:is([data-layout="bambu"], [data-layout="telemetry"], [data-layout="energy"])
   .printer-desk-section
   + .printer-desk-section {
   border-top: 1px solid var(--border);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"], [data-layout="telemetry"])
+.printer-workbench:is(
+    [data-layout="klipper"],
+    [data-layout="bambu"],
+    [data-layout="telemetry"],
+    [data-layout="energy"]
+  )
   .printer-desk-heading {
   min-height: 42px;
   background: color-mix(in srgb, var(--muted) 45%, var(--card));
+}
+
+.printer-workbench[data-layout="klipper"] .printer-desk-heading {
+  padding-block: 4px;
 }
 
 .printer-tuning-row {
@@ -265,19 +279,73 @@
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   }
 
-  .printer-workbench[data-layout="klipper"] > :last-child {
-    grid-column: 1 / -1;
+  .printer-workbench[data-layout="klipper"] {
+    align-items: stretch;
+    grid-template-areas:
+      "job toolhead"
+      "temperatures tuning"
+      "temperatures filament"
+      "machine machine";
+  }
+
+  .printer-workbench[data-layout="klipper"]:has(> [data-panel="macros"]) {
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-areas:
+      "job toolhead"
+      "temperatures tuning"
+      "temperatures filament"
+      "temperatures macros"
+      "console machine";
+  }
+
+  .printer-workbench > [data-panel="job"] {
+    grid-area: job;
+  }
+
+  .printer-workbench > [data-panel="toolhead"] {
+    grid-area: toolhead;
+  }
+
+  .printer-workbench > [data-panel="temperatures"] {
+    grid-area: temperatures;
+  }
+
+  .printer-workbench > [data-panel="tuning"] {
+    grid-area: tuning;
+  }
+
+  .printer-workbench > [data-panel="filament"] {
+    grid-area: filament;
+  }
+
+  .printer-workbench > [data-panel="macros"] {
+    grid-area: macros;
+  }
+
+  .printer-workbench > [data-panel="console"] {
+    grid-area: console;
+  }
+
+  .printer-workbench > [data-panel="machine"] {
+    grid-area: machine;
   }
 }
 
 @container page (min-width: 1440px) {
   .printer-workbench[data-layout="klipper"] {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.67fr);
+    grid-template-areas:
+      "job toolhead machine"
+      "temperatures tuning machine"
+      "temperatures filament machine";
   }
 
-  .printer-workbench[data-layout="klipper"] > :last-child {
-    grid-column: auto;
-    grid-template-columns: minmax(0, 1fr);
+  .printer-workbench[data-layout="klipper"]:has(> [data-panel="macros"]) {
+    grid-template-areas:
+      "job toolhead machine"
+      "temperatures tuning console"
+      "temperatures filament console"
+      "temperatures macros console";
   }
 
   .printer-workbench[data-layout="overview"] {
@@ -285,16 +353,12 @@
   }
 }
 
-/* Telemetry: the printer's history across the top, then what its outlet
-   measured beside how that outlet is set up. A viewer without setup access
-   gets the readings at full width. */
-.printer-workbench[data-layout="telemetry"] > :first-child,
-.printer-workbench[data-layout="telemetry"] > :nth-child(2):last-child {
+.printer-workbench:is([data-layout="telemetry"], [data-layout="energy"]) > :only-child {
   grid-column: 1 / -1;
 }
 
 @container page (min-width: 1024px) {
-  .printer-workbench[data-layout="telemetry"] {
+  .printer-workbench[data-layout="energy"] {
     grid-template-columns: minmax(0, 1.6fr) minmax(20rem, 1fr);
   }
 }

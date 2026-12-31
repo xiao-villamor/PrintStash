@@ -24,8 +24,11 @@ _MESSAGES = {
     "slicer_file_unsupported": "PrintStash takes .gcode, .gco, .bgcode and .gcode.3mf files here.",
     "slicer_path_invalid": "This folder name cannot be used. Type a Collection, as in Parts/cube.gcode.",
     "slicer_plate_invalid": "The plate number is not valid.",
+    "slicer_sources_invalid": "Not saved. The list of source files is not valid.",
+    "slicer_note_too_long": "Not saved. The revision label or its notes are too long.",
     "collection_required": "Not saved. Type a Collection before the name, as in Parts/cube.gcode.",
     "collection_permission_denied": "Not saved. You cannot add files to this Collection.",
+    "empty_file": "Not saved. The file is empty.",
     "upload_too_large": "Not saved. The file is larger than PrintStash allows.",
     "staging_capacity_exceeded": "Not saved. PrintStash is short of space for uploads.",
 }

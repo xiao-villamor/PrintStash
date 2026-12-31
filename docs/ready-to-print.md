@@ -5,7 +5,7 @@ with the filament it has loaded.
 
 ## Find something to print
 
-1. Open the Library and choose **Ready to print** at the top of the sidebar.
+1. In the Library, open **Filters** and switch on **Ready to print**.
 2. Leave the printer on **Any available**, or choose one.
 3. Set **Done within** to 1, 3 or 8 hours, or choose **Custom** and enter the
    hours.

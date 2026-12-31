@@ -254,11 +254,9 @@ export function CollectionHeaderTags({
           <CollectionEditReview
             busy={saving}
             read={async (signal) => (await lookupCollectionById(saved.id, { signal })).collection}
-            show={(latest) => (
-              <p className="wrap-anywhere">
-                {latest.tags.join(", ") || uiText("No tags assigned yet.")}
-              </p>
-            )}
+            text={(latest) => latest.tags.join(", ")}
+            draft={applyChange(saved.tags, refused).join(", ")}
+            onKeepEditing={() => setRefused(null)}
             onUseLatest={(latest) => {
               setSaved(latest);
               cancel();

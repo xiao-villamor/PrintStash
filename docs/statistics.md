@@ -69,6 +69,18 @@ Optional per-printer alerts cover missing data, rejected credentials, high
 idle consumption and cost deviation. An alert stays open until there is
 evidence of recovery. Idle consumption requires confirmed inactivity.
 
+## Estimate a print
+
+The **Costing** tab of a Model estimates one file. Each file has its own saved
+estimate. When other files have one too, a notice names them, also when they
+belong to another design version. Choose a file in the notice to open its
+estimate. PrintStash then shows the version that holds it.
+
+**Cost per print** covers the whole print and **Cost per piece** divides it by
+the pieces per print. Enter the filament and the time of the whole print. For
+example, 100 g at 20 USD per kilogram costs 2.00 USD per print and 0.67 USD per
+piece when you print three pieces.
+
 ## From a print to a delivery
 
 **Attempt history** preserves physical runs, including failed attempts before
@@ -109,12 +121,28 @@ In **Statistics → Costs**, administrators can do the following.
   lot closure, dispatch and expense dates answer different questions. Do not
   add the same manufacturing cost across these views. The CSV ZIP includes
   attempts, entries, positions, readings and a manifest for the selected
-  cutoff. Unknown values stay blank. A report covers at most 93 elapsed days
-  and has row and size limits. Shorten the range if it exceeds a limit.
+  cutoff. Unknown values stay blank. A report covers at most 93 calendar days
+  in its time zone, also across a clock change. If the range is longer, the
+  message gives the first date you can start on. Reports also have row and
+  size limits. Shorten the range if it exceeds one.
 
-The period in **Costs → Reports** is independent of the Statistics time
-range. You can review last month's costs while keeping the dashboard on
-the last seven days.
+**Costs** and the other Statistics tabs share their dates. A report opens
+on the Statistics time range when it fits in 93 days, and the days you
+choose in a report become the range of the other tabs. If Statistics covers
+a longer time, the report shows its own period and the other tabs keep
+theirs. A report opened from a dashboard panel keeps the exact start, end,
+time zone and currency of that panel, also after a reload. The other tabs
+count whole days, so a note there gives the period of the report and a link
+back to it.
+
+In the **Expenses** ledger, a month with expenses dated later shows its total
+and, under it, the amount that counts already and the amount dated later. When
+you choose a template, those that start later show their start date. An expense
+cannot be negative.
+
+The **Prints** view of a report shows the filament cost of completed prints
+and how many of them have one recorded. A missing cost is not counted as
+zero. If a printer was removed, its prints are listed apart.
 
 Add a cost panel in **Statistics → Dashboards** to save a metric, rolling
 period, currency and time zone. The figures cover the whole workspace and
@@ -123,11 +151,21 @@ the transactional database even when optional analytics is unavailable.
 
 ## Which records count
 
-Print metrics use completed, failed, and cancelled jobs, including jobs started
-outside PrintStash. The job date is its finish time, or its creation time when
-the finish time is missing. Reprints count as separate jobs. Statistics excludes
-jobs in Trash and jobs whose printer, Model, Artifact, or collection is in
-Trash. Restoring those records restores their contribution to the totals. A
+Print metrics use completed, failed, and cancelled jobs, including jobs
+started outside PrintStash. The job date is its finish time, or its
+creation time when the finish time is missing. Reprints count as separate
+jobs. Statistics excludes jobs in Trash and jobs whose printer, Model,
+Artifact, or collection is in Trash. Restoring those records restores their
+contribution to the totals. Overview, Rankings, Time series and Printer
+history tell administrators how many prints they leave out because the
+printer was removed or the Model is in Trash. **Compare in the cost
+report** opens the report for the same days, which keeps those prints. A
+result recorded by hand is in the report when it has an end time, and its
+cost stays unknown until you save a receipt. Administrators can still read
+the saved receipt of a deleted print, but nobody can change it.
+
+A completed print that belongs to no Model in the library counts in the totals
+and not in **Most printed Models**. The ranking says how many there are. A
 print without an identified G-code revision can still contribute to totals
 and appears under **Unknown revision** in Printer history.
 
@@ -181,11 +219,13 @@ count and includes their completed count for context.
   Counts can be zero. A grouped result can omit a group with no eligible
   observations. Ratios expose their numerator and denominator and have a
   null value when the denominator is zero.
-- Frozen filament cost is the saved `cost` of the print. A later adjustment to a
+- Filament cost is the saved `cost` of the print. A later adjustment to a
   profile or rate does not change it. Effective filament grams can come from
   recorded usage or a slicer estimate. The dashboard distinguishes recorded
   and slicer-derived coverage. Total printed time uses recorded duration
-  where available and the slicer estimate otherwise.
+  where available and the slicer estimate otherwise. When no print of the
+  period has a time, it stays blank instead of showing zero. Times under one
+  minute are shown in seconds.
 - For newly completed prints, [Bambu LAN](provider-support.md#bambu-lan)
   can supply a plate-specific estimate from the sliced 3MF. [PrusaLink](provider-support.md#prusalink)
   can supply an estimate from the print file when the Library has no weight.
@@ -383,9 +423,11 @@ episode. Administrators can opt in by finding type and destination under
 Statistical findings report the target and reference counts, 95% Wilson
 intervals, and observation windows. Comparisons use a one-sided Fisher exact
 test with Benjamini–Hochberg correction and require a minimum sample and a
-material effect. The daily chart shows the rate for the same cohort and
-condition used in the finding. Empty UTC days stay as gaps. Fleet and spool
-alerts chart the measurement recorded at evaluation time.
+material effect. Each printer opens with what stands out most, why, and what to
+do about it. Its findings are grouped by what they are compared with: other
+printers, its own past, or its last maintenance. Press a finding to see its
+prints day by day (UTC) and both intervals under the table. Fleet and spool
+alerts state the measurement recorded at evaluation time.
 
 The calendar-series endpoint accepts `insight_id` and `observed_through`
 from the finding. The metric must match the finding, and insight series use

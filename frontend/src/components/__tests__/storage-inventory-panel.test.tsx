@@ -74,6 +74,114 @@ describe("Space in use", () => {
       "Known size: 4 KB. Unknown sizes: 1.",
     );
   });
+  it.each([
+    {
+      method: "filesystem_statvfs",
+      origin: "Measured on the disk",
+      used: "Used on the disk, other data included",
+    },
+    {
+      method: "webdav_quota",
+      origin: "Reported by the storage provider",
+      used: "Used at the storage provider",
+    },
+  ])("names where a $method reading comes from", async ({ method, origin, used }) => {
+    setup({
+      ...report,
+      inventory: {
+        ...report.inventory,
+        provider_capacity: {
+          ...report.inventory.provider_capacity,
+          status: "known",
+          total_bytes: 500 * 1024 ** 3,
+          used_bytes: 200 * 1024 ** 3,
+          available_bytes: 300 * 1024 ** 3,
+          method,
+        },
+      },
+    });
+
+    expect(await screen.findByText(origin)).toBeVisible();
+    expect(screen.getByText(used).parentElement).toHaveTextContent("200 GB of 500 GB");
+  });
+
+  it("claims no measurement when the provider gives none", async () => {
+    setup({
+      ...report,
+      inventory: {
+        ...report.inventory,
+        volumes: [],
+        provider_capacity: {
+          ...report.inventory.provider_capacity,
+          total_bytes: null,
+          used_bytes: null,
+          available_bytes: null,
+        },
+      },
+    });
+
+    expect(await screen.findByText("Files stored here")).toBeVisible();
+    expect(screen.queryByText("Measured on the disk")).toBeNull();
+    expect(screen.queryByText(/^Used /)).toBeNull();
+  });
+
+  it("tells recorded sizes from space measured on disk", async () => {
+    setup({
+      ...report,
+      inventory: {
+        ...report.inventory,
+        unique_owned_bytes: 132 * 1024 ** 2,
+        buckets: [
+          {
+            category: "stl",
+            lifecycle: "live",
+            count: 3,
+            logical_bytes: 131 * 1024 ** 2,
+            external_bytes: 0,
+          },
+        ],
+      },
+    });
+
+    const stored = (await screen.findByText("Files stored here")).parentElement;
+    expect(stored).toHaveTextContent("132 MB");
+    expect(stored).toHaveTextContent(
+      "Recorded sizes. The disk space these files take up is not measured separately.",
+    );
+    expect(screen.getByText("Recorded for library files").parentElement).toHaveTextContent(
+      "131 MB",
+    );
+  });
+
+  it.each([
+    ["obj", "OBJ files"],
+    ["resin", "Resin print files"],
+    ["document", "Documents"],
+    ["document_image", "Document images"],
+    ["collection_image", "Collection images"],
+    ["model_cover", "Model covers"],
+    ["model_source_cover", "Covers from the source page"],
+    ["multipart_model_cover", "Multipart set covers"],
+    ["print_timelapse", "Print timelapses"],
+    ["revision_project", "Slicer projects"],
+    ["legacy_webp_thumbnail", "Older preview images"],
+    ["hologram_cache", "Other stored files"],
+  ])("names the %s category for people", async (category, label) => {
+    setup({
+      ...report,
+      inventory: {
+        ...report.inventory,
+        buckets: [
+          { category, lifecycle: "owned", count: 1, logical_bytes: 2048, external_bytes: 0 },
+        ],
+      },
+    });
+
+    const types = (await screen.findByRole("heading", { name: "Files by type" })).parentElement;
+    expect(types).toHaveTextContent(label);
+    expect(types).not.toHaveTextContent(category);
+  });
+
   it("explains allocation blockers", async () => {
     setup({
       ...report,

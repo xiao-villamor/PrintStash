@@ -1,3 +1,5 @@
+import { EmptyState } from "@/components/ui/empty-state";
+import { ChartLine } from "lucide-react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { IntervalDetails } from "@/components/statistics/interval-details";
@@ -69,7 +71,11 @@ export function FleetAnalytics() {
       />
       {query.isPending && <Skeleton className="h-52" />}
       {(query.isError || (result && "status" in result)) && (
-        <p className="text-sm text-muted-foreground">{uiText("stats.seriesUnavailable")}</p>
+        <EmptyState
+          icon={ChartLine}
+          title={uiText("stats.seriesUnavailable")}
+          className="rounded-lg border bg-card"
+        />
       )}
       {data && (
         <div className={query.isFetching ? "space-y-4 opacity-60" : "space-y-4"}>
@@ -299,7 +305,7 @@ export function UtilizationHeatmap({
             }}
             className={cn(
               "flex w-full items-center justify-center rounded-sm font-mono tabular-nums focus-visible:ring-2 focus-visible:ring-ring @max-[52rem]/heatmap:min-h-11",
-              wide && "@max-[20rem]/heatmap:text-2xs @max-[20rem]/heatmap:tracking-tighter",
+              wide && "@max-[20rem]/heatmap:text-xs @max-[20rem]/heatmap:tracking-tighter",
               fill ? "h-full min-h-7" : "h-7",
               active && "ring-2 ring-ring",
               cell.rate === null && "bg-muted/60",

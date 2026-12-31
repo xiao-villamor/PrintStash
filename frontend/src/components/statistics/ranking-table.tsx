@@ -48,6 +48,7 @@ export interface RankingTableProps {
   formatMeasure: (value: number) => string;
   columns: string[];
   rows: RankingRow[];
+  note?: string | null;
 }
 
 function sortedValue(row: RankingRow, column: RankingColumn) {
@@ -79,6 +80,7 @@ export function OrderedRankingTable({
   order: sort,
   onOrder,
   notice,
+  note,
 }: RankingTableProps & {
   whole?: RankingTotals | null;
   order: RankingOrder;
@@ -121,7 +123,7 @@ export function OrderedRankingTable({
       {notice}
       {shown.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted-foreground">
-          {uiText("No data for this period")}
+          {note ?? uiText("No data for this period")}
         </p>
       ) : (
         <div className="@container/ranking overflow-x-auto pb-3">
@@ -208,6 +210,7 @@ export function OrderedRankingTable({
               ))}
             </tbody>
           </table>
+          {note && <p className="px-4 pt-3 text-xs text-muted-foreground">{note}</p>}
         </div>
       )}
     </StatsPanel>

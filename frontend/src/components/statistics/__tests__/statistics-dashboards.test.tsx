@@ -557,6 +557,31 @@ describe("StatisticsDashboards", () => {
     expect(list.getByRole("link", { name: "Benchy" })).toHaveAttribute("href", "/models/5");
   });
 
+  it("says when no print of the period belongs to a library Model", async () => {
+    const panel: DashboardPanel = {
+      id: "models",
+      kind: "catalog",
+      sort_by: "value",
+      direction: "desc",
+      metric: "top_models",
+      printer_id: null,
+      collection_id: null,
+      material_type: null,
+      width: 1,
+    };
+    renderDashboards([dashboard(1, "Library", [panel])], {
+      "GET /api/v1/analytics/metrics/top_models": json({
+        rows: [],
+        labels: { printers: {}, models: {}, collections: {} },
+      }),
+    });
+
+    const region = within(await screen.findByRole("region", { name: "Most printed Models" }));
+    expect(
+      await region.findByText("No print in this period belongs to a Model in the library."),
+    ).toBeVisible();
+  });
+
   it("asks for the rows a library list draws, in the panel's order", async () => {
     const user = userEvent.setup();
     const panel: DashboardPanel = {

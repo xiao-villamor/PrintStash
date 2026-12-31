@@ -19,7 +19,7 @@ from sqlmodel import col, select
 from app.core.time import utcnow
 from app.db.models import Printer, PrinterHistorySync, PrinterProvider
 from app.db.scopes import live
-from app.db.session import get_session_factory
+from app.db.session import SessionFactory, get_session_factory
 from app.modules.printing.printer_provider import PROVIDERS, capabilities_for_provider
 
 READ_WAIT = timedelta(minutes=5)
@@ -38,13 +38,13 @@ def history_providers() -> frozenset[PrinterProvider]:
     )
 
 
-def mark_unread(printer_id: int) -> None:
+def mark_unread(factory: SessionFactory, printer_id: int) -> None:
     """Make the queue wait until the history of this printer is read.
 
     Called before the printer's status can say ready again, because the queue
     acts on that status at once.
     """
-    with get_session_factory().scoped_session() as session:
+    with factory.scoped_session() as session:
         printer = session.get(Printer, printer_id)
         if (
             printer is None

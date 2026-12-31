@@ -37,6 +37,7 @@ from app.db.scopes import live
 from app.modules.analytics.print_facts import (
     DashboardPrint,
     confirmed_terminal_print,
+    left_out_prints,
     live_terminal_prints,
     print_outcome,
     projected_failure_category,
@@ -44,6 +45,7 @@ from app.modules.analytics.print_facts import (
 from app.modules.analytics.reads import projected_dashboard_prints
 from app.modules.printing import print_photos, print_reviews
 from app.schemas.models import (
+    LeftOutPrintsRead,
     LibraryCountsRead,
     PrintOutcomesRead,
     PrintStatisticsRead,
@@ -52,6 +54,7 @@ from app.schemas.models import (
 )
 from app.schemas.print_history_statistics import (
     FinishedPrintState,
+    LeftOutPrintReason,
     PrintedRevision,
     PrintedRevisionTotals,
     PrinterPrintHistoryRead,
@@ -186,6 +189,8 @@ _STATS_PERIODS: dict[str, Optional[int]] = {
     "all": None,
 }
 
+_DAILY_SPAN = timedelta(days=90, hours=1)
+
 
 @dataclass(frozen=True)
 class StatsWindow:
@@ -256,16 +261,53 @@ def print_statistics(session: Session, window: StatsWindow) -> PrintStatisticsRe
         top_printers=print_panels.top_printers(completed),
         cost_over_time=print_panels.cost_over_time(
             completed,
-            monthly=start_at is None or end_at - start_at > timedelta(days=90),
+            monthly=start_at is None or end_at - start_at > _DAILY_SPAN,
         ),
         outcomes=PrintOutcomesRead(
             failed=outcomes[PrintJobState.FAILED],
             cancelled=outcomes[PrintJobState.CANCELLED],
         ),
+        left_out=_left_out(session, start_at, end_at),
+        prints_without_model=sum(item.model_name is None for item in completed),
         printer_failures=print_panels.printer_failures(terminal),
         printer_filaments=print_panels.printer_filaments(completed),
         data_coverage=print_panels.data_coverage(completed),
     )
+
+
+def _in_window[S: Select](
+    query: S, anchor, start_at: datetime | None, end_at: datetime
+) -> S:
+    if start_at is not None:
+        query = query.where(anchor >= ensure_utc(start_at).replace(tzinfo=None))
+    return query.where(anchor < ensure_utc(end_at).replace(tzinfo=None))
+
+
+def _left_out(
+    session: SASession, start_at: datetime | None, end_at: datetime
+) -> list[LeftOutPrintsRead]:
+    skipped = left_out_prints()
+    rows = _in_window(
+        skipped, skipped.selected_columns.occurred_at, start_at, end_at
+    ).subquery()
+    counts = {
+        (LeftOutPrintReason(reason), state): count
+        for reason, state, count in session.execute(
+            sa_select(rows.c.reason, rows.c.state, func.count()).group_by(
+                rows.c.reason, rows.c.state
+            )
+        )
+    }
+    return [
+        LeftOutPrintsRead(
+            reason=reason,
+            completed=counts.get((reason, PrintJobState.COMPLETED), 0),
+            failed=counts.get((reason, PrintJobState.FAILED), 0),
+            cancelled=counts.get((reason, PrintJobState.CANCELLED), 0),
+        )
+        for reason in LeftOutPrintReason
+        if any(key[0] is reason for key in counts)
+    ]
 
 
 def _transactional_print_rows(
@@ -292,9 +334,7 @@ def _transactional_print_rows(
         col(Metadata.material_brand),
         col(Metadata.estimated_time_s),
     ).outerjoin(Metadata, col(Metadata.file_id) == col(PrintJob.file_id))
-    if start_at is not None:
-        query = query.where(anchor >= ensure_utc(start_at).replace(tzinfo=None))
-    query = query.where(anchor < ensure_utc(end_at).replace(tzinfo=None))
+    query = _in_window(query, anchor, start_at, end_at)
     return [
         DashboardPrint(*row)
         for row in session.execute(query.order_by(col(PrintJob.id)))

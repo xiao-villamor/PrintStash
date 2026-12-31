@@ -12,7 +12,6 @@ import type { LibraryDestination } from "./use-library-destination";
 import type { LibraryPages } from "./use-library-pages";
 import type { LibrarySelection } from "./use-library-selection";
 
-const LOCATION_PARAMS = ["q", "c", "cid"];
 const FILTER_PARAMS = [
   "tag",
   "printer_id",
@@ -82,11 +81,13 @@ export function useLibraryNavigation(
       clearItems();
       address.setReady(ready);
     },
-    clearFilters({ keepLocation = false }: { keepLocation?: boolean } = {}) {
+    clearFilters({ keepSearch = false }: { keepSearch?: boolean } = {}) {
       clearItems();
       address.rewrite((params) => {
-        for (const key of keepLocation ? FILTER_PARAMS : [...LOCATION_PARAMS, ...FILTER_PARAMS])
-          params.delete(key);
+        for (const key of FILTER_PARAMS) params.delete(key);
+        if (keepSearch) return;
+        params.delete("q");
+        if (address.view === "multipart") params.set("type", "all");
       });
     },
   };

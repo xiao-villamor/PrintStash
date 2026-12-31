@@ -191,8 +191,8 @@ test.describe("production costing", () => {
       await expect(form.getByLabel("Pricing template", { exact: true })).toHaveCount(0);
       await expect(form.getByLabel("Cost per piece").getByText("Tax (10%)")).toBeVisible();
       await form.getByRole("button", { name: "Edit inputs" }).click();
-      const time = form.getByLabel("Estimated time per copy");
-      const grams = form.getByLabel("Filament per copy");
+      const time = form.getByLabel("Estimated time per print");
+      const grams = form.getByLabel("Filament per print");
       await expect(time).toHaveValue("30.2");
       await expect(grams).toHaveValue("6.8");
       await expect(form.getByLabel(/Cost per kg/)).toHaveValue("20");
@@ -209,7 +209,7 @@ test.describe("production costing", () => {
       await expect(grams).toHaveValue("3.58");
       await form.getByLabel("Pieces per print").fill("2");
       await time.fill("120");
-      await form.getByLabel("Filament per copy").fill("100");
+      await form.getByLabel("Filament per print").fill("100");
 
       const saveResponse = page.waitForResponse(
         (response) =>
@@ -229,21 +229,21 @@ test.describe("production costing", () => {
       expect(savedEstimate.estimate.pricing).toEqual({ margin_percent: 20, tax_percent: 10 });
       expect(savedEstimate.estimate.printer.name).toBe(`Machine ${name}`);
       const cost = page.getByLabel("Cost per piece");
-      const finalPrice = cost.getByText("4.55 USD", { exact: true });
+      const finalPrice = cost.getByText("$4.55", { exact: true });
       await expect(finalPrice).toBeVisible();
       await page.setViewportSize(PIXEL_9.viewport);
       await page.reload();
       await expect(printerChoice).toHaveValue(`printer-${printer.id}`);
       await finalPrice.scrollIntoViewIfNeeded();
       await expect(finalPrice).toBeInViewport({ ratio: 1 });
-      await expect(cost.getByText("3.31 USD to make · 0.83 USD profit per piece")).toBeVisible();
+      await expect(cost.getByText("$3.31 to make · $0.83 profit per piece")).toBeVisible();
       await expect(cost.getByText("Tax (10%)")).toBeVisible();
-      await expect(cost.getByText("0.41 USD", { exact: true })).toBeVisible();
+      await expect(cost.getByText("$0.41", { exact: true })).toBeVisible();
       await expect(cost.getByText("Expected reprints")).toBeVisible();
       const legend = cost
         .getByText("Additional hourly costs", { exact: true })
         .locator("xpath=../..");
-      await expect(legend.getByText("1.00 USD", { exact: true })).toBeVisible();
+      await expect(legend.getByText("$1.00", { exact: true })).toBeVisible();
       await expect(legend.getByText("30%")).toBeVisible();
       expect(
         await cost.evaluate((breakdown) => breakdown.scrollWidth <= breakdown.clientWidth),
@@ -257,7 +257,7 @@ test.describe("production costing", () => {
       await cost.screenshot({ path: testInfo.outputPath("costing-breakdown.png") });
 
       await page.setViewportSize(DESKTOP_CHROMIUM.viewport);
-      await expect(form.getByLabel("Filament per copy")).toHaveValue("100");
+      await expect(form.getByLabel("Filament per print")).toHaveValue("100");
       await form.getByRole("link", { name: "Manage profiles" }).click();
       await page.getByRole("tab", { name: "Pricing", exact: true }).click();
       await templateRow
@@ -320,7 +320,7 @@ test.describe("production costing", () => {
       const picker = page.getByRole("combobox", { name: "Cost profile" });
       await picker.selectOption(String(profile.id));
       await page.getByRole("button", { name: "Save changes", exact: true }).click();
-      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+      await expect(page.getByText("Printer settings saved", { exact: true })).toBeVisible();
       await page.reload();
       await expect(picker).toBeEnabled();
       await expect(picker).toHaveValue(String(profile.id));
@@ -425,10 +425,10 @@ test.describe("production costing", () => {
       await editor.getByLabel("Expected lifetime (print hours)").fill("1000");
       await editor.getByRole("button", { name: "Close", exact: true }).click();
       const hourlyCost = details.getByRole("status", { name: "Machine cost per print hour" });
-      await expect(hourlyCost).toHaveText("0.50 USD");
+      await expect(hourlyCost).toHaveText("$0.50");
       await opened.setViewportSize(PIXEL_9.viewport);
       await opened.reload();
-      await expect(hourlyCost).toHaveText("0.50 USD");
+      await expect(hourlyCost).toHaveText("$0.50");
       await hourlyCost.scrollIntoViewIfNeeded();
       await expect(hourlyCost).toBeInViewport({ ratio: 1 });
       await opened.screenshot({ path: testInfo.outputPath("profiles-after.png") });

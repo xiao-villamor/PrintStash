@@ -21,11 +21,11 @@ import { useLastVaultHref } from "@/lib/last-collection";
 import { readLibraryLocation } from "@/features/library/url";
 import { narrowsLibrary, readLibraryFilters } from "@/features/library/filters";
 import {
-  collectionIdentity,
   rememberedLibraryView,
   rememberLibraryView,
   treeModelFolderHref,
 } from "@/features/library/collection-navigation";
+import { collectionIdentity } from "@/features/library/url";
 import { FilterSidebar } from "@/components/filter-sidebar";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { LibrarySearch } from "@/components/library-search";
@@ -299,7 +299,11 @@ function NavigationTree({ fromRoot }: { fromRoot: boolean }) {
           else next.set("printer_presence", presence);
         })
       }
-      onCreateCollection={() => navigate((next) => next.set("newCollection", "1"))}
+      onCreateCollection={
+        user?.is_superuser || filters.collection !== null
+          ? () => navigate((next) => next.set("newCollection", "1"))
+          : undefined
+      }
       canViewPrinters={user?.is_superuser === true}
       canManageLibrary={user?.is_superuser === true}
       libraryView={location.view}
@@ -390,7 +394,7 @@ function SearchSidebar() {
   usePersisted("local", key, JSON.stringify(recent));
   return (
     <aside aria-label={uiText("Search panel")} className="flex h-full w-full shrink-0 flex-col">
-      <h2 className="flex h-12 shrink-0 items-center px-4 font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
+      <h2 className="flex h-12 shrink-0 items-center px-4 text-xs font-medium text-muted-foreground">
         {uiText("Search")}
       </h2>
       <LibrarySearch

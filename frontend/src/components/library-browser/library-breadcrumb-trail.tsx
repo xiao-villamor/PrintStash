@@ -48,13 +48,13 @@ function RecentFolders({
           onClick={() => setOpen(!open)}
           className="h-7 gap-1.5 px-2 text-xs font-normal text-muted-foreground"
         >
-          <History className="h-3.5 w-3.5" aria-hidden />
+          <History className="h-4 w-4" aria-hidden />
           <span className="hidden @xl/trail:inline">{uiText("Recent")}</span>
         </Button>
       }
       contentClassName="w-64 max-w-[calc(100vw-2rem)] border border-border bg-popover p-1 text-popover-foreground shadow-lg"
     >
-      <p className="px-2.5 py-1.5 font-mono text-3xs uppercase tracking-wider text-muted-foreground">
+      <p className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
         {uiText("Recent folders")}
       </p>
       {recent.pending && (
@@ -84,7 +84,7 @@ function RecentFolders({
           }}
           className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs transition-colors hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 truncate">{folder.label}</span>
         </button>
       ))}

@@ -10,8 +10,10 @@ import json
 
 from sqlmodel import Session, select
 
-from app.db.models import SavedView, User
+from app.db.models import Collection, SavedView, User
 from app.db.stored_ids import stored_id
+from app.modules.library import saved_views
+from app.schemas.saved_views import SavedViewDestination
 
 
 def _retired_group_filter(row: dict) -> bool:
@@ -23,14 +25,48 @@ def _retired_group_filter(row: dict) -> bool:
     )
 
 
-def export_saved_views(rows: list[SavedView]) -> list[dict]:
+def _identity(collection: Collection) -> dict:
+    """What only this collection of this library can answer to."""
+    return {
+        "id": stored_id(collection),
+        "epoch": collection.edit_epoch,
+        "created_at": collection.created_at.isoformat(),
+    }
+
+
+def export_saved_views(session: Session, user: User) -> list[dict]:
+    """The views as they travel: by path, beside the identity of what it names."""
     result = []
-    for row in rows:
-        filters = json.loads(row.filters_json)
-        item = {"name": row.name, "filters": filters}
-        if not _retired_group_filter(item):
-            result.append(item)
+    for view in saved_views.list_for_user(session, stored_id(user)):
+        if view.destination is SavedViewDestination.UNAVAILABLE:
+            continue
+        item = {
+            "name": view.name,
+            "filters": view.filters.model_dump(
+                mode="json", exclude_defaults=True, exclude={"collection_id"}
+            ),
+        }
+        if view.filters.collection_id is not None:
+            collection = session.get_one(Collection, view.filters.collection_id)
+            item["collection_identity"] = _identity(collection)
+        result.append(item)
     return result
+
+
+def _imported_filters(session: Session, row: dict) -> dict:
+    """Name a collection only by its proven identity, never by a path in use here."""
+    filters = dict(row.get("filters", {}))
+    filters.pop("collection_id", None)
+    filters.pop(saved_views.RELINK_KEY, None)
+    if filters.get("collection") is None:
+        return filters
+    identity = row.get("collection_identity")
+    found = session.get(Collection, identity["id"]) if identity else None
+    if found is not None and _identity(found) == identity:
+        filters["collection_id"] = stored_id(found)
+    else:
+        filters[saved_views.RELINK_KEY] = True
+    return filters
 
 
 def import_saved_views(session: Session, user: User, rows: list[dict]) -> None:
@@ -50,7 +86,7 @@ def import_saved_views(session: Session, user: User, rows: list[dict]) -> None:
             SavedView(
                 user_id=stored_id(user),
                 name=row["name"],
-                filters_json=json.dumps(row.get("filters", {})),
+                filters_json=json.dumps(_imported_filters(session, row)),
             )
         )
     session.commit()

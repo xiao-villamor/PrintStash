@@ -28,7 +28,7 @@ export function InsightNotificationSettings({ userId }: { userId: number }) {
   return (
     <>
       <Button type="button" variant="outline" size="xs" onClick={() => setOpen(true)}>
-        <Bell aria-hidden className="size-3.5" />
+        <Bell aria-hidden className="size-4" />
         {uiText("Insight notifications")}
       </Button>
       <Modal open={open} onClose={() => setOpen(false)} title={uiText("Insight notifications")}>
@@ -92,7 +92,7 @@ function SubscriptionEditor({ userId }: { userId: number }) {
       )}
       {channel && (
         <>
-          <label className="block text-sm">
+          <label className="field-label">
             {uiText("Notification channel")}
             <select
               className={inputClasses}

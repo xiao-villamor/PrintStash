@@ -23,8 +23,9 @@ import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { StatsRange } from "@/lib/stats-range";
 import { type MetricReport, type MetricReportRow, type RankingSort } from "@/lib/api/analytics";
-import { formatCurrency } from "@/lib/currency";
+import { formatMoney } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
+import { hoursText, withoutModelText } from "@/lib/statistics-readings";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
 import { groupName, materialName, printerTotals } from "@/lib/catalog-panels";
@@ -52,10 +53,12 @@ function kilograms(value: number) {
 export function CatalogRankings({
   range,
   currency,
+  withoutModel,
   fallback,
 }: {
   range: StatsRange;
   currency: string | null;
+  withoutModel: number | null;
   fallback: ReactNode;
 }) {
   const { reads, period, unavailable } = useRankingReads(range);
@@ -81,7 +84,14 @@ export function CatalogRankings({
         </div>
       }
     >
-      {() => <Rankings reports={reports} period={period} currency={currency} />}
+      {() => (
+        <Rankings
+          reports={reports}
+          period={period}
+          currency={currency}
+          withoutModel={withoutModel}
+        />
+      )}
     </Held>
   );
 }
@@ -144,14 +154,16 @@ function Rankings({
   reports,
   period,
   currency,
+  withoutModel,
 }: {
   reports: MetricReport[];
   period: Period;
   currency: string | null;
+  withoutModel: number | null;
 }) {
   const [models, printers, materials, collections] = reports;
   const money = (value: number) =>
-    currency ? formatCurrency(value, currency) : formatNumber(value, { maximumFractionDigits: 2 });
+    currency ? formatMoney(value, currency) : formatNumber(value, { maximumFractionDigits: 2 });
   const count = (value: number) => formatNumber(value);
 
   return (
@@ -161,6 +173,7 @@ function Rankings({
         period={period}
         leading={models}
         title={uiText("Most printed models")}
+        note={withoutModelText(withoutModel)}
         nameLabel={uiText("Model")}
         measureLabel={uiText("Prints")}
         formatMeasure={count}
@@ -252,7 +265,7 @@ function Rankings({
         nameLabel={uiText("Collection")}
         measureLabel={uiText("Prints")}
         formatMeasure={count}
-        columns={[uiText("Print hours"), uiText("Cost")]}
+        columns={[uiText("Print hours"), uiText("Filament cost")]}
         columnSorts={["print_hours", "total_cost"]}
         readRows={({ rows, labels }) =>
           rows.map((row) => {
@@ -269,10 +282,7 @@ function Rankings({
               unknown,
               measure: measured(row, "completed") ?? 0,
               cells: [
-                cell(
-                  measured(row, "print_hours"),
-                  (value) => `${formatNumber(value, { maximumFractionDigits: 1 })} h`,
-                ),
+                cell(measured(row, "print_hours"), (value) => hoursText(value, 1)),
                 cell(measured(row, "total_cost"), money),
               ],
             };

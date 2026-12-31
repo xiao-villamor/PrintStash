@@ -97,7 +97,7 @@ describe("a printer whose print may be failing", () => {
     const work = within(await screen.findByRole("region", { name: "Current job" }));
     expect(await work.findByText("This print may be failing")).toBeVisible();
     expect(work.getByRole("button", { name: "Pause" })).toBeVisible();
-    expect(work.getByRole("button", { name: "Cancel" })).toBeVisible();
+    expect(work.getByRole("button", { name: "Cancel print…" })).toBeVisible();
     await userEvent.click(await work.findByRole("button", { name: "Open camera" }));
 
     expect(await screen.findByRole("tab", { name: "Cameras", selected: true })).toBeVisible();

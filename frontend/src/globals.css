@@ -228,7 +228,8 @@
     --card-foreground: var(--foreground);
     --popover-foreground: var(--foreground);
     --accent-foreground: var(--foreground);
-    --field-surface: var(--card);
+    --field-surface: var(--muted);
+    --field-edge: var(--border-strong);
     --primary-soft: color-mix(in srgb, var(--ring) 40%, transparent);
     --chart-5: var(--destructive);
     --scene-overlay: var(--chart-1);
@@ -312,9 +313,6 @@
       var(--scene-deviation-added)
     );
   }
-  .bg-deviation-added {
-    background-color: var(--scene-deviation-added);
-  }
   .bg-deviation-removed {
     background-color: var(--scene-deviation-removed);
   }
@@ -336,12 +334,6 @@
       color-mix(in srgb, var(--chart-1) 46%, transparent)
     );
   }
-  .bg-chart-2-soft {
-    background-color: color-mix(in srgb, var(--chart-2) 14%, transparent);
-  }
-  .bg-chart-3-soft {
-    background-color: color-mix(in srgb, var(--chart-3) 14%, transparent);
-  }
   .text-chart-2 {
     color: var(--chart-2);
   }
@@ -359,6 +351,21 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
+  }
+  b,
+  strong {
+    font-weight: 600;
+  }
+  th {
+    font-weight: 500;
+  }
+  .lucide {
+    width: 1rem;
+    height: 1rem;
+    stroke-width: 1.333px;
+  }
+  .lucide * {
+    vector-effect: non-scaling-stroke;
   }
 
   :where(
@@ -407,8 +414,8 @@
     select:not([multiple]):not([size])::picker-icon {
       content: "";
       flex: none;
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
       margin-left: auto;
       background-color: var(--muted-foreground);
       mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
@@ -473,8 +480,8 @@
     select:not([multiple]):not([size]) option::checkmark {
       content: "";
       order: 1;
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
       margin-left: auto;
       background-color: currentColor;
       mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
@@ -483,17 +490,16 @@
 
     select:not([multiple]):not([size]) optgroup {
       padding: 6px 10px 2px;
-      font: 500 11px var(--font-mono);
+      font: 500 12px var(--font-sans);
       color: var(--muted-foreground);
     }
   }
 }
 
-/* Choice fields share a neutral trigger regardless of how their options open. */
 :is(select:not([multiple], [size]), .dropdown-field) {
-  border: 1px solid transparent;
+  border: 1px solid var(--field-edge);
   border-radius: var(--radius);
-  background-color: var(--surface-container-high);
+  background-color: var(--field-surface);
   box-shadow: none;
 }
 
@@ -502,7 +508,7 @@
     :open,
     [aria-expanded="true"]
   ) {
-  background-color: var(--surface-container-highest);
+  background-color: var(--accent);
 }
 
 :is(select:not([multiple], [size]), .dropdown-field):focus:not(:focus-visible) {
@@ -521,6 +527,14 @@
 }
 
 @layer components {
+  .field-label {
+    @apply grid grid-cols-[minmax(0,1fr)] content-start gap-1.5 text-field font-medium text-foreground;
+  }
+
+  .field-label :is(input, select, textarea) {
+    @apply font-normal;
+  }
+
   .field-option {
     @apply flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-field leading-4 text-popover-foreground hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none data-[active=true]:bg-popover-hover;
   }
@@ -577,19 +591,6 @@
     background: var(--popover-hover);
     color: var(--popover-foreground);
   }
-}
-
-/* Smooth theme transitions — only active during the class swap, not on hovers.
-   Color properties only: box-shadow is not composited and this selector hits
-   every node in the document. */
-.theme-transitioning,
-.theme-transitioning *,
-.theme-transitioning *::before,
-.theme-transitioning *::after {
-  transition:
-    background-color var(--duration-slow) var(--ease-out),
-    border-color var(--duration-slow) var(--ease-out),
-    color var(--duration-fast) var(--ease-out) !important;
 }
 
 /* New thumbnail bytes fade even when decoding finishes before the first paint.
@@ -707,8 +708,8 @@
 }
 
 .printstash-toaster [data-close-button] svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
 .printstash-toaster [data-sonner-toast][data-styled="true"] [data-close-button]:focus-visible {
@@ -805,10 +806,7 @@
     animation: theme-icon-in var(--duration-fast) var(--ease-out);
   }
 
-  .slide-in-left,
-  .slide-up,
-  .animate-panel-in,
-  .pane-in {
+  .animate-panel-in {
     animation: content-settle var(--duration-slow) var(--ease-content-settle) backwards;
     transform-origin: center top;
   }
@@ -835,10 +833,6 @@
     animation: fade-in var(--duration-fast) var(--ease-library-enter) var(--duration-fast) both;
   }
 
-  .stagger-children > * {
-    animation-delay: 0ms;
-  }
-
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 8px);
   }
@@ -852,16 +846,13 @@
   .chart-sweep,
   .chart-note,
   .animate-card-in,
-  .slide-in-left,
-  .slide-up,
   .pop-in,
   .folder-in-forward,
   .folder-in-back,
   .animate-count-up,
   .animate-count-down,
   .animate-card-arrive,
-  .animate-panel-in,
-  .pane-in {
+  .animate-panel-in {
     animation: none;
   }
   .upload-drop-zone,
@@ -881,10 +872,6 @@
 
   .animate-theme-icon {
     animation: none;
-  }
-  /* Legacy stagger classes must not reintroduce a delay. */
-  .stagger-children > *:nth-child(n) {
-    animation-delay: 0ms;
   }
 }
 

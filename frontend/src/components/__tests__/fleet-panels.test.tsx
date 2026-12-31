@@ -1,5 +1,5 @@
 /*
- * The two panels an operator actually drives a print farm from.
+ * The queue an operator actually drives a print farm from.
  *
  * Everything here is about the *call* the UI makes, because the state lives on the
  * server. Reordering is the sharp case: the queue is ordered by an integer
@@ -10,33 +10,20 @@
  *
  * Deleting confirms first; nothing else does. That asymmetry is deliberate and it
  * is the only irreversible action in the panel.
- *
- * Drain is asserted in both directions too. Toggling it on is what an operator
- * does before servicing a machine; failing to send `false` on resume leaves a
- * printer permanently out of rotation with the UI showing it as available.
  */
 
 import { anEditingBase } from "@/test-support/factories";
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  FleetMaintenancePanel,
-  FleetQueuePanel,
-  type FleetMaintenanceDeps,
-  type FleetQueueDeps,
-} from "@/components/fleet-panels";
+import { FleetQueuePanel, type FleetQueueDeps } from "@/components/fleet-panels";
 import { localMinute, startTime } from "@/features/printers/start-schedule";
 import { defaultQueryApi, QueryApiProvider, type QueryApi } from "@/lib/queries";
-import { setEventSocketFactory, type EventSocket } from "@/lib/events";
-import { clearLogin, retirePrivateSessionScope } from "@/lib/auth-store";
 import {
   aFlashforgePrinter,
-  aMaintenanceLog,
-  aMaintenanceWindow,
   aPrinter,
   aSpoolmanStatus,
   printerAccess,
@@ -45,27 +32,13 @@ import { adminSession, memberSession, json, renderApp } from "@/test-support/ren
 import { queryKeys } from "@/lib/query-client";
 import type { FleetSummary, PrinterRead, PrintJobRead } from "@/types";
 
-class MaintenanceSocket implements EventSocket {
-  onopen: (() => void) | null = null;
-  onclose: (() => void) | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
-  send() {}
-  close() {}
-}
-let maintenanceSocket: MaintenanceSocket;
-
-// Both panels take their fleet mutations through an optional `deps` prop, so
-// those are stubbed by passing them in. The queue panel's reads are the real
-// `useFleetQueue`/`useFleetSummary` hooks, driven by the pre-seeded
-// `QueryClient` cache `renderQueuePanel` renders them under.
-// Toasts are left as the real thing — sonner is happy without a mounted
-// `<Toaster />` and nothing here asserts on them.
 const deleteJob = vi.fn<FleetQueueDeps["deleteJob"]>();
 const updateJob = vi.fn<FleetQueueDeps["updateJob"]>();
 const retryJob = vi.fn<FleetQueueDeps["retryJob"]>();
 const resolveJob = vi.fn<FleetQueueDeps["resolveJob"]>();
 const decideOperatorGate = vi.fn<FleetQueueDeps["decideOperatorGate"]>();
 const reviewJob = vi.fn<FleetQueueDeps["reviewJob"]>();
+const getFailedDestination = vi.fn<FleetQueueDeps["getFailedDestination"]>();
 
 const queueDeps: FleetQueueDeps = {
   deleteJob,
@@ -74,24 +47,7 @@ const queueDeps: FleetQueueDeps = {
   resolveJob,
   decideOperatorGate,
   reviewJob,
-};
-
-const listWindows = vi.fn<FleetMaintenanceDeps["listWindows"]>();
-const listLog = vi.fn<FleetMaintenanceDeps["listLog"]>();
-const createWindow = vi.fn<FleetMaintenanceDeps["createWindow"]>();
-const createLog = vi.fn<FleetMaintenanceDeps["createLog"]>();
-const deleteWindow = vi.fn<FleetMaintenanceDeps["deleteWindow"]>();
-const deleteLog = vi.fn<FleetMaintenanceDeps["deleteLog"]>();
-const updateRouting = vi.fn<FleetMaintenanceDeps["updateRouting"]>();
-
-const maintenanceDeps: FleetMaintenanceDeps = {
-  listWindows,
-  listLog,
-  createWindow,
-  createLog,
-  deleteWindow,
-  deleteLog,
-  updateRouting,
+  getFailedDestination,
 };
 
 function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
@@ -151,8 +107,10 @@ function makeJob(overrides: Partial<PrintJobRead> = {}): PrintJobRead {
     file_id: 10,
     model_id: 1,
     display_name: overrides.remote_filename ?? "bracket.gcode",
+    model_name: null,
     remote_filename: "bracket.gcode",
     state: "queued",
+    is_print: true,
     progress: 0,
     source: "vault",
     external_display_name: null,
@@ -200,6 +158,31 @@ function makeSummary(overrides: Partial<FleetSummary> = {}): FleetSummary {
   };
 }
 
+function makeRow(
+  overrides: Partial<FleetSummary["printers"][number]> = {},
+): FleetSummary["printers"][number] {
+  return {
+    printer_id: 1,
+    name: "Voron 2.4",
+    group: null,
+    status: "ready",
+    progress: null,
+    loaded_slots: [],
+    nozzle_diameter_mm: null,
+    current_job_id: null,
+    current_job_name: null,
+    current_priority: null,
+    next_job_id: null,
+    next_job_name: null,
+    next_priority: null,
+    drain_mode: false,
+    maintenance: false,
+    pending_operator_release: false,
+    failure_suspected: false,
+    ...overrides,
+  };
+}
+
 /** FleetQueuePanel's history window is part of the fleet-queue query key. */
 const FLEET_QUEUE_HISTORY_LIMIT = 20;
 
@@ -238,11 +221,8 @@ function renderQueuePanel(
 }
 
 beforeEach(() => {
-  maintenanceSocket = new MaintenanceSocket();
-  setEventSocketFactory(async () => maintenanceSocket);
   vi.clearAllMocks();
-  listWindows.mockResolvedValue([]);
-  listLog.mockResolvedValue([]);
+  getFailedDestination.mockResolvedValue(null);
 });
 
 describe("FleetQueuePanel", () => {
@@ -479,6 +459,58 @@ describe("FleetQueuePanel", () => {
     expect(screen.queryByText(/vault-f5/)).toBeNull();
   });
 
+  it("names the jobs by their Model in every view", async () => {
+    const waiting = makeJob({
+      id: 6,
+      model_name: "Tool tray",
+      display_name: "tray_0.2mm_PLA.gcode",
+      printer_id: 1,
+    });
+    renderQueuePanel({
+      jobs: [waiting],
+      summary: makeSummary({
+        printers: [makeRow({ next_job_id: 6, next_job_name: "tray_0.2mm_PLA.gcode" })],
+      }),
+    });
+    const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(list.getByText("Tool tray")).toBeVisible();
+    expect(list.getByText("First in line")).toBeVisible();
+    const map = within(screen.getByRole("region", { name: "Farm routing" }));
+    expect(await map.findByText("Tool tray")).toBeInTheDocument();
+    expect(map.getByText("Goes to Voron 2.4")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Table" }));
+
+    const board = within(screen.getByRole("table", { name: "Farm dispatch" }));
+    expect(board.getByText("Tool tray")).toBeVisible();
+    expect(screen.queryByText("tray_0.2mm_PLA.gcode")).toBeNull();
+  });
+
+  it("adds the file when two files of one Model wait", () => {
+    renderQueuePanel({
+      jobs: [
+        makeJob({ id: 1, file_id: 10, model_name: "Tool tray", display_name: "left.gcode" }),
+        makeJob({ id: 2, file_id: 11, model_name: "Tool tray", display_name: "right.gcode" }),
+      ],
+    });
+
+    const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+    expect(list.getByText("First in line · left.gcode")).toBeVisible();
+    expect(list.getByText("Position 2 · right.gcode")).toBeVisible();
+  });
+
+  it("opens in the view chosen last", async () => {
+    const summary = makeSummary({ printers: [makeRow()] });
+    renderQueuePanel({ summary });
+    expect(screen.getByRole("button", { name: "Map" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Table" }));
+    cleanup();
+
+    renderQueuePanel({ summary });
+
+    expect(screen.getByRole("button", { name: "Table" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("switches the visible queue scope", async () => {
     renderQueuePanel({
       jobs: [
@@ -501,12 +533,13 @@ describe("FleetQueuePanel", () => {
   it("shows the empty state when there are no jobs", () => {
     renderQueuePanel({ printers: [] });
     expect(screen.getByText("The queue is empty")).toBeInTheDocument();
+    expect(screen.getByText("Jobs wait here until a printer is free.")).toBeVisible();
   });
 
   it.each([
-    ["offline", "Waiting for the printer to come back online"],
-    ["printing", "Waiting for the current print to end"],
-    ["error", "Waiting for the printer to accept work"],
+    ["offline", ["Waiting for Voron 2.4", "Offline. Prints when it is back"]],
+    ["printing", ["Waiting for Voron 2.4", "Another print is running"]],
+    ["error", ["queued", "Waiting for the printer to accept work"]],
   ] as const)("says what a job waits for when its printer is %s", (status, words) => {
     const printer = makePrinter({ status });
     renderQueuePanel({
@@ -515,7 +548,7 @@ describe("FleetQueuePanel", () => {
     });
 
     const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
-    expect(list.getByText(words)).toBeVisible();
+    for (const text of words) expect(list.getByText(text)).toBeVisible();
   });
 
   it("clears an empty printer filter from the queue", async () => {
@@ -542,6 +575,30 @@ describe("FleetQueuePanel", () => {
 
     expect(screen.getByText("Print outcome unknown")).toBeVisible();
     expect(screen.queryByText("failed")).toBeNull();
+  });
+
+  it("does not call a sent file a print in recent work", async () => {
+    renderQueuePanel({ jobs: [makeJob({ state: "completed", is_print: false })] });
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    const list = within(screen.getByRole("region", { name: /print jobs$/ }));
+    expect(list.getByText("Sent to printer")).toBeVisible();
+    expect(list.queryByText(/^completed$/i)).toBeNull();
+  });
+
+  it("keeps the printer's cancellation beside a good answer in recent work", async () => {
+    renderQueuePanel({
+      jobs: [
+        makeJob({
+          state: "cancelled",
+          review: { verdict: "good", failure_category: null, reviewed_at: "2026-01-01T00:00:00Z" },
+        }),
+      ],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    expect(screen.getByText("Completed")).toBeVisible();
+    expect(screen.getByText("Printer reported: Cancelled")).toBeVisible();
   });
 
   it.each([
@@ -630,8 +687,9 @@ describe("FleetQueuePanel", () => {
       ],
     });
     const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
-    expect(list.getAllByText(/^Position/).map(({ textContent }) => textContent)).toEqual([
-      "Position 1",
+    const places = list.getAllByText(/^(First in line|Position)/);
+    expect(places.map(({ textContent }) => textContent)).toEqual([
+      "First in line",
       "Position 2",
       "Position 1 · low",
     ]);
@@ -726,6 +784,58 @@ describe("FleetQueuePanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Delete job" }));
 
     await waitFor(() => expect(deleteJob).toHaveBeenCalledWith(5));
+  });
+
+  describe("a waiting job whose file last failed", () => {
+    const neptune = makePrinter({ id: 1, name: "Neptune 4" });
+    const plus = makePrinter({ id: 2, name: "Neptune 4 Plus" });
+    const waiting = makeJob({ id: 7, printer_id: 1, routing_strategy: "manual" });
+    const failed = { printer: { id: 1, name: "Neptune 4" } };
+
+    async function edit(label: string, value: string) {
+      updateJob.mockResolvedValue(waiting);
+      renderQueuePanel({ printers: [neptune, plus], jobs: [waiting] });
+      await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Edit queue job" }));
+      await userEvent.selectOptions(dialog.getByLabelText(label), value);
+      const save = dialog.getByRole("button", { name: "Save job" });
+      await waitFor(() => expect(save).toBeEnabled());
+      await userEvent.click(save);
+    }
+
+    it("moves to another printer only after a confirmation", async () => {
+      getFailedDestination.mockResolvedValue(failed);
+      await edit("Printer", "2");
+
+      const review = within(await screen.findByRole("dialog", { name: "Use another printer?" }));
+      expect(review.getByText(/failed on Neptune 4\..*Neptune 4 Plus/)).toBeVisible();
+      expect(updateJob).not.toHaveBeenCalled();
+      await userEvent.click(review.getByRole("button", { name: "Use this printer" }));
+
+      await waitFor(() => expect(updateJob).toHaveBeenCalledOnce());
+      expect(updateJob).toHaveBeenCalledWith(7, expect.objectContaining({ printer_id: 2 }));
+    });
+
+    it("saves other changes on the same printer without a question", async () => {
+      getFailedDestination.mockResolvedValue(failed);
+      await edit("Priority", "rush");
+
+      await waitFor(() => expect(updateJob).toHaveBeenCalledOnce());
+      expect(getFailedDestination).not.toHaveBeenCalled();
+    });
+
+    it("stays where it is when the failure changes before the confirmation", async () => {
+      getFailedDestination.mockResolvedValue(failed);
+      await edit("Printer", "2");
+      const review = within(await screen.findByRole("dialog", { name: "Use another printer?" }));
+      getFailedDestination.mockResolvedValue({ printer: { id: 2, name: "Neptune 4 Plus" } });
+      await userEvent.click(review.getByRole("button", { name: "Use this printer" }));
+
+      expect(
+        await screen.findByText("The last print of this file failed on Neptune 4 Plus."),
+      ).toBeVisible();
+      expect(updateJob).not.toHaveBeenCalled();
+    });
   });
 
   it("edits routing, priority, and position for a queued job", async () => {
@@ -936,6 +1046,7 @@ describe("FleetQueuePanel", () => {
       routes: {
         "GET /api/v1/fleet/queue": json([job]),
         "GET /api/v1/fleet/summary": json(makeSummary()),
+        "GET /api/v1/fleet/failed-destination": json(null),
         "POST /api/v1/fleet/compatibility": json({
           file_id: job.file_id,
           requirements: [],
@@ -1232,516 +1343,5 @@ describe("FleetQueuePanel", () => {
     });
 
     expect(screen.queryByRole("button", { name: "Resolve" })).not.toBeInTheDocument();
-  });
-});
-
-describe("FleetMaintenancePanel", () => {
-  it("shows the empty state with no printers", () => {
-    renderApp(
-      <FleetMaintenancePanel
-        printers={[]}
-        onPrintersChanged={vi.fn<() => void>()}
-        deps={maintenanceDeps}
-      />,
-    );
-    expect(screen.getByText("No printers to maintain")).toBeInTheDocument();
-  });
-
-  it.each([
-    { label: "fleet", compact: false },
-    { label: "printer", compact: true },
-  ])("omits monitor routing controls in $label maintenance", ({ compact }) => {
-    renderApp(
-      <FleetMaintenancePanel
-        compact={compact}
-        printers={[aFlashforgePrinter()]}
-        onPrintersChanged={() => {}}
-        deps={maintenanceDeps}
-      />,
-    );
-
-    expect(screen.getByText("Read-only")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Set default" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /More actions for/ })).toBeNull();
-    expect(screen.queryByText("Takes prints from the queue")).toBeNull();
-  });
-
-  it("keeps service records available on a monitor", async () => {
-    renderApp(
-      <FleetMaintenancePanel
-        printers={[aFlashforgePrinter()]}
-        onPrintersChanged={() => {}}
-        deps={maintenanceDeps}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Log service" }));
-
-    expect(screen.getByRole("dialog", { name: "Log printer service" })).toBeVisible();
-  });
-
-  it("lets a printer admin unset a legacy monitor default", () => {
-    renderApp(
-      <FleetMaintenancePanel
-        compact
-        printers={[aFlashforgePrinter({ is_default: true })]}
-        onPrintersChanged={() => {}}
-        deps={maintenanceDeps}
-      />,
-    );
-
-    expect(screen.getByRole("button", { name: "Unset default" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Stop new jobs" })).toBeNull();
-  });
-
-  it("says why a printer takes no work instead of calling it read-only", () => {
-    renderApp(
-      <FleetMaintenancePanel
-        printers={[
-          makePrinter({
-            capabilities: { ...makePrinter().capabilities, can_start: false },
-            start_block: "bambu_model_unknown",
-          }),
-        ]}
-        onPrintersChanged={() => {}}
-        deps={maintenanceDeps}
-      />,
-    );
-
-    expect(screen.getByText(/does not recognize this Bambu Lab model/)).toBeVisible();
-    expect(screen.queryByText("Read-only")).toBeNull();
-  });
-
-  it("toggling soft drain calls updatePrinterRouting with drain_mode true", async () => {
-    updateRouting.mockResolvedValue({});
-    const onPrintersChanged = vi.fn<() => void>();
-    renderApp(
-      <FleetMaintenancePanel
-        printers={[makePrinter({ drain_mode: false })]}
-        onPrintersChanged={onPrintersChanged}
-        deps={maintenanceDeps}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: /^More actions for/ }));
-    expect(screen.getByRole("menuitem", { name: "Set default" })).toBeEnabled();
-    await userEvent.click(screen.getByRole("menuitem", { name: "Stop new jobs" }));
-
-    await waitFor(() =>
-      expect(updateRouting).toHaveBeenCalledWith(1, {
-        drain_mode: true,
-        drain_reason: "Manual soft drain",
-      }),
-    );
-    expect(onPrintersChanged).toHaveBeenCalled();
-  });
-
-  it.each([
-    ["Manual soft drain", "Neue Aufträge wurden hier von Hand gesperrt"],
-    ["Operator hold after job 1042", "Durch Bedienperson nach Druckauftrag 1042 pausiert"],
-    [
-      "bambu_commands_unauthorized",
-      "Der Drucker hat den Befehl abgelehnt. Aktiviere LAN Only und Developer Mode am Drucker und versuche es erneut. Um ohne sie zu drucken, sende die Datei und starte sie am Bildschirm des Druckers.",
-    ],
-  ])("localizes the generated drain reason %s", (reason, label) => {
-    renderApp(
-      <FleetMaintenancePanel
-        printers={[makePrinter({ drain_mode: true, drain_reason: reason })]}
-        onPrintersChanged={() => {}}
-        deps={maintenanceDeps}
-      />,
-      { locale: "de" },
-    );
-
-    expect(screen.getByText(label)).toBeVisible();
-  });
-
-  it.each(["Open", "Operator hold after job 1042 for service", "Operator hold after job 1042\n"])(
-    "preserves the operator-written drain reason %j",
-    (reason) => {
-      renderApp(
-        <FleetMaintenancePanel
-          printers={[makePrinter({ drain_mode: true, drain_reason: reason })]}
-          onPrintersChanged={() => {}}
-          deps={maintenanceDeps}
-        />,
-        { locale: "de" },
-      );
-
-      expect(screen.getByText(reason.trim()).textContent).toBe(reason);
-    },
-  );
-
-  it("resuming a drained printer calls updatePrinterRouting with drain_mode false", async () => {
-    updateRouting.mockResolvedValue({});
-    renderApp(
-      <FleetMaintenancePanel
-        printers={[makePrinter({ drain_mode: true, drain_reason: "Nozzle swap" })]}
-        onPrintersChanged={vi.fn<() => void>()}
-        deps={maintenanceDeps}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: /^More actions for/ }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Take new jobs" }));
-
-    await waitFor(() =>
-      expect(updateRouting).toHaveBeenCalledWith(1, {
-        drain_mode: false,
-        drain_reason: null,
-      }),
-    );
-  });
-
-  it("scheduling a maintenance window calls createMaintenanceWindow with the entered fields", async () => {
-    createWindow.mockResolvedValue(aMaintenanceWindow());
-    renderApp(
-      <FleetMaintenancePanel
-        printers={[makePrinter()]}
-        onPrintersChanged={vi.fn<() => void>()}
-        deps={maintenanceDeps}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Schedule window" }));
-    const dialog = screen.getByRole("dialog", { name: "Schedule maintenance" });
-    await userEvent.type(within(dialog).getByLabelText("Starts"), "2026-08-01T09:00");
-    await userEvent.type(within(dialog).getByLabelText("Ends"), "2026-08-01T11:00");
-    await userEvent.type(within(dialog).getByLabelText("Reason"), "Nozzle swap");
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: /Schedule window|Save service log/ }),
-    );
-
-    await waitFor(() =>
-      expect(createWindow).toHaveBeenCalledWith(
-        1,
-        expect.objectContaining({ reason: "Nozzle swap" }),
-      ),
-    );
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(listWindows).toHaveBeenCalledTimes(2);
-    expect(listLog).toHaveBeenCalledOnce();
-  });
-
-  it("logging maintenance calls createMaintenanceLog with the category and note", async () => {
-    createLog.mockResolvedValue(aMaintenanceLog());
-    renderApp(
-      <FleetMaintenancePanel
-        printers={[makePrinter()]}
-        onPrintersChanged={vi.fn<() => void>()}
-        deps={maintenanceDeps}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Log service" }));
-    const dialog = screen.getByRole("dialog", { name: "Log printer service" });
-    await userEvent.clear(within(dialog).getByLabelText("Category"));
-    await userEvent.type(within(dialog).getByLabelText("Category"), "belt");
-    await userEvent.type(within(dialog).getByLabelText("Service notes"), "Tensioned X belt");
-    await userEvent.clear(within(dialog).getByLabelText("Date"));
-    await userEvent.type(within(dialog).getByLabelText("Date"), "2026-08-01");
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: /Schedule window|Save service log/ }),
-    );
-
-    await waitFor(() =>
-      expect(createLog).toHaveBeenCalledWith(1, {
-        category: "belt",
-        note: "Tensioned X belt",
-        performed_at: new Date("2026-08-01T00:00").toISOString(),
-      }),
-    );
-  });
-});
-
-/** Deferred HTTP responses verify publication ownership rather than effect invocation. */
-describe("FleetMaintenancePanel remote ownership", () => {
-  afterEach(() => vi.unstubAllGlobals());
-  it("reuses maintenance reads for unchanged printer IDs", async () => {
-    const app = renderApp(
-      <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />,
-      {
-        routes: {
-          "GET /api/v1/fleet/printers/1/maintenance-windows": json([aMaintenanceWindow()]),
-          "GET /api/v1/fleet/printers/1/maintenance-log": json([aMaintenanceLog()]),
-        },
-      },
-    );
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Windows" }), "all");
-    await screen.findByText(/Tensioned X belt/);
-    expect(app.requests()).toHaveLength(2);
-    app.rerender(
-      <FleetMaintenancePanel
-        printers={[aPrinter({ name: "Renamed" })]}
-        onPrintersChanged={() => {}}
-      />,
-    );
-    await screen.findByRole("heading", { name: "Renamed" });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(app.requests()).toHaveLength(2);
-  });
-
-  it("fetches maintenance only for an added printer", async () => {
-    const app = renderApp(
-      <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />,
-      {
-        routes: {
-          "GET /api/v1/fleet/printers/1/maintenance-windows": json([aMaintenanceWindow()]),
-          "GET /api/v1/fleet/printers/1/maintenance-log": json([aMaintenanceLog()]),
-          "GET /api/v1/fleet/printers/2/maintenance-windows": json([]),
-          "GET /api/v1/fleet/printers/2/maintenance-log": json([]),
-        },
-      },
-    );
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Windows" }), "all");
-    await screen.findByText(/Tensioned X belt/);
-    app.rerender(
-      <FleetMaintenancePanel
-        printers={[aPrinter(), aPrinter({ id: 2, name: "Added" })]}
-        onPrintersChanged={() => {}}
-      />,
-    );
-    await waitFor(() =>
-      expect(app.requests().filter((request) => request.url.includes("/printers/2/"))).toHaveLength(
-        2,
-      ),
-    );
-    expect(app.requests().filter((request) => request.url.includes("/printers/1/"))).toHaveLength(
-      2,
-    );
-  });
-
-  it("aborts removed printer maintenance reads", async () => {
-    const pending = Promise.withResolvers<Response>();
-    const signals: (AbortSignal | null | undefined)[] = [];
-    const app = renderApp(
-      <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />,
-      {
-        routes: {
-          "GET /api/v1/fleet/printers/1": (_url, init) => {
-            signals.push(init?.signal);
-            return pending.promise;
-          },
-        },
-      },
-    );
-    await waitFor(() => expect(signals).toHaveLength(2));
-    app.rerender(<FleetMaintenancePanel printers={[]} onPrintersChanged={() => {}} />);
-    expect(signals.every((signal) => signal?.aborted)).toBe(true);
-    await act(async () => pending.resolve(json([aMaintenanceLog({ note: "Obsolete" })])));
-    expect(screen.queryByText("Obsolete")).toBeNull();
-  });
-
-  it("shares maintenance reads between mounted panels", async () => {
-    const app = renderApp(
-      <>
-        <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />
-        <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />
-      </>,
-      {
-        routes: {
-          "GET /api/v1/fleet/printers/1/maintenance-windows": json([]),
-          "GET /api/v1/fleet/printers/1/maintenance-log": json([aMaintenanceLog()]),
-        },
-      },
-    );
-    for (const filter of screen.getAllByRole("combobox", { name: "Windows" }))
-      await userEvent.selectOptions(filter, "all");
-    await waitFor(() => expect(screen.getAllByText(/Tensioned X belt/)).toHaveLength(2));
-    expect(app.requests()).toHaveLength(2);
-  });
-
-  it("retains successful maintenance beside a failed resource", async () => {
-    renderApp(<FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />, {
-      routes: {
-        "GET /api/v1/fleet/printers/1/maintenance-windows": json([aMaintenanceWindow()]),
-        "GET /api/v1/fleet/printers/1/maintenance-log": json({ detail: "unavailable" }, 503),
-      },
-    });
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Windows" }), "all");
-    expect(await screen.findByText(/Nozzle swap/)).toBeVisible();
-    expect(await screen.findByRole("alert")).toBeVisible();
-  });
-
-  it("preserves maintenance drafts during revalidation", async () => {
-    const app = renderApp(
-      <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />,
-      {
-        routes: {
-          "GET /api/v1/fleet/printers/1/maintenance-windows": json([]),
-          "GET /api/v1/fleet/printers/1/maintenance-log": json([]),
-        },
-      },
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Log service" }));
-    await userEvent.type(screen.getByLabelText("Service notes"), "Unsaved service details");
-    await act(async () => app.client.invalidateQueries({ queryKey: ["printers"] }));
-    expect(screen.getByLabelText("Service notes")).toHaveValue("Unsaved service details");
-  });
-
-  it("refreshes only confirmed maintenance windows", async () => {
-    let windowReads = 0;
-    const app = renderApp(
-      <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />,
-      {
-        routes: {
-          "GET /api/v1/fleet/printers/1/maintenance-windows": () =>
-            json(++windowReads === 1 ? [aMaintenanceWindow()] : []),
-          "GET /api/v1/fleet/printers/1/maintenance-log": json([aMaintenanceLog()]),
-          "DELETE /api/v1/fleet/printers/1/maintenance-windows/1": json(null, 204),
-        },
-      },
-    );
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Windows" }), "all");
-    await screen.findByText(/Nozzle swap/);
-    await userEvent.click(screen.getByRole("button", { name: "Delete maintenance window" }));
-    await userEvent.click(
-      within(screen.getByRole("dialog", { name: "Delete maintenance record?" })).getByRole(
-        "button",
-        { name: "Delete" },
-      ),
-    );
-    await waitFor(() => expect(screen.queryByText(/Nozzle swap/)).toBeNull());
-    expect(
-      app.requests().filter((request) => request.url.endsWith("/maintenance-log")),
-    ).toHaveLength(1);
-    expect(windowReads).toBe(2);
-  });
-
-  it("filters upcoming maintenance by UTC when the API omits offsets", async () => {
-    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-01-01T03:00:00Z"));
-    try {
-      renderApp(<FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />, {
-        routes: {
-          "GET /api/v1/fleet/printers/1/maintenance-windows": json([
-            aMaintenanceWindow({
-              id: 1,
-              starts_at: "2026-01-01T02:00:00",
-              ends_at: "2026-01-01T02:30:00",
-              reason: "Expired window",
-            }),
-            aMaintenanceWindow({
-              id: 2,
-              starts_at: "2026-01-01T03:15:00",
-              ends_at: "2026-01-01T04:00:00",
-              reason: "Service after cutoff",
-            }),
-          ]),
-          "GET /api/v1/fleet/printers/1/maintenance-log": json([]),
-        },
-      });
-      const start = new Date("2026-01-01T03:15:00Z").toLocaleString("en");
-      expect(await screen.findByText(/Service after cutoff/)).toHaveTextContent(start);
-      expect(screen.queryByText(/Expired window/)).not.toBeInTheDocument();
-    } finally {
-      now.mockRestore();
-    }
-  });
-
-  it("refreshes only confirmed maintenance logs", async () => {
-    let logReads = 0;
-    const app = renderApp(
-      <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />,
-      {
-        routes: {
-          "GET /api/v1/fleet/printers/1/maintenance-windows": json([aMaintenanceWindow()]),
-          "GET /api/v1/fleet/printers/1/maintenance-log": () =>
-            json(++logReads === 1 ? [aMaintenanceLog()] : []),
-          "DELETE /api/v1/fleet/printers/1/maintenance-log/1": json(null, 204),
-        },
-      },
-    );
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Windows" }), "all");
-    await screen.findByText(/Tensioned X belt/);
-    await userEvent.click(screen.getByRole("button", { name: "Delete maintenance log" }));
-    await userEvent.click(
-      within(screen.getByRole("dialog", { name: "Delete maintenance record?" })).getByRole(
-        "button",
-        { name: "Delete" },
-      ),
-    );
-    await waitFor(() => expect(screen.queryByText(/Tensioned X belt/)).toBeNull());
-    expect(
-      app.requests().filter((request) => request.url.endsWith("/maintenance-windows")),
-    ).toHaveLength(1);
-    expect(logReads).toBe(2);
-  });
-
-  it("retains maintenance data after a denied mutation", async () => {
-    const app = renderApp(
-      <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />,
-      {
-        routes: {
-          "GET /api/v1/fleet/printers/1/maintenance-windows": json([]),
-          "GET /api/v1/fleet/printers/1/maintenance-log": json([aMaintenanceLog()]),
-          "DELETE /api/v1/fleet/printers/1/maintenance-log/1": json({ detail: "forbidden" }, 403),
-        },
-      },
-    );
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Windows" }), "all");
-    await screen.findByText(/Tensioned X belt/);
-    await userEvent.click(screen.getByRole("button", { name: "Delete maintenance log" }));
-    await userEvent.click(
-      within(screen.getByRole("dialog", { name: "Delete maintenance record?" })).getByRole(
-        "button",
-        { name: "Delete" },
-      ),
-    );
-    await waitFor(() => expect(app.requests()).toHaveLength(3));
-    expect(screen.getByText(/Tensioned X belt/)).toBeVisible();
-  });
-
-  it("rejects maintenance mutation effects after scope retirement", async () => {
-    const pending = Promise.withResolvers<Response>();
-    const app = renderApp(
-      <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />,
-      {
-        routes: {
-          "GET /api/v1/fleet/printers/1/maintenance-windows": json([]),
-          "GET /api/v1/fleet/printers/1/maintenance-log": json([]),
-          "POST /api/v1/fleet/printers/1/maintenance-log": () => pending.promise,
-        },
-      },
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Log service" }));
-    await userEvent.type(screen.getByLabelText("Service notes"), "Retained draft");
-    await userEvent.click(screen.getByRole("button", { name: "Save service log" }));
-    act(() => retirePrivateSessionScope());
-    await act(async () => {});
-    const readsAfterRetirement = app
-      .requests()
-      .filter(
-        (request) => request.url.endsWith("/maintenance-log") && request.method === "GET",
-      ).length;
-    await act(async () => pending.resolve(json(aMaintenanceLog())));
-    expect(screen.getByLabelText("Service notes")).toHaveValue("Retained draft");
-    expect(
-      app
-        .requests()
-        .filter((request) => request.url.endsWith("/maintenance-log") && request.method === "GET"),
-    ).toHaveLength(readsAfterRetirement);
-    act(() => clearLogin());
-  });
-  it("refreshes active maintenance after event resync", async () => {
-    const app = renderApp(
-      <FleetMaintenancePanel printers={[aPrinter()]} onPrintersChanged={() => {}} />,
-      {
-        routes: {
-          "GET /api/v1/fleet/printers/1/maintenance-windows": json([]),
-          "GET /api/v1/fleet/printers/1/maintenance-log": json([aMaintenanceLog()]),
-        },
-      },
-    );
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Windows" }), "all");
-    await screen.findByText(/Tensioned X belt/);
-    maintenanceSocket.onopen?.();
-    act(() => maintenanceSocket.onmessage?.({ data: '{"type":"resync"}' }));
-    await waitFor(() => expect(app.requests()).toHaveLength(4));
-  });
-
-  it("skips maintenance reads for an empty fleet", async () => {
-    const app = renderApp(<FleetMaintenancePanel printers={[]} onPrintersChanged={() => {}} />);
-    expect(screen.getByText("No printers to maintain")).toBeVisible();
-    expect(app.requests()).toHaveLength(0);
   });
 });

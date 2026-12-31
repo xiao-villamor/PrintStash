@@ -5,10 +5,14 @@ import type { PrinterStatus, PrintVerdict } from "@/types";
 export type BedLabelAccess = "label" | "account";
 
 /** The label of a printer that works now. `path` is what its QR code opens. */
-export interface BedLabel {
+export interface BedLabel extends BedLabelPolicy {
   path: string;
-  access: BedLabelAccess;
   created_at: string;
+}
+
+export interface BedLabelPolicy {
+  access: BedLabelAccess;
+  photo_access: "hidden" | "camera" | "label";
 }
 
 export interface BedPrint {
@@ -17,6 +21,7 @@ export interface BedPrint {
   ended: "completed" | "failed" | "cancelled" | "unknown";
   finished_at: string | null;
   has_image: boolean;
+  has_finish_photo: boolean;
   can_judge: boolean;
 }
 
@@ -55,12 +60,12 @@ export function getBedLabel(printer: number, signal?: AbortSignal) {
   return getJson<BedLabel | null>(labelPath(printer), { signal });
 }
 
-export function createBedLabel(printer: number, access: BedLabelAccess) {
-  return sendJson<BedLabel>(labelPath(printer), "POST", { access });
+export function createBedLabel(printer: number, policy: BedLabelPolicy) {
+  return sendJson<BedLabel>(labelPath(printer), "POST", policy);
 }
 
-export function changeBedLabel(printer: number, access: BedLabelAccess) {
-  return sendJson<BedLabel>(labelPath(printer), "PATCH", { access });
+export function changeBedLabel(printer: number, policy: BedLabelPolicy) {
+  return sendJson<BedLabel>(labelPath(printer), "PATCH", policy);
 }
 
 export function removeBedLabel(printer: number) {
@@ -81,4 +86,8 @@ export function clearBed(token: string, prints: readonly ClearedPrint[]) {
 
 export function bedPrintImage(token: string, print: number): string {
   return `${bedPath(token)}/prints/${print}/image`;
+}
+
+export function bedFinishPhoto(token: string, print: number): string {
+  return `${bedPath(token)}/prints/${print}/finish-photo`;
 }

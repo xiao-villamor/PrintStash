@@ -9,16 +9,18 @@
 import { readFile } from "node:fs/promises";
 import { devices } from "@playwright/test";
 import { test, expect, authBundleFor, authedContext, type Page } from "./helpers";
-import { collapseNavigationSidebar, stlFor } from "./util";
+import { collapseNavigationSidebar, ingestModelFixture, stlFor } from "./util";
 import type { DocumentListItem, DocumentRead } from "@/types";
 
 // Collection documents (new in 0.8.0): markdown editor, collection README, and
 // the pdf.js viewer. All real — every save/upload hits the backend DB + storage.
 
 // Create a top-level collection (name == path for slug-safe names).
-async function makeCollection(page: Page, name: string): Promise<void> {
+async function makeCollection(page: Page, name: string): Promise<number> {
   const receipt = await page.request.post("/api/v1/collections", { data: { name } });
   expect(receipt.ok(), await receipt.text()).toBe(true);
+  const { id }: { id: number } = await receipt.json();
+  return id;
 }
 
 // Open Documents through the selected Collection's Library actions.
@@ -77,7 +79,7 @@ test.describe("markdown documents", () => {
 
     // Saved → real row; the app keeps you in the editor. Switch to Preview to see
     // the rendered markdown.
-    await expect(page).toHaveURL(/\/documents\/\d+$/);
+    await expect(page).toHaveURL(/\/documents\/\d+(\?|$)/);
     await page.getByRole("tab", { name: "Edit" }).press("ArrowRight");
     await expect(page.getByRole("tab", { name: "Preview" })).toHaveAttribute(
       "aria-selected",
@@ -114,7 +116,8 @@ test.describe("markdown documents", () => {
     await openDocsTab(page, col);
     await collapseNavigationSidebar(page);
     const card = page.getByRole("link", { name: /Assembly guide/ });
-    await expect(card).toHaveAttribute("href", documentPath);
+    const cardHref = new RegExp(`^${documentPath}\\?return=`);
+    await expect(card).toHaveAttribute("href", cardHref);
     await expect(card).toBeVisible();
     await expect(card).toContainText("markdown · 15m ago");
 
@@ -135,7 +138,7 @@ test.describe("markdown documents", () => {
       edit_version: saved.edit_version,
     });
     await collapseNavigationSidebar(page);
-    await expect(card).toHaveAttribute("href", documentPath);
+    await expect(card).toHaveAttribute("href", cardHref);
     await expect(card).toBeVisible();
     await expect(card).toContainText("markdown · 15m ago");
 
@@ -181,7 +184,7 @@ test.describe("binary collection files", () => {
         mimeType: "application/octet-stream",
         buffer: bytes,
       });
-      await expect(page).toHaveURL(/\/documents\/\d+$/);
+      await expect(page).toHaveURL(/\/documents\/\d+(\?|$)/);
       const documentUrl = page.url();
       try {
         await page.reload();
@@ -195,7 +198,7 @@ test.describe("binary collection files", () => {
         expect(await readFile(path!)).toEqual(bytes);
         await openDocsTab(page, col);
         await expect(
-          page.locator(`a[href="${new URL(documentUrl).pathname}"]`).first(),
+          page.locator(`a[href^="${new URL(documentUrl).pathname}?"]`).first(),
         ).toBeVisible();
       } finally {
         const id = documentUrl.split("/").at(-1);
@@ -206,6 +209,50 @@ test.describe("binary collection files", () => {
 });
 
 test.describe("Model attachments", () => {
+  test("shares the original collection guide on Model pages", async ({ page }) => {
+    const col = `assembly-kit-${Date.now()}`;
+    const collectionId = await makeCollection(page, col);
+    const job = await ingestModelFixture(page, `Bracket-${col}`, "stl", { collection: col });
+    const result = await page.request.get(`/api/v1/jobs/${job.job_id}`);
+    const { model_id: modelId }: { model_id: number } = await result.json();
+    const modelUrl = `/models/${modelId}?tab=documentation`;
+    await openDocsTab(page, col);
+    await collapseNavigationSidebar(page);
+    await page.getByLabel("Upload file", { exact: true }).setInputFiles({
+      name: "Assembly instructions.pdf",
+      mimeType: "application/pdf",
+      buffer: minimalPdf(),
+    });
+    await expect(page).toHaveURL(/\/documents\/\d+(\?|$)/);
+    const path = new URL(page.url()).pathname;
+    await page.goto(modelUrl);
+    await collapseNavigationSidebar(page);
+    await expect(page.getByRole("button", { name: /Drop files here/ })).toBeVisible();
+    const guide = page.getByRole("link", { name: /Assembly instructions/ });
+    await expect(guide).toHaveAttribute("href", path);
+    await expect(page.getByRole("heading", { name: `Shared from ${col}` })).toBeVisible();
+    await guide.click();
+    await expect(page.getByText("1 / 1")).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const visibility = page.getByRole("combobox", { name: "Show in" });
+    await expect(visibility).toHaveValue("direct");
+    await visibility.selectOption("collection");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(visibility).toBeHidden();
+    await page.reload();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(visibility).toHaveValue("collection");
+    const shared = page.waitForResponse((response) =>
+      response.url().includes("/documents/shared?"),
+    );
+    await page.goto(modelUrl);
+    expect((await shared).ok()).toBe(true);
+    await expect(guide).toHaveCount(0);
+    expect((await page.request.delete(`/api/v1${path}`)).ok()).toBeTruthy();
+    expect((await page.request.delete(`/api/v1/models/${modelId}`)).ok()).toBeTruthy();
+    expect((await page.request.delete(`/api/v1/collections/${collectionId}`)).ok()).toBeTruthy();
+  });
+
   test("attaches guides to one Model", async ({ page }, info) => {
     await page.setViewportSize({ width: 2560, height: 1440 });
     await page.emulateMedia({ colorScheme: "dark" });
@@ -386,7 +433,7 @@ test.describe("Model attachments", () => {
     await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("editor-live-preview.png") });
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page).toHaveURL(/\/documents\/\d+$/);
+    await expect(page).toHaveURL(/\/documents\/\d+(\?|$)/);
     await page.getByRole("link", { name: "Back to model", exact: true }).click();
     await expect(page).toHaveURL(modelUrl);
     await pane.getByRole("link", { name: /Assembly notes/ }).click();
@@ -478,7 +525,7 @@ test.describe("PDF documents", () => {
       .setInputFiles({ name: "manual.pdf", mimeType: "application/pdf", buffer: minimalPdf() });
 
     // Lands on the doc detail page with the themed pdf.js viewer.
-    await expect(page).toHaveURL(/\/documents\/\d+$/);
+    await expect(page).toHaveURL(/\/documents\/\d+(\?|$)/);
     // Worker + render can take a moment; assert the page counter resolves.
     await expect(page.getByText("1 / 1")).toBeVisible({ timeout: 30_000 });
     expect(workerRequests).toHaveLength(1);
@@ -521,15 +568,15 @@ test.describe("conditional Document edits", () => {
 
       await other.getByRole("button", { name: "Save", exact: true }).click();
 
+      const theirs = other.getByRole("region", { name: "Latest saved document" });
+      await expect(theirs.getByText("First writer notes", { exact: true })).toBeVisible();
       await expect(
         other
-          .getByRole("region", { name: "Latest saved document" })
-          .getByText("First writer notes", { exact: true }),
+          .getByRole("region", { name: "Your version" })
+          .getByText("Retained local draft", { exact: true }),
       ).toBeVisible();
-      await expect(other.getByPlaceholder(/Write markdown/)).toHaveValue("Retained local draft");
       await expect(other.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
-      await other.getByRole("button", { name: "Use latest version as edit base" }).click();
-      await other.getByRole("button", { name: "Save", exact: true }).click();
+      await other.getByRole("button", { name: "Save my version" }).click();
       await expect(other.getByPlaceholder(/Write markdown/)).toHaveCount(0);
       await expect(other.getByText("Retained local draft", { exact: true })).toBeVisible();
       const current = await page.request.get(`/api/v1/documents/${id}`);
@@ -617,7 +664,7 @@ test.describe("conditional Document edits", () => {
         await expect(page).toHaveURL(/\/documents\/new$/);
         await save.click();
 
-        await expect(page).toHaveURL(/\/documents\/\d+$/);
+        await expect(page).toHaveURL(/\/documents\/\d+(\?|$)/);
         await expect(page.getByText("Oil the parts")).toBeVisible();
         expect(attempts.length).toBe(2);
         expect(Boolean(attempts[0]), "The first attempt must carry a key").toBe(true);

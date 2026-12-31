@@ -31,6 +31,7 @@ export interface ToolpathData {
   layerRanges: LayerRange[];
   cumulativeVertices: Uint32Array; // cumulative vertex count per layer (length = layerRanges.length + 1)
   totalLayers: number;
+  declaredLayers: number | null;
   bounds: {
     sizeX: number;
     sizeY: number;
@@ -161,6 +162,7 @@ export function parseGcode(
   const OTHER = featureIndex("other");
   let feature = OTHER;
   let marked = false;
+  let declaredLayers: number | null = null;
   // The printed object's extent, without start-up lines such as a purge line
   // (slicers mark those "Custom"), which would push the object off-centre.
   const object = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
@@ -202,6 +204,7 @@ export function parseGcode(
 
   for (const rawLine of lines(text)) {
     if (rawLine.includes(";")) {
+      declaredLayers ??= declaredLayerCount(rawLine);
       const named = featureMarker(rawLine);
       if (named !== null) {
         feature = featureIndex(named);
@@ -406,6 +409,7 @@ export function parseGcode(
     layerRanges,
     cumulativeVertices: cumulative,
     totalLayers: layerRanges.length,
+    declaredLayers,
     bounds: {
       sizeX,
       sizeY,
@@ -417,6 +421,14 @@ export function parseGcode(
       centerY,
     },
   };
+}
+
+const LAYER_COUNT =
+  /^\s*;\s*(?:LAYER_COUNT|total layer number|total layers count)\s*[:=]\s*(\d+)\s*$/i;
+
+function declaredLayerCount(line: string): number | null {
+  const match = LAYER_COUNT.exec(line);
+  return match ? Number(match[1]) : null;
 }
 
 /**

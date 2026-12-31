@@ -13,6 +13,8 @@ async function serveReport(page: Page, recordCount = 0, withEnergy = false) {
       return {
         known_cost: cost,
         cost_coverage: { n: count, eligible: count },
+        material_cost: cost,
+        material_coverage: { n: count, eligible: count },
         counter_coverage: time,
         power_coverage: time,
         energy: {
@@ -60,6 +62,7 @@ async function serveReport(page: Page, recordCount = 0, withEnergy = false) {
           attempt_id: i + 1,
           job_id: i + 1,
           finished_at: params.get("start"),
+          material_cost: null,
           missing: [],
         })),
         lots: [],
@@ -87,10 +90,10 @@ test.describe("Statistics costs", () => {
     const calendar = page.getByRole("dialog", { name: "Report period" });
     await calendar.getByLabel("Currency").fill("EUR");
     await calendar.getByRole("button", { name: "Apply" }).click();
-    await page.getByRole("button", { name: "Prints", exact: true }).click();
-    await expect(page.getByText("2.50 EUR", { exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Prints", exact: true }).click();
+    await expect(page.getByText("€2.50", { exact: true })).toBeVisible();
     await expect(page.getByRole("row", { name: /Completed/ })).toContainText("3 (75%)");
-    await expect(page.getByRole("row", { name: /Failed/ })).toContainText("1.00 EUR");
+    await expect(page.getByRole("row", { name: /Failed/ })).toContainText("€1.00");
     const completed = page.getByRole("row", { name: /Completed/ });
     await completed.scrollIntoViewIfNeeded();
     await expect(completed).toBeInViewport({ ratio: 1 });
@@ -100,8 +103,7 @@ test.describe("Statistics costs", () => {
       "href",
       "/printers",
     );
-    await page.getByRole("button", { name: "Back to report" }).click();
-    await page.getByRole("link", { name: "Production lots" }).click();
+    await page.getByRole("tab", { name: "Production lots" }).click();
     await expect(page.getByRole("tab", { name: "Production lots" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -109,19 +111,27 @@ test.describe("Statistics costs", () => {
     expect(problems).toEqual([]);
   });
 
-  test("shows all four cost destinations without sliding the section bar", async ({ page }) => {
+  test("shows every cost destination without sliding the section bar", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
     await serveReport(page);
     await page.setViewportSize({ width: 412, height: 923 });
     await page.goto("/statistics?tab=costs&currency=USD");
     const list = page.getByRole("tablist", { name: "Costes" });
-    await expect(list.getByRole("tab")).toHaveCount(4);
+    await expect(list.getByRole("tab")).toHaveCount(7);
     await page.evaluate(() => document.fonts.ready);
     for (const width of [412, 320]) {
       await page.setViewportSize({ width, height: width === 412 ? 923 : 568 });
       await list.scrollIntoViewIfNeeded();
       expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-      for (const name of ["Gastos", "Envíos", "Lotes de fabricación", "Informes"]) {
+      for (const name of [
+        "Resumen",
+        "Impresiones",
+        "Tendencias",
+        "Registros",
+        "Gastos",
+        "Envíos",
+        "Lotes de fabricación",
+      ]) {
         const tab = list.getByRole("tab", { name, exact: true });
         await expect(tab).toBeInViewport({ ratio: 1 });
         await tab.click();
@@ -130,7 +140,7 @@ test.describe("Statistics costs", () => {
     }
   });
 
-  test("preserves independent date ranges across phone report tabs", async ({ page }) => {
+  test("carries the report dates across phone statistics tabs", async ({ page }) => {
     await page.setViewportSize({ width: 412, height: 923 });
     await page.clock.setFixedTime(new Date(2026, 11, 17, 12));
     await serveReport(page);
@@ -140,25 +150,25 @@ test.describe("Statistics costs", () => {
     await picker.getByRole("button", { name: "Last month" }).click();
     await picker.getByRole("button", { name: "Apply" }).click();
     await page.getByRole("tab", { name: "Overview", exact: true }).click();
-    await page.getByRole("button", { name: /^Time range/ }).click();
+    const range = page.getByRole("button", { name: /^Time range/ });
+    await expect(range).toHaveAccessibleName(/Nov 1, 2026.*Nov 30, 2026/);
+    await range.click();
     const calendar = page.getByRole("dialog", { name: "Time range" });
-    await calendar.getByRole("button", { name: /December 12, 2026/ }).click();
-    await calendar.getByRole("button", { name: /December 15, 2026/ }).click();
+    await calendar.getByRole("button", { name: /November 12, 2026/ }).click();
+    await calendar.getByRole("button", { name: /November 15, 2026/ }).click();
     await calendar.getByRole("button", { name: "Apply" }).click();
     await page.getByRole("tab", { name: "Costs", exact: true }).click();
-    const period = page.getByRole("button", { name: /Nov 1, 2026.*Nov 30, 2026.*USD/ });
+    const period = page.getByRole("button", { name: /Nov 12, 2026.*Nov 15, 2026.*USD/ });
     await expect(period).toBeVisible();
     await period.click();
     await picker.getByRole("button", { name: "This month" }).click();
     await picker.getByRole("button", { name: "Apply" }).click();
+    await page.reload();
     await expect(
       page.getByRole("button", { name: /Dec 1, 2026.*Dec 17, 2026.*USD/ }),
     ).toBeVisible();
-    await page.reload();
     await page.getByRole("tab", { name: "Overview", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: /^Time range.*Dec 12, 2026.*Dec 15, 2026/ }),
-    ).toBeVisible();
+    await expect(range).toHaveAccessibleName(/Dec 1, 2026.*Dec 17, 2026/);
   });
 
   test("moves to the first record on both phone pagination controls", async ({ page }) => {

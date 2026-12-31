@@ -98,6 +98,15 @@ def reconcile_jobs(session: Session, *, job_id: str | None = None) -> int:
             released += release_job(session, job.id)
             continue
         if request.kind == IngestRequestKind.UPLOAD:
+            if job.state == JobState.COMPLETED:
+                payload = json.loads(job.status_json)
+                if (
+                    payload.get("completion") == "complete"
+                    and payload.get("deduplicated") == 1
+                    and payload.get("file_id") is not None
+                ):
+                    released += release_job(session, job.id)
+                    continue
             selection = json.loads(request.selection_json)
             key = selection.get("ingestion_key")
             if key is None:

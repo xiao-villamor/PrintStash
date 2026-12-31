@@ -12,6 +12,7 @@ import {
   Clock,
   Folder,
   type LucideIcon,
+  Send,
 } from "lucide-react";
 import {
   lazy,
@@ -37,15 +38,19 @@ import {
   printerFileTitle,
   remoteFileName,
 } from "@/features/printers/artifact-identity";
-import { PrinterFileDownload } from "@/features/printers/bambu";
+import { PrinterFileDownload, PrintTimelapse } from "@/features/printers/bambu";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
 import {
   finishPhotoOf,
+  OUTCOME_LABELS,
+  overruledReport,
   PrintPhoto,
   PrintPhotoDialog,
   PrintPhotoThumbnail,
   PrintReviewControl,
   printReviewLabel,
+  shownOutcome,
+  type ShownOutcome,
 } from "@/features/printers/outcomes";
 import { printErrorText } from "@/features/printers/print-error";
 import { printerJobOptions, printerKeys } from "@/features/printers/queries";
@@ -55,8 +60,7 @@ import { currentLocale, knownUiText, uiText } from "@/lib/locale";
 import { Link } from "@/lib/link";
 import { useSearchParams } from "@/lib/navigation";
 import { isArchivedPrintArtifact } from "@/lib/print-job-reproducibility";
-import { hasUnknownOutcome } from "@/lib/print-outcome";
-import type { PrinterFileRead, PrinterRead, PrintJobRead, PrintJobState } from "@/types";
+import type { PrinterFileRead, PrinterRead, PrintJobRead } from "@/types";
 import "./printer-file-history.css";
 
 const LibraryUpload = lazy(() =>
@@ -67,43 +71,38 @@ const QueueAgain = lazy(() =>
   import("./fleet-add-job").then((module) => ({ default: module.FleetQueueAgainAction })),
 );
 
-const outcomeLabels = {
-  completed: "Completed",
-  failed: "Failed",
-  cancelled: "Cancelled",
-  printing: "Printing",
-  paused: "Paused",
-  started: "Started",
-  uploading: "Uploading",
-  queued: "Queued",
-} as const satisfies Record<PrintJobState, string>;
-
-function isPrintJobState(value: string): value is PrintJobState {
-  return Object.hasOwn(outcomeLabels, value);
+function isShownOutcome(value: string): value is ShownOutcome {
+  return Object.hasOwn(OUTCOME_LABELS, value);
 }
 
 const outcomeIcons = {
   completed: CircleCheck,
   failed: CircleAlert,
   cancelled: Ban,
+  unknown: CircleHelp,
+  sent: Send,
   printing: CirclePlay,
   paused: CirclePause,
   started: CirclePlay,
   uploading: Clock,
   queued: Clock,
-} as const satisfies Record<PrintJobState, LucideIcon>;
+} as const satisfies Record<ShownOutcome, LucideIcon>;
+
+function outcomeTone(shown: ShownOutcome) {
+  if (shown === "completed") return "text-success";
+  return shown === "failed" ? "text-destructive" : undefined;
+}
 
 function JobOutcome({ job }: { job: PrintJobRead }) {
-  const unknown = hasUnknownOutcome(job);
+  const shown = shownOutcome(job);
+  const reported = overruledReport(job);
   return (
     <span className="inline-flex flex-col items-start gap-1">
-      <StatePill
-        icon={unknown ? CircleHelp : outcomeIcons[job.state]}
-        destructive={job.state === "failed" && !unknown}
-      >
-        {uiText(unknown ? "Print outcome unknown" : outcomeLabels[job.state])}
+      <StatePill icon={outcomeIcons[shown]} destructive={shown === "failed"}>
+        {uiText(OUTCOME_LABELS[shown])}
       </StatePill>
-      {job.state === "completed" && job.started_at == null && (
+      {reported && <span className="text-xs text-muted-foreground">{reported}</span>}
+      {(shown === "sent" || (job.state === "completed" && job.started_at == null)) && (
         <span className="text-xs text-muted-foreground">{uiText("No print start recorded")}</span>
       )}
     </span>
@@ -811,15 +810,7 @@ export function PrinterRecentRuns({
                     <AttemptHistoryAction jobId={job.id} />
                   </div>
                 </div>
-                <div
-                  className={
-                    job.state === "completed"
-                      ? "text-success"
-                      : job.state === "failed"
-                        ? "text-destructive"
-                        : "text-muted-foreground"
-                  }
-                >
+                <div className={outcomeTone(shownOutcome(job)) ?? "text-muted-foreground"}>
                   <JobOutcome job={job} />
                 </div>
               </li>
@@ -898,16 +889,7 @@ function PrinterJobRow({
         </p>
         {job.production_cost && <PrintJobCost cost={job.production_cost} />}
       </td>
-      <td
-        id={`${sectionId}-outcome-${job.id}`}
-        className={
-          job.state === "completed"
-            ? "text-success"
-            : job.state === "failed"
-              ? "text-destructive"
-              : undefined
-        }
-      >
+      <td id={`${sectionId}-outcome-${job.id}`} className={outcomeTone(shownOutcome(job))}>
         <JobOutcome job={job} />
         {job.review && (
           <p className="mt-1 text-xs text-muted-foreground">{printReviewLabel(job.review)}</p>
@@ -916,6 +898,28 @@ function PrinterJobRow({
       <td>{dateValue(job.finished_at, "short")}</td>
       <td>{elapsed === null ? "—" : formatDuration(elapsed)}</td>
     </tr>
+  );
+}
+
+function RecordingAction({
+  printer,
+  job,
+  title,
+}: {
+  printer: PrinterRead;
+  job: PrintJobRead;
+  title: string;
+}) {
+  if (printer.provider !== "bambu_lan" || !printer.access.can_admin || job.state !== "completed")
+    return null;
+  return (
+    <PrintTimelapse
+      key={job.id}
+      printerId={printer.id}
+      jobId={job.id}
+      filename={title}
+      date={dateValue(job.finished_at)}
+    />
   );
 }
 
@@ -932,7 +936,7 @@ export function PrinterJobHistory({
   const id = useId();
   const status = useReadStatus(printerKeys.jobs(printer.id));
   const [search, setSearch] = useState("");
-  const [outcome, setOutcome] = useState<PrintJobState | "">("");
+  const [outcome, setOutcome] = useState<ShownOutcome | "">("");
   const { explorer, selectedButton, heading, revealDetails, returnAction } = useExplorerFocus(
     uiText("Print history"),
   );
@@ -953,7 +957,7 @@ export function PrinterJobHistory({
   const query = search.trim().toLocaleLowerCase(currentLocale());
   const visible = rows.filter(
     ({ job, title, artifact, original }) =>
-      (!outcome || job.state === outcome) &&
+      (!outcome || shownOutcome(job) === outcome) &&
       (!query || matches(query, [title, artifact, original, job.remote_filename, `#${job.id}`])),
   );
   const selected = visible.find(({ job }) => job.id === selectedId) ?? visible[0];
@@ -968,7 +972,11 @@ export function PrinterJobHistory({
         id={id}
         title={uiText("Print history")}
         count={
-          status === "ready" ? uiText("printerJobs.runCount", { count: jobs.length }) : undefined
+          status === "ready"
+            ? uiText("printerJobs.runCount", {
+                count: jobs.filter((job) => shownOutcome(job) !== "sent").length,
+              })
+            : undefined
         }
       />
       <div className="printer-explorer-toolbar">
@@ -984,10 +992,10 @@ export function PrinterJobHistory({
           className={`${inputClasses} printer-explorer-outcome`}
           aria-label={uiText("Outcome")}
           value={outcome}
-          onChange={({ target: { value } }) => setOutcome(isPrintJobState(value) ? value : "")}
+          onChange={({ target: { value } }) => setOutcome(isShownOutcome(value) ? value : "")}
         >
           <option value="">{uiText("All outcomes")}</option>
-          {Object.entries(outcomeLabels).map(([state, label]) => (
+          {Object.entries(OUTCOME_LABELS).map(([state, label]) => (
             <option key={state} value={state}>
               {uiText(label)}
             </option>
@@ -1109,6 +1117,7 @@ export function PrinterJobHistory({
                 ]}
               />
               <div className="printer-explorer-actions">
+                <RecordingAction printer={printer} job={selected.job} title={selected.title} />
                 <AttemptHistoryAction jobId={selected.job.id} />
                 <Suspense fallback={null}>
                   <QueueAgain key={selected.job.id} job={selected.job} printer={printer} />

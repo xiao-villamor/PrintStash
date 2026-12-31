@@ -203,7 +203,7 @@ test.describe("Touch controls in collection headers", () => {
       }),
     );
     await page.goto("/");
-    const folders = page.getByRole("region", { name: "Library" });
+    const folders = page.getByRole("region", { name: "Collections" });
     const more = folders.getByRole("button", { name: "1 more", exact: true });
     const fewer = folders.getByRole("button", { name: "Show fewer" });
     await expect(more).toBeVisible();
@@ -230,7 +230,7 @@ test.describe("Touch controls in collection headers", () => {
       }),
     );
     await page.goto("/");
-    const folders = page.getByRole("region", { name: "Library" });
+    const folders = page.getByRole("region", { name: "Collections" });
     await folders.getByRole("button", { name: "1 more", exact: true }).tap();
     const selected = folders.getByRole("button", { name: /^aw11-mr2/ });
     await selected.tap();
@@ -550,7 +550,7 @@ test.describe("Library responsive layout", () => {
     await page.goto("/");
     const main = page.getByRole("main");
     await expect(
-      main.getByRole("region", { name: "Library" }).getByText("Parts", { exact: true }),
+      main.getByRole("region", { name: "Collections" }).getByText("Parts", { exact: true }),
     ).toBeVisible();
     const first = main.getByRole("checkbox", { name: "Select Responsive bracket 1", exact: true });
     await expect(first).toBeInViewport({ ratio: 1 });

@@ -61,8 +61,8 @@ const saving = (page: Page, twice: boolean): Press =>
 
 async function savingAgain(page: Page): Promise<Press | null> {
   const main = page.getByRole("main");
-  const review = button(main, "Use latest version as edit base");
-  if (await review.isVisible()) await review.click();
+  const mine = button(main, "Save my version");
+  if (await mine.isVisible()) return clicking(mine, false);
   const save = button(main, "Save");
   return (await save.isVisible()) ? clicking(save, false) : null;
 }

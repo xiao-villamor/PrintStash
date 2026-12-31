@@ -79,6 +79,18 @@ class TestPrinterBedLabelsMigration:
         with pytest.raises(IntegrityError):
             _label(engine, 2, "a" * 64)
 
+    def test_existing_labels_keep_photos_private(self, installed) -> None:
+        engine, url = installed
+        command.upgrade(_alembic_config(url), "a201a28b6c2d")
+        _label(engine, 1, "b" * 64)
+
+        command.upgrade(_alembic_config(url), "94c0ea53752d")
+
+        with engine.connect() as connection:
+            assert connection.execute(
+                text(f"SELECT token_hash, photo_access FROM {LABELS}")
+            ).one() == ("b" * 64, "hidden")
+
     def test_downgrade_keeps_the_printers(self, installed) -> None:
         engine, url = installed
         command.upgrade(_alembic_config(url), REVISION)

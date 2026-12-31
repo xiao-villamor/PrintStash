@@ -292,8 +292,8 @@ class GcodeErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
-          <AlertTriangle className="h-8 w-8" />
-          <span className="font-mono text-xs">{this.props.renderFailed}</span>
+          <AlertTriangle className="h-5 w-5" />
+          <span className="text-sm">{this.props.renderFailed}</span>
         </div>
       );
     }
@@ -519,8 +519,8 @@ export function GcodeViewer({
   if (load.status === "loading" || load.status === "preparing") {
     return layout(
       <div role="status" className="toolpath-notice">
-        <Loader2 className="h-8 w-8 animate-spin" />
-        <span className="font-mono text-xs">
+        <Loader2 className="h-5 w-5 animate-spin" />
+        <span className="text-sm">
           {load.status === "preparing" ? viewerCopy(i18n, "viewer.preparingToolpath") : loadingCopy}
         </span>
       </div>,
@@ -530,7 +530,7 @@ export function GcodeViewer({
   if (load.status === "failed" && load.cause === "disabled") {
     return layout(
       <div role="status" className="toolpath-notice">
-        <span className="font-mono text-xs">{viewerCopy(i18n, FAILURE_MESSAGES.disabled)}</span>
+        <span className="text-sm">{viewerCopy(i18n, FAILURE_MESSAGES.disabled)}</span>
       </div>,
     );
   }
@@ -540,9 +540,9 @@ export function GcodeViewer({
     return layout(
       <div role={retrying ? "status" : "alert"} className="toolpath-notice">
         {retrying ? (
-          <Loader2 className="size-8 animate-spin" aria-hidden />
+          <Loader2 className="size-5 animate-spin" aria-hidden />
         ) : (
-          <AlertTriangle className="size-8" aria-hidden />
+          <AlertTriangle className="size-5" aria-hidden />
         )}
         <span className="max-w-[32ch] text-sm text-balance">
           {retrying ? loadingCopy : viewerCopy(i18n, FAILURE_MESSAGES[load.cause])}
@@ -566,8 +566,8 @@ export function GcodeViewer({
   if (data.totalLayers === 0) {
     return layout(
       <div className="toolpath-notice">
-        <Layers className="h-8 w-8 opacity-40" />
-        <span className="font-mono text-xs">{viewerCopy(i18n, "viewer.noToolpathFound")}</span>
+        <Layers className="h-5 w-5 opacity-40" />
+        <span className="text-sm">{viewerCopy(i18n, "viewer.noToolpathFound")}</span>
       </div>,
     );
   }
@@ -606,7 +606,7 @@ export function GcodeViewer({
         {description && <span className="toolpath-toggle-description">{description}</span>}
       </span>
       <span className="toolpath-check" aria-hidden>
-        {checked && <Check className="h-3.5 w-3.5" />}
+        {checked && <Check className="h-4 w-4" />}
       </span>
     </Button>
   );
@@ -709,6 +709,14 @@ export function GcodeViewer({
           onChange={(event) => selectLayer(Number(event.target.value))}
           className="toolpath-layer-slider"
         />
+        <p className="text-xs text-muted-foreground">
+          {uiText("viewer.calculatedLayers", { count: data.totalLayers })}
+          {data.declaredLayers !== null && data.declaredLayers !== data.totalLayers && (
+            <span className="block">
+              {uiText("viewer.declaredLayers", { count: data.declaredLayers })}
+            </span>
+          )}
+        </p>
         {toggle(uiText("This layer"), onlyCurrentLayer, setOnlyCurrentLayer)}
       </section>
       {data.features.length > 0 && (
@@ -800,8 +808,9 @@ export function GcodeViewer({
               size="sm"
               aria-label={uiText("Fit to view")}
               onClick={() => {
-                localControls.current?.fit();
-                setCameraPreset("isometric");
+                const preset = cameraPreset ?? "isometric";
+                localControls.current?.setView(preset);
+                setCameraPreset(preset);
               }}
             >
               {uiText("Fit")}

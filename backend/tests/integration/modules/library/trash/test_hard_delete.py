@@ -45,6 +45,7 @@ from app.db.models import (
     PrintPhoto,
     PrintRequestJob,
     PrintRequestState,
+    RevisionProject,
 )
 from app.modules.derivatives import producers
 from app.modules.library import multipart_models, part_options, trash
@@ -63,6 +64,7 @@ from tests.factories import (
     build_printer,
     build_stored_file,
     build_stored_print_photo,
+    build_stored_revision_project,
     build_user,
     detached_collection,
     detached_file,
@@ -166,6 +168,29 @@ class TestHardDeleteFile:
         process_storage_delete_intents()
 
         assert db_session.exec(select(PrintPhoto.id)).all() == [kept_id]
+        assert not storage.exists(gone)
+        assert storage.exists(stays)
+
+    def test_removes_only_its_own_project(self, db_session: Session, storage) -> None:
+        model = build_model(db_session, "projects")
+        doomed, kept = (
+            build_stored_file(db_session, storage, model, filename=f"{name}.gcode")
+            for name in ("doomed", "kept")
+        )
+        gone, stays = (
+            storage.revision_project_key(project.file_id, project.filename)
+            for project in (
+                build_stored_revision_project(db_session, storage, revision)
+                for revision in (doomed, kept)
+            )
+        )
+        kept_id = kept.id
+
+        trash.hard_delete_file(db_session, doomed)
+        db_session.commit()
+        process_storage_delete_intents()
+
+        assert db_session.exec(select(RevisionProject.file_id)).all() == [kept_id]
         assert not storage.exists(gone)
         assert storage.exists(stays)
 

@@ -12,8 +12,11 @@ import { BedLabelSetting } from "../label-setting";
 
 const PRINTER = { id: 8, name: "Bench printer", operator_release_required: true };
 const LABEL = "/api/v1/printers/8/bed-label";
-const made = (path: string, access: BedLabelAccess = "label") =>
-  json({ path, access, created_at: "2026-12-29T10:00:00Z" } satisfies BedLabel);
+const made = (
+  path: string,
+  access: BedLabelAccess = "label",
+  photo_access: BedLabel["photo_access"] = "hidden",
+) => json({ path, access, photo_access, created_at: "2026-12-29T10:00:00Z" } satisfies BedLabel);
 const OPEN = { name: /^Anyone with the label/ };
 const ACCOUNT = { name: /^Only people who sign in/ };
 
@@ -137,9 +140,30 @@ describe("BedLabelSetting", () => {
 
     await waitFor(() =>
       expect(requestsWithMethod("POST")).toEqual([
-        { method: "POST", url: LABEL, body: JSON.stringify({ access }) },
+        { method: "POST", url: LABEL, body: JSON.stringify({ access, photo_access: "hidden" }) },
       ]),
     );
+  });
+
+  it("changes photo visibility without replacing the label or its login rule", async () => {
+    const { requestsWithMethod, route } = await openDialog({
+      [`GET ${LABEL}`]: made("/bed/k3y", "account"),
+    });
+    expect(await screen.findByRole("radio", { name: "Hidden" })).toBeChecked();
+    route({ [`PATCH ${LABEL}`]: made("/bed/k3y", "account", "label") });
+    const share = screen.getByRole("radio", { name: "Anyone who can open this label" });
+    await userEvent.click(share);
+    await waitFor(() => expect(share).toBeEnabled());
+    expect(share).toBeChecked();
+    expect(screen.getByRole("radio", ACCOUNT)).toBeChecked();
+    expect(requestsWithMethod("PATCH")).toEqual([
+      {
+        method: "PATCH",
+        url: LABEL,
+        body: JSON.stringify({ access: "account", photo_access: "label" }),
+      },
+    ]);
+    expect(requestsWithMethod("POST")).toHaveLength(0);
   });
 
   it("asks for an account from now on without another label", async () => {
@@ -151,7 +175,11 @@ describe("BedLabelSetting", () => {
 
     await waitFor(() => expect(screen.getByRole("radio", ACCOUNT)).toBeChecked());
     expect(requestsWithMethod("PATCH")).toEqual([
-      { method: "PATCH", url: LABEL, body: JSON.stringify({ access: "account" }) },
+      {
+        method: "PATCH",
+        url: LABEL,
+        body: JSON.stringify({ access: "account", photo_access: "hidden" }),
+      },
     ]);
     expect(code).toBeVisible();
   });
@@ -179,7 +207,7 @@ describe("BedLabelSetting", () => {
 
     await waitFor(() =>
       expect(requestsWithMethod("POST").map(({ body }) => body)).toEqual([
-        JSON.stringify({ access: "account" }),
+        JSON.stringify({ access: "account", photo_access: "hidden" }),
       ]),
     );
   });
