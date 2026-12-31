@@ -55,6 +55,7 @@ class McpPrinterOperation(StrEnum):
     READ = "read"
     QUEUE = "queue"
     CONTROL = "control"
+    CAMERA = "camera"
 
 
 @dataclass(frozen=True)
@@ -110,7 +111,7 @@ _API_KEY_OPERATION = EndpointDeclaration[ApiKeyOperation]("_api_key_operation")
 _MCP_PRINTER_OPERATION = EndpointDeclaration[McpPrinterOperation](
     "_mcp_printer_operation"
 )
-_MCP_LIBRARY_READ = EndpointDeclaration[Literal[True]]("_mcp_library_read")
+_MCP_LIBRARY_OPERATION = EndpointDeclaration[ApiKeyOperation]("_mcp_library_operation")
 _MCP_DASHBOARDS = EndpointDeclaration[Literal[True]]("_mcp_dashboards")
 _MCP_ADMINISTRATION = EndpointDeclaration[Literal[True]]("_mcp_administration")
 
@@ -127,7 +128,12 @@ def allow_scoped_api_key(operation: ApiKeyOperation) -> Callable[[Endpoint], End
 
 def allow_mcp_library_read(endpoint: Endpoint) -> Endpoint:
     """Expose a Library read to delegated assistants without changing API key grants."""
-    _MCP_LIBRARY_READ.declare(endpoint, True)
+    _MCP_LIBRARY_OPERATION.declare(endpoint, ApiKeyOperation.READ)
+    return endpoint
+
+
+def allow_mcp_upload(endpoint: Endpoint) -> Endpoint:
+    _MCP_LIBRARY_OPERATION.declare(endpoint, ApiKeyOperation.UPLOAD)
     return endpoint
 
 
@@ -204,9 +210,9 @@ def get_token_payload(
     delegated = delegated_mcp_identity.get()
     if delegated is not None:
         endpoint = request.scope.get("endpoint")
-        operation = _API_KEY_OPERATION.declared_by(endpoint)
-        if _MCP_LIBRARY_READ.declared_by(endpoint):
-            operation = ApiKeyOperation.READ
+        operation = _MCP_LIBRARY_OPERATION.declared_by(
+            endpoint
+        ) or _API_KEY_OPERATION.declared_by(endpoint)
         printer_operation = _MCP_PRINTER_OPERATION.declared_by(endpoint)
         admin = delegated.administration and _MCP_ADMINISTRATION.declared_by(endpoint)
         dashboards = delegated.dashboards and _MCP_DASHBOARDS.declared_by(endpoint)
@@ -226,7 +232,8 @@ def get_token_payload(
             if admin
             else "read"
             if operation == ApiKeyOperation.READ
-            or printer_operation == McpPrinterOperation.READ
+            or printer_operation
+            in {McpPrinterOperation.READ, McpPrinterOperation.CAMERA}
             else "write",
         }
     if token is not None and token.startswith(SCOPED_API_KEY_PREFIX):

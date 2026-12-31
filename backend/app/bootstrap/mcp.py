@@ -38,6 +38,7 @@ from app.bootstrap.mcp_library import (
     register_discovery_tools,
     register_home_tools,
 )
+from app.bootstrap.mcp_monitoring import register_monitoring_tools
 from app.bootstrap.mcp_organization import (
     register_batch_tools,
     register_multipart_tools,
@@ -58,6 +59,7 @@ from app.core.security import (
 from app.modules.administration.mcp_access import is_mcp_resource
 from app.modules.identity.mcp_oauth import (
     ADMIN_SCOPE,
+    CAMERA_SCOPE,
     CONSENT_PATH,
     DASHBOARDS_SCOPE,
     EDIT_SCOPE,
@@ -82,6 +84,11 @@ See https://www.printstash.org/en/docs/guides/mcp-clients/ for setup and workflo
 - After slicing a Model, add the G-code with upload_revision, or prepare_revision_upload above 2 MiB. The revision needs a test print. Only a person can mark it known good in PrintStash.
 - To reorganize a library, inspect its collections and tags before proposing a structure. Use preview_batch_change for bulk moves or tag edits, show the affected models, then call apply_batch_change after the user confirms.
 - Use list_storage_connections to find an existing connection before attaching a remote library. Use check_printstash_update to compare versions and consult the deployment guide for the operator's upgrade steps. Applying an upgrade requires authorized deployment access.
+- Use get_fleet_overview for what is printing and what needs a person. Scheduled checks use list_print_alerts, following every page. Never retry a print with an unknown outcome automatically.
+- Use get_loaded_filament for spools in printers and get_filament_inventory for restocking. Report unknown amounts as unknown.
+- For multiple copies use plan_print_batch. Show the file, printer, runs, start time and bed release requirements. Call queue_print_batch only after explicit confirmation and reuse the request UUID on retry.
+- Only inspect a camera at the user's request. Use list_printer_cameras then get_camera_snapshot. A single image cannot prove a print is safe.
+- Use import_model_url for public URLs, then get_import_status. Report when browser capture or review is needed.
 - Use list_printers and list_print_queue to identify the printer and print Job. Compare planned and reported spools with get_print_job_spools. Enqueue only a sliced revision and reuse the request UUID if the response is lost. For live control, use the active Job ID and confirm the requested action with the user.
 - For what can print now, use find_printable_now. Offer items with no reasons first and state the reasons of the others.
 - For the cheapest tested G-code, use get_print_options with a Model ID and target printer. Compare the same cost basis and check pieces per run. Use get_artifact_cost for saved per-piece estimates and get_print_statistics for vault-wide history. Report any missing cost or compatibility data.
@@ -96,6 +103,7 @@ LIBRARY_OPERATIONS = {
 }
 PRINTER_OPERATIONS = {
     PRINTER_READ_SCOPE: McpPrinterOperation.READ,
+    CAMERA_SCOPE: McpPrinterOperation.CAMERA,
     PRINTER_QUEUE_SCOPE: McpPrinterOperation.QUEUE,
     PRINTER_CONTROL_SCOPE: McpPrinterOperation.CONTROL,
 }
@@ -196,6 +204,7 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         return response
 
     register_printer_tools(server, request)
+    register_monitoring_tools(server, request)
     register_home_tools(
         server, request, config.issuer, lambda: _identity(current_token()).user_id
     )

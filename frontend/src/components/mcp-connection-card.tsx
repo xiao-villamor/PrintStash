@@ -1,6 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
 import { SettingsCard, SettingsEmptyRow } from "@/components/settings-card";
-import { CopyField } from "@/components/settings/copy-field";
+import { CopyField, CopyMessageRow } from "@/components/settings/copy-field";
 import { McpAccessRow, McpAddressButton } from "@/components/settings/mcp-access-row";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
@@ -11,6 +11,7 @@ import {
   CHATGPT_MCP_GUIDE,
   MCP_GUIDE,
   claudeConnectorUrl,
+  isCloudMcpAddress,
   useMcpConnection,
 } from "@/lib/mcp-setup";
 
@@ -74,6 +75,15 @@ function ConnectionRows({ url, admin }: { url: string; admin: boolean }) {
         detail={uiText("Needs an address ChatGPT can reach, or a secure tunnel.")}
         link={{ href: CHATGPT_MCP_GUIDE, label: uiText("Setup guide") }}
       />
+      {isCloudMcpAddress(url) && (
+        <CopyMessageRow
+          label={uiText("mcp.muse.name")}
+          detail={uiText("mcp.muse.detail")}
+          value={uiText("mcp.muse.message", { url })}
+          copyLabel={uiText("mcp.muse.copy")}
+          failed={uiText("Could not copy.")}
+        />
+      )}
       <AssistantRow
         name={uiText("Claude Code and Codex")}
         detail={uiText("Connect from a computer that can reach this PrintStash.")}

@@ -15,6 +15,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from app.core.security import ApiKeyOperation, DelegatedMCPIdentity
+from app.db.models import InboxImportIntent
 from app.modules.identity.mcp_upload import (
     UPLOAD_TICKET_HEADER,
     issue_revision_ticket,
@@ -79,6 +80,8 @@ def register_upload_tools(
         if ApiKeyOperation.UPLOAD not in principal.operations:
             raise ToolError("The OAuth connection requires printstash:upload.")
         return principal
+
+    _register_url_imports(server, request)
 
     @server.tool(annotations=ADDS)
     async def upload_model(
@@ -201,3 +204,49 @@ def register_upload_tools(
     ) -> dict[str, object]:
         """Check the result of an upload from the current account."""
         return (await request("GET", f"jobs/{job_id}")).json()
+
+
+def _register_url_imports(
+    server: MCPServer[object], request: Callable[..., Awaitable[Response]]
+) -> None:
+    def import_status(response: Response) -> dict[str, object]:
+        item = response.json()
+        return {
+            key: item[key]
+            for key in (
+                "id",
+                "state",
+                "on_ready",
+                "review_reason",
+                "target_collection_id",
+                "resulting_model_id",
+                "resulting_multipart_model_id",
+                "error_code",
+                "completion",
+            )
+        }
+
+    @server.tool(annotations=ADDS)
+    async def import_model_url(
+        url: Annotated[str, Field(min_length=1, max_length=2048)],
+        on_ready: InboxImportIntent = InboxImportIntent.REVIEW,
+        collection_id: ModelId | None = None,
+    ) -> dict[str, object]:
+        """Save a public model URL to Pending Imports. Default review leaves selection to a person. For an explicit import, pass on_ready='import' and a destination ID from search_collections. Never send credentials. Authenticated downloads may need the browser extension. Check get_import_status before claiming success."""
+        if on_ready == InboxImportIntent.IMPORT and collection_id is None:
+            raise ToolError("Choose a destination collection before importing.")
+        response = await request(
+            "POST",
+            "inbox",
+            json={
+                "url": url,
+                "on_ready": on_ready.value,
+                "collection_id": collection_id,
+            },
+        )
+        return import_status(response)
+
+    @server.tool(annotations=READS)
+    async def get_import_status(item_id: ModelId) -> dict[str, object]:
+        """Read the current account's Pending Import by id. Review items in PrintStash."""
+        return import_status(await request("GET", f"inbox/{item_id}"))

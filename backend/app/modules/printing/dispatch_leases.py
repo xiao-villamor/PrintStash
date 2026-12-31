@@ -744,6 +744,11 @@ def _queue_would_print_next(printer: Printer) -> bool:
     )
 
 
+def needs_bed_release(printer: Printer) -> bool:
+    """Whether a managed print's part keeps the next one off this printer's bed."""
+    return printer.operator_release_required or printer.provider in MONITORING_PROVIDERS
+
+
 def hold_bed(job: PrintJob, printer: Printer | None, *, part_left: bool) -> None:
     """Keep the next print off a bed that an ended one may still occupy.
 
@@ -763,10 +768,7 @@ def hold_bed(job: PrintJob, printer: Printer | None, *, part_left: bool) -> None
         job.state in TERMINAL
         and job.operator_gate_state is OperatorGateState.NOT_REQUIRED
         and printer is not None
-        and (
-            printer.operator_release_required
-            or printer.provider in MONITORING_PROVIDERS
-        )
+        and needs_bed_release(printer)
         and (job.source == "vault" or (part_left and _queue_would_print_next(printer)))
     ):
         job.operator_gate_state = OperatorGateState.PENDING
