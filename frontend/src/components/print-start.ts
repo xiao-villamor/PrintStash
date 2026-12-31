@@ -11,6 +11,7 @@ const BUSY_STATES = new Set(["cancelling", "attention", "busy"]);
 const REFUSED_BEFORE_START = new Set([
   "printer_not_ready",
   "printer_busy",
+  "bed_release_required",
   "printer_did_not_answer",
   "printer_file_not_visible",
   "printer_file_list_too_large",

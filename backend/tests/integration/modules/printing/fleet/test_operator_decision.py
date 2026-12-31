@@ -22,10 +22,14 @@ the printer, so the only answer it accepts is release.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import (
+    DispatchResolution,
     File,
     OperatorGateState,
     Printer,
@@ -34,6 +38,7 @@ from app.db.models import (
     RestoreHoldReason,
     User,
 )
+from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
 from app.modules.printing import fleet
 from tests.factories import build_print_job, build_printer
 
@@ -146,6 +151,144 @@ class TestOperatorDecision:
         # printer has nothing to act on and must not report success.
         with pytest.raises(fleet.FleetError, match="printer_not_found"):
             fleet.operator_decision(db_session, int(orphan.id), "release", operator)
+
+
+class TestTwoPrintsOnOneBed:
+    """Nothing prints over a part, so a later print shows that the first is gone."""
+
+    @pytest.fixture
+    def printed(self, db_session: Session, gated_printer: Printer, artifact: File):
+        """A print that ran for half an hour, starting some hours ago."""
+
+        def _printed(hours_ago: float, **overrides):
+            began = utcnow() - timedelta(hours=hours_ago)
+            return build_print_job(
+                db_session,
+                artifact,
+                **{
+                    "printer": gated_printer,
+                    "state": PrintJobState.COMPLETED,
+                    "started_at": began,
+                    "finished_at": began + timedelta(minutes=30),
+                    "operator_gate_state": OperatorGateState.PENDING,
+                    **overrides,
+                },
+            )
+
+        return _printed
+
+    @staticmethod
+    def _waiting(session: Session, printer: Printer) -> bool:
+        snapshot = fleet.build_routing_snapshot(session)
+        return printer.id in snapshot.pending_release_ids
+
+    def test_releasing_the_latest_frees_a_printer_left_with_two_releases(
+        self, db_session: Session, operator: User, gated_printer: Printer, printed
+    ) -> None:
+        """Earlier versions asked for a release after each of the two prints."""
+        first, latest = printed(3), printed(1)
+
+        fleet.operator_decision(db_session, int(latest.id), "release", operator)
+
+        db_session.refresh(first)
+        assert first.operator_gate_state is OperatorGateState.NOT_REQUIRED
+        assert first.operator_decided_at is None
+        assert not self._waiting(db_session, gated_printer)
+
+    def test_releasing_the_first_leaves_the_latest_waiting(
+        self, db_session: Session, operator: User, gated_printer: Printer, printed
+    ) -> None:
+        first, latest = printed(3), printed(1)
+
+        fleet.operator_decision(db_session, int(first.id), "release", operator)
+
+        db_session.refresh(latest)
+        assert latest.operator_gate_state is OperatorGateState.PENDING
+        assert self._waiting(db_session, gated_printer)
+
+    def test_releasing_the_latest_keeps_a_deliberate_hold(
+        self, db_session: Session, operator: User, gated_printer: Printer, printed
+    ) -> None:
+        first, latest = printed(3), printed(1)
+        fleet.operator_decision(db_session, int(first.id), "hold", operator)
+
+        fleet.operator_decision(db_session, int(latest.id), "release", operator)
+
+        db_session.refresh(first)
+        db_session.refresh(gated_printer)
+        assert first.operator_gate_state is OperatorGateState.HELD
+        assert gated_printer.drain_mode is True
+
+    def test_holding_the_latest_settles_nothing_else(
+        self, db_session: Session, operator: User, printed
+    ) -> None:
+        first, latest = printed(3), printed(1)
+
+        fleet.operator_decision(db_session, int(latest.id), "hold", operator)
+
+        db_session.refresh(first)
+        assert first.operator_gate_state is OperatorGateState.PENDING
+
+    def test_releasing_the_latest_keeps_a_restored_job_waiting(
+        self, db_session: Session, operator: User, printed
+    ) -> None:
+        restored = printed(
+            3,
+            state=PrintJobState.QUEUED,
+            started_at=None,
+            finished_at=None,
+            operator_gate_state=OperatorGateState.NOT_REQUIRED,
+            hold_reason=RestoreHoldReason.RESTORED,
+        )
+
+        fleet.operator_decision(db_session, int(printed(1).id), "release", operator)
+
+        db_session.refresh(restored)
+        assert restored.hold_reason is RestoreHoldReason.RESTORED
+
+    @pytest.mark.parametrize("resolution", ["cancelled", "failed"])
+    def test_closing_a_later_print_asks_for_one_release(
+        self, db_session: Session, operator: User, printed, resolution: str
+    ) -> None:
+        first = printed(3)
+        latest = printed(
+            1,
+            state=PrintJobState.PRINTING,
+            finished_at=None,
+            operator_gate_state=OperatorGateState.NOT_REQUIRED,
+        )
+
+        fleet.resolve_active_job(db_session, int(latest.id), resolution, operator)
+
+        db_session.refresh(first)
+        db_session.refresh(latest)
+        assert (first.operator_gate_state, latest.operator_gate_state) == (
+            OperatorGateState.NOT_REQUIRED,
+            OperatorGateState.PENDING,
+        )
+
+    def test_confirming_that_a_later_print_happened_asks_for_one_release(
+        self, db_session: Session, operator: User, printed
+    ) -> None:
+        """Nobody saw it start, so only the time of the command dates it."""
+        first = printed(3)
+        latest = printed(
+            1,
+            state=PrintJobState.FAILED,
+            error=DISPATCH_OUTCOME_UNKNOWN,
+            started_at=None,
+            start_requested_at=utcnow() - timedelta(hours=1),
+            operator_gate_state=OperatorGateState.NOT_REQUIRED,
+        )
+
+        fleet.resolve_dispatch(db_session, latest, DispatchResolution.PRINTED, operator)
+
+        db_session.refresh(first)
+        db_session.refresh(latest)
+        assert (first.operator_gate_state, latest.operator_gate_state) == (
+            OperatorGateState.NOT_REQUIRED,
+            OperatorGateState.PENDING,
+        )
 
 
 class TestRestoredJob:

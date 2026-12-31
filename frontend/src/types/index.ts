@@ -163,6 +163,7 @@ export type {
   PrinterFileRead,
   PrinterCreate,
   PrinterUpdate,
+  EarlierAttemptRead,
   PrintJobRead,
   SendToPrinter,
   StartPrinterFile,

@@ -41,7 +41,55 @@ export function mergeSnapshot(previous: PrinterSnapshot, patch: PrinterSnapshot)
   return out;
 }
 
-type PrintStats = NonNullable<PrinterSnapshot["print_stats"]> & ProviderJsonObject;
+export type PrintStats = NonNullable<PrinterSnapshot["print_stats"]> & ProviderJsonObject;
+
+const PRINT_IDENTITY = [
+  "filename",
+  "run_id",
+  "run_started_at",
+  "external_task_id",
+  "external_subtask_id",
+  "external_project_id",
+] as const;
+
+const BETWEEN_PRINTS: ReadonlySet<string | undefined> = new Set([
+  "standby",
+  "idle",
+  "ready",
+  "complete",
+  "cancelled",
+  "error",
+  "failed",
+  "shutdown",
+]);
+
+function clockRestarted(previous: PrintStats, current: PrintStats) {
+  return (
+    previous.print_duration != null &&
+    current.print_duration != null &&
+    current.print_duration < previous.print_duration
+  );
+}
+
+/** Whether a report settles which print is on the machine. `busy` or `cancelling` do not. */
+export function tellsPrintsApart({ state }: PrintStats) {
+  return activePrintState(state) !== null || BETWEEN_PRINTS.has(state);
+}
+
+/**
+ * Whether the machine now runs a different print from the one it last told apart. An identity
+ * missing on either side proves nothing: a sparse report leaves out what did not change.
+ */
+export function startsAnotherPrint(previous: PrintStats, current: PrintStats) {
+  if (activePrintState(current.state) === null) return false;
+  return (
+    BETWEEN_PRINTS.has(previous.state) ||
+    PRINT_IDENTITY.some(
+      (key) => previous[key] != null && current[key] != null && previous[key] !== current[key],
+    ) ||
+    clockRestarted(previous, current)
+  );
+}
 
 /**
  * Whether the reports describe another print or another state of it. The fields match the
@@ -50,17 +98,7 @@ type PrintStats = NonNullable<PrinterSnapshot["print_stats"]> & ProviderJsonObje
  */
 export function printChanged(previous: PrintStats, current: PrintStats) {
   return (
-    [
-      "state",
-      "filename",
-      "run_id",
-      "run_started_at",
-      "external_task_id",
-      "external_subtask_id",
-      "external_project_id",
-    ].some((key) => previous[key] !== current[key]) ||
-    (previous.print_duration != null &&
-      current.print_duration != null &&
-      current.print_duration < previous.print_duration)
+    ["state", ...PRINT_IDENTITY].some((key) => previous[key] !== current[key]) ||
+    clockRestarted(previous, current)
   );
 }

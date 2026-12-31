@@ -70,9 +70,6 @@ THERMAL_COLUMNS = (
     integer("bed_heatup_seconds"),
 )
 
-# One terminal print_jobs row, keyed by id. Metadata and the thermal summary
-# contribute at most one row each. A null state marks a tombstone; the nullable
-# physical payload can represent it without manufacturing values.
 PRINT_FACT = (
     *IDENTITY_COLUMNS,
     integer("printer_id"),
@@ -94,6 +91,7 @@ PRINT_FACT = (
     integer("requested_by"),
     timestamp("created_at"),
     timestamp("finished_at"),
+    boolean("elapsed_known"),
     integer("actual_duration_s"),
     measure("filament_used_g"),
     measure("progress"),
@@ -119,6 +117,7 @@ PRINT_FACT = (
     measure("production_material_per_kg"),
     string("production_rate_currency"),
     string("failure_category"),
+    timestamp("dispatch_ended_at"),
 )
 
 # Coverage is counted in slots of this length, the interval every sample had

@@ -44,6 +44,7 @@ import {
 } from "@/lib/catalog-panels";
 import {
   formatMeasure,
+  measureFormat,
   measureMetric,
   measureValue,
   panelTitle,
@@ -145,7 +146,6 @@ function TrendBody({
   const scope = panelScope(panel);
   const current = useSeries(metric, windows?.current, step, scope);
   const previous = useSeries(metric, windows?.previous, step, scope, comparing);
-  const format = (value: number) => formatMeasure(panel.measure, value, currency);
   const formatBucket = bucketFormatter(step);
   const label = panelTitle(panel);
   return (
@@ -160,6 +160,11 @@ function TrendBody({
         const prior =
           comparing && previous.data && "rows" in previous.data ? previous.data.rows : null;
         const data = points(rows, panel.measure, step, windows?.current, prior);
+        const format = measureFormat(
+          panel.measure,
+          data.flatMap((point) => [point.current, point.previous]),
+          currency,
+        );
         return panel.chart === "bars" ? (
           <BarsChart
             data={data}
@@ -249,7 +254,11 @@ function FigureBody({
                   height="fill"
                   ticks={3}
                   step={step}
-                  formatValue={format}
+                  formatValue={measureFormat(
+                    panel.measure,
+                    daily.map((point) => point.current),
+                    currency,
+                  )}
                   formatBucket={bucketFormatter(step)}
                   allowDecimals={
                     panel.measure !== "completed_prints" && panel.measure !== "failed_prints"

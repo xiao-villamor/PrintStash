@@ -1,8 +1,4 @@
-import {
-  blockedReasonText,
-  routingHold,
-  waitingForPrinter,
-} from "@/features/printers/routing-hold";
+import { blockedReasonText, routingHold, queuedWait } from "@/features/printers/routing-hold";
 import { jobTitle, reportedTitle } from "@/lib/queue-job-name";
 import { queueHoldLabel } from "@/lib/queue-holds";
 import { routingLayout, type StationKind } from "./fleet-routing-layout";
@@ -296,7 +292,7 @@ export function RoutingMap({
     const rule = "rule-" + job.id;
     const lane = index + Number(activeRoute);
     const machine = printers.find((printer) => printer.id === job.printer_id);
-    const waiting = job.hold_reason ? null : waitingForPrinter(job.blocked_reason, machine);
+    const waiting = job.hold_reason ? null : queuedWait(job, machine);
     node(id, lane, {
       kind: "job",
       title: jobTitle(job),
@@ -315,7 +311,7 @@ export function RoutingMap({
           ? uiText("queue.goesTo", { printer: machine.name })
           : strategyLabel(job.routing_strategy)),
       detail: waiting?.detail ?? ruleDetail(job, machine),
-      held: !!(job.hold_reason || job.blocked_reason),
+      held: !!(job.hold_reason || job.blocked_reason || waiting),
     });
   });
   rows.forEach((row, index) => {
@@ -363,6 +359,7 @@ export function RoutingMap({
   );
   const selectedPrinter = rows.find((row) => selected === "printer-" + row.printer_id);
   const selectedMachine = printers.find((p) => p.id === selectedJob?.printer_id);
+  const selectedWait = selectedJob && queuedWait(selectedJob, selectedMachine);
   const canConnect = (c: Pick<Connection, "source" | "target">) =>
     visible.some((j) => "job-" + j.id === c.source) &&
     printers.some((p) => p.access.can_print && "printer-" + p.id === c.target);
@@ -517,16 +514,17 @@ export function RoutingMap({
                 <dd>{selectedMachine?.name ?? uiText("Unassigned")}</dd>
                 <dt>{uiText("Priority")}</dt>
                 <dd>{knownUiText(selectedJob.priority ?? "normal")}</dd>
-                {(selectedJob.hold_reason || selectedJob.blocked_reason) && (
+                {(selectedJob.hold_reason || selectedJob.blocked_reason || selectedWait) && (
                   <>
                     <dt>{uiText("Status")}</dt>
                     <dd>
                       {selectedJob.hold_reason
                         ? queueHoldLabel(selectedJob.hold_reason)
-                        : blockedReasonText(
+                        : (selectedWait?.detail ??
+                          blockedReasonText(
                             selectedJob.blocked_reason ?? "",
                             selectedMachine?.status,
-                          )}
+                          ))}
                     </dd>
                   </>
                 )}

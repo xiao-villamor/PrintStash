@@ -37,7 +37,7 @@ import {
   type PrinterSummary,
   type Window,
 } from "@/lib/statistics-overview";
-import { changeText, hoursText } from "@/lib/statistics-readings";
+import { changeText, hoursText, weightText } from "@/lib/statistics-readings";
 import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
 import "./fleet-comparison.css";
 
@@ -160,7 +160,7 @@ export function OverviewSummary({
       },
       {
         label: uiText("Filament"),
-        value: kgNow === null ? null : `${formatNumber(kgNow, { maximumFractionDigits: 2 })} kg`,
+        value: kgNow === null ? null : weightText(kgNow),
         change: change(kgNow, comparing ? total(filamentBefore ?? [], "filament_kg") : null),
         better: "neither",
         series: daily(filament ?? [], window, "filament_kg", 0),

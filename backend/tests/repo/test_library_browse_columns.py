@@ -55,6 +55,8 @@ POST_V6_TELEMETRY_FIELDS = {
         "start_confirmed_at",
         "start_mode",
         "start_requested_at",
+        "start_time_known",
+        "finish_time_known",
     },
 }
 

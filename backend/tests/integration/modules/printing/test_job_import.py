@@ -1130,6 +1130,146 @@ class TestPrinterWideImport:
         assert job.energy_kwh == pytest.approx(0.42)
 
 
+class TestEndToldByTheHistory:
+    """The history knows when a print ended that PrintStash heard of too late."""
+
+    LATE = timedelta(hours=2)
+
+    @pytest.fixture
+    def late(self, db_session, gcode, printer, make_print_job):
+        """A print closed when the connection came back, not when it ended."""
+
+        def build(**overrides) -> PrintJob:
+            fields = {
+                "state": PrintJobState.COMPLETED,
+                "source": "vault",
+                "provider_started_at": _instant(FIRST_START),
+                "started_at": _instant(FIRST_START),
+                "finished_at": _instant(FIRST_END) + self.LATE,
+            }
+            return make_print_job(gcode, printer=printer, **{**fields, **overrides})
+
+        return build
+
+    @pytest.mark.parametrize(
+        "ahead", [timedelta(hours=-6), timedelta(), timedelta(hours=6)]
+    )
+    def test_corrects_an_end_recorded_late(self, db_session, printer, late, ahead):
+        """The length of the run is kept, whatever hour the printer shows."""
+        job = late(
+            started_at=_instant(FIRST_START) - ahead,
+            finished_at=_instant(FIRST_END) - ahead + self.LATE,
+        )
+        run = replace(_provider_run(), total_duration_s=600.0)
+
+        _sync(db_session, printer, [run])
+
+        ended = db_session.get_one(PrintJob, job.id)
+        assert ended.finished_at == _instant(FIRST_END) - ahead
+
+    def test_takes_the_end_of_a_history_without_wall_time(
+        self, db_session, printer, late
+    ):
+        """OctoPrint's length leaves the pauses out, but its end does not."""
+        job = late()
+
+        _sync(db_session, printer, [_provider_run(print_duration_s=300.0)])
+
+        assert db_session.get_one(PrintJob, job.id).finished_at == _instant(FIRST_END)
+
+    @pytest.mark.parametrize(
+        ("recorded", "run"),
+        [
+            pytest.param({}, {"end": None}, id="no-end"),
+            pytest.param({}, {"cut_short": True}, id="cut-short"),
+            pytest.param({"source": "manual"}, {}, id="logged-by-a-person"),
+            pytest.param({"state": PrintJobState.CANCELLED}, {}, id="cancelled-here"),
+            pytest.param(
+                {"finished_at": _instant(FIRST_END + 10)}, {}, id="within-tolerance"
+            ),
+            pytest.param(
+                {"finished_at": _instant(FIRST_END - 60)}, {}, id="recorded-earlier"
+            ),
+        ],
+    )
+    def test_keeps_the_recorded_end(self, db_session, printer, late, recorded, run):
+        job = late(**recorded)
+        kept = job.finished_at
+
+        _sync(db_session, printer, [_provider_run(**run)])
+
+        assert db_session.get_one(PrintJob, job.id).finished_at == kept
+
+    @pytest.mark.parametrize(
+        "late_by", [timedelta(hours=48), timedelta(seconds=10)], ids=["late", "close"]
+    )
+    def test_makes_an_unproven_end_known(self, db_session, printer, late, late_by):
+        """The run it tells of is charged for its own ten minutes, not an estimate."""
+        job = late(
+            finished_at=_instant(FIRST_END) + late_by,
+            finish_time_known=False,
+            production_rates={
+                "currency": "EUR",
+                "machine_per_hour": 6,
+                "material_per_kg": None,
+                "slicer_seconds": 7200,
+                "slicer_grams": None,
+            },
+        )
+
+        _sync(db_session, printer, [_provider_run()])
+
+        ended = db_session.get_one(PrintJob, job.id)
+        attempt = db_session.exec(
+            select(ProductionAttempt).where(ProductionAttempt.job_id == job.id)
+        ).one()
+        assert ended.finished_at == _instant(FIRST_END)
+        assert ended.elapsed_known and attempt.elapsed_known
+        assert ended.production_cost["machine"] == 1
+        assert ended.actual_duration_s is None
+
+    @pytest.mark.parametrize(
+        "run", [{"end": None}, {"cut_short": True}], ids=["no-end", "cut-short"]
+    )
+    def test_leaves_an_end_unproven_that_it_does_not_tell(
+        self, db_session, printer, late, run
+    ):
+        job = late(finish_time_known=False)
+
+        _sync(db_session, printer, [_provider_run(**run)])
+
+        assert not db_session.get_one(PrintJob, job.id).elapsed_known
+
+    @pytest.mark.parametrize(
+        ("run", "known"),
+        [
+            pytest.param({}, True, id="whole"),
+            pytest.param({"end": None}, False, id="no-end"),
+            pytest.param({"cut_short": True}, False, id="cut-short"),
+        ],
+    )
+    def test_a_run_only_the_history_saw_is_known_by_its_own_times(
+        self, db_session, printer, run, known
+    ):
+        _sync(db_session, printer, [_provider_run(**run)])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert job.elapsed_known is known
+
+    @pytest.mark.parametrize("clock", [timedelta(hours=-6), timedelta(hours=6)])
+    def test_ignores_an_end_outside_the_print(self, db_session, printer, late, clock):
+        """Without a wall time only the clock tells, and this one is wrong."""
+        job = late(
+            started_at=_instant(FIRST_START) + clock,
+            finished_at=_instant(FIRST_END) + clock + self.LATE,
+        )
+        kept = job.finished_at
+
+        _sync(db_session, printer, [_provider_run()])
+
+        assert db_session.get_one(PrintJob, job.id).finished_at == kept
+
+
 class TestBedOfTheLastRun:
     """A print nobody saw end leaves its part until something shows otherwise.
 
@@ -1182,6 +1322,40 @@ class TestBedOfTheLastRun:
         [job] = _printer_attempts(db_session, printer)
         assert job.operator_gate_state is OperatorGateState.PENDING
         assert result.holds_bed_as == job.id
+
+    @pytest.mark.parametrize(
+        ("gate", "asked"),
+        [
+            (OperatorGateState.PENDING, OperatorGateState.NOT_REQUIRED),
+            (OperatorGateState.HELD, OperatorGateState.PENDING),
+            (OperatorGateState.RELEASED, OperatorGateState.PENDING),
+        ],
+    )
+    def test_an_older_print_ended_late_leaves_the_later_answer(
+        self, db_session, gcode, printer, make_print_job, recorded, gate, asked
+    ):
+        """Only a release still awaited covers both prints, whatever the clocks say."""
+        older = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            source="vault",
+            started_at=_instant(FIRST_START),
+        )
+        later = recorded(
+            printer,
+            SECOND_START,
+            SECOND_END,
+            provider_started_at=_instant(SECOND_START),
+            operator_gate_state=gate,
+        )
+
+        _sync(db_session, printer, [_provider_run()])
+
+        older = db_session.get_one(PrintJob, older.id)
+        assert older.state is PrintJobState.COMPLETED
+        assert older.operator_gate_state is asked
+        assert db_session.get_one(PrintJob, later.id).operator_gate_state is gate
 
     def test_only_the_newest_of_several_holds_it(self, db_session, printer):
         _sync(
@@ -1422,7 +1596,7 @@ class TestBedOfTheLastRun:
             OperatorGateState.RELEASED,
         ]
 
-    def test_a_newer_run_leaves_the_hold_of_a_print_printstash_sent(
+    def test_a_newer_run_takes_over_the_hold_of_a_print_printstash_sent(
         self, db_session, printer, recorded
     ):
         recorded(
@@ -1435,7 +1609,10 @@ class TestBedOfTheLastRun:
 
         _sync(db_session, printer, [_provider_run(SECOND_START, SECOND_END)])
 
-        assert self._gates(db_session, printer) == [OperatorGateState.PENDING] * 2
+        assert self._gates(db_session, printer) == [
+            OperatorGateState.NOT_REQUIRED,
+            OperatorGateState.PENDING,
+        ]
 
     def test_a_run_whose_job_was_deleted_still_replaces_the_older_one(
         self, db_session, printer, recorded

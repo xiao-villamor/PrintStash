@@ -2,9 +2,10 @@
 
 from collections.abc import Collection, Sequence
 
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.db.models import OperatorGateState, PrinterRole, PrintJob, User
+from app.db.scopes import live
 from app.db.stored_ids import stored_id
 from app.modules.identity import printer_rbac
 from app.modules.printing import cameras, print_photos, print_reviews
@@ -36,6 +37,22 @@ class JobOutcomeFields(PrintReviewFields):
     finish_photo_id: int | None
     progress: float
     is_print: bool
+
+
+def page_for_printer(
+    session: Session, printer_id: int, *, job_id: int | None, offset: int, limit: int
+) -> Sequence[PrintJob]:
+    stmt = select(PrintJob).where(
+        PrintJob.printer_id == printer_id,
+        live(PrintJob),
+    )
+    if job_id is not None:
+        stmt = stmt.where(PrintJob.id == job_id)
+    return session.exec(
+        stmt.order_by(col(PrintJob.created_at).desc(), col(PrintJob.id))
+        .offset(offset)
+        .limit(limit)
+    ).all()
 
 
 def for_printer(

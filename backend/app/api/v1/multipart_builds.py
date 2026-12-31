@@ -1,5 +1,7 @@
 """Manufacturing history and explicit physical results for multipart compositions."""
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlmodel import Session, col, select
 
@@ -32,17 +34,22 @@ router = APIRouter(prefix="/multipart-builds", tags=["multipart-builds"])
 @router.get("", response_model=list[BuildRead])
 def list_builds(
     archived: bool = False,
+    include_archived: Annotated[
+        bool, Query(description="List archived builds together with the active ones.")
+    ] = False,
     multipart_model_id: int | None = None,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ):
-    query = select(MultipartBuild).where(
-        col(MultipartBuild.archived_at).is_not(None)
-        if archived
-        else col(MultipartBuild.archived_at).is_(None)
-    )
+    query = select(MultipartBuild)
+    if not include_archived:
+        query = query.where(
+            col(MultipartBuild.archived_at).is_not(None)
+            if archived
+            else col(MultipartBuild.archived_at).is_(None)
+        )
     if multipart_model_id is not None:
         query = query.where(MultipartBuild.multipart_model_id == multipart_model_id)
     if not user.is_superuser:
@@ -58,7 +65,7 @@ def list_builds(
         .offset(offset)
         .limit(limit)
     ).all()
-    return [builds.read(session, user, row) for row in rows]
+    return builds.read_all(session, user, rows)
 
 
 @router.post(

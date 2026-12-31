@@ -385,8 +385,11 @@ class PrinterHub:
         return None if log is None else log.entries()
 
     def _initial_snapshot(self, printer_id: int) -> tuple[dict, datetime] | None:
+        connected = (
+            printer_id in self._status_connections and printer_id in self.snapshots
+        )
         with self._session_factory.scoped_session() as session:
-            return observations.latest(session, printer_id)
+            return observations.latest(session, printer_id, connected=connected)
 
     async def detach(self, printer_id: int, ws: MessageSink) -> None:
         await self.bus.unsubscribe(self._channel(printer_id), ws)

@@ -232,6 +232,34 @@ class TestBedRelease:
         ]
         await bench.assert_waits_for_release(waiting[0]["id"], following)
 
+    @pytest.mark.parametrize("watched", [True, False], ids=["watched", "history"])
+    async def test_one_release_clears_a_bed_two_prints_used(
+        self, bench, work_engine, watched
+    ):
+        """Whoever starts the second print has already taken the first part away."""
+        first = await bench.enqueue("First plate")
+        following = await bench.enqueue("Next plate")
+        assert await _dispatch() == first
+        await bench.report()
+        bench.finish_print()
+        await bench.report()
+        assert [row["id"] for row in await bench.beds_waiting()] == [first]
+
+        bench.device.sim.speed = 1.0
+        bench.device.start("made-at-the-printer.gcode")
+        if watched:
+            await bench.report()
+            bench.finish_print()
+            await bench.report()
+        else:
+            bench.finish_print()
+            history_sync.request_for(get_session_factory(), bench.printer_id)
+            work_engine.drain()
+
+        [waiting] = await bench.beds_waiting()
+        assert waiting["remote_filename"] == "made-at-the-printer.gcode"
+        await bench.assert_waits_for_release(waiting["id"], following)
+
     async def test_waits_after_a_print_made_while_printstash_was_away(
         self, bench, work_engine
     ):

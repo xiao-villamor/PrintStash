@@ -11,6 +11,7 @@ from sqlalchemy import and_, case, delete, false, func, inspect, literal, or_, u
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
@@ -50,6 +51,7 @@ from app.modules.printing.printer_provider import (
     routing_capabilities,
 )
 from app.modules.printing.production_costing import restore_launch_cost
+from app.modules.printing.start_schedule import BED_NOT_RELEASED
 
 DISPATCH_LEASE_MAX_AGE = timedelta(minutes=30)
 START_OBSERVATION_MAX_AGE = timedelta(minutes=1)
@@ -560,6 +562,7 @@ def begin_start(
             if admitted is not None:
                 begin_write(session, immediate=True)
                 production_attempts.lock_printer(session, admitted.printer_id)
+                require_released_bed(session, admitted.printer_id)
             if not _lock_uploading(session, attempt):
                 raise ProviderError(OUTCOME_UNKNOWN, code=OUTCOME_UNKNOWN)
             job = session.get_one(PrintJob, attempt.job_id, populate_existing=True)
@@ -675,6 +678,7 @@ def confirm_start(session: Session, job_id: int, requested_at: datetime) -> bool
             started_at=case(
                 (uploading, literal(now, columns.started_at.type)), else_=started_at
             ),
+            start_time_known=uploading | col(PrintJob.start_time_known),
             error=None,
             retryable=False,
             blocked_reason=None,
@@ -749,7 +753,57 @@ def needs_bed_release(printer: Printer) -> bool:
     return printer.operator_release_required or printer.provider in MONITORING_PROVIDERS
 
 
-def hold_bed(job: PrintJob, printer: Printer | None, *, part_left: bool) -> None:
+def _stored(moment: datetime) -> datetime:
+    return ensure_utc(moment).replace(tzinfo=None)
+
+
+def _awaited_releases(printer_id: int | None) -> SelectOfScalar[PrintJob]:
+    return select(PrintJob).where(
+        PrintJob.printer_id == printer_id, PENDING_RELEASE_PREDICATE, live(PrintJob)
+    )
+
+
+def require_released_bed(session: Session, printer_id: int) -> None:
+    """Refuse a direct start while a person still has to clear the bed.
+
+    The queue waits by itself. A bed an operator deliberately holds drains the queue
+    and leaves a direct start to that person.
+    """
+    if session.exec(_awaited_releases(printer_id).limit(1)).first() is not None:
+        raise OperationError(BED_NOT_RELEASED, kind=ErrorKind.CONFLICT)
+
+
+def withdraw_earlier_holds(session: Session, job: PrintJob) -> None:
+    """Withdraw the releases awaited for prints that ended before *job* began.
+
+    Nothing prints over a part, so the bed was cleared for *job*, and its own release
+    answers for all of them. What an operator already decided stays.
+    """
+    began = job.started_at or job.start_requested_at
+    if began is None:
+        return
+    earlier = _awaited_releases(job.printer_id).where(
+        col(PrintJob.id) != job.id, col(PrintJob.finished_at) <= _stored(began)
+    )
+    for replaced in session.exec(earlier.with_for_update()).all():
+        replaced.operator_gate_state = OperatorGateState.NOT_REQUIRED
+        replaced.updated_at = utcnow()
+        session.add(replaced)
+
+
+def _later_print_awaits_release(session: Session, job: PrintJob) -> bool:
+    if job.finished_at is None:
+        return False
+    later = _awaited_releases(job.printer_id).where(
+        col(PrintJob.id) != job.id,
+        col(PrintJob.started_at) >= _stored(job.finished_at),
+    )
+    return session.exec(later.limit(1)).first() is not None
+
+
+def hold_bed(
+    session: Session, job: PrintJob, printer: Printer | None, *, part_left: bool
+) -> None:
     """Keep the next print off a bed that an ended one may still occupy.
 
     Every path that ends a managed print which reached the printer calls this,
@@ -763,6 +817,8 @@ def hold_bed(job: PrintJob, printer: Printer | None, *, part_left: bool) -> None
     still be there (``part_left``): PrintStash saw it running, or
     ``hold_bed_of_last_run`` found nothing that cleared the bed since. A run that
     replaced it shows that somebody cleared the bed.
+
+    One bed waits for one release: that of the latest print on it.
     """
     if (
         job.state in TERMINAL
@@ -770,8 +826,10 @@ def hold_bed(job: PrintJob, printer: Printer | None, *, part_left: bool) -> None
         and printer is not None
         and needs_bed_release(printer)
         and (job.source == "vault" or (part_left and _queue_would_print_next(printer)))
+        and not _later_print_awaits_release(session, job)
     ):
         job.operator_gate_state = OperatorGateState.PENDING
+        withdraw_earlier_holds(session, job)
 
 
 def bed_used_since(session: Session, job: PrintJob) -> bool:
@@ -934,7 +992,7 @@ def hold_bed_of_last_run(
         or _cleared_since(session, job, run)
     ):
         return False
-    hold_bed(job, printer, part_left=True)
+    hold_bed(session, job, printer, part_left=True)
     session.add(job)
     return job.operator_gate_state is OperatorGateState.PENDING
 

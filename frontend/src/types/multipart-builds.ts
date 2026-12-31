@@ -1,6 +1,14 @@
-import type { RoutingStrategy } from "./printers";
+import type { PrintJobState, RoutingStrategy } from "./printers";
 import type { CollectionRole } from "./models";
 
+export interface MultipartBuildJob {
+  printer_id: number | null;
+  printer_name: string | null;
+  target_group: string | null;
+  blocked_reason: string | null;
+  hold_reason: string | null;
+  error: string | null;
+}
 export interface MultipartBuildAttempt {
   id: number;
   job_id: number | null;
@@ -9,11 +17,12 @@ export interface MultipartBuildAttempt {
   planned_units: number;
   valid_units: number | null;
   suggested_valid_units: number;
-  state: string;
+  state: PrintJobState | "unavailable";
   version: number;
+  job: MultipartBuildJob | null;
 }
 /** What no longer matches the facts the plan was made against. */
-export type MultipartBuildPlanChange = "remaining" | "revision" | "printer";
+export type MultipartBuildPlanChange = "remaining" | "revision" | "printer" | "group";
 /** How a person chose to print what a part still needs. */
 export interface MultipartBuildPlan {
   units_per_job: number;
@@ -22,6 +31,7 @@ export interface MultipartBuildPlan {
   revision_id: number;
   strategy: RoutingStrategy;
   printer_id: number | null;
+  target_group: string | null;
   changes: MultipartBuildPlanChange[];
 }
 export interface MultipartBuildPart {

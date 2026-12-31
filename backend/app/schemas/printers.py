@@ -526,6 +526,15 @@ class TunePrinter(BaseModel):
         return self
 
 
+class EarlierAttemptRead(BaseModel):
+    """Where a retried job failed before; the reader sees only their printers."""
+
+    printer_id: int | None
+    printer_name: str | None
+    error: str | None
+    failed_at: UtcInstant
+
+
 class PrintJobRead(BaseModel):
     id: int
     printer_id: Optional[int]
@@ -543,6 +552,9 @@ class PrintJobRead(BaseModel):
         description="Whether a print began. A file that was only sent also completes."
     )
     progress: float
+    elapsed_known: bool = Field(
+        description="Whether finished_at - started_at is how long it printed."
+    )
     actual_duration_s: int | None = None
     production_cost: JobProductionCost | None = None
     source: str
@@ -589,6 +601,11 @@ class PrintJobRead(BaseModel):
     requested_by: Optional[int]
     batch_id: Optional[int] = None
     copy_index: Optional[int] = None
+    batch_quantity: int | None = Field(
+        default=None, description="How many copies the whole batch has."
+    )
+    waits_for_maintenance_until: UtcInstant | None = None
+    earlier_attempts: list[EarlierAttemptRead] = Field(default_factory=list)
     priority: JobPriority = JobPriority.NORMAL
     target_group: Optional[str] = None
     compatibility_policy: CompatibilityPolicy = CompatibilityPolicy.SAFE

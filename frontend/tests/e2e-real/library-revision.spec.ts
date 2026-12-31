@@ -60,4 +60,72 @@ test.describe("library revision", () => {
       await page.screenshot({ animations: "disabled", path: test.info().outputPath("dialog.png") });
     });
   });
+
+  test("keeps one still dialog while its code downloads", async ({ page }) => {
+    const name = `slow-dialog-${Date.now()}`;
+    await withInspectorModel(page, page.request, name, async (model) => {
+      const other = await addRevision(
+        page,
+        model.modelId,
+        {
+          name: `${name}-B.gcode`,
+          mimeType: "text/plain",
+          buffer: Buffer.from(gcodeFor(`${name}-B`)),
+        },
+        { revision_label: "Candidate" },
+      );
+      const code = Promise.withResolvers<void>();
+      await page.route(/\/send-to-buttons[^/]*$/, async (route) => {
+        await code.promise;
+        await route.continue();
+      });
+      await page.goto(`/models/${model.modelId}?tab=revisions&revision=${other.id}`);
+      await collapseNavigationSidebar(page);
+      const prepare = page.getByRole("button", { name: "Prepare print", exact: true });
+      await prepare.click();
+      const dialog = page.getByRole("dialog", { name: "Prepare print", exact: true });
+      await expect(dialog).toHaveCSS("opacity", "1");
+      await expect(dialog.locator('[aria-busy="true"]')).toBeVisible();
+      const reserved = await dialog.boundingBox();
+      await page.screenshot({ path: test.info().outputPath("waiting.png") });
+
+      const frames = await page.evaluateHandle(() => {
+        const seen: { opacity: number[]; box: number[] }[] = [];
+        let frame: number;
+        const sample = () => {
+          const panel = document.querySelector("[role=dialog]");
+          const layers = [panel?.previousElementSibling, panel].filter((layer) => layer != null);
+          const { x, y, width, height } = panel?.getBoundingClientRect() ?? new DOMRect();
+          seen.push({
+            opacity: layers.map((layer) => Number(getComputedStyle(layer).opacity)),
+            box: [x, y, width, height],
+          });
+          frame = requestAnimationFrame(sample);
+        };
+        sample();
+        return () => {
+          cancelAnimationFrame(frame);
+          return seen;
+        };
+      });
+      code.resolve();
+      await expect(dialog.getByRole("button", { name: "Revision", exact: true })).toContainText(
+        "Rev 2",
+      );
+      await expect(dialog).toHaveCSS("opacity", "1");
+      const seen = await frames.evaluate((stop) => stop());
+      await frames.dispose();
+      await page.screenshot({ path: test.info().outputPath("ready.png") });
+      await test.info().attach("frames", { body: JSON.stringify(seen) });
+
+      expect(new Set(seen.map(({ opacity }) => opacity.join()))).toEqual(new Set(["1,1"]));
+      expect(new Set(seen.map(({ box }) => box.join()))).toEqual(
+        new Set([[reserved?.x, reserved?.y, reserved?.width, reserved?.height].join()]),
+      );
+      expect(await dialog.evaluate((panel) => panel.contains(document.activeElement))).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(prepare).toBeFocused();
+    });
+  });
 });

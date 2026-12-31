@@ -1,19 +1,22 @@
 /**
  * Getting files into the library through the browser.
  *
- * Six shapes that fail differently: an asymmetric model whose viewer capture must be
+ * Seven shapes that fail differently: an asymmetric model whose viewer capture must be
  * real, a mesh-only model (the mesh must land as the source), a BGCODE model (the binary
  * container must reach the existing metadata parser), a bulk upload (all jobs and
- * thumbnails must finish), a bulk upload whose connection drops (it waits and imports each
- * file once), and an upload into a chosen collection. The bulk case catches
+ * thumbnails must finish), a bulk upload of plain and binary G-codes (each its own Model), a bulk
+ * upload whose connection drops (it waits and imports each file once), and an upload
+ * into a chosen collection. The bulk case catches
  * a queue that reports success while a render is still missing.
  */
 import { test, expect } from "./helpers";
+import type { ModelListItem, ModelRead } from "@/types";
 import { selectModelDetailTab } from "../model-detail-navigation";
 import {
   openModelPage,
   bgcodeFor,
   createCollectionViaVault,
+  gcodeFor,
   modelCard,
   selectUploadCollection,
   stlFor,
@@ -346,6 +349,73 @@ test.describe("uploads", () => {
     expect(thumbnailResponses.length).toBeGreaterThanOrEqual(3);
   });
 
+  test("bulk upload turns mixed G-code formats into independent Models", async ({ page }) => {
+    const collection = `e2e-gcodes-${Date.now()}`;
+    const names = ["left", "middle", "right"].map((part) => `${collection}-${part}`);
+    const [left, middle, right] = names;
+    const files = [
+      {
+        name: `${left}.gcode`,
+        mimeType: "text/x.gcode",
+        buffer: Buffer.from(gcodeFor(left)),
+      },
+      {
+        name: `${middle}.bgcode`,
+        mimeType: "application/octet-stream",
+        buffer: bgcodeFor(middle),
+      },
+      {
+        name: `${right}.gcode`,
+        mimeType: "text/x.gcode",
+        buffer: Buffer.from(gcodeFor(right)),
+      },
+    ];
+    await createCollectionViaVault(page, collection);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Upload", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Upload model" });
+    await dialog.getByRole("tab", { name: "Bulk", exact: true }).click();
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      dialog.getByRole("button", { name: "Choose files", exact: true }).click(),
+    ]);
+    await chooser.setFiles(files);
+    for (const { name } of files)
+      await expect(dialog.getByRole("button", { name: `Remove ${name}` })).toBeVisible();
+    await selectUploadCollection(page, dialog, collection);
+    await dialog.getByRole("button", { name: "Upload 3 models" }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole("button", { name: "Notifications" }).click();
+    for (const { name } of files) {
+      const task = page.getByText(`Upload ${name}`, { exact: true }).locator("..");
+      await expect(task.getByText("completed", { exact: true })).toBeVisible({ timeout: 60_000 });
+    }
+
+    await page.goto(`/?c=${encodeURIComponent(collection)}`);
+    for (const name of names) await expect(modelCard(page, name)).toHaveCount(1);
+    const listed = await page.request.get("/api/v1/models", { params: { collection } });
+    expect(listed.ok()).toBe(true);
+    const models: ModelListItem[] = await listed.json();
+    const stored = await Promise.all(
+      models.map(async ({ id }) => {
+        const detail: ModelRead = await (await page.request.get(`/api/v1/models/${id}`)).json();
+        return [
+          detail.name,
+          detail.files.map(({ file_type, original_filename, metadata }) => [
+            file_type,
+            original_filename,
+            metadata?.material_type ?? null,
+          ]),
+        ];
+      }),
+    );
+    expect(stored.toSorted()).toEqual([
+      [left, [["gcode", `${left}.gcode`, null]]],
+      [middle, [["gcode", `${middle}.bgcode`, "PETG"]]],
+      [right, [["gcode", `${right}.gcode`, null]]],
+    ]);
+  });
+
   test("a bulk upload imports every file once after a lost connection", async ({ page }) => {
     const collection = `e2e-offline-${Date.now()}`;
     const names = [0, 1, 2].map((index) => `${collection}-part-${index}`);
@@ -454,7 +524,28 @@ test.describe("completed upload results", () => {
       .locator('input[accept=".stl,.3mf,.obj,.glb,.gltf,.ply,.3dm,.fbx,.step,.stp,.dxf,.ctb,.goo"]')
       .setInputFiles(file);
     await page.getByRole("textbox", { name: "Model name", exact: true }).fill(requested);
+    const libraryModels = async () => {
+      const response = await page.request.get("/api/v1/models");
+      expect(response.ok()).toBe(true);
+      const models: ModelListItem[] = await response.json();
+      return models.map((model) => [model.id, model.name]);
+    };
+    const before = await libraryModels();
+    expect(before).toContainEqual([modelId, name]);
+    const uploads: string[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === "/api/v1/artifact-uploads"
+      )
+        uploads.push(request.url());
+    });
     await page.getByRole("button", { name: /upload to library/i }).click();
+    const review = page.getByRole("dialog", { name: "Already in your Library" });
+    await expect(review.getByText(name, { exact: true })).toBeVisible();
+    expect(uploads).toEqual([]);
+    expect(await libraryModels()).toEqual(before);
+    await review.getByRole("button", { name: "Use existing Model", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     const completion = page.locator("[data-sonner-toast]").filter({
       hasText: "Saved to an existing Model. Open it to review files and revisions.",
@@ -464,8 +555,12 @@ test.describe("completed upload results", () => {
       "aria-expanded",
       "false",
     );
+    expect(uploads).toHaveLength(1);
+    expect(await libraryModels()).toEqual(before);
+    const origin = new URL(page.url());
     await completion.getByRole("button", { name: "Open Model", exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/models/${modelId}$`));
+    const returning = new URLSearchParams({ return: origin.pathname + origin.search });
+    await expect(page).toHaveURL(`/models/${modelId}?${returning}`);
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Notifications" }).click();
     const duplicate = page

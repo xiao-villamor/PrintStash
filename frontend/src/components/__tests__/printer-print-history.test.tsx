@@ -1,6 +1,6 @@
 /** A printer's history opens on a printer, puts its weakest revisions first and names its failure causes. */
 import "@testing-library/jest-dom/vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -8,6 +8,7 @@ import { PrinterPrintHistory } from "@/components/printer-print-history";
 import { aPrinter } from "@/test-support/factories";
 import { reading } from "@/test-support/readings";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
+import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 
 const HISTORY = "/api/v1/models/stats/prints/printers/4";
 const CAUSES = "GET /api/v1/analytics/metrics/failures_by_category";
@@ -128,6 +129,29 @@ describe("PrinterPrintHistory", () => {
       ]),
     );
   });
+
+  it("counts a corrected cause once the statistics catch up", async () => {
+    const socket: EventSocket = {
+      onopen: null,
+      onclose: null,
+      onmessage: null,
+      send() {},
+      close() {},
+    };
+    setEventSocketFactory(async () => socket);
+    let category = "unknown";
+    renderHistory({ [CAUSES]: () => json({ rows: [cause(category, 1)] }) });
+    const causes = within(await screen.findByRole("region", { name: "Failure causes" }));
+    expect(await causes.findByRole("listitem")).toHaveTextContent("Unknown");
+
+    category = "firmware_error";
+    act(() => socket.onmessage?.({ data: '{"type":"analytics_changed"}' }));
+
+    await waitFor(
+      () => expect(causes.getByRole("listitem")).toHaveTextContent("Firmware error1of 1"),
+      { timeout: 4000 },
+    );
+  }, 10_000);
 
   describe("asking how a print came out", () => {
     const QUESTION = "Did it come out well?";

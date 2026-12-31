@@ -2,7 +2,15 @@
 
 ## Unreleased
 
+**After updating, PrintStash rebuilds print analytics once.** Some statistics
+panels may be unavailable while the rebuild runs. Your print history is preserved.
+For older prints without a measured duration or reliable start and finish times,
+the history may now show **Not recorded**. Closed receipts stay unchanged.
+
 ### Added
+
+- **Builds.** Restrict automatic routing to a printer group and keep that choice in saved plans and copies. [Builds](docs/multipart-builds.md#queue-pieces-and-confirm-results)
+- **Bulk upload.** Select several G-code files to create a separate Model for each. [Uploads](docs/vault-maintenance-and-capture.md#upload-several-g-code-files)
 
 - **Files you already have.** Uploading a file the Library already holds asks first: use the existing Model, restore it from Trash, or go back. [Uploads](docs/vault-maintenance-and-capture.md#upload-a-file-you-already-have)
 - **Drafts of guides.** Leaving a guide with unsaved changes asks whether to save them, and a draft is offered again for 30 days if the browser closed. [Edit a guide](docs/vault-maintenance-and-capture.md#edit-a-guide)
@@ -104,9 +112,12 @@
 - **Partial imports.** An import with failed files says **Partially completed**, and a retry resumes only those files. Empty files are refused before the upload.
 - **Failed previews.** Settings counts files and failed operations apart and lists them by file.
 - **Covers.** A Model keeps a valid cover when the file it came from is moved to Trash and restored.
+- **Print history.** PrintStash recognizes the last movements after an OctoPrint completion so they do not count as another print. You can find photos from dismissed failure alerts on the corresponding job.
+- **Print queue.** Direct starts respect bed release. The queue keeps the selected destination, shows the full batch size and explains maintenance waits and earlier dispatch failures.
+- **Statistics.** Completed prints use measured time first, then a reliable start and finish, then the slicer estimate. Time spent waiting to reconnect after a print ends no longer counts as printing. Small filament amounts are easier to compare, and the utilization and maintenance panels handle the full history.
 - **Files sent to a printer.** They read **Sent to printer** in the history, not as a print.
 - **Cancelled prints.** A print cancelled right after it starts is recorded once. Duplicates already in the history stay there.
-- **Silent printers.** The printer page shows the age of the last reading when a printer has sent nothing for two minutes, instead of **Live**.
+- **Silent printers.** When updates stop, the printer page shows the age of the last reading after about 20 seconds during an active or paused print, or two minutes when idle.
 - **Exported sets.** The result says how many of the requested pieces are in the 3MF, and its name says when parts are missing.
 - **Aligned versions.** Comparing design versions says how far a turned part really moved.
 - **Cost reports.** A report opened from a dashboard keeps its dates, time zone, currency and amount after a reload.

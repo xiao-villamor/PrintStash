@@ -33,6 +33,7 @@ from app.db.models import (
     FileType,
     MaterialSource,
     Model,
+    OperatorGateState,
     Printer,
     PrinterDispatchLease,
     PrinterFile,
@@ -53,6 +54,7 @@ from tests.factories import (
     build_file,
     build_material_slot,
     build_model,
+    build_print_job,
     build_printer,
     build_printer_file,
     grant_collection_role,
@@ -2150,3 +2152,144 @@ class TestStartPrinterFile:
 
         assert response.status_code == 409, response.text
         assert response.json()["detail"] == "operation_not_supported_for_provider"
+
+
+@pytest.mark.usefixtures("moonraker_that_has_not_printed")
+class TestStartOnAnUnreleasedBed:
+    """A part on the bed stops every start, not only the queue's."""
+
+    @pytest.fixture
+    def printer(self, db_session: Session) -> Printer:
+        return build_printer(db_session, operator_release_required=True)
+
+    @pytest.fixture
+    def sent(self, monkeypatch) -> AsyncMock:
+        start = AsyncMock(return_value={"result": "ok"})
+        monkeypatch.setattr(MoonrakerProvider, "start", start)
+        return start
+
+    @pytest.fixture
+    def finished(self, db_session: Session):
+        """A finished print, and what was said about the bed after it."""
+
+        def _finished(printer: Printer, gate: OperatorGateState, **overrides):
+            model = build_model(db_session)
+            artifact = build_file(db_session, model, file_type=FileType.GCODE)
+            return build_print_job(
+                db_session,
+                artifact,
+                printer=printer,
+                state=PrintJobState.COMPLETED,
+                source="vault",
+                started_at=utcnow() - timedelta(hours=2),
+                finished_at=utcnow() - timedelta(hours=1),
+                operator_gate_state=gate,
+                **overrides,
+            )
+
+        return _finished
+
+    @staticmethod
+    def _start(client, headers, printer):
+        return client.post(
+            f"/api/v1/printers/{printer.id}/start",
+            json={"remote_filename": "next.gcode"},
+            headers=headers,
+        )
+
+    def test_refuses_until_the_bed_is_released(
+        self, client, auth_headers, db_session, printer, finished, sent
+    ):
+        job = finished(printer, OperatorGateState.PENDING)
+
+        refused = self._start(client, auth_headers, printer)
+
+        assert (refused.status_code, refused.json()) == (
+            409,
+            {"detail": "bed_release_required"},
+        )
+        sent.assert_not_awaited()
+        assert db_session.exec(select(PrintJob.id)).all() == [job.id]
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+
+        released = client.post(
+            f"/api/v1/fleet/queue/{job.id}/operator-decision",
+            json={"action": "release"},
+            headers=auth_headers,
+        )
+        assert released.status_code == 200, released.text
+        started = self._start(client, auth_headers, printer)
+
+        assert started.status_code == 200, started.text
+        sent.assert_awaited_once()
+
+    @pytest.mark.parametrize(
+        ("gate", "overrides"),
+        [
+            pytest.param(OperatorGateState.NOT_REQUIRED, {}, id="never-asked"),
+            pytest.param(OperatorGateState.RELEASED, {}, id="released"),
+            pytest.param(OperatorGateState.HELD, {}, id="held"),
+            pytest.param(
+                OperatorGateState.PENDING, {"deleted_at": utcnow()}, id="trashed"
+            ),
+        ],
+    )
+    def test_starts_when_no_release_is_awaited(
+        self,
+        client,
+        auth_headers,
+        db_session,
+        printer,
+        finished,
+        sent,
+        gate,
+        overrides,
+    ):
+        job = finished(printer, gate, **overrides)
+
+        started = self._start(client, auth_headers, printer)
+
+        assert started.status_code == 200, started.text
+        sent.assert_awaited_once()
+        db_session.expire_all()
+        assert db_session.get_one(PrintJob, job.id).operator_gate_state is gate
+
+    def test_starts_while_another_printer_waits(
+        self, client, auth_headers, db_session, printer, finished, sent
+    ):
+        finished(build_printer(db_session), OperatorGateState.PENDING)
+
+        started = self._start(client, auth_headers, printer)
+
+        assert started.status_code == 200, started.text
+        sent.assert_awaited_once()
+
+    def test_refuses_a_bed_filled_while_the_printer_was_asked(
+        self, client, auth_headers, db_session, printer, finished, sent, monkeypatch
+    ):
+        """Another print can end between the first check and the command."""
+        ask = MoonrakerProvider.last_run
+        printer_id = printer.id
+
+        async def last_run(provider):
+            finished(db_session.get_one(Printer, printer_id), OperatorGateState.PENDING)
+            return await ask(provider)
+
+        monkeypatch.setattr(MoonrakerProvider, "last_run", last_run)
+
+        refused = self._start(client, auth_headers, printer)
+
+        assert (refused.status_code, refused.json()) == (
+            409,
+            {"detail": "bed_release_required"},
+        )
+        sent.assert_not_awaited()
+        assert db_session.exec(select(PrinterDispatchLease)).all() == []
+        attempt = db_session.exec(
+            select(PrintJob).where(PrintJob.source == "external")
+        ).one()
+        assert (attempt.state, attempt.error, attempt.started_at) == (
+            PrintJobState.FAILED,
+            "bed_release_required",
+            None,
+        )

@@ -33,13 +33,21 @@ from app.core.security import (
 )
 from app.db.models import (
     FileType,
+    OperatorGateState,
     PrinterRole,
     PrintJob,
     PrintJobState,
 )
 from app.modules.printing.printer_jobs import PrinterJobError
-from app.modules.printing.printer_provider import ProviderError
-from tests.factories import build_file, build_model, build_printer
+from app.modules.printing.printer_provider import MoonrakerProvider, ProviderError
+from app.modules.storage.storage_backend.runtime import get_backend
+from tests.factories import (
+    a_gcode_artifact,
+    build_file,
+    build_model,
+    build_print_job,
+    build_printer,
+)
 
 
 @pytest.fixture
@@ -854,3 +862,63 @@ class TestSendToPrinter:
 
         # Uploading a file to keep it on the machine is not printing it.
         assert checked == []
+
+
+@pytest.mark.usefixtures("moonraker_that_has_not_printed")
+class TestSendToAnUnreleasedBed:
+    @pytest.fixture
+    def printer(self, db_session: Session):
+        printer = build_printer(db_session, operator_release_required=True)
+        build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "On the bed"),
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            source="vault",
+            operator_gate_state=OperatorGateState.PENDING,
+        )
+        return printer
+
+    @pytest.fixture
+    def provider(self, monkeypatch):
+        calls = SimpleNamespace(
+            upload=AsyncMock(return_value="next.gcode"),
+            start=AsyncMock(return_value={"result": "ok"}),
+        )
+        monkeypatch.setattr(MoonrakerProvider, "upload", calls.upload)
+        monkeypatch.setattr(MoonrakerProvider, "start", calls.start)
+        return calls
+
+    @pytest.mark.parametrize(
+        ("start_print", "status", "uploads"),
+        [
+            pytest.param(True, 409, 0, id="send-to-print"),
+            pytest.param(False, 200, 1, id="only-send"),
+        ],
+    )
+    def test_the_bed_stops_only_a_print(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        printer,
+        provider,
+        start_print: bool,
+        status: int,
+        uploads: int,
+    ):
+        artifact = a_gcode_artifact(db_session, "Next plate")
+        get_backend().write_bytes(b"G28\n", artifact.path)
+
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/send",
+            headers=auth_headers,
+            json={"file_id": artifact.id, "start_print": start_print},
+        )
+
+        assert response.status_code == status, response.text
+        assert provider.upload.await_count == uploads
+        provider.start.assert_not_awaited()
+        if start_print:
+            assert response.json() == {"detail": "bed_release_required"}
+        assert len(db_session.exec(select(PrintJob)).all()) == 1 + uploads

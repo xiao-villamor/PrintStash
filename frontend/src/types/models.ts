@@ -285,6 +285,7 @@ export interface ModelPrintJobRead extends PrintOutcomeFields {
   fault: Pick<PrinterFault, "code" | "part" | "cause"> | null;
   filament_used_g: number | null;
   actual_duration_s: number | null;
+  elapsed_known?: boolean;
   filament_cost: number | null;
   production_cost?: JobProductionCost | null;
   spool_id: number | null;

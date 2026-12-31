@@ -404,6 +404,47 @@ describe("PrinterTelemetryHistory", () => {
     ).toHaveTextContent(/^printing10 minidle20 min$/);
   });
 
+  describe("the state time of one print", () => {
+    const states: TelemetrySeries["state"] = [
+      { printer_id: 5, starts_at: minute(0), ends_at: minute(8), state: "printing" },
+      { printer_id: 5, starts_at: minute(8), ends_at: minute(12), state: "idle" },
+    ];
+
+    async function openPrint(finished_at: string | null) {
+      renderApp(<PrinterTelemetryHistory printerId={5} />, {
+        at: "/printers/5?tab=telemetry&job=41",
+        routes: {
+          [`GET ${path}`]: json(
+            history({
+              gaps: [],
+              state: states,
+              job: { id: 41, started_at: minute(5), finished_at, summary: null },
+            }),
+          ),
+        },
+      });
+      return within(await screen.findByRole("figure", { name: "Printer state" }));
+    }
+
+    it("leaves out the preparation before the print started", async () => {
+      const state = await openPrint(new Date(Date.parse(minute(5)) + 65_000).toISOString());
+
+      expect(state.getByText((_, element) => element?.tagName === "FIGCAPTION")).toHaveTextContent(
+        /^This print\s*printing\s*1m 5s$/,
+      );
+      expect(state.getAllByRole("listitem")).toHaveLength(1);
+      expect(state.getByRole("listitem")).toHaveTextContent(/printing · .*10:05.*10:06/);
+    });
+
+    it("counts up to now while the print runs", async () => {
+      const state = await openPrint(null);
+
+      expect(state.getByText((_, element) => element?.tagName === "FIGCAPTION")).toHaveTextContent(
+        /printing\s*3m 0s\s*idle\s*4m 0s$/,
+      );
+    });
+  });
+
   it("reads each sensor once in the tooltip, beside its target", () => {
     const at = Date.parse(FROM);
     render(

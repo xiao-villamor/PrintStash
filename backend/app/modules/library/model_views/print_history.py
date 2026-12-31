@@ -177,6 +177,7 @@ def recent_jobs(session: Session, model_id: int) -> list[ModelPrintJobRead]:
             is_print=printed,
             started_at=job.started_at,
             finished_at=job.finished_at,
+            elapsed_known=job.elapsed_known,
             created_at=job.created_at,
             **reproducibility_payload(
                 job,

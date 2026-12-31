@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { printerControlAvailability } from "@/features/printers/controls";
 import { printerKeys, type usePrinterResources } from "@/features/printers/queries";
 import { activePrintState } from "@/features/printers/telemetry";
-import { timeAgo } from "@/lib/format";
+import { formatDuration, parseApiInstant, timeAgo } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { providerLabel } from "@/lib/printer-providers";
 import { useNow } from "@/lib/use-now";
@@ -60,6 +60,7 @@ function headingStatus(
   const saved: PrinterStatus = printer.status;
   if (state === "offline") return "offline";
   if (state === "lost") return "unknown";
+  if (state === "silent") return saved === "offline" ? "offline" : "unknown";
   if (state === "waiting") return saved;
 
   const printState = snapshot.print_stats?.state;
@@ -94,8 +95,13 @@ function headingStatus(
 }
 
 export function LastReading({ at }: { at: string }) {
-  useNow(30_000);
-  return uiText("Last reading {value1}", { value1: timeAgo(at) });
+  const now = useNow(5_000).getTime();
+  const seconds = Math.floor((now - (parseApiInstant(at)?.getTime() ?? now)) / 1000);
+  const age =
+    seconds >= 10 && seconds < 60
+      ? uiText("{value1} ago", { value1: formatDuration(seconds) })
+      : timeAgo(at);
+  return uiText("Last reading {value1}", { value1: age });
 }
 
 /**

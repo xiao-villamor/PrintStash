@@ -11,6 +11,7 @@ from app.modules.analytics.duckdb_state_rollups import (
     has_state_rollups,
 )
 from app.modules.analytics.duckdb_telemetry import sample_seconds
+from app.modules.analytics.layout import ID_LIST, id_list
 from app.modules.analytics.telemetry import TelemetryPrinterState
 
 if TYPE_CHECKING:
@@ -205,6 +206,34 @@ _FLEET_UTILIZATION = (
 )
 
 
+def _has_ledger(engine: "DuckDBPyConnection") -> bool:
+    return (
+        engine.execute(
+            "SELECT 1 FROM information_schema.tables "
+            "WHERE table_schema = 'main' AND table_name = 'printer_telemetry'"
+        ).fetchone()
+        is not None
+    )
+
+
+def first_observation(
+    engine: "DuckDBPyConnection", printer_ids: tuple[int, ...]
+) -> datetime | None:
+    """When the retained telemetry of these printers begins, if any was kept."""
+    if has_state_rollups(engine):
+        column, table = "starts_at", STATE_ROLLUP_TABLE
+    elif _has_ledger(engine):
+        column, table = "sampled_at", "printer_telemetry"
+    else:
+        return None
+    [(first,)] = engine.execute(
+        f"SELECT min({column}) FROM {table} "
+        f"WHERE printer_id IN (SELECT unnest({ID_LIST}))",
+        [id_list(printer_ids)],
+    ).fetchall()
+    return None if first is None else ensure_utc(first)
+
+
 def _read_intervals(
     engine: "DuckDBPyConnection",
     printer_ids: tuple[int, ...],
@@ -222,10 +251,7 @@ def _read_intervals(
     }
     if has_state_rollups(engine):
         observed = _ROLLED_SPANS
-    elif engine.execute(
-        "SELECT 1 FROM information_schema.tables "
-        "WHERE table_schema = 'main' AND table_name = 'printer_telemetry'"
-    ).fetchone():
+    elif _has_ledger(engine):
         observed = _RAW_SPANS.format(seconds=sample_seconds(engine, "t."))
         bindings["lookback"] = timedelta(seconds=LONGEST_SAMPLE_SECONDS)
     else:

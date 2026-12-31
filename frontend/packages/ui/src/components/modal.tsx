@@ -13,6 +13,7 @@ export interface ModalShellProps {
   labelledBy?: string;
   describedBy?: string;
   className?: string;
+  continues?: boolean;
   children: ReactNode;
 }
 
@@ -26,9 +27,10 @@ export function ModalShell({
   labelledBy,
   describedBy,
   className,
+  continues,
   children,
 }: ModalShellProps) {
-  const { mounted, state } = useMountTransition(open, DURATION.fast);
+  const { mounted, state } = useMountTransition(open, DURATION.fast, continues);
   const panelRef = useRef<HTMLDivElement>(null);
   useOverlayBehavior(open, onClose, panelRef);
 
@@ -79,6 +81,7 @@ export interface ModalProps {
   bodyClassName?: string;
   variant?: "default" | "confirmation";
   dismissible?: boolean;
+  continues?: boolean;
 }
 
 export function Modal({
@@ -95,6 +98,7 @@ export function Modal({
   bodyClassName,
   variant = "default",
   dismissible = true,
+  continues,
 }: ModalProps) {
   const titleId = useId();
   const descriptionId = useId();
@@ -117,6 +121,7 @@ export function Modal({
     <ModalShell
       open={open}
       onClose={dismiss}
+      continues={continues}
       labelledBy={labelledBy ?? (title ? titleId : undefined)}
       describedBy={description ? descriptionId : undefined}
       className={cn(

@@ -112,6 +112,11 @@ page and under **Requires attention** on Home. **Not a failure** closes it and
 asks for stronger evidence for the rest of that print. The alert also closes
 when the print ends. Anyone who can control the printer can dismiss it.
 
+To revisit an alert, select the print in the printer’s history. If you have
+camera access, **Failure alert photos** shows the saved image and when the
+alert appeared. You can see when someone dismissed it or whether the print
+ended before anyone responded. Select a thumbnail to open the full image.
+
 While a print is not being watched, the printer's page says why: no camera, the
 camera or the detector does not answer, or the photos are late. PrintStash
 keeps trying, less often while the problem lasts.

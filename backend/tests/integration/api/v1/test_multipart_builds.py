@@ -4,10 +4,13 @@ import pytest
 from sqlmodel import select
 
 from app.db.models import (
+    CollectionRole,
     FileType,
     Model,
     MultipartBuild,
     Printer,
+    PrinterRole,
+    PrinterStatus,
     PrintJob,
     PrintJobState,
 )
@@ -766,6 +769,7 @@ class TestSavePartPlan:
             "revision_id": part["revision_id"],
             "strategy": "manual",
             "printer_id": printer.id,
+            "target_group": None,
             "changes": [],
         }
 
@@ -994,3 +998,350 @@ class TestQueueAgainstCurrentBalance:
 
         assert response.status_code == 201, response.text
         assert response.json()["parts"][0]["unreserved_units"] == 50
+
+
+def _reopen(client, headers, build):
+    response = client.get(f"/api/v1/multipart-builds/{build['id']}", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()["parts"][0]
+
+
+class TestAttemptJob:
+    """History says where each job went and what happened to it."""
+
+    @pytest.fixture
+    def away(self, make_printer):
+        return make_printer(name="P2S", status=PrinterStatus.OFFLINE)
+
+    @pytest.fixture
+    def waiting(self, client, auth_headers, hundred_piece_build, away):
+        queued = client.post(
+            _queue_url(hundred_piece_build),
+            headers=auth_headers,
+            json={
+                "version": hundred_piece_build["version"],
+                "units_per_job": 100,
+                "routing": {"strategy": "manual", "printer_id": away.id},
+            },
+        )
+        assert queued.status_code == 201, queued.text
+        return queued.json()
+
+    def test_a_waiting_attempt_reports_its_printer_with_the_reason(self, waiting, away):
+        attempt = waiting["parts"][0]["attempts"][0]
+
+        assert attempt["state"] == "queued"
+        assert attempt["job"] == {
+            "printer_id": away.id,
+            "printer_name": "P2S",
+            "target_group": None,
+            "blocked_reason": "printer_unavailable",
+            "hold_reason": None,
+            "error": None,
+        }
+
+    def test_an_attempt_follows_its_job_to_another_printer(
+        self, client, auth_headers, waiting, make_printer
+    ):
+        other = make_printer(name="Creality K1")
+        attempt = waiting["parts"][0]["attempts"][0]
+        moved = client.patch(
+            f"/api/v1/fleet/queue/{attempt['job_id']}",
+            headers=auth_headers,
+            json={"strategy": "manual", "printer_id": other.id},
+        )
+        assert moved.status_code == 200, moved.text
+
+        job = _reopen(client, auth_headers, waiting)["attempts"][0]["job"]
+
+        assert (job["printer_id"], job["printer_name"]) == (other.id, "Creality K1")
+        assert job["blocked_reason"] is None
+
+    def test_a_failed_attempt_reports_its_cause(
+        self, client, auth_headers, waiting, db_session
+    ):
+        attempt = waiting["parts"][0]["attempts"][0]
+        job = db_session.get(PrintJob, attempt["job_id"])
+        job.state = PrintJobState.FAILED
+        job.error = "Lost communication with MCU 'mcu'"
+        db_session.add(job)
+        db_session.commit()
+
+        failed = _reopen(client, auth_headers, waiting)["attempts"][0]
+
+        assert failed["state"] == "failed"
+        assert failed["job"]["error"] == "Lost communication with MCU 'mcu'"
+
+    @pytest.mark.parametrize("granted", [False, True])
+    def test_only_a_reader_of_the_printer_sees_the_job(
+        self,
+        client,
+        waiting,
+        away,
+        db_session,
+        make_collection,
+        make_user,
+        headers_for,
+        grant_role,
+        grant_printer_role,
+        granted,
+    ):
+        collection = make_collection("Shared")
+        stored = db_session.get(MultipartBuild, waiting["id"])
+        stored.collection_id = collection.id
+        db_session.add(stored)
+        db_session.commit()
+        member = make_user()
+        grant_role(member, collection)
+        if granted:
+            grant_printer_role(member, away, PrinterRole.VIEW)
+
+        attempt = _reopen(client, headers_for(member), waiting)["attempts"][0]
+
+        assert attempt["state"] == "queued"
+        assert (attempt["job"] is not None) is granted
+
+    def test_a_job_withdrawn_from_the_queue_has_no_destination(
+        self, client, auth_headers, waiting
+    ):
+        attempt = waiting["parts"][0]["attempts"][0]
+        withdrawn = client.delete(
+            f"/api/v1/fleet/queue/{attempt['job_id']}", headers=auth_headers
+        )
+        assert withdrawn.is_success, withdrawn.text
+
+        attempt = _reopen(client, auth_headers, waiting)["attempts"][0]
+
+        assert attempt["state"] == "cancelled"
+        assert attempt["job"] is None
+
+
+class TestListArchivedBuilds:
+    def test_including_archived_builds_keeps_the_active_ones(
+        self, client, auth_headers, build
+    ):
+        original, _ = build
+        base = "/api/v1/multipart-builds"
+        copy = client.post(
+            f"{base}/{original['id']}/duplicate",
+            headers=auth_headers,
+            json={"name": "Archived copy"},
+        ).json()
+        client.patch(
+            f"{base}/{copy['id']}/archive",
+            headers=auth_headers,
+            json={"version": copy["version"], "archived": True},
+        )
+
+        listed = client.get(
+            base, headers=auth_headers, params={"include_archived": True}
+        )
+
+        assert [item["id"] for item in listed.json()] == [copy["id"], original["id"]]
+
+
+class TestQueueToGroup:
+    """A group is a limit: its jobs wait rather than print anywhere else."""
+
+    ROUTING = {"strategy": "least_busy", "target_group": "F31-B"}
+
+    @pytest.fixture
+    def grouped(self, make_printer):
+        return make_printer(name="Neptune 4", group="F31-B")
+
+    @pytest.fixture
+    def outside(self, make_printer):
+        return make_printer(name="Idle K1", group="F31-A")
+
+    @pytest.fixture
+    def planned(self, client, auth_headers, hundred_piece_build, grouped):
+        saved = client.put(
+            _plan_url(hundred_piece_build),
+            headers=auth_headers,
+            json={
+                "version": hundred_piece_build["version"],
+                "units_per_job": 50,
+                "job_count": 2,
+                **self.ROUTING,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        return saved.json()
+
+    def _queue(self, client, headers, build, **routing):
+        return client.post(
+            _queue_url(build),
+            headers=headers,
+            json={
+                "version": build["version"],
+                "units_per_job": 50,
+                "job_count": 1,
+                "routing": {**self.ROUTING, **routing},
+            },
+        )
+
+    def test_pieces_go_to_a_printer_of_the_group(
+        self, client, auth_headers, hundred_piece_build, outside, grouped
+    ):
+        queued = self._queue(client, auth_headers, hundred_piece_build)
+
+        assert queued.status_code == 201, queued.text
+        job = queued.json()["parts"][0]["attempts"][0]["job"]
+        assert (job["printer_id"], job["target_group"]) == (grouped.id, "F31-B")
+
+    def test_pieces_wait_when_only_other_groups_are_free(
+        self, client, auth_headers, hundred_piece_build, outside, grouped, db_session
+    ):
+        grouped.status = PrinterStatus.OFFLINE
+        db_session.add(grouped)
+        db_session.commit()
+
+        queued = self._queue(client, auth_headers, hundred_piece_build)
+
+        assert queued.status_code == 201, queued.text
+        job = queued.json()["parts"][0]["attempts"][0]["job"]
+        assert (job["printer_id"], job["target_group"]) == (None, "F31-B")
+        assert job["blocked_reason"] == "no_eligible_printer"
+
+    def test_reopening_a_build_returns_the_planned_group(
+        self, client, auth_headers, planned
+    ):
+        plan = _reopen(client, auth_headers, planned)["plan"]
+
+        assert (plan["strategy"], plan["target_group"]) == ("least_busy", "F31-B")
+        assert plan["changes"] == []
+
+    def test_queueing_remembers_the_group_for_the_rest(
+        self, client, auth_headers, hundred_piece_build, grouped
+    ):
+        queued = self._queue(client, auth_headers, hundred_piece_build)
+
+        plan = queued.json()["parts"][0]["plan"]
+        assert (plan["target_group"], plan["remaining_units"]) == ("F31-B", 50)
+
+    def test_a_printer_that_automatic_routing_ignores_is_not_planned(
+        self, client, auth_headers, hundred_piece_build, outside
+    ):
+        queued = client.post(
+            _queue_url(hundred_piece_build),
+            headers=auth_headers,
+            json={
+                "version": hundred_piece_build["version"],
+                "units_per_job": 50,
+                "job_count": 1,
+                "routing": {"strategy": "least_busy", "printer_id": outside.id},
+            },
+        )
+
+        assert queued.status_code == 201, queued.text
+        plan = queued.json()["parts"][0]["plan"]
+        assert (plan["strategy"], plan["printer_id"]) == ("least_busy", None)
+
+    def test_duplicating_a_build_keeps_the_group(self, client, auth_headers, planned):
+        copy = client.post(
+            f"/api/v1/multipart-builds/{planned['id']}/duplicate",
+            headers=auth_headers,
+            json={"name": "Second batch"},
+        )
+
+        assert copy.status_code == 201, copy.text
+        assert copy.json()["parts"][0]["plan"]["target_group"] == "F31-B"
+
+    def test_a_group_left_without_printers_stays_in_the_plan(
+        self, client, auth_headers, planned, grouped, db_session
+    ):
+        grouped.group = "F31-C"
+        db_session.add(grouped)
+        db_session.commit()
+
+        plan = _reopen(client, auth_headers, planned)["plan"]
+
+        assert (plan["strategy"], plan["target_group"]) == ("least_busy", "F31-B")
+        assert plan["changes"] == ["group"]
+
+    def test_choosing_every_printer_again_clears_the_group(
+        self, client, auth_headers, planned
+    ):
+        saved = client.put(
+            _plan_url(planned),
+            headers=auth_headers,
+            json={
+                "version": planned["version"],
+                "units_per_job": 50,
+                "job_count": 2,
+                "strategy": "least_busy",
+            },
+        )
+
+        assert saved.json()["parts"][0]["plan"]["target_group"] is None
+
+    @pytest.mark.parametrize(
+        "routing",
+        [
+            pytest.param({"target_group": ""}, id="empty"),
+            pytest.param({"target_group": "   "}, id="blank"),
+            pytest.param({"target_group": "x" * 129}, id="too-long"),
+            pytest.param({"strategy": "manual", "printer_id": 1}, id="one-printer"),
+            pytest.param({"strategy": "default"}, id="default-printer"),
+            pytest.param({"printer_id": 1}, id="group-with-printer"),
+        ],
+    )
+    @pytest.mark.parametrize("operation", ["plan", "queue"])
+    def test_refuses_a_group_it_could_not_keep(
+        self,
+        client,
+        auth_headers,
+        hundred_piece_build,
+        grouped,
+        db_session,
+        routing,
+        operation,
+    ):
+        if operation == "queue":
+            response = self._queue(client, auth_headers, hundred_piece_build, **routing)
+        else:
+            response = client.put(
+                _plan_url(hundred_piece_build),
+                headers=auth_headers,
+                json={
+                    "version": hundred_piece_build["version"],
+                    "units_per_job": 50,
+                    "job_count": 2,
+                    **self.ROUTING,
+                    **routing,
+                },
+            )
+
+        assert response.status_code == 422, response.text
+        assert db_session.exec(select(PrintJob)).all() == []
+
+    def test_a_member_cannot_send_pieces_to_a_group(
+        self,
+        client,
+        hundred_piece_build,
+        grouped,
+        db_session,
+        make_collection,
+        make_user,
+        headers_for,
+        grant_role,
+        grant_printer_role,
+    ):
+        collection = make_collection("Shared")
+        part = hundred_piece_build["parts"][0]
+        for row in (
+            db_session.get(MultipartBuild, hundred_piece_build["id"]),
+            db_session.get(Model, part["selected_model_id"]),
+        ):
+            row.collection_id = collection.id
+            db_session.add(row)
+        db_session.commit()
+        member = make_user()
+        grant_role(member, collection, CollectionRole.EDIT)
+        grant_printer_role(member, grouped)
+
+        response = self._queue(client, headers_for(member), hundred_piece_build)
+
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"] == "printer_permission_denied"
+        assert db_session.exec(select(PrintJob)).all() == []

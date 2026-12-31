@@ -145,6 +145,7 @@ async def start_printer_file(
         session, current_user, printer_id, PrinterRole.PRINT
     )
     printer_refusals.require_startable(p)
+    dispatch_leases.require_released_bed(session, printer_id)
     provider = provider_builder(p)
     if not provider.capabilities.can_start:
         raise OperationError(

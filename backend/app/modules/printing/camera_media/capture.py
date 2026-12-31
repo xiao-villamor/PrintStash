@@ -20,6 +20,8 @@ from app.modules.printing.camera_media.network import (
     DIRECT_CAMERA_TIMEOUT,
     GATEWAY_CAMERA_TIMEOUT,
     CameraUnavailable,
+    CaptureFailure,
+    capture_failure,
 )
 
 LIVE_SECONDS = 30
@@ -162,7 +164,7 @@ class CameraCapture:
             raise
         finally:
             if not result.done():
-                result.set_result("camera_unavailable")
+                result.set_result(CaptureFailure.UNAVAILABLE)
             del self._pending[key]
 
     async def _capture(self, target: CaptureTarget) -> Frame:
@@ -176,8 +178,12 @@ class CameraCapture:
                         name=f"{target.name}{self._stream_suffix}",
                         registry=self._gateway,
                     )
-        except EXPECTED_FAILURES:
-            raise CameraUnavailable("camera_unavailable") from None
+        except EXPECTED_FAILURES as error:
+            raise CameraUnavailable(
+                CaptureFailure.UNAVAILABLE
+                if target.source.through_gateway
+                else capture_failure(error)
+            ) from None
 
     async def stream(self, target: CaptureTarget) -> AsyncIterator[bytes]:
         if not target.source.can_live:

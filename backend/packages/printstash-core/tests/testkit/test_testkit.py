@@ -212,6 +212,36 @@ class TestOctoPrintStart:
         assert flags() == (True, True, False)
         assert flags() == (False, False, True)
 
+    def test_a_finished_print_counts_as_printing_until_its_last_moves(self) -> None:
+        app, sim = create_octoprint_app(print_seconds=600, finishing_seconds=600)
+        client = TestClient(app)
+        sim.start("on-the-bed.gcode")
+        sim.seek(1.0)
+
+        shown = client.get("/api/printer").json()["state"]
+        reply = client.post(
+            "/api/files/local/existing.gcode", json={"command": "select", "print": True}
+        )
+
+        assert (shown["text"], shown["flags"]["printing"]) == ("Finishing", True)
+        assert reply.status_code == 409
+
+    def test_an_announced_end_comes_before_the_printer_rests(self) -> None:
+        app, sim = create_octoprint_app(print_seconds=600, finishing_seconds=600)
+        client = TestClient(app)
+        sim.start("on-the-bed.gcode")
+        session = client.post("/api/login").json()["session"]
+        with client.websocket_connect("/sockjs/websocket") as socket:
+            socket.receive_json()
+            socket.send_json({"auth": f"printstash:{session}"})
+            socket.receive_json()
+            sim.seek(1.0)
+
+            messages = [socket.receive_json() for _ in range(2)]
+
+        assert messages[0]["event"]["type"] == "PrintDone"
+        assert messages[1]["current"]["state"]["flags"]["printing"] is True
+
 
 class TestPrusaLinkJob:
     """Both programs forget a job when it ends, and keep showing how it ended."""

@@ -100,6 +100,30 @@ describe("ModalShell", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("starts fully shown when it continues a dialog already on screen", () => {
+    render(
+      <ModalShell continues onClose={vi.fn<() => void>()}>
+        Contents
+      </ModalShell>,
+    );
+
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "open");
+    expect(backdrop()).toHaveAttribute("data-state", "open");
+  });
+
+  it.each([true, false])("plays its entrance on a later opening (first shown: %s)", (first) => {
+    const shell = (shown: boolean) => (
+      <ModalShell continues open={shown} onClose={vi.fn<() => void>()}>
+        Contents
+      </ModalShell>
+    );
+    const { rerender } = open(shell(first));
+    rerender(shell(false));
+    rerender(shell(true));
+
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "closed");
+  });
+
   it("keeps the panel mounted while it animates out", () => {
     const { rerender } = open(<ModalShell onClose={vi.fn<() => void>()}>Contents</ModalShell>);
 

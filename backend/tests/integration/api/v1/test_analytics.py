@@ -7,9 +7,14 @@ from pydantic import SecretStr
 
 from app.core.config import ProcessRole, _overlay
 from app.core.telemetry_sampling import TelemetryInterval
+from app.core.time import utcnow
 from app.db.models import FileType, JobKind, PrintJobState
 from app.modules.analytics import reads
-from app.modules.analytics.telemetry import append_duckdb
+from app.modules.analytics.telemetry import (
+    TelemetryPrinterState,
+    TelemetrySample,
+    append_duckdb,
+)
 from app.modules.work import nudge
 
 _PATH = "/api/v1/analytics/prints/monthly"
@@ -563,6 +568,109 @@ class TestMetricReferences:
 
         assert response.status_code == 422
         assert response.json()["detail"] == "Filter ids must fit a 64-bit integer"
+
+
+class TestFleetMetrics:
+    """The fleet panels answer every range the Statistics page offers."""
+
+    @pytest.fixture
+    def serviced(
+        self,
+        db_session,
+        make_printer,
+        make_printer_maintenance_log,
+        monkeypatch,
+        tmp_path,
+        work_engine,
+    ):
+        monkeypatch.setitem(_overlay, "data_root", tmp_path)
+        monkeypatch.setitem(
+            _overlay, "analytics_url", SecretStr("duckdb:///analytics.duckdb")
+        )
+        observed_at = utcnow() - timedelta(hours=1)
+        printers = make_printer("Serviced"), make_printer("Other")
+        for printer in printers:
+            make_printer_maintenance_log(
+                printer, performed_at=utcnow() - timedelta(days=1)
+            )
+        nudge(JobKind.ANALYTICS_PROJECT)
+        work_engine.drain()
+        append_duckdb(
+            tmp_path / "analytics.duckdb",
+            [
+                TelemetrySample(
+                    printers[0].id,
+                    observed_at,
+                    TelemetryPrinterState.PRINTING,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            ],
+            None,
+            interval=TelemetryInterval.SECONDS_5,
+        )
+        return printers[0]
+
+    def test_printer_utilization_answers_for_all_history(
+        self, client, auth_headers, serviced
+    ):
+        response = client.get(
+            "/api/v1/analytics/metrics/printer_utilization",
+            params={"printer_id": serviced.id},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        [row] = response.json()["rows"]
+        assert row["keys"] == {"printer_id": serviced.id}
+        assert row["values"]["utilization"]["numerator"] == 5
+
+    def test_since_maintenance_answers_for_all_history(
+        self, client, auth_headers, serviced
+    ):
+        response = client.get(
+            "/api/v1/analytics/metrics/since_maintenance", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        hours = [
+            row["values"]["elapsed_hours"]["value"] for row in response.json()["rows"]
+        ]
+        assert hours == [pytest.approx(24, abs=0.1)] * 2
+
+    def test_since_maintenance_answers_for_one_printer(
+        self, client, auth_headers, serviced
+    ):
+        now = utcnow()
+        response = client.get(
+            "/api/v1/analytics/metrics/since_maintenance",
+            params={
+                "from": (now - timedelta(days=30)).isoformat(),
+                "to": now.isoformat(),
+                "printer_id": serviced.id,
+            },
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        [row] = response.json()["rows"]
+        assert row["keys"]["printer_id"] == serviced.id
+
+    def test_refuses_an_open_range_that_starts_in_the_future(
+        self, client, auth_headers, serviced
+    ):
+        response = client.get(
+            "/api/v1/analytics/metrics/printer_utilization",
+            params={"from": (utcnow() + timedelta(days=1)).isoformat()},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422
 
 
 class TestMetricSeries:

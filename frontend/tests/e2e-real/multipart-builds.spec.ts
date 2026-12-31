@@ -4,7 +4,7 @@
  * confirmation and replacement planning happens through browser controls.
  */
 import { test, expect } from "./helpers";
-import { modelCard, uploadGcodeModel } from "./util";
+import { collapseNavigationSidebar, modelCard, uploadGcodeModel } from "./util";
 
 const API = `http://127.0.0.1:${process.env.PLAYWRIGHT_REAL_API_PORT ?? 8410}/api/v1`;
 
@@ -31,7 +31,7 @@ test.describe("Multipart manufacturing", () => {
     await page.goto(`/multipart-models/${composition.id}`);
     await expect(page.getByRole("link", { name: "Build history", exact: true })).toHaveAttribute(
       "href",
-      "/builds",
+      `/builds?set=${composition.id}`,
     );
     await page.getByRole("link", { name: "Create build", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/builds\\?multipart=${composition.id}$`));
@@ -150,5 +150,85 @@ test.describe("Multipart manufacturing", () => {
     );
     await expect(part.getByText(/^I confirm 2 extra pieces/)).toBeVisible();
     await expect(part.getByText("Plan saved", { exact: true })).toBeVisible();
+  });
+
+  test("pieces limited to a printer group never leave it", async ({ page }) => {
+    const name = `Grouped legs ${Date.now()}`;
+    const group = `Group ${Date.now()}`;
+    await uploadGcodeModel(page, name);
+    const href = await modelCard(page, name).getAttribute("href");
+    const modelId = Number(new URL(href!, page.url()).pathname.split("/").pop());
+    const url = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? 7530}`;
+    const added = await page.request.post(`${API}/printers`, {
+      data: { name: `${name} outside`, provider: "moonraker", moonraker_url: url },
+    });
+    expect(added.status()).toBe(201);
+    const outsideId = (await added.json()).id;
+    const inside = await page.request.post(`${API}/printers`, {
+      data: {
+        name: `${name} inside`,
+        provider: "moonraker",
+        moonraker_url: "http://127.0.0.1:9",
+        group,
+      },
+    });
+    expect(inside.status(), await inside.text()).toBe(201);
+    const insideId = (await inside.json()).id;
+    const composition = await (
+      await page.request.post(`${API}/multipart-models`, { data: { name } })
+    ).json();
+    const saved = await page.request.put(`${API}/multipart-models/${composition.id}`, {
+      headers: {
+        "If-Match": `"multipart-${composition.id}-e${composition.edit_epoch}-v${composition.edit_version}"`,
+        "X-PrintStash-Edit-Contract": "conditional-v1",
+      },
+      data: { parts: [{ name: "Leg", quantity: 2, choices: [{ model_id: modelId }] }] },
+    });
+    expect(saved.ok()).toBeTruthy();
+    await page.goto(`/builds?multipart=${composition.id}`);
+    await page.getByRole("button", { name: "Create build" }).click();
+    await expect(page).toHaveURL(/\/builds\/\d+$/);
+    const buildUrl = page.url();
+
+    const part = page.getByRole("region", { name: "Leg", exact: true });
+    const destination = part.getByRole("combobox", { name: "Printer", exact: true });
+    await destination.selectOption({ label: group });
+    await part.getByRole("button", { name: "Save plan" }).click();
+    await expect(part.getByText("Plan saved", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(destination).toHaveValue(`group:${group}`);
+
+    await part.getByRole("button", { name: "Queue pieces" }).click();
+    const attempts = part.getByRole("form", { name: /Job #/ });
+    await expect(attempts).toHaveCount(2);
+    await expect(attempts.first()).toContainText(`Unassigned · ${group}`);
+    await expect(attempts.first()).toContainText("Queued");
+    await expect(part.getByText("Left to queue").locator("xpath=following-sibling::dd")).toHaveText(
+      "0",
+    );
+    await expect(part.getByRole("checkbox", { name: /extra piece/ })).toHaveCount(0);
+    await expect(destination).toHaveValue(`group:${group}`);
+    const evidence = process.env.PLAYWRIGHT_EVIDENCE_DIR;
+    if (evidence) {
+      await collapseNavigationSidebar(page);
+      await attempts.first().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${evidence}/build-group-routing.png` });
+    }
+    const buildId = Number(new URL(buildUrl).pathname.split("/").pop());
+    const build = await (await page.request.get(`${API}/multipart-builds/${buildId}`)).json();
+    for (const { job } of build.parts[0].attempts) {
+      expect(job.target_group).toBe(group);
+      expect(job.printer_id).not.toBe(outsideId);
+    }
+
+    await page.goto(`/multipart-models/${composition.id}`);
+    await page.getByRole("link", { name: "Build history", exact: true }).click();
+    const history = page.getByRole("region", { name: "Build history" });
+    await expect(history.getByText(`Source multipart set: ${name}`)).toBeVisible();
+    await expect(history.getByRole("listitem")).toHaveCount(1);
+    if (evidence) await page.screenshot({ path: `${evidence}/build-history-of-one-set.png` });
+    for (const { job_id } of build.parts[0].attempts)
+      await page.request.delete(`${API}/fleet/queue/${job_id}`);
+    for (const id of [outsideId, insideId]) await page.request.delete(`${API}/printers/${id}`);
   });
 });

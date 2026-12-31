@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Collection, Iterable
 
 from sqlalchemy import update
 from sqlmodel import Session, col, select
@@ -49,6 +50,7 @@ from app.schemas.multipart_builds import (
     BuildChoiceRead,
     BuildConfirm,
     BuildCreate,
+    BuildJobRead,
     BuildPartRead,
     BuildPlanChange,
     BuildPlanRead,
@@ -142,6 +144,15 @@ def _printer_available(session: Session, user: User, printer_id: int | None) -> 
     )
 
 
+def _group_available(session: Session, group: str) -> bool:
+    return (
+        session.exec(
+            select(Printer.id).where(Printer.group == group, live(Printer)).limit(1)
+        ).first()
+        is not None
+    )
+
+
 def _read_plan(
     session: Session, user: User, part: MultipartBuildPart, unreserved: int
 ) -> BuildPlanRead | None:
@@ -157,6 +168,10 @@ def _read_plan(
         session, user, plan.printer_id
     ):
         changes.append(BuildPlanChange.PRINTER)
+    if plan.target_group is not None and not _group_available(
+        session, plan.target_group
+    ):
+        changes.append(BuildPlanChange.GROUP)
     return BuildPlanRead(
         units_per_job=plan.units_per_job,
         job_count=plan.job_count,
@@ -164,6 +179,7 @@ def _read_plan(
         revision_id=plan.revision_id,
         strategy=plan.routing_strategy,
         printer_id=plan.printer_id,
+        target_group=plan.target_group,
         changes=changes,
     )
 
@@ -178,6 +194,7 @@ def _store_plan(
     revision_id: int,
     strategy: RoutingStrategy,
     printer_id: int | None,
+    target_group: str | None,
 ) -> None:
     assert part.id is not None
     plan = session.get(MultipartBuildPartPlan, part.id)
@@ -190,6 +207,7 @@ def _store_plan(
             revision_id=revision_id,
             routing_strategy=strategy,
             printer_id=printer_id,
+            target_group=target_group,
         )
     plan.units_per_job = units_per_job
     plan.job_count = job_count
@@ -197,12 +215,36 @@ def _store_plan(
     plan.revision_id = revision_id
     plan.routing_strategy = strategy
     plan.printer_id = printer_id
+    plan.target_group = target_group
     plan.updated_at = utcnow()
     session.add(plan)
     session.flush()
 
 
-def read_part(session: Session, user: User, part: MultipartBuildPart) -> BuildPartRead:
+def _read_job(
+    user: User, job: PrintJob | None, printer_ids: Collection[int]
+) -> BuildJobRead | None:
+    if job is None or job.deleted_at is not None or job.dedupe_absorbed_at is not None:
+        return None
+    if not user.is_superuser and job.printer_id not in printer_ids:
+        return None
+    return BuildJobRead(
+        printer_id=job.printer_id,
+        printer_name=job.printer_name,
+        target_group=job.target_group,
+        blocked_reason=job.blocked_reason,
+        hold_reason=job.hold_reason,
+        error=job.error,
+    )
+
+
+def read_part(
+    session: Session,
+    user: User,
+    part: MultipartBuildPart,
+    printer_ids: Collection[int],
+) -> BuildPartRead:
+    """*printer_ids* are the printers whose jobs *user* may see."""
     model = _model(session, user, part.selected_model_id)
     revision = _revision(session, model, part.revision_id)
     attempts = []
@@ -238,6 +280,7 @@ def read_part(session: Session, user: User, part: MultipartBuildPart) -> BuildPa
                 else 0,
                 state=state,
                 version=attempt.version,
+                job=_read_job(user, job, printer_ids),
             )
         )
     choices = []
@@ -275,7 +318,22 @@ def read_part(session: Session, user: User, part: MultipartBuildPart) -> BuildPa
 
 
 def read(session: Session, user: User, build: MultipartBuild) -> BuildRead:
-    parts = [read_part(session, user, part) for part in _parts(session, build)]
+    return read_all(session, user, [build])[0]
+
+
+def read_all(
+    session: Session, user: User, builds: Iterable[MultipartBuild]
+) -> list[BuildRead]:
+    printer_ids = printer_rbac.accessible_printer_ids(session, user)
+    return [_read(session, user, build, printer_ids) for build in builds]
+
+
+def _read(
+    session: Session, user: User, build: MultipartBuild, printer_ids: Collection[int]
+) -> BuildRead:
+    parts = [
+        read_part(session, user, part, printer_ids) for part in _parts(session, build)
+    ]
     assert build.id is not None
     return BuildRead(
         effective_role=rbac.effective_collection_role(
@@ -490,10 +548,11 @@ def save_plan(
         part,
         units_per_job=payload.units_per_job,
         job_count=payload.job_count,
-        remaining_units=read_part(session, user, part).unreserved_units,
+        remaining_units=read_part(session, user, part, ()).unreserved_units,
         revision_id=revision.id,
         strategy=payload.strategy,
         printer_id=payload.printer_id,
+        target_group=payload.target_group,
     )
     session.commit()
     return build
@@ -551,7 +610,7 @@ def enqueue(
     part, revision = _enqueue_target(session, user, build, part_id, payload)
     routing = payload.routing
     _claim(session, build, payload.version)
-    available = read_part(session, user, part).unreserved_units
+    available = read_part(session, user, part, ()).unreserved_units
     if payload.expected_remaining_units not in (None, available):
         raise OperationError("build_balance_changed", kind=ErrorKind.CONFLICT)
     if available == 0:
@@ -595,7 +654,10 @@ def enqueue(
         remaining_units=left,
         revision_id=revision.id,
         strategy=routing.strategy,
-        printer_id=routing.printer_id,
+        printer_id=(
+            routing.printer_id if routing.strategy == RoutingStrategy.MANUAL else None
+        ),
+        target_group=routing.target_group,
     )
     session.commit()
     return jobs
@@ -724,6 +786,7 @@ def duplicate(
                 revision_id=plan.revision_id,
                 strategy=plan.routing_strategy,
                 printer_id=plan.printer_id,
+                target_group=plan.target_group,
             )
     session.commit()
     session.refresh(copy)

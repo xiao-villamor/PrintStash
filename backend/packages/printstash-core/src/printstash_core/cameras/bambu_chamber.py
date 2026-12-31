@@ -9,6 +9,10 @@ from printstash_core.networking.url_safety import PinnedTarget
 from printstash_core.printers.bambu_certificates import BAMBU_CA_CERTIFICATES
 
 
+class ChamberIdentityError(OSError):
+    """The peer did not prove that it is the configured printer."""
+
+
 @lru_cache(maxsize=1)
 def _tls_context() -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -32,15 +36,15 @@ async def read_frame(
     try:
         tls = writer.get_extra_info("ssl_object")
         if not isinstance(tls, ssl.SSLObject):
-            raise OSError("chamber_tls_required")
+            raise ChamberIdentityError("chamber_tls_required")
         certificate = tls.getpeercert()
         if certificate is None:
-            raise OSError("chamber_tls_required")
+            raise ChamberIdentityError("chamber_tls_required")
         subjects = certificate.get("subject", ())
         if ("commonName", serial) not in [
             entry for group in subjects for entry in group
         ]:
-            raise OSError("chamber_identity_mismatch")
+            raise ChamberIdentityError("chamber_identity_mismatch")
 
         # Open Bambu Networking describes the 0x3000 login and frame layout.
         # The 64-byte payload consists of two fixed-width, NUL-padded fields.

@@ -310,7 +310,7 @@ def projection_matches(session: Session, path: Path) -> bool:
         actual = SnapshotProof()
         cursor = analytics.execute(
             f"SELECT {', '.join(PRINT_COLUMNS)} FROM print_job "
-            "WHERE state IS NOT NULL ORDER BY id"
+            "WHERE state IS NOT NULL OR dispatch_ended_at IS NOT NULL ORDER BY id"
         )
         while batch := cursor.fetchmany(4096):
             actual.add(batch)
@@ -481,7 +481,8 @@ def dashboard_print_rows(
                    job.model_id, model.name, collection.name, collection.path,
                    job.printer_id, job.printer_name,
                    coalesce(job.printer_name, job.recorded_printer_name),
-                   job.material_type, job.material_brand, job.estimated_time_s
+                   job.material_type, job.material_brand, job.estimated_time_s,
+                   job.started_at, job.finished_at, job.elapsed_known
             FROM print_job AS job
             LEFT JOIN analytics_model AS model ON model.id = job.model_id AND model.present
             LEFT JOIN analytics_collection AS collection

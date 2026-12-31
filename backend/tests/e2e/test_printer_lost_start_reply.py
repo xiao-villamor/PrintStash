@@ -7,6 +7,7 @@ what happened. The emulators run on loopback and count the starts they receive.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum, auto
@@ -407,7 +408,10 @@ class TestLostStartReply:
         retry = await api.post(f"{QUEUE}/{job_id}/retry", headers=superuser_headers)
         assert retry.status_code == 200, retry.text
 
-        assert await _dispatch() == job_id
+        async with asyncio.timeout(10):
+            while (sent := await _dispatch()) is None:
+                await asyncio.sleep(0.1)
+        assert sent == job_id
         assert _job(e2e_db, job_id).state == PrintJobState.STARTED
         assert device.starts == [204, 204]
 

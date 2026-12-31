@@ -81,6 +81,7 @@ _LINK_FLAGS = {
 _PRINT_FLAGS = {
     "printing": ("Printing", {"operational", "printing"}),
     "paused": ("Paused", {"operational", "paused"}),
+    "finishing": ("Finishing", {"operational", "printing", "finishing"}),
     "cancelled": ("Cancelling", {"operational", "printing", "cancelling"}),
     "error": ("Error", {"closedOrError", "error"}),
 }
@@ -159,6 +160,7 @@ def create_app(
     print_seconds: float = 5.0,
     api_key: Optional[str] = None,
     cancel_seconds: float = 4.0,
+    finishing_seconds: float = 1.0,
     chamber: tuple[float, float | None] | None = None,
     application_keys: bool = True,
     push: bool = True,
@@ -167,7 +169,9 @@ def create_app(
     """Build the service and the print it simulates.
 
     OctoPrint counts a cancel as printing until it finishes
-    (``MachineCom.PRINTING_STATES``), which takes ``cancel_seconds`` here.
+    (``MachineCom.PRINTING_STATES``), which takes ``cancel_seconds`` here. It announces
+    ``PrintDone`` and then counts as printing until the printer has carried out its
+    last moves (``STATE_FINISHING``), which takes ``finishing_seconds``.
     ``stored`` names more files, with their folders. Without ``push`` the socket is
     missing, as behind a proxy that does not pass it on.
     """
@@ -187,6 +191,7 @@ def create_app(
     app = FastAPI()
     app.state.link = PrinterLink.OPERATIONAL
     cancel_began: list[float] = []
+    finish_began: list[float] = []
     granted: set[str] = set()
     sessions: set[str] = set()
 
@@ -205,12 +210,23 @@ def create_app(
         elif time.monotonic() - cancel_began[0] >= cancel_seconds:
             cancel_began.clear()
             sim.state = "standby"
+        if sim.state != "complete":
+            finish_began.clear()
+        elif not finish_began:
+            finish_began.append(time.monotonic())
+
+    def _finishing() -> bool:
+        return (
+            bool(finish_began)
+            and time.monotonic() - finish_began[0] < finishing_seconds
+        )
 
     def _state() -> dict[str, Any]:
         _settle()
         if app.state.link is PrinterLink.OPERATIONAL:
             text, raised = _PRINT_FLAGS.get(
-                sim.state, ("Operational", {"operational", "ready"})
+                "finishing" if _finishing() else sim.state,
+                ("Operational", {"operational", "ready"}),
             )
         else:
             text, raised = app.state.link.value, _LINK_FLAGS[app.state.link]
@@ -277,7 +293,7 @@ def create_app(
     def _require_ready() -> None:
         """OctoPrint 1.10.3 selects no file while it has a print (``is_ready``)."""
         _require_operational()
-        if sim.is_active() or sim.state in ("cancelled", "error"):
+        if sim.is_active() or _finishing() or sim.state in ("cancelled", "error"):
             raise HTTPException(
                 status_code=409,
                 detail="Printer is already printing, cannot select a new file",
@@ -449,12 +465,19 @@ def create_app(
             for kind, why in endings
         ]
 
+    def _begun(before: tuple[str, str]) -> list[dict[str, Any]]:
+        if not sim.is_active() or before[0] in ("printing", "paused"):
+            return []
+        path = sim.filename
+        payload = {"name": path.rpartition("/")[2], "path": path, "origin": "local"}
+        return [{"type": "PrintStarted", "payload": payload}]
+
     async def _follow(ws: WebSocket) -> None:
         kind = "history"
         before = (sim.state, sim.filename)
         while True:
             reported = _job()
-            for event in _ended(before):
+            for event in (*_ended(before), *_begun(before)):
                 await ws.send_json({"event": event})
             connected = app.state.link is PrinterLink.OPERATIONAL
             before = (sim.state, sim.filename)

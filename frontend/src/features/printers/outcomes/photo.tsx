@@ -42,9 +42,11 @@ export function PrintPhotoThumbnail({
 
 export function PrintPhotoDialog({
   photo,
+  alt,
   onClose,
 }: {
   photo: FinishPhoto | null;
+  alt?: string;
   onClose: () => void;
 }) {
   const finished = parseApiInstant(photo?.finishedAt);
@@ -63,7 +65,7 @@ export function PrintPhotoDialog({
         <ProtectedThumbnail
           eager
           path={`${photo.path}?size=original`}
-          alt={uiText("Photo of {title} when it ended", { title: photo.title })}
+          alt={alt ?? uiText("Photo of {title} when it ended", { title: photo.title })}
           className="grid aspect-video max-h-[70vh] w-full place-items-center overflow-hidden rounded-md bg-preview-image-matte"
           imageClassName="size-full min-h-0 object-contain"
           placeholder={

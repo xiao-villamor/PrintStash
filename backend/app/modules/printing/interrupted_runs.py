@@ -31,6 +31,7 @@ from app.db.scopes import live
 from app.modules.printing import production_attempts
 from app.modules.printing.attempt_shares import Counter
 from app.modules.printing.printer_reports import CLOCK_TOLERANCE
+from app.modules.printing.production_costing import forget_last_seen
 from app.modules.printing.run_matching import RunReport
 
 _WATCHED_SOURCES = ("external", "vault")
@@ -107,6 +108,7 @@ def resume(session: Session, report: RunReport) -> PrintJob | None:
             Counter.FILAMENT: report.filament_used_mm,
         },
     )
+    forget_last_seen(job)
     job.error = None
     job.retryable = False
     job.operator_gate_state = OperatorGateState.NOT_REQUIRED

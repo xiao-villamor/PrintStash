@@ -29,6 +29,7 @@ import {
   printerAccess,
 } from "@/test-support/factories";
 import { adminSession, memberSession, json, renderApp } from "@/test-support/render";
+import { TestRouter } from "@/test-support/router";
 import { queryKeys } from "@/lib/query-client";
 import type { FleetSummary, PrinterRead, PrintJobRead } from "@/types";
 
@@ -112,6 +113,7 @@ function makeJob(overrides: Partial<PrintJobRead> = {}): PrintJobRead {
     state: "queued",
     is_print: true,
     progress: 0,
+    elapsed_known: false,
     source: "vault",
     external_display_name: null,
     external_task_id: null,
@@ -211,11 +213,13 @@ function renderQueuePanel(
   };
 
   render(
-    <QueryApiProvider value={api}>
-      <QueryClientProvider client={client}>
-        <FleetQueuePanel printers={seed.printers ?? [makePrinter()]} deps={queueDeps} />
-      </QueryClientProvider>
-    </QueryApiProvider>,
+    <TestRouter initialEntries={["/printers?tab=queue"]}>
+      <QueryApiProvider value={api}>
+        <QueryClientProvider client={client}>
+          <FleetQueuePanel printers={seed.printers ?? [makePrinter()]} deps={queueDeps} />
+        </QueryClientProvider>
+      </QueryApiProvider>
+    </TestRouter>,
   );
   return client;
 }
@@ -549,6 +553,184 @@ describe("FleetQueuePanel", () => {
 
     const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
     for (const text of words) expect(list.getByText(text)).toBeVisible();
+  });
+
+  describe("a batch seen in part", () => {
+    const copies = [
+      makeJob({ id: 422, batch_id: 3, copy_index: 1, batch_quantity: 2, state: "printing" }),
+      makeJob({ id: 423, batch_id: 3, copy_index: 2, batch_quantity: 2 }),
+    ];
+
+    it("tells the queued copies from the size of the batch", () => {
+      renderQueuePanel({ jobs: copies });
+
+      const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+      expect(list.getByRole("heading", { name: "Batch #3 · 1 of 2 copies" })).toBeVisible();
+    });
+
+    it.each([
+      ["Active", "Active print jobs"],
+      ["Recent", "Recent print jobs"],
+    ])("keeps the size of the batch in %s", async (view, region) => {
+      renderQueuePanel({
+        jobs: [
+          makeJob({ id: 419, batch_id: 2, copy_index: 2, batch_quantity: 2, state: "printing" }),
+          makeJob({ id: 418, batch_id: 2, copy_index: 1, batch_quantity: 2, state: "failed" }),
+        ],
+      });
+      await userEvent.click(screen.getByRole("button", { name: view }));
+
+      const list = within(screen.getByRole("region", { name: region }));
+      expect(list.getByRole("heading", { name: "Batch #2 · 1 of 2 copies" })).toBeVisible();
+    });
+
+    it("counts a whole batch once", () => {
+      renderQueuePanel({ jobs: copies.map((job) => ({ ...job, state: "queued" as const })) });
+
+      expect(screen.getByRole("heading", { name: "Batch #3 · 2 copies" })).toBeVisible();
+    });
+  });
+
+  describe("a job that waits for maintenance", () => {
+    const until = new Date(2027, 5, 15, 7, 27).toISOString();
+    const waiting = (overrides: Partial<PrintJobRead> = {}) =>
+      makeJob({
+        blocked_reason: "printer_unavailable",
+        waits_for_maintenance_until: until,
+        ...overrides,
+      });
+    const words = `Maintenance until ${startTime(new Date(until))}`;
+
+    it.each([
+      ["is refused by its printer", {}],
+      ["was not looked at yet", { blocked_reason: null }],
+      ["goes to the default printer", { blocked_reason: "default_printer_unavailable" }],
+    ])("says until when in the list when it %s", (_case, overrides) => {
+      renderQueuePanel({ jobs: [waiting(overrides)] });
+
+      const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+      expect(list.getByText("Waiting for Voron 2.4")).toBeVisible();
+      expect(list.getByText(words)).toBeVisible();
+      expect(list.queryByText("Waiting for the printer to accept work")).toBeNull();
+    });
+
+    describe("when any printer of a group may take it", () => {
+      const anywhere = (overrides: Partial<PrintJobRead> = {}) =>
+        waiting({
+          printer_id: null,
+          routing_strategy: "least_busy",
+          target_group: "Rack",
+          blocked_reason: "no_eligible_printer",
+          ...overrides,
+        });
+
+      it.each(["no_eligible_printer", "no_machine_compatible_printer", null])(
+        "names the group in the list when its reason is %s",
+        (blocked_reason) => {
+          renderQueuePanel({ jobs: [anywhere({ blocked_reason })] });
+
+          const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+          expect(list.getByText("Waiting for Rack")).toBeVisible();
+          expect(list.getByText(words)).toBeVisible();
+        },
+      );
+
+      it("names the group on the map", async () => {
+        renderQueuePanel({
+          jobs: [anywhere()],
+          summary: makeSummary({ printers: [makeRow({ maintenance: true })] }),
+        });
+
+        const map = within(screen.getByRole("region", { name: "Farm routing" }));
+        expect(await map.findByText("Waiting for Rack")).toBeInTheDocument();
+        expect(map.getByText(words)).toBeInTheDocument();
+      });
+
+      it.each([
+        ["no hour is known", { waits_for_maintenance_until: null }],
+        ["another reason holds it", { blocked_reason: "no_material_compatible_printer" }],
+      ])("tells only the reason when %s", (_case, overrides) => {
+        renderQueuePanel({ jobs: [anywhere(overrides)] });
+
+        const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+        expect(list.queryByText("Waiting for Rack")).toBeNull();
+        expect(list.queryByText(words)).toBeNull();
+      });
+    });
+
+    it("says until when on the map", async () => {
+      renderQueuePanel({
+        jobs: [waiting()],
+        summary: makeSummary({ printers: [makeRow({ maintenance: true })] }),
+      });
+
+      const map = within(screen.getByRole("region", { name: "Farm routing" }));
+      expect(await map.findByText(words)).toBeInTheDocument();
+    });
+
+    it("keeps a reason a person must act on", () => {
+      renderQueuePanel({ jobs: [waiting({ blocked_reason: "bed_not_released" })] });
+
+      const list = within(screen.getByRole("region", { name: "Queued print jobs" }));
+      expect(list.queryByText(words)).toBeNull();
+    });
+  });
+
+  describe("a job that was retried", () => {
+    it("lists where each earlier start failed", async () => {
+      const past = (printer_id: number, printer_name: string, error: string | null) => ({
+        printer_id,
+        printer_name,
+        error,
+        failed_at: "2026-07-15T07:00:00Z",
+      });
+      renderQueuePanel({
+        printers: [makePrinter({ id: 3, name: "A2L" })],
+        jobs: [
+          makeJob({
+            id: 418,
+            printer_id: 3,
+            state: "failed",
+            error: "provider_error",
+            earlier_attempts: [past(1, "P2S", "file_blob_missing"), past(2, "H2S", null)],
+          }),
+        ],
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+      const list = within(screen.getByRole("region", { name: "Recent print jobs" }));
+      expect(list.getByText("A2L")).toBeVisible();
+      expect(
+        list.getByText(/^Earlier attempt on P2S: The print file is missing from storage\./),
+      ).toBeVisible();
+      expect(
+        list.getByText(/^Earlier attempt on H2S: The reason was not received\./),
+      ).toBeVisible();
+    });
+  });
+
+  describe("a failure without a reason", () => {
+    it("says that it is missing with the way to the printer", async () => {
+      renderQueuePanel({ jobs: [makeJob({ id: 444, state: "failed", error: null })] });
+      await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+      const list = within(screen.getByRole("region", { name: "Recent print jobs" }));
+      expect(
+        list.getByText("The reason was not received. Check the printer's screen and log."),
+      ).toBeVisible();
+      expect(list.getByRole("link", { name: "Open printer" })).toHaveAttribute(
+        "href",
+        "/printers/1",
+      );
+    });
+
+    it("adds nothing to a failure that has one", async () => {
+      renderQueuePanel({ jobs: [makeJob({ state: "failed", error: "provider_error" })] });
+      await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+      expect(screen.getByText("The printer integration reported an error.")).toBeVisible();
+      expect(screen.queryByText(/The reason was not received/)).toBeNull();
+    });
   });
 
   it("clears an empty printer filter from the queue", async () => {
@@ -1035,6 +1217,91 @@ describe("FleetQueuePanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
     await userEvent.click(screen.getByRole("button", { name: "Save job" }));
     expect(updateJob).toHaveBeenCalledWith(job.id, { expected_updated_at: job.updated_at });
+  });
+
+  describe("a mismatch known before the edit is saved", () => {
+    const words = /^The selected G-code material or nozzle does not match/;
+
+    async function openEdit(job: PrintJobRead, answer?: () => Response) {
+      const app = renderApp(
+        <FleetQueuePanel printers={[makePrinter(), makePrinter({ id: 2, name: "Trident" })]} />,
+        {
+          auth: adminSession({ verified: true }),
+          routes: {
+            "GET /api/v1/fleet/queue": json([job]),
+            "GET /api/v1/fleet/summary": json(makeSummary()),
+            "GET /api/v1/fleet/failed-destination": json(null),
+            "POST /api/v1/fleet/compatibility": (_url, init) => {
+              const { file_id, printer_ids } = JSON.parse(String(init?.body));
+              return (
+                answer?.() ??
+                json({
+                  file_id,
+                  requirements: [],
+                  nozzle_diameter_mm: null,
+                  printers: printer_ids.map((printer_id: number) => ({
+                    printer_id,
+                    verdict: printer_id === 1 ? "mismatch" : "compatible",
+                    reasons: printer_id === 1 ? ["material_type_mismatch"] : [],
+                    missing_materials: [],
+                    color_advisories: [],
+                  })),
+                })
+              );
+            },
+          },
+        },
+      );
+      const checks = () =>
+        app
+          .requestsWithMethod("POST")
+          .filter(({ url }) => url.endsWith("/compatibility"))
+          .map(({ body }) => JSON.parse(body ?? "{}"));
+      const edit = await screen.findByRole("button", { name: "Edit bracket.gcode" });
+      expect(checks()).toEqual([]);
+      await userEvent.click(edit);
+      return {
+        app,
+        checks,
+        dialog: within(screen.getByRole("dialog", { name: "Edit queue job" })),
+      };
+    }
+
+    it("is told for the job's own plate on its own printer", async () => {
+      const job = makeJob({ routing_strategy: "manual", plate_index: 2 });
+      const { app, checks, dialog } = await openEdit(job);
+
+      expect(await dialog.findByText(words)).toBeVisible();
+      expect(checks()).toEqual([{ file_id: job.file_id, printer_ids: [1], plate_index: 2 }]);
+      expect(dialog.getByRole("button", { name: "Save job" })).toBeEnabled();
+      expect(app.requestsWithMethod("PATCH")).toEqual([]);
+    });
+
+    it("follows the destination of the draft", async () => {
+      const { checks, dialog } = await openEdit(makeJob({ routing_strategy: "manual" }));
+      await dialog.findByText(words);
+
+      await userEvent.selectOptions(dialog.getByLabelText("Printer"), "2");
+      await waitFor(() => expect(checks()).toHaveLength(2));
+      expect(dialog.queryByText(words)).toBeNull();
+
+      await userEvent.selectOptions(dialog.getByLabelText("Printer"), "1");
+      expect(await dialog.findByText(words)).toBeVisible();
+      await userEvent.selectOptions(dialog.getByLabelText("Routing"), "least_busy");
+      expect(dialog.queryByText(words)).toBeNull();
+      expect(checks()).toHaveLength(2);
+    });
+
+    it("stays silent for a reader who may not compare them", async () => {
+      const { checks, dialog } = await openEdit(makeJob({ routing_strategy: "manual" }), () =>
+        json({ detail: "permission_denied" }, 403),
+      );
+
+      await waitFor(() => expect(checks()).toHaveLength(1));
+      expect(dialog.queryByText(words)).toBeNull();
+      expect(dialog.queryByRole("alert")).toBeNull();
+      expect(dialog.getByRole("button", { name: "Save job" })).toBeEnabled();
+    });
   });
 
   it("uses the original queue edit version on the reviewed PATCH", async () => {

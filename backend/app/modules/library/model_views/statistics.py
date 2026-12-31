@@ -333,6 +333,9 @@ def _transactional_print_rows(
         func.nullif(col(Metadata.material_type), ""),
         col(Metadata.material_brand),
         col(Metadata.estimated_time_s),
+        col(PrintJob.started_at),
+        col(PrintJob.finished_at),
+        col(PrintJob.start_time_known) & col(PrintJob.finish_time_known),
     ).outerjoin(Metadata, col(Metadata.file_id) == col(PrintJob.file_id))
     query = _in_window(query, anchor, start_at, end_at)
     return [

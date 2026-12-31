@@ -11,7 +11,7 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import type { PrinterFailureAlerts } from "@/lib/api/failure-alerts";
+import type { PrinterFailureAlerts, PrintPhoto } from "@/lib/api/failure-alerts";
 import { FRONTEND } from "../harness/prepared";
 import type { Installation } from "../harness/installation";
 import { expect, test as base } from "../installations/fixtures";
@@ -181,11 +181,58 @@ test.describe("Failure alerts", () => {
     await page.screenshot({ path: info.outputPath("home.png") });
     await attention.getByRole("link", { name: /Watched printer/ }).click();
 
+    const raised = await read<PrinterFailureAlerts>(page, `printers/${id}/failure-alerts`);
+    expect(raised.alert).toMatchObject({ job_id: print.id, photo_id: expect.any(Number) });
     await alert.getByRole("button", { name: "Not a failure" }).click();
     await expect(work.getByText("Watching for failures.")).toBeVisible();
     await expect(alert).toHaveCount(0);
     const { alert: open } = await read<PrinterFailureAlerts>(page, `printers/${id}/failure-alerts`);
     expect(open).toBeNull();
     expect((await job(workshop, print.id)).state).toBe("printing");
+
+    await test.step("keep the dismissed alert with its print", async () => {
+      await page.getByRole("button", { name: "Cancel print…", exact: true }).click();
+      await page
+        .getByRole("dialog", { name: "Cancel this print?" })
+        .getByRole("button", { name: "Cancel print", exact: true })
+        .click();
+      await expect
+        .poll(async () => (await job(workshop, print.id)).state, { timeout: 60_000 })
+        .toBe("cancelled");
+
+      await page.goto(`/printers/${id}`);
+      await page.getByRole("tab", { name: /^Jobs/ }).click();
+      await expect(page).toHaveURL(/tab=jobs/);
+      await page.reload();
+      const run = page.getByRole("complementary", { name: "Selected run" });
+      await expect(run.getByText(new RegExp(`^Run #${print.id}\\b`))).toBeVisible();
+      const past = run.getByRole("region", { name: "Failure alert photos" });
+      await expect(past.getByRole("listitem")).toHaveCount(1);
+      await expect(past.getByText(/^Marked as not a failure /)).toBeVisible();
+
+      const photos = `printers/${id}/jobs/${print.id}/photos`;
+      const suspected = (await read<PrintPhoto[]>(page, photos)).filter((photo) => photo.alert);
+      expect(suspected).toEqual([
+        expect.objectContaining({
+          id: raised.alert?.photo_id,
+          alert: expect.objectContaining({ state: "dismissed" }),
+        }),
+      ]);
+      const original = page.waitForResponse((response) =>
+        response.url().endsWith(`/api/v1/${photos}/${raised.alert?.photo_id}?size=original`),
+      );
+      await past.getByRole("button", { name: /^Open the photo of Failure alert of / }).click();
+      const served = await original;
+      expect(served.status()).toBe(200);
+      expect(served.headers()["content-type"]).toMatch(/^image\//);
+      const photo = page
+        .getByRole("dialog", { name: /^Failure alert of / })
+        .getByRole("img", { name: /^Failure alert of / });
+      await expect(photo).toBeVisible();
+      await expect
+        .poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth))
+        .toBeGreaterThan(0);
+      await page.screenshot({ path: info.outputPath("dismissed-alert.png") });
+    });
   });
 });

@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from fractions import Fraction
 from itertools import pairwise
@@ -853,10 +854,15 @@ def select_energy(
     provider_totals: Iterable[ProviderTotal] = (),
     provider_selector: tuple[str, str] | None = None,
     nominal_mw: int | None = None,
-    printed_seconds: int | None = None,
+    printed_seconds: Decimal | None = None,
+    window_is_print: bool = True,
     correction: Correction | None = None,
 ) -> Selection:
-    """Choose one complete source. Partial observations stay on the attribution."""
+    """Choose one complete source. Partial observations stay on the attribution.
+
+    So does a complete one whose window is not that of the print. The nominal power
+    runs for ``printed_seconds``, or for the whole window when they are not given.
+    """
     attempt = attribution.attempt
     totals = tuple(
         sorted(
@@ -896,7 +902,7 @@ def select_energy(
     counter, power = attribution.counter, attribution.power
     measured = estimated = integrated = nominal = None
     if not attempt.provisional:
-        if counter.complete and counter.energy_mwh is not None:
+        if window_is_print and counter.complete and counter.energy_mwh is not None:
             resolution = max(
                 max(segment.start_reading.resolution, segment.end_reading.resolution)
                 for segment in counter.segments
@@ -918,15 +924,16 @@ def select_energy(
                     counter.segments,
                     resolution,
                 )
-        if power.complete and power.energy_mwh is not None:
+        if window_is_print and power.complete and power.energy_mwh is not None:
             integrated = Candidate(Source.POWER, power.energy_mwh, power.segments)
-        if nominal_mw is not None and attempt.window is not None:
-            printing = attempt.window.microseconds
-            if printed_seconds is not None:
-                printing = min(printing, printed_seconds * _US_PER_SECOND)
+        printing = None
+        if printed_seconds is not None:
+            printing = Fraction(printed_seconds) * _US_PER_SECOND
+        elif attempt.window is not None:
+            printing = Fraction(attempt.window.microseconds)
+        if nominal_mw is not None and printing is not None:
             nominal = Candidate(
-                Source.NOMINAL,
-                round_units(Fraction(nominal_mw * printing, _US_PER_HOUR)),
+                Source.NOMINAL, round_units(nominal_mw * printing / _US_PER_HOUR)
             )
     automatic = measured or provider or estimated or integrated or nominal
     candidates = [
