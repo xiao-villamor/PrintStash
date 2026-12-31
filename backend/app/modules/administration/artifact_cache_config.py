@@ -28,7 +28,7 @@ from app.schemas.editing import EditingBase
 def validate_cache_root(value: str | Path) -> Path:
     root = Path(value).expanduser().absolute()
     resolved = root.resolve(strict=False)
-    for name in ("data_dir", "thumb_dir", "staging_dir", "backup_dir"):
+    for name in ("data_dir", "thumb_dir", "staging_dir", "backup_dir", "rustic_root"):
         protected = Path(getattr(settings, name)).expanduser().resolve(strict=False)
         if (
             resolved == protected

@@ -15,6 +15,7 @@ from app.db.models import (
     ExternalLibrary,
     LibrarySourceKind,
     OwnedStorageObject,
+    RusticRepository,
     StorageConnection,
     StorageConnectionPurpose,
     User,
@@ -307,6 +308,8 @@ def update_connection(
         _assert_removed_uses_are_free(row, body.purpose, session)
         row.purpose = body.purpose
     if body.enabled is not None:
+        if row.enabled and not body.enabled and _has_repositories(row, session):
+            raise HTTPException(status_code=409, detail="storage_connection_in_use")
         row.enabled = body.enabled
     if body.manual_backup_enabled is not None:
         row.manual_backup_enabled = body.manual_backup_enabled
@@ -332,7 +335,7 @@ def delete_connection(
         raise HTTPException(status_code=404, detail="storage_connection_not_found")
     if _has_library_references(row, session):
         raise HTTPException(status_code=409, detail="storage_connection_in_use")
-    if _has_backup_objects(row, session):
+    if _has_repositories(row, session) or _has_backup_objects(row, session):
         raise HTTPException(status_code=409, detail="storage_connection_in_use")
     session.delete(row)
     session.commit()
@@ -345,6 +348,15 @@ def _has_library_references(row: StorageConnection, session: Session) -> bool:
     return (
         session.exec(
             select(ExternalLibrary.id).where(ExternalLibrary.connection_id == row.id)
+        ).first()
+        is not None
+    )
+
+
+def _has_repositories(row: StorageConnection, session: Session) -> bool:
+    return (
+        session.exec(
+            select(RusticRepository.id).where(RusticRepository.connection_id == row.id)
         ).first()
         is not None
     )
@@ -387,7 +399,7 @@ def _assert_removed_uses_are_free(
     if (
         row.purpose.allows(StorageConnectionPurpose.BACKUP)
         and not next_purpose.allows(StorageConnectionPurpose.BACKUP)
-        and _has_backup_objects(row, session)
+        and (_has_repositories(row, session) or _has_backup_objects(row, session))
     ):
         raise HTTPException(status_code=409, detail="storage_connection_in_use")
 
@@ -409,4 +421,4 @@ def _has_target_dependencies(row: StorageConnection, session: Session) -> bool:
         is not None
     ):
         return True
-    return _has_backup_objects(row, session)
+    return _has_repositories(row, session) or _has_backup_objects(row, session)

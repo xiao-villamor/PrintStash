@@ -86,6 +86,7 @@ def validate_runtime_storage_paths() -> dict[str, Path]:
         "thumb_dir": settings.thumb_dir,
         "staging_dir": settings.staging_dir,
         "backup_dir": settings.backup_dir,
+        "rustic_root": settings.rustic_root,
     }
     resolved = validate_disjoint_directories(paths)
     database_path = sqlite_database_path(str(settings.db_url))

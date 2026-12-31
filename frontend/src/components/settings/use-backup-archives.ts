@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAccountGuard } from "@/components/settings/use-account-guard";
 import type { BackupCatalog } from "@/components/settings/use-backup-catalog";
+import { useRestoredSession } from "@/components/settings/use-restored-session";
 import type {
   BackupMeta,
-  LostCredential,
   UnownedBackupCandidate,
   UnownedRemoteBackupCandidate,
   UnownedS3BackupCandidate,
@@ -24,11 +24,6 @@ import { useBackupCommand } from "@/lib/queries/settings-backup-commands";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
 import { useSessionChange } from "@/lib/use-session-change";
-
-interface RestoredWithLoss {
-  lost: LostCredential[];
-  endSession: () => void;
-}
 
 export type BackupArchives = ReturnType<typeof useBackupArchives>;
 
@@ -142,15 +137,8 @@ function useBackupRestore(backupCommand: ReturnType<typeof useBackupCommand>) {
   const accountCurrent = useAccountGuard();
   const [restoreTarget, setRestoreTarget] = useState<BackupMeta | null>(null);
   const [restoringBackup, setRestoringBackup] = useState(false);
-  const [restoredWithLoss, setRestoredWithLoss] = useState<RestoredWithLoss | null>(null);
+  const restored = useRestoredSession();
   useSessionChange(() => setRestoreTarget(null));
-  useEffect(() => restoredWithLoss?.endSession, [restoredWithLoss]);
-
-  function continueAfterLoss() {
-    restoredWithLoss?.endSession();
-    setRestoredWithLoss(null);
-    window.location.reload();
-  }
 
   async function confirmRestoreBackup() {
     if (!restoreTarget) return;
@@ -164,19 +152,8 @@ function useBackupRestore(backupCommand: ReturnType<typeof useBackupCommand>) {
         return;
       }
       if (receipt.kind !== "restored") throw new Error("Expected a restored backup receipt");
-      toast.success(
-        uiText("settings.backupRestoredFiles", { count: receipt.result.restored_files }),
-      );
       setRestoreTarget(null);
-      const lost = receipt.result.lost_credentials;
-      if (lost.length > 0) {
-        setRestoredWithLoss({ lost, endSession });
-        return;
-      }
-      window.setTimeout(() => {
-        endSession();
-        if (accountCurrent(session)) window.location.reload();
-      }, 800);
+      restored.accept(receipt.result, session, endSession);
     } catch (error) {
       if (accountCurrent(session)) toast.error(error);
       endSession();
@@ -190,8 +167,8 @@ function useBackupRestore(backupCommand: ReturnType<typeof useBackupCommand>) {
     ask: setRestoreTarget,
     busy: restoringBackup,
     confirm: confirmRestoreBackup,
-    lost: restoredWithLoss?.lost ?? [],
-    acknowledge: continueAfterLoss,
+    lost: restored.lost,
+    acknowledge: restored.acknowledge,
   };
 }
 

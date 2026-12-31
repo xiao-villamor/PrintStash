@@ -118,8 +118,9 @@ class TestArtifactCacheConfig:
         assert response.json()["restart_required"] is True
         assert response.json()["effective_root"] == str(cache_settings_env.root)
 
+    @pytest.mark.parametrize("role", ["data_dir", "rustic_root"])
     def test_rejects_authoritative_root_overlap(
-        self, client, auth_headers, cache_settings_env
+        self, client, auth_headers, cache_settings_env, role
     ):
         from app.core.config import settings
 
@@ -127,7 +128,7 @@ class TestArtifactCacheConfig:
             "/api/v1/config/artifact-cache",
             json={
                 **asdict(CachePolicy()),
-                "root": str(settings.data_dir),
+                "root": str(getattr(settings, role)),
             },
             headers=auth_headers,
         )

@@ -292,13 +292,20 @@ def _member_findings(
     contents: archive_format.InspectedArchive,
     structure: archive_format.ManifestStructure,
 ) -> list[dict[str, str | int]]:
-    """Compare the archived bytes with what a manifest declares about them."""
+    """Compare the archived bytes with what a manifest declares about them.
+
+    Members are judged in archive order, because going back to an earlier one
+    decompresses the archive again.
+    """
     findings: list[dict[str, str | int]] = []
     by_name: dict[str, list[tarfile.TarInfo]] = {}
     for member in contents.members:
         by_name.setdefault(member.name, []).append(member)
     defective = {defect.member for defect in structure.defects}
-    for name, entry in structure.entries.items():
+    offsets = {name: found[0].offset for name, found in by_name.items()}
+    for name, entry in sorted(
+        structure.entries.items(), key=lambda item: offsets.get(item[0], 0)
+    ):
         matches = by_name.get(name, [])
         if len(matches) != 1 or not matches[0].isfile():
             findings.append({"code": "backup_member_missing", "member": name[:255]})

@@ -220,6 +220,17 @@ export const ELSEWHERE = {
     "linkPrintRequestJobs",
   ),
   shipments: of("materials", "previewShipment", "writeShipment"),
+  "snapshot-retention": of("backups", "startSnapshotRetention"),
+  snapshots: of(
+    "backups",
+    "createSnapshotPassword",
+    "enrollSnapshotRepository",
+    "unlockSnapshotRepository",
+    "updateSnapshotRepository",
+    "disconnectSnapshotRepository",
+    "startSnapshotAction",
+    "restoreSnapshotExport",
+  ),
   telegram: of(
     "settings",
     "saveTelegramBot",

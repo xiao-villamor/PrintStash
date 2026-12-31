@@ -608,6 +608,8 @@ export type JobKind =
   | "backups.automatic"
   | "backups.create"
   | "backups.retry_destination"
+  | "backups.snapshot"
+  | "backups.snapshot_schedule"
   | "backups.trash_gc"
   | "derivatives.canonical_3mf"
   | "derivatives.gcode"

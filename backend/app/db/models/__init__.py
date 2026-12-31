@@ -375,6 +375,9 @@ from .provenance import (
 from .provenance import (
     ProvenanceCapture as ProvenanceCapture,
 )
+from .rustic import RusticRepository as RusticRepository
+from .rustic import RusticSnapshot as RusticSnapshot
+from .rustic import RusticTask as RusticTask
 from .search import SearchDependency as SearchDependency
 from .search import SearchLexicalPosting as SearchLexicalPosting
 from .search import SearchLexicalState as SearchLexicalState

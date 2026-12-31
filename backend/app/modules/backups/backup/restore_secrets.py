@@ -53,6 +53,7 @@ from app.db.models.cameras import PrinterCamera
 from app.db.models.energy import EnergyConnection, EnergyCredential
 from app.db.models.inference import InferenceEndpoint
 from app.db.models.octoprint_keys import OctoPrintKeyRequest
+from app.db.models.rustic import RepositoryState, RusticRepository
 from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.modules.administration import audit, runtime_config
@@ -137,6 +138,39 @@ def _printer_rule() -> _Rule:
     )
 
 
+def _storage_credentials() -> tuple[_Rule, ...]:
+    lost = LostCredentialKind
+    return (
+        _Rule(
+            StorageConnection,
+            (_Clear(("secret_json",), {"secret_json": "{}"}),),
+            _Named(
+                lost.STORAGE_CONNECTION,
+                col(StorageConnection.name),
+                func.coalesce(
+                    func.json_extract(
+                        col(StorageConnection.config_json), "$.private_key_path"
+                    ),
+                    "",
+                )
+                == "",
+            ),
+        ),
+        _Rule(
+            RusticRepository,
+            (
+                _cleared(
+                    "password_secret",
+                    state=RepositoryState.LOCKED,
+                    enabled=False,
+                    automatic=False,
+                ),
+            ),
+            _Named(lost.BACKUP_STORAGE, col(RusticRepository.name)),
+        ),
+    )
+
+
 def _rules() -> tuple[_Rule, ...]:
     lost = LostCredentialKind
     camera_printer = (
@@ -186,21 +220,7 @@ def _rules() -> tuple[_Rule, ...]:
         _Rule(
             FailureDetector, (_cleared("access_token"),), _Named(lost.FAILURE_DETECTOR)
         ),
-        _Rule(
-            StorageConnection,
-            (_Clear(("secret_json",), {"secret_json": "{}"}),),
-            _Named(
-                lost.STORAGE_CONNECTION,
-                col(StorageConnection.name),
-                func.coalesce(
-                    func.json_extract(
-                        col(StorageConnection.config_json), "$.private_key_path"
-                    ),
-                    "",
-                )
-                == "",
-            ),
-        ),
+        *_storage_credentials(),
         _Rule(
             VaultMigrationRun,
             (

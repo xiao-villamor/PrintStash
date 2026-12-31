@@ -39,6 +39,7 @@ from app.db.models import (
 )
 from app.db.models.cameras import CameraKind, PrinterCamera
 from app.db.models.energy import EnergyConnection, EnergyCredential
+from app.db.models.rustic import RepositoryState, RusticRepository
 from app.modules.administration import runtime_config
 from app.modules.backups.backup import (
     creation,
@@ -60,6 +61,7 @@ from tests.factories.credentials import (
     build_energy_connection,
     build_every_secret,
     build_printer_camera,
+    build_rustic_repository,
 )
 from tests.factories.vault_migrations import build_vault_migration
 from tests.fakes.telegram_bot import USERNAME
@@ -190,6 +192,7 @@ class TestLostKey:
             {"kind": "energy_meter", "name": "Workshop plugs"},
             {"kind": "failure_detector", "name": None},
             {"kind": "storage_connection", "name": "NAS"},
+            {"kind": "backup_storage", "name": "Offsite disk"},
             {"kind": "storage_migration", "name": "local"},
             {"kind": "notification_channel", "name": "Workshop chat"},
             {"kind": "telegram_bot", "name": USERNAME},
@@ -353,6 +356,20 @@ class TestKeptKey:
 
         assert _stored(backup_env) == archived
         assert result["lost_credentials"] == []
+
+    def test_keeps_a_repository_ready(self, backup_env: BackupEnv) -> None:
+        with backup_env.new_session() as session:
+            build_rustic_repository(session)
+        backup = creation.create_backup()
+
+        restore.restore_backup(backup.id)
+
+        with backup_env.new_session() as session:
+            left = session.exec(select(RusticRepository)).one()
+        assert (left.state, left.password_secret) == (
+            RepositoryState.READY,
+            "repository-password",
+        )
 
     def test_keeps_a_credential_stored_before_encryption(
         self, backup_env: BackupEnv, lose_the_key: Lose
@@ -669,6 +686,21 @@ class TestAbsentState:
         with backup_env.new_session() as session:
             channel = session.exec(select(NotificationChannel)).one()
         assert (channel.enabled, channel.config_json) == (False, "{}")
+
+    def test_locks_a_repository_that_has_no_password(
+        self, backup_env: BackupEnv, lose_the_key: Lose
+    ) -> None:
+        with backup_env.new_session() as session:
+            archived = build_rustic_repository(session, automatic=True)
+            identity = (archived.id, archived.rustic_id, archived.target)
+
+        lose_the_key()
+
+        with backup_env.new_session() as session:
+            left = session.exec(select(RusticRepository)).one()
+        assert (left.state, left.password_secret) == (RepositoryState.LOCKED, None)
+        assert (left.enabled, left.automatic) == (False, False)
+        assert (left.id, left.rustic_id, left.target) == identity
 
     def test_keeps_a_chamber_camera_that_uses_its_printer(
         self, backup_env: BackupEnv, lose_the_key: Lose

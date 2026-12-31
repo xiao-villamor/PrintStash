@@ -5,7 +5,6 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
-import json
 import os
 import tarfile
 import tempfile
@@ -21,7 +20,7 @@ from app.core.time import utcnow
 from app.db.session import get_session_factory
 from app.modules.administration import audit
 from app.modules.backups import backup_destination
-from app.modules.backups.backup import archive_format, snapshot
+from app.modules.backups.backup import archive_format, members, snapshot
 from app.modules.backups.backup.archive_names import new_archive_name
 from app.modules.backups.backup.contracts import BackupMeta, BackupProgress, BackupStage
 from app.modules.storage import capacity_estimates
@@ -146,51 +145,18 @@ def _create_selected_backup(
             if key in censused_sizes and int(entry["size"]) != censused_sizes[key]:
                 logger.error("backup %s failed while streaming owned blobs", backup_id)
                 raise RuntimeError("backup_blob_size_changed")
-        total_size = db_snapshot.stat().st_size + sum(
-            int(entry["size"]) for entry in file_entries
+        manifest = members.compose_manifest(
+            created_at=timestamp,
+            database=db_snapshot,
+            entries=file_entries,
+            ledger=ledger,
         )
-        if ledger is not None:
-            total_size += ledger_path.stat().st_size
         if capacity_claim is not None:
             capacity_claim.renew(
                 capacity_estimates.backup_create(
-                    total_size, Path(selected.local_directory)
+                    manifest.payload_bytes, Path(selected.local_directory)
                 )
             )
-        manifest_namespaces = sorted(
-            {str(entry["namespace"]) for entry in file_entries}
-        )
-        from app.modules.storage.migration_identity import namespace_ref
-
-        manifest = {
-            "version": archive_format.MANIFEST_VERSION,
-            "created_at": ts,
-            "app_version": settings.app_version,
-            "storage_backend": backend_name,
-            "vault_target_ref": namespace_ref(get_backend())
-            if get_backend().storage_target is not None
-            else None,
-            "provider_id": str(
-                getattr(get_backend(), "provider_id", get_backend().backend_name)
-            ),
-            "transport": str(
-                getattr(get_backend(), "transport", get_backend().backend_name)
-            ),
-            "namespace": (
-                manifest_namespaces[0] if len(manifest_namespaces) == 1 else None
-            ),
-            "namespaces": manifest_namespaces,
-            "file_count": len(file_entries),
-            "total_size_bytes": total_size,
-            "database": {
-                "size": db_snapshot.stat().st_size,
-                "sha256": archive_format.sha256_path(db_snapshot),
-            },
-            "files": file_entries,
-        }
-        if ledger is not None:
-            manifest["analytics_telemetry"] = ledger
-        manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
 
         settings.backup_dir.mkdir(parents=True, exist_ok=True)
         fd, raw_archive_temp = tempfile.mkstemp(
@@ -203,8 +169,8 @@ def _create_selected_backup(
                 with gzip.GzipFile(fileobj=archive_file, mode="wb") as gz:
                     with tarfile.open(fileobj=gz, mode="w|") as tar:
                         man_info = tarfile.TarInfo(name="manifest.json")
-                        man_info.size = len(manifest_bytes)
-                        tar.addfile(man_info, io.BytesIO(manifest_bytes))
+                        man_info.size = len(manifest.content)
+                        tar.addfile(man_info, io.BytesIO(manifest.content))
 
                         # tarfile streams this file; the database is never loaded
                         # as one in-memory bytes object.
@@ -331,71 +297,29 @@ def _find_snapshot_blobs(snapshot_path: Path) -> list[tuple[str, int]]:
         engine.dispose()
 
 
-def _manifest_blobs(snapshot_path: Path) -> list[dict[str, str | int]]:
-    """Build v3 evidence from the same DB snapshot archived in the backup.
-
-    Every entry of the snapshot's ``derived`` group is a rebuildable projection,
-    including immutable thumbnail generations and the superseded compatibility
-    address, so one that is gone is left out. Classify by ownership group instead
-    of maintaining a second list of resource-type strings that drifts when a
-    derivative is added. A key also claimed by a primary/embedded resource
-    remains mandatory.
-
-    ``provider`` is retained for v2 readers. The explicit provider/transport pair
-    is the v3 identity and prevents a generic backend name from hiding a changed
-    remote configuration.
-    """
-    engine = create_engine(f"sqlite:///{snapshot_path}")
-    try:
-        with Session(engine) as session:
-            owned = ownership_snapshot(session, discover=False)
-            external_keys = {blob.key for blob in owned.external}
-            required_keys = {blob.key for blob in [*owned.primary, *owned.embedded]}
-            rebuildable_keys = {
-                blob.key for blob in owned.derived if blob.key not in required_keys
-            }
-            blobs = [
-                *[blob for blob in owned.primary if blob.key not in external_keys],
-                *owned.derived,
-                *owned.embedded,
-            ]
-            backend = get_backend()
-            provider_id = str(getattr(backend, "provider_id", backend.backend_name))
-            transport = str(getattr(backend, "transport", backend.backend_name))
-            entries: list[dict[str, str | int]] = []
-            seen: set[str] = set()
-            for blob in blobs:
-                if blob.key in seen:
-                    continue
-                seen.add(blob.key)
-                archive_format.require_restorable_key(blob.key)
-                try:
-                    size = backend.stat_size(blob.key)
-                except FileNotFoundError:
-                    if blob.key not in rebuildable_keys:
-                        raise
-                    continue
-                digest = hashlib.sha256()
-                for chunk in backend.stream_chunks(blob.key):
-                    digest.update(chunk)
-                namespace = backend.namespace_for(blob.key)
-                member = f"files/{len(entries):08d}-{Path(blob.key).name}"
-                entries.append(
-                    {
-                        "member": member,
-                        "arc": member,
-                        "key": blob.key,
-                        "provider": backend.backend_name,
-                        "provider_id": provider_id,
-                        "transport": transport,
-                        "namespace": namespace,
-                        "size": size,
-                        "sha256": digest.hexdigest(),
-                    }
-                )
-            return entries
-    finally:
-        engine.dispose()
+def _manifest_blobs(snapshot_path: Path) -> list[members.ManifestEntry]:
+    """Build v3 evidence from the same DB snapshot archived in the backup."""
+    backend = get_backend()
+    entries: list[members.ManifestEntry] = []
+    for blob in members.owned_members(snapshot_path):
+        try:
+            size = backend.stat_size(blob.key)
+        except FileNotFoundError:
+            if not blob.rebuildable:
+                raise
+            continue
+        digest = hashlib.sha256()
+        for chunk in backend.stream_chunks(blob.key):
+            digest.update(chunk)
+        entries.append(
+            members.manifest_entry(
+                f"files/{len(entries):08d}-{Path(blob.key).name}",
+                blob.key,
+                size=size,
+                sha256=digest.hexdigest(),
+            )
+        )
+    return entries
 
 
 def _add_file_to_tar(tar: tarfile.TarFile, key: str, arcname: str) -> int:

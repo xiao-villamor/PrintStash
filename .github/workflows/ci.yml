@@ -140,6 +140,9 @@ jobs:
         env:
           UV_PYTHON: "3.14.10"
         run: uv sync --extra dev --extra full --frozen
+      - name: Install the Rustic release the image pins
+        if: matrix.group == 'python' && steps.tests.outputs.any == 'true'
+        run: bash scripts/install-rustic.sh "$RUNNER_TEMP/rustic"
       - name: Prepare PID namespace qualification
         if: matrix.group == 'python' && steps.tests.outputs.any == 'true'
         run: |
@@ -191,6 +194,9 @@ jobs:
         with:
           python-version: "3.14.10"
       - run: uv sync --extra dev --extra full --frozen
+      - name: Install the Rustic release the image pins
+        working-directory: .
+        run: bash scripts/install-rustic.sh "$RUNNER_TEMP/rustic"
       - name: Name the native module of these sources
         id: native
         run: |
@@ -415,6 +421,8 @@ jobs:
       - name: Install backend
         working-directory: backend
         run: uv sync --extra dev --frozen
+      - name: Install the Rustic release the image pins
+        run: bash scripts/install-rustic.sh "$RUNNER_TEMP/rustic"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10

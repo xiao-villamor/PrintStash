@@ -6,6 +6,11 @@ import { BackupReviews } from "@/components/settings/backup-reviews";
 import { BackupScheduleCard } from "@/components/settings/backup-schedule-card";
 import { BackupStatusCard } from "@/components/settings/backup-status-card";
 import { SettingsSaveBar } from "@/components/settings/settings-save-bar";
+import { SnapshotDialogs } from "@/components/settings/snapshots/dialogs";
+import { InterruptedRestoreBanner } from "@/components/settings/snapshots/prepared-snapshots";
+import { SnapshotSettings } from "@/components/settings/snapshots/snapshot-settings";
+import { useSnapshotText } from "@/components/settings/snapshots/text";
+import { useSnapshots } from "@/components/settings/snapshots/use-snapshots";
 import { UnownedBackups } from "@/components/settings/unowned-backups";
 import { SettingsBanner } from "@/components/settings/settings-banner";
 import type { BackupArchives } from "@/components/settings/use-backup-archives";
@@ -69,6 +74,8 @@ export function BackupSettings({
   const { user } = useAuth();
   const { t } = useI18n();
   const destinations = useBackupDestinations(active, preferences, archives.loading);
+  const snapshotText = useSnapshotText();
+  const snapshots = useSnapshots(active, snapshotText);
 
   async function refresh() {
     await Promise.all([
@@ -82,11 +89,21 @@ export function BackupSettings({
   return (
     <>
       <BackupDialogs archives={archives} />
+      {snapshotText && user?.is_superuser && (
+        <SnapshotDialogs
+          active={active}
+          snapshots={snapshots}
+          text={snapshotText}
+          dailyArchives={preferences.config?.automatic_backups_enabled ?? false}
+          onAddStorage={onAddStorage}
+        />
+      )}
       {active && !user?.is_superuser && (
         <SettingsBanner icon={ShieldCheck} title={t("settings.backupAdministratorRequired")} />
       )}
       {active && user?.is_superuser && (
         <div className="settings-grouped">
+          {snapshotText && <InterruptedRestoreBanner snapshots={snapshots} text={snapshotText} />}
           <BackupReviews destinations={destinations} configRead={preferences.read} />
           {(preferences.read.isError || destinations.failed) && (
             <p role="alert" className="text-sm text-destructive">
@@ -98,6 +115,7 @@ export function BackupSettings({
           <BackupDestinationsCard destinations={destinations} onAddStorage={onAddStorage} />
           <BackupListCard archives={archives} onRefresh={refresh} />
           <UnownedBackups archives={archives} />
+          {snapshotText && <SnapshotSettings snapshots={snapshots} text={snapshotText} />}
           <EncryptionKeyNotice />
           <BackupSaveBar destinations={destinations} />
         </div>

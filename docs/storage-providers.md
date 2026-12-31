@@ -6,6 +6,12 @@ collection or SFTP directory, use a read-only
 [Library source](./library-sources.md). Reusing the same server does not merge
 the two ownership domains.
 
+The table describes archive destinations. [Incremental backups](disaster-recovery.md#incremental-backups)
+use a dedicated folder on disk or a prefix beneath an enabled S3-compatible
+backup connection. Rustic uses its own OpenDAL client. Test a restore on your
+provider before relying on it. Keep the endpoint, bucket and prefix stable
+when rotating keys. Disconnect a repository before removing its profile.
+
 PrintStash probes the configured storage at startup. Support maturity and storage safety are separate: the expected tier below is guidance, while `/api/v1/health` and Settings report the measured active tier.
 
 | Provider | Transport | Vault | Library source | Backup destination | Runtime | Support | Expected tier | Browser delivery |

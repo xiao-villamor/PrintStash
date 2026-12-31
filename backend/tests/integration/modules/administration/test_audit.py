@@ -25,6 +25,7 @@ from app.db.models import (
 )
 from app.modules.administration.audit import _diff_for_obj, install_audit_listeners
 from tests.factories import build_file, build_model
+from tests.factories.credentials import build_rustic_repository
 
 
 class TestAuditListener:
@@ -54,6 +55,24 @@ class TestAuditListener:
         assert "other-secret" not in encoded
         assert diff["provider"]["after"] == "printables-v2"
         assert diff["source_item_id"]["after"] == "[redacted]"
+
+    def test_audits_a_repository_without_its_password(self, db_session) -> None:
+        install_audit_listeners()
+        repository = build_rustic_repository(
+            db_session, password_secret="first-password"
+        )
+        repository.password_secret = "second-password"
+        db_session.commit()
+
+        diffs = db_session.exec(
+            select(AuditLog.diff_json)
+            .where(AuditLog.resource_type == "rustic_repositories")
+            .order_by(AuditLog.id)
+        ).all()
+        assert [json.loads(diff)["password_secret"] for diff in diffs] == [
+            {"before": "[redacted]", "after": "[redacted]"}
+        ] * 2
+        assert not any("-password" in diff for diff in diffs)
 
     def test_the_audit_listener_redacts_provenance_on_every_write(
         self, db_session
