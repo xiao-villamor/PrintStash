@@ -26,8 +26,7 @@ import app.modules.backups.backup.deletion as backup_deletion
 import app.modules.backups.backup.restore as backup_restore
 import app.modules.backups.backup.snapshot as backup_snapshot
 import app.modules.backups.backup.verification as backup_verification
-import app.runtime.maintenance as backup_maintenance
-from app.core.errors import OperationError
+from app.api.restore import restore_request
 from app.core.logging import get_logger
 from app.core.security import require_auth, require_superuser
 from app.db.models import JobKind, User
@@ -489,34 +488,12 @@ def restore_backup(
     # restore coordinator locks/replaces PostgreSQL tables; keeping that same
     # request's users-table lock until response teardown would deadlock restore.
     session.rollback()
-    try:
+    with restore_request(backup_id):
         result = (
             backup_restore.restore_backup(backup_id)
             if source_ref is None
             else backup_restore.restore_backup(backup_id, source_ref=source_ref)
         )
-    except backup_contracts.DatabaseBackupNotSupportedError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail=str(exc),
-        ) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="backup_not_found") from exc
-    except backup_maintenance.RestoreConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except backup_contracts.BackupOwnershipError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="backup_storage_ownership_unverified",
-        ) from exc
-    except BackupIdentityConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except OperationError:
-        raise
-    except Exception as exc:
-        # The cause stays in the server log; the response carries a stable code.
-        logger.exception("restore %s failed", backup_id)
-        raise HTTPException(status_code=500, detail="backup_restore_failed") from exc
     # The restored database is the new source of truth for every Job; the
     # engine's executions belong to the database that was replaced.
     from app.bootstrap.work import after_restore

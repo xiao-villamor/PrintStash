@@ -18,6 +18,20 @@ function show(derivatives: () => Response, source = file) {
   );
 }
 
+const waiting = aRevision({
+  id: 100,
+  file_type: "stl",
+  metadata: aMetadata({
+    volume_measurement: {
+      state: "not_calculated",
+      method: null,
+      unit: "mm3",
+      value_mm3: null,
+      cause: "enrichment_pending",
+    },
+  }),
+});
+
 describe("GeometryFacts", () => {
   it("refreshes file analysis after its background result changes", async () => {
     const socket: EventSocket = {
@@ -97,6 +111,44 @@ describe("GeometryFacts", () => {
     show(() => new Response("", { status: 503 }));
     expect(await screen.findByText("Analysis status could not be loaded.")).toBeVisible();
     expect(screen.queryByText("Passed")).not.toBeInTheDocument();
+  });
+
+  it("never reports a failed analysis as still measuring", async () => {
+    show(() =>
+      json([aDerivative({ kind: "metadata", state: "failed", failure_reason: "invalid_source" })]),
+    );
+
+    expect(await screen.findByText("Failed")).toBeVisible();
+
+    expect(screen.getByText("Measurement unavailable")).toBeVisible();
+    expect(screen.queryByText("Measuring geometry…")).not.toBeInTheDocument();
+  });
+
+  it("never explains a failed analysis as pending", async () => {
+    show(
+      () =>
+        json([
+          aDerivative({ kind: "metadata", state: "failed", failure_reason: "invalid_source" }),
+        ]),
+      waiting,
+    );
+
+    expect(await screen.findByText("Failed")).toBeVisible();
+
+    expect(screen.queryByText("Geometry analysis is pending.")).not.toBeInTheDocument();
+  });
+
+  it("explains an analysis that has not finished", async () => {
+    show(() => json([aDerivative({ kind: "metadata", state: "pending" })]), waiting);
+
+    expect(await screen.findByText("Geometry analysis is pending.")).toBeVisible();
+  });
+
+  it("reports the measurement in progress while the analysis runs", async () => {
+    show(() => json([aDerivative({ kind: "metadata", state: "running" })]));
+
+    expect(await screen.findByText("Measuring geometry…")).toBeVisible();
+    expect(screen.queryByText("Failed")).not.toBeInTheDocument();
   });
 
   it("lists measured geometry facts", async () => {

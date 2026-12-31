@@ -8,11 +8,13 @@ from app.modules.ingestion.batch_contracts import (
     ArchiveSource,
     CollectionSource,
     EntrySpec,
+    FinalizationFailure,
     InboxBatch,
     JobBatch,
     LocalSource,
     RemoteSource,
     decode_source_descriptor,
+    downloads_again,
     encode_source_descriptor,
     ingestion_key,
 )
@@ -62,3 +64,31 @@ class TestEntryIdentity:
             InboxBatch(13), spec.key
         )
         assert len(ingestion_key(InboxBatch(12), spec.key)) == 64
+
+
+class TestRetryability:
+    @pytest.mark.parametrize(
+        ("code", "retryable"),
+        [
+            ("upload_too_large", False),
+            ("archive_document_missing", False),
+            ("storage_unavailable", True),
+            ("upload_in_trash", True),
+        ],
+    )
+    def test_a_guide_can_be_retried_unless_its_bytes_are_the_problem(
+        self, code, retryable
+    ):
+        assert FinalizationFailure("guide.md", code).retryable is retryable
+
+    @pytest.mark.parametrize(
+        ("source", "again"),
+        [
+            (RemoteSource("provider/file"), True),
+            (CollectionSource("member"), True),
+            (LocalSource("local"), False),
+            (ArchiveSource("zip-sha", "2:abcd:14"), False),
+        ],
+    )
+    def test_only_a_remote_source_is_downloaded_again(self, source, again):
+        assert downloads_again(source) is again

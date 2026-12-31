@@ -1,4 +1,5 @@
 import { failureCategoryLabel } from "@/lib/failure-categories";
+import type { MessageKey } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { hasUnknownOutcome } from "@/lib/print-outcome";
 import type { FailureCategory, PrintJobState, PrintReviewRead, PrintVerdict } from "@/types";
@@ -38,6 +39,36 @@ export function cameOutWell({ state, review }: JudgedPrint): boolean {
 export function judgedState(job: JudgedPrint): PrintJobState {
   if (cameOutWell(job)) return "completed";
   return job.state === "completed" ? "failed" : job.state;
+}
+
+export const OUTCOME_LABELS = {
+  completed: "Completed",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  unknown: "Print outcome unknown",
+  sent: "printer.outcome.sent",
+  printing: "Printing",
+  paused: "Paused",
+  started: "Started",
+  uploading: "Uploading",
+  queued: "Queued",
+} as const satisfies Record<PrintJobState | "unknown" | "sent", MessageKey>;
+
+/** What a list says of a job: `sent` when only its file arrived, `unknown` when nobody saw it end. */
+export type ShownOutcome = keyof typeof OUTCOME_LABELS;
+
+type ListedJob = JudgedPrint & { error: string | null; is_print: boolean };
+
+export function shownOutcome(job: ListedJob): ShownOutcome {
+  if (!job.is_print && job.state === "completed") return "sent";
+  return !job.review && hasUnknownOutcome(job) ? "unknown" : judgedState(job);
+}
+
+/** What the printer said, when a person's answer decided otherwise. */
+export function overruledReport(job: ListedJob): string | null {
+  if (!job.review || judgedState(job) === job.state) return null;
+  if (hasUnknownOutcome(job)) return uiText("printer.outcome.unreported");
+  return uiText("printer.outcome.reported", { state: uiText(OUTCOME_LABELS[job.state]) });
 }
 
 /** The answer a question starts from. A failed or stopped print seldom left a good part. */

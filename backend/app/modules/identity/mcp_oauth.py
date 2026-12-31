@@ -47,6 +47,8 @@ UPLOAD_SCOPE = "printstash:upload"
 EDIT_SCOPE = "printstash:edit"
 ADMIN_SCOPE = "printstash:admin"
 PRINTER_READ_SCOPE = "printstash:printers:read"
+CAMERA_SCOPE = "printstash:printers:camera"
+MONITOR_SCOPES = frozenset({READ_SCOPE, PRINTER_READ_SCOPE})
 PRINTER_QUEUE_SCOPE = "printstash:printers:queue"
 PRINTER_CONTROL_SCOPE = "printstash:printers:control"
 DASHBOARDS_SCOPE = "printstash:dashboards"
@@ -56,6 +58,7 @@ SCOPES = (
     EDIT_SCOPE,
     ADMIN_SCOPE,
     PRINTER_READ_SCOPE,
+    CAMERA_SCOPE,
     PRINTER_QUEUE_SCOPE,
     PRINTER_CONTROL_SCOPE,
     DASHBOARDS_SCOPE,
@@ -595,7 +598,13 @@ class PrintStashOAuth(
             return Consent.model_validate_json(pending), user
 
     def decide(
-        self, nonce: str, grant: Consent, user: User, approved: bool
+        self,
+        nonce: str,
+        grant: Consent,
+        user: User,
+        approved: bool,
+        *,
+        read_only: bool = False,
     ) -> str | None:
         params = grant.params
         with get_session_factory().scoped_session() as session:
@@ -615,7 +624,8 @@ class PrintStashOAuth(
             scopes = [
                 scope
                 for scope in params.scopes or []
-                if scope != ADMIN_SCOPE or current_user.is_superuser
+                if (scope != ADMIN_SCOPE or current_user.is_superuser)
+                and (not read_only or scope in MONITOR_SCOPES)
             ]
             code = secrets.token_urlsafe(32)
             expires = int(time.time()) + 120

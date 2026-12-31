@@ -4,7 +4,7 @@ Orca calls these classes from its window thread, its slicing thread and its
 plugin loader. Three rules follow. The slicing step must never call Orca's UI,
 raise, or wait for the network. Network permission can only be asked for on the
 window thread. Preset changes must come from any other thread. The reasons are in
-``docs/adr/0040-orcaslicer-plugin.md``.
+``docs/adr/0041-orcaslicer-plugin.md``.
 """
 
 from __future__ import annotations

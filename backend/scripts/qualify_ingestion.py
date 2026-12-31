@@ -114,12 +114,10 @@ class ReuploadEvidence:
     repeated: ArtifactIdentity
     expected_sha256: str
 
-    def proves_new_version(self) -> bool:
+    def proves_reuse(self) -> bool:
         return (
-            self.original.file_id != self.repeated.file_id
-            and self.original.model_id == self.repeated.model_id
-            and self.original.ingestion_key != self.repeated.ingestion_key
-            and self.original.sha256 == self.repeated.sha256 == self.expected_sha256
+            self.original == self.repeated
+            and self.original.sha256 == self.expected_sha256
         )
 
 
@@ -140,9 +138,11 @@ def artifact_identity(file_id: int) -> ArtifactIdentity:
 
 
 def reupload_control(
-    original: QualificationObservation, repeated: QualificationObservation
+    original: QualificationObservation,
+    repeated: QualificationObservation,
+    before: ArtifactIdentity | None,
 ) -> dict[str, object]:
-    """A new POST creates a new version under the source's existing Model."""
+    """A repeat upload must preserve the original Artifact and its ingestion key."""
     verified = (
         original.purpose == ObservationPurpose.FRESH
         and repeated.purpose == ObservationPurpose.REUPLOAD
@@ -154,7 +154,7 @@ def reupload_control(
         and original.input_sha256 == repeated.input_sha256
         and original.input_bytes == repeated.input_bytes
         and repeated.source_preexisting is True
-        and repeated.artifact_reused is False
+        and repeated.artifact_reused is True
         and original.file_id is not None
         and repeated.file_id is not None
     )
@@ -163,15 +163,15 @@ def reupload_control(
         "valid": False,
         "purpose": ObservationPurpose.REUPLOAD.value,
     }
-    if not verified:
+    if not verified or before is None or before.file_id != original.file_id:
         return result
-    assert original.file_id is not None and repeated.file_id is not None
+    assert repeated.file_id is not None
     evidence = ReuploadEvidence(
-        artifact_identity(original.file_id),
+        before,
         artifact_identity(repeated.file_id),
         original.input_sha256,
     )
-    result.update(evidence=asdict(evidence), valid=evidence.proves_new_version())
+    result.update(evidence=asdict(evidence), valid=evidence.proves_reuse())
     return result
 
 
@@ -1511,9 +1511,14 @@ def run_worker(args: argparse.Namespace) -> int:
                                         )
                                     if errors and not checkpoint():
                                         break
+                                    before = (
+                                        artifact_identity(fresh.file_id)
+                                        if fresh.file_id is not None
+                                        else None
+                                    )
                                     repeated = submit(ordinal, reupload=True)
                                     samples.append(repeated)
-                                    control = reupload_control(fresh, repeated)
+                                    control = reupload_control(fresh, repeated, before)
                                     journal(output / "reupload-controls.jsonl", control)
                                     if control["valid"] is not True:
                                         errors.append(

@@ -1,10 +1,8 @@
 import { backupFileCount, backupPlace } from "@/components/settings/backup-format";
 import { formatBytes, formatDateTime } from "@/components/settings/settings-format";
-import { useLostCredentialsText } from "@/components/settings/lost-credentials/text";
+import { LostCredentialsDialog } from "@/components/settings/lost-credentials/dialog";
 import type { BackupArchives } from "@/components/settings/use-backup-archives";
-import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
-import { Modal } from "@/components/ui/modal";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -78,33 +76,6 @@ function AdoptionDialogs({ adoption }: { adoption: BackupArchives["adoption"] })
   );
 }
 
-function LostCredentialsDialog({ restore }: { restore: BackupArchives["restore"] }) {
-  const text = useLostCredentialsText();
-  const filesUnreachable = restore.lost.some(({ kind }) => kind === "storage");
-  if (text === null) return null;
-  return (
-    <Modal
-      open={restore.lost.length > 0}
-      onClose={restore.acknowledge}
-      title={text("title")}
-      description={text(filesUnreachable ? "storageDescription" : "description")}
-      className="settings-dialog sm:max-w-md"
-      footer={<Button onClick={restore.acknowledge}>{text("continue")}</Button>}
-    >
-      <ul className="grid gap-2 text-sm">
-        {restore.lost.map(({ kind, name }, index) => {
-          const label = text(`kind.${kind}`);
-          return (
-            <li key={index} className="wrap-anywhere">
-              {name === null ? label : text("named", { kind: label, name })}
-            </li>
-          );
-        })}
-      </ul>
-    </Modal>
-  );
-}
-
 /** The confirmations of the Backups section; an open one stays while the section changes. */
 export function BackupDialogs({ archives }: { archives: BackupArchives }) {
   const { user } = useAuth();
@@ -148,7 +119,7 @@ export function BackupDialogs({ archives }: { archives: BackupArchives }) {
         }
         confirmLabel={t("settings.backupDeleteAction")}
       />
-      <LostCredentialsDialog restore={restore} />
+      <LostCredentialsDialog lost={restore.lost} onAcknowledge={restore.acknowledge} />
       <AdoptionDialogs adoption={archives.adoption} />
     </>
   );

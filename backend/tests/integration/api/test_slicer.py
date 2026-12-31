@@ -545,6 +545,26 @@ class TestFiling:
         drain_work()
         assert only_revision(db_session).id != trashed.id
 
+    def test_a_file_whose_model_is_in_the_trash_arrives_as_another_model(
+        self, client, db_session, owner_key
+    ) -> None:
+        from app.core.time import utcnow
+
+        upload(client, owner_key, content=SOURCELESS)
+        drain_work()
+        discarded = db_session.get_one(Model, only_revision(db_session).model_id)
+        discarded.deleted_at = utcnow()
+        db_session.add(discarded)
+        db_session.commit()
+
+        upload(client, owner_key, content=SOURCELESS)
+        drain_work()
+
+        db_session.refresh(discarded)
+        assert discarded.deleted_at is not None
+        live_models = {row.model_id for row in revisions(db_session)}
+        assert len(live_models - {discarded.id}) == 1
+
 
 class TestRefusedFiles:
     @pytest.mark.parametrize(

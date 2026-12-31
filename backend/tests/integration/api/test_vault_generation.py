@@ -280,3 +280,21 @@ class TestVaultLease:
 
         handle.close.assert_called_once_with()
         application.assert_not_awaited()
+
+
+class TestRestoreAdmission:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "path",
+        ["/api/v1/backups/old/restore", "/api/v1/snapshots/exports/verified/restore"],
+    )
+    async def test_restore_does_not_wait_for_its_own_mutation(self, db_session, path):
+        observed = []
+
+        async def application(scope, receive, send):
+            observed.append(maintenance.foreground_mutations_pending())
+
+        await VaultGenerationMiddleware(application)(
+            {"type": "http", "path": path, "method": "POST"}, AsyncMock(), AsyncMock()
+        )
+        assert observed == [False]

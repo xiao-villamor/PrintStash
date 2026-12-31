@@ -42,6 +42,16 @@ def _release_write(admitted: bool) -> None:
         end_mutating_operation(foreground=True)
 
 
+def _restores_vault(path: str) -> bool:
+    match path.strip("/").split("/"):
+        case ["api", "v1", "backups", _, "restore"]:
+            return True
+        case ["api", "v1", "snapshots", "exports", _, "restore"]:
+            return True
+        case _:
+            return False
+
+
 class VaultGenerationMiddleware:
     def __init__(self, app: ASGIApp):
         self.app = app
@@ -59,7 +69,7 @@ class VaultGenerationMiddleware:
         # Keep a read lease through streaming. Database replacement and
         # storage activation may not run under a response on another host.
         exclusive = scope.get("method") == "POST" and (
-            (path.startswith("/api/v1/backups/") and path.endswith("/restore"))
+            _restores_vault(path)
             or (
                 path.startswith("/api/v1/storage/migrations/")
                 and path.endswith(("/cutover", "/recover", "/cleanup"))
@@ -120,7 +130,7 @@ class VaultGenerationMiddleware:
                 return
             await self.app(scope, receive, send)
             return
-        is_restore = path.startswith("/api/v1/backups/") and path.endswith("/restore")
+        is_restore = _restores_vault(path)
         is_recovery_login = path == "/api/v1/auth/login" and await asyncio.to_thread(
             restore_in_progress
         )

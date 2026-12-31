@@ -116,28 +116,29 @@ describe("ViewerToolbar screenshot", () => {
     expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("resets the camera selection when fitting the model", async () => {
+  it("keeps the camera selection when fitting the model", async () => {
     const user = userEvent.setup();
-    renderToolbar(true);
-    await user.click(screen.getByRole("button", { name: "Front" }));
+    const setView = vi.fn<STLViewerControls["setView"]>();
+    renderToolbar(true, undefined, { setView });
+    await user.click(screen.getByRole("button", { name: "Top" }));
+    setView.mockClear();
     await user.click(screen.getByRole("button", { name: "Fit to view" }));
-    expect(screen.getByRole("button", { name: "Isometric" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: "Front" })).toHaveAttribute("aria-pressed", "false");
+    expect(setView.mock.calls.length).toBeGreaterThan(0);
+    expect(setView.mock.calls.every(([preset]) => preset === "top")).toBe(true);
+    expect(screen.getByRole("button", { name: "Top" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("delegates visible preview controls", async () => {
     const user = userEvent.setup();
-    const fit = vi.fn<() => void>();
+    const setView = vi.fn<STLViewerControls["setView"]>();
     const setShowGrid = vi.fn<(visible: boolean) => void>();
-    renderToolbar(true, undefined, { fit, setShowGrid });
+    renderToolbar(true, undefined, { setView, setShowGrid });
 
+    setView.mockClear();
     await user.click(screen.getByRole("button", { name: "Fit to view" }));
     await user.click(screen.getByRole("button", { name: "Build plate grid" }));
 
-    expect(fit).toHaveBeenCalledOnce();
+    expect(setView).toHaveBeenLastCalledWith("isometric");
     expect(setShowGrid).toHaveBeenCalledWith(false);
   });
 });

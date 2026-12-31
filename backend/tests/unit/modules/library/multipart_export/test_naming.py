@@ -38,6 +38,32 @@ class TestObjectNames:
         assert naming.object_names([name]) == [expected]
 
 
+class TestLabel:
+    """A partial file never carries the name of the whole set."""
+
+    SET = {1: 3, 2: 1}
+
+    @pytest.mark.parametrize(
+        ("placed", "whole_set", "expected"),
+        [
+            pytest.param({1: 3, 2: 1}, SET, "Rocket", id="whole-set"),
+            pytest.param({1: 3}, SET, "Rocket - 1 of 2 parts, 3 pieces", id="fewer"),
+            pytest.param({2: 1}, SET, "Rocket - 1 of 2 parts, 1 piece", id="one-piece"),
+            pytest.param({1: 2, 2: 1}, SET, "Rocket - 3 pieces", id="fewer-copies"),
+            pytest.param({1: 6, 2: 2}, SET, "Rocket - 8 pieces", id="two-sets"),
+            pytest.param({1: 3}, {}, "Rocket", id="recorded-before-quantities"),
+        ],
+    )
+    def test_says_what_the_file_holds(self, placed, whole_set, expected):
+        assert naming.label("Rocket", placed, whole_set) == expected
+
+    def test_a_long_set_name_keeps_the_quantity(self):
+        name = naming.filename(naming.label("x" * 255, {1: 1}, self.SET))
+
+        assert name.endswith("x - 1 of 2 parts, 1 piece.3mf")
+        assert len(name) == 124
+
+
 class TestFilename:
     @pytest.mark.parametrize(
         ("name", "expected"),

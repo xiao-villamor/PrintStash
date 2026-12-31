@@ -1,6 +1,7 @@
 """Staging recovery releases only proven bytes after work has settled."""
 
 import hashlib
+import json
 from datetime import timedelta
 
 import pytest
@@ -91,6 +92,31 @@ class TestStagingCleanup:
         db_session.commit()
         assert not path.exists()
         assert db_session.get(StagingLease, lease.id) is None
+
+    @pytest.mark.parametrize(
+        "status",
+        [
+            {"completion": "partial", "deduplicated": 1, "file_id": 1},
+            {"completion": "complete", "deduplicated": 1},
+            {"completion": "complete", "deduplicated": 0, "file_id": 1},
+        ],
+    )
+    def test_preserves_an_upload_without_proof_of_reuse(
+        self, staged_input, db_session, status
+    ):
+        from app.db.models import Job
+
+        request, path, lease = staged_input
+        job = db_session.get(Job, request.job_id)
+        job.state = JobState.COMPLETED
+        job.status_json = json.dumps(status)
+        db_session.commit()
+
+        staging_cleanup.reconcile_jobs(db_session)
+        db_session.commit()
+
+        assert path.read_bytes() == b"original retry input"
+        assert db_session.get(StagingLease, lease.id) is not None
 
     def test_expiry_preserves_active_input(self, staged_input, db_session):
         from app.db.models import Job

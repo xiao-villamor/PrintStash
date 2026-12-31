@@ -114,6 +114,8 @@ and contribute their embedded G-code labels and project metadata.
   all object labels. `--strict-mapping` rejects it instead.
 - If Orca supplies no usable source identity, permissive mode keeps the legacy
   standalone-upload behavior. Strict mode rejects it before staging bytes.
+- If the sliced file belongs to a Model in Trash, the export creates another Model and
+  leaves that one in Trash, because a slicer cannot ask whether to restore it.
 - The hook hashes the file and normalized context into a deterministic submission
   ID, so its retries resolve to one Revision.
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { effectiveLibraryView, sameLibraryFilters } from "@/features/library/filters";
 import type { SavedViewCommand, useSavedViews } from "@/features/library/saved-views";
+import { savedViewCopyName, useSavedViewChoice } from "@/features/library/saved-view-choice";
 import { uiText, type MessageKey } from "@/lib/locale";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
@@ -30,7 +31,9 @@ export function useLibrarySavedViews(
   const [draftSession, setDraftSession] = useState(session);
   const draftRevision = useRef(0);
 
-  const apply = useCallback(
+  const choice = useSavedViewChoice(mutation.mutateAsync);
+  const { settle } = choice;
+  const open = useCallback(
     (view: SavedViewRead) => {
       setApplied((revision) => revision + 1);
       setSelection({ session, id: view.id });
@@ -39,15 +42,16 @@ export function useLibrarySavedViews(
     },
     [session, clearItems, applyFilters],
   );
+  const apply = (view: SavedViewRead) => settle(view, open);
   useEffect(() => {
     function selectFromPane(event: Event) {
       if (!(event instanceof CustomEvent) || !Number.isSafeInteger(event.detail)) return;
       const view = views.find((item) => item.id === event.detail);
-      if (view) apply(view);
+      if (view) settle(view, open);
     }
     window.addEventListener("printstash:select-saved-view", selectFromPane);
     return () => window.removeEventListener("printstash:select-saved-view", selectFromPane);
-  }, [views, apply]);
+  }, [views, settle, open]);
 
   function closeDraft() {
     setDraftOpen(false);
@@ -83,17 +87,6 @@ export function useLibrarySavedViews(
       throw error;
     }
   }
-  function copyName(name: string): string {
-    const used = new Set(views.map((view) => view.name.toLowerCase()));
-    let candidate = uiText("{value1} copy", { value1: String(name) });
-    let suffix = 2;
-    while (used.has(candidate.toLowerCase()))
-      candidate = uiText("{value1} copy {value2}", {
-        value1: String(name),
-        value2: String(suffix++),
-      });
-    return candidate;
-  }
 
   const active = views.find((view) => view.id === activeId) ?? null;
   return {
@@ -115,15 +108,19 @@ export function useLibrarySavedViews(
       manage({ kind: "update", id: view.id, payload: { filters } }, "savedView.updateSuccess"),
     rename: (view: SavedViewRead, name: string) =>
       manage({ kind: "update", id: view.id, payload: { name } }, "savedView.renameSuccess"),
-    duplicate: (view: SavedViewRead) =>
-      manage(
-        {
-          kind: "create",
-          name: copyName(view.name),
-          filters: effectiveLibraryView(view.filters, isAdmin),
-        },
-        "savedView.duplicateSuccess",
-      ),
+    async duplicate(view: SavedViewRead) {
+      const copy = (settled: SavedViewRead) =>
+        manage(
+          {
+            kind: "create",
+            name: savedViewCopyName(settled.name, views),
+            filters: effectiveLibraryView(settled.filters, isAdmin),
+          },
+          "savedView.duplicateSuccess",
+        );
+      settle(view, (settled) => void copy(settled).catch(() => {}));
+    },
+    choice,
     remove: (view: SavedViewRead) =>
       manage({ kind: "delete", id: view.id }, "savedView.deleteSuccess"),
     draft: {

@@ -276,6 +276,19 @@ class TestVerifyArchiveContents:
         assert events == ["chunk", "chunk", (1, 2), "chunk", (2, 2)]
         assert list(tmp_path.iterdir()) == [path]
 
+    def test_names_the_digest_of_each_importable_entry(self, tmp_path: Path) -> None:
+        path = _archive(tmp_path / "set.zip", {"a.stl": b"a", "notes.xyz": b"b"})
+
+        digests = verify_archive_contents(
+            path,
+            _inspect(path),
+            max_entry_bytes=1024,
+            on_chunk=lambda: None,
+            on_entry=lambda _index, _total: None,
+        )
+
+        assert digests == {"a.stl": hashlib.sha256(b"a").hexdigest()}
+
     def test_cancellation_between_review_blocks_stops_before_progress(
         self, tmp_path: Path
     ) -> None:

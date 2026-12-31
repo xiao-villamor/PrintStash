@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import { usePrinterHeaterHistory } from "@/features/printers/inspection";
 import { emptyHeaterHistory, observeHeaters } from "@/features/printers/telemetry";
 import { uiText } from "@/lib/locale";
+import { useNow } from "@/lib/use-now";
 import type { PrinterRead, PrinterSnapshot } from "@/types";
 
 /** `waiting` has heard nothing yet. `lost` knew the state, and does not any more. */
@@ -59,6 +60,17 @@ export function usePrinterTelemetry(printer: PrinterRead | null) {
 }
 
 export type PrinterTelemetry = ReturnType<typeof usePrinterTelemetry>;
+
+const CURRENT_READING_MS = 2 * 60_000;
+
+/**
+ * Whether the last report still describes the printer. A working connection to the server
+ * says nothing about the printer behind it, which may have stopped reporting.
+ */
+export function useCurrentReading({ live, heardAt }: PrinterTelemetry): boolean {
+  const now = useNow(10_000).getTime();
+  return live && heardAt !== null && now - heardAt < CURRENT_READING_MS;
+}
 
 export function connectionLabel(printer: PrinterRead, telemetry: TelemetryState) {
   if (telemetry === "live") return uiText("Live");

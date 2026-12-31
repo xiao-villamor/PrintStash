@@ -28,6 +28,7 @@ from app.modules.library.trash import (
     fence_revision_capture,
     review_unavailable_revision,
 )
+from app.modules.media.thumbnail_publication import represent_active_version
 
 
 class SQLRevisionUnitOfWork:
@@ -105,8 +106,7 @@ class SQLRevisionUnitOfWork:
             replacement.is_recommended = True
             self.session.add(replacement)
         if deletion.clear_thumbnail:
-            self.model.thumbnail_file_id = None
-            self.model.thumbnail_path = None
+            represent_active_version(self.session, self.model)
         self.model.updated_at = now
         self.session.add(self.model)
         content_changed(self.session, "model", [self.model.id])

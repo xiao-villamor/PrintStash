@@ -384,6 +384,8 @@ def _reconcile_report(
         ):
             return None
         if run_matching.repeats_finished_run(job, report):
+            if report.run.run_id is None and run_matching.cancelled_unnamed(job):
+                _ask_history_for_outcome(session, memory, printer, report)
             _record_finished_run(
                 session,
                 job,

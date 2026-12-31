@@ -258,6 +258,38 @@ class Failed:
             raise ValueError("invalid_entry_failure")
 
 
+class PermanentFailure(StrEnum):
+    """Failures the same bytes repeat: only another file or another review helps."""
+
+    EMPTY_FILE = "empty_file"
+    MODEL_NAME_TOO_LONG = "model_name_too_long"
+    ENTRY_TOO_LARGE = "batch_entry_too_large"
+    DOCUMENT_TOO_LARGE = "upload_too_large"
+    DOCUMENT_NAME_INVALID = "document_name_invalid"
+    DOCUMENT_MISSING = "archive_document_missing"
+    COVER_MISSING = "archive_cover_missing"
+    SET_INCOMPLETE = "archive_set_incomplete"
+    ARCHIVE_ENTRY_MISSING = "archive_entry_missing"
+    ARCHIVE_REVIEW_STALE = "archive_review_stale"
+    ARCHIVE_INVALID = "archive_invalid"
+    ARCHIVE_ENCRYPTED = "archive_encrypted"
+    ARCHIVE_UNSAFE_ENTRY = "archive_unsafe_entry"
+    ARCHIVE_DUPLICATE_ENTRY = "archive_duplicate_entry"
+    ARCHIVE_PATH_TOO_DEEP = "archive_path_too_deep"
+    ARCHIVE_ENTRY_TOO_LARGE = "archive_entry_too_large"
+    ARCHIVE_TOO_LARGE = "archive_too_large"
+    ARCHIVE_TOO_MANY_ENTRIES = "archive_too_many_entries"
+
+
+def is_permanent(error_code: str) -> bool:
+    return error_code in frozenset(PermanentFailure)
+
+
+def downloads_again(source: SourceDescriptor) -> bool:
+    """Whether a retry fetches this source anew instead of reading the same bytes."""
+    return isinstance(source, RemoteSource | CollectionSource)
+
+
 @dataclass(frozen=True)
 class Skipped:
     reason: str
@@ -340,10 +372,24 @@ class FinalizationFailure:
         _text(self.name, "finalization_name")
         _text(self.error_code, "finalization_error")
 
+    @property
+    def retryable(self) -> bool:
+        return not is_permanent(self.error_code)
+
+
+@dataclass(frozen=True)
+class DocumentsHome:
+    """The collection an import filed its guides in."""
+
+    collection_id: int
+    path: str
+    label: str
+
 
 @dataclass(frozen=True)
 class BatchSupplement:
     documents: tuple[ImportedDocument, ...] = ()
+    documents_home: DocumentsHome | None = None
     failures: tuple[FinalizationFailure, ...] = ()
     multipart_model_id: int | None = None
 

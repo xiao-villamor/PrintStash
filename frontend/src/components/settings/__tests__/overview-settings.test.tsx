@@ -10,6 +10,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { queryKeys } from "@/lib/query-client";
+import { storageUsage, vaultStats } from "@/test-support/factories";
 import { json, memberSession } from "@/test-support/render";
 import { IdleIntersectionObserver, VAULT_CONFIG, renderSettings } from "@/test-support/settings";
 
@@ -74,6 +76,26 @@ describe("OverviewSettings", () => {
     });
     await waitFor(() => expect(lastBackup).toHaveTextContent("Unavailable"));
     expect(screen.queryByText(NEVER)).toBeNull();
+  });
+
+  it("tells recorded sizes from space measured on disk", async () => {
+    renderSettings({
+      at: "/settings",
+      seed: [
+        [
+          queryKeys.vaultStats,
+          vaultStats({
+            indexed_size_bytes: 131 * 1024 ** 2,
+            storage: storageUsage({ object_count: 40, total_size_bytes: 132 * 1024 ** 2 }),
+          }),
+        ],
+      ],
+    });
+
+    expect(await screen.findByText("Local, 131 MB recorded for library files")).toBeVisible();
+    const tile = screen.getByText("Recorded storage").parentElement?.parentElement;
+    expect(tile).toHaveTextContent("132 MB");
+    expect(tile).toHaveTextContent("40 stored objects, by their recorded size");
   });
 
   it("says that daily backups are off", async () => {

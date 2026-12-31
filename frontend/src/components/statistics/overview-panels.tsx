@@ -37,7 +37,7 @@ import {
   type PrinterSummary,
   type Window,
 } from "@/lib/statistics-overview";
-import { changeText } from "@/lib/statistics-readings";
+import { changeText, hoursText } from "@/lib/statistics-readings";
 import { nextSort, sortRows, type SortState } from "@/lib/table-sort";
 import "./fleet-comparison.css";
 
@@ -153,8 +153,7 @@ export function OverviewSummary({
       },
       {
         label: uiText("stats.machineTime"),
-        value:
-          hoursNow === null ? null : `${formatNumber(hoursNow, { maximumFractionDigits: 0 })} h`,
+        value: hoursNow === null ? null : hoursText(hoursNow, 0),
         change: change(hoursNow, comparing ? total(hoursBefore ?? [], "print_hours") : null),
         better: "neither",
         series: daily(hours ?? [], window, "print_hours", 0),

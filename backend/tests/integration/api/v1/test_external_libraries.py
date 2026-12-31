@@ -176,12 +176,14 @@ class TestCreateLibrary:
         assert deleted.json()["deleted"] is True
         assert client.get("/api/v1/libraries", headers=auth_headers).json() == []
 
+    @pytest.mark.parametrize("role", ["data_dir", "rustic_root"])
     def test_external_library_cannot_overlap_private_storage(
-        self, tmp_path: Path, client, db_session: Session, auth_headers: dict
+        self, tmp_path: Path, client, db_session: Session, auth_headers: dict, role: str
     ) -> None:
         use_local_storage(tmp_path)
         _enable_feature(db_session)
-        nested = Path(_overlay["data_dir"]) / "nextcloud"
+        _overlay["rustic_root"] = tmp_path / "repositories"
+        nested = Path(_overlay[role]) / "nextcloud"
         nested.mkdir(parents=True)
 
         response = client.post(

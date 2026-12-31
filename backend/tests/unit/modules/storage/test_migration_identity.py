@@ -72,3 +72,15 @@ class TestValidateIsolation:
             data_dir=tmp_path / "files", thumb_dir=tmp_path / "thumbs"
         )
         assert validate_isolation(RemoteNamespace("vault"), destination) is None
+
+    def test_refuses_a_destination_inside_the_repository_root(
+        self, tmp_path, monkeypatch
+    ):
+        from app.core.config import _overlay
+
+        monkeypatch.setitem(_overlay, "rustic_root", tmp_path / "repositories")
+        destination = LocalStorageBackend(
+            data_dir=tmp_path / "repositories" / "daily", thumb_dir=tmp_path / "thumbs"
+        )
+        with pytest.raises(ValueError, match="migration_destination_roots_overlap"):
+            validate_isolation(RemoteNamespace("vault"), destination)

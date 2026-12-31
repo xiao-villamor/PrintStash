@@ -1,3 +1,4 @@
+import type { RoutingStrategy } from "./printers";
 import type { CollectionRole } from "./models";
 
 export interface MultipartBuildAttempt {
@@ -10,6 +11,18 @@ export interface MultipartBuildAttempt {
   suggested_valid_units: number;
   state: string;
   version: number;
+}
+/** What no longer matches the facts the plan was made against. */
+export type MultipartBuildPlanChange = "remaining" | "revision" | "printer";
+/** How a person chose to print what a part still needs. */
+export interface MultipartBuildPlan {
+  units_per_job: number;
+  job_count: number;
+  remaining_units: number;
+  revision_id: number;
+  strategy: RoutingStrategy;
+  printer_id: number | null;
+  changes: MultipartBuildPlanChange[];
 }
 export interface MultipartBuildPart {
   id: number;
@@ -32,6 +45,7 @@ export interface MultipartBuildPart {
     available: boolean;
   }>;
   attempts: MultipartBuildAttempt[];
+  plan: MultipartBuildPlan | null;
 }
 export interface MultipartBuild {
   id: number;

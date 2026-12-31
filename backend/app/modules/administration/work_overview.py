@@ -3,8 +3,8 @@
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import and_, false, func, or_
-from sqlmodel import col, select
+from sqlalchemy import ColumnElement, and_, false, func, or_
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
@@ -18,6 +18,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.db.stored_ids import stored_id
 from app.modules.derivatives import kinds, policy
 from app.modules.work import catalog as catalog_module
 from app.modules.work import executors
@@ -26,11 +27,15 @@ from app.modules.work.staging_views import attach_summaries
 from app.schemas.jobs import (
     DefinitionRead,
     ExecutorRead,
+    FailedFile,
+    FailedOperation,
     LaneRead,
     WorkFailure,
     WorkFailureArtifact,
     WorkOverview,
 )
+
+FAILED_FILE_LIMIT = 50
 
 
 def failed_jobs(
@@ -85,6 +90,45 @@ def failed_jobs(
             )
             for status in statuses
         ]
+
+
+def _failed_files(
+    session: Session, failing: Sequence[ColumnElement[bool]]
+) -> list[FailedFile]:
+    """The newest files with a failed output, each with every output it misses."""
+    files = (
+        select(col(File.id))
+        .join(ArtifactDerivative, col(ArtifactDerivative.file_id) == col(File.id))
+        .join(Model, col(Model.id) == col(File.model_id))
+        .where(*failing)
+        .distinct()
+        .order_by(col(File.id).desc())
+        .limit(FAILED_FILE_LIMIT)
+        .subquery()
+    )
+    details: dict[int, FailedFile] = {}
+    for file, model_name, output in session.exec(
+        select(File, col(Model.name), ArtifactDerivative)
+        .join(Model, col(Model.id) == col(File.model_id))
+        .join(ArtifactDerivative, col(ArtifactDerivative.file_id) == col(File.id))
+        .where(col(File.id).in_(select(files.c.id)), *failing)
+        .order_by(col(File.id).desc(), col(ArtifactDerivative.kind))
+    ).all():
+        file_id = stored_id(file)
+        detail = details.setdefault(
+            file_id,
+            FailedFile(
+                file_id=file_id,
+                model_id=file.model_id,
+                model_name=model_name,
+                filename=file.original_filename,
+                operations=[],
+            ),
+        )
+        detail.operations.append(
+            FailedOperation(kind=output.kind, reason=output.failure_reason)
+        )
+    return list(details.values())
 
 
 def overview(*, now: datetime | None = None) -> WorkOverview:
@@ -142,24 +186,29 @@ def overview(*, now: datetime | None = None) -> WorkOverview:
                     last_finished_at=item.last_finished_at,
                 )
             )
-        failed_derivatives = int(
-            session.exec(
-                select(func.count(col(ArtifactDerivative.id)))
-                .join(File)
-                .where(
-                    or_(
-                        false(),
-                        *(
-                            and_(g.applies(), col(ArtifactDerivative.kind).in_(g.kinds))
-                            for g in kinds.GROUPS
-                            if controls[g.definition].enabled
-                        ),
-                    ),
-                    live(File),
-                    ArtifactDerivative.state == DerivativeState.FAILED,
-                )
-            ).one()
+        failing = (
+            or_(
+                false(),
+                *(
+                    and_(g.applies(), col(ArtifactDerivative.kind).in_(g.kinds))
+                    for g in kinds.GROUPS
+                    if controls[g.definition].enabled
+                ),
+            ),
+            live(File),
+            live(Model),
+            col(ArtifactDerivative.state) == DerivativeState.FAILED,
         )
+        failed_derivatives, failed_files = session.exec(
+            select(
+                func.count(col(ArtifactDerivative.id)),
+                func.count(func.distinct(col(ArtifactDerivative.file_id))),
+            )
+            .join(File, col(File.id) == col(ArtifactDerivative.file_id))
+            .join(Model, col(Model.id) == col(File.model_id))
+            .where(*failing)
+        ).one()
+        failed_file_details = _failed_files(session, failing)
     executors_read = [
         ExecutorRead(
             executor_id=row.executor_id,
@@ -179,4 +228,6 @@ def overview(*, now: datetime | None = None) -> WorkOverview:
         executors=executors_read,
         failed_jobs=failed_jobs(limit=50, excluded_kinds=disabled),
         failed_derivatives=failed_derivatives,
+        failed_files=failed_files,
+        failed_file_details=failed_file_details,
     )

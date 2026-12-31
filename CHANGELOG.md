@@ -4,8 +4,17 @@
 
 ### Added
 
+- **Files you already have.** Uploading a file the Library already holds asks first: use the existing Model, restore it from Trash, or go back. [Uploads](docs/vault-maintenance-and-capture.md#upload-a-file-you-already-have)
+- **Drafts of guides.** Leaving a guide with unsaved changes asks whether to save them, and a draft is offered again for 30 days if the browser closed. [Edit a guide](docs/vault-maintenance-and-capture.md#edit-a-guide)
+- **Build plans.** Save the pieces per file, the number of prints and the printer for each part of a build, and queue it another day. [Builds](docs/multipart-builds.md#queue-pieces-and-confirm-results)
+- **Match renamed parts.** Choose which part to compare when two design versions use different names. [Compare versions](docs/design-versions.md#compare-versions)
+- **Filter documents.** Find a guide by its name or by the words inside it, in the folder you have open.
+- **Unmarked revisions.** The Library counts and filters Models whose current Revision has no mark yet, apart from **Needs test**.
+- **MCP for print farms.** Copy a setup message for Meta Muse on WhatsApp. Give an assistant read-only access, check what needs attention, schedule checks for failed prints, and see which filament is running low. With separate permissions it can inspect a camera image, save a public URL to Pending Imports or schedule a batch after you review the plan. [Connect an assistant](docs/mcp.md#monitor-with-dots-or-grok-bot)
+
 - **Shared guides.** Open a Collection’s instructions from each Model’s Documentation tab. Choose which guides also appear on Models in subcollections. [Collection documents](docs/vault-maintenance-and-capture.md#collection-documents-on-model-pages)
 
+- **Incremental backups.** Keep encrypted snapshots on disk or in S3, verify a date and restore it on another server. Review and confirm each cleanup in Settings → Backups. [Recovery guide](docs/disaster-recovery.md#incremental-backups)
 - **Shared pages.** Switch between thumbnails and a list, then open a Model to see its size, files and available actions beside the 3D view. [Sharing](docs/sharing.md)
 
 - **Profile photos.** Add a photo in Settings → My profile. You and your administrators can see it. Remove it to use your initial again.
@@ -46,6 +55,16 @@
 
 ### Changed
 
+- **Saved views.** A view opens the screen it was saved on and follows its collection when you rename it. Views saved before this version ask once which collection they mean. [Saved views](docs/vault-maintenance-and-capture.md#saved-views)
+- **Importing a ZIP.** The review is kept when you close it, tells apart pieces with the same name and lists the full path of each folder. A ZIP with only guides can be imported. [Archive review](docs/vault-maintenance-and-capture.md#archive-review)
+- **Moving to Trash.** PrintStash names the multipart sets that lose parts before you confirm.
+- **View-only access.** The Library says that you can only view, instead of offering uploads that would be refused.
+- **Another printer after a failure.** PrintStash asks before it sends a file to a different printer from the one where it last failed.
+- **Known good.** A Revision marked by a print result says so until someone confirms it.
+- **Expenses.** The template picker names templates that start later, and the month's ledger splits what counts already from what is dated later. [Costs](docs/statistics.md)
+- **Cost estimate.** Costs read per print and per piece, and other files with a saved estimate are named. [Estimate a print](docs/statistics.md#estimate-a-print)
+- **Home.** The Library widget counts Models, multipart sets and all your collections.
+- **Storage figures.** Settings says which sizes are recorded and that space on disk is not measured. [What each figure measures](docs/storage-capacity.md#what-each-figure-measures)
 - **Library filters.** Find **Ready to print** in **Filters** alongside the other quick filters.
 - **Printer tabs.** Open **Energy** for meter readings, plugs, tariffs and alerts. The reminder to clear the bed is shorter.
 - **Telegram bot.** Set up the bot and connect chats in **Settings → Telegram bot**. Manage channels and deliveries in **Notifications**.
@@ -75,6 +94,24 @@
 
 ### Fixed
 
+- **Uploads that changed other Models.** Uploading a known file no longer restores a Model from Trash or adds your tags to it without asking. A slicer, which cannot ask, creates another Model.
+- **Two people editing a guide.** Saving a new title no longer replaces a paragraph that someone else saved. If both changed the text, you see the two versions and choose. [Edit a guide](docs/vault-maintenance-and-capture.md#edit-a-guide)
+- **Accents in searches.** `calibracion` finds `Calibración` in Search, folders and documents. The text index is rebuilt once after the update.
+- **Matches in older Revisions.** A search result says when only an older Revision matches, and opens it.
+- **Links inside guides.** A table of contents opens its section in the same tab, and Back returns.
+- **Library filters.** **Clear all** keeps the open collection, a cleared search no longer comes back, and a list limited to multipart sets shows its filter.
+- **Partial imports.** An import with failed files says **Partially completed**, and a retry resumes only those files. Empty files are refused before the upload.
+- **Failed previews.** Settings counts files and failed operations apart and lists them by file.
+- **Covers.** A Model keeps a valid cover when the file it came from is moved to Trash and restored.
+- **Files sent to a printer.** They read **Sent to printer** in the history, not as a print.
+- **Cancelled prints.** A print cancelled right after it starts is recorded once. Duplicates already in the history stay there.
+- **Silent printers.** The printer page shows the age of the last reading when a printer has sent nothing for two minutes, instead of **Live**.
+- **Exported sets.** The result says how many of the requested pieces are in the 3MF, and its name says when parts are missing.
+- **Aligned versions.** Comparing design versions says how far a turned part really moved.
+- **Cost reports.** A report opened from a dashboard keeps its dates, time zone, currency and amount after a reload.
+- **Lot drafts.** A production lot draft asks before you leave it, and stays open when saving fails.
+- **Prints left out.** Statistics says how many prints it leaves out because their printer was removed or their Model is in Trash. [Which records count](docs/statistics.md)
+- **Spoolman address.** Saving it after switching the integration on no longer reports a conflict.
 - **Shared collections.** Open a Model and return to the collection without a page error in browsers that scroll asynchronously. The sharing dialog names the collection and keeps the switches aligned.
 - **Retry in your language.** The Retry button of a failed read is translated on every screen.
 - **Printer screens.** Fleet, Home and Status show the filament loaded in Klipper, Snapmaker, Creality and Elegoo stations. A failed print says why in the queue and the history. A printer that takes no jobs says the reason and what to do, and waiting jobs say what they wait for.

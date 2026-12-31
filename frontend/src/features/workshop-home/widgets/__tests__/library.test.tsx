@@ -38,8 +38,10 @@ describe("LibraryFiguresWidget", () => {
   it("counts what the library holds, with its recent growth", async () => {
     const widget = await show({
       model_count: 91,
+      multipart_model_count: 0,
       file_count: 98,
       collection_count: 18,
+      collections_with_content: 18,
       weeks: weeks(0, 3, 0, 5),
     });
 
@@ -48,7 +50,7 @@ describe("LibraryFiguresWidget", () => {
       within(counts)
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual(["91Models", "98Files", "18Collections"]);
+    ).toEqual(["91In the Library", "91Models", "98Files", "18Collections"]);
     expect(within(widget).getByText("+8 models in 12 weeks")).toBeVisible();
     expect(within(widget).getByRole("img")).toHaveAccessibleName(
       "week of Nov 2: 0, week of Nov 9: 3, week of Nov 16: 0, week of Nov 23: 5",
@@ -56,11 +58,41 @@ describe("LibraryFiguresWidget", () => {
     expect(within(widget).getByText("This week")).toBeVisible();
   });
 
+  it("reconciles its entries with the Library list", async () => {
+    const widget = await show({
+      model_count: 42,
+      multipart_model_count: 3,
+      file_count: 60,
+      collection_count: 12,
+      collections_with_content: 8,
+      weeks: weeks(0),
+    });
+
+    const counts = within(await within(widget).findByRole("list"));
+    expect(counts.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "45In the Library",
+      "42Models",
+      "3Multipart sets",
+      "60Files",
+      "12Collections8 with direct content",
+    ]);
+    expect(counts.getByRole("link", { name: "45 In the Library" })).toHaveAttribute(
+      "href",
+      "/?v=models&type=all&scope=all",
+    );
+    expect(counts.getByRole("link", { name: "3 Multipart sets" })).toHaveAttribute(
+      "href",
+      "/?v=models&type=multipart&scope=all",
+    );
+  });
+
   it("labels only the busiest week with the latest", async () => {
     const widget = await show({
       model_count: 9,
+      multipart_model_count: 0,
       file_count: 9,
       collection_count: 1,
+      collections_with_content: 1,
       weeks: weeks(1, 6, 2),
     });
 
@@ -71,8 +103,10 @@ describe("LibraryFiguresWidget", () => {
   it("calls a quiet stretch what it is", async () => {
     const widget = await show({
       model_count: 4,
+      multipart_model_count: 0,
       file_count: 4,
       collection_count: 0,
+      collections_with_content: 0,
       weeks: weeks(0, 0),
     });
 
@@ -197,14 +231,41 @@ describe("library lists", () => {
       auth: adminSession({ verified: true }),
       routes: {
         [COLLECTIONS]: json([
-          { collection_id: 23, name: "Spare parts", path: "shop/spare parts", model_count: 12 },
+          {
+            collection_id: 23,
+            name: "Spare parts",
+            path: "shop/spare parts",
+            model_count: 12,
+            multipart_model_count: 0,
+          },
         ]),
       },
     });
 
     expect(await screen.findByRole("link", { name: /Spare parts/ })).toHaveAttribute(
       "href",
-      "/?c=shop%2Fspare+parts&cid=23",
+      "/?c=shop%2Fspare+parts&cid=23&v=models&type=all&scope=here",
+    );
+  });
+
+  it("counts the sets a collection lists beside its Models", async () => {
+    renderApp(<CollectionsWidget />, {
+      auth: adminSession({ verified: true }),
+      routes: {
+        [COLLECTIONS]: json([
+          {
+            collection_id: 23,
+            name: "Kits",
+            path: "kits",
+            model_count: 4,
+            multipart_model_count: 2,
+          },
+        ]),
+      },
+    });
+
+    expect(await screen.findByRole("listitem")).toHaveTextContent(
+      "Kits · Models: 4 · Multipart sets: 26",
     );
   });
 

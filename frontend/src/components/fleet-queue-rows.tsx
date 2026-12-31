@@ -11,7 +11,12 @@ import { printErrorText } from "@/features/printers/print-error";
 import { upcomingStart, waitsForStart } from "@/features/printers/start-schedule";
 import { knownUiText, uiText } from "@/lib/locale";
 import { isFileRefusal, queueHoldLabel, RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
-import { hasUnknownOutcome } from "@/lib/print-outcome";
+import {
+  OUTCOME_LABELS,
+  overruledReport,
+  shownOutcome,
+  type ShownOutcome,
+} from "@/features/printers/outcomes";
 import { blockedReasonText, waitingForPrinter } from "@/features/printers/routing-hold";
 import { jobsToTellApart, jobTitle } from "@/lib/queue-job-name";
 import { placeInLine, type visibleQueue } from "@/lib/queue-lanes";
@@ -144,11 +149,21 @@ export function StartNowButton({
   );
 }
 
+const ENDED: ReadonlySet<ShownOutcome> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "unknown",
+  "sent",
+]);
+
 function QueueJobState({ job, printer }: { job: PrintJobRead; printer: PrinterRead | undefined }) {
   const waiting =
     job.state === "queued" && !job.hold_reason
       ? waitingForPrinter(job.blocked_reason, printer)
       : null;
+  const shown = shownOutcome(job);
+  const reported = overruledReport(job);
   return (
     <div
       className="queue-register-state"
@@ -158,17 +173,18 @@ function QueueJobState({ job, printer }: { job: PrintJobRead; printer: PrinterRe
         job.blocked_reason ||
         job.operator_gate_state === "pending"
           ? "held"
-          : job.state
+          : shown
       }
     >
       <strong>
         <i />
         <span className="first-letter:uppercase">
-          {hasUnknownOutcome(job)
-            ? uiText("Print outcome unknown")
+          {ENDED.has(shown)
+            ? uiText(OUTCOME_LABELS[shown])
             : (waiting?.title ?? knownUiText(job.state))}
         </span>
       </strong>
+      {reported && <small>{reported}</small>}
       {job.state === "queued" && upcomingStart(job.scheduled_start_at) && (
         <small>{upcomingStart(job.scheduled_start_at)}</small>
       )}

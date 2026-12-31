@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
+from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +29,7 @@ from app.modules.library import (
     multipart_models,
     taxonomy,
 )
+from app.modules.library.collection_tree import collection_labels
 from app.modules.library.edit_preconditions import EditKind, etag
 from app.modules.media.source_cover_processing import (
     MAX_SOURCE_COVER_BYTES,
@@ -39,7 +42,14 @@ from app.schemas.multipart_models import MultipartChoiceWrite, MultipartPartWrit
 
 from . import importer, requests, scratch_windows
 from .archive_plan import ArchiveIntake, MultipartIntake
-from .batch_contracts import BatchSupplement, FinalizationFailure, ImportedDocument
+from .batch_contracts import (
+    BatchSupplement,
+    DocumentsHome,
+    EntryRecord,
+    FinalizationFailure,
+    ImportedDocument,
+    PermanentFailure,
+)
 from .batch_session import BatchSession, import_failure_code
 
 
@@ -83,19 +93,55 @@ class ArchiveDocumentIntent:
         _store(session, self.context, receipt)
 
 
+def _parts_of(
+    plan: MultipartIntake, records: Sequence[EntryRecord]
+) -> list[MultipartPartWrite]:
+    """The reviewed parts, counting copies of one piece as its quantity.
+
+    Files with the same bytes are one Model, which a Multipart Model holds once.
+    """
+    by_name = {record.spec.display_name: record for record in records}
+    names: dict[int, str] = {}
+    copies: Counter[int] = Counter()
+    for part in plan.parts:
+        model_id = by_name[part.entry_name.replace("\\", "/")].model_id
+        assert model_id is not None
+        names.setdefault(model_id, part.name)
+        copies[model_id] += 1
+    return [
+        MultipartPartWrite(
+            name=name,
+            quantity=copies[model_id],
+            choices=[MultipartChoiceWrite(model_id=model_id)],
+        )
+        for model_id, name in names.items()
+    ]
+
+
+def _missing_set(
+    plan: ArchiveIntake, parts: Sequence[EntryRecord]
+) -> tuple[FinalizationFailure, ...]:
+    """The set that cannot be built because one of its pieces was not imported."""
+    if not isinstance(plan, MultipartIntake) or all(part.published for part in parts):
+        return ()
+    return (FinalizationFailure(plan.name, PermanentFailure.SET_INCOMPLETE),)
+
+
 def finalize(
     batch: BatchSession,
     *,
     archive: Path,
     plan: ArchiveIntake,
     source_id: str,
+    models_expected: bool,
     collection_path: str,
     actor_user_id: int,
 ) -> BatchSupplement:
     """Published part receipts and guide receipts survive an interrupted final step."""
     parts = batch.source_entries(source_id)
-    if not parts or not all(part.published for part in parts):
+    if models_expected and not parts:
         return BatchSupplement()
+    missing_set = _missing_set(plan, parts)
     documents: list[ImportedDocument] = []
     failures: list[FinalizationFailure] = []
     ctx = batch.context
@@ -103,10 +149,22 @@ def finalize(
         user = session.get(User, actor_user_id)
         if user is None or not user.is_active:
             raise OperationError("archive_actor_unavailable")
-        collection = taxonomy.find_collection(session, collection_path)
+        collection = (
+            taxonomy.resolve_or_create_collection(session, collection_path)
+            if plan.documents or (isinstance(plan, MultipartIntake) and not missing_set)
+            else taxonomy.find_collection(session, collection_path)
+        )
+        if collection is None and not plan.documents:
+            return BatchSupplement(failures=missing_set)
         if collection is None:
             raise OperationError("archive_collection_unavailable")
         collection_id = collection.id
+        assert collection_id is not None
+        home = DocumentsHome(
+            collection_id,
+            collection.path,
+            collection_labels(session, user, [collection.path])[collection.path],
+        )
         receipt = _receipt(session, ctx)
         if receipt.get("multipart_model_id") is not None:
             aggregate = rbac.require_multipart_model(
@@ -123,6 +181,7 @@ def finalize(
                     ImportedDocument(name, doc_id)
                     for name, doc_id in receipt.get("documents", {}).items()
                 ),
+                home,
             )
         session.commit()
         for name in plan.documents:
@@ -163,25 +222,19 @@ def finalize(
             except Exception as exc:
                 session.rollback()
                 failures.append(FinalizationFailure(name, import_failure_code(exc)))
-        if failures or not isinstance(plan, MultipartIntake):
-            return BatchSupplement(documents=tuple(documents), failures=tuple(failures))
+        if failures or missing_set or not isinstance(plan, MultipartIntake):
+            return BatchSupplement(
+                documents=tuple(documents),
+                documents_home=home,
+                failures=(*failures, *missing_set),
+            )
         try:
             _fence(session, ctx)
-            by_name = {part.spec.display_name: part for part in parts}
-            requested_parts = []
-            for part in plan.parts:
-                record = by_name[part.entry_name.replace("\\", "/")]
-                assert record.model_id is not None
-                requested_parts.append(
-                    MultipartPartWrite(
-                        name=part.name,
-                        choices=[MultipartChoiceWrite(model_id=record.model_id)],
-                    )
-                )
+            requested_parts = _parts_of(plan, parts)
             aggregate = multipart_models.create_composition_in_transaction(
                 session,
                 user,
-                name=plan.name,
+                name=multipart_models.available_name(session, plan.name),
                 collection_id=collection_id,
                 parts=requested_parts,
             )
@@ -214,12 +267,13 @@ def finalize(
             _store(session, ctx, receipt)
             session.commit()
             return _finish_cover(
-                batch, session, user, aggregate, archive, plan, tuple(documents)
+                batch, session, user, aggregate, archive, plan, tuple(documents), home
             )
         except Exception as exc:
             session.rollback()
             return BatchSupplement(
                 documents=tuple(documents),
+                documents_home=home,
                 failures=(FinalizationFailure(plan.name, import_failure_code(exc)),),
             )
 
@@ -232,6 +286,7 @@ def _finish_cover(
     archive: Path,
     plan: ArchiveIntake,
     documents: tuple[ImportedDocument, ...],
+    home: DocumentsHome,
 ) -> BatchSupplement:
     receipt = _receipt(session, batch.context)
     if (
@@ -239,7 +294,11 @@ def _finish_cover(
         or plan.cover is None
         or receipt.get("cover_complete")
     ):
-        return BatchSupplement(documents=documents, multipart_model_id=aggregate.id)
+        return BatchSupplement(
+            documents=documents,
+            documents_home=home,
+            multipart_model_id=aggregate.id,
+        )
     try:
         precondition = EditPrecondition(
             if_match=receipt["cover_base"], contract="conditional-v1"
@@ -279,11 +338,16 @@ def _finish_cover(
         multipart_covers.publish(
             session, user, aggregate, processed, precondition, before_commit=record
         )
-        return BatchSupplement(documents=documents, multipart_model_id=aggregate.id)
+        return BatchSupplement(
+            documents=documents,
+            documents_home=home,
+            multipart_model_id=aggregate.id,
+        )
     except Exception as exc:
         session.rollback()
         return BatchSupplement(
             documents=documents,
+            documents_home=home,
             multipart_model_id=aggregate.id,
             failures=(FinalizationFailure(plan.cover, import_failure_code(exc)),),
         )

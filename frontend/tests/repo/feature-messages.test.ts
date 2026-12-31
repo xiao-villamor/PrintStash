@@ -9,6 +9,8 @@ import { SUPPORTED_LOCALES } from "@/lib/locale";
 const DIRECTORIES = [
   "src/components/settings/lost-credentials/messages",
   "src/components/settings/notification-targets/messages",
+  "src/components/settings/snapshot-retention/messages",
+  "src/components/settings/snapshots/messages",
   "src/components/settings/telegram/messages",
   "src/features/printers/bambu/messages",
   "src/features/printers/bed/messages",

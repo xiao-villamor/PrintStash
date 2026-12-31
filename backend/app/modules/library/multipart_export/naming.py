@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 _FALLBACK = "Part"
 _MAX_FILENAME = 120
@@ -37,6 +37,23 @@ def object_names(names: Sequence[str]) -> list[str]:
         taken.add(candidate.casefold())
         result.append(candidate)
     return result
+
+
+def label(
+    set_name: str, placed: Mapping[int, int], whole_set: Mapping[int, int]
+) -> str:
+    """What an export is called: the set's name only when it holds the whole set.
+
+    Both mappings count copies by part id. ``whole_set`` is empty for a request
+    recorded before the set's own quantities were kept with it.
+    """
+    if not whole_set or placed == whole_set:
+        return set_name
+    pieces = sum(placed.values())
+    held = f"{pieces} {'piece' if pieces == 1 else 'pieces'}"
+    if len(placed) != len(whole_set):
+        held = f"{len(placed)} of {len(whole_set)} parts, {held}"
+    return f"{set_name[: _MAX_FILENAME - len(held) - 3]} - {held}"
 
 
 def filename(set_name: str) -> str:

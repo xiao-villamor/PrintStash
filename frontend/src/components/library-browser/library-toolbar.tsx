@@ -320,7 +320,9 @@ export function LibraryToolbar({
                 className="library-toolbar-scope h-8 w-40 max-w-full whitespace-nowrap px-2 text-xs text-foreground"
                 value={scope.includesSubfolders ? "all" : "here"}
                 disabled={scope.disabled}
-                onChange={(event) => address.setParam("scope", event.target.value)}
+                onChange={(event) =>
+                  address.setScope(event.target.value === "here" ? "here" : "all")
+                }
               >
                 <option value="all">{uiText("With subfolders")}</option>
                 <option value="here">{uiText("This folder only")}</option>

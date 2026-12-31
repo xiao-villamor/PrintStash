@@ -616,6 +616,26 @@
         "title": "ArchivePart",
         "type": "object"
       },
+      "ArchiveRestore": {
+        "description": "The Model an entry was shown to restore from the Trash, and agreed to.",
+        "properties": {
+          "entry_name": {
+            "title": "Entry Name",
+            "type": "string"
+          },
+          "model_id": {
+            "minimum": 1.0,
+            "title": "Model Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entry_name",
+          "model_id"
+        ],
+        "title": "ArchiveRestore",
+        "type": "object"
+      },
       "ArchiveSelectRequest": {
         "description": "Body for POST /ingest/archive/{archive_id}/select.",
         "properties": {
@@ -671,6 +691,15 @@
             "title": "Names",
             "type": "array"
           },
+          "restore": {
+            "default": [],
+            "description": "Entries to bring back from the Trash instead of failing. Ask GET /ingest/archive/{archive_id}/trashed-files for them first.",
+            "items": {
+              "$ref": "#/components/schemas/ArchiveRestore"
+            },
+            "title": "Restore",
+            "type": "array"
+          },
           "tags": {
             "anyOf": [
               {
@@ -684,6 +713,79 @@
           }
         },
         "title": "ArchiveSelectRequest",
+        "type": "object"
+      },
+      "ArchiveTrashedFileRead": {
+        "description": "An archive entry whose bytes belong to something in the Trash.",
+        "properties": {
+          "collection_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Label"
+          },
+          "entry_name": {
+            "title": "Entry Name",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "original_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Filename"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/KnownFileState"
+          }
+        },
+        "required": [
+          "sha256",
+          "state",
+          "model_id",
+          "model_name",
+          "collection_label",
+          "original_filename",
+          "entry_name"
+        ],
+        "title": "ArchiveTrashedFileRead",
+        "type": "object"
+      },
+      "ArchiveTrashedFilesRead": {
+        "properties": {
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/ArchiveTrashedFileRead"
+            },
+            "title": "Matches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "matches"
+        ],
+        "title": "ArchiveTrashedFilesRead",
         "type": "object"
       },
       "ArtifactBudgetInputs": {
@@ -880,6 +982,13 @@
             "title": "Multiple Filaments",
             "type": "boolean"
           },
+          "other_estimate_file_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Other Estimate File Ids",
+            "type": "array"
+          },
           "pricing_defaults": {
             "$ref": "#/components/schemas/PricingRates"
           },
@@ -903,7 +1012,8 @@
           "estimate",
           "costs",
           "slicer_filament_cost",
-          "multiple_filaments"
+          "multiple_filaments",
+          "other_estimate_file_ids"
         ],
         "title": "ArtifactCostingRead",
         "type": "object"
@@ -1238,6 +1348,18 @@
             ],
             "title": "Design Version Id"
           },
+          "existing_model_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Model Id"
+          },
           "filename": {
             "maxLength": 512,
             "minLength": 1,
@@ -1296,6 +1418,11 @@
             ],
             "title": "Purpose",
             "type": "string"
+          },
+          "restore_existing": {
+            "default": false,
+            "title": "Restore Existing",
+            "type": "boolean"
           },
           "revision_label": {
             "anyOf": [
@@ -2046,6 +2173,17 @@
             ],
             "title": "Known Cost"
           },
+          "material_cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Cost"
+          },
           "missing": {
             "items": {
               "type": "string"
@@ -2159,6 +2297,7 @@
           "currency",
           "known_cost",
           "complete_cost",
+          "material_cost",
           "estimated_cost",
           "missing",
           "energy_kwh",
@@ -2195,6 +2334,20 @@
             ],
             "title": "Known Cost"
           },
+          "material_cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Cost"
+          },
+          "material_coverage": {
+            "$ref": "#/components/schemas/CountCoverage"
+          },
           "power_coverage": {
             "$ref": "#/components/schemas/TimeCoverage"
           }
@@ -2204,7 +2357,9 @@
           "counter_coverage",
           "power_coverage",
           "known_cost",
-          "cost_coverage"
+          "cost_coverage",
+          "material_cost",
+          "material_coverage"
         ],
         "title": "AttemptTotals",
         "type": "object"
@@ -2868,6 +3023,296 @@
           "quantity"
         ],
         "title": "BatchCreate",
+        "type": "object"
+      },
+      "BatchPreviewPrinter": {
+        "properties": {
+          "bed_release_between_copies": {
+            "description": "A person must clear the bed before each following copy starts.",
+            "title": "Bed Release Between Copies",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PrinterStatus"
+          },
+          "waiting_jobs": {
+            "description": "Jobs already queued or running on this printer.",
+            "title": "Waiting Jobs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "waiting_jobs",
+          "bed_release_between_copies"
+        ],
+        "title": "BatchPreviewPrinter",
+        "type": "object"
+      },
+      "BatchPreviewRead": {
+        "properties": {
+          "all_copies_finish_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "If one printer runs every copy back to back from start_at. Null when a time is unknown, the printer is not fixed, or a person must clear the bed between copies.",
+            "title": "All Copies Finish At"
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the first copy could not start at this moment.",
+            "title": "Blocked Reason"
+          },
+          "copy_filament_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Filament G"
+          },
+          "copy_time_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slicer's estimate for one copy; null when unknown.",
+            "title": "Copy Time S"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "first_copy_finishes_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "If the first copy starts at start_at; null when either is unknown.",
+            "title": "First Copy Finishes At"
+          },
+          "latest_start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Start At"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
+          "printer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchPreviewPrinter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null with automatic routing, which may spread the copies."
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The earliest start; null for as soon as possible.",
+            "title": "Start At"
+          },
+          "total_filament_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Filament G"
+          },
+          "total_print_time_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Copies multiplied by the estimate, without time between them.",
+            "title": "Total Print Time S"
+          }
+        },
+        "required": [
+          "file_id",
+          "plate_index",
+          "quantity",
+          "printer",
+          "blocked_reason",
+          "start_at",
+          "latest_start_at",
+          "copy_time_s",
+          "total_print_time_s",
+          "copy_filament_g",
+          "total_filament_g",
+          "first_copy_finishes_at",
+          "all_copies_finish_at"
+        ],
+        "title": "BatchPreviewRead",
+        "type": "object"
+      },
+      "BatchPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
+          },
+          "file_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "File Id",
+            "type": "integer"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "quantity": {
+            "description": "Runs of the file or plate, not parts.",
+            "exclusiveMinimum": 0.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "start": {
+            "default": {
+              "mode": "asap"
+            },
+            "description": "Start as soon as possible, at a time, or when the printer's electricity tariff is cheapest before a latest start.",
+            "discriminator": {
+              "mapping": {
+                "asap": "#/components/schemas/StartAsap",
+                "at_time": "#/components/schemas/StartAtTime",
+                "cheapest": "#/components/schemas/StartWhenCheapest"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StartAsap"
+              },
+              {
+                "$ref": "#/components/schemas/StartAtTime"
+              },
+              {
+                "$ref": "#/components/schemas/StartWhenCheapest"
+              }
+            ],
+            "title": "Start"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/RoutingStrategy",
+            "default": "least_busy"
+          },
+          "target_group": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Group"
+          }
+        },
+        "required": [
+          "file_id",
+          "quantity"
+        ],
+        "title": "BatchPreviewRequest",
         "type": "object"
       },
       "BatchRouting": {
@@ -3563,6 +4008,19 @@
             "description": "Optional collection, e.g. 'Functional/Brackets'",
             "title": "Collection"
           },
+          "existing_model_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Use this Model, which already holds the same bytes, instead of leaving it untouched. Ask POST /ingest/known-files for it first.",
+            "title": "Existing Model Id"
+          },
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "A .stl, .3mf, .obj, .glb, .gltf, .ply, .3dm, .fbx, .step, .stp, .dxf, .ctb, or .goo file",
@@ -3581,6 +4039,12 @@
             ],
             "description": "Display name for the model",
             "title": "Model Name"
+          },
+          "restore_existing": {
+            "default": false,
+            "description": "Restore the confirmed Model or file from the Trash",
+            "title": "Restore Existing",
+            "type": "boolean"
           },
           "tags": {
             "anyOf": [
@@ -4961,6 +5425,16 @@
             "title": "Name",
             "type": "string"
           },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BuildPlanRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "quantity": {
             "title": "Quantity",
             "type": "integer"
@@ -5034,9 +5508,117 @@
           "revision_id",
           "queueable",
           "choices",
-          "attempts"
+          "attempts",
+          "plan"
         ],
         "title": "BuildPartRead",
+        "type": "object"
+      },
+      "BuildPlanChange": {
+        "description": "What no longer matches the facts a plan was made against.",
+        "enum": [
+          "remaining",
+          "revision",
+          "printer"
+        ],
+        "title": "BuildPlanChange",
+        "type": "string"
+      },
+      "BuildPlanRead": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/BuildPlanChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "job_count": {
+            "title": "Job Count",
+            "type": "integer"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "remaining_units": {
+            "title": "Remaining Units",
+            "type": "integer"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "integer"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/RoutingStrategy"
+          },
+          "units_per_job": {
+            "title": "Units Per Job",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "units_per_job",
+          "job_count",
+          "remaining_units",
+          "revision_id",
+          "strategy",
+          "printer_id",
+          "changes"
+        ],
+        "title": "BuildPlanRead",
+        "type": "object"
+      },
+      "BuildPlanWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "job_count": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Job Count",
+            "type": "integer"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/RoutingStrategy"
+          },
+          "units_per_job": {
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Units Per Job",
+            "type": "integer"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "units_per_job",
+          "job_count",
+          "strategy"
+        ],
+        "title": "BuildPlanWrite",
         "type": "object"
       },
       "BuildQueue": {
@@ -5046,6 +5628,18 @@
             "default": false,
             "title": "Confirm Excess",
             "type": "boolean"
+          },
+          "expected_remaining_units": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Remaining Units"
           },
           "job_count": {
             "anyOf": [
@@ -8859,6 +9453,14 @@
         "title": "CollectionRole",
         "type": "string"
       },
+      "CollectionScope": {
+        "enum": [
+          "here",
+          "all"
+        ],
+        "title": "CollectionScope",
+        "type": "string"
+      },
       "CollectionSelectRequest": {
         "description": "Body for POST /ingest/collection/{collection_token}/select.",
         "properties": {
@@ -9049,7 +9651,7 @@
         "type": "object"
       },
       "CollectionSizeRead": {
-        "description": "A collection and how many viewable Models it holds directly.",
+        "description": "A collection and the viewable Models and sets it holds directly.",
         "properties": {
           "collection_id": {
             "title": "Collection Id",
@@ -9057,6 +9659,10 @@
           },
           "model_count": {
             "title": "Model Count",
+            "type": "integer"
+          },
+          "multipart_model_count": {
+            "title": "Multipart Model Count",
             "type": "integer"
           },
           "name": {
@@ -9072,7 +9678,8 @@
           "collection_id",
           "name",
           "path",
-          "model_count"
+          "model_count",
+          "multipart_model_count"
         ],
         "title": "CollectionSizeRead",
         "type": "object"
@@ -11407,6 +12014,40 @@
           "by_category"
         ],
         "title": "DeliveredTotals",
+        "type": "object"
+      },
+      "DependentMultipartModelRead": {
+        "description": "A set that loses a choice, and its usable parts before and after.",
+        "properties": {
+          "available_part_count": {
+            "title": "Available Part Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "part_count": {
+            "title": "Part Count",
+            "type": "integer"
+          },
+          "remaining_part_count": {
+            "title": "Remaining Part Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "part_count",
+          "available_part_count",
+          "remaining_part_count"
+        ],
+        "title": "DependentMultipartModelRead",
         "type": "object"
       },
       "DerivativeKind": {
@@ -13995,6 +14636,146 @@
         "title": "EnergyTotal",
         "type": "object"
       },
+      "Enrollment": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "location": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$",
+            "title": "Location",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "create",
+              "open"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          },
+          "password": {
+            "format": "password",
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "primary_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Id"
+          }
+        },
+        "required": [
+          "mode",
+          "name",
+          "location",
+          "password",
+          "confirmed"
+        ],
+        "title": "Enrollment",
+        "type": "object"
+      },
+      "Entry": {
+        "properties": {
+          "added_bytes": {
+            "title": "Added Bytes",
+            "type": "integer"
+          },
+          "backup_id": {
+            "title": "Backup Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "failed_check_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Check At"
+          },
+          "original": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "title": "Snapshot Id",
+            "type": "string"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "created_at",
+          "verified_at",
+          "size_bytes",
+          "added_bytes",
+          "backup_id",
+          "original"
+        ],
+        "title": "Entry",
+        "type": "object"
+      },
       "EpisodeRead": {
         "properties": {
           "kind": {
@@ -14755,6 +15536,105 @@
           "count"
         ],
         "title": "FacetValueRead",
+        "type": "object"
+      },
+      "FailedDestination": {
+        "description": "``printer`` is None when it was removed or the reader may not see it.",
+        "properties": {
+          "printer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailedPrinter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "printer"
+        ],
+        "title": "FailedDestination",
+        "type": "object"
+      },
+      "FailedFile": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/FailedOperation"
+            },
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "file_id",
+          "model_id",
+          "model_name",
+          "filename",
+          "operations"
+        ],
+        "title": "FailedFile",
+        "type": "object"
+      },
+      "FailedOperation": {
+        "description": "One output that could not be derived from a file, and why.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DerivativeKind"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "kind",
+          "reason"
+        ],
+        "title": "FailedOperation",
+        "type": "object"
+      },
+      "FailedPrinter": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FailedPrinter",
         "type": "object"
       },
       "FailureCategory": {
@@ -15832,6 +16712,12 @@
                 "type": "null"
               }
             ]
+          },
+          "revision_status_automatic": {
+            "default": false,
+            "description": "A print result set the status; nobody chose it by hand.",
+            "title": "Revision Status Automatic",
+            "type": "boolean"
           },
           "sha256": {
             "title": "Sha256",
@@ -19449,6 +20335,8 @@
           "backups.automatic",
           "backups.create",
           "backups.retry_destination",
+          "backups.snapshot",
+          "backups.snapshot_schedule",
           "backups.trash_gc",
           "derivatives.canonical_3mf",
           "derivatives.gcode",
@@ -19927,6 +20815,105 @@
         "title": "KeyRequestState",
         "type": "string"
       },
+      "KnownFileRead": {
+        "description": "The Model that already holds an upload's bytes, one the caller may edit.",
+        "properties": {
+          "collection_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Label"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "original_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Filename"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/KnownFileState"
+          }
+        },
+        "required": [
+          "sha256",
+          "state",
+          "model_id",
+          "model_name",
+          "collection_label",
+          "original_filename"
+        ],
+        "title": "KnownFileRead",
+        "type": "object"
+      },
+      "KnownFileState": {
+        "description": "What the library holds of some bytes, the most useful answer first.",
+        "enum": [
+          "live",
+          "file_trashed",
+          "model_trashed",
+          "file_missing"
+        ],
+        "title": "KnownFileState",
+        "type": "string"
+      },
+      "KnownFilesRead": {
+        "properties": {
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/KnownFileRead"
+            },
+            "title": "Matches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "matches"
+        ],
+        "title": "KnownFilesRead",
+        "type": "object"
+      },
+      "KnownFilesRequest": {
+        "description": "Body for POST /ingest/known-files: the digests about to be uploaded.",
+        "properties": {
+          "sha256": {
+            "items": {
+              "pattern": "^[0-9a-fA-F]{64}$",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Sha256",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sha256"
+        ],
+        "title": "KnownFilesRequest",
+        "type": "object"
+      },
       "LaneName": {
         "description": "A lane: a concurrency class of work, and the engine queue behind it.",
         "enum": [
@@ -20102,6 +21089,43 @@
         "title": "LedgerTotal",
         "type": "object"
       },
+      "LeftOutPrintReason": {
+        "description": "Why a confirmed print is missing from the Statistics totals.",
+        "enum": [
+          "removed_printer",
+          "trashed_model"
+        ],
+        "title": "LeftOutPrintReason",
+        "type": "string"
+      },
+      "LeftOutPrintsRead": {
+        "description": "Finished prints the totals skip because their printer or Model is gone.",
+        "properties": {
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/LeftOutPrintReason"
+          }
+        },
+        "required": [
+          "reason",
+          "completed",
+          "failed",
+          "cancelled"
+        ],
+        "title": "LeftOutPrintsRead",
+        "type": "object"
+      },
       "LeftOutReason": {
         "description": "Why pieces that were asked for are not in the export.",
         "enum": [
@@ -20266,12 +21290,20 @@
             "title": "Collection Count",
             "type": "integer"
           },
+          "collections_with_content": {
+            "title": "Collections With Content",
+            "type": "integer"
+          },
           "file_count": {
             "title": "File Count",
             "type": "integer"
           },
           "model_count": {
             "title": "Model Count",
+            "type": "integer"
+          },
+          "multipart_model_count": {
+            "title": "Multipart Model Count",
             "type": "integer"
           },
           "weeks": {
@@ -20284,8 +21316,10 @@
         },
         "required": [
           "model_count",
+          "multipart_model_count",
           "file_count",
           "collection_count",
+          "collections_with_content",
           "weeks"
         ],
         "title": "LibraryGrowthRead",
@@ -23726,6 +24760,41 @@
         "title": "MarginRead",
         "type": "object"
       },
+      "MatchedRevision": {
+        "properties": {
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_id",
+          "number",
+          "label",
+          "href"
+        ],
+        "title": "MatchedRevision",
+        "type": "object"
+      },
       "MaterialNozzleWrite": {
         "additionalProperties": false,
         "description": "Update tool0's diameter in merge mode without changing its manual label.",
@@ -26222,7 +27291,7 @@
           },
           "revision_status": {
             "items": {
-              "$ref": "#/components/schemas/FileRevisionStatus"
+              "$ref": "#/components/schemas/RevisionStatusFilter"
             },
             "title": "Revision Status",
             "type": "array"
@@ -27907,6 +28976,11 @@
             "title": "Id",
             "type": "integer"
           },
+          "known_good_revision_count": {
+            "default": 0,
+            "title": "Known Good Revision Count",
+            "type": "integer"
+          },
           "legacy_label": {
             "anyOf": [
               {
@@ -28033,6 +29107,11 @@
       },
       "MultipartModelListItem": {
         "properties": {
+          "available_part_count": {
+            "default": 0,
+            "title": "Available Part Count",
+            "type": "integer"
+          },
           "collection": {
             "anyOf": [
               {
@@ -28200,6 +29279,11 @@
       },
       "MultipartModelRead": {
         "properties": {
+          "available_part_count": {
+            "default": 0,
+            "title": "Available Part Count",
+            "type": "integer"
+          },
           "collection": {
             "anyOf": [
               {
@@ -30364,7 +31448,7 @@
           },
           "revision_status": {
             "items": {
-              "$ref": "#/components/schemas/FileRevisionStatus"
+              "$ref": "#/components/schemas/RevisionStatusFilter"
             },
             "title": "Revision Status",
             "type": "array"
@@ -30526,6 +31610,49 @@
         ],
         "title": "OutlinerView",
         "type": "string"
+      },
+      "Overview": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "repositories": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryView"
+            },
+            "title": "Repositories",
+            "type": "array"
+          },
+          "retention_enabled": {
+            "title": "Retention Enabled",
+            "type": "boolean"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "root",
+          "retention_enabled",
+          "repositories"
+        ],
+        "title": "Overview",
+        "type": "object"
       },
       "OverviewRead": {
         "properties": {
@@ -31506,6 +32633,58 @@
         "title": "PreflightRequest",
         "type": "object"
       },
+      "PreparedExport": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "export_id": {
+            "title": "Export Id",
+            "type": "string"
+          },
+          "interrupted": {
+            "title": "Interrupted",
+            "type": "boolean"
+          },
+          "repository_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository Name"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "export_id",
+          "snapshot_id",
+          "repository_name",
+          "created_at",
+          "size_bytes",
+          "expires_at",
+          "interrupted"
+        ],
+        "title": "PreparedExport",
+        "type": "object"
+      },
       "PreservedPlanRole": {
         "properties": {
           "color_hex": {
@@ -31829,6 +33008,71 @@
           "expected"
         ],
         "title": "PricingTemplateUpdate",
+        "type": "object"
+      },
+      "PrintAlert": {
+        "properties": {
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "integer"
+          },
+          "outcome_unknown": {
+            "title": "Outcome Unknown",
+            "type": "boolean"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "printer_name": {
+            "title": "Printer Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "completed",
+              "cancelled",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "printer_id",
+          "printer_name",
+          "finished_at",
+          "state",
+          "outcome_unknown"
+        ],
+        "title": "PrintAlert",
+        "type": "object"
+      },
+      "PrintAlertPage": {
+        "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/PrintAlert"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "alerts",
+          "has_more"
+        ],
+        "title": "PrintAlertPage",
         "type": "object"
       },
       "PrintArtifactFormat": {
@@ -32595,6 +33839,11 @@
           "identity": {
             "$ref": "#/components/schemas/PrintJobIdentityRead"
           },
+          "is_print": {
+            "description": "Whether a print began. A file that was only sent also completes.",
+            "title": "Is Print",
+            "type": "boolean"
+          },
           "latest_start_at": {
             "anyOf": [
               {
@@ -32881,6 +34130,7 @@
           "model_name",
           "remote_filename",
           "state",
+          "is_print",
           "progress",
           "source",
           "external_display_name",
@@ -33837,6 +35087,13 @@
             "title": "End At",
             "type": "string"
           },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOutPrintsRead"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
           "outcomes": {
             "$ref": "#/components/schemas/PrintOutcomesRead"
           },
@@ -33857,6 +35114,10 @@
             },
             "title": "Printer Filaments",
             "type": "array"
+          },
+          "prints_without_model": {
+            "title": "Prints Without Model",
+            "type": "integer"
           },
           "start_at": {
             "anyOf": [
@@ -33939,6 +35200,8 @@
           "period",
           "end_at",
           "outcomes",
+          "left_out",
+          "prints_without_model",
           "printer_failures",
           "data_coverage",
           "printer_filaments"
@@ -37215,6 +38478,17 @@
         "title": "ProbeRequest",
         "type": "object"
       },
+      "ProblemKind": {
+        "enum": [
+          "snapshot",
+          "copy",
+          "check",
+          "damage",
+          "contents"
+        ],
+        "title": "ProblemKind",
+        "type": "string"
+      },
       "ProcessRole": {
         "description": "What one process of a deployment does (``VAULT_PROCESS_ROLE``).\n\n``all`` serves HTTP and runs every Job; ``api`` serves HTTP in a split\ndeployment. A ``worker`` runs Jobs and serves nothing.",
         "enum": [
@@ -40309,6 +41583,227 @@
         "title": "ReportedSpoolRead",
         "type": "object"
       },
+      "RepositoryProblem": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProblemKind"
+          }
+        },
+        "required": [
+          "kind",
+          "code",
+          "at"
+        ],
+        "title": "RepositoryProblem",
+        "type": "object"
+      },
+      "RepositoryState": {
+        "enum": [
+          "pending",
+          "ready",
+          "failed",
+          "locked"
+        ],
+        "title": "RepositoryState",
+        "type": "string"
+      },
+      "RepositoryUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic": {
+            "title": "Automatic",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "time_utc": {
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "Time Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "enabled",
+          "automatic",
+          "time_utc"
+        ],
+        "title": "RepositoryUpdate",
+        "type": "object"
+      },
+      "RepositoryView": {
+        "properties": {
+          "automatic": {
+            "title": "Automatic",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_snapshot_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Snapshot At"
+          },
+          "latest_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Job Id"
+          },
+          "latest_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SnapshotState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "primary_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Id"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "rustic_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rustic Id"
+          },
+          "same_disk": {
+            "title": "Same Disk",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/RepositoryState"
+          },
+          "time_utc": {
+            "title": "Time Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "location",
+          "connection_id",
+          "rustic_id",
+          "state",
+          "primary_id",
+          "revision",
+          "enabled",
+          "automatic",
+          "time_utc",
+          "checked_at",
+          "last_snapshot_at",
+          "problems",
+          "error_code",
+          "same_disk",
+          "latest_job_id",
+          "latest_outcome"
+        ],
+        "title": "RepositoryView",
+        "type": "object"
+      },
       "RequiredPlanMaterial": {
         "properties": {
           "material": {
@@ -40669,6 +42164,21 @@
         "title": "ReservationState",
         "type": "string"
       },
+      "RestoreConfirmation": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirmed"
+        ],
+        "title": "RestoreConfirmation",
+        "type": "object"
+      },
       "RetainRequest": {
         "properties": {
           "remove_credentials": {
@@ -40678,6 +42188,77 @@
           }
         },
         "title": "RetainRequest",
+        "type": "object"
+      },
+      "RetentionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "preview",
+              "forget",
+              "prune"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "confirmed": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed"
+          },
+          "daily": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Daily",
+            "type": "integer"
+          },
+          "monthly": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Monthly",
+            "type": "integer"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "weekly": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Weekly",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "action",
+          "daily",
+          "weekly",
+          "monthly"
+        ],
+        "title": "RetentionRequest",
         "type": "object"
       },
       "RetentionSettings": {
@@ -40929,6 +42510,18 @@
           "untested"
         ],
         "title": "RevisionChoice",
+        "type": "string"
+      },
+      "RevisionStatusFilter": {
+        "description": "A revision's status as a filter; ``unmarked`` is a revision without one.",
+        "enum": [
+          "known_good",
+          "needs_test",
+          "failed",
+          "archived",
+          "unmarked"
+        ],
+        "title": "RevisionStatusFilter",
         "type": "string"
       },
       "RollAccountingDecision": {
@@ -41190,6 +42783,16 @@
         "title": "SavedViewCreate",
         "type": "object"
       },
+      "SavedViewDestination": {
+        "enum": [
+          "library",
+          "collection",
+          "unconfirmed",
+          "unavailable"
+        ],
+        "title": "SavedViewDestination",
+        "type": "string"
+      },
       "SavedViewFilters": {
         "additionalProperties": false,
         "properties": {
@@ -41204,6 +42807,19 @@
               }
             ],
             "title": "Collection"
+          },
+          "collection_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Identity of the collection; `collection` is only its path today.",
+            "title": "Collection Id"
           },
           "direct": {
             "default": false,
@@ -41274,6 +42890,22 @@
             "maxItems": 64,
             "title": "Material Type",
             "type": "array"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lexical",
+                  "hybrid"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How Search matches; other screens match words.",
+            "title": "Mode"
           },
           "print_duration_max_s": {
             "anyOf": [
@@ -41405,12 +43037,35 @@
             ],
             "description": "Set when the view lists what can print now."
           },
+          "result_types": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectType"
+            },
+            "maxItems": 4,
+            "title": "Result Types",
+            "type": "array"
+          },
           "revision_status": {
             "items": {
-              "$ref": "#/components/schemas/FileRevisionStatus"
+              "$ref": "#/components/schemas/RevisionStatusFilter"
             },
             "title": "Revision Status",
             "type": "array"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollectionScope"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unset lets the collection decide."
+          },
+          "section": {
+            "$ref": "#/components/schemas/SavedViewSection",
+            "default": "models"
           },
           "slicer_name": {
             "items": {
@@ -41489,6 +43144,10 @@
             "title": "Created At",
             "type": "string"
           },
+          "destination": {
+            "$ref": "#/components/schemas/SavedViewDestination",
+            "description": "Where the view looks. An unconfirmed one names a path that may belong to another collection now; an unavailable one names nothing."
+          },
           "filters": {
             "$ref": "#/components/schemas/SavedViewFilters"
           },
@@ -41510,11 +43169,22 @@
           "id",
           "name",
           "filters",
+          "destination",
           "created_at",
           "updated_at"
         ],
         "title": "SavedViewRead",
         "type": "object"
+      },
+      "SavedViewSection": {
+        "description": "The screen a view opens on, whichever menu it is chosen from.",
+        "enum": [
+          "models",
+          "documents",
+          "search"
+        ],
+        "title": "SavedViewSection",
+        "type": "string"
       },
       "SavedViewUpdate": {
         "additionalProperties": false,
@@ -41811,6 +43481,16 @@
           "href": {
             "title": "Href",
             "type": "string"
+          },
+          "matched_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchedRevision"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model": {
             "anyOf": [
@@ -46668,6 +48348,65 @@
         "title": "SlicerProfileRead",
         "type": "object"
       },
+      "SnapshotPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "SnapshotPage",
+        "type": "object"
+      },
+      "SnapshotRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "SnapshotRequest",
+        "type": "object"
+      },
+      "SnapshotState": {
+        "enum": [
+          "queued",
+          "publishing",
+          "completed",
+          "failed",
+          "cancelled"
+        ],
+        "title": "SnapshotState",
+        "type": "string"
+      },
       "SnoozeInsight": {
         "additionalProperties": false,
         "properties": {
@@ -49711,6 +51450,45 @@
         "title": "TokenResponse",
         "type": "object"
       },
+      "TrashImpactRead": {
+        "properties": {
+          "multipart_models": {
+            "items": {
+              "$ref": "#/components/schemas/DependentMultipartModelRead"
+            },
+            "title": "Multipart Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "multipart_models"
+        ],
+        "title": "TrashImpactRead",
+        "type": "object"
+      },
+      "TrashImpactRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "model_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 5000,
+            "title": "Model Ids",
+            "type": "array"
+          },
+          "source_file_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 5000,
+            "title": "Source File Ids",
+            "type": "array"
+          }
+        },
+        "title": "TrashImpactRequest",
+        "type": "object"
+      },
       "TrashPurgeRead": {
         "properties": {
           "purged_count": {
@@ -50273,6 +52051,28 @@
           "quantity"
         ],
         "title": "UnitUsage",
+        "type": "object"
+      },
+      "Unlock": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "format": "password",
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "password"
+        ],
+        "title": "Unlock",
         "type": "object"
       },
       "UpdateRetention": {
@@ -52555,6 +54355,7 @@
         "type": "object"
       },
       "WorkOverview": {
+        "description": "What administrators can act on.\n\n``failed_derivatives`` counts outputs, several of which one file can miss;\n``failed_files`` counts the files.",
         "properties": {
           "definitions": {
             "items": {
@@ -52572,6 +54373,17 @@
           },
           "failed_derivatives": {
             "title": "Failed Derivatives",
+            "type": "integer"
+          },
+          "failed_file_details": {
+            "items": {
+              "$ref": "#/components/schemas/FailedFile"
+            },
+            "title": "Failed File Details",
+            "type": "array"
+          },
+          "failed_files": {
+            "title": "Failed Files",
             "type": "integer"
           },
           "failed_jobs": {
@@ -52594,7 +54406,9 @@
           "definitions",
           "executors",
           "failed_jobs",
-          "failed_derivatives"
+          "failed_derivatives",
+          "failed_files",
+          "failed_file_details"
         ],
         "title": "WorkOverview",
         "type": "object"
@@ -63494,6 +65308,18 @@
             }
           },
           {
+            "description": "List the templates whose first price starts after `at`.",
+            "in": "query",
+            "name": "upcoming",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "List the templates whose first price starts after `at`.",
+              "title": "Upcoming",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "query",
             "name": "at",
             "required": false,
@@ -65707,6 +67533,62 @@
         ]
       }
     },
+    "/api/v1/fleet/batches/preview": {
+      "post": {
+        "operationId": "preview_batch_api_v1_fleet_batches_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchPreviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchConflict"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Preview a batch's start, print time and printer without queueing it",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
     "/api/v1/fleet/cheapest-start": {
       "get": {
         "operationId": "get_cheapest_start_api_v1_fleet_cheapest_start_get",
@@ -65881,6 +67763,62 @@
           }
         ],
         "summary": "Check Compatibility",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/failed-destination": {
+      "get": {
+        "operationId": "failed_destination_api_v1_fleet_failed_destination_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FailedDestination"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Failed Destination Api V1 Fleet Failed Destination Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the printer where the last attempt at a file failed",
         "tags": [
           "fleet"
         ]
@@ -66183,6 +68121,78 @@
           }
         ],
         "summary": "Get Fleet Overview",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/print-alerts": {
+      "get": {
+        "operationId": "print_alerts_api_v1_fleet_print_alerts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_job_id",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "After Job Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintAlertPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Print Alerts",
         "tags": [
           "fleet"
         ]
@@ -69274,6 +71284,54 @@
         ]
       }
     },
+    "/api/v1/ingest/archive/{archive_id}/trashed-files": {
+      "get": {
+        "description": "Lists the reviewed 3D entries whose bytes belong to a Model or file in the Trash that the caller may edit. Importing one without its confirmation fails; a match the caller may not edit is left out, as if it did not exist.",
+        "operationId": "list_trashed_archive_entries_api_v1_ingest_archive__archive_id__trashed_files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "archive_id",
+            "required": true,
+            "schema": {
+              "title": "Archive Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveTrashedFilesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Which entries of an inspected archive are in the Trash",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
     "/api/v1/ingest/collection/{collection_token}/select": {
       "post": {
         "description": "Imports the chosen members of a previously resolved collection (see the collection_manifest job result) into the target collection.",
@@ -69327,6 +71385,53 @@
           }
         ],
         "summary": "Import selected members from a reviewed collection",
+        "tags": [
+          "ingest"
+        ]
+      }
+    },
+    "/api/v1/ingest/known-files": {
+      "post": {
+        "description": "Answers for each digest the Model that already holds those bytes, live or in the Trash, so the person can confirm it before anything is uploaded. A match the caller may not edit is left out, as if it did not exist.",
+        "operationId": "find_known_files_api_v1_ingest_known_files_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnownFilesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnownFilesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Which files about to be uploaded the library already holds",
         "tags": [
           "ingest"
         ]
@@ -70986,7 +73091,7 @@
               "anyOf": [
                 {
                   "items": {
-                    "$ref": "#/components/schemas/FileRevisionStatus"
+                    "$ref": "#/components/schemas/RevisionStatusFilter"
                   },
                   "type": "array"
                 },
@@ -71506,6 +73611,53 @@
         ]
       }
     },
+    "/api/v1/models/batch/trash-impact": {
+      "post": {
+        "description": "Reads which Multipart Models would lose a choice, and how many of their parts stay usable. Only what the caller can see is named. Nothing changes.",
+        "operationId": "read_trash_impact_api_v1_models_batch_trash_impact_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashImpactRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashImpactRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Name the Multipart Models that trashing Models or files affects",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/api/v1/models/browse": {
       "get": {
         "operationId": "browse_models_api_v1_models_browse_get",
@@ -71671,7 +73823,7 @@
             "required": false,
             "schema": {
               "items": {
-                "$ref": "#/components/schemas/FileRevisionStatus"
+                "$ref": "#/components/schemas/RevisionStatusFilter"
               },
               "title": "Revision Status",
               "type": "array"
@@ -72267,7 +74419,7 @@
             "required": false,
             "schema": {
               "items": {
-                "$ref": "#/components/schemas/FileRevisionStatus"
+                "$ref": "#/components/schemas/RevisionStatusFilter"
               },
               "title": "Revision Status",
               "type": "array"
@@ -72816,7 +74968,7 @@
             "required": false,
             "schema": {
               "items": {
-                "$ref": "#/components/schemas/FileRevisionStatus"
+                "$ref": "#/components/schemas/RevisionStatusFilter"
               },
               "title": "Revision Status",
               "type": "array"
@@ -73446,7 +75598,7 @@
               "anyOf": [
                 {
                   "items": {
-                    "$ref": "#/components/schemas/FileRevisionStatus"
+                    "$ref": "#/components/schemas/RevisionStatusFilter"
                   },
                   "type": "array"
                 },
@@ -73916,7 +76068,7 @@
               "anyOf": [
                 {
                   "items": {
-                    "$ref": "#/components/schemas/FileRevisionStatus"
+                    "$ref": "#/components/schemas/RevisionStatusFilter"
                   },
                   "type": "array"
                 },
@@ -74350,7 +76502,7 @@
               "anyOf": [
                 {
                   "items": {
-                    "$ref": "#/components/schemas/FileRevisionStatus"
+                    "$ref": "#/components/schemas/RevisionStatusFilter"
                   },
                   "type": "array"
                 },
@@ -74697,7 +76849,7 @@
     },
     "/api/v1/models/stats/collections": {
       "get": {
-        "description": "Lists collections by how many viewable live Models they hold directly.",
+        "description": "Lists collections by how many viewable live Models and multipart sets they hold directly.",
         "operationId": "largest_collections_api_v1_models_stats_collections_get",
         "parameters": [
           {
@@ -74744,7 +76896,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Collections holding the most Models",
+        "summary": "Collections holding the most Models and sets",
         "tags": [
           "models"
         ]
@@ -74752,7 +76904,7 @@
     },
     "/api/v1/models/stats/growth": {
       "get": {
-        "description": "Counts the viewable live Models, their files and their collections, and the Models added in each of the last weeks (Monday to Sunday, UTC).",
+        "description": "Counts the viewable live Models, multipart sets, files and collections, the collections that directly hold a Model or a set, and the Models added in each of the last weeks (Monday to Sunday, UTC).",
         "operationId": "library_growth_api_v1_models_stats_growth_get",
         "parameters": [
           {
@@ -78540,6 +80692,72 @@
         ]
       }
     },
+    "/api/v1/multipart-builds/{build_id}/parts/{part_id}/plan": {
+      "put": {
+        "operationId": "save_part_plan_api_v1_multipart_builds__build_id__parts__part_id__plan_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "part_id",
+            "required": true,
+            "schema": {
+              "title": "Part Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildPlanWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Save how a part's missing pieces will be printed",
+        "tags": [
+          "multipart-builds"
+        ]
+      }
+    },
     "/api/v1/multipart-builds/{build_id}/parts/{part_id}/queue": {
       "post": {
         "operationId": "enqueue_part_api_v1_multipart_builds__build_id__parts__part_id__queue_post",
@@ -80866,7 +83084,7 @@
             "required": false,
             "schema": {
               "items": {
-                "$ref": "#/components/schemas/FileRevisionStatus"
+                "$ref": "#/components/schemas/RevisionStatusFilter"
               },
               "title": "Revision Status",
               "type": "array"
@@ -81390,7 +83608,7 @@
             "required": false,
             "schema": {
               "items": {
-                "$ref": "#/components/schemas/FileRevisionStatus"
+                "$ref": "#/components/schemas/RevisionStatusFilter"
               },
               "title": "Revision Status",
               "type": "array"
@@ -81960,7 +84178,7 @@
             "required": false,
             "schema": {
               "items": {
-                "$ref": "#/components/schemas/FileRevisionStatus"
+                "$ref": "#/components/schemas/RevisionStatusFilter"
               },
               "title": "Revision Status",
               "type": "array"
@@ -92892,6 +95110,605 @@
         "summary": "List Profile Settings",
         "tags": [
           "slicer-profiles"
+        ]
+      }
+    },
+    "/api/v1/snapshots": {
+      "get": {
+        "operationId": "overview_api_v1_snapshots_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Overview",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/exports": {
+      "get": {
+        "operationId": "prepared_exports_api_v1_snapshots_exports_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PreparedExport"
+                  },
+                  "title": "Response Prepared Exports Api V1 Snapshots Exports Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Prepared Exports",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/exports/{export_id}/download": {
+      "get": {
+        "operationId": "download_api_v1_snapshots_exports__export_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/exports/{export_id}/restore": {
+      "post": {
+        "operationId": "restore_api_v1_snapshots_exports__export_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore Api V1 Snapshots Exports  Export Id  Restore Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Restore",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/password": {
+      "post": {
+        "operationId": "generate_password_api_v1_snapshots_password_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Generate Password Api V1 Snapshots Password Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Generate Password",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/repositories": {
+      "post": {
+        "operationId": "enroll_api_v1_snapshots_repositories_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Enrollment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Enroll",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/repositories/{key}": {
+      "delete": {
+        "operationId": "disconnect_api_v1_snapshots_repositories__key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Disconnect",
+        "tags": [
+          "snapshots"
+        ]
+      },
+      "patch": {
+        "operationId": "update_api_v1_snapshots_repositories__key__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/repositories/{key}/entries": {
+      "get": {
+        "operationId": "entries_api_v1_snapshots_repositories__key__entries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Entries",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/repositories/{key}/retention": {
+      "post": {
+        "operationId": "retention_api_v1_snapshots_repositories__key__retention_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Retention",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/repositories/{key}/unlock": {
+      "post": {
+        "operationId": "unlock_api_v1_snapshots_repositories__key__unlock_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Unlock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Unlock",
+        "tags": [
+          "snapshots"
+        ]
+      }
+    },
+    "/api/v1/snapshots/repositories/{key}/{action}": {
+      "post": {
+        "operationId": "run_api_v1_snapshots_repositories__key___action__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "enum": [
+                "create",
+                "refresh",
+                "check",
+                "verify",
+                "export",
+                "retry"
+              ],
+              "title": "Action",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Run",
+        "tags": [
+          "snapshots"
         ]
       }
     },

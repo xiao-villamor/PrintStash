@@ -301,6 +301,9 @@ from .printing import (
 from .printing import (
     MultipartBuildPart as MultipartBuildPart,
 )
+from .printing import (
+    MultipartBuildPartPlan as MultipartBuildPartPlan,
+)
 from .printing import PricingTemplate as PricingTemplate
 from .printing import (
     PrintBatch as PrintBatch,
@@ -375,6 +378,9 @@ from .provenance import (
 from .provenance import (
     ProvenanceCapture as ProvenanceCapture,
 )
+from .rustic import RusticRepository as RusticRepository
+from .rustic import RusticSnapshot as RusticSnapshot
+from .rustic import RusticTask as RusticTask
 from .search import SearchDependency as SearchDependency
 from .search import SearchLexicalPosting as SearchLexicalPosting
 from .search import SearchLexicalState as SearchLexicalState

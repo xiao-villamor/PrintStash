@@ -197,6 +197,18 @@ class TestListDocuments:
 
         assert [row["name"] for row in listed.json()] == expected
 
+    def test_filters_by_the_words_inside_a_guide(
+        self, client: TestClient, admin_headers: dict[str, str], markdown_doc
+    ) -> None:
+        guide = markdown_doc("Nozzle", body="Usa la Espátula fina")
+        markdown_doc("Bed", body="Agua y jabón")
+
+        listed = client.get(
+            "/api/v1/documents", params={"q": "espatula"}, headers=admin_headers
+        )
+
+        assert [row["id"] for row in listed.json()] == [guide["id"]]
+
     def test_shows_a_user_only_the_collections_they_can_reach(
         self, client: TestClient, db_session: Session, admin_headers: dict[str, str]
     ) -> None:

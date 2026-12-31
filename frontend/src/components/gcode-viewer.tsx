@@ -709,6 +709,14 @@ export function GcodeViewer({
           onChange={(event) => selectLayer(Number(event.target.value))}
           className="toolpath-layer-slider"
         />
+        <p className="text-xs text-muted-foreground">
+          {uiText("viewer.calculatedLayers", { count: data.totalLayers })}
+          {data.declaredLayers !== null && data.declaredLayers !== data.totalLayers && (
+            <span className="block">
+              {uiText("viewer.declaredLayers", { count: data.declaredLayers })}
+            </span>
+          )}
+        </p>
         {toggle(uiText("This layer"), onlyCurrentLayer, setOnlyCurrentLayer)}
       </section>
       {data.features.length > 0 && (
@@ -800,8 +808,9 @@ export function GcodeViewer({
               size="sm"
               aria-label={uiText("Fit to view")}
               onClick={() => {
-                localControls.current?.fit();
-                setCameraPreset("isometric");
+                const preset = cameraPreset ?? "isometric";
+                localControls.current?.setView(preset);
+                setCameraPreset(preset);
               }}
             >
               {uiText("Fit")}

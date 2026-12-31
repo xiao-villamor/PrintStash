@@ -404,6 +404,30 @@ class TestStorageComposition:
         assert events == ["ensure", "bind", "recover", "inbox"]
 
     @pytest.mark.parametrize("owner", [True, False], ids=["owner", "not-owner"])
+    def test_owner_startup_reclaims_interrupted_capture(
+        self, _local_storage: None, owner: bool, tmp_path, monkeypatch
+    ):
+        folder = tmp_path / "archives"
+        monkeypatch.setitem(_overlay, "backup_dir", folder)
+        capture = folder / ".printstash-capture-interrupted"
+        capture.mkdir(parents=True)
+        (capture / "db.sqlite3").write_bytes(b"partial database")
+        lifecycle._prepare_storage_for_startup(recover_publications=owner)
+        assert capture.exists() is not owner
+
+    @pytest.mark.parametrize("owner", [True, False], ids=["owner", "not-owner"])
+    def test_owner_startup_reclaims_interrupted_export(
+        self, _local_storage: None, owner: bool, tmp_path, monkeypatch
+    ):
+        folder = tmp_path / "archives"
+        monkeypatch.setitem(_overlay, "backup_dir", folder)
+        orphan = folder / ".rustic-exports" / ("a" * 32)
+        orphan.mkdir(parents=True)
+        (orphan / "partial").write_bytes(b"partial export")
+        lifecycle._prepare_storage_for_startup(recover_publications=owner)
+        assert orphan.exists() is not owner
+
+    @pytest.mark.parametrize("owner", [True, False], ids=["owner", "not-owner"])
     def test_owner_startup_sweeps_uploads_left_without_a_receipt(
         self, _local_storage: None, owner: bool
     ) -> None:

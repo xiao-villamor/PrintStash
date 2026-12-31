@@ -30,6 +30,7 @@ function view(id: number, name: string): SavedViewRead {
     id,
     name,
     filters: { library_view: "all", direct: true, tag: [], favorites: false },
+    destination: "library",
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
   };
@@ -64,6 +65,22 @@ function RailSelector() {
 }
 
 describe("SavedViewSelector", () => {
+  it("tells two views apart by the collection they look in", async () => {
+    const user = userEvent.setup();
+    const views = ["parts/alfa", "tools/alfa"].map((collection, index) => {
+      const saved = view(index + 1, "Alfa");
+      return { ...saved, filters: { ...saved.filters, collection, collection_id: index + 13 } };
+    });
+    const handlers = handlerSpies();
+    render(<SavedViewSelector views={views} activeId={null} {...handlers} />);
+    await user.click(screen.getByRole("button", { name: /Saved views/ }));
+
+    await user.type(screen.getByRole("textbox", { name: "Find a saved view" }), "tools");
+    await user.click(screen.getByRole("button", { name: /^Alfa/ }));
+
+    expect(handlers.onSelect).toHaveBeenCalledWith(views[1]);
+  });
+
   it("reorders open saved views when the app locale changes", async () => {
     setLocale("en");
     try {

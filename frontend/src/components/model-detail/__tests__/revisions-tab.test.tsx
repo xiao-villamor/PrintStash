@@ -497,6 +497,23 @@ describe("RevisionsTab", () => {
       },
     );
 
+    it("leaves an automatic status automatic when only the notes change", async () => {
+      const user = userEvent.setup();
+      const view = renderRevisions({
+        revisions: [aRevision({ revision_status: "known_good", revision_status_automatic: true })],
+        routes: { "PATCH /api/v1/models/1/files/20/revision": json({ id: 1 }) },
+      });
+      expect(screen.getByText(/^Marked automatically from a print result/)).toBeVisible();
+      await user.click((await screen.findAllByRole("button", { name: "Edit revision" }))[0]);
+      await user.type(screen.getByLabelText("Notes"), "Dry run");
+      await user.click(screen.getByRole("button", { name: "Save Revision" }));
+
+      await waitFor(() => expect(view.requestsWithMethod("PATCH")).toHaveLength(1));
+      const patch = JSON.parse(view.requestsWithMethod("PATCH")[0].body ?? "{}");
+      expect(patch.revision_notes).toBe("Dry run");
+      expect(patch).not.toHaveProperty("revision_status");
+    });
+
     it("PATCHes what the user typed", async () => {
       // The status is how a failed slice is recorded, so sending back the value
       // that was loaded silently discards the correction.

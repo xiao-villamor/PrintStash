@@ -242,6 +242,7 @@ def _validate_root_path(
         "thumb_dir": settings.thumb_dir,
         "staging_dir": settings.staging_dir,
         "backup_dir": settings.backup_dir,
+        "rustic_root": settings.rustic_root,
     }
     for library in session.exec(select(ExternalLibrary)).all():
         if library.id != exclude_library_id:

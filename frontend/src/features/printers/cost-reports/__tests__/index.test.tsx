@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PrinterRead } from "@/types";
 import type { AttemptReceipt } from "@/lib/api/attempt-receipts";
 import type {
   AttemptReport,
@@ -12,6 +13,7 @@ import type {
   ReportTotals,
 } from "@/lib/api/cost-reports";
 import { retirePrivateSessionScope } from "@/lib/auth-store";
+import { aPrinter } from "@/test-support/factories";
 import { reading } from "@/test-support/readings";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { CostReportsPanel } from "..";
@@ -42,6 +44,8 @@ const attempts: AttemptTotals = {
     attempts: { n: 0, eligible: 0 },
   },
   known_cost: "0.000000",
+  material_cost: "0.000000",
+  material_coverage: { n: 1, eligible: 1 },
 };
 
 const ledger = {
@@ -99,6 +103,7 @@ const attempt: AttemptReport = {
   currency: "EUR",
   known_cost: "0.000000",
   complete_cost: "0.000000",
+  material_cost: "0.000000",
   estimated_cost: false,
   missing: [],
   energy_kwh: "0.000000000137",
@@ -233,7 +238,6 @@ function renderCostReportsPanel(
       ...rest,
       routes: {
         [`GET ${path}?`]: (url) => json(payload(url)),
-        "GET /api/v1/models/stats/prints": json({ total_cost: 607.16 }),
         ...rest.routes,
       },
     },
@@ -295,6 +299,112 @@ describe("CostReportsPanel", () => {
     const params = new URL(app.reads()[0].url, "http://localhost").searchParams;
     expect(params.get("start")).toBe(new Date(2026, 2, 7).toISOString());
     expect(params.get("end")).toBe(new Date(2026, 2, 16).toISOString());
+  });
+
+  describe("exact window", () => {
+    const window = new URLSearchParams({
+      reportStart: "2026-12-23T16:40:00.000Z",
+      reportEnd: "2026-12-30T16:40:00.000Z",
+      reportZone: "Europe/Madrid",
+      reportAsOf: "2026-12-30T16:40:01.123456Z",
+      reportMetric: "manufacturing",
+      currency: "EUR",
+    }).toString();
+
+    it("reads the exact period another screen read", async () => {
+      const app = renderCostReportsPanel({ at: reportAt("trends", window) }, "USD");
+      await app.ready();
+
+      const read = new URL(app.reads()[0].url, "http://localhost").searchParams;
+      expect(Object.fromEntries(read)).toEqual({
+        currency: "EUR",
+        start: "2026-12-23T16:40:00.000Z",
+        end: "2026-12-30T16:40:00.000Z",
+        timezone: "Europe/Madrid",
+        as_of: "2026-12-30T16:40:01.123456Z",
+      });
+    });
+
+    it("shows the indicator's amount for the whole window", async () => {
+      const app = renderCostReportsPanel({ at: reportAt("trends", window) });
+      await app.ready();
+
+      expect(screen.getByRole("combobox", { name: "Indicator" })).toHaveValue("manufacturing");
+      const series = within(screen.getByRole("region", { name: "Daily trends" }));
+      const label = series.getByText("Manufacturing cost", { ignore: "option, caption" });
+      expect(series.getAllByText(reading("€8.12"))[0]).toBeVisible();
+      expect(label).toBeVisible();
+      expect(
+        screen.getByRole("button", {
+          name: /Dec 23, 2026, 5:40\sPM\s–\sDec 30, 2026, 5:40\sPM/,
+        }),
+      ).toBeVisible();
+    });
+
+    it("reads the same window as it is now when refreshed", async () => {
+      const app = renderCostReportsPanel({ at: reportAt("trends", window) });
+      await app.ready();
+
+      await app.user.click(screen.getByRole("button", { name: "Refresh report" }));
+
+      await waitFor(() => expect(app.reads()).toHaveLength(2));
+      const read = new URL(app.reads()[1].url, "http://localhost").searchParams;
+      expect(read.has("as_of")).toBe(false);
+      expect(read.get("end")).toBe("2026-12-30T16:40:00.000Z");
+    });
+
+    it("gives way to a period picked in the report", async () => {
+      const app = renderCostReportsPanel({ at: reportAt("trends", window) });
+      await app.ready();
+
+      await app.currency("USD");
+
+      await waitFor(() => expect(app.reads().at(-1)!.url).toContain("currency=USD"));
+      const read = new URL(app.reads().at(-1)!.url, "http://localhost").searchParams;
+      expect(read.has("as_of")).toBe(false);
+      expect(read.get("start")).toBe(new Date(2026, 11, 23).toISOString());
+      expect(read.get("currency")).toBe("USD");
+    });
+  });
+
+  describe("Statistics range", () => {
+    it("reports the range Statistics shows", async () => {
+      const app = renderCostReportsPanel({
+        at: reportAt("summary", "range=custom&from=2026-09-29&to=2026-12-30"),
+      });
+      await app.ready();
+
+      const read = new URL(app.reads()[0].url, "http://localhost").searchParams;
+      expect(read.get("start")).toBe(new Date(2026, 8, 29).toISOString());
+      expect(read.get("end")).toBe(new Date(2026, 11, 31).toISOString());
+      expect(screen.queryByRole("note")).toBeNull();
+    });
+
+    it("explains a range a report cannot cover", async () => {
+      const app = renderCostReportsPanel({ at: reportAt("summary", "range=1y") });
+      await app.ready();
+
+      const note = within(screen.getByRole("note"));
+      expect(note.getByText(/^Last 365 days is longer than the 93 days/)).toBeVisible();
+      expect(note.getByRole("link", { name: "Back to Last 365 days" })).toHaveAttribute(
+        "href",
+        "/statistics?range=1y",
+      );
+    });
+  });
+
+  it.each([
+    ["America/Los_Angeles", "2026-09-29", "2026-12-30"],
+    ["America/Los_Angeles", "2026-01-01", "2026-04-03"],
+    ["UTC", "2026-09-29", "2026-12-30"],
+  ])("reads 93 dates in %s from %s", async (zone, start, through) => {
+    vi.stubEnv("TZ", zone);
+    const app = renderCostReportsPanel({
+      at: reportAt("summary", `reportFrom=${start}&through=${through}`),
+    });
+
+    expect(await app.ready()).toBeVisible();
+    vi.unstubAllEnvs();
   });
 
   it.each(["material_review", "other_input"])(
@@ -422,8 +532,9 @@ describe("CostReportsPanel", () => {
 
   it.each([
     ["2026-03-09", "2026-03-08", /Choose valid dates/],
-    ["2026-01-01", "2026-04-04", /93 elapsed days/],
-  ])("validates elapsed range from %s to %s", async (start, end, error) => {
+    ["2026-01-01", "2026-04-04", /start on Jan 2, 2026 or later/],
+    ["2026-09-28", "2026-12-30", /start on Sep 29, 2026 or later/],
+  ])("explains the unusable range from %s to %s", async (start, end, error) => {
     const app = renderCostReportsPanel({
       at: reportAt("summary", `from=${start}&through=${end}&currency=EUR`),
     });
@@ -941,6 +1052,78 @@ describe("CostReportsPanel", () => {
       expect(await screen.findByText(reportText("missingRevision"))).toBeVisible();
     });
 
+    it("explains a deleted print that left no receipt", async () => {
+      const gone = { ...attempt, job_id: null, receipt_id: null, receipt_version: null };
+      const app = renderCostReportsPanel({
+        view: "records",
+        routes: { [`GET ${path}?`]: (url) => json({ ...payload(url), attempts: [gone] }) },
+      });
+      await app.ready();
+      await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+      expect(await screen.findByText(reportText("receiptGone"))).toBeVisible();
+      expect(screen.queryByText(reportText("currentReceipt"))).toBeNull();
+    });
+
+    it("opens the saved receipt of a deleted print as read-only", async () => {
+      const app = renderCostReportsPanel({
+        view: "records",
+        routes: {
+          [`GET ${path}?`]: (url) =>
+            json({ ...payload(url), attempts: [{ ...attempt, job_id: null }] }),
+          [current]: json(receipt),
+        },
+      });
+      await app.ready();
+      await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+      expect(await screen.findByText(reportText("receiptKept"))).toBeVisible();
+      await app.user.click(screen.getByText(reportText("currentReceipt")));
+      expect(await screen.findByText("€9.00")).toBeVisible();
+    });
+
+    it("does not call a print of a closed lot deleted", async () => {
+      const app = renderCostReportsPanel({
+        view: "records",
+        routes: {
+          [`GET ${path}?`]: (url) =>
+            json({
+              ...payload(url),
+              attempts: [],
+              lots: payload(url).lots.map((lot) => ({
+                ...lot,
+                attempts: [
+                  {
+                    attempt_id: 3,
+                    historical_job_id: 12,
+                    job_id: null,
+                    receipt_id: 91,
+                    receipt_version: 2,
+                  },
+                ],
+              })),
+            }),
+        },
+      });
+      await app.ready();
+      await app.user.selectOptions(screen.getByLabelText("Record type"), "lots");
+      await app.user.click(screen.getByText(/^Lot #20 · /));
+      await app.user.click(screen.getByText("Frozen attempt references"));
+      await app.user.click(await screen.findByText(/^Attempt #3 · Job #12/));
+      expect(await screen.findByText(reportText("currentReceipt"))).toBeVisible();
+      expect(screen.queryByText(reportText("receiptKept"))).toBeNull();
+    });
+
+    it("explains a receipt that is no longer there", async () => {
+      const app = renderCostReportsPanel({
+        view: "records",
+        routes: { [current]: json({ detail: "production_attempt_not_found" }, 404) },
+      });
+      await app.ready();
+      await app.user.click(screen.getByText(/^Attempt #3 · Job #12/));
+      await app.user.click(await screen.findByText(reportText("currentReceipt")));
+      expect(await screen.findByText(reportText("receiptGone"))).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    });
+
     it("offers a retry when a receipt cannot be read", async () => {
       const app = renderCostReportsPanel({
         view: "records",
@@ -1004,47 +1187,97 @@ describe("CostReportsPanel", () => {
     });
 
     describe("filament cost", () => {
-      const statistics = "GET /api/v1/models/stats/prints";
       const figure = async () =>
         (await screen.findByText("Filament cost")).parentElement ?? document.body;
-
-      it("reads what the completed prints of the same days spent", async () => {
+      function renderCompleted(completed: Partial<AttemptTotals>, search?: string) {
         const app = renderCostReportsPanel({
-          view: "prints",
-        });
-        await app.ready();
-        await waitFor(async () =>
-          expect(await figure()).toHaveTextContent(/^Filament cost€607\.16Completed prints$/),
-        );
-        const read = (url: string) => new URL(url, "http://localhost").searchParams;
-        const report = read(app.requests().find(({ url }) => url.startsWith(`${path}?`))!.url);
-        const spent = read(app.requests().find(({ url }) => url.includes("stats/prints"))!.url);
-        expect([spent.get("from"), spent.get("to")]).toEqual([
-          report.get("start"),
-          report.get("end"),
-        ]);
-      });
-
-      it("says when it could not be read", async () => {
-        const app = renderCostReportsPanel({
-          view: "prints",
-          routes: { [statistics]: json({ detail: "unavailable" }, 503) },
-        });
-        await app.ready();
-        expect(await screen.findByText(reportText("filamentFailed"))).toBeVisible();
-        expect(await figure()).toHaveTextContent(/^Filament cost—/);
-      });
-
-      it("stays out of a report in another currency", async () => {
-        const app = renderCostReportsPanel(
-          {
-            at: "/statistics?report=prints&reportFrom=2026-03-07&through=2026-03-08&currency=JPY",
+          at: reportAt("prints", search),
+          routes: {
+            [`GET ${path}?`]: (url) =>
+              json({
+                ...payload(url),
+                totals: {
+                  ...totals,
+                  by_outcome: { ...totals.by_outcome, completed: { ...attempts, ...completed } },
+                },
+              }),
           },
-          "EUR",
+        });
+        return app.ready().then(() => app);
+      }
+
+      it("shows the filament that the report's own completed prints recorded", async () => {
+        const app = await renderCompleted({
+          material_cost: "607.163000",
+          material_coverage: { n: 3, eligible: 5 },
+        });
+        expect(await figure()).toHaveTextContent(
+          /^Filament cost€607\.163 of 5 completed with a filament cost$/,
         );
+        expect(app.requests().some(({ url }) => url.includes("stats/prints"))).toBe(false);
+      });
+
+      it("keeps a free roll as zero", async () => {
+        await renderCompleted({
+          material_cost: "0.000000",
+          material_coverage: { n: 1, eligible: 1 },
+        });
+        expect(await figure()).toHaveTextContent(/^Filament cost€0\.001 of 1/);
+      });
+
+      it("leaves an unrecorded cost blank", async () => {
+        await renderCompleted({
+          material_cost: null,
+          material_coverage: { n: 0, eligible: 2 },
+        });
+        expect(await figure()).toHaveTextContent(/^Filament cost—0 of 2/);
+      });
+
+      it("reads in the report's currency", async () => {
+        await renderCompleted(
+          { material_cost: "120", material_coverage: { n: 1, eligible: 1 } },
+          "from=2026-03-07&through=2026-03-15&currency=JPY",
+        );
+        expect(await figure()).toHaveTextContent(/^Filament cost¥120/);
+      });
+    });
+
+    describe("results by printer", () => {
+      const ran = (id: number, printer: number | null, state: AttemptReport["state"]) => ({
+        ...attempt,
+        attempt_id: id,
+        printer_id: printer,
+        state,
+      });
+      async function renderScopes(printers: PrinterRead[]) {
+        const app = renderCostReportsPanel({
+          view: "prints",
+          routes: {
+            [`GET ${path}?`]: (url) =>
+              json({
+                ...payload(url),
+                attempts: [ran(1, 7, "completed"), ran(2, 7, "failed"), ran(3, 8, "completed")],
+              }),
+            "GET /api/v1/printers": json(printers),
+          },
+        });
         await app.ready();
-        expect(screen.getAllByText("Total cost")[0]).toBeVisible();
-        expect(screen.queryByText("Filament cost")).toBeNull();
+      }
+
+      it("separates the prints of removed printers", async () => {
+        await renderScopes([aPrinter({ id: 8 })]);
+        const table = await screen.findByRole("table", { name: "Results by printer" });
+        const rows = within(table)
+          .getAllByRole("row")
+          .slice(1)
+          .map((row) => row.textContent);
+        expect(rows).toEqual(["Printers in use100", "Removed printers110"]);
+      });
+
+      it("stays out when every printer is still in use", async () => {
+        await renderScopes([aPrinter({ id: 7 }), aPrinter({ id: 8 })]);
+        await screen.findAllByText("Total cost");
+        expect(screen.queryByRole("table", { name: "Results by printer" })).toBeNull();
       });
     });
 

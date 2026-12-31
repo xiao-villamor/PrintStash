@@ -189,6 +189,7 @@ class ArtifactCostingRead(EditingBase):
     costs: BudgetPieceCosts | PieceCosts | None
     slicer_filament_cost: float | None
     multiple_filaments: bool
+    other_estimate_file_ids: list[int]
 
 
 class JobCostRates(BaseModel):

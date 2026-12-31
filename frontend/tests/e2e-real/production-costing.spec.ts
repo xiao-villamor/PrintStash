@@ -191,8 +191,8 @@ test.describe("production costing", () => {
       await expect(form.getByLabel("Pricing template", { exact: true })).toHaveCount(0);
       await expect(form.getByLabel("Cost per piece").getByText("Tax (10%)")).toBeVisible();
       await form.getByRole("button", { name: "Edit inputs" }).click();
-      const time = form.getByLabel("Estimated time per copy");
-      const grams = form.getByLabel("Filament per copy");
+      const time = form.getByLabel("Estimated time per print");
+      const grams = form.getByLabel("Filament per print");
       await expect(time).toHaveValue("30.2");
       await expect(grams).toHaveValue("6.8");
       await expect(form.getByLabel(/Cost per kg/)).toHaveValue("20");
@@ -209,7 +209,7 @@ test.describe("production costing", () => {
       await expect(grams).toHaveValue("3.58");
       await form.getByLabel("Pieces per print").fill("2");
       await time.fill("120");
-      await form.getByLabel("Filament per copy").fill("100");
+      await form.getByLabel("Filament per print").fill("100");
 
       const saveResponse = page.waitForResponse(
         (response) =>
@@ -257,7 +257,7 @@ test.describe("production costing", () => {
       await cost.screenshot({ path: testInfo.outputPath("costing-breakdown.png") });
 
       await page.setViewportSize(DESKTOP_CHROMIUM.viewport);
-      await expect(form.getByLabel("Filament per copy")).toHaveValue("100");
+      await expect(form.getByLabel("Filament per print")).toHaveValue("100");
       await form.getByRole("link", { name: "Manage profiles" }).click();
       await page.getByRole("tab", { name: "Pricing", exact: true }).click();
       await templateRow

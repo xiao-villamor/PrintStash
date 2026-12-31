@@ -34,7 +34,12 @@ from app.api.command_actor import (
 from app.api.command_execution import bounded_command, run_command
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.core.security import require_auth, require_user
+from app.core.security import (
+    allow_mcp_upload,
+    delegated_mcp_identity,
+    require_auth,
+    require_user,
+)
 from app.db.models import (
     CaptureUploadSlotState,
     Collection,
@@ -247,6 +252,7 @@ def recover_capture_upload(
     response_model=InboxItemRead,
     status_code=status.HTTP_202_ACCEPTED,
 )
+@allow_mcp_upload
 @bounded_command
 def capture(
     payload: InboxItemCreate,
@@ -696,12 +702,19 @@ def list_attention(
 
 
 @router.get("/{item_id}", response_model=InboxItemRead)
+@allow_mcp_upload
 def get_item(
     item_id: int,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> InboxItemRead:
-    return views.read(access.require_visible(session, current_user, item_id), session)
+    row = access.require_visible(session, current_user, item_id)
+    if (
+        delegated_mcp_identity.get() is not None
+        and row.owner_user_id != current_user.id
+    ):
+        raise HTTPException(404, "pending_import_not_found")
+    return views.read(row, session)
 
 
 @router.patch(

@@ -28,6 +28,7 @@ import { CatalogRankings } from "@/components/statistics/catalog-rankings";
 import { RankingTable } from "@/components/statistics/ranking-table";
 import { StatisticsDashboards } from "@/components/statistics/statistics-dashboards";
 import { StatsRangePicker } from "@/components/statistics/stats-range-picker";
+import { ExactReportNote, LeftOutNote } from "@/components/statistics/stats-range-note";
 import { OverviewDashboard } from "@/components/statistics/overview-dashboard";
 import { useOverviewUnavailable } from "@/components/statistics/use-overview-unavailable";
 import { useRankingReads } from "@/components/statistics/use-ranking-reads";
@@ -58,8 +59,10 @@ import { TabBar } from "@/components/ui/tabs";
 import { inputClasses } from "@/components/ui/input";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { usePrintStatistics, useVaultConfig } from "@/lib/queries";
+import { clearReportWindow, enterReport, leaveReport } from "@/lib/report-period";
 import { readStatsRange, writeStatsRange, type StatsRange } from "@/lib/stats-range";
 import { formatDuration } from "@/lib/format";
+import { printTimeText, withoutModelText } from "@/lib/statistics-readings";
 import { formatMoney } from "@/lib/currency";
 import { useI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
@@ -647,6 +650,7 @@ function StatsContent({
       card: (
         <RankingTable
           title={uiText("Most printed models")}
+          note={withoutModelText(stats.prints_without_model)}
           nameLabel={uiText("Model")}
           measureLabel={uiText("Prints")}
           formatMeasure={prints}
@@ -752,7 +756,7 @@ function StatsContent({
           />
           <MetricCard
             label={uiText("Print time")}
-            value={formatDuration(stats.total_print_time_s)}
+            value={printTimeText(stats.total_print_time_s, stats.total_prints) ?? "—"}
           />
           <MetricCard
             label={uiText("Filament used")}
@@ -795,6 +799,19 @@ function StatsContent({
   );
 }
 
+function sectionParams(params: URLSearchParams, from: string, to: string): URLSearchParams {
+  const target =
+    to === "costs"
+      ? enterReport(params)
+      : from === "costs"
+        ? leaveReport(params)
+        : new URLSearchParams(params);
+  for (const name of ["dashboard", "view", "printer", "state"]) target.delete(name);
+  if (to === "overview") target.delete("tab");
+  else target.set("tab", to);
+  return target;
+}
+
 export default function StatisticsPage() {
   useUiLocale();
   const { locale, t } = useI18n();
@@ -804,17 +821,17 @@ export default function StatisticsPage() {
   const pathname = usePathname();
   const range = readStatsRange(params);
   function setRange(next: StatsRange) {
-    const target = writeStatsRange(params, next);
+    const target = writeStatsRange(clearReportWindow(params), next);
     router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
   }
-  const [legacySection, setLegacySection] = useState<"overview" | "rankings">("overview");
   const urlTab = params.get("tab");
   const section =
     ((urlTab === "costs" || urlTab === "printer-history") && user?.is_superuser) ||
     urlTab === "series" ||
+    urlTab === "rankings" ||
     ((urlTab === "insights" || urlTab === "dashboards") && user)
       ? urlTab
-      : legacySection;
+      : "overview";
   // The overview reads the analytics catalog and reports its own loading and errors.
   const overviewUnavailable = useOverviewUnavailable(range, section === "overview");
   const rankingsUnavailable = useRankingReads(range, section === "rankings").unavailable;
@@ -822,16 +839,9 @@ export default function StatisticsPage() {
     (section === "rankings" && rankingsUnavailable) ||
     (section === "overview" && overviewUnavailable);
   function setSection(next: typeof section) {
-    const target = new URLSearchParams(params);
-    target.delete("dashboard");
-    target.delete("view");
-    target.delete("printer");
-    target.delete("state");
-    if (next === "overview" || next === "rankings") {
-      target.delete("tab");
-      setLegacySection(next);
-    } else target.set("tab", next);
-    router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
+    if (next === section) return;
+    const target = sectionParams(params, section, next);
+    router.push(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
   }
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const focusFirstWidget = useCallback((button: HTMLButtonElement | null) => {
@@ -931,6 +941,13 @@ export default function StatisticsPage() {
         onChange={setSection}
       />
 
+      {section !== "costs" && section !== "insights" && user?.is_superuser && (
+        <>
+          <ExactReportNote range={range} params={params} />
+          {data && !denied && <LeftOutNote prints={data.left_out} params={params} />}
+        </>
+      )}
+
       {user?.is_superuser && config.isError && (
         <ErrorState
           message={t("settings.configLoadFailed")}
@@ -985,6 +1002,7 @@ export default function StatisticsPage() {
       {section === "rankings" && (
         <CatalogRankings
           range={range}
+          withoutModel={data?.prints_without_model ?? null}
           currency={currency}
           fallback={
             data &&

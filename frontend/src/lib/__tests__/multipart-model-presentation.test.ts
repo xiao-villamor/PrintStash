@@ -2,7 +2,11 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { partReadiness, printablePartCount } from "@/lib/multipart-model-presentation";
+import {
+  partReadiness,
+  printablePartCount,
+  validatedPartCount,
+} from "@/lib/multipart-model-presentation";
 import type { MultipartModelReference, MultipartPartRead } from "@/types";
 
 function aReference(over: Partial<MultipartModelReference> = {}): MultipartModelReference {
@@ -14,6 +18,7 @@ function aReference(over: Partial<MultipartModelReference> = {}): MultipartModel
     thumbnail_url: null,
     source_file_count: 1,
     gcode_revision_count: 1,
+    known_good_revision_count: 0,
     available: true,
     ...over,
   };
@@ -24,8 +29,12 @@ function aPart(models: MultipartModelReference[]): MultipartPartRead {
 }
 
 describe("partReadiness", () => {
-  it("is ready for one available Model with a G-code revision", () => {
-    expect(partReadiness(aPart([aReference()]))).toBe("ready");
+  it("only has G-code while no revision is known good", () => {
+    expect(partReadiness(aPart([aReference()]))).toBe("has-gcode");
+  });
+
+  it("is validated once a revision is known good", () => {
+    expect(partReadiness(aPart([aReference({ known_good_revision_count: 1 })]))).toBe("validated");
   });
 
   it("needs G-code when no linked Model has a revision", () => {
@@ -68,5 +77,19 @@ describe("printablePartCount", () => {
 
   it("is zero without parts", () => {
     expect(printablePartCount([])).toBe(0);
+  });
+});
+
+describe("validatedPartCount", () => {
+  it("counts only parts with an available known good revision", () => {
+    const good = { known_good_revision_count: 1 };
+    expect(
+      validatedPartCount([
+        aPart([aReference(good)]),
+        aPart([aReference()]),
+        aPart([aReference({ ...good, available: false })]),
+        aPart([aReference(), aReference({ id: 2, ...good })]),
+      ]),
+    ).toBe(2);
   });
 });

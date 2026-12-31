@@ -353,6 +353,8 @@ describe("following an export", () => {
               export_id: "abc",
               filename: "Lunar rover.3mf",
               size_bytes: 2048,
+              requested_pieces: 7,
+              placed_pieces: 4,
               left_out: [
                 { part: "Chassis", quantity: 1, reason: "unreadable" },
                 { part: "Wheel", quantity: 2, reason: "no_room" },
@@ -368,6 +370,7 @@ describe("following an export", () => {
     expect(await dialog.findByText("Ready to download. Some parts were left out.")).toBeVisible();
     expect(dialog.getByText("The file can't be read")).toBeVisible();
     expect(dialog.getByText("× 2")).toBeVisible();
+    expect(dialog.getByText("4 of 7 pieces in this file")).toBeVisible();
     await user.click(dialog.getByRole("button", { name: "Download Lunar rover.3mf" }));
     await waitFor(() => expect(saved.map(({ name }) => name)).toEqual(["Lunar rover.3mf"]));
   });

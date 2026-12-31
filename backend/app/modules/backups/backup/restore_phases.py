@@ -37,6 +37,8 @@ from app.modules.backups.backup import (
 from app.modules.backups.backup.contracts import BackupMeta, LostCredential
 from app.modules.backups.backup.restore_journal import AppliedBlob, RestoreJournalState
 from app.modules.backups.backup.restore_staging import StagedBlob
+from app.modules.backups.rustic import bindings, exports
+from app.modules.backups.rustic.exports import RecoveryExport
 from app.modules.storage.storage_ownership import OwnedStorageObject
 from app.runtime.maintenance import RestoreConflictError, restore_in_progress
 
@@ -56,7 +58,7 @@ class AdmittedRestore:
     """A backup that may be restored now, or whose interrupted restore may go on."""
 
     backup_id: str
-    backup: BackupMeta
+    source: BackupMeta | RecoveryExport
     journal_path: Path
 
 
@@ -71,7 +73,9 @@ class FetchedRestore:
     @property
     def cache_path(self) -> Path | None:
         """The archive, when it is only a local copy of a remote backup."""
-        return self.archive_path if self.admitted.backup.location == "s3" else None
+        source = self.admitted.source
+        remote = isinstance(source, BackupMeta) and source.location == "s3"
+        return self.archive_path if remote else None
 
 
 @dataclass(frozen=True)
@@ -82,7 +86,7 @@ class StagedRestore:
     database_path: Path
     blobs: list[StagedBlob]
     ledger_path: Path | None
-    archive_ownership: OwnedStorageObject
+    archive_ownership: OwnedStorageObject | None
     cache_ownership: OwnedStorageObject | None
 
     @property
@@ -140,26 +144,34 @@ def admit_restore(backup_id: str, *, source_ref: str | None) -> AdmittedRestore:
     snapshot.require_database_backup_support(restore=True)
     journal_path = settings.backup_dir / f".restore-{backup_id}.journal"
     resumable: RestoreJournalState | None = None
-    if restore_in_progress():
+    resuming = restore_in_progress()
+    if resuming:
         if recovery.unresolved_restore_backup_id() != backup_id:
             raise RestoreConflictError("restore_recovery_required")
         resumable = restore_journal.load_resumable_journal(journal_path)
-    backup = catalogue.get_backup(backup_id, source_ref=source_ref)
-    if backup is None:
+    source: BackupMeta | RecoveryExport | None = exports.find_restorable(
+        backup_id, source_ref=source_ref, resuming=resuming
+    ) or catalogue.get_backup(backup_id, source_ref=source_ref)
+    if source is None:
         raise FileNotFoundError(f"backup {backup_id} not found")
-    if restore_in_progress():
+    if resuming:
         try:
             pending = resumable or restore_journal.load_restore_journal(journal_path)
         except Exception as exc:
             raise RestoreConflictError("restore_journal_invalid") from exc
-        if not pending.restores_archive(backup.archive_sha256):
+        if not pending.restores_archive(source.archive_sha256):
             raise RestoreConflictError("restore_journal_mismatch")
-    return AdmittedRestore(backup_id, backup, journal_path)
+    return AdmittedRestore(backup_id, source, journal_path)
 
 
 def fetch_archive(admitted: AdmittedRestore) -> FetchedRestore:
     """Bring the archive to local disk and measure what it expands to."""
-    archive_path = downloads.download_backup_to_local(admitted.backup)
+    source = admitted.source
+    archive_path = (
+        exports.require_unchanged(source)
+        if isinstance(source, RecoveryExport)
+        else downloads.download_backup_to_local(source)
+    )
     with tarfile.open(archive_path, "r:gz") as archive:
         expanded_bytes = sum(member.size for member in archive)
     return FetchedRestore(admitted, archive_path, expanded_bytes)
@@ -171,19 +183,24 @@ def stage_restore(fetched: FetchedRestore, staging_dir: Path) -> StagedRestore:
     The archive's ownership is read again after extraction, to detect a replacement
     or a change in place before any live file or row moves. The receipt that is kept
     is the authoritative remote one: the local path is a cache of one source, and must
-    never replace that source in the restored ledger.
+    never replace that source in the restored ledger. A private export has no ledger
+    receipt: its own digest binds it when the journal opens.
 
     The private database is upgraded here, so an old backup stays restorable and has
     the ownership ledger this restore writes its receipts to.
     """
     from app.modules.analytics.telemetry_archive import require_ledger_destination
 
-    backup = fetched.admitted.backup
+    source = fetched.admitted.source
     database_path, blobs, ledger_path = restore_staging.stage_restore_archive(
         fetched.archive_path, staging_dir
     )
     require_ledger_destination(ledger_path)
-    archive_ownership = downloads.require_backup_archive_owned(backup)
+    archive_ownership = (
+        None
+        if isinstance(source, RecoveryExport)
+        else downloads.require_backup_archive_owned(source)
+    )
     cache_ownership = (
         caches.cache_ownership_for_path(fetched.cache_path)
         if fetched.cache_path is not None
@@ -226,10 +243,14 @@ def open_journal(staged: StagedRestore) -> JournaledRestore | FinishedRestore:
 
 def _prepare_journal(staged: StagedRestore) -> RestoreJournalState:
     fetched = staged.fetched
+    source = fetched.admitted.source
+    archive_sha256 = archive_format.sha256_path(fetched.archive_path)
+    if isinstance(source, RecoveryExport) and archive_sha256 != source.archive_sha256:
+        raise RestoreConflictError("rustic_export_changed")
     journal = restore_journal.prepare_restore_journal(
         staged.journal_path,
         backup_id=staged.backup_id,
-        archive_sha256=archive_format.sha256_path(fetched.archive_path),
+        archive_sha256=archive_sha256,
         blobs=staged.blobs,
     )
     if fetched.cache_path is not None:
@@ -333,6 +354,7 @@ def _prepare_database(published: PublishedRestore) -> None:
     )
     restore_meters.pause_restored_meters(staged.database_path)
     restore_queue.hold_restored_queue(staged.database_path)
+    bindings.pause_restored_repositories(staged.database_path)
     restore_access.close_restored_access(staged.database_path)
     restore_journal.stage_marker_of(published.journaled.journal, staged.database_path)
 

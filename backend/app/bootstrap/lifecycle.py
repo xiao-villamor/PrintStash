@@ -202,12 +202,21 @@ def _prepare_storage_for_startup(
             )
     if recover_publications:
         from app.core.time import utcnow
+        from app.modules.backups.rustic.capture import discard_dead_captures
+        from app.modules.backups.rustic.recovery import expire_exports
+        from app.modules.backups.rustic.workspace import remove_abandoned
         from app.modules.ingestion.staging_cleanup import (
             prune_expired,
             reconcile_jobs,
             sweep_unreceipted_incoming,
         )
 
+        discard_dead_captures()
+        expire_exports()
+        try:
+            remove_abandoned()
+        except OSError:
+            logger.warning("could not clean up interrupted snapshot workspaces")
         with get_session_factory().scoped_session() as session:
             reconcile_jobs(session)
             prune_expired(session, backend=backend)

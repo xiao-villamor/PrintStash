@@ -2,7 +2,7 @@
 import { waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ArtifactUploadStatus } from "@/lib/api/artifact-uploads";
+import type { ArtifactUploadCreate, ArtifactUploadStatus } from "@/lib/api/artifact-uploads";
 import { isTaskUploadRunning, pauseArtifactUpload } from "@/lib/upload-activity";
 import { setLocale, translate, type MessageKey } from "@/lib/locale";
 import { cancelModelUpload, runBulkModelUpload, runModelUpload } from "@/lib/model-upload-workflow";
@@ -18,6 +18,7 @@ import {
 import { clearLogin, storeLogin } from "@/lib/auth-store";
 import { queryClient, queryKeys } from "@/lib/query-client";
 import { aJob, aModel } from "@/test-support/factories";
+import type { IngestJobResult } from "@/types";
 import { json, renderApp, type RouteAnswer } from "@/test-support/render";
 import { UploadServer } from "@/test-support/upload-server";
 
@@ -434,5 +435,119 @@ describe("model upload without a connection", () => {
 
     expect(server.models).toEqual(["pair.stl", "pair.gcode"]);
     expect(listTasks()[0].status).toBe("completed");
+  });
+});
+
+describe("model upload of bytes a Model already holds", () => {
+  const target = { name: "pair", collection: "", tagsForUpload: [], libraryId: "" } as const;
+  const mesh = new File(["solid pair"], "pair.stl");
+  const gcode = new File(["G28"], "pair.gcode");
+
+  function connect(result: IngestJobResult) {
+    const server = new UploadServer(64);
+    const requests: ArtifactUploadCreate[] = [];
+    storeLogin("", { id: 1, username: "maker", email: null, is_superuser: true });
+    const answer: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/artifact-uploads")) requests.push(JSON.parse(String(init?.body)));
+      return url.includes("/api/v1/models/")
+        ? Response.json(aModel({ id: 1, hash: "a".repeat(64) }))
+        : server.fetch(input, init);
+    };
+    vi.stubGlobal("fetch", answer);
+    setJobSource(async (ids) =>
+      ids.map((job_id) =>
+        aJob({
+          job_id,
+          kind: "ingestion.artifact_upload",
+          state: "completed",
+          model_id: 1,
+          result,
+        }),
+      ),
+    );
+    return requests;
+  }
+
+  it("adds no G-code to a Model nobody confirmed", async () => {
+    const requests = connect({ created: false, deduplicated: true });
+
+    await runModelUpload(
+      {
+        taskId: createTask({ title: "Upload pair", expectedJobCount: 2 }),
+        mesh,
+        gcode,
+        ...target,
+        tagsForUpload: [],
+      },
+      async () => {},
+    );
+
+    expect(requests.map((request) => request.filename)).toEqual(["pair.stl"]);
+    expect(listTasks()[0]).toMatchObject({
+      status: "failed",
+      detail: "upload_destination_changed",
+    });
+  });
+
+  it("adds the G-code to the Model that was confirmed", async () => {
+    const requests = connect({ created: false, deduplicated: true });
+
+    await runModelUpload(
+      {
+        taskId: createTask({ title: "Upload pair", expectedJobCount: 2 }),
+        mesh,
+        gcode,
+        ...target,
+        tagsForUpload: [],
+        confirmed: new Map([[mesh, { existing_model_id: 1, restore_existing: false }]]),
+      },
+      async () => {},
+    );
+
+    expect(requests.map((request) => request.source_hash)).toEqual([undefined, "a".repeat(64)]);
+    expect(listTasks()[0].status).toBe("completed");
+  });
+
+  it("sends no second copy of a G-code the confirmed Model already has", async () => {
+    const requests = connect({ created: false, deduplicated: true });
+    const known = { existing_model_id: 1, restore_existing: false };
+
+    await runModelUpload(
+      {
+        taskId: createTask({ title: "Upload pair", expectedJobCount: 2 }),
+        mesh,
+        gcode,
+        ...target,
+        tagsForUpload: [],
+        confirmed: new Map([
+          [mesh, known],
+          [gcode, known],
+        ]),
+      },
+      async () => {},
+    );
+
+    expect(requests[1]).toMatchObject(known);
+    expect(requests[1].source_hash).toBeUndefined();
+  });
+
+  it("says that nothing was added", async () => {
+    connect({ created: false, deduplicated: true });
+
+    await runModelUpload(
+      {
+        taskId: createTask({ title: "Upload pair" }),
+        mesh,
+        gcode: null,
+        ...target,
+        tagsForUpload: [],
+      },
+      async () => {},
+    );
+
+    expect(taskDetail(listTasks()[0])).toBe(
+      "This file was already in the Library. No copy was added.",
+    );
   });
 });

@@ -19,7 +19,7 @@ import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
 import { LibraryStartupProvider } from "@/lib/library-startup-provider";
 import { PreviewActivityTracker } from "@/components/preview-activity-tracker";
 import { useAuth } from "@/lib/auth-context";
-import { useCameraCatalog, cameraAccessDenied } from "@/features/printers/cameras";
+import { useCameraCatalog, cameraAccessDenied } from "@/features/printers/camera-catalog";
 import { usePrinters } from "@/lib/queries";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { ExternalSessionRecovery } from "@/components/external-session-recovery";

@@ -39,6 +39,7 @@ export function filterValueText(key: string, value: string): string {
   if (key === "revision_status") {
     if (value === "failed") return uiText("revision.failed");
     if (value === "archived") return uiText("Archived");
+    if (value === "unmarked") return uiText("Unmarked");
   }
   return ["revision_status", "print_outcome", "storage", "printed"].includes(key)
     ? sentenceCase(knownUiText(value))

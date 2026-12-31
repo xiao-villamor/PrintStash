@@ -11,6 +11,7 @@ export interface MultipartModelReference {
   thumbnail_url: string | null;
   source_file_count: number;
   gcode_revision_count: number;
+  known_good_revision_count: number;
   available: boolean;
   /** Set only for choices imported from the pre-0.13 part-options tables. */
   legacy_label?: string | null;
@@ -30,6 +31,7 @@ export interface MultipartModelListItem {
   /** Names of the collection's visible ancestors, e.g. `Parts/Brackets`; null outside one. */
   collection_label: string | null;
   part_count: number;
+  available_part_count: number;
   model_count: number;
   guide_count: number;
   cover_model_id: number | null;

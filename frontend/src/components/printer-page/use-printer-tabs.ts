@@ -61,6 +61,7 @@ export function usePrinterTabs(printer: PrinterRead | null, cameras: PrinterCame
       const next = new URLSearchParams(searchParams);
       if (tab === "status") next.delete("tab");
       else next.set("tab", tab);
+      if (tab !== "config") next.delete("file");
       const query = next.toString();
       return query ? `${pathname}?${query}` : pathname;
     },

@@ -74,7 +74,17 @@ export async function searchLibrary(
   if (query.filters) {
     // Saved views also carry Library navigation metadata. Search accepts only
     // Model predicates; its query and sort have their own top-level parameters.
-    const { library_view: _view, sort: _sort, q: _query, ...filters } = query.filters;
+    const {
+      library_view: _view,
+      sort: _sort,
+      q: _query,
+      section: _section,
+      collection_id: _collection,
+      scope: _scope,
+      mode: _mode,
+      result_types: _types,
+      ...filters
+    } = query.filters;
     params.set("filters", JSON.stringify(filters));
   }
   if (query.sort) params.set("sort", query.sort);

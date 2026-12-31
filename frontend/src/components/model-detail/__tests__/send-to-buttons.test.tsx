@@ -29,6 +29,7 @@ import { ApiError } from "@/lib/errors";
 import { storeLogin } from "@/lib/auth";
 import { aMaterialSlot, aRevision, aPrinter, aMetadata, aSpool } from "@/test-support/factories";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
+import type { FailedDestination } from "@/lib/api/fleet";
 import { queryKeys } from "@/lib/query-client";
 import type {
   CompatibilityRead,
@@ -41,18 +42,18 @@ import type {
   SpoolRead,
 } from "@/types";
 
-// The panel's four fleet commands are injected, so the test observes the exact
-// payload the UI submits without a network in the way.
 const checkFleetCompatibility = vi.fn<SendToCommands["checkFleetCompatibility"]>();
 const createFleetBatch = vi.fn<SendToCommands["createFleetBatch"]>();
 const requestId = expect.stringMatching(/^[0-9a-f]{32}$/);
 const enqueueFleetJob = vi.fn<SendToCommands["enqueueFleetJob"]>();
 const sendToPrinter = vi.fn<SendToCommands["sendToPrinter"]>();
+const getFailedDestination = vi.fn<SendToCommands["getFailedDestination"]>();
 const commands: SendToCommands = {
   checkFleetCompatibility,
   createFleetBatch,
   enqueueFleetJob,
   sendToPrinter,
+  getFailedDestination,
 };
 
 const printer = aPrinter({
@@ -85,6 +86,7 @@ const queuedJob: PrintJobRead = {
   model_name: null,
   remote_filename: "cube.gcode",
   state: "queued",
+  is_print: false,
   progress: 0,
   source: "vault",
   external_display_name: null,
@@ -214,6 +216,7 @@ interface PanelOptions {
   printers?: ReturnType<typeof aPrinter>[];
   /** Recorded printer slots, seeded before the panel can preselect a printer. */
   materialStates?: PrinterMaterialStateRead[];
+  lastFailure?: FailedDestination;
 }
 
 // The shared reads (printers, Spoolman) go through the real query hooks against
@@ -239,6 +242,7 @@ function renderPanel({
   open,
   preselectPrinterId,
   materialStates = [],
+  lastFailure,
 }: PanelOptions = {}) {
   const client = new QueryClient({
     defaultOptions: {
@@ -253,6 +257,7 @@ function renderPanel({
   client.setQueryData(queryKeys.spoolmanStatus, spoolmanStatus(readSpools || spools !== undefined));
   if (!readSpools) client.setQueryData(queryKeys.spools, spools ?? []);
 
+  if (lastFailure) getFailedDestination.mockResolvedValue(lastFailure);
   const panel = (
     currentOpen: boolean | undefined,
     currentFileId: number | undefined,
@@ -312,6 +317,8 @@ beforeEach(() => {
   // `useRequireAuth` gates the send buttons on a stored session.
   storeLogin("", adminUser, { silent: true });
   sendToPrinter.mockReset();
+  getFailedDestination.mockReset();
+  getFailedDestination.mockResolvedValue(null);
   enqueueFleetJob.mockReset();
   enqueueFleetJob.mockResolvedValue(queuedJob);
   createFleetBatch.mockReset();
@@ -407,6 +414,55 @@ describe("SendToQueue", () => {
     expect(sendToPrinter).not.toHaveBeenCalled();
   });
 
+  describe("after the last print of the file failed", () => {
+    const failedOn = aPrinter({ id: 7, name: "Neptune 4", start_block: "bambu_model_unknown" });
+    const other = aPrinter({ id: 8, name: "Neptune 4 Plus" });
+    const failure = { printer: { id: 7, name: "Neptune 4" } };
+
+    it.each(["send", "queue"] as const)(
+      "starts a %s on the printer where it failed",
+      async (initialDeliveryMode) => {
+        renderPanel({
+          open: true,
+          printers: [other, failedOn],
+          lastFailure: failure,
+          initialDeliveryMode,
+        });
+
+        expect(
+          await screen.findByText("The last print of this file failed on Neptune 4."),
+        ).toBeVisible();
+        expect(
+          screen.getByRole("button", {
+            name: initialDeliveryMode === "send" ? /^Destination$/ : "Printer",
+          }),
+        ).toHaveTextContent(/Neptune 4(?! Plus)/);
+      },
+    );
+
+    it("selects nothing when that printer cannot take the file", async () => {
+      renderPanel({ open: true, printers: [other], lastFailure: failure });
+
+      expect(await screen.findByRole("button", { name: "Send to printer" })).toBeDisabled();
+    });
+
+    it("sends to another printer only after a confirmation", async () => {
+      sendToPrinter.mockResolvedValue(queuedJob);
+      renderPanel({ open: true, printers: [other], lastFailure: failure });
+      await userEvent.click(await screen.findByRole("button", { name: /^Destination$/ }));
+      await userEvent.click(await screen.findByRole("option", { name: /^Neptune 4 Plus/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+      const review = within(await screen.findByRole("dialog", { name: "Use another printer?" }));
+      expect(sendToPrinter).not.toHaveBeenCalled();
+      await userEvent.click(review.getByRole("button", { name: "Use this printer" }));
+
+      await waitFor(() => expect(sendToPrinter).toHaveBeenCalledOnce());
+      expect(sendToPrinter).toHaveBeenCalledWith(8, expect.anything());
+    });
+  });
+
   it("retires send preflight with its session", async () => {
     const pending =
       Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
@@ -460,12 +516,69 @@ describe("SendToQueue", () => {
     expect(enqueueFleetJob).not.toHaveBeenCalled();
   });
 
+  describe("a failure that changes while the dialog is open", () => {
+    const failed = { printer: { id: 7, name: "Neptune 4" } };
+    const farm = [printer, aPrinter({ id: 8, name: "Neptune 4 Plus" })];
+    const open = async () => {
+      renderPanel({ open: true, printers: farm });
+      const send = await screen.findByRole("button", { name: "Send to printer" });
+      await waitFor(() => expect(send).toBeEnabled());
+      return send;
+    };
+
+    it("is shown instead of sending", async () => {
+      const send = await open();
+      getFailedDestination.mockResolvedValue({ printer: { id: 8, name: "Neptune 4 Plus" } });
+      await userEvent.click(send);
+
+      expect(
+        await screen.findByText("The last print of this file failed on Neptune 4 Plus."),
+      ).toBeVisible();
+      expect(sendToPrinter).not.toHaveBeenCalled();
+    });
+
+    it("holds the file while it cannot be read again", async () => {
+      const send = await open();
+      getFailedDestination.mockRejectedValue(new ApiError(503, "unavailable", ""));
+      await userEvent.click(send);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Couldn't check where this file last failed.",
+      );
+      expect(send).toBeDisabled();
+      expect(sendToPrinter).not.toHaveBeenCalled();
+    });
+
+    it("asks without naming a printer the reader may not see", async () => {
+      renderPanel({ open: true, printers: farm, lastFailure: { printer: null } });
+      await screen.findByText("The last print of this file failed on a printer you can't use now.");
+      expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+      await userEvent.click(screen.getByRole("button", { name: /^Destination$/ }));
+      await userEvent.click(await screen.findByRole("option", { name: /^Neptune 4 Plus/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+      expect(await screen.findByRole("dialog", { name: "Use another printer?" })).toBeVisible();
+      expect(sendToPrinter).not.toHaveBeenCalled();
+    });
+
+    it("does not ask on the printer that failed", async () => {
+      sendToPrinter.mockResolvedValue(queuedJob);
+      renderPanel({ open: true, printers: farm, lastFailure: failed });
+      const send = screen.getByRole("button", { name: "Send to printer" });
+      await waitFor(() => expect(send).toBeEnabled());
+      await userEvent.click(send);
+
+      await waitFor(() => expect(sendToPrinter).toHaveBeenCalledWith(7, expect.anything()));
+    });
+  });
+
   describe("a file sent without a start", () => {
     const line = "Start the print on the printer’s screen.";
 
     it("says where a Bambu print is started until a start is chosen", async () => {
       renderPanel({ open: true, printers: [{ ...printer, provider: "bambu_lan" }] });
-      expect(screen.getByText(line)).toBeVisible();
+      expect(await screen.findByText(line)).toBeVisible();
 
       await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
 
@@ -487,8 +600,8 @@ describe("SendToQueue", () => {
       async (status) => {
         renderPanel({ open: true, printers: [{ ...printer, status }] });
 
+        expect(await screen.findByText(reason)).toBeVisible();
         expect(screen.getByRole("checkbox", { name: "Start print immediately" })).toBeDisabled();
-        expect(screen.getByText(reason)).toBeVisible();
         await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
 
         await waitFor(() => expect(sendToPrinter).toHaveBeenCalledTimes(1));
@@ -501,8 +614,10 @@ describe("SendToQueue", () => {
       renderPanel({ open: true, printers: [bambu] });
 
       expect(
-        screen.getAllByText(
-          "Printing or paused: Farm printer. Add the job to the queue to print it afterwards.",
+        (
+          await screen.findAllByText(
+            "Printing or paused: Farm printer. Add the job to the queue to print it afterwards.",
+          )
         )[0],
       ).toBeVisible();
       expect(screen.queryByText(reason)).not.toBeInTheDocument();
@@ -1040,6 +1155,11 @@ describe("SendToQueue", () => {
       ),
     );
     try {
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Destination" })).toHaveTextContent(
+          "Farm printer",
+        ),
+      );
       fireEvent.click(screen.getByRole("button", { name: "Destination" }));
       fireEvent.click(await screen.findByRole("option", { name: /^Spare printer/ }));
       fireEvent.click(await screen.findByRole("option", { name: /^Third printer/ }));
@@ -2405,8 +2525,10 @@ describe("Prepare print destination", () => {
   it("proposes a ready printer for the queue with its state", async () => {
     prepare({ initialDeliveryMode: "queue", printers: several });
 
-    expect(await screen.findByRole("button", { name: "Printer" })).toHaveTextContent(
-      "Farm printerready",
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent(
+        "Farm printerready",
+      ),
     );
   });
 
@@ -2769,7 +2891,7 @@ describe("SendToButtons sliced archives", () => {
     expect(
       await screen.findByRole("radio", { name: /Plate 10.*Selected in preview/ }),
     ).toBeChecked();
-    expect(screen.getByText("Choose a printer to continue.")).toBeVisible();
+    expect(await screen.findByText("Choose a printer to continue.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
   });
 

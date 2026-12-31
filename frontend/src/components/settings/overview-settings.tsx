@@ -66,11 +66,11 @@ function VaultTotals({ stats }: { stats: VaultStatsRead | null }) {
     },
     {
       get label() {
-        return uiText("Storage used");
+        return uiText("overview.recordedStorage");
       },
       value: stats ? formatBytes(stats.storage.total_size_bytes) : "...",
       desc: stats
-        ? uiText("{value1} stored objects", { value1: String(stats.storage.object_count) })
+        ? uiText("overview.recordedObjects", { count: String(stats.storage.object_count) })
         : uiText("Backend usage"),
       icon: HardDrive,
     },
@@ -237,7 +237,7 @@ function SystemFactsCard({
         )}
         <Fact label={uiText("Storage")}>
           {stats
-            ? t("overview.storage", {
+            ? t("overview.recordedFiles", {
                 backend: place ? `${backend} (${place})` : (backend ?? ""),
                 size: formatBytes(stats.indexed_size_bytes),
               })

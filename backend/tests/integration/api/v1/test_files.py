@@ -89,6 +89,35 @@ class TestProductionCosting:
             is None
         )
 
+    def test_names_the_other_files_with_a_saved_estimate(
+        self, client, auth_headers, make_model, make_file
+    ):
+        saved = ESTIMATE | {"currency": "USD"}
+        model = make_model()
+        first = make_file(model, file_type=FileType.GCODE, production_estimate=saved)
+        make_file(model, file_type=FileType.GCODE)
+        make_file(make_model(), file_type=FileType.STL, production_estimate=saved)
+        second = make_file(model, file_type=FileType.GCODE, production_estimate=saved)
+
+        receipt = client.get(_cost_url(second), headers=auth_headers).json()
+
+        assert receipt["other_estimate_file_ids"] == [first.id]
+
+    def test_leaves_out_an_estimate_whose_file_is_in_the_trash(
+        self, client, auth_headers, make_model, make_file
+    ):
+        saved = ESTIMATE | {"currency": "USD"}
+        model = make_model()
+        kept = make_file(model, file_type=FileType.GCODE, production_estimate=saved)
+        make_file(
+            model, file_type=FileType.GCODE, production_estimate=saved, trashed=True
+        )
+        asked = make_file(model, file_type=FileType.STL)
+
+        receipt = client.get(_cost_url(asked), headers=auth_headers).json()
+
+        assert receipt["other_estimate_file_ids"] == [kept.id]
+
     def test_rejects_a_stale_write(self, client, auth_headers, make_model, make_file):
         model = make_model()
         artifact = make_file(model, file_type=FileType.STL)

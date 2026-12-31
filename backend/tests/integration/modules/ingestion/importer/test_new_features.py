@@ -305,7 +305,7 @@ class TestInspectArchive:
             "review",
             "parts.zip",
             importer.ArchiveReview(
-                layers=1, entries=entries, expanded=(), skipped=()
+                layers=1, entries=entries, expanded=(), skipped=(), digests={}
             ),
         )
         assert [

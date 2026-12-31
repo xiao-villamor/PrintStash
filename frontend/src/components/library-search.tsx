@@ -21,7 +21,8 @@ import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { collectionIdentity, useCollectionName } from "@/features/library/collection-navigation";
+import { useCollectionName } from "@/features/library/collection-navigation";
+import { collectionIdentity } from "@/features/library/url";
 
 type SearchMode = "lexical" | "hybrid";
 
@@ -104,7 +105,7 @@ export function LibrarySearch({
   const [engaged, setEngaged] = useState(false);
   const [value, setValue] = useState(q);
   const [synced, setSynced] = useState(q);
-  const [published, setPublished] = useState(q);
+  const [published, setPublished] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const publishTimer = useRef<number | undefined>(undefined);
@@ -112,6 +113,7 @@ export function LibrarySearch({
     setSynced(q);
     // A receipt for our previous draft must not replace newer typing.
     if (q !== published) setValue(q);
+    setPublished(null);
   }
   const status = useQuery(
     searchStatusOptions(

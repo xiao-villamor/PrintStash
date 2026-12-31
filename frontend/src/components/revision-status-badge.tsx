@@ -1,12 +1,12 @@
 "use client";
 
-import { Archive, CircleCheck, CircleX, FlaskConical } from "lucide-react";
+import { Archive, CircleCheck, CircleDashed, CircleX, FlaskConical } from "lucide-react";
 import type { FileRevisionStatus } from "@/types";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { Chip } from "@/components/ui/chip";
 
-function statusWord(status: FileRevisionStatus) {
+function statusWord(status: FileRevisionStatus | null) {
   switch (status) {
     case "known_good":
       return uiText("revision.ready");
@@ -16,10 +16,12 @@ function statusWord(status: FileRevisionStatus) {
       return uiText("revision.failed");
     case "archived":
       return uiText("Archived");
+    case null:
+      return uiText("Unmarked");
   }
 }
 
-function statusTone(status: FileRevisionStatus) {
+function statusTone(status: FileRevisionStatus | null) {
   switch (status) {
     case "known_good":
       return "success";
@@ -28,11 +30,12 @@ function statusTone(status: FileRevisionStatus) {
     case "failed":
       return "destructive";
     case "archived":
+    case null:
       return "neutral";
   }
 }
 
-function statusIcon(status: FileRevisionStatus) {
+function statusIcon(status: FileRevisionStatus | null) {
   switch (status) {
     case "known_good":
       return <CircleCheck />;
@@ -42,6 +45,8 @@ function statusIcon(status: FileRevisionStatus) {
       return <CircleX />;
     case "archived":
       return <Archive />;
+    case null:
+      return <CircleDashed />;
   }
 }
 
@@ -50,7 +55,7 @@ export function RevisionStatusBadge({
   status,
   label,
 }: {
-  status: FileRevisionStatus;
+  status: FileRevisionStatus | null;
   /** The revision's own label, spoken after the status. */
   label?: string | null;
 }) {
@@ -61,7 +66,7 @@ export function RevisionStatusBadge({
     : uiText("Revision status: {status}", { status: word });
   return (
     <Chip
-      data-revision-status={status}
+      data-revision-status={status ?? "unmarked"}
       aria-label={accessibleLabel}
       title={accessibleLabel}
       tone={statusTone(status)}

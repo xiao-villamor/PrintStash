@@ -36,6 +36,8 @@ from app.modules.backups.backup.restore_phases import (
     RestoreUnresolvedError,
 )
 from app.modules.backups.backup.restore_staging import RESTORE_STAGING_PREFIX
+from app.modules.backups.rustic import exports
+from app.modules.backups.rustic.exports import RecoveryExport
 from app.modules.storage import capacity_estimates
 from app.modules.storage.capacity import (
     CapacityManager,
@@ -230,7 +232,8 @@ def _require_no_unfinished_upload(backup_id: str) -> None:
 def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
     """Restore a backup with staged blobs and SQLite's online backup API.
 
-    Downloads from S3 if the backup is only in cloud storage.
+    Downloads from S3 if the backup is only in cloud storage. A ``source_ref`` may
+    instead name a private snapshot export, which is withdrawn once it is restored.
     WARNING: This replaces the current database. Archived files are created or
     reused when byte-identical; conflicting live storage keys are never
     overwritten.
@@ -257,6 +260,8 @@ def restore_backup(backup_id: str, *, source_ref: str | None = None) -> dict:
                 window.watching_the_outcome(),
             ):
                 finished = _run_phases(fetched, Path(staging_dir))
+    if isinstance(admitted.source, RecoveryExport):
+        exports.release(admitted.source)
     return {
         "backup_id": finished.backup_id,
         "restored_files": finished.restored_files,

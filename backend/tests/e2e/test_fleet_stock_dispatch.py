@@ -25,6 +25,7 @@ from app.db.models import (
     ArtifactDerivative,
     DerivativeKind,
     File,
+    PrintBatch,
     Printer,
     PrinterDispatchLease,
     PrinterFile,
@@ -1048,6 +1049,9 @@ class TestFleetStockDispatch:
             assert job is not None and job.spool_selection_target is None
         else:
             assert response.status_code == 403, response.text
+            if route == "batches":
+                assert e2e_db.exec(select(PrintBatch)).all() == []
+                assert e2e_db.exec(select(PrintJob)).all() == []
         assert len(stock_fleet.calls) == before
 
     @pytest.mark.asyncio

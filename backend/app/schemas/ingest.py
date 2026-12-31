@@ -6,9 +6,10 @@ Job status lives in ``app.schemas.jobs``; every ingest endpoint returns a
 
 from __future__ import annotations
 
-from typing import Optional
+from enum import StrEnum
+from typing import Annotated, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.modules.ingestion.archive_plan import ArchiveIntake
 from app.modules.ingestion.nested_archives import ArchiveSkipReason
@@ -32,6 +33,38 @@ class UrlIngestRequest(BaseModel):
     # When ``url`` is a *collection*, review the member list before importing
     # instead of auto-importing every member.
     review: bool = False
+
+
+class KnownFileState(StrEnum):
+    """What the library holds of some bytes, the most useful answer first."""
+
+    LIVE = "live"
+    FILE_TRASHED = "file_trashed"
+    MODEL_TRASHED = "model_trashed"
+    FILE_MISSING = "file_missing"
+
+
+class KnownFilesRequest(BaseModel):
+    """Body for POST /ingest/known-files: the digests about to be uploaded."""
+
+    sha256: list[Annotated[str, Field(pattern=r"^[0-9a-fA-F]{64}$")]] = Field(
+        min_length=1, max_length=200
+    )
+
+
+class KnownFileRead(BaseModel):
+    """The Model that already holds an upload's bytes, one the caller may edit."""
+
+    sha256: str
+    state: KnownFileState
+    model_id: int
+    model_name: str
+    collection_label: str | None
+    original_filename: str | None
+
+
+class KnownFilesRead(BaseModel):
+    matches: list[KnownFileRead]
 
 
 class ArchiveEntryRead(BaseModel):
@@ -74,6 +107,23 @@ class ArchiveManifest(BaseModel):
     skipped_archives: list[SkippedArchiveRead]
 
 
+class ArchiveTrashedFileRead(KnownFileRead):
+    """An archive entry whose bytes belong to something in the Trash."""
+
+    entry_name: str
+
+
+class ArchiveTrashedFilesRead(BaseModel):
+    matches: list[ArchiveTrashedFileRead]
+
+
+class ArchiveRestore(BaseModel):
+    """The Model an entry was shown to restore from the Trash, and agreed to."""
+
+    entry_name: str
+    model_id: int = Field(ge=1)
+
+
 class ArchiveSelectRequest(BaseModel):
     """Body for POST /ingest/archive/{archive_id}/select."""
 
@@ -82,6 +132,13 @@ class ArchiveSelectRequest(BaseModel):
     collection: Optional[str] = None
     tags: Optional[str] = None
     intake: ArchiveIntake | None = None
+    restore: list[ArchiveRestore] = Field(
+        default=[],
+        description=(
+            "Entries to bring back from the Trash instead of failing. Ask GET "
+            "/ingest/archive/{archive_id}/trashed-files for them first."
+        ),
+    )
 
 
 class ModelFileRead(BaseModel):

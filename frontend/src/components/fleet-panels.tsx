@@ -40,7 +40,7 @@ import {
   updateFleetJob,
   reviewPrintJob,
 } from "@/lib/api";
-import { getFocusedFleetJob } from "@/lib/api/fleet";
+import { getFailedDestination, getFocusedFleetJob } from "@/lib/api/fleet";
 import { useAuth } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
 import { isDispatchDestination } from "@/lib/printer-providers";
@@ -65,7 +65,7 @@ import {
 } from "@/lib/queue-map-preference";
 import { RoutingMap } from "./fleet-routing-canvas";
 import { FleetReservationReview } from "./fleet-reservation-review";
-import { editDraft, type QueueEditDraft } from "./fleet-queue-draft";
+import { changesDestination, editDraft, type QueueEditDraft } from "./fleet-queue-draft";
 import { QueueEditForm } from "./fleet-queue-edit";
 import { QueueSection, StartNowButton, WaitingJobs } from "./fleet-queue-rows";
 import { DURATION, useMountTransition } from "@printstash/ui";
@@ -74,6 +74,9 @@ import { gcodePlatesOptions } from "@/lib/queries/file-plates";
 import { RESTORED_FROM_BACKUP } from "@/lib/queue-holds";
 import { lanePosition, placeInLine, visibleQueue } from "@/lib/queue-lanes";
 import { blockedReasonText, routingHold } from "@/features/printers/routing-hold";
+import { FailedDestinationNote } from "./failed-destination";
+import { useElsewhereReview } from "./use-elsewhere-review";
+import { useFailedDestination } from "./use-failed-destination";
 import { useProjectFeeds } from "./project-feed-picker";
 import "./fleet-panels.css";
 import "./fleet-queue-workspace.css";
@@ -96,6 +99,7 @@ export interface FleetQueueDeps {
   resolveJob: typeof resolveFleetJob;
   decideOperatorGate: typeof decideFleetOperatorGate;
   reviewJob: typeof reviewPrintJob;
+  getFailedDestination: typeof getFailedDestination;
 }
 
 const REAL_FLEET_QUEUE_DEPS: FleetQueueDeps = {
@@ -105,6 +109,7 @@ const REAL_FLEET_QUEUE_DEPS: FleetQueueDeps = {
   resolveJob: resolveFleetJob,
   decideOperatorGate: decideFleetOperatorGate,
   reviewJob: reviewPrintJob,
+  getFailedDestination,
 };
 
 export type FleetQueueView = "queued" | "active" | "recent";
@@ -283,10 +288,8 @@ export function FleetQueuePanel({
   deps?: Partial<FleetQueueDeps>;
 }) {
   useUiLocale();
-  const { deleteJob, updateJob, retryJob, resolveJob, decideOperatorGate, reviewJob } = {
-    ...REAL_FLEET_QUEUE_DEPS,
-    ...deps,
-  };
+  const commands = { ...REAL_FLEET_QUEUE_DEPS, ...deps };
+  const { deleteJob, updateJob, retryJob, resolveJob, decideOperatorGate, reviewJob } = commands;
   // Fitting the full map on a phone makes the stations too small to read or tap.
   // An explicit choice stays in effect through rotation.
   const phone = useMediaQuery("(max-width: 767px)");
@@ -708,6 +711,12 @@ export function FleetQueuePanel({
     }
   }
 
+  const lastFailure = useFailedDestination(
+    draft && editTarget && changesDestination(draft, editTarget) ? editTarget.file_id : null,
+    commands,
+  );
+  const elsewhere = useElsewhereReview(lastFailure, [draftPrinter], editIdentity, saveEdit);
+
   async function resolveAs(resolution: "cancelled" | "failed") {
     if (!resolveTarget) return;
     const resolved = await mutate(resolveTarget.id, () => resolveJob(resolveTarget.id, resolution));
@@ -948,11 +957,12 @@ export function FleetQueuePanel({
                   {uiText("Cancel")}
                 </Button>
                 <Button
-                  onClick={() => void saveEdit()}
+                  onClick={elsewhere.ask}
                   loading={busy === editTarget.id}
                   disabled={
                     (draft.strategy === "manual" && !draftPrinter) ||
                     start.problem !== null ||
+                    lastFailure.problem !== null ||
                     !Number.isInteger(Number(draft.queuePosition)) ||
                     Number(draft.queuePosition) < 1 ||
                     feeds.loading ||
@@ -968,6 +978,7 @@ export function FleetQueuePanel({
             ) : undefined
           }
         >
+          <FailedDestinationNote {...lastFailure} />
           {editTarget && draft && (
             <QueueEditForm
               job={editTarget}
@@ -981,12 +992,13 @@ export function FleetQueuePanel({
             />
           )}
         </Modal>
+        {elsewhere.dialog}
         <ConfirmModal
           open={editReview !== null && editReview.draft === editIdentity}
           onClose={() => setEditReview(null)}
           onConfirm={() => {
             setEditReview(null);
-            if (editReview) void saveEdit(editReview);
+            if (editReview) elsewhere.recheck(() => void saveEdit(editReview));
           }}
           {...mismatchReviewCopy(editReview ? [editReview.mismatch] : [])}
           confirmLabel={uiText("Print anyway")}

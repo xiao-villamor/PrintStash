@@ -269,6 +269,29 @@ describe("NewMultipartModelModal destination", () => {
     expect(view.onClose).not.toHaveBeenCalled();
   });
 
+  it("points at a name another set already uses", async () => {
+    const user = userEvent.setup();
+    renderModal(null, {
+      "GET /api/v1/models/page": json({
+        items: [aModelListItem({ id: 11, name: "Base" })],
+        total: 1,
+        next_cursor: null,
+      }),
+      "POST /api/v1/multipart-models": json({ detail: "multipart_model_slug_exists" }, 409),
+    });
+    const name = screen.getByLabelText("Name", { exact: true });
+    await user.type(name, "Rocket");
+    await user.click(await screen.findByRole("button", { name: "Base" }));
+
+    await user.click(screen.getByRole("button", { name: "Create multipart set" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Another multipart set already uses this name.",
+    );
+    expect(name).toHaveFocus();
+    expect(name).toBeInvalid();
+  });
+
   it("shows the picture of each model", async () => {
     const model = aModelListItem({ id: 10, name: "Base", thumbnail_url: "/api/v1/thumbs/10" });
     renderModal(null, {

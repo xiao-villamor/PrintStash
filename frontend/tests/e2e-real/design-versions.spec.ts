@@ -9,7 +9,7 @@
  */
 import type { Page } from "@playwright/test";
 import { test, expect } from "./helpers";
-import { gcodeFor, modelCard, stlFor, uploadModel } from "./util";
+import { collapseNavigationSidebar, gcodeFor, modelCard, stlFor, uploadModel } from "./util";
 
 const MESH_ACCEPT = 'input[accept=".stl,.3mf,.obj,.glb,.gltf,.ply,.3dm,.fbx,.step,.stp,.dxf"]';
 
@@ -238,6 +238,93 @@ test.describe("design versions", () => {
     await expect(
       geometry.getByText("v1 marks the material that was removed, v2 the material that was added."),
     ).toBeVisible();
+
+    await compare.getByRole("button", { name: "Swap versions" }).click();
+    await expect(figure("Most removed")).toHaveText("−4 mm", { timeout: 60_000 });
+    await expect(geometry.getByRole("combobox", { name: /^Tolerance/ })).toHaveValue("1");
+    await expect(geometry.getByRole("radio", { name: "Side by side" })).toBeChecked();
+  });
+
+  test("a renamed part paired by hand stays paired after a swap", async ({ page }) => {
+    const name = `e2e-dv-pair-${Date.now()}`;
+    await uploadModel(page, name, {
+      gcode: false,
+      meshFile: {
+        name: `${name}-base.stl`,
+        mimeType: "model/stl",
+        buffer: Buffer.from(boxStl("base", [0, 0, 0], [20, 10, 5])),
+      },
+    });
+    const href = await modelCard(page, name).getAttribute("href");
+    const modelId = Number(href?.match(/^\/models\/(\d+)/)?.[1]);
+    await uploadModel(page, `${name}-lid`, {
+      gcode: false,
+      meshFile: {
+        name: `${name}-lid.stl`,
+        mimeType: "model/stl",
+        buffer: Buffer.from(boxStl("lid", [0, 0, 0], [12, 12, 2])),
+      },
+    });
+    const lidHref = await modelCard(page, `${name}-lid`).getAttribute("href");
+    const [lid] = (await modelRead(page, Number(lidHref?.match(/^\/models\/(\d+)/)?.[1]))).files;
+    const v1 = (await modelRead(page, modelId)).active_design_version_id;
+    await page.route(new RegExp(`/api/v1/models/${modelId}$`), async (route) => {
+      const response = await route.fetch();
+      const model = await response.json();
+      const files = [...model.files, { ...lid, model_id: modelId, design_version_id: v1 }];
+      await route.fulfill({ response, json: { ...model, files } });
+    });
+
+    await page.goto(`/models/${modelId}?tab=files`);
+    await collapseNavigationSidebar(page);
+    await newVersion(page, `${name}-housing`, "Renamed", boxStl("h", [0, 0, 0], [20, 14, 5]));
+    await page.getByRole("button", { name: "Compare v1 with v2", exact: true }).click();
+    const compare = page.getByRole("region", { name: "Compare versions" });
+    await compare.getByRole("tab", { name: "Geometry changes" }).click();
+    const geometry = compare.getByRole("region", { name: "Geometry changes" });
+    const figure = (label: string) => geometry.locator(`dt:text-is("${label}") + dd`);
+
+    const part = geometry.getByRole("combobox", { name: "Part", exact: true });
+    const match = geometry.getByRole("combobox", { name: "Compared with" });
+    const base = part.locator("option", { hasText: "base" });
+    await part.selectOption((await base.getAttribute("value"))!);
+    const housing = match.locator("option", { hasText: "housing" });
+    await match.selectOption((await housing.getAttribute("value"))!);
+    await expect(figure("Most added")).toHaveText("+4 mm", { timeout: 60_000 });
+
+    await compare.getByRole("button", { name: "Swap versions" }).click();
+    await expect(figure("Most removed")).toHaveText("−4 mm", { timeout: 60_000 });
+    await geometry.getByRole("button", { name: "Pair by name" }).click();
+    await expect(figure("Most removed")).toHaveCount(0);
+  });
+
+  test("a revision that failed to upload is sent again once", async ({ page }) => {
+    const name = `e2e-dv-retry-${Date.now()}`;
+    await uploadModel(page, name, { mesh: true, gcode: false });
+    const href = await modelCard(page, name).getAttribute("href");
+    const modelId = Number(href?.match(/^\/models\/(\d+)/)?.[1]);
+    await page.goto(`/models/${modelId}?tab=print`);
+    await collapseNavigationSidebar(page);
+
+    let attempts = 0;
+    await page.route(`**/api/v1/models/${modelId}/gcode-revisions`, async (route) => {
+      attempts += 1;
+      if (attempts === 1) await route.abort("connectionreset");
+      else await route.continue();
+    });
+    await page.getByRole("button", { name: "Add revision", exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Add G-code revision" });
+    await dialog.locator('input[accept=".gcode,.g,.gco,.bgcode,.gcode.3mf"]').setInputFiles({
+      name: `${name}.gcode`,
+      mimeType: "text/plain",
+      buffer: Buffer.from(gcodeFor(name)),
+    });
+    await dialog.getByRole("button", { name: "Add revision" }).click();
+    await dialog.getByRole("button", { name: "Retry" }).dblclick();
+    await expect(dialog).toHaveCount(0, { timeout: 60_000 });
+    expect(attempts).toBe(2);
+    const { files } = await modelRead(page, modelId);
+    expect(files.filter((file) => file.file_type === "gcode")).toHaveLength(1);
   });
 });
 

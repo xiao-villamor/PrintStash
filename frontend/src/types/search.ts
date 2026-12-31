@@ -1,12 +1,20 @@
 import type { EditingBase } from "@/types/editing";
 import type { ModelListItem } from "@/types/models";
+import type { SearchSubjectType } from "@/types/search-subject";
 
-export type SearchSubjectType = "model" | "collection" | "multipart_model" | "document";
+export type { SearchSubjectType };
 export interface SearchEvidence {
   leg: string;
   field: string;
   text: string;
   ranges: [number, number][];
+}
+/** A past Revision holding searched words its Model and current Revision lack. */
+export interface MatchedRevision {
+  file_id: number;
+  number: number;
+  label: string | null;
+  href: string;
 }
 export interface SearchResult {
   subject_type: SearchSubjectType;
@@ -15,6 +23,7 @@ export interface SearchResult {
   href: string;
   evidence: SearchEvidence[];
   model: ModelListItem | null;
+  matched_revision?: MatchedRevision | null;
 }
 export interface SearchResponse {
   items: SearchResult[];

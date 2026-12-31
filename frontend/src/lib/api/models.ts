@@ -38,6 +38,7 @@ import {
   TrashPurgeRead,
   normalizeTrashPurgeRead,
   TrashedModelRead,
+  TrashImpactRead,
   VaultStatsRead,
 } from "@/types";
 
@@ -319,6 +320,20 @@ export function batchSetRevisionLabels(
   });
 }
 
+/** Name the Multipart Models that trashing these Models or source files affects. */
+export function readTrashImpact(
+  modelIds: readonly number[],
+  sourceFileIds: readonly number[],
+  signal?: AbortSignal,
+): Promise<TrashImpactRead> {
+  return requestApi<TrashImpactRead>("/api/v1/models/batch/trash-impact", {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ model_ids: modelIds, source_file_ids: sourceFileIds }),
+    signal,
+  });
+}
+
 export function batchDeleteModels(modelIds: number[]): Promise<ModelBatchResult> {
   return sendJson<ModelBatchResult>("/api/v1/models/batch/delete", "POST", {
     model_ids: modelIds,
@@ -406,8 +421,18 @@ export async function deleteFileRevision(modelId: number, fileId: number): Promi
   });
 }
 
-export function addGcodeRevision(modelId: number, formData: FormData): Promise<ModelRead> {
-  return sendForm<ModelRead>(`/api/v1/models/${modelId}/gcode-revisions`, formData);
+export function addGcodeRevision(
+  modelId: number,
+  formData: FormData,
+  signal: AbortSignal,
+  onProgress: (loaded: number, total: number) => void,
+): Promise<ModelRead> {
+  return sendFormWithProgress<ModelRead>(
+    `/api/v1/models/${modelId}/gcode-revisions`,
+    formData,
+    signal,
+    onProgress,
+  );
 }
 
 export function ingestOrca(formData: FormData): Promise<JobAccepted> {
@@ -458,7 +483,13 @@ export function inspectArchive(
 
 export function selectArchiveEntries(
   archiveId: string,
-  payload: { names: string[]; collection?: string; tags?: string; intake?: ArchiveIntake },
+  payload: {
+    names: string[];
+    collection?: string;
+    tags?: string;
+    intake?: ArchiveIntake;
+    restore?: { entry_name: string; model_id: number }[];
+  },
 ): Promise<JobAccepted> {
   return sendJson<JobAccepted>(`/api/v1/ingest/archive/${archiveId}/select`, "POST", payload);
 }

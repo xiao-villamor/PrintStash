@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ExpensePeriod } from "@/lib/api/expense-catalog";
 import { PeriodLedger } from "../period-ledger";
+import { expenseDate } from "../text";
 
 function receipt(over: Partial<ExpensePeriod> & Pick<ExpensePeriod, "id">): ExpensePeriod {
   return {
@@ -23,9 +24,18 @@ function receipt(over: Partial<ExpensePeriod> & Pick<ExpensePeriod, "id">): Expe
   };
 }
 
+const cut = "2026-03-31T17:40:00Z";
 function show(items: ExpensePeriod[], { partial = false, filtered = false } = {}) {
   const onOpen = vi.fn<(period: ExpensePeriod) => void>();
-  render(<PeriodLedger items={items} onOpen={onOpen} partial={partial} filtered={filtered} />);
+  render(
+    <PeriodLedger
+      items={items}
+      asOf={Date.parse(cut)}
+      onOpen={onOpen}
+      partial={partial}
+      filtered={filtered}
+    />,
+  );
   return { onOpen, user: userEvent.setup() };
 }
 const receipts = () =>
@@ -51,6 +61,24 @@ describe("PeriodLedger", () => {
     const total = screen.getByRole("button", { name: /^All months/ });
     expect(total).toHaveTextContent("€12.50");
     expect(total).toHaveTextContent("$7.00");
+  });
+
+  it("splits a month at the cutoff without adding the parts to its total", () => {
+    show([
+      receipt({ id: 5, total: "125.50" }),
+      receipt({ id: 6, effective_at: "2026-03-31T20:00:00Z", total: "3.40" }),
+    ]);
+
+    const month = screen.getByRole("button", { name: /^March 2026/ });
+    expect(month).toHaveTextContent("€128.90");
+    expect(month).toHaveTextContent(`€125.50 counted up to ${expenseDate(cut)}`);
+    expect(month).toHaveTextContent("€3.40 dated later");
+  });
+
+  it("shows one total when nothing is dated later", () => {
+    show([march]);
+
+    expect(screen.queryByText(/counted up to|dated later/)).toBeNull();
   });
 
   it("narrows the receipts to the chosen month", async () => {

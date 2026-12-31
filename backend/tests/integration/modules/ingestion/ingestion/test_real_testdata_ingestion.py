@@ -249,11 +249,8 @@ class TestModel:
             db_session, work_engine, CUBE_STL, FileType.STL, model_name="Cube Again"
         )
 
-        # Same content hash → same model; the re-upload is a new version, not a clone.
         assert model_a.id == model_b.id
-        assert file_v1.sha256 == file_v2.sha256
-        assert file_v1.version == 1
-        assert file_v2.version == 2
+        assert file_v1.id == file_v2.id
 
         models = db_session.exec(
             select(Model).where(Model.hash == file_v1.sha256)
@@ -262,7 +259,7 @@ class TestModel:
         files = db_session.exec(
             select(File).where(File.model_id == model_a.id, live(File))
         ).all()
-        assert len(files) == 2
+        assert len(files) == 1
 
     @_requires(BENCHY_GCODE_A)
     @_requires(BENCHY_GCODE_B)

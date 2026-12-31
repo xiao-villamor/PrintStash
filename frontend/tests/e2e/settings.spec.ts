@@ -549,6 +549,44 @@ test.describe("settings route", () => {
     await mcp.screenshot({ path: test.info().outputPath("mcp-connection.png") });
   });
 
+  test("copies a read-only setup message for Muse on WhatsApp", async ({ page, context }) => {
+    const url = "https://printstash.example.com/mcp";
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url } }));
+    await page.goto("/settings?section=api");
+    await collapseNavigationSidebar(page);
+
+    const mcp = page.getByRole("group", { name: "AI assistants", exact: true });
+    const copy = mcp.getByRole("button", { name: "Copy setup message" });
+    await expect(mcp.getByText("Meta Muse", { exact: true })).toBeVisible();
+    await copy.focus();
+    await copy.press("Enter");
+    await expect(mcp.getByRole("button", { name: "Copied", exact: true })).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(
+        `Add PrintStash as a custom MCP connector at ${url} using Streamable HTTP. Open PrintStash in my browser to sign in with OAuth. Request only printstash:read and printstash:printers:read. Then use get_fleet_overview to tell me what is printing.`,
+      );
+  });
+
+  test("shows the Muse message for manual copying when clipboard access fails", async ({
+    page,
+  }) => {
+    const url = "https://printstash.example.com/mcp";
+    await page.route("**/api/v1/config/mcp", (route) => route.fulfill({ json: { url } }));
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: undefined });
+      document.execCommand = () => false;
+    });
+    await page.goto("/settings?section=api");
+    await collapseNavigationSidebar(page);
+
+    const mcp = page.getByRole("group", { name: "AI assistants", exact: true });
+    await mcp.getByRole("button", { name: "Copy setup message" }).click();
+    await expect(mcp.getByRole("alert")).toContainText("Could not copy.");
+    await expect(mcp.getByText(/Add PrintStash as a custom MCP connector/)).toContainText(url);
+  });
+
   test("MCP sign-in resumes PrintStash consent", async ({ page }) => {
     const request = "A".repeat(43);
     await page.route(`**/mcp/consent/${request}`, (route) =>
@@ -571,6 +609,7 @@ test.describe("settings route", () => {
     await expect(
       mcp.getByRole("link", { name: "Setup guide: Claude Code and Codex", exact: true }),
     ).toBeVisible();
+    await expect(mcp.getByRole("button", { name: "Copy setup message" })).toHaveCount(0);
     await expect(mcp.locator("details, pre")).toHaveCount(0);
   });
 
@@ -615,8 +654,13 @@ test.describe("settings route", () => {
     await expect(mcp.getByText("https://printstash.example.com/mcp")).toBeVisible();
     await expect(mcp.getByRole("link", { name: "Add to Claude: Claude" })).toBeVisible();
 
+    const muse = mcp.getByRole("button", { name: "Copy setup message" });
+    await expect(muse).toBeVisible();
+    await mcp.screenshot({ path: test.info().outputPath("muse-enabled.png") });
+
     await connect.click();
     await expect(connect).not.toBeChecked();
+    await expect(muse).toHaveCount(0);
     await expect(mcp.getByText("https://printstash.example.com/mcp")).toHaveCount(0);
   });
 

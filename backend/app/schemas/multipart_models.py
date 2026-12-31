@@ -23,6 +23,7 @@ class MultipartModelListItem(EditingBase):
     # The collection's name path (``Parts/Brackets``); None outside a collection.
     collection_label: Optional[str] = None
     part_count: int = 0
+    available_part_count: int = 0
     model_count: int = 0
     guide_count: int = 0
     cover_model_id: Optional[int] = None
@@ -75,6 +76,7 @@ class MultipartMemberRead(BaseModel):
     thumbnail_url: Optional[str] = None
     source_file_count: int = 0
     gcode_revision_count: int = 0
+    known_good_revision_count: int = 0
     available: bool = True
 
 

@@ -149,6 +149,63 @@ class RestorableArchive:
         return _undeclared_members(self.members, self.entries)
 
 
+@dataclass(frozen=True)
+class DeclaredContents:
+    """What a manifest promises, before any archive with those members exists."""
+
+    created_at: datetime
+    database_bytes: int
+    members: dict[str, int]
+
+    @property
+    def expanded_bytes(self) -> int:
+        return sum(self.members.values())
+
+
+def read_declared_contents(content: bytes) -> DeclaredContents:
+    """Check every restore prerequisite that a manifest alone can prove.
+
+    Only a manifest that declares its database and accounts for all its members is
+    accepted, because nothing else describes the bytes that will follow it.
+    """
+    from app.modules.analytics.telemetry_archive import ARTIFACT
+
+    manifest = _parse_manifest(content)
+    if manifest is None:
+        raise RuntimeError(_RestoreRefusal.MANIFEST.value)
+    structure = _restorable_structure(manifest)
+    created_at = _created_at(manifest)
+    database = _database_evidence(manifest)
+    if (
+        created_at is None
+        or database is None
+        or not structure.accounts_for_every_member
+    ):
+        raise RuntimeError(_RestoreRefusal.MANIFEST.value)
+    members = {"manifest.json": len(content), "db.sqlite3": database.size}
+    if "analytics_telemetry" in manifest:
+        members[ARTIFACT] = _telemetry_declaration(manifest)["size"]
+    members.update({name: entry["size"] for name, entry in structure.entries.items()})
+    return DeclaredContents(
+        created_at=datetime.fromisoformat(created_at),
+        database_bytes=database.size,
+        members=members,
+    )
+
+
+def require_declared_members(
+    archive: tarfile.TarFile, declared: DeclaredContents
+) -> None:
+    """Refuse an archive whose members are not exactly the declared files."""
+    files = [member for member in archive.getmembers() if not member.isdir()]
+    if (
+        any(not member.isfile() for member in files)
+        or len(files) != len(declared.members)
+        or {member.name: member.size for member in files} != declared.members
+    ):
+        raise RuntimeError(_RestoreRefusal.MANIFEST.value)
+
+
 def supports_manifest_version(version: str | None) -> bool:
     """Whether this release can restore an archive with such a manifest."""
     return version in _SUPPORTED_MANIFEST_VERSIONS
@@ -503,11 +560,16 @@ def _restore_manifest_entries(tar: tarfile.TarFile) -> tuple[dict, dict[str, dic
     manifest = _load_manifest(tar)
     if manifest is None:
         raise RuntimeError(_RestoreRefusal.MANIFEST.value)
+    return manifest, _restorable_structure(manifest).entries
+
+
+def _restorable_structure(manifest: dict) -> ManifestStructure:
+    """Refuse a manifest that is defective or belongs to some other storage."""
     structure = _manifest_structure(manifest)
     if structure.defects:
         raise RuntimeError(structure.defects[0].refusal.value)
     _require_current_storage(manifest, structure)
-    return manifest, structure.entries
+    return structure
 
 
 def _require_current_storage(manifest: dict, structure: ManifestStructure) -> None:
@@ -546,6 +608,17 @@ def _telemetry_member(tar: tarfile.TarFile, manifest: dict):
         if members:
             raise RuntimeError("backup_telemetry_invalid")
         return None
+    metadata = _telemetry_declaration(manifest)
+    if (
+        len(members) != 1
+        or not members[0].isfile()
+        or members[0].size != metadata["size"]
+    ):
+        raise RuntimeError("backup_telemetry_invalid")
+    return members[0], metadata
+
+
+def _telemetry_declaration(manifest: dict) -> dict:
     metadata = manifest["analytics_telemetry"]
     if (
         not isinstance(metadata, dict)
@@ -554,12 +627,9 @@ def _telemetry_member(tar: tarfile.TarFile, manifest: dict):
         or metadata["size"] < 0
         or metadata["rows"] < 0
         or not _is_sha256(metadata.get("sha256"))
-        or len(members) != 1
-        or not members[0].isfile()
-        or members[0].size != metadata["size"]
     ):
         raise RuntimeError("backup_telemetry_invalid")
-    return members[0], metadata
+    return metadata
 
 
 class _DigestedLines:

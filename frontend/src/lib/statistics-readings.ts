@@ -4,7 +4,8 @@
  * groups ranked before unnamed ones. Components in `components/statistics`
  * draw these readings.
  */
-import { formatNumber } from "@/lib/format";
+import { formatDuration, formatNumber } from "@/lib/format";
+import { uiText } from "@/lib/locale";
 import type { Change } from "@/lib/statistics-overview";
 
 /** Whether a rise is good news (success rate), bad news (cost), or neither. */
@@ -30,6 +31,24 @@ export function splitUnit(shown: string): SplitReading {
   const match = /^([-+−±]?[\d.,'’\s\u00a0\u202f]*\d)(\s?)([^\d\s][^\d]*)$/u.exec(shown);
   if (!match?.[1] || !match[3]) return { number: shown, space: "", unit: null };
   return { number: match[1], space: match[2] ?? "", unit: match[3] };
+}
+
+/** Hours of printing. Under an hour it reads in minutes or seconds, so a short print is not "0 h". */
+export function hoursText(hours: number, maximumFractionDigits: 0 | 1) {
+  const seconds = Math.round(hours * 3600);
+  return seconds > 0 && seconds < 3600
+    ? formatDuration(seconds)
+    : `${formatNumber(hours, { maximumFractionDigits })} h`;
+}
+
+/** The time that finished prints took; null when none of them recorded one. */
+export function printTimeText(seconds: number, prints: number) {
+  return seconds === 0 && prints > 0 ? null : formatDuration(seconds);
+}
+
+/** Says how many finished prints no Model can claim; null when there are none to mention. */
+export function withoutModelText(count: number | null) {
+  return count ? uiText("stats.printsWithoutModel", { count: formatNumber(count) }) : null;
 }
 
 /** A reading's number, the space it had before its unit, and the unit if it trails. */

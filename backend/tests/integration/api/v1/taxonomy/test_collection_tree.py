@@ -555,6 +555,61 @@ class TestSearchCollections:
         assert response.status_code == 200, response.text
         assert response.json()["items"][0]["display_path"] == "Parts/Wall Brackets"
 
+    @pytest.mark.parametrize(
+        "query", ["Tools/Wall Brackets", "tools / wall", "tools/wall-br"]
+    )
+    def test_tells_collections_of_one_name_apart_by_path(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_collection: MakeCollection,
+        query: str,
+    ) -> None:
+        tools, parts = make_collection("Tools"), make_collection("Parts")
+        wanted = make_collection("Wall Brackets", parent=tools)
+        make_collection("Wall Hooks", parent=parts)
+
+        response = client.get(SEARCH, params={"q": query}, headers=auth_headers)
+
+        assert [item["id"] for item in response.json()["items"]] == [wanted.id]
+
+    def test_never_confirms_the_name_of_an_unshared_parent(
+        self,
+        client: TestClient,
+        make_collection: MakeCollection,
+        make_user: MakeUser,
+        grant_role: GrantRole,
+        headers_for: HeadersFor,
+    ) -> None:
+        secret = make_collection("Secret Plans")
+        shared = make_collection("Shared", parent=secret)
+        reader = make_user()
+        grant_role(reader, shared, CollectionRole.VIEW)
+
+        response = client.get(
+            SEARCH, params={"q": "Secret Plans/Shared"}, headers=headers_for(reader)
+        )
+
+        assert _names(response) == []
+
+    @pytest.mark.parametrize(
+        "query", ["calibracion", "CALIBRACIÓN", "calibracio\u0301n"]
+    )
+    @pytest.mark.parametrize("name", ["Calibración", "Calibracio\u0301n"])
+    def test_finds_one_word_however_it_is_accented(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        make_collection: MakeCollection,
+        name: str,
+        query: str,
+    ) -> None:
+        make_collection(name)
+
+        response = client.get(SEARCH, params={"q": query}, headers=auth_headers)
+
+        assert _names(response) == [name]
+
     def test_finds_names_containing_the_query_in_any_case(
         self,
         client: TestClient,

@@ -4,11 +4,12 @@ from collections import defaultdict
 from decimal import Decimal
 
 from pydantic import TypeAdapter, ValidationError
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import User
+from app.db.models import File, User
 from app.db.models.expense_catalog import ExpenseScope
+from app.db.scopes import live
 from app.modules.printing.expenses.calculation import calculate_budget
 from app.modules.printing.expenses.currencies import currency_for
 from app.modules.printing.expenses.money import Currency, Money
@@ -28,6 +29,21 @@ _ESTIMATE = TypeAdapter(VersionedProductionEstimate | ProductionEstimate)
 
 def saved_estimate(data: dict | None) -> ProductionEstimate | None:
     return _ESTIMATE.validate_python(data) if data is not None else None
+
+
+def other_estimates(session: Session, artifact: File) -> list[int]:
+    """The rest of the Model's files that carry their own saved estimate."""
+    ids = session.exec(
+        select(File.id)
+        .where(
+            File.model_id == artifact.model_id,
+            File.id != artifact.id,
+            live(File),
+            col(File.production_estimate).is_not(None),
+        )
+        .order_by(col(File.id))
+    ).all()
+    return [file_id for file_id in ids if file_id is not None]
 
 
 def prepare(

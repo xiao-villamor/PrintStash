@@ -20,6 +20,11 @@ purging a Model and restoring it through Settings, then compares the recovered
 Artifact bytes. Historical release archives are checked separately by the
 [backup compatibility script](../../../scripts/check-backup-compatibility.sh).
 
+`snapshot-recovery.spec.ts` creates an incremental backup repository in Settings,
+takes one snapshot before purging a Model and one after, restores the older one and
+compares the recovered Artifact bytes. It needs a supported `rustic` on `PATH`
+(`scripts/install-rustic.sh <directory>`).
+
 `playwright.real.config.ts` chooses three free loopback ports for the API,
 Vite and the Moonraker/Spoolman emulator. You can pin them with
 `PLAYWRIGHT_REAL_API_PORT`, `PLAYWRIGHT_REAL_PORT` and
@@ -384,6 +389,22 @@ It also assigns an unpriced profile and opens that preset to configure operating
 panel choice after recording a failed print on a manually named printer. It also
 selects a registered printer, checks its G-code revision results, and filters
 the underlying job list to failures.
+
+`cost-reading.spec.ts` checks what the figures cover: the file and run a budget
+prices, expenses that start later or count later, a lot draft kept on leaving,
+prints left out for a Model in the trash, the receipt of a deleted print, the
+period of a report opened from a dashboard, 93 local dates across a clock change,
+the entries Home counts, and recorded storage sizes. It shares report dates
+with the other tabs, finds an estimate in another design version, and reads prints
+without a Model, a time or a filament cost. It also saves the Spoolman
+address after switching it on and leaves an open configuration file by tab.
+
+`print-outcomes.spec.ts` keeps a sent file, a cancelled print and the answer to
+whether it came out well apart in a printer's history. `printer-reception.spec.ts`
+opens one printer in two tabs and silences one of them. `failed-destination.spec.ts`
+asks before a file that failed on one printer goes to another, from the Library card,
+the inspector and Model detail. `library-revision.spec.ts` checks that the card, the
+inspector and their print dialogs all use the recommended Revision when a newer one exists.
 
 `library-inspector.spec.ts` uploads a real G-code Model, selects a loopback printer
 emulator, records a failed outcome through the inline inspector's revision shortcut

@@ -499,6 +499,7 @@ function Periods({ onOpen }: { onOpen: (period: ExpensePeriod) => void }) {
           <PeriodLedger
             key={JSON.stringify(filters)}
             items={items}
+            asOf={query.dataUpdatedAt}
             onOpen={onOpen}
             partial={query.hasNextPage || !!query.error}
             filtered={!!(filters.q || filters.currency)}

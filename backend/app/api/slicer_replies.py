@@ -26,6 +26,7 @@ _MESSAGES = {
     "slicer_plate_invalid": "The plate number is not valid.",
     "collection_required": "Not saved. Type a Collection before the name, as in Parts/cube.gcode.",
     "collection_permission_denied": "Not saved. You cannot add files to this Collection.",
+    "empty_file": "Not saved. The file is empty.",
     "upload_too_large": "Not saved. The file is larger than PrintStash allows.",
     "staging_capacity_exceeded": "Not saved. PrintStash is short of space for uploads.",
 }

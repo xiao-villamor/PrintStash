@@ -1,7 +1,7 @@
 /** A queue draft must not start on a printer that cannot take it while another can. */
 import { describe, expect, it } from "vitest";
 
-import { suggestPrinter } from "@/features/printers/suggested-printer";
+import { openingPrinters, suggestPrinter } from "@/features/printers/suggested-printer";
 import { aPrinter } from "@/test-support/factories";
 
 const offline = aPrinter({ id: 1, status: "offline" });
@@ -29,5 +29,40 @@ describe("suggestPrinter", () => {
 
   it("proposes nothing without printers", () => {
     expect(suggestPrinter([])).toBeUndefined();
+  });
+});
+
+describe("openingPrinters", () => {
+  const all = [offline, defaultReady];
+  const failedOffline = { printer: { id: 1, name: "Workshop" } };
+
+  it.each([
+    ["the first for sending, the suggested one for the queue", all, undefined, null, true, 1, 4],
+    ["none for sending when the sender must choose", all, undefined, null, false, undefined, 4],
+    ["the only one even when the sender must choose", [offline], undefined, null, false, 1, 1],
+    ["the one asked for", all, 4, failedOffline, true, 4, 4],
+    ["the one where the file last failed", all, undefined, failedOffline, true, 1, 1],
+    [
+      "none when the one that failed is gone",
+      [ready],
+      undefined,
+      failedOffline,
+      true,
+      undefined,
+      undefined,
+    ],
+    [
+      "none when the one that failed is undisclosed",
+      all,
+      undefined,
+      { printer: null },
+      true,
+      undefined,
+      undefined,
+    ],
+  ])("opens on %s", (_case, printers, preselected, failed, mayChoose, send, queue) => {
+    const opening = openingPrinters(printers, preselected, failed, mayChoose);
+    expect(opening.send?.id).toBe(send);
+    expect(opening.queue?.id).toBe(queue);
   });
 });

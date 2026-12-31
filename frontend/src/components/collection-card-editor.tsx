@@ -306,7 +306,9 @@ export function CollectionCardRename({
           read={async (signal) =>
             (await lookupCollectionById(collection.id, { signal })).collection
           }
-          show={(latest) => <p className="wrap-anywhere">{latest.name}</p>}
+          text={(latest) => latest.name}
+          draft={name}
+          onKeepEditing={() => setConflict(false)}
           onUseLatest={() => onEnd(true)}
           onSaveDraft={save}
         />

@@ -108,6 +108,11 @@ uv run --locked python scripts/check_pyright.py
 uv run --locked --extra dev --extra full --extra gpu python scripts/check_ty.py --required
 ```
 
+The incremental backup drills use the same Rustic executable as the full image.
+On Linux amd64 or arm64, run `scripts/install-rustic.sh "$PWD/reports/bin"`
+from the repository root and `export PATH="$PWD/reports/bin:$PATH"` before
+starting the tests. The installer checks the pinned release digest.
+
 ### Before a push
 
 After committing, `python3 scripts/preflight.py` runs what most often turns a pull

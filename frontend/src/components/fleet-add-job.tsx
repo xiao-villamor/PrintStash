@@ -45,11 +45,14 @@ import {
 } from "@/components/queue-composer";
 import { SlicedPlateField } from "@/components/sliced-plate-field";
 import { suggestPrinter } from "@/features/printers/suggested-printer";
+import { useFailedDestination } from "@/components/use-failed-destination";
+import { FailedDestinationNote } from "@/components/failed-destination";
+import { useElsewhereReview } from "@/components/use-elsewhere-review";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
 import { printHistoryChanged } from "@/features/library/model-detail";
 import { fleetCompatibilityOptions } from "@/features/printers/materials";
-import { refreshFleet } from "@/features/printers/queries";
+import { printerDetailOptions, refreshFleet } from "@/features/printers/queries";
 import { QueueStartField } from "@/features/printers/start-field";
 import { useQueueStart, type QueueRoute } from "@/features/printers/start-schedule";
 import {
@@ -213,13 +216,17 @@ export function FleetAddJobDialog({
 }) {
   const { user } = useAuth();
   const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
+  const fixed = useQuery({
+    ...printerDetailOptions(open && user ? (fixedPrinterId ?? null) : null),
+    refetchOnMount: "always",
+  });
   if (!open || !user) return null;
   return (
     <AddJobForm
       key={session}
       session={session}
       onClose={onClose}
-      printers={printers}
+      printers={fixedPrinterId === undefined || !fixed.data ? printers : [fixed.data]}
       administrator={user.is_superuser}
       fixedPrinterId={fixedPrinterId}
       repeatRevision={repeatRevision}
@@ -287,7 +294,10 @@ function AddJobForm({
     const next = kept ? suggestion?.id : suggestPrinter(targets)?.id;
     if (next !== undefined) setSuggestion({ format, id: next });
   }
-  const requestedPrinterId = fixedPrinterId ?? printerId ?? suggestion?.id;
+  const lastFailure = useFailedDestination(file?.id ?? null);
+  const { failed } = lastFailure;
+  const suggested = lastFailure.problem ? undefined : failed ? failed.printer?.id : suggestion?.id;
+  const requestedPrinterId = fixedPrinterId ?? printerId ?? suggested;
   const target = targets.find((printer) => printer.id === requestedPrinterId);
   const manualTarget = effectiveStrategy === "manual" ? target : undefined;
   const feedTargets =
@@ -487,6 +497,8 @@ function AddJobForm({
       if (session === getSessionVersion() && lifecycle.isLive()) setBusy(false);
     }
   }
+
+  const elsewhere = useElsewhereReview(lastFailure, [manualTarget], draftKey, () => void submit());
   const advice = useQueueAdvice(
     file && plateReady && manualTarget
       ? { fileId: file.id, printerId: manualTarget.id, plateIndex }
@@ -505,6 +517,7 @@ function AddJobForm({
     if (sliced && plates.isPending) return uiText("Loading sliced plates…");
     if (sliced && plates.isError) return uiText("Couldn’t load sliced plates");
     if (!plateReady) return uiText("modelDetail.chooseSlicedPlate");
+    if (lastFailure.problem) return uiText(lastFailure.problem);
     if (copies === null) return uiText("Enter a whole number of copies, at least 1.");
     if (effectiveStrategy === "manual" && !target)
       return uiText(
@@ -543,7 +556,7 @@ function AddJobForm({
         id="fleet-add-job-form"
         onSubmit={(event) => {
           event.preventDefault();
-          void submit();
+          elsewhere.ask();
         }}
       >
         <fieldset disabled={busy} className="min-w-0">
@@ -701,6 +714,7 @@ function AddJobForm({
             whereTitle={uiText("Where to queue")}
             where={
               <>
+                <FailedDestinationNote {...lastFailure} />
                 {fixedPrinterId === undefined ? (
                   <QueueDestinationField
                     administrator={administrator}
@@ -758,12 +772,13 @@ function AddJobForm({
           />
         </fieldset>
       </form>
+      {elsewhere.dialog}
       <ConfirmModal
         open={mismatchReview !== null && mismatchReview.key === draftKey}
         onClose={() => setMismatchReview(null)}
         onConfirm={() => {
           setMismatchReview(null);
-          if (mismatchReview) void submit(mismatchReview);
+          if (mismatchReview) elsewhere.recheck(() => void submit(mismatchReview));
         }}
         {...mismatchReviewCopy(mismatchReview ? [mismatchReview.mismatch] : [])}
         confirmLabel={uiText("Print anyway")}
