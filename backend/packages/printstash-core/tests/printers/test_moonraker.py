@@ -2575,7 +2575,12 @@ class TestSubscribe:
 
         assert "run_id" not in received[0]["print_stats"]
         assert received[1] == {
-            "print_stats": {"run_id": "00000B", "run_started_at": 1_700_000_000.0}
+            "print_stats": {
+                "run_id": "00000B",
+                "run_started_at": 1_700_000_000.0,
+                "file_seconds": None,
+                "file_filament_mm": None,
+            }
         }
 
     @pytest.mark.asyncio
@@ -3114,6 +3119,8 @@ class TestKlipperRestart:
             "filename": "",
             "run_id": None,
             "run_started_at": None,
+            "file_seconds": None,
+            "file_filament_mm": None,
         }
 
     @pytest.mark.asyncio

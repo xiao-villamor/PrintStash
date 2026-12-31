@@ -27,6 +27,7 @@ from printstash_core.printers.material_stations import (
     StationSlots,
     StationUnread,
 )
+from printstash_core.printers.moonraker_runs import RUN_FIELDS
 from sqlmodel import select
 
 from app.core.config import settings
@@ -566,7 +567,7 @@ class PrinterHub:
                 previous_stats = self.snapshots.get(printer_id, {}).get(
                     "print_stats", {}
                 )
-                for field in (*MOONRAKER_MEASUREMENTS, "run_id", "run_started_at"):
+                for field in (*MOONRAKER_MEASUREMENTS, *RUN_FIELDS):
                     previous_stats.pop(field, None)
             hears_messages = log.listen_to(client)
             connection = object()

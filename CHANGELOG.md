@@ -102,7 +102,7 @@ the history may now show **Not recorded**. Closed receipts stay unchanged.
 
 ### Fixed
 
-- **Prints sent from the slicer.** A print you start from OrcaSlicer on a Klipper printer appears on its Model while it prints, on the Revision it used, even if another slice has the same name or PrintStash was off. [Printer files](docs/provider-support.md)
+- **Prints sent from the slicer.** A print you start from OrcaSlicer on a Klipper printer appears on its Model while it prints, on the Revision it used, even if another slice has the same name or PrintStash was off. This also works when Moonraker adds object labels to the file. [Printer files](docs/provider-support.md)
 - **Uploads that changed other Models.** Uploading a known file no longer restores a Model from Trash or adds your tags to it without asking. A slicer, which cannot ask, creates another Model.
 - **Two people editing a guide.** Saving a new title no longer replaces a paragraph that someone else saved. If both changed the text, you see the two versions and choose. [Edit a guide](docs/vault-maintenance-and-capture.md#edit-a-guide)
 - **Accents in searches.** `calibracion` finds `Calibración` in Search, folders and documents. The text index is rebuilt once after the update.
@@ -169,6 +169,7 @@ the history may now show **Not recorded**. Closed receipts stay unchanged.
 - **Unfinished browser captures.** A capture whose review period ended while the server restarted, or whose partial upload was gone from disk, stayed in the Inbox for good: it could not be dismissed, and the files it had already uploaded were never removed from storage. It now expires, and one that was already stuck can be dismissed.
 - **Printables packs.** When Printables answers the pack download with an error, PrintStash now downloads the files one by one instead of failing the import.
 - **Damaged files.** G-code with an endless or absurd print time, weight or thumbnail size, or padded with zeros by a cut-off copy, no longer fails to read; the unusable figure is left out. The same goes for project files and GLB meshes with broken metadata, and a GLB can no longer declare a negative size to pass the memory limit. G-code metadata is read again in the background after the upgrade.
+- **Empty slicer settings.** G-code whose printer name, print time, material or color was left empty no longer takes the next line of the file as the value, such as “Sliced for ; printer_notes =” in **Ready to print**.
 - **Record result.** It lists the prints of that revision, so you can mark one as a success or a failure instead of adding it a second time. A print that failed or was cancelled after it started can be marked too, for a part that came out well anyway, and the history keeps what the printer reported. For a print that is not listed, your only printer is already chosen ([#1093](https://github.com/xiao-villamor/PrintStash/issues/1093)). [Did it come out well?](docs/cameras.md#did-it-come-out-well)
 - **Results written by hand.** A print you recorded as completed keeps that result. When its finish time was empty, a later report from the printer could change it.
 - **Comparing Revisions.** When the print results cannot be loaded, the comparison says so and offers to try again. Before, it looked as if neither file had been printed.

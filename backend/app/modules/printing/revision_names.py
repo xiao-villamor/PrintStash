@@ -10,10 +10,11 @@ that fits more than one.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from printstash_core.printers.history import SliceFacts
 from sqlalchemy import NotNullable
 from sqlalchemy import select as sa_select
 from sqlmodel import Session, col
@@ -59,6 +60,18 @@ class LibraryRevision:
     model_id: int
     filename: str
     size_bytes: int
+    sliced: SliceFacts = SliceFacts()
+
+
+def closest_slice(
+    revisions: Sequence[LibraryRevision], sliced: SliceFacts
+) -> LibraryRevision | None:
+    """The revision that agrees most with the printed file, the last one on a tie."""
+    return max(
+        (row for row in reversed(revisions) if not sliced.contradicts(row.sliced)),
+        key=lambda row: sliced.agreement(row.sliced),
+        default=None,
+    )
 
 
 def basename(remote_name: str) -> str:

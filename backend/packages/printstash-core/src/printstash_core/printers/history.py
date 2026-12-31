@@ -93,6 +93,38 @@ class RunEnergyField:
     per_job: bool
 
 
+@dataclass(frozen=True, slots=True)
+class SliceFacts:
+    """What the slicer wrote in a G-code file about the print it holds.
+
+    A printer host can add lines to a file and keeps these. Neither fact settles
+    alone that two files differ: a host can replace the time with its own estimate,
+    and some readers count one filament of several.
+    """
+
+    seconds: int | None = None
+    filament_mm: float | None = None
+
+    def agreement(self, other: SliceFacts) -> int:
+        """How many facts both know and agree on."""
+        return sum(self._compared(other))
+
+    def contradicts(self, other: SliceFacts) -> bool:
+        compared = self._compared(other)
+        return len(compared) == 2 and not any(compared)
+
+    def _compared(self, other: SliceFacts) -> list[bool]:
+        pairs = (
+            (self.seconds, other.seconds, 1),
+            (self.filament_mm, other.filament_mm, 0.5),
+        )
+        return [
+            abs(mine - theirs) <= tolerance
+            for mine, theirs, tolerance in pairs
+            if mine is not None and theirs is not None
+        ]
+
+
 @dataclass(frozen=True)
 class ProviderRun:
     """One finished run from a printer's history.
@@ -130,6 +162,7 @@ class ProviderRun:
     corrected_start: datetime | None = None
     file_size: int | None = None
     """Bytes of the file as the printer had it when the run began."""
+    sliced: SliceFacts = SliceFacts()
 
     @property
     def began_at(self) -> datetime:
