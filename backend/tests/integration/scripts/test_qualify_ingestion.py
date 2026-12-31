@@ -166,14 +166,11 @@ class TestMain:
         ]
         assert len(controls) == 1
         assert controls[0]["valid"] is True
-        assert (
-            controls[0]["evidence"]["original"]["model_id"]
-            == controls[0]["evidence"]["repeated"]["model_id"]
-        )
-        assert (
-            controls[0]["evidence"]["original"]["ingestion_key"]
-            != controls[0]["evidence"]["repeated"]["ingestion_key"]
-        )
+        evidence = controls[0]["evidence"]
+        assert evidence["original"] == evidence["repeated"]
+        assert evidence["original"]["sha256"] == evidence["expected_sha256"]
+        assert report["final_resources"]["staging_file_count"] == 0
+        assert report["final_resources"]["database_counts"]["staging_leases"] == 0
 
     def test_retains_deadline_evidence(self, tmp_path):
         output = tmp_path / "qualification"
@@ -977,7 +974,7 @@ class TestMandatoryControlFailure:
         program = (
             "from scripts import qualify_ingestion as q; "
             "control = q.reupload_control; "
-            "q.reupload_control = lambda a, b: {**control(a, b), 'valid': False}; "
+            "q.reupload_control = lambda *args: {**control(*args), 'valid': False}; "
             f"raise SystemExit(q.main({arguments!r}))"
         )
         completed = subprocess.run(

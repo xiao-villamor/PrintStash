@@ -788,22 +788,23 @@ class TestCancellationControl:
 
 
 class TestReuploadIdentity:
-    @pytest.mark.parametrize("change", [None, "model", "sha", "key", "file"])
-    def test_requires_a_new_version_of_the_same_source(self, change):
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {},
+            {"model_id": 20},
+            {"sha256": "b" * 64},
+            {"ingestion_key": "other"},
+            {"file_id": 2},
+        ],
+    )
+    def test_requires_the_original_artifact(self, change):
         from scripts.qualify_ingestion import ArtifactIdentity, ReuploadEvidence
 
         original = ArtifactIdentity(1, 10, "first-job", "a" * 64)
-        repeated = ArtifactIdentity(2, 10, "second-job", "a" * 64)
-        if change == "model":
-            repeated = replace(repeated, model_id=20)
-        elif change == "sha":
-            repeated = replace(repeated, sha256="b" * 64)
-        elif change == "key":
-            repeated = replace(repeated, ingestion_key=original.ingestion_key)
-        elif change == "file":
-            repeated = replace(repeated, file_id=original.file_id)
+        repeated = replace(original, **change)
         evidence = ReuploadEvidence(original, repeated, "a" * 64)
-        assert evidence.proves_new_version() is (change is None)
+        assert evidence.proves_reuse() is (not change)
 
     def test_excludes_reupload_from_fresh_credit(self, observation):
         from scripts.qualify_ingestion import ObservationPurpose, summarize
@@ -850,23 +851,29 @@ class TestReuploadControl:
             {"input_sha256": "b" * 64},
             {"input_bytes": 999999},
             {"source_preexisting": False},
-            {"artifact_reused": True},
+            {"artifact_reused": False},
             {"file_id": None},
         ],
     )
     def test_rejects_unverified_repeated_observation(self, observation, changed):
-        from scripts.qualify_ingestion import ObservationPurpose, reupload_control
+        from scripts.qualify_ingestion import (
+            ArtifactIdentity,
+            ObservationPurpose,
+            reupload_control,
+        )
+
+        before = ArtifactIdentity(1, 10, "first-job", observation.input_sha256)
 
         repeated = replace(
             observation,
             **{
-                "file_id": 2,
+                "artifact_reused": True,
                 "purpose": ObservationPurpose.REUPLOAD,
                 "source_preexisting": True,
                 **changed,
             },
         )
-        result = reupload_control(observation, repeated)
+        result = reupload_control(observation, repeated, before)
         assert result["valid"] is False
         assert "evidence" not in result
 
@@ -880,14 +887,20 @@ class TestReuploadControl:
         ],
     )
     def test_rejects_unverified_original_observation(self, observation, changed):
-        from scripts.qualify_ingestion import ObservationPurpose, reupload_control
+        from scripts.qualify_ingestion import (
+            ArtifactIdentity,
+            ObservationPurpose,
+            reupload_control,
+        )
+
+        before = ArtifactIdentity(1, 10, "first-job", observation.input_sha256)
 
         repeated = replace(
             observation,
-            file_id=2,
+            artifact_reused=True,
             purpose=ObservationPurpose.REUPLOAD,
             source_preexisting=True,
         )
-        result = reupload_control(replace(observation, **changed), repeated)
+        result = reupload_control(replace(observation, **changed), repeated, before)
         assert result["valid"] is False
         assert "evidence" not in result

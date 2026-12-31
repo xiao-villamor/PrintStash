@@ -11,12 +11,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 from sqlmodel import Session, select
 
 from app.core.time import utcnow
-from app.db.models import CollectionRole, DesignVersion, File, FileType, Model
+from app.db.models import (
+    CollectionRole,
+    DesignVersion,
+    File,
+    FileType,
+    Model,
+    StagingLease,
+)
 from tests.factories import content
 from tests.integration.api.v1._ingest_assertions import completed_job, drain_work
 
@@ -121,6 +129,28 @@ def _files_of(session: Session, model_id: int) -> list[File]:
 
 
 class TestUploadWithoutConfirmation:
+    def test_reuse_releases_only_the_temporary_upload(
+        self, client, db_session, auth_headers, upload, known
+    ) -> None:
+        response = upload(auth_headers, name="alias.stl")
+        job_id = response.json()["job_id"]
+        lease = db_session.exec(
+            select(StagingLease).where(StagingLease.job_id == job_id)
+        ).one()
+        path, receipt = Path(lease.path), lease.id
+        assert path.read_bytes() == MESH
+
+        again = completed_job(client, response)
+
+        assert again["file_id"] == known["file_id"]
+        db_session.expire_all()
+        assert db_session.get(StagingLease, receipt) is None
+        assert not path.exists()
+        original = client.get(
+            f"/api/v1/files/{known['file_id']}/download", headers=auth_headers
+        )
+        assert original.content == MESH
+
     def test_known_bytes_leave_the_existing_model_as_it_was(
         self, client, db_session, auth_headers, upload, known, detail
     ) -> None:
