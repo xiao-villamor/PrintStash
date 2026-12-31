@@ -8,6 +8,8 @@ const root = resolve(import.meta.dirname, "../../integrations/orcaslicer/printst
 const read = (name: string) => readFileSync(resolve(root, name), "utf8");
 const texts: Record<string, string> = JSON.parse(read("messages.json")).en;
 
+const timers = new Set<ReturnType<typeof setTimeout>>();
+
 export function openPage<Message>(name: string) {
   const sent = vi.fn<(message: { type: string }) => void>();
   let receive: (message: Message) => void = () => {};
@@ -17,6 +19,11 @@ export function openPage<Message>(name: string) {
       receive = handler;
     },
   });
+  vi.stubGlobal("pageTimeout", (run: () => void, wait: number) => {
+    const timer = setTimeout(run, wait);
+    timers.add(timer);
+    return timer;
+  });
   const [markup, script] = read(name)
     .match(/<body>([\s\S]*)<script>([\s\S]*)<\/script>/)!
     .slice(1);
@@ -25,11 +32,14 @@ export function openPage<Message>(name: string) {
     .replace("__MESSAGES__", () => JSON.stringify(texts));
   document.documentElement.lang = "en";
   document.body.innerHTML = markup!;
-  runInThisContext(`{${code}}`);
+  runInThisContext(`{const setTimeout = pageTimeout;${code}}`);
   return { sent, receive: (message: Message) => receive(message) };
 }
 
+/** Also stops what the page still waited for, which would answer in the next test. */
 export function closePage() {
+  for (const timer of timers) clearTimeout(timer);
+  timers.clear();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
 }
