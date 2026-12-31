@@ -35,6 +35,7 @@ const COMPACT_CARD_WIDTH = 280;
 const SINGLE_COLUMN_MAX = 400;
 /** How long after its last scroll event the grid counts as still. */
 const SCROLL_SETTLE_MS = 150;
+const MAX_SETTLE_FRAMES = 12;
 
 /** One width scale for collection and Model rows, independent of item count. */
 function preferredCardWidth(compact: boolean) {
@@ -700,19 +701,32 @@ export function LibraryItems<T>({
     [],
   );
 
+  const totalSize = virtual ? virtualizer.getTotalSize() : null;
   useLayoutEffect(() => {
     const saved = restore.current;
     if (!saved && !focusRestore.current) return;
     const alignCard = () => {
-      if (!saved) return;
+      if (!saved) return 0;
       const node = root.current?.querySelector<HTMLElement>(
         `[data-library-key="${CSS.escape(saved.key)}"]`,
       );
       const scroll = scrollRef.current;
       virtualizer.cancelScroll();
-      if (node && scroll)
-        scroll.scrollTop +=
-          node.getBoundingClientRect().top - scroll.getBoundingClientRect().top - saved.offset;
+      if (!node || !scroll) return 0;
+      const before = scroll.scrollTop;
+      scroll.scrollTop +=
+        node.getBoundingClientRect().top - scroll.getBoundingClientRect().top - saved.offset;
+      return Math.abs(scroll.scrollTop - before);
+    };
+    let framesLeft = MAX_SETTLE_FRAMES;
+    const settle = () => {
+      const moved = alignCard();
+      const read = virtualizer.scrollOffset ?? 0;
+      const behind = Math.abs((scrollRef.current?.scrollTop ?? 0) - read) > 1;
+      framesLeft -= 1;
+      if (virtual && saved && layout === "grid" && framesLeft > 0 && (moved > 1 || behind))
+        frame = requestAnimationFrame(settle);
+      else restore.current = null;
     };
     if (virtual && saved) {
       // The grid already mounted this card. Align it directly before paint:
@@ -726,9 +740,9 @@ export function LibraryItems<T>({
         }
       }
     }
-    const frame = requestAnimationFrame(() => {
+    let frame = requestAnimationFrame(() => {
       // Measurements of the new tracks can change the final pixel offset.
-      alignCard();
+      settle();
       const focused = focusRestore.current;
       if (focused) {
         const control = root.current
@@ -739,7 +753,6 @@ export function LibraryItems<T>({
           control?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
         focusRestore.current = null;
       }
-      restore.current = null;
     });
     return () => cancelAnimationFrame(frame);
   }, [
@@ -753,6 +766,7 @@ export function LibraryItems<T>({
     keys,
     virtualizer,
     scrollRef,
+    totalSize,
   ]);
 
   useLayoutEffect(() => {
@@ -955,7 +969,7 @@ export function LibraryItems<T>({
       }
       onDragEndCapture={() => setPinned(null)}
       style={{
-        height: virtual ? virtualizer.getTotalSize() : undefined,
+        height: totalSize ?? undefined,
         position: "relative",
         display: "block",
       }}

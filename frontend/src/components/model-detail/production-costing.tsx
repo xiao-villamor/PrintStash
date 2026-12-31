@@ -604,7 +604,7 @@ function ArtifactEstimate({
       />
       {canEdit ? (
         <EstimateForm
-          key={`${file.id}-${formVersion}-${fileEstimate === null ? "waiting" : "ready"}`}
+          key={`${file.id}-${formVersion}`}
           file={file}
           plate={plate}
           fileEstimate={fileEstimate}
@@ -752,11 +752,23 @@ function EstimateForm({
   const breakdown = useRef<HTMLDivElement>(null);
   useEffect(() => () => previewRequest.current?.abort(), []);
   const [estimatePlate] = useState(() => (row.estimate ? undefined : plate));
-  const [initialDraft] = useState(() => makeDraft(file, row, estimatePlate, fileEstimate));
+  const [initialDraft, setInitialDraft] = useState(() =>
+    makeDraft(file, row, estimatePlate, fileEstimate),
+  );
   const [draft, setDraft] = useState(initialDraft);
   const [editingInputs, setEditingInputs] = useState(false);
   const [manualPrinterChoice, setManualPrinterChoice] = useState<string | null>(null);
   const [nextKey, setNextKey] = useState(draft.materials.length);
+  const [estimateRead, setEstimateRead] = useState(fileEstimate !== null);
+  if (!estimateRead && fileEstimate !== null) {
+    setEstimateRead(true);
+    if (draft === initialDraft) {
+      const analysed = makeDraft(file, initialRow, estimatePlate, fileEstimate);
+      setInitialDraft(analysed);
+      setDraft(analysed);
+      setNextKey(analysed.materials.length);
+    }
+  }
   // Where each material's rate came from, until the reader types over it.
   const [rateOrigins, setRateOrigins] = useState<Record<number, { value: string; label: string }>>(
     {},

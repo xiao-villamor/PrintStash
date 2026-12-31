@@ -187,6 +187,53 @@ test.describe("Loaded Library surfaces", () => {
       .not.toBeNull();
   });
 
+  test("never paints an empty gallery while the columns change", async ({ page }) => {
+    await openFocusGallery(page);
+    await scrollLibrary(page, "end");
+    const last = page.getByRole("link", { name: "Focus Model 192", exact: true });
+    await expect(last).toBeVisible();
+    await page.evaluate(() => {
+      const frame = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (callback) => frame(() => frame(callback));
+    });
+
+    for (let turn = 0; turn < 8; turn++) {
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      const cards = page.locator("[data-library-key]");
+      await expect
+        .poll(() => cards.first().evaluate((card) => card.getBoundingClientRect().width))
+        .toBeLessThan(330);
+      await settledTop(cards.first());
+      const painted = page.locator("main").evaluate(async (main) => {
+        const showsCards = () => {
+          const viewport = main.getBoundingClientRect();
+          return Array.from(main.querySelectorAll("[data-library-key]")).some((card) => {
+            const bounds = card.getBoundingClientRect();
+            return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+          });
+        };
+        const probe = document.body.appendChild(document.createElement("div"));
+        probe.style.cssText = "position:fixed;visibility:hidden;width:1px";
+        const frames: boolean[] = [];
+        await new Promise<void>((resolve) => {
+          const beforePaint = new ResizeObserver(() => {
+            if (innerWidth === 390) frames.push(showsCards());
+            if (frames.length === 20) resolve();
+            else
+              requestAnimationFrame(() => {
+                probe.style.height = `${(probe.offsetHeight + 1) % 2}px`;
+              });
+          });
+          beforePaint.observe(probe);
+        });
+        probe.remove();
+        return frames;
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await painted).not.toContain(false);
+    }
+  });
+
   test("measures mixed cards after changing the grid columns", async ({ page }) => {
     await page.route("**/api/v1/collections/children?**", (route) =>
       route.fulfill({ json: { items: [], next_cursor: null } }),

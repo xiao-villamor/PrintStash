@@ -1,4 +1,5 @@
 /** A printer that reports badly, or loses power, never gets a print the operator did not clear. */
+import type { PrintJobRead } from "@/types";
 import type { ReportFault } from "./workshop";
 import { resume, stop } from "../harness/installation";
 import { expect, test } from "../installations/fixtures";
@@ -43,12 +44,25 @@ test.describe("Late reports", () => {
       await enqueueUntilConsidered(shop, spare);
       expect(commands(shop)).toEqual(sent(first.remote_filename));
 
-      const row = await recentRow(shop, first);
-      await row.getByRole("button", { name: /^Release( only)?$/ }).click();
+      const release = shop.page.getByRole("button", { name: /^Release( only)?$/ });
+      const finished = async (print: PrintJobRead, plate: string) => {
+        const row = await recentRow(shop, print);
+        return known
+          ? row
+          : shop.page
+              .getByRole("region", { name: "Recent print jobs" })
+              .locator(".queue-register-row")
+              .filter({ hasText: plate, has: release });
+      };
+      await (
+        await finished(first, "first-plate")
+      )
+        .getByRole("button", { name: /^Release( only)?$/ })
+        .click();
       await expect.poll(() => job(shop, second.id), { timeout: 75_000 }).toMatchObject(ended);
       expect(commands(shop)).toEqual(sent(first.remote_filename, second.remote_filename));
 
-      const last = await recentRow(shop, second);
+      const last = await finished(second, "second-plate");
       await expect(last.getByRole("button", { name: /^Release( only)?$/ })).toBeVisible();
       if (known)
         expect((await jobs(shop)).filter((entry) => entry.state !== "queued")).toHaveLength(2);

@@ -383,6 +383,7 @@ test.describe("upload decisions", () => {
     await expect(page.getByText("lid.stl")).toBeVisible();
     await page.screenshot({ path: test.info().outputPath("zip-partial.png") });
     const imported = await modelsNamed(page, `${name}-arm`);
+    const edits = await editsOf(page, imported[0].id);
     const guides = await documentsNamed(page, name);
     expect([imported.length, guides.length]).toEqual([1, 1]);
     await page.request.post(`/api/v1/models/${lid.id}/restore`);
@@ -396,12 +397,13 @@ test.describe("upload decisions", () => {
       timeout: 60_000,
     });
     await page.screenshot({ path: test.info().outputPath("zip-retried.png") });
-    expect(await modelsNamed(page, `${name}-arm`)).toEqual(imported);
+    expect((await modelsNamed(page, `${name}-arm`)).map(({ id }) => id)).toEqual([imported[0].id]);
+    expect(await editsOf(page, imported[0].id)).toEqual(edits);
     expect(await documentsNamed(page, name)).toEqual(guides);
     expect((await modelsNamed(page, name)).map(({ id }) => id).toSorted()).toEqual(
       [lid.id, imported[0].id].toSorted(),
     );
-    expect((await editsOf(page, imported[0].id)).files).toBe(1);
+    expect(edits.files).toBe(1);
     expect((await editsOf(page, lid.id)).files).toBe(1);
   });
 

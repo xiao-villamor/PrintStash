@@ -7,11 +7,23 @@ was decided on.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import replace
+
 import pytest
 from printstash_core.printers.bambu import BambuClient
+from sqlmodel import select
 
 from app.api.v1 import printer_card
-from app.db.models import PrinterFile, PrinterProvider, PrinterRole
+from app.db.models import (
+    Job,
+    JobKind,
+    PrinterFile,
+    PrinterProvider,
+    PrinterRole,
+    PrintTimelapse,
+    User,
+)
 from tests.factories import build_printer
 from tests.fakes.bambu_printer import ACCESS_CODE, SERIAL, emulated_printer
 from tests.integration.api.v1.printers._helpers import grant_printer, user_headers
@@ -363,3 +375,123 @@ class TestPrintTimelapses:
         )
         path = f"/api/v1/printers/{other.id}/jobs/{attempt.id}/timelapse"
         assert client.get(path, headers=auth_headers).status_code == 404
+
+    def test_refuses_a_path_as_the_name_of_a_recording(
+        self, client, printer, attempt, auth_headers
+    ):
+        response = client.post(
+            f"/api/v1/printers/{printer.id}/jobs/{attempt.id}/timelapse",
+            json={
+                "name": "../video_1.mp4",
+                "size_bytes": 6,
+                "delete_etag": '"' + "a" * 64 + '"',
+            },
+            headers=auth_headers,
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "invalid_timelapse"
+
+
+class TestSaveRecording:
+    """A recording is kept whole or not at all, however the copy goes."""
+
+    @pytest.fixture
+    def path(self, printer, attempt) -> str:
+        return f"/api/v1/printers/{printer.id}/jobs/{attempt.id}/timelapse"
+
+    @pytest.fixture
+    def select_video(
+        self, client, printer, path, auth_headers, emulated, local_storage
+    ) -> Callable[[], str]:
+        def run() -> str:
+            card = f"/api/v1/printers/{printer.id}/card/timelapse"
+            [file] = client.get(card, headers=auth_headers).json()
+            chosen = client.post(path, json=file, headers=auth_headers)
+            assert chosen.status_code == 202, chosen.text
+            return client.get(path, headers=auth_headers).json()["token"]
+
+        return run
+
+    @pytest.fixture
+    def outcome(self, client, path, auth_headers, work_engine) -> Callable[[], str]:
+        def run() -> str:
+            work_engine.drain()
+            return client.get(path, headers=auth_headers).json()["state"]
+
+        return run
+
+    def test_waits_for_the_copy_before_removing_it(
+        self, client, path, auth_headers, select_video, outcome
+    ):
+        saved = f"{path}/{select_video()}"
+        early = client.delete(saved, headers=auth_headers)
+        assert (early.status_code, early.json()["detail"]) == (409, "edit_conflict")
+
+        assert outcome() == "ready"
+
+        assert client.get(saved, headers=auth_headers).content == b"frames"
+        assert client.delete(saved, headers=auth_headers).status_code == 204
+        assert client.get(path, headers=auth_headers).json() is None
+
+    @pytest.mark.parametrize("received", [b"fram", b"frames and more"])
+    def test_a_copy_of_another_length_fails(
+        self, client, path, auth_headers, select_video, outcome, monkeypatch, received
+    ):
+        open_file = BambuClient.open_file
+
+        async def altered(self, folder, name):
+            opened = await open_file(self, folder, name)
+            return replace(opened, chunks=iter([received]))
+
+        monkeypatch.setattr(BambuClient, "open_file", altered)
+        token = select_video()
+
+        assert outcome() == "failed"
+        assert client.get(f"{path}/{token}", headers=auth_headers).status_code == 404
+        removed = client.delete(f"{path}/{token}", headers=auth_headers)
+        assert removed.status_code == 204
+
+    def test_a_recording_replaced_on_the_card_is_not_saved(
+        self, select_video, outcome, emulated
+    ):
+        select_video()
+        emulated.card.files[f"timelapse/{VIDEO}"] = b"another recording"
+
+        assert outcome() == "failed"
+
+    def test_stops_for_somebody_who_lost_their_account(
+        self, client, path, auth_headers, select_video, work_engine, db_session
+    ):
+        select_video()
+        video = db_session.exec(select(PrintTimelapse)).one()
+        db_session.get_one(User, video.requested_by).is_active = False
+        db_session.commit()
+
+        work_engine.drain()
+
+        db_session.refresh(video)
+        assert (video.failed, video.sha256) == (True, None)
+
+    def test_a_cancelled_copy_saves_nothing(
+        self, client, path, auth_headers, select_video, db_session, monkeypatch, outcome
+    ):
+        token = select_video()
+        kind = select(Job.id).where(Job.kind == JobKind.PRINTING_TIMELAPSE)
+        job = db_session.exec(kind).one()
+        open_file = BambuClient.open_file
+
+        async def cancelled(self, folder, name):
+            opened = await open_file(self, folder, name)
+
+            def chunks():
+                yield from opened.chunks
+                video = db_session.exec(select(PrintTimelapse)).one()
+                video.failed = True
+                db_session.commit()
+
+            return replace(opened, chunks=chunks())
+
+        monkeypatch.setattr(BambuClient, "open_file", cancelled)
+
+        assert job and outcome() == "failed"
+        assert client.get(f"{path}/{token}", headers=auth_headers).status_code == 404

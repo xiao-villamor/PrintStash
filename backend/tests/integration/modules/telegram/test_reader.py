@@ -19,6 +19,8 @@ from app.db.models import (
 )
 from app.modules.telegram import links
 from app.modules.telegram import reader as reader_module
+from app.modules.telegram.api import BotClient, BotError
+from app.modules.telegram.cards import Cards
 from app.modules.telegram.reader import BotReader
 from tests.factories import (
     build_printer,
@@ -143,6 +145,96 @@ class TestHearing:
         await until(lambda: world.messages)
         await reader.stop()
         assert "No longer updates by itself" in world.last.text
+
+    async def test_an_update_of_an_unknown_shape_does_not_stop_it(
+        self, world: TelegramWorld, chat: TelegramChat, reader: BotReader
+    ) -> None:
+        world._arrive(message={"something": "new"})
+        world.write("/help", sender=70)
+        reader.start()
+        await until(lambda: world.messages)
+        assert "Queue" in world.last.text
+
+    async def test_a_bad_turn_does_not_end_it(
+        self,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        reader: BotReader,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        read, failed = reader_module._read_bot, []
+
+        def once():
+            if not failed:
+                failed.append(True)
+                raise RuntimeError("database is locked")
+            return read()
+
+        monkeypatch.setattr(reader_module, "_read_bot", once)
+        world.write("/help", sender=70)
+        reader.start()
+        await until(lambda: world.messages)
+        assert failed
+
+    async def test_a_card_that_fails_does_not_stop_it(
+        self,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        reader: BotReader,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        failed = []
+
+        async def broken(_self: Cards) -> None:
+            failed.append(True)
+            raise RuntimeError("broken")
+
+        monkeypatch.setattr(reader_module, "_CARDS_LOOK_SECONDS", 0.01)
+        monkeypatch.setattr(Cards, "keep_up", broken)
+        reader.start()
+        await until(lambda: len(failed) > 1)
+        world.write("/help", sender=70)
+        await until(lambda: world.messages)
+
+    async def test_keeps_a_second_connection_open(
+        self,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        reader: BotReader,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        used = []
+
+        async def identity(_self: BotClient) -> None:
+            used.append(True)
+            raise BotError(TelegramBotProblem.UNREACHABLE)
+
+        monkeypatch.setattr(reader_module, "_KEEP_WARM_SECONDS", 0.01)
+        monkeypatch.setattr(BotClient, "identity", identity)
+        reader.start()
+        await until(lambda: len(used) > 2)
+
+
+class TestStop:
+    async def test_does_not_wait_for_a_silent_telegram(
+        self,
+        world: TelegramWorld,
+        chat: TelegramChat,
+        reader: BotReader,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        async def silent(_self: Cards) -> None:
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(reader_module, "_FAREWELL_SECONDS", 0.01)
+        monkeypatch.setattr(Cards, "rest", silent)
+        world.write("/help", sender=70)
+        reader.start()
+        await until(lambda: world.messages)
+        world.refuse["getUpdates"] = (500, "Internal Server Error")
+
+        async with asyncio.timeout(5):
+            await reader.stop()
 
 
 class TestBot:

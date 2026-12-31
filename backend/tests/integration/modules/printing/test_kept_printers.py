@@ -23,9 +23,11 @@ from app.modules.printing import kept_printers, printer_jobs, start_schedule
 from tests.factories import (
     a_gcode_artifact,
     build_metadata,
+    build_model,
     build_print_job,
     build_printer,
 )
+from tests.factories.printable import SlicedPlate, build_printable_plates
 
 HOUR = timedelta(hours=1)
 KEPT = start_schedule.KEPT_FOR_SCHEDULED_PRINT
@@ -104,6 +106,42 @@ class TestClaim:
 
         db_session.refresh(other)
         assert other.blocked_reason == (None if goes_first else KEPT)
+
+    @pytest.mark.parametrize(
+        ("plates", "plate", "goes_first"),
+        [
+            pytest.param({1: 1800, 2: 4 * 3600}, 1, True, id="short-plate"),
+            pytest.param({1: 1800, 2: 4 * 3600}, 2, False, id="long-plate"),
+            pytest.param({1: 1800}, None, True, id="only-plate"),
+            pytest.param({1: 1800, 2: None}, 2, False, id="plate-without-estimate"),
+        ],
+    )
+    def test_a_plate_is_judged_by_its_own_estimate(
+        self,
+        db_session: Session,
+        printer: Printer,
+        scheduled,
+        plates: dict[int, int | None],
+        plate: int | None,
+        goes_first: bool,
+    ) -> None:
+        scheduled(3 * HOUR)
+        project = build_printable_plates(
+            db_session,
+            build_model(db_session),
+            {
+                number: SlicedPlate(machine=None, nozzle_mm=None, seconds=seconds)
+                for number, seconds in plates.items()
+            },
+        )
+        other = build_print_job(
+            db_session, project, printer=printer, queue_position=1, plate_index=plate
+        )
+
+        claimed_id()
+
+        db_session.refresh(other)
+        assert (other.blocked_reason == KEPT) is not goes_first
 
     def test_the_scheduled_print_starts_before_what_waited_for_it(
         self, db_session: Session, printer: Printer, lasting, scheduled

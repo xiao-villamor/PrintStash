@@ -56,6 +56,21 @@ def analytics(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     )
 
 
+def _project(work_engine) -> None:
+    nudge(JobKind.ANALYTICS_PROJECT)
+    work_engine.drain()
+
+
+def _person(user: User) -> Person:
+    return Person(
+        user_id=user.id,
+        username=user.username,
+        is_superuser=user.is_superuser,
+        auth_version=user.auth_version,
+        locale=BotLocale.ENGLISH,
+    )
+
+
 @pytest.fixture
 def prints(db_session: Session, analytics: None, work_engine) -> None:
     printer, vase = build_printer(db_session), a_gcode_artifact(db_session, "Vase")
@@ -79,8 +94,7 @@ def prints(db_session: Session, analytics: None, work_engine) -> None:
                 filament_used_g=100,
                 filament_g_effective=100,
             )
-    nudge(JobKind.ANALYTICS_PROJECT)
-    work_engine.drain()
+    _project(work_engine)
 
 
 @pytest.fixture
@@ -213,15 +227,10 @@ class TestStatistics:
         boss: User,
         topic: TelegramTopic,
     ) -> None:
-        person = Person(
-            user_id=boss.id,
-            username=boss.username,
-            is_superuser=boss.is_superuser,
-            auth_version=boss.auth_version,
-            locale=BotLocale.ENGLISH,
-        )
         for period in TelegramPeriod:
-            page = await Pages(printstash).of_statistics(person, 70, topic, period)
+            page = await Pages(printstash).of_statistics(
+                _person(boss), 70, topic, period
+            )
             assert len(page.photos) == 1
 
     async def test_failures_say_what_was_lost(
@@ -233,6 +242,105 @@ class TestStatistics:
         values = {tile.label: tile.value for tile in pictures[-1].tiles}
         assert values["Failed"] == "1" and values["Failure rate"] == "25%"
         assert values["Filament lost"] == "100\u00a0g"
+
+
+@pytest.mark.usefixtures("analytics")
+class TestLargeWorkshop:
+    """More printers, years and causes than one picture has room for."""
+
+    @pytest.fixture
+    def draw(self, printstash: Api, boss: User, pictures: list[charts.Picture]):
+        async def run(topic: TelegramTopic) -> charts.Picture:
+            await Pages(printstash).of_statistics(
+                _person(boss), 70, topic, TelegramPeriod.ALL_TIME
+            )
+            return pictures[-1]
+
+        return run
+
+    @pytest.fixture
+    def printed(self, db_session: Session):
+        vase = a_gcode_artifact(db_session, "Vase")
+
+        def build(count: int, *, days: int = 1, **fields: object) -> None:
+            ended = utcnow() - timedelta(days=days)
+            printer = build_printer(db_session)
+            for _ in range(count):
+                build_print_job(
+                    db_session,
+                    vase,
+                    printer=printer,
+                    started_at=ended - timedelta(hours=1),
+                    finished_at=ended,
+                    created_at=ended,
+                    **({"state": PrintJobState.COMPLETED} | fields),
+                )
+
+        return build
+
+    async def test_a_long_history_is_told_by_years(
+        self, printed, draw, work_engine
+    ) -> None:
+        printed(2, days=5 * 366)
+        printed(1)
+        _project(work_engine)
+
+        picture = await draw(TelegramTopic.OVERVIEW)
+
+        chart = picture.charts[0]
+        assert isinstance(chart, charts.Columns)
+        first, last = chart.columns[0], chart.columns[-1]
+        assert (int(last.label) - int(first.label)) == len(chart.columns) - 1 >= 5
+        assert sum(sum(column.parts) for column in chart.columns) == 3
+
+    async def test_the_printers_without_room_are_added_up(
+        self, printed, draw, work_engine
+    ) -> None:
+        for count in (9, 8, 7, 6, 5, 4, 3, 2, 1):
+            printed(count)
+        _project(work_engine)
+
+        picture = await draw(TelegramTopic.PRINTERS)
+
+        chart = picture.charts[0]
+        assert isinstance(chart, charts.Bars)
+        assert [bar.reading for bar in chart.bars] == list("98765433")
+        assert chart.bars[-1].name == "Others"
+
+    async def test_failures_say_which_printers_failed(
+        self, printed, draw, work_engine
+    ) -> None:
+        printed(2, state=PrintJobState.FAILED)
+        printed(1, state=PrintJobState.FAILED)
+        _project(work_engine)
+
+        picture = await draw(TelegramTopic.FAILURES)
+
+        where = picture.charts[1]
+        assert isinstance(where, charts.Bars)
+        assert [bar.reading for bar in where.bars] == ["2", "1"]
+
+    async def test_costs_add_up_what_the_prints_cost(
+        self, printed, draw, work_engine
+    ) -> None:
+        printed(2, cost=1.5)
+        _project(work_engine)
+
+        picture = await draw(TelegramTopic.COSTS)
+
+        assert picture.tiles[0].value.endswith("3.00")
+        assert isinstance(picture.charts[0], charts.Columns)
+
+    @pytest.mark.parametrize("topic", TelegramTopic)
+    async def test_a_topic_without_prints_says_so(
+        self, draw, work_engine, topic: TelegramTopic
+    ) -> None:
+        _project(work_engine)
+
+        picture = await draw(topic)
+
+        assert picture.tiles == []
+        assert [type(chart) for chart in picture.charts] == [charts.Note]
 
 
 class TestWithoutFigures:

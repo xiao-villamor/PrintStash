@@ -17,7 +17,7 @@ from app.db.models import (
 )
 from app.db.models.failure_alerts import DetectorKind, FailureSensitivity
 from app.modules.printing import cameras
-from app.modules.printing.failure_alerts.model import release
+from app.modules.printing.failure_alerts.model import jobs, release
 from tests.factories.failure_alerts import build_failure_detector
 from tests.fixtures.failure_model import failure_model as _failure_model  # noqa: F401
 
@@ -73,6 +73,49 @@ class TestInstallFailureModel:
         }
         assert state()["model"]["installation"] is None
         assert failure_model.release.installed
+
+    def test_says_how_far_the_download_is(
+        self, client, auth_headers, failure_model, work_engine, db_session, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(jobs, "REPORT_EVERY_S", 0)
+        asked = client.post(MODEL, headers=auth_headers)
+        assert asked.status_code == 202
+
+        work_engine.drain()
+
+        kind = select(Job.id).where(Job.kind == JobKind.PRINTING_FAILURE_MODEL)
+        job = db_session.exec(kind).one()
+        seen = client.get(f"/api/v1/jobs/{job}", headers=auth_headers).json()
+        assert seen["processed"] == seen["total"] == failure_model.release.size
+
+    @pytest.mark.parametrize("moment", ["downloading", "proving"])
+    def test_stops_when_it_is_cancelled(
+        self,
+        client,
+        auth_headers,
+        failure_model,
+        work_engine,
+        state,
+        db_session,
+        monkeypatch,
+        moment,
+    ) -> None:
+        client.post(MODEL, headers=auth_headers)
+        kind = select(Job.id).where(Job.kind == JobKind.PRINTING_FAILURE_MODEL)
+        job = db_session.exec(kind).one()
+
+        def cancel(*_arguments) -> list[float]:
+            client.post(f"/api/v1/jobs/{job}/cancel", headers=auth_headers)
+            return []
+
+        if moment == "downloading":
+            failure_model.before_reply = cancel
+        else:
+            monkeypatch.setattr(jobs.model_process, "confidences", cancel)
+
+        work_engine.drain()
+
+        assert state()["detector"] is None
 
     def test_asking_twice_downloads_once(
         self, client, auth_headers, failure_model, db_session

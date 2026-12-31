@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 from pathlib import Path
 
@@ -65,3 +66,61 @@ class TestPrivateWorkspace:
             workspace.private_workspace(),
         ):
             pytest.fail("no workspace can exist here")
+
+    def test_leaves_the_workspace_of_another_account_alone(
+        self, temporary: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        theirs = temporary / f"{workspace.PREFIX}theirs"
+        theirs.mkdir()
+        monkeypatch.setattr(os, "geteuid", lambda: theirs.stat().st_uid + 1)
+
+        with workspace.private_workspace():
+            assert theirs.is_dir()
+
+    def test_starts_again_when_a_cleaner_takes_the_new_folder(
+        self, temporary: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        make = tempfile.mkdtemp
+        made: list[str] = []
+
+        def taken_once(**options: str) -> str:
+            path = make(**options)
+            made.append(path)
+            if len(made) == 1:
+                Path(path).rmdir()
+            return path
+
+        monkeypatch.setattr(tempfile, "mkdtemp", taken_once)
+
+        with workspace.private_workspace() as private:
+            assert (len(made), str(private)) == (2, made[1])
+            assert private.is_dir()
+
+    def test_starts_again_when_the_folder_goes_while_it_is_claimed(
+        self, temporary: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        lock = workspace.fcntl.flock
+        claimed: list[Path] = []
+
+        def taken_once(descriptor: int, operation: int) -> None:
+            if not claimed:
+                [folder] = temporary.iterdir()
+                claimed.append(folder)
+                folder.rmdir()
+            lock(descriptor, operation)
+
+        monkeypatch.setattr(workspace.fcntl, "flock", taken_once)
+
+        with workspace.private_workspace() as private:
+            assert private.is_dir()
+            assert private != claimed[0]
+
+
+class TestWritePrivate:
+    def test_never_writes_over_an_existing_file(self, tmp_path: Path) -> None:
+        workspace.write_private(tmp_path / "source.toml", "first")
+
+        with pytest.raises(workspace.WorkspaceUnavailable):
+            workspace.write_private(tmp_path / "source.toml", "second")
+
+        assert (tmp_path / "source.toml").read_text() == "first"

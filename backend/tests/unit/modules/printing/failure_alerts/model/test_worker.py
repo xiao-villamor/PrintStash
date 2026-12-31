@@ -5,8 +5,10 @@ joining neighbouring boxes. Any other way moves its answers: weak evidence
 turns into an alert, or a failing print goes unnoticed.
 """
 
+import json
 import os
 import struct
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -19,7 +21,7 @@ from app.modules.printing.failure_alerts.model.worker import (
     distinct_confidences,
     serve,
 )
-from tests.fakes.failure_model import model_bytes
+from tests.fakes.failure_model import RED, jpeg_of, model_bytes
 
 LEFT = [0.1, 0.1, 0.5, 0.5]
 ALMOST_LEFT = [0.1, 0.1, 0.5, 0.52]
@@ -84,6 +86,20 @@ class TestDetect:
 
 
 class TestServe:
+    def test_answers_each_photo_in_turn(self, model) -> None:
+        reading, writing = os.pipe()
+        for photo in (b"not a photo", jpeg_of(RED)):
+            os.write(writing, struct.pack("!I", len(photo)) + photo)
+        os.close(writing)
+        answers = BytesIO()
+
+        with os.fdopen(reading, "rb", buffering=0) as source:
+            serve(source, answers, model)
+
+        unreadable, seen = map(json.loads, answers.getvalue().splitlines())
+        assert unreadable == {"unreadable": True}
+        assert seen == {"confidences": [pytest.approx(1.0, abs=0.02)]}
+
     def test_leaves_when_no_photo_arrives(self, model, monkeypatch) -> None:
         monkeypatch.setattr(worker, "IDLE_SECONDS", 0.05)
         reading, writing = os.pipe()
