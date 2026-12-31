@@ -23,6 +23,7 @@ from app.db.models import (
 )
 from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
+from app.modules.printing.print_durations import elapsed_seconds
 from app.modules.printing.sent_files import is_print
 from app.schemas.print_history_statistics import LeftOutPrintReason
 
@@ -70,6 +71,17 @@ class DashboardPrint(NamedTuple):
     material_type: str | None
     material_brand: str | None
     estimated_time_s: int | None
+    started_at: datetime | None
+    finished_at: datetime | None
+
+    @property
+    def observed_duration_s(self) -> int | None:
+        """The recorded duration, else the time from start to finish of a print."""
+        if self.actual_duration_s is not None:
+            return self.actual_duration_s
+        if self.state is not PrintJobState.COMPLETED:
+            return None
+        return elapsed_seconds(self.started_at, self.finished_at)
 
 
 def _came_out_bad(*reported: PrintJobState) -> ColumnElement[bool]:
@@ -177,6 +189,10 @@ def confirmed_terminal_print() -> ColumnElement[bool]:
 
 def _terminal_prints():
     """Every confirmed print and its owners, whether or not those owners are live."""
+    return _ended_jobs().where(confirmed_terminal_print())
+
+
+def _ended_jobs():
     return (
         select(
             col(PrintJob.id),
@@ -197,7 +213,7 @@ def _terminal_prints():
         )
         .outerjoin(Collection, col(Collection.id) == Model.collection_id)
         .outerjoin(Printer, col(Printer.id) == PrintJob.printer_id)
-        .where(live(PrintJob), confirmed_terminal_print())
+        .where(live(PrintJob))
     )
 
 
@@ -226,4 +242,31 @@ def live_terminal_prints():
     """Read the fields shared by the snapshot and incremental report."""
     return _terminal_prints().where(
         live(File), live(Model), live(Collection), live(Printer)
+    )
+
+
+def live_print_facts():
+    """The live terminal prints, and the dispatches that never became one.
+
+    A job whose dispatch the printer refused printed nothing, so it has neither
+    an outcome nor a time to count it by. It keeps when its dispatch ended.
+    """
+    jobs = _ended_jobs()
+    printed = confirmed_terminal_print()
+    dispatched = col(PrintJob.state).in_(TERMINAL_STATES) & (
+        col(PrintJob.dispatch_attempts) > 0
+    )
+    columns = jobs.selected_columns
+    ended_at = func.coalesce(col(PrintJob.finished_at), col(PrintJob.created_at))
+    return jobs.with_only_columns(
+        columns.id,
+        columns.printer_id,
+        columns.printer_name,
+        case((printed, ended_at)).label("occurred_at"),
+        case((printed, print_outcome())).label("state"),
+        columns.filament_g,
+        columns.cost,
+        case((dispatched, ended_at)).label("dispatch_ended_at"),
+    ).where(
+        printed | dispatched, live(File), live(Model), live(Collection), live(Printer)
     )

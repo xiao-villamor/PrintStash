@@ -22,6 +22,10 @@ import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError } from "@/lib/errors";
 import { usePrinters } from "@/lib/queries";
 import { isDispatchDestination } from "@/lib/printer-providers";
+import { queueHoldLabel } from "@/lib/queue-holds";
+import { OUTCOME_LABELS } from "@/features/printers/outcomes";
+import { printErrorText } from "@/features/printers/print-error";
+import { blockedReasonText, waitingForPrinter } from "@/features/printers/routing-hold";
 import { requestKey } from "@/lib/request-key";
 import { modelDetailOptions } from "@/features/library/model-detail";
 import { multipartDetailOptions } from "@/features/library/multipart";
@@ -80,7 +84,7 @@ export default function MultipartBuildsPage(): React.ReactNode {
   return id ? (
     <BuildDetail key={id} id={Number(id)} />
   ) : (
-    <BuildList key={search.get("multipart") ?? "history"} />
+    <BuildList key={`${search.get("multipart")}/${search.get("set")}`} />
   );
 }
 
@@ -90,19 +94,22 @@ function BuildList() {
   const { t } = useI18n();
   const search = useSearchParams();
   const compositionId = Number(search.get("multipart"));
-  const [archived, setArchived] = useState(false);
+  const setId = compositionId > 0 ? compositionId : Number(search.get("set"));
+  const multipartModelId = setId > 0 ? setId : null;
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [offset, setOffset] = useState(0);
   const [nameDraft, setName] = useState<string | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<number | null>(null);
   const [error, setError] = useState<MessageKey | null>(null);
-  const history = useQuery(buildListOptions(archived, offset));
-  const composition = useQuery(multipartDetailOptions(compositionId > 0 ? compositionId : null));
+  const history = useQuery(buildListOptions({ includeArchived, multipartModelId, offset }));
+  const composition = useQuery(multipartDetailOptions(multipartModelId));
   const commands = useBuildCommands();
   const name = nameDraft ?? composition.data?.name ?? "";
   const rows = denied(history.error) ? [] : (history.data ?? []);
-  const readError = history.error ?? composition.error;
+  const readError = history.error ?? (compositionId > 0 ? composition.error : null);
+  const scopeName = composition.isError ? rows[0]?.composition_name : composition.data?.name;
   const displayedError = error ?? (readError ? errorKey(readError.message) : null);
   const chooseSet = (
     <Button asChild>
@@ -117,15 +124,15 @@ function BuildList() {
         description={
           <>
             {t("build.help")}
-            {compositionId <= 0 && rows.length > 0 && (
+            {multipartModelId === null && rows.length > 0 && (
               <span className="block">{t("build.startHelp")}</span>
             )}
           </>
         }
         actions={
-          compositionId > 0 ? (
+          multipartModelId !== null ? (
             <Button asChild variant="outline">
-              <Link href={`/multipart-models/${compositionId}`}>
+              <Link href={`/multipart-models/${multipartModelId}`}>
                 <ArrowLeft className="h-4 w-4" />
                 {t("build.backToSet")}
               </Link>
@@ -296,13 +303,25 @@ function BuildList() {
         )}
         <section aria-label={t("build.history")}>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/30 p-3">
-            <h2 className="text-sm font-semibold px-1">{t("build.history")}</h2>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-1">
+              <h2 className="text-sm font-semibold">{t("build.history")}</h2>
+              {scopeName !== undefined && (
+                <p className="min-w-0 text-sm text-muted-foreground wrap-anywhere">
+                  {`${t("build.sourceSet")}: ${scopeName}`}
+                </p>
+              )}
+              {multipartModelId !== null && compositionId <= 0 && (
+                <Link className="text-sm text-primary underline" href="/builds">
+                  {uiText("Clear filters")}
+                </Link>
+              )}
+            </div>
             <div className="flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox
-                  checked={archived}
+                  checked={includeArchived}
                   onChange={(value) => {
-                    setArchived(value === true);
+                    setIncludeArchived(value === true);
                     setOffset(0);
                   }}
                 />
@@ -313,7 +332,7 @@ function BuildList() {
                 variant="outline"
                 onClick={() => {
                   void history.refetch();
-                  if (compositionId > 0) void composition.refetch();
+                  if (multipartModelId !== null) void composition.refetch();
                 }}
               >
                 <RefreshCw className="h-4 w-4" aria-hidden />
@@ -332,8 +351,8 @@ function BuildList() {
               <EmptyState
                 icon={MultipartSet}
                 title={t("build.empty")}
-                description={t(archived ? "build.archivedEmptyHelp" : "build.emptyHelp")}
-                action={!archived && compositionId <= 0 ? chooseSet : undefined}
+                description={t(includeArchived ? "build.archivedEmptyHelp" : "build.emptyHelp")}
+                action={!includeArchived && multipartModelId === null ? chooseSet : undefined}
                 className="py-14"
               />
             ) : null
@@ -420,6 +439,7 @@ function BuildDetail({ id }: { id: number }) {
   const [copyName, setCopyName] = useState("");
   const [copyId, setCopyId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState<"duplicate" | "archive" | null>(null);
   const readError = detail.error ?? printerQuery.error;
   const displayedError = error ?? (readError ? errorKey(readError.message) : null);
   const mutate = async (operation: () => Promise<MultipartBuild>): Promise<boolean> => {
@@ -492,6 +512,8 @@ function BuildDetail({ id }: { id: number }) {
               build={build}
               part={part}
               printers={printers}
+              printersLoaded={printerQuery.data !== undefined && !denied(printerQuery.error)}
+              fleet={denied(printerQuery.error) ? [] : (printerQuery.data ?? [])}
               disabled={busy || !canEdit || !!build.archived_at}
               mutate={mutate}
             />
@@ -506,6 +528,7 @@ function BuildDetail({ id }: { id: number }) {
                     event.preventDefault();
                     if (!commands.isCurrent()) return;
                     setBusy(true);
+                    setSaving("duplicate");
                     setError(null);
                     void commands
                       .run(() => duplicateMultipartBuild(id, copyName))
@@ -519,7 +542,9 @@ function BuildDetail({ id }: { id: number }) {
                         },
                       )
                       .finally(() => {
-                        if (commands.isCurrent()) setBusy(false);
+                        if (!commands.isCurrent()) return;
+                        setBusy(false);
+                        setSaving(null);
                       });
                   })
                 }
@@ -534,18 +559,27 @@ function BuildDetail({ id }: { id: number }) {
                       onChange={(event) => setCopyName(event.target.value)}
                     />
                   </FormField>
-                  <Button loading={busy} type="submit" variant="outline">
+                  <Button
+                    loading={saving === "duplicate"}
+                    disabled={busy}
+                    type="submit"
+                    variant="outline"
+                  >
                     {t("build.duplicate")}
                   </Button>
                 </FieldErrors>
               </form>
               <p className="text-sm text-muted-foreground">{t("build.duplicateHelp")}</p>
               <Button
+                loading={saving === "archive"}
                 disabled={busy}
                 variant="outline"
-                onClick={() =>
-                  void mutate(() => archiveMultipartBuild(id, build.version, !build.archived_at))
-                }
+                onClick={() => {
+                  setSaving("archive");
+                  void mutate(() =>
+                    archiveMultipartBuild(id, build.version, !build.archived_at),
+                  ).finally(() => setSaving(null));
+                }}
               >
                 {t(build.archived_at ? "build.unarchive" : "build.archive")}
               </Button>
@@ -561,12 +595,16 @@ function BuildPart({
   build,
   part,
   printers,
+  printersLoaded,
+  fleet,
   disabled,
   mutate,
 }: {
   build: MultipartBuild;
   part: MultipartBuildPart;
   printers: PrinterRead[];
+  printersLoaded: boolean;
+  fleet: PrinterRead[];
   disabled: boolean;
   mutate: (operation: () => Promise<MultipartBuild>) => Promise<boolean>;
 }) {
@@ -674,6 +712,7 @@ function BuildPart({
         build={build}
         part={part}
         printers={printers}
+        printersLoaded={printersLoaded}
         disabled={disabled}
         mutate={mutate}
       />
@@ -685,6 +724,7 @@ function BuildPart({
               key={attempt.id}
               buildId={build.id}
               attempt={attempt}
+              printer={fleet.find((printer) => printer.id === attempt.job?.printer_id)}
               disabled={disabled}
               mutate={mutate}
             />
@@ -695,14 +735,92 @@ function BuildPart({
   );
 }
 
+const ENDED: ReadonlySet<MultipartBuildAttempt["state"]> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "unavailable",
+]);
+
+function attemptHref({ job, job_id, state }: MultipartBuildAttempt, printer?: PrinterRead) {
+  if (!job || job_id === null) return null;
+  if (!ENDED.has(state)) return `/printers?tab=queue&job=${job_id}`;
+  return printer ? `/printers/${printer.id}?tab=jobs&job=${job_id}` : null;
+}
+
+function attemptCause({ job, state }: MultipartBuildAttempt, printer?: PrinterRead) {
+  if (!job) return null;
+  if (state === "failed") return job.error && printErrorText(job.error);
+  if (state !== "queued") return null;
+  if (job.hold_reason) return queueHoldLabel(job.hold_reason);
+  return (
+    waitingForPrinter(job.blocked_reason, printer)?.title ??
+    (job.blocked_reason && blockedReasonText(job.blocked_reason, printer?.status))
+  );
+}
+
+function AttemptSummary({
+  attempt,
+  printer,
+}: {
+  attempt: MultipartBuildAttempt;
+  printer: PrinterRead | undefined;
+}) {
+  useUiLocale();
+  const { t } = useI18n();
+  const { job, state } = attempt;
+  const name = t("build.attempt", { id: String(attempt.historical_job_id) });
+  const href = attemptHref(attempt, printer);
+  const cause = attemptCause(attempt, printer);
+  return (
+    <div className="min-w-0 grow basis-60 space-y-1">
+      <p className="flex flex-wrap gap-x-2 text-sm font-medium">
+        {href ? (
+          <Link className="text-primary underline" href={href}>
+            {name}
+          </Link>
+        ) : (
+          <span>{name}</span>
+        )}
+        <span>
+          {state === "unavailable" ? t("build.unavailable") : uiText(OUTCOME_LABELS[state])}
+        </span>
+      </p>
+      {job && (
+        <p className="text-sm wrap-anywhere">
+          {[printer?.name ?? job.printer_name ?? uiText("Unassigned"), job.target_group]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
+      {cause && (
+        <p
+          className={
+            state === "failed"
+              ? "text-sm wrap-anywhere text-destructive"
+              : "text-sm wrap-anywhere text-warning"
+          }
+        >
+          {cause}
+        </p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        {t("build.planned", { count: String(attempt.planned_units) })}
+      </p>
+    </div>
+  );
+}
+
 function Result({
   buildId,
   attempt,
+  printer,
   disabled,
   mutate,
 }: {
   buildId: number;
   attempt: MultipartBuildAttempt;
+  printer: PrinterRead | undefined;
   disabled: boolean;
   mutate: (operation: () => Promise<MultipartBuild>) => Promise<boolean>;
 }) {
@@ -715,18 +833,9 @@ function Result({
     key: string;
   } | null>(null);
   const valid = draft?.valid ?? attempt.valid_units ?? attempt.suggested_valid_units;
-  const changed = draft !== null && draft.base.version !== attempt.version;
-  const terminal = ["completed", "failed", "cancelled", "unavailable"].includes(attempt.state);
-  const stateKey: MessageKey =
-    attempt.state === "completed"
-      ? "build.jobCompleted"
-      : attempt.state === "failed"
-        ? "build.jobFailed"
-        : attempt.state === "cancelled"
-          ? "build.jobCancelled"
-          : attempt.state === "unavailable"
-            ? "build.unavailable"
-            : "build.jobActive";
+  const [saving, setSaving] = useState(false);
+  const changed = !saving && draft !== null && draft.base.version !== attempt.version;
+  const terminal = ENDED.has(attempt.state);
   return (
     <form
       {...validation.formProps}
@@ -738,6 +847,7 @@ function Result({
           if (disabled || changed) return;
           const submitted = draft ?? { base: attempt, valid, key: requestKey() };
           setDraft(submitted);
+          setSaving(true);
           void mutate(() =>
             confirmBuildResult(buildId, attempt.id, {
               version: submitted.base.version,
@@ -746,19 +856,13 @@ function Result({
             }),
           ).then((confirmed) => {
             if (confirmed) setDraft(null);
+            setSaving(false);
           });
         })
       }
     >
       <FieldErrors errors={validation.errors}>
-        <div className="grow">
-          <p className="text-sm font-medium">
-            {t("build.attempt", { id: String(attempt.historical_job_id) })} · {t(stateKey)}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {t("build.planned", { count: String(attempt.planned_units) })}
-          </p>
-        </div>
+        <AttemptSummary attempt={attempt} printer={printer} />
         {terminal && (
           <>
             <FormField label={t("build.valid")} htmlFor={`build-valid-${attempt.id}`}>
@@ -797,7 +901,7 @@ function Result({
                 </Button>
               </div>
             )}
-            <Button type="submit" variant="outline" disabled={disabled || changed}>
+            <Button type="submit" variant="outline" loading={saving} disabled={disabled || changed}>
               {t(attempt.valid_units === null ? "build.confirm" : "build.correct")}
             </Button>
           </>

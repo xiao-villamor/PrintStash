@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import {
@@ -18,10 +18,15 @@ import { formatDuration, formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { getSessionVersion } from "@/lib/session-transport";
+import type { PrintJobRead } from "@/types";
 import { expenseText as text } from "../expense-lines/text";
+import { printDuration } from "../print-duration";
+import { printErrorText } from "../print-error";
 import { EnergyDetails, Facts, ReceiptDetails } from "./details";
 import { receiptReadError, receiptState, recordedDate } from "./presentation";
 import { ReceiptEditor } from "./receipt-editor";
+
+type EarlierTarget = NonNullable<PrintJobRead["earlier_attempts"]>[number];
 
 const outcomes = {
   queued: "Queued",
@@ -274,14 +279,46 @@ function PublicEnergy({ scope, attemptId }: { scope: string; attemptId: number }
   );
 }
 
+function EarlierTargets({ targets }: { targets: readonly EarlierTarget[] }) {
+  const id = useId();
+  return (
+    <section className="grid gap-2">
+      <h3 id={id} className="text-base font-semibold">
+        {uiText("attempts.earlierTitle")}
+      </h3>
+      <ul aria-labelledby={id} className="divide-y divide-border rounded-md border border-border">
+        {targets.map((target) => (
+          <li key={`${target.printer_id}-${target.failed_at}`} className="grid gap-0.5 p-3 text-sm">
+            <span className="flex flex-wrap justify-between gap-x-4 gap-y-1">
+              <span className="font-medium wrap-anywhere">
+                {target.printer_name ?? uiText("Printer")}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {recordedDate(target.failed_at)}
+              </span>
+            </span>
+            <span className="text-muted-foreground wrap-anywhere">
+              {target.error === null
+                ? uiText("queue.failureUnknown")
+                : printErrorText(target.error)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function JobAttempts({
   jobId,
+  triedBefore,
   scope,
   admin,
   onBusy,
   busy,
 }: {
   jobId: number;
+  triedBefore: boolean;
   scope: string;
   admin: boolean;
   onBusy: (busy: boolean) => void;
@@ -297,6 +334,7 @@ function JobAttempts({
   });
   const attempts = query.data?.pages.flatMap((page) => page.items) ?? [];
   const attempt = attempts.find((item) => item.id === selected);
+  const elapsed = attempt ? printDuration(attempt) : null;
   const paginationFailed = query.isFetchNextPageError;
   return (
     <ReadStatus
@@ -305,7 +343,7 @@ function JobAttempts({
       retry={() => void query.refetch()}
     >
       {attempts.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{text("attempts.none")}</p>
+        !triedBefore && <p className="text-sm text-muted-foreground">{text("attempts.none")}</p>
       ) : (
         <div className="grid gap-5 lg:grid-cols-4">
           <div className="grid content-start gap-3">
@@ -353,9 +391,7 @@ function JobAttempts({
                     [uiText("Finished"), recordedDate(attempt.finished_at)],
                     [
                       uiText("Duration"),
-                      attempt.actual_duration_s === null
-                        ? uiText("Not recorded")
-                        : formatDuration(attempt.actual_duration_s),
+                      elapsed === null ? uiText("Not recorded") : formatDuration(elapsed),
                     ],
                     [
                       text("Plate index"),
@@ -385,12 +421,14 @@ function JobAttempts({
 
 function AttemptHistoryDialog({
   jobId,
+  earlier,
   scope,
   admin,
   open,
   onClose,
 }: {
   jobId: number;
+  earlier: readonly EarlierTarget[];
   scope: string;
   admin: boolean;
   open: boolean;
@@ -407,13 +445,29 @@ function AttemptHistoryDialog({
       className="max-w-5xl"
     >
       {open && (
-        <JobAttempts jobId={jobId} scope={scope} admin={admin} onBusy={setBusy} busy={busy} />
+        <div className="grid gap-5">
+          {earlier.length > 0 && <EarlierTargets targets={earlier} />}
+          <JobAttempts
+            jobId={jobId}
+            triedBefore={earlier.length > 0}
+            scope={scope}
+            admin={admin}
+            onBusy={setBusy}
+            busy={busy}
+          />
+        </div>
       )}
     </Modal>
   );
 }
 
-export function AttemptHistoryAction({ jobId }: { jobId: number }) {
+export function AttemptHistoryAction({
+  jobId,
+  earlier = [],
+}: {
+  jobId: number;
+  earlier?: readonly EarlierTarget[];
+}) {
   useUiLocale();
   const { user } = useAuth();
   const version = useSyncExternalStore(onAuthChange, getSessionVersion, () => 0);
@@ -429,6 +483,7 @@ export function AttemptHistoryAction({ jobId }: { jobId: number }) {
       <AttemptHistoryDialog
         key={target}
         jobId={jobId}
+        earlier={earlier}
         scope={scope}
         admin={user.is_superuser}
         open={opened === target}

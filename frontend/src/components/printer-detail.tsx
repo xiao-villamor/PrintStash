@@ -117,6 +117,7 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
   const commands = usePrinterCommands({
     printerId,
     auth,
+    printRun: telemetry.run,
     beginRequest: connection.beginRequest,
   });
   const inventory = usePrinterFileInventory(printerId, auth, connection);
@@ -124,6 +125,7 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
     printerId,
     printer,
     telemetry,
+    bedHeld: work.unreleased,
     auth,
     connection,
     onStarted: () => tabs.open("status"),
@@ -230,7 +232,12 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
         {tabs.active === "jobs" && (
           <div className="space-y-4">
             <PrintInsights printerId={printerId} />
-            <StableJobHistory printer={printer} jobs={jobs} files={files} />
+            <StableJobHistory
+              printer={printer}
+              jobs={jobs}
+              files={files}
+              canViewPhotos={cameras.catalog !== undefined}
+            />
           </div>
         )}
         {tabs.active === "config" && (

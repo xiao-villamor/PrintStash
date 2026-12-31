@@ -4,7 +4,8 @@ This feature shipped in 0.14.0.
 
 Manufacturing is reached from a Multipart Model's **Create build** or **Build
 history** links. It is no longer a destination in the general navigation.
-History remains available to viewers; creating runs requires edit access.
+Opening **Build history** from a set shows that set’s runs. Clear the filter to
+see other sets. Viewers can inspect history. Creating runs requires edit access.
 Existing build URLs, saved runs and their results remain available.
 
 Choose **New multipart set** in the library to name a set and select its initial
@@ -89,6 +90,13 @@ checks and durable request IDs so a repeated request cannot double-count output.
 
 Build access follows the original collection's permissions. Queuing also requires
 access to the selected Model and permission to print on the selected printer.
-Automatic routing is available to administrators. Archiving keeps history;
-unarchive a build to edit it again. Duplicating copies its configuration with no
+Administrators can route parts automatically across the fleet or limit a part to
+one printer group. A saved plan keeps the group when you reopen or duplicate
+the build. If all the printers in a saved group only report their status,
+the plan keeps the group selected and explains why you cannot queue the job.
+Choose another destination or enable sending on a printer in the group.
+When suitable printers are busy, queued jobs wait within the selected group.
+
+Select **Show archived builds** to see archived runs alongside active ones.
+Restore a build from the archive to edit it again. Duplicating copies its configuration with no
 jobs or confirmed output. Database backups include build history and confirmations.

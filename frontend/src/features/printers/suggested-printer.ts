@@ -5,15 +5,27 @@ function takesJobs(printer: PrinterRead) {
   return !printer.drain_mode && !printer.start_block;
 }
 
+function preferred(printers: readonly PrinterRead[]): PrinterRead | undefined {
+  return printers.find((printer) => printer.is_default) ?? printers[0];
+}
+
 /**
- * The printer a queue draft starts from: one that can print now, the default
- * one first, then one that will take the job later.
+ * The printer a file goes to now unless a person chooses: a ready one, then a busy
+ * one. None when every printer is out of service.
  */
-export function suggestPrinter(printers: readonly PrinterRead[]): PrinterRead | undefined {
+export function suggestSendPrinter(printers: readonly PrinterRead[]): PrinterRead | undefined {
   const open = printers.filter(takesJobs);
-  const ready = open.filter((printer) => printer.status === "ready");
-  const candidates = ready.length > 0 ? ready : open.length > 0 ? open : printers;
-  return candidates.find((printer) => printer.is_default) ?? candidates[0];
+  return (
+    preferred(open.filter(({ status }) => status === "ready")) ??
+    preferred(open.filter(({ status }) => status === "printing" || status === "paused"))
+  );
+}
+
+/** The printer a queue draft starts from: one that can print, then one that will later. */
+export function suggestPrinter(printers: readonly PrinterRead[]): PrinterRead | undefined {
+  return (
+    suggestSendPrinter(printers) ?? preferred(printers.filter(takesJobs)) ?? preferred(printers)
+  );
 }
 
 /**
@@ -32,7 +44,7 @@ export function openingPrinters(
     return { send: only, queue: only };
   }
   return {
-    send: mayChoose || available.length === 1 ? available[0] : undefined,
+    send: mayChoose || available.length === 1 ? suggestSendPrinter(available) : undefined,
     queue: suggestPrinter(available),
   };
 }

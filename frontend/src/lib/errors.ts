@@ -262,6 +262,7 @@ const ERROR_MESSAGES = {
     "A print start on this printer is not settled yet. Wait for it or resolve it in the queue, then change the integration.",
   printer_busy:
     "This printer is busy with a print or needs attention. Finish or clear that before starting another.",
+  bed_release_required: "printer.releaseBedBeforeStart",
   printer_did_not_answer:
     "The printer did not answer, so nothing was started. Check its connection, then try again.",
   printer_not_idle: "Wait until the printer is idle to use this control.",

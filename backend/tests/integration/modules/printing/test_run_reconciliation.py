@@ -25,7 +25,7 @@ from sqlalchemy import cast as sql_cast
 from sqlmodel import Session, col, delete, select, update
 
 from app.core.config import settings
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     FailureCategory,
     File,
@@ -1555,6 +1555,90 @@ class TestBedAfterAPrintStartedAtThePrinter:
         )
         assert self._gates(watched) == [OperatorGateState.NOT_REQUIRED] * 2
 
+    @pytest.fixture
+    def waiting(self, running):
+        """A print that ended an hour ago, with what the operator said of its bed."""
+
+        def _waiting(printer: Printer, gate: OperatorGateState) -> PrintJob:
+            ended = utcnow() - timedelta(hours=1)
+            return running(
+                printer,
+                state=PrintJobState.COMPLETED,
+                source="vault",
+                started_at=ended - timedelta(hours=1),
+                finished_at=ended,
+                operator_gate_state=gate,
+            )
+
+        return _waiting
+
+    @pytest.mark.parametrize("ending", ["complete", "cancelled", "error"])
+    def test_one_bed_waits_for_one_release(
+        self, hub: PrinterHub, printer: Printer, waiting, ending: str
+    ) -> None:
+        waiting(printer, OperatorGateState.PENDING)
+
+        for state in ("printing", ending):
+            hub._sync_active_job_db(printer.id, state, "next.gcode", 0.5, {})
+
+        assert self._gates(printer) == [
+            OperatorGateState.NOT_REQUIRED,
+            OperatorGateState.PENDING,
+        ]
+
+    def test_a_later_print_that_vanishes_takes_over_the_release(
+        self, hub: PrinterHub, printer: Printer, waiting
+    ) -> None:
+        waiting(printer, OperatorGateState.PENDING)
+        hub._sync_active_job_db(printer.id, "printing", "next.gcode", 0.5, {})
+
+        hub._sync_active_job_db(printer.id, "standby", None, 0.0, {})
+
+        assert self._gates(printer) == [
+            OperatorGateState.NOT_REQUIRED,
+            OperatorGateState.PENDING,
+        ]
+
+    @pytest.mark.parametrize(
+        "gate", [OperatorGateState.HELD, OperatorGateState.RELEASED]
+    )
+    def test_a_later_print_keeps_what_the_operator_decided(
+        self, hub: PrinterHub, printer: Printer, waiting, gate: OperatorGateState
+    ) -> None:
+        waiting(printer, gate)
+
+        for state in ("printing", "complete"):
+            hub._sync_active_job_db(printer.id, state, "next.gcode", 0.5, {})
+
+        assert self._gates(printer) == [gate, OperatorGateState.PENDING]
+
+    def test_a_later_print_that_asks_nothing_leaves_the_release_waiting(
+        self, hub: PrinterHub, printer: Printer, waiting, db_session: Session
+    ) -> None:
+        waiting(printer, OperatorGateState.PENDING)
+        printer.operator_release_required = False
+        db_session.add(printer)
+        db_session.commit()
+
+        for state in ("printing", "complete"):
+            hub._sync_active_job_db(printer.id, state, "next.gcode", 0.5, {})
+
+        assert self._gates(printer) == [
+            OperatorGateState.PENDING,
+            OperatorGateState.NOT_REQUIRED,
+        ]
+
+    def test_a_print_on_another_printer_leaves_the_release_waiting(
+        self, hub: PrinterHub, printer: Printer, make_printer: MakePrinter, waiting
+    ) -> None:
+        waiting(printer, OperatorGateState.PENDING)
+        other = make_printer(operator_release_required=True)
+
+        for state in ("printing", "complete"):
+            hub._sync_active_job_db(other.id, state, "next.gcode", 0.5, {})
+
+        assert self._gates(printer) == [OperatorGateState.PENDING]
+
     def test_a_print_first_seen_already_ended_asks_nothing(
         self, hub: PrinterHub, printer: Printer
     ) -> None:
@@ -2253,3 +2337,124 @@ class TestRunOutsideHistory:
             await report(printer, "printing", **run)
 
         assert hub._job_sync_breakers == {}
+
+
+class TestEndNobodyWatched:
+    """A print that ended while PrintStash was away ended before it came back."""
+
+    AWAY = timedelta(hours=2)
+    PRINTED = timedelta(minutes=30)
+
+    @pytest.fixture
+    def left(self, running):
+        """A print PrintStash last heard of when it had just begun."""
+
+        def _left(printer: Printer, **overrides: Any) -> PrintJob:
+            began = utcnow() - self.AWAY
+            return running(
+                printer, **{"started_at": began, "updated_at": began, **overrides}
+            )
+
+        return _left
+
+    @pytest.mark.parametrize("ending", ["complete", "cancelled", "error"])
+    @pytest.mark.parametrize("clock", [-6, 0, 6])
+    def test_it_ended_when_the_printer_had_counted_its_time(
+        self, hub: PrinterHub, make_printer: MakePrinter, left, clock: int, ending: str
+    ) -> None:
+        """The hour the printer shows can be wrong, the seconds it counted are not."""
+        printer = make_printer()
+        shown = utcnow() - self.AWAY + timedelta(hours=clock)
+        job = left(printer, provider_job_id="00001A", provider_started_at=shown)
+
+        hub._sync_active_job_db(
+            printer.id,
+            ending,
+            FILE,
+            1.0,
+            {
+                "run_id": "00001A",
+                "run_started_at": shown.replace(tzinfo=UTC).timestamp(),
+                "total_duration": self.PRINTED.total_seconds(),
+            },
+        )
+
+        [ended] = _recorded_on(printer)
+        assert ended.finished_at == job.started_at + self.PRINTED
+
+    def test_it_never_ended_before_it_was_last_seen(
+        self, hub: PrinterHub, make_printer: MakePrinter, left
+    ) -> None:
+        printer = make_printer()
+        seen = utcnow() - timedelta(minutes=20)
+        left(printer, updated_at=seen)
+
+        hub._sync_active_job_db(
+            printer.id,
+            "complete",
+            FILE,
+            1.0,
+            {"total_duration": self.PRINTED.total_seconds()},
+        )
+
+        [ended] = _recorded_on(printer)
+        assert ensure_utc(ended.finished_at) == seen
+
+    @pytest.mark.parametrize(
+        "stats",
+        [
+            pytest.param({}, id="no-duration"),
+            pytest.param({"total_duration": 86_400.0}, id="longer-than-away"),
+        ],
+    )
+    def test_it_ended_by_the_report_when_nothing_tells_more(
+        self, hub: PrinterHub, make_printer: MakePrinter, left, stats
+    ) -> None:
+        printer = make_printer()
+        left(printer)
+        before = utcnow()
+
+        hub._sync_active_job_db(printer.id, "complete", FILE, 1.0, stats)
+
+        [ended] = _recorded_on(printer)
+        assert before <= ensure_utc(ended.finished_at) <= utcnow()
+
+    @pytest.mark.asyncio
+    async def test_a_watched_end_is_the_moment_it_was_reported(
+        self, hub: PrinterHub, make_printer: MakePrinter, left
+    ) -> None:
+        printer = make_printer()
+        left(printer)
+        stats = {"filename": FILE, "total_duration": self.PRINTED.total_seconds()}
+        await hub._handle_status(
+            printer.id, {"print_stats": {"state": "printing", **stats}}
+        )
+        before = utcnow()
+
+        await hub._handle_status(
+            printer.id, {"print_stats": {"state": "complete", **stats}}
+        )
+
+        [ended] = _recorded_on(printer)
+        assert before <= ensure_utc(ended.finished_at) <= utcnow()
+
+    @pytest.mark.asyncio
+    async def test_an_end_heard_after_reconnecting_is_not_the_moment_it_was_reported(
+        self, hub: PrinterHub, make_printer: MakePrinter, left
+    ) -> None:
+        """The hub followed this print, but not when it ended."""
+        printer = make_printer()
+        left(printer)
+        stats = {"filename": FILE, "total_duration": self.PRINTED.total_seconds()}
+        await hub._handle_status(
+            printer.id, {"print_stats": {"state": "printing", **stats}}
+        )
+        [seen] = _recorded_on(printer)
+
+        await hub._provider_offline(printer.id, "connection lost")
+        await hub._handle_status(
+            printer.id, {"print_stats": {"state": "complete", **stats}}
+        )
+
+        [ended] = _recorded_on(printer)
+        assert ended.finished_at == seen.updated_at

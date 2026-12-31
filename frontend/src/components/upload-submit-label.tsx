@@ -10,7 +10,7 @@ export function NothingToUpload({ id, kind }: { id: string; kind: UploadMode }) 
   return (
     <p id={id} className="self-center text-xs text-muted-foreground">
       {kind === "bulk"
-        ? uiText("Add a model file to upload.")
+        ? uiText("uploads.bulkEmpty")
         : kind === "zip"
           ? uiText("Choose a ZIP archive to prepare.")
           : uiText("Choose a model or G-code file to upload.")}

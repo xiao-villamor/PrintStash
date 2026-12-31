@@ -63,6 +63,7 @@ from app.modules.printing import (
     print_notices,
     print_options,
     print_spools,
+    queue_context,
     queue_page,
     sent_files,
     spool_levels,
@@ -141,6 +142,7 @@ def _print_job_read(session: Session, job: PrintJob, reader: User) -> PrintJobRe
         review=job_outcomes.reviews_with_release(session, reader, [job]).get(
             stored_id(job)
         ),
+        context=queue_context.for_jobs(session, reader, [job])[stored_id(job)],
     )
 
 
@@ -151,11 +153,13 @@ def _job_item(
     selections: list[PrintJobFeedAssignment] | None = None,
     *,
     is_print: bool,
+    context: queue_context.QueueContextFields,
     stock_held: bool = False,
     review: PrintReviewFields | None = None,
 ) -> PrintJobRead:
     return PrintJobRead(
         **job_names.shown_names(job, file),
+        **context,
         progress=progress,
         is_print=is_print,
         stock_held=stock_held,
@@ -405,6 +409,7 @@ def get_queue(
     progress = job_progress.shown_progress(session, rows)
     printed = sent_files.prints_among(session, progress.keys())
     reviews = job_outcomes.reviews_with_release(session, current_user, rows)
+    contexts = queue_context.for_jobs(session, current_user, rows)
     return [
         _job_item(
             job,
@@ -412,6 +417,7 @@ def get_queue(
             files.get(job.file_id),
             assignments.get(stored_id(job)),
             is_print=stored_id(job) in printed,
+            context=contexts[stored_id(job)],
             stock_held=job.id in held,
             review=reviews.get(stored_id(job)),
         )
@@ -643,6 +649,7 @@ async def create_batch(
     files = job_names.job_files(session, current_user, jobs)
     progress = job_progress.shown_progress(session, jobs)
     printed = sent_files.prints_among(session, progress.keys())
+    contexts = queue_context.for_jobs(session, current_user, jobs)
     return PrintBatchRead(
         **batch.model_dump(),
         jobs=[
@@ -652,6 +659,7 @@ async def create_batch(
                 files.get(job.file_id),
                 assignments.get(stored_id(job)),
                 is_print=stored_id(job) in printed,
+                context=contexts[stored_id(job)],
                 stock_held=job.id in held,
             )
             for job in jobs

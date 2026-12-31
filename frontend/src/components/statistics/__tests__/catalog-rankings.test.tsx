@@ -119,7 +119,7 @@ describe("CatalogRankings", () => {
     renderRankings();
 
     const table = await rankingTable("Printer workload");
-    expect(firstRow(table)).toMatch(/Voron.*3.*75%.*0\.4 kg/);
+    expect(firstRow(table)).toMatch(/Voron.*3.*75%.*400 g/);
   });
 
   it("ranks materials by weight, with their brand", async () => {
@@ -127,6 +127,31 @@ describe("CatalogRankings", () => {
 
     const table = await rankingTable("Filament usage");
     expect(firstRow(table)).toMatch(/PETG.*Sunlu.*1\.5 kg/);
+  });
+
+  it("reads small weights in grams", async () => {
+    renderRankings({
+      [`${METRICS}/monthly_printer_totals`]: report(
+        [
+          {
+            keys: { printer_id: 1, bucket: "2026-11-01" },
+            n: 1,
+            values: measured({ completed: 1, failed: 0, filament_g: 0.72 }),
+          },
+        ],
+        { printers: { "1": "Voron" } },
+      ),
+      [`${METRICS}/material_consumption`]: report([
+        {
+          keys: { material_type: "PETG", material_brand: "Sunlu" },
+          n: 1,
+          values: measured({ filament_kg: 0.0014316 }),
+        },
+      ]),
+    });
+
+    expect(firstRow(await rankingTable("Printer workload"))).toMatch(/Voron.*0\.72 g/);
+    expect(firstRow(await rankingTable("Filament usage"))).toMatch(/PETG.*1\.43 g/);
   });
 
   it("names collections with their print totals", async () => {

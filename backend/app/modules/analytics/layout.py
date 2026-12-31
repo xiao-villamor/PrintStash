@@ -71,8 +71,9 @@ THERMAL_COLUMNS = (
 )
 
 # One terminal print_jobs row, keyed by id. Metadata and the thermal summary
-# contribute at most one row each. A null state marks a tombstone; the nullable
-# physical payload can represent it without manufacturing values.
+# contribute at most one row each. A null state marks a tombstone, or a dispatch
+# that never became a print when ``dispatch_ended_at`` is set; the nullable
+# physical payload can represent both without manufacturing values.
 PRINT_FACT = (
     *IDENTITY_COLUMNS,
     integer("printer_id"),
@@ -119,6 +120,8 @@ PRINT_FACT = (
     measure("production_material_per_kg"),
     string("production_rate_currency"),
     string("failure_category"),
+    # Set for every job PrintStash dispatched. Without a state, nothing printed.
+    timestamp("dispatch_ended_at"),
 )
 
 # Coverage is counted in slots of this length, the interval every sample had

@@ -22,6 +22,7 @@ from app.modules.printing.costing import (
     job_metadata,
 )
 from app.modules.printing.expenses import budgets
+from app.modules.printing.print_durations import elapsed_seconds
 from app.schemas.production_costing import (
     BudgetPieceCosts,
     JobCostRates,
@@ -296,11 +297,11 @@ def finish_job_cost(job: PrintJob) -> None:
     estimated_time = seconds is None or rates.stopped_seconds > 0
     estimated_material = grams is None
     if seconds is None:
-        if job.state is PrintJobState.COMPLETED and rates.slicer_seconds is not None:
+        seconds = elapsed_seconds(job.started_at, job.finished_at)
+        if seconds is None and job.state is PrintJobState.COMPLETED:
             seconds = rates.slicer_seconds
-        elif job.started_at is not None and job.finished_at is not None:
-            elapsed = ensure_utc(job.finished_at) - ensure_utc(job.started_at)
-            seconds = max(0, int(elapsed.total_seconds()))
+        if seconds is None and None not in (job.started_at, job.finished_at):
+            seconds = 0
     if grams is None and rates.slicer_grams is not None:
         if job.state is PrintJobState.COMPLETED:
             grams = rates.slicer_grams

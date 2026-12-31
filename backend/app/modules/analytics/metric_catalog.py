@@ -53,6 +53,7 @@ class MetricSource(StrEnum):
     PRINT_JOB = "print_job"
     MODEL_PRINT_COUNTS = "model_print_counts"
     ARTIFACT = "artifact"
+    DISPATCH = "dispatch"
     FAILURE_INTERVAL = "failure_interval"
     MAINTENANCE = "maintenance"
     PRINTER_STATE_INTERVAL = "printer_state_interval"
@@ -246,7 +247,10 @@ METRICS: Mapping[MetricKind, MetricDefinition] = MappingProxyType(
             permission=MetricPermission.SUPERUSER,
         ),
         MetricKind.DISPATCH_RETRIES: _metric(
-            "retries", keys=("printer_id",), permission=MetricPermission.SUPERUSER
+            "retries",
+            source=MetricSource.DISPATCH,
+            keys=("printer_id",),
+            permission=MetricPermission.SUPERUSER,
         ),
         MetricKind.BETWEEN_FAILURES: _metric(
             "mean_prints",

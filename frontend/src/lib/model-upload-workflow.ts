@@ -7,7 +7,7 @@ import {
   uploadArtifact,
   type ArtifactUploadProgress,
 } from "@/lib/artifact-upload";
-import { bulkTargetCollection, type BulkItem } from "@/lib/bulk-upload";
+import { bulkTargetCollection, isGcodeFile, modelNameOf, type BulkItem } from "@/lib/bulk-upload";
 import { ApiError } from "@/lib/errors";
 import { fileDigest, type ConfirmedFiles } from "@/lib/known-files";
 import { uiMessage, type MessageDescriptor } from "@/lib/locale";
@@ -36,6 +36,10 @@ type ModelUpload = {
 } & ModelUploadFiles;
 
 export type ModelUploadFiles = { mesh: File; gcode: File | null } | { mesh: null; gcode: File };
+
+function independentUpload(file: File): ModelUploadFiles {
+  return isGcodeFile(file.name) ? { mesh: null, gcode: file } : { mesh: file, gcode: null };
+}
 
 async function waitForJob(
   session: number,
@@ -347,10 +351,6 @@ export async function runModelUpload(
   }
 }
 
-// Bulk: create one task per mesh upfront (so the whole queue is visible in
-// the task center), then process sequentially to avoid hammering the vault
-// with concurrent uploads. Each file becomes its own model — no G-code
-// linking, which is what keeps this distinct from the "Files" tab.
 /** Start one upload under a task of its own, and name that task. */
 export function startModelUpload(
   upload: ModelUpload,
@@ -410,9 +410,8 @@ export async function runBulkModelUpload(
       await runModelUpload(
         {
           taskId,
-          mesh: item.file,
-          gcode: null,
-          name: item.file.name.replace(/\.[^/.]+$/, ""),
+          ...independentUpload(item.file),
+          name: modelNameOf(item.file.name),
           collection: targetCollection,
           tagsForUpload,
           libraryId,

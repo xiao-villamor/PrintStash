@@ -1,7 +1,11 @@
-/** A queue draft must not start on a printer that cannot take it while another can. */
+/** An automatic destination must be able to take the print; otherwise a person chooses. */
 import { describe, expect, it } from "vitest";
 
-import { openingPrinters, suggestPrinter } from "@/features/printers/suggested-printer";
+import {
+  openingPrinters,
+  suggestPrinter,
+  suggestSendPrinter,
+} from "@/features/printers/suggested-printer";
 import { aPrinter } from "@/test-support/factories";
 
 const offline = aPrinter({ id: 1, status: "offline" });
@@ -15,11 +19,36 @@ const blocked = aPrinter({
   start_block: "bambu_several_nozzles_unsupported",
 });
 
+const printing = aPrinter({ id: 7, status: "printing" });
+const paused = aPrinter({ id: 8, status: "paused", is_default: true });
+const unknown = aPrinter({ id: 9, status: "unknown" });
+const faulty = aPrinter({ id: 10, status: "error" });
+
+describe("suggestSendPrinter", () => {
+  it.each([
+    ["the default when it is ready", [ready, defaultReady], 4],
+    ["a ready one before an offline default", [defaultOffline, ready], 3],
+    ["a ready one before a busy default", [paused, ready], 3],
+    ["a busy one before an offline default", [defaultOffline, printing], 7],
+    ["one that takes jobs before a stopped default", [drained, ready], 3],
+    ["one that can start before one that cannot", [blocked, ready], 3],
+    ["nothing when every printer is offline", [offline, defaultOffline], undefined],
+    ["nothing on a printer in an unknown state", [unknown], undefined],
+    ["nothing on a printer with an error", [faulty], undefined],
+    ["nothing on a printer that takes no new jobs", [drained], undefined],
+    ["nothing on a printer that cannot start prints", [blocked], undefined],
+    ["nothing without printers", [], undefined],
+  ])("proposes %s", (_case, printers, id) => {
+    expect(suggestSendPrinter(printers)?.id).toBe(id);
+  });
+});
+
 describe("suggestPrinter", () => {
   it.each([
     ["the default when it is ready", [ready, defaultReady], 4],
     ["a ready one before an offline default", [defaultOffline, ready], 3],
     ["the default when none is ready", [offline, defaultOffline], 2],
+    ["a busy one before an offline default", [defaultOffline, printing], 7],
     ["one that takes jobs before a stopped default", [drained, offline], 1],
     ["one that takes jobs before one that cannot start", [blocked, offline], 1],
     ["the default when none takes jobs", [blocked, drained], 5],
@@ -37,9 +66,11 @@ describe("openingPrinters", () => {
   const failedOffline = { printer: { id: 1, name: "Workshop" } };
 
   it.each([
-    ["the first for sending, the suggested one for the queue", all, undefined, null, true, 1, 4],
+    ["the ready one", all, undefined, null, true, 4, 4],
+    ["none for sending when all are offline", [offline], undefined, null, true, undefined, 1],
     ["none for sending when the sender must choose", all, undefined, null, false, undefined, 4],
-    ["the only one even when the sender must choose", [offline], undefined, null, false, 1, 1],
+    ["the only one even when the sender must choose", [ready], undefined, null, false, 3, 3],
+    ["an offline one that was asked for", all, 1, null, true, 1, 1],
     ["the one asked for", all, 4, failedOffline, true, 4, 4],
     ["the one where the file last failed", all, undefined, failedOffline, true, 1, 1],
     [

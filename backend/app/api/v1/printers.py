@@ -88,6 +88,7 @@ from app.modules.printing import (
     printer_registration,
     production_attempts,
     production_costing,
+    queue_context,
     remote_start,
     start_options,
 )
@@ -966,7 +967,7 @@ async def _printer_control(
             production_costing.finish_job_cost(job)
             production_attempts.record(session, job, observed=True, end_observed=True)
             dispatch_leases.hold_bed(
-                job, session.get(Printer, printer_id), part_left=True
+                session, job, session.get(Printer, printer_id), part_left=True
             )
             session.add(job)
             assert job.id is not None
@@ -1383,9 +1384,11 @@ def list_jobs(
         session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
     outcomes = job_outcomes.for_printer(session, current_user, role, printer_id, rows)
+    contexts = queue_context.for_jobs(session, current_user, rows)
     return [
         PrintJobRead(
             **outcomes[stored_id(j)],
+            **contexts[stored_id(j)],
             **job_names.shown_names(j, file),
             feed_assignment=[
                 FeedAssignmentRead(**row.model_dump())

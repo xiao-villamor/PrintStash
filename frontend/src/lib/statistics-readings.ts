@@ -41,6 +41,35 @@ export function hoursText(hours: number, maximumFractionDigits: 0 | 1) {
     : `${formatNumber(hours, { maximumFractionDigits })} h`;
 }
 
+/** Grams with the digits a small weight needs, so a purge line is not "0 g". */
+export function gramsText(grams: number) {
+  const digits: Intl.NumberFormatOptions =
+    grams < 1
+      ? { maximumSignificantDigits: 2 }
+      : { maximumFractionDigits: grams < 10 ? 2 : grams < 100 ? 1 : 0 };
+  return `${formatNumber(grams, digits)} g`;
+}
+
+/**
+ * How a set of weights in kilograms reads: in grams while the largest is under
+ * a kilogram, so one chart keeps a single unit on its axis and in its readings.
+ */
+export function weightScale(kilograms: readonly (number | null | undefined)[]) {
+  const largest = Math.max(0, ...kilograms.map((amount) => amount ?? 0));
+  if (largest > 0 && Math.round(largest * 1000) < 1000)
+    return (amount: number) => gramsText(amount * 1000);
+  return (amount: number) => {
+    const digits: Intl.NumberFormatOptions =
+      amount > 0 && amount < 0.01 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 2 };
+    return `${formatNumber(amount, digits)} kg`;
+  };
+}
+
+/** One weight in kilograms, read in grams under a kilogram. */
+export function weightText(kilograms: number) {
+  return weightScale([kilograms])(kilograms);
+}
+
 /** The time that finished prints took; null when none of them recorded one. */
 export function printTimeText(seconds: number, prints: number) {
   return seconds === 0 && prints > 0 ? null : formatDuration(seconds);

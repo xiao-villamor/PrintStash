@@ -65,6 +65,7 @@ import {
   RoutingStrategy,
 } from "@/types";
 import { revisionStatusLabel } from "./presentation";
+import { MismatchAdvice } from "@/components/mismatch-advice";
 import { PrintFilaments, PrintSlots } from "./print-materials";
 import { QueueHistoryAdvice } from "@/components/queue-advice";
 import { revisionLabel } from "@/features/printers/saved-revision";
@@ -78,6 +79,7 @@ import {
   QueuePriorityField,
 } from "@/components/queue-composer";
 import { SlicedPlateField } from "@/components/sliced-plate-field";
+import { routingHold } from "@/features/printers/routing-hold";
 import { openingPrinters } from "@/features/printers/suggested-printer";
 import { useFailedDestination } from "@/components/use-failed-destination";
 import { FailedDestinationNote } from "@/components/failed-destination";
@@ -504,6 +506,17 @@ export function SendToButtons({
   const recordedSlotPrinter =
     preparingModel && showSend && explicitPrinter?.access.can_view ? explicitPrinter : undefined;
   const needsShown = plateReady && feeds.fields === null;
+  const mismatchAdvice = ({ id }: PrinterRead) =>
+    showSend &&
+    selectedFile !== null &&
+    plateReady && (
+      <MismatchAdvice
+        fileId={selectedFile}
+        printerId={id}
+        plateIndex={plateIndex}
+        read={commands.checkFleetCompatibility}
+      />
+    );
 
   function reportDelivery(fileId: number, message: string) {
     if (onDelivered) onDelivered(fileId, message);
@@ -1364,6 +1377,7 @@ export function SendToButtons({
                         disabled={sending}
                       />
                       <QueueStartField {...start.field} disabled={sending} />
+                      {routingStrategy === "manual" && queuePrinter && mismatchAdvice(queuePrinter)}
                       <QueueCompatibilityField
                         checked={queueAllowMismatch}
                         onChange={setQueueAllowMismatch}
@@ -1407,6 +1421,7 @@ export function SendToButtons({
                             description: [
                               providerLabel(printer),
                               knownUiText(printer.status),
+                              routingHold(printer),
                               capability,
                               verdict ? knownUiText(verdict) : null,
                             ]
@@ -1429,16 +1444,21 @@ export function SendToButtons({
                                 aria-hidden
                                 className={`size-2 shrink-0 rounded-full ${printer.status === "ready" ? "bg-success" : "bg-muted-foreground"}`}
                               />
-                              <span className="min-w-0 flex-1">
+                              <div className="min-w-0 flex-1">
                                 <span className="block wrap-anywhere text-sm font-medium">
                                   {printer.name}
                                 </span>
                                 <span className="block text-xs text-muted-foreground">
-                                  {[providerLabel(printer), knownUiText(printer.status)]
+                                  {[
+                                    providerLabel(printer),
+                                    knownUiText(printer.status),
+                                    routingHold(printer),
+                                  ]
                                     .filter(Boolean)
                                     .join(" · ")}
                                 </span>
-                              </span>
+                                {startPrint && mismatchAdvice(printer)}
+                              </div>
                               {preparingModel ? (
                                 <Button
                                   size="icon-sm"

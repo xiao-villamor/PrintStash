@@ -7,7 +7,7 @@ import { RankingList, type RankedItem } from "@/components/statistics/ranking-li
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
 import { formatMoney } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
-import { printTimeText, withoutModelText } from "@/lib/statistics-readings";
+import { printTimeText, weightText, withoutModelText } from "@/lib/statistics-readings";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import type { PrintStatisticsRead } from "@/types";
 import type { WorkshopIncident } from "@/types/fleet-overview";
@@ -205,11 +205,8 @@ function monthFigures(
     },
     {
       label: t("Filament used"),
-      // Statistics reads the month's filament in kilograms, so both screens agree.
-      value:
-        month.total_filament_g === null
-          ? null
-          : `${formatNumber(month.total_filament_g / 1000, { maximumFractionDigits: 2 })} kg`,
+      // Statistics reads the month's filament the same way, so both screens agree.
+      value: month.total_filament_g === null ? null : weightText(month.total_filament_g / 1000),
       change: null,
       better: "neither",
       series: days.map((day) => day.filament_g),

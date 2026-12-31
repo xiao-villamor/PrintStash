@@ -331,6 +331,12 @@ describe("the month's prints", () => {
     expect(await figure("Filament used")).toHaveTextContent("2.5 kg");
   });
 
+  it("reads a small month of filament in grams", async () => {
+    show({ total_filament_g: 0.72 });
+
+    expect(await figure("Filament used")).toHaveTextContent("0.72 g");
+  });
+
   it("leaves unrecorded totals blank instead of zero", async () => {
     show({ total_cost: null, total_filament_g: null });
 

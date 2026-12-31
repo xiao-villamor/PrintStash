@@ -40,9 +40,7 @@ export function FolderIntake({
           ? uiText(
               "Next: choose separate Models or a Multipart, edit piece names and select Documents. Files use managed storage.",
             )
-          : uiText(
-              "Only Model files will be imported. Images, guides and other files will be omitted.",
-            )}
+          : uiText("uploads.folderModelsOnly")}
       </p>
     </fieldset>
   );

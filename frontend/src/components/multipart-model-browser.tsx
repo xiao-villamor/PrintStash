@@ -640,7 +640,7 @@ function MultipartOverview({
           <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-5">
             <h2 className="text-sm font-semibold">{t("build.title")}</h2>
             <Button asChild variant="outline" size="sm">
-              <Link href="/builds">{t("build.history")}</Link>
+              <Link href={`/builds?set=${model.id}`}>{t("build.history")}</Link>
             </Button>
           </section>
           {onDelete && (

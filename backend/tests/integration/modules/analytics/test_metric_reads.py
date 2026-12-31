@@ -6,8 +6,14 @@ import pytest
 
 from app.core.telemetry_sampling import TelemetryInterval
 from app.db.models import FileType, PrinterRole, PrintJobState
+from app.modules.analytics import metric_reads
 from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
-from app.modules.analytics.duckdb_projection import rebuild_print_projection
+from app.modules.analytics.duckdb_projection import (
+    connect,
+    project_print_jobs,
+    rebuild_print_projection,
+)
+from app.modules.analytics.duckdb_state_rollups import STATE_ROLLUP_TABLE
 from app.modules.analytics.metric_catalog import (
     METRICS,
     CalendarGrain,
@@ -42,6 +48,12 @@ _AS_OF = datetime(2026, 3, 30, tzinfo=UTC)
 _UTILIZATION_FILTERS = MetricFilters(
     start_at=_MAR_29, end_at=_MAR_29 + timedelta(seconds=5)
 )
+
+
+def _reading(printer, at, state):
+    return TelemetrySample(
+        printer.id, at, state, None, None, None, None, None, None, None
+    )
 
 
 class _DuckDBContractStore:
@@ -219,24 +231,108 @@ class TestPrinterUtilization:
         [after] = read_metric(*metric_args)
         assert after.values["utilization"] == Rate(5, 5, 1)
 
-    @pytest.mark.parametrize(
-        "filters",
-        [
-            MetricFilters(start_at=_MAR_29),
-            MetricFilters(end_at=_AS_OF),
-        ],
-    )
-    def test_requires_an_explicit_period(
-        self, metric_store, db_session, make_user, filters
+    @pytest.mark.parametrize("rolled_up", [True, False], ids=["rollups", "ledger"])
+    def test_all_history_starts_at_the_first_observation(
+        self,
+        metric_store,
+        db_session,
+        make_printer,
+        make_user,
+        monkeypatch,
+        rolled_up,
     ):
         admin = make_user(superuser=True)
-        with pytest.raises(ValueError, match="both period bounds"):
+        printer = make_printer()
+        metric_store.publish(
+            db_session,
+            [
+                _reading(printer, _MAR_29, TelemetryPrinterState.PRINTING),
+                _reading(
+                    printer, _MAR_29 + timedelta(seconds=5), TelemetryPrinterState.IDLE
+                ),
+            ],
+        )
+        if not rolled_up:
+            with connect(metric_store.path) as stored:
+                stored.execute(f"DROP TABLE {STATE_ROLLUP_TABLE}")
+        monkeypatch.setattr(
+            metric_reads, "utcnow", lambda: _MAR_29 + timedelta(seconds=30)
+        )
+
+        [row] = read_metric(
+            metric_store.reader,
+            db_session,
+            admin,
+            MetricKind.PRINTER_UTILIZATION,
+        )
+
+        assert row.keys == {"printer_id": printer.id}
+        assert row.values["utilization"] == Rate(5, 10, 2)
+        assert row.values["unknown_seconds"] == Measurement(20, 1)
+
+    def test_all_history_ignores_the_past_of_an_unseen_printer(
+        self,
+        metric_store,
+        db_session,
+        make_printer,
+        make_user,
+        grant_printer_role,
+        monkeypatch,
+    ):
+        viewer = make_user(superuser=False)
+        allowed, private = make_printer(), make_printer()
+        grant_printer_role(viewer, allowed, PrinterRole.VIEW)
+        metric_store.publish(
+            db_session,
+            [
+                _reading(
+                    private,
+                    _MAR_29 - timedelta(hours=3),
+                    TelemetryPrinterState.PRINTING,
+                ),
+                _reading(allowed, _MAR_29, TelemetryPrinterState.PRINTING),
+            ],
+        )
+        monkeypatch.setattr(
+            metric_reads, "utcnow", lambda: _MAR_29 + timedelta(seconds=5)
+        )
+
+        [row] = read_metric(
+            metric_store.reader, db_session, viewer, MetricKind.PRINTER_UTILIZATION
+        )
+
+        assert row.keys == {"printer_id": allowed.id}
+        assert row.values["unknown_seconds"] == Measurement(0, 0)
+
+    def test_all_history_without_telemetry_has_no_rows(
+        self, metric_store, db_session, make_printer, make_user
+    ):
+        admin = make_user(superuser=True)
+        make_printer()
+        metric_store.publish(db_session)
+
+        assert (
+            read_metric(
+                metric_store.reader, db_session, admin, MetricKind.PRINTER_UTILIZATION
+            )
+            == []
+        )
+
+    def test_refuses_an_open_period_that_starts_in_the_future(
+        self, metric_store, db_session, make_printer, make_user, monkeypatch
+    ):
+        admin = make_user(superuser=True)
+        make_printer()
+        metric_store.publish(db_session)
+        monkeypatch.setattr(metric_reads, "utcnow", lambda: _MAR_29)
+
+        with pytest.raises(ValueError, match="start must precede its end"):
             read_metric(
                 metric_store.reader,
                 db_session,
                 admin,
                 MetricKind.PRINTER_UTILIZATION,
-                filters,
+                MetricFilters(start_at=_AS_OF),
             )
 
 
@@ -676,9 +772,43 @@ class TestMetricReads:
 
         assert sum(row.values["p50"].n for row in rows) == samples
 
-    def test_refuses_maintenance_without_an_as_of(self, query):
-        with pytest.raises(ValueError, match="explicit period end"):
-            query(MetricKind.SINCE_MAINTENANCE)
+    @pytest.mark.parametrize("kind", list(MetricKind), ids=str)
+    def test_every_metric_answers_for_all_history(self, query, kind):
+        assert query(kind)
+
+    def test_maintenance_without_an_end_counts_until_now(self, query, monkeypatch):
+        monkeypatch.setattr(metric_reads, "utcnow", lambda: _AS_OF)
+
+        [row] = query(MetricKind.SINCE_MAINTENANCE)
+
+        assert row.values["elapsed_hours"] == Measurement(24, 1)
+        assert row.values["print_hours"] == Measurement(3, 2)
+
+    def test_maintenance_answers_for_one_printer(
+        self,
+        query,
+        catalog_vault,
+        metric_store,
+        db_session,
+        make_printer,
+        make_printer_maintenance_log,
+    ):
+        printer = catalog_vault[4]
+        make_printer_maintenance_log(make_printer("Other"), performed_at=_MAR_29)
+        metric_store.publish(db_session)
+
+        [row] = query(
+            MetricKind.SINCE_MAINTENANCE,
+            MetricFilters(
+                start_at=_MAR_29 - timedelta(days=2),
+                end_at=_AS_OF,
+                printer_id=printer.id,
+            ),
+        )
+
+        assert row.keys["printer_id"] == printer.id
+        assert row.values["elapsed_hours"] == Measurement(24, 1)
+        assert row.values["print_hours"] == Measurement(3, 2)
 
     def test_refuses_fleet_metric_for_non_admin(self, query, catalog_vault):
         with pytest.raises(PermissionError, match="superuser"):
@@ -895,3 +1025,224 @@ class TestMetricReads:
             Measurement(10.12, 1),
             Measurement(0.0312, 1),
         )
+
+
+class TestObservedDuration:
+    """An observed start and finish outrank the slicer's estimate."""
+
+    @pytest.fixture
+    def read(
+        self,
+        db_session,
+        make_model,
+        make_file,
+        make_print_job,
+        make_printer,
+        make_printer_maintenance_log,
+        make_user,
+        metric_store,
+    ):
+        admin = make_user(superuser=True)
+        printer = make_printer()
+        file = make_file(
+            make_model(), file_type=FileType.GCODE, metadata={"estimated_time_s": 120}
+        )
+
+        def after(kind, *prints):
+            make_printer_maintenance_log(printer, performed_at=_MAR_29)
+            for overrides in prints:
+                make_print_job(
+                    file,
+                    printer=printer,
+                    **{
+                        "state": PrintJobState.COMPLETED,
+                        "finished_at": _MAR_29 + timedelta(hours=1),
+                        **overrides,
+                    },
+                )
+            metric_store.publish(db_session)
+            [row] = read_metric(
+                metric_store.reader,
+                db_session,
+                admin,
+                kind,
+                MetricFilters(end_at=_AS_OF),
+            )
+            return row.values
+
+        return after
+
+    @pytest.mark.parametrize(
+        ("overrides", "seconds"),
+        [
+            pytest.param(
+                {"started_at": _MAR_29 + timedelta(minutes=59, seconds=22)},
+                38,
+                id="observed",
+            ),
+            pytest.param(
+                {
+                    "started_at": _MAR_29 + timedelta(minutes=59, seconds=22),
+                    "actual_duration_s": 30,
+                },
+                30,
+                id="recorded",
+            ),
+            pytest.param(
+                {"started_at": _MAR_29 + timedelta(minutes=59, seconds=59.6)},
+                0,
+                id="under-a-second",
+            ),
+            pytest.param(
+                {"started_at": _MAR_29, "actual_duration_s": 0}, 0, id="recorded-zero"
+            ),
+            pytest.param({}, 120, id="no-start"),
+            # One report can set both times at once; that measured nothing.
+            pytest.param(
+                {"started_at": _MAR_29 + timedelta(hours=1)}, 120, id="instant"
+            ),
+            pytest.param(
+                {"started_at": _MAR_29 + timedelta(hours=2)}, 120, id="reversed"
+            ),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "kind", [MetricKind.PRINT_HOURS, MetricKind.COLLECTION_TOTALS], ids=str
+    )
+    def test_print_hours_prefer_evidence_to_the_estimate(
+        self, read, kind, overrides, seconds
+    ):
+        hours = read(kind, overrides)["print_hours"]
+
+        assert hours.value * 3600 == pytest.approx(seconds)
+        assert hours.n == 1
+
+    def test_maintenance_counts_an_observed_print(self, read):
+        values = read(
+            MetricKind.SINCE_MAINTENANCE,
+            {"started_at": _MAR_29 + timedelta(minutes=30)},
+        )
+
+        assert values["print_hours"] == Measurement(0.5, 1)
+
+    def test_failure_intervals_count_an_observed_print(self, read):
+        values = read(
+            MetricKind.BETWEEN_FAILURES,
+            {"state": PrintJobState.FAILED, "finished_at": _MAR_29},
+            {"started_at": _MAR_29 + timedelta(minutes=30)},
+            {
+                "state": PrintJobState.FAILED,
+                "finished_at": _MAR_29 + timedelta(hours=2),
+            },
+        )
+
+        assert values["mean_hours"] == Measurement(0.5, 1)
+
+
+class TestDispatchRetries:
+    """A dispatch the printer refused leaves retries behind but no print."""
+
+    @pytest.fixture
+    def refused(
+        self,
+        db_session,
+        make_model,
+        make_file,
+        make_print_job,
+        make_printer,
+        make_user,
+        metric_store,
+    ):
+        admin = make_user(superuser=True)
+        printer = make_printer()
+        job = make_print_job(
+            make_file(make_model(), file_type=FileType.GCODE),
+            printer=printer,
+            state=PrintJobState.FAILED,
+            dispatch_attempts=3,
+            start_requested_at=None,
+            error="bambu_commands_unauthorized",
+            finished_at=_MAR_29,
+        )
+        metric_store.publish(db_session)
+
+        def read(kind, filters=MetricFilters(end_at=_AS_OF)):
+            return read_metric(metric_store.reader, db_session, admin, kind, filters)
+
+        return read, printer, job
+
+    def test_counts_retries_of_a_job_that_never_started(self, refused):
+        read, printer, _ = refused
+
+        [row] = read(MetricKind.DISPATCH_RETRIES)
+
+        assert row.keys == {"printer_id": printer.id}
+        assert row.values["retries"] == Measurement(2, 1)
+
+    @pytest.mark.parametrize(
+        ("filters", "found"),
+        [
+            pytest.param(MetricFilters(start_at=_MAR_29, end_at=_AS_OF), 1, id="from"),
+            pytest.param(MetricFilters(end_at=_MAR_29), 0, id="until"),
+            pytest.param(
+                MetricFilters(start_at=_MAR_29 + timedelta(seconds=1)), 0, id="after"
+            ),
+        ],
+    )
+    def test_dates_a_refused_dispatch_by_its_end(self, refused, filters, found):
+        read, *_ = refused
+
+        assert len(read(MetricKind.DISPATCH_RETRIES, filters)) == found
+
+    def test_a_refused_dispatch_is_not_a_failed_print(self, refused):
+        read, *_ = refused
+
+        assert read(MetricKind.PRINT_OUTCOMES) == []
+        assert read(MetricKind.FAILURES_BY_CATEGORY) == []
+        [rate] = read(MetricKind.SUCCESS_RATE)
+        assert rate.values["success_rate"] == Rate(0, 0, 0)
+
+    def test_drops_a_trashed_dispatch(self, refused, db_session, metric_store):
+        read, _, job = refused
+        job.deleted_at = _AS_OF.replace(tzinfo=None)
+        db_session.commit()
+        metric_store.publish(db_session)
+
+        assert read(MetricKind.DISPATCH_RETRIES) == []
+
+    def test_a_retried_job_counts_once_under_its_last_printer(
+        self, refused, db_session, metric_store, make_printer
+    ):
+        read, _, job = refused
+        last = make_printer("Last destination")
+        job.printer_id = last.id
+        job.dispatch_attempts = 5
+        job.finished_at = _MAR_29.replace(tzinfo=None) + timedelta(hours=1)
+        db_session.commit()
+
+        project_print_jobs(db_session, metric_store.path)
+        db_session.commit()
+
+        [row] = read(MetricKind.DISPATCH_RETRIES)
+        assert row.keys == {"printer_id": last.id}
+        assert row.values["retries"] == Measurement(4, 1)
+        assert read(MetricKind.PRINT_OUTCOMES) == []
+
+    def test_a_print_that_needed_retries_stays_one_print(
+        self, refused, db_session, metric_store
+    ):
+        read, printer, job = refused
+        job.state = PrintJobState.COMPLETED
+        job.dispatch_attempts = 4
+        job.started_at = _MAR_29.replace(tzinfo=None) - timedelta(minutes=30)
+        db_session.commit()
+
+        project_print_jobs(db_session, metric_store.path)
+        db_session.commit()
+
+        [retries] = read(MetricKind.DISPATCH_RETRIES)
+        [outcome] = read(MetricKind.PRINT_OUTCOMES)
+        assert retries.keys == {"printer_id": printer.id}
+        assert retries.values["retries"] == Measurement(3, 1)
+        assert outcome.n == 1
+        assert outcome.values["completed"] == Measurement(1, 1)

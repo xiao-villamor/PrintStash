@@ -173,3 +173,83 @@ class TestStoppedRunCost:
             "total": 0.5,
             "estimated": False,
         }
+
+
+class TestFinishedRunCost:
+    """A finished run is charged for the best evidence of its length."""
+
+    START = utcnow()
+
+    def _finish(self, **evidence):
+        job = print_job_config(
+            file_id=1,
+            model_id=1,
+            remote_filename="hook.gcode",
+            filament_used_g=50,
+            **{
+                "state": PrintJobState.COMPLETED,
+                "started_at": self.START,
+                "finished_at": self.START + timedelta(minutes=30),
+                "production_rates": {
+                    "currency": "EUR",
+                    "machine_per_hour": 2,
+                    "material_per_kg": 20,
+                    "slicer_seconds": 7200,
+                    "slicer_grams": 200,
+                },
+                **evidence,
+            },
+        )
+        rates = dict(job.production_rates)
+        finish_job_cost(job)
+        assert job.production_rates == rates
+        return job
+
+    @pytest.mark.parametrize(
+        ("evidence", "machine", "estimated"),
+        [
+            pytest.param({}, 1, True, id="observed"),
+            pytest.param({"actual_duration_s": 900}, 0.5, False, id="measured"),
+            pytest.param({"actual_duration_s": 0}, 0, False, id="measured-zero"),
+            pytest.param(
+                {"finished_at": START + timedelta(milliseconds=400)},
+                0,
+                True,
+                id="under-a-second",
+            ),
+            pytest.param({"started_at": None}, 4, True, id="no-start"),
+            pytest.param({"finished_at": START}, 4, True, id="instant"),
+            pytest.param(
+                {"finished_at": START - timedelta(minutes=5)}, 4, True, id="reversed"
+            ),
+            pytest.param(
+                {"state": PrintJobState.FAILED, "finished_at": START},
+                0,
+                True,
+                id="failed-at-once",
+            ),
+        ],
+    )
+    def test_prefers_evidence_to_the_slicer(self, evidence, machine, estimated):
+        job = self._finish(**evidence)
+
+        assert job.production_cost["machine"] == machine
+        assert job.production_cost["estimated"] is estimated
+
+    def test_never_records_an_observed_time_as_measured(self):
+        assert self._finish().actual_duration_s is None
+
+    def test_leaves_out_the_time_a_finished_run_stood_still(self):
+        rates = {
+            "currency": "EUR",
+            "machine_per_hour": 2,
+            "material_per_kg": 20,
+            "slicer_seconds": 7200,
+            "slicer_grams": 200,
+            "stopped_seconds": 900,
+        }
+
+        job = self._finish(production_rates=rates)
+
+        assert job.production_cost["machine"] == 0.5
+        assert job.production_cost["estimated"] is True

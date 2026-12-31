@@ -37,11 +37,17 @@ function sameAnswer(draft: Draft, saved: PrintReviewRead | null) {
   );
 }
 
+function reviewQuestion(state: PrintJobState) {
+  return state === "cancelled" ? uiText("print.partial.question") : uiText("Did it come out well?");
+}
+
 function AnswerFields({
+  question,
   draft,
   onChange,
   disabled,
 }: {
+  question: string;
   draft: Draft;
   onChange: (draft: Draft) => void;
   disabled: boolean;
@@ -49,11 +55,7 @@ function AnswerFields({
   const name = useId();
   return (
     <fieldset disabled={disabled} className="space-y-4">
-      <div
-        role="radiogroup"
-        aria-label={uiText("Did it come out well?")}
-        className="grid grid-cols-2 gap-1"
-      >
+      <div role="radiogroup" aria-label={question} className="grid grid-cols-2 gap-1">
         <RadioOption
           name={name}
           checked={draft.verdict === "good"}
@@ -84,7 +86,8 @@ function AnswerFields({
  * "Did it come out well?" for a print that ended, and the answer once there is one.
  *
  * `prompt` asks with its two buttons in place, for the one print a view is about.
- * `compact` asks behind a single button, for a row among many.
+ * `compact` asks behind a single button, for a row among many. A cancelled print never
+ * finished, so nobody is asked about it: a person may record what the partial print is worth.
  */
 export function PrintReviewControl({
   job,
@@ -130,6 +133,7 @@ export function PrintReviewControl({
   }
 
   const answer = draft && answerOf(draft);
+  const question = reviewQuestion(job.state);
   return (
     <>
       {review ? (
@@ -144,22 +148,18 @@ export function PrintReviewControl({
           {printReviewLabel(review)}
           <Pencil aria-hidden className="size-3" />
         </Button>
-      ) : variant === "compact" ? (
+      ) : variant === "compact" || job.state === "cancelled" ? (
         <Button
           ref={control}
           size="xs"
           variant="outline"
           onClick={() => edit(suggestedVerdict(job))}
         >
-          {uiText("Did it come out well?")}
+          {job.state === "cancelled" ? uiText("print.partial.record") : question}
         </Button>
       ) : (
-        <div
-          role="group"
-          aria-label={uiText("Did it come out well?")}
-          className="flex flex-wrap items-center gap-2"
-        >
-          <span className="text-sm">{uiText("Did it come out well?")}</span>
+        <div role="group" aria-label={question} className="flex flex-wrap items-center gap-2">
+          <span className="text-sm">{question}</span>
           <Button
             ref={control}
             size="xs"
@@ -177,7 +177,7 @@ export function PrintReviewControl({
       <Modal
         open={draft !== null}
         onClose={() => setDraft(null)}
-        title={uiText("Did it come out well?")}
+        title={question}
         dismissible={!saving}
         className="max-w-120"
         footer={
@@ -207,7 +207,9 @@ export function PrintReviewControl({
           </>
         }
       >
-        {draft && <AnswerFields draft={draft} onChange={setDraft} disabled={saving} />}
+        {draft && (
+          <AnswerFields question={question} draft={draft} onChange={setDraft} disabled={saving} />
+        )}
       </Modal>
     </>
   );

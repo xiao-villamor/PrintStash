@@ -6,6 +6,7 @@ after its care is due only on installations that use PostgreSQL.
 
 from datetime import timedelta
 
+import pytest
 from sqlmodel import Session, create_engine
 
 from app.core.time import utcnow
@@ -51,6 +52,21 @@ class TestPrinterCare:
                         actual_duration_s=None if hours is None else hours * HOUR,
                         finished_at=now - timedelta(days=days_ago),
                     )
+                ended = now - timedelta(days=2)
+                for started_at in (
+                    ended - timedelta(hours=1, minutes=30),
+                    ended - timedelta(milliseconds=400),
+                    ended,
+                    ended + timedelta(hours=1),
+                ):
+                    build_print_job(
+                        session,
+                        file,
+                        printer=printer,
+                        state=PrintJobState.COMPLETED,
+                        started_at=started_at,
+                        finished_at=ended,
+                    )
                 for category, days_ago in (("Nozzle", 20), ("nozzle", 5)):
                     build_printer_maintenance_log(
                         session,
@@ -65,8 +81,12 @@ class TestPrinterCare:
 
                 (read,) = care.printers
                 (nozzle,) = read.cares
-                assert read.print_hours == 107
-                assert nozzle.print_hours_since == 7
+                # Two observed prints, then two whose clocks say nothing.
+                observed = 1.5 + 2 * 5
+                assert read.print_hours == pytest.approx(107 + observed, abs=0.001)
+                assert nozzle.print_hours_since == pytest.approx(
+                    7 + observed, abs=0.001
+                )
                 assert care.intervals[-1].print_hours == 250
                 assert services.total == 2
                 assert services.items[0].category == "Nozzle"

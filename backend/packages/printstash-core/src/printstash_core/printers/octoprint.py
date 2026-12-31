@@ -87,6 +87,8 @@ _PUSH_RETRY_SECONDS = 300.0
 _PUSH_UNAVAILABLE_UNTIL: dict[str, float] = {}
 _PUSH_RECEIVE_TIMEOUT = 60.0
 # Push events that end a print, and the print state each one reports.
+_FINISHING = "busy"
+"""The print ended and the printer still moves, so it is not free for the next one."""
 _TERMINAL_EVENTS = {
     "PrintDone": "complete",
     "PrintCancelled": "cancelled",
@@ -370,6 +372,8 @@ class OctoPrintClient:
             state = "paused"
         elif flags.get("cancelling"):
             state = "cancelling"
+        elif flags.get("printing") and flags.get("finishing"):
+            state = _FINISHING
         elif flags.get("printing"):
             state = "printing"
         elif _connection_closed(printer_state.get("text"), flags):
@@ -648,6 +652,33 @@ class OctoPrintClient:
             return None
         return cls._ending(filename, state)
 
+    @classmethod
+    def _tell_end(cls, status: dict[str, Any]) -> dict[str, Any]:
+        """Report the end of a print to those who follow it.
+
+        OctoPrint enters ``Finishing`` only from the end of a file, together with
+        ``PrintDone``. A connection that opens later never receives that event.
+        """
+        stats = status.get("print_stats", {})
+        filename = stats.get("filename")
+        if stats.get("state") != _FINISHING or not filename:
+            return status
+        ending = cls._ending(filename, "complete")["print_stats"]
+        return {**status, "print_stats": {**stats, **ending}}
+
+    @staticmethod
+    def _still_finishing(stats: Mapping[str, Any], done: str) -> bool:
+        """Whether a frame after ``PrintDone`` still shows the print that ended.
+
+        OctoPrint announces the end in its state ``Finishing``, which counts as
+        printing until the printer has carried out its last moves.
+        """
+        return stats.get("state") == "printing" and stats.get("filename") in (
+            None,
+            "",
+            done,
+        )
+
     async def _subscribe_push(
         self,
         on_status: Callable[[dict[str, Any]], Awaitable[None]],
@@ -660,6 +691,7 @@ class OctoPrintClient:
             ) as websocket:
                 await websocket.send(json.dumps({"auth": auth}))
                 printing: str | None = None
+                done: str | None = None
                 while stop_event is None or not stop_event.is_set():
                     try:
                         raw = await asyncio.wait_for(
@@ -669,7 +701,9 @@ class OctoPrintClient:
                         # An idle OctoPrint without a connected printer can
                         # stay quiet; confirm it is reachable by polling once.
                         status = await self.query_status()
-                        await on_status(status.get("result", {}).get("status", {}))
+                        await on_status(
+                            self._tell_end(status.get("result", {}).get("status", {}))
+                        )
                         continue
                     try:
                         message = json.loads(raw)
@@ -682,8 +716,12 @@ class OctoPrintClient:
                     for key in ("history", "current"):
                         payload = message.get(key)
                         if isinstance(payload, Mapping):
-                            status = self._push_status(payload)
+                            status = self._tell_end(self._push_status(payload))
                             stats = status.get("print_stats", {})
+                            if done and self._still_finishing(stats, done):
+                                stats |= self._ending(done, "complete")["print_stats"]
+                            elif "state" in stats:
+                                done = None
                             if printing and stats.get("state") == "shutdown":
                                 await on_status(
                                     self._ending(
@@ -702,8 +740,16 @@ class OctoPrintClient:
                     event = message.get("event")
                     if isinstance(event, Mapping):
                         status = self._event_status(event)
+                        if event.get("type") == "PrintStarted":
+                            done = None
                         if status is not None:
                             printing = None
+                            ended = status["print_stats"]
+                            done = (
+                                ended["filename"]
+                                if ended["state"] == "complete"
+                                else None
+                            )
                             await on_status(status)
         except InvalidHandshake as exc:
             # No push endpoint behind this address (a proxy, an old server).
@@ -718,7 +764,7 @@ class OctoPrintClient:
     ) -> None:
         """One reading, then a paced return so the caller's loop polls again."""
         status = await self.query_status()
-        await on_status(status.get("result", {}).get("status", {}))
+        await on_status(self._tell_end(status.get("result", {}).get("status", {})))
         if stop_event is None:
             await asyncio.sleep(_POLL_SECONDS)
             return

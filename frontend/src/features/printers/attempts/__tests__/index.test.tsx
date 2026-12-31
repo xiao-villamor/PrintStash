@@ -1,9 +1,11 @@
 /** Attempt history owns lazy, authorized reads and receipt command recovery. */
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { AttemptReceipt, ProductionAttempt } from "@/lib/api/attempt-receipts";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
+import { printErrorText } from "@/features/printers/print-error";
+import type { PrintJobRead } from "@/types";
 import { AttemptHistoryAction } from "..";
 
 const jobPath = "/api/v1/print-jobs/12/attempts";
@@ -505,5 +507,89 @@ describe("AttemptHistoryAction", () => {
     expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
       manual: { currency: "USD" },
     });
+  });
+});
+
+describe("the duration of an attempt", () => {
+  it.each([
+    {
+      run: "a completed run",
+      window: { started_at: "2026-12-30T07:32:54Z", finished_at: "2026-12-30T07:33:33Z" },
+      state: "completed" as const,
+      shown: "39s",
+    },
+    {
+      run: "a cancelled run",
+      window: { started_at: "2026-12-30T07:34:55Z", finished_at: "2026-12-30T07:43:10Z" },
+      state: "cancelled" as const,
+      shown: "8m 15s",
+    },
+    {
+      run: "a run whose start is unknown",
+      window: { started_at: null, finished_at: "2026-12-30T07:43:10Z" },
+      state: "completed" as const,
+      shown: "Not recorded",
+    },
+  ])("shows $shown for $run", async ({ window, state, shown }) => {
+    const recorded = { ...attempt, ...window, state, actual_duration_s: null };
+    const app = setup({
+      routes: { [`GET ${jobPath}`]: () => json({ items: [recorded], next_cursor: null }) },
+    });
+    const dialog = await app.open();
+
+    await app.user.click(await dialog.findByRole("button", { name: /Attempt 1/ }));
+
+    const label = await dialog.findByText("Duration");
+    expect(label.parentElement).toHaveTextContent(`Duration${shown}`);
+  });
+});
+
+describe("the targets a job tried before", () => {
+  const earlier: NonNullable<PrintJobRead["earlier_attempts"]> = [
+    {
+      printer_id: 7,
+      printer_name: "P2S",
+      error: "file_blob_missing",
+      failed_at: "2026-12-30T12:16:09Z",
+    },
+    { printer_id: 8, printer_name: "H2S", error: null, failed_at: "2026-12-30T12:20:00Z" },
+  ];
+
+  async function openWith(items: ProductionAttempt[], targets = earlier) {
+    renderApp(<AttemptHistoryAction jobId={12} earlier={targets} />, {
+      routes: { [`GET ${jobPath}`]: json({ items, next_cursor: null }) },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Attempt history" }));
+    return within(await screen.findByRole("dialog", { name: "Attempt history" }));
+  }
+
+  it("lists each printer with its time and reason beside the starts", async () => {
+    const dialog = await openWith([attempt]);
+    const list = within(await dialog.findByRole("list", { name: "Earlier attempts" }));
+    const [first, second] = list.getAllByRole("listitem");
+
+    expect(first).toHaveTextContent(/P2S.*Dec 30, 2026/);
+    expect(first).toHaveTextContent(printErrorText("file_blob_missing"));
+    expect(second).toHaveTextContent(/H2S.*Dec 30, 2026/);
+    expect(second).toHaveTextContent(
+      "The reason was not received. Check the printer's screen and log.",
+    );
+    expect(await dialog.findByRole("button", { name: /Attempt 1/ })).toBeVisible();
+  });
+
+  it("does not name a printer the reader may not see", async () => {
+    const hidden = { ...earlier[0], printer_id: null, printer_name: null };
+    const dialog = await openWith([], [hidden]);
+    const list = within(await dialog.findByRole("list", { name: "Earlier attempts" }));
+
+    expect(list.getByRole("listitem")).toHaveTextContent(/^PrinterDec 30, 2026/);
+  });
+
+  it("lists them for a job that never started", async () => {
+    const dialog = await openWith([]);
+
+    expect(await dialog.findByRole("list", { name: "Earlier attempts" })).toBeVisible();
+    await waitFor(() => expect(dialog.queryByRole("status")).not.toBeInTheDocument());
+    expect(dialog.queryByText("No start recorded for this job.")).not.toBeInTheDocument();
   });
 });

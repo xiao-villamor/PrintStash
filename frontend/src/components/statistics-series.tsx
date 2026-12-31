@@ -1,7 +1,6 @@
 import { EmptyState } from "@/components/ui/empty-state";
 import { ChartLine } from "lucide-react";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
-import { useEffect } from "react";
 
 import { Reading } from "@/components/statistics/figure";
 import { StatsPanel } from "@/components/statistics/stats-panel";
@@ -13,6 +12,8 @@ import {
   type OutcomeBucket,
 } from "@/components/statistics/outcomes-chart";
 import { TrendChart } from "@/components/statistics/trend-chart";
+import { useAnalyticsRefresh } from "@/components/statistics/use-analytics-refresh";
+import { useRangeSubjects } from "@/components/statistics/use-range-subjects";
 import type { TrendPoint } from "@/components/statistics/chart-format";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { RangeSegments } from "@/components/ui/range-segments";
@@ -24,11 +25,11 @@ import {
   type BusinessSeriesFilter,
 } from "@/lib/api/analytics";
 import { formatMoney } from "@/lib/currency";
-import { followAnalytics } from "@/lib/events";
 import { formatNumber } from "@/lib/format";
 import { currentLocale, uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useCollectionLookupById, usePrinters } from "@/lib/queries";
+import { weightScale, weightText } from "@/lib/statistics-readings";
 import { statsRangeDays, type StatsRange } from "@/lib/stats-range";
 import { cn } from "@/lib/utils";
 import type { PrintStatisticsRead } from "@/types";
@@ -221,22 +222,10 @@ export function StatisticsSeries({
       refetchOnWindowFocus: false,
     })),
   });
-  const refetchers = [outcomes.refetch, success.refetch, cost.refetch, filament.refetch];
-  const [refreshOutcomes, refreshSuccess, refreshCost, refreshFilament] = refetchers;
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = followAnalytics(() => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        for (const refresh of [refreshOutcomes, refreshSuccess, refreshCost, refreshFilament])
-          void refresh({ cancelRefetch: false });
-      }, 2000);
-    });
-    return () => {
-      clearTimeout(timer);
-      unsubscribe();
-    };
-  }, [refreshOutcomes, refreshSuccess, refreshCost, refreshFilament]);
+  useAnalyticsRefresh(() => {
+    for (const read of [outcomes, success, cost, filament])
+      void read.refetch({ cancelRefetch: false });
+  });
 
   function update(key: string, nextValue: string) {
     const next = new URLSearchParams(params);
@@ -248,12 +237,10 @@ export function StatisticsSeries({
   const selectedMaterial = params.get("material") ?? "";
   const selectedCollection = params.get("collection") ?? "";
   // The pickers list what printed in the range; a chosen one outside it is still named.
-  const printerOptions = (stats?.top_printers ?? []).flatMap((item) =>
-    item.printer_id === null ? [] : [{ value: String(item.printer_id), label: item.name }],
-  );
-  const collectionOptions = (stats?.top_collections ?? []).flatMap((item) =>
-    item.collection_id === null ? [] : [{ value: String(item.collection_id), label: item.name }],
-  );
+  const subjects = useRangeSubjects(range, stats);
+  const printerOptions = [...subjects.printers];
+  const collectionOptions = [...subjects.collections];
+  const materialOptions = [...subjects.materials];
   const printerMissing =
     selectedPrinter !== "" && !printerOptions.some((item) => item.value === selectedPrinter);
   const collectionMissing =
@@ -269,13 +256,8 @@ export function StatisticsSeries({
   const collectionName = missingCollection.data?.collection.name;
   if (collectionMissing && collectionName)
     collectionOptions.push({ value: selectedCollection, label: collectionName });
-  const materials = [
-    ...new Set(
-      stats?.top_filaments.flatMap((item) => (item.material_type ? [item.material_type] : [])) ??
-        [],
-    ),
-  ];
-  if (selectedMaterial && !materials.includes(selectedMaterial)) materials.push(selectedMaterial);
+  if (selectedMaterial && !materialOptions.some((item) => item.value === selectedMaterial))
+    materialOptions.push({ value: selectedMaterial, label: selectedMaterial });
   const filters = [
     {
       key: "printer",
@@ -289,7 +271,7 @@ export function StatisticsSeries({
       labelKey: "Material",
       allKey: "stats.seriesAllMaterials",
       selected: selectedMaterial,
-      options: materials.map((text) => ({ value: text, label: text })),
+      options: materialOptions,
     },
     {
       key: "collection",
@@ -318,8 +300,6 @@ export function StatisticsSeries({
     currency === null
       ? formatNumber(amount, { maximumFractionDigits: 2 })
       : formatMoney(amount, currency);
-  const kilograms = (amount: number) =>
-    `${formatNumber(amount, { maximumFractionDigits: amount < 10 ? 2 : 1 })} kg`;
   const nullable = (amount: number | null, format: (amount: number) => string) =>
     amount === null ? null : format(amount);
   const ready = responses.some((result) => result.data && "rows" in result.data);
@@ -390,10 +370,10 @@ export function StatisticsSeries({
                 />
                 <MeasurePanel
                   title={uiText("Filament")}
-                  summary={nullable(sum(filamentPoints), kilograms)}
+                  summary={nullable(sum(filamentPoints), weightText)}
                   points={filamentPoints}
                   step={step}
-                  formatValue={kilograms}
+                  formatValue={weightScale(filamentPoints.map((point) => point.current))}
                 />
               </div>
             </div>

@@ -27,6 +27,7 @@ CARE = "/api/v1/fleet/maintenance"
 INTERVALS = f"{CARE}/intervals"
 SERVICES = f"{CARE}/services"
 NOW = datetime(2026, 5, 10, 12)
+ENDED = NOW - timedelta(days=1)
 HOUR = 3600
 
 
@@ -104,6 +105,38 @@ class TestPrintHours:
             pytest.param({"hours": 2.5}, 2.5, id="measured"),
             pytest.param({"hours": None}, 5, id="finished-without-a-measure"),
             pytest.param(
+                {"hours": None, "started_at": ENDED - timedelta(hours=2)},
+                2,
+                id="finished-as-observed",
+            ),
+            pytest.param(
+                {"hours": 1, "started_at": ENDED - timedelta(hours=2)},
+                1,
+                id="measured-over-observed",
+            ),
+            pytest.param(
+                {"hours": 0, "started_at": ENDED - timedelta(hours=2)},
+                0,
+                id="measured-zero",
+            ),
+            pytest.param(
+                {"hours": None, "started_at": ENDED}, 5, id="finished-at-once"
+            ),
+            pytest.param(
+                {"hours": None, "started_at": ENDED + timedelta(hours=1)},
+                5,
+                id="reversed-clock",
+            ),
+            pytest.param(
+                {
+                    "hours": None,
+                    "started_at": ENDED - timedelta(hours=2),
+                    "state": PrintJobState.FAILED,
+                },
+                0,
+                id="stopped-as-observed",
+            ),
+            pytest.param(
                 {"hours": 1, "state": PrintJobState.FAILED}, 1, id="failed-part-way"
             ),
             pytest.param(
@@ -124,6 +157,13 @@ class TestPrintHours:
         printed(**job)
 
         assert read()["printers"][0]["print_hours"] == hours
+
+    def test_does_not_estimate_a_print_seen_for_under_a_second(
+        self, read, printed
+    ) -> None:
+        printed(None, started_at=ENDED - timedelta(milliseconds=400))
+
+        assert read()["printers"][0]["print_hours"] <= 1 / HOUR
 
     def test_keeps_the_hours_of_a_deleted_model(
         self, read, printed, db_session, artifact
@@ -168,6 +208,22 @@ class TestHoursSinceCare:
                 "print_hours_since": 3,
             },
         ]
+
+    def test_counts_an_observed_print_after_the_service(
+        self, read, printed, serviced
+    ) -> None:
+        for days_ago in (8, 2):
+            printed(
+                None,
+                days_ago=days_ago,
+                started_at=NOW - timedelta(days=days_ago, hours=2),
+            )
+        serviced("nozzle", days_ago=5)
+
+        [printer] = read()["printers"]
+
+        assert printer["print_hours"] == 4
+        assert printer["cares"][0]["print_hours_since"] == 2
 
     def test_reads_a_category_someone_wrote_with_a_capital(
         self, read, serviced

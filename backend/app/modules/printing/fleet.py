@@ -34,6 +34,7 @@ from app.db.models import (
     MultipartBuildAttempt,
     OperatorGateState,
     PrintBatch,
+    PrintDispatchFailure,
     Printer,
     PrinterDispatchLease,
     PrinterHistorySync,
@@ -342,6 +343,26 @@ def _can_take_work(
         capabilities is not None
         and can_schedule_printer(effective_capabilities(printer, capabilities))
         and _idle(session, printer, snapshot)
+    )
+
+
+def could_ever_take(
+    printer: Printer,
+    file_id: int,
+    snapshot: RoutingSnapshot,
+    *,
+    capabilities: CapabilityLookup = capabilities_for_provider,
+) -> bool:
+    """Whether automatic routing may send the file here once the printer is free."""
+    base = routing_capabilities(capabilities, printer.provider)
+    if base is None:
+        return False
+    effective = effective_capabilities(printer, base)
+    artifact_format = snapshot.artifact_formats_by_file.get(file_id)
+    return (
+        can_schedule_printer(effective)
+        and (artifact_format is None or effective.accepts_format(artifact_format))
+        and snapshot.machine_fit(printer.id, file_id) is not MachineFit.OTHER
     )
 
 
@@ -1213,6 +1234,7 @@ def operator_decision(
     now = utcnow()
     if action == "release":
         release_bed(job, by=current_user.id)
+        dispatch_leases.withdraw_earlier_holds(session, job)
     elif action == "hold":
         job.operator_gate_state = OperatorGateState.HELD
         printer.drain_mode = True
@@ -1616,7 +1638,7 @@ def resolve_active_job(
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
     if reached_the_printer:
-        dispatch_leases.hold_bed(job, printer, part_left=True)
+        dispatch_leases.hold_bed(session, job, printer, part_left=True)
     if bound_upload:
         dispatch_leases.release_unstarted(session, job)
     else:
@@ -1653,7 +1675,7 @@ def resolve_dispatch(
         printer = (
             session.get(Printer, job.printer_id) if job.printer_id is not None else None
         )
-        dispatch_leases.hold_bed(job, printer, part_left=True)
+        dispatch_leases.hold_bed(session, job, printer, part_left=True)
         finish_job_cost(job)
         attempt = production_attempts.record(
             session, job, observed=True, end_observed=False
@@ -1728,7 +1750,15 @@ def retry_queue_job(
                     raise FleetError(exc.code) from exc
                 blocked = exc.code
         spool_reservations.stage_no_start(session, job)
-    production_attempts.retire_for_retry(session, job)
+    failure = PrintDispatchFailure(
+        job_id=job_id,
+        printer_id=job.printer_id,
+        printer_name=job.printer_name,
+        error=job.error,
+        failed_at=job.finished_at or job.updated_at,
+    )
+    if production_attempts.retire_for_retry(session, job) is None:
+        session.add(failure)
     job.printer_id = printer.id if printer else None
     job.printer_name = printer.name if printer else None
     job.blocked_reason = blocked

@@ -35,6 +35,7 @@ import {
   mergeBulkItems,
   walkEntries,
   type BulkItem,
+  modelNameOf,
 } from "@/lib/bulk-upload";
 
 // --- helpers -------------------------------------------------------------
@@ -167,6 +168,18 @@ describe("isGcodeFile", () => {
 
 // --- dirOf ---------------------------------------------------------------
 
+describe("modelNameOf", () => {
+  it.each([
+    ["bracket.stl", "bracket"],
+    ["plate.GCODE", "plate"],
+    ["plate.gcode.3mf", "plate"],
+    ["bracket.v2.bgcode", "bracket.v2"],
+    ["bracket", "bracket"],
+  ])("names the Model of %s", (filename, name) => {
+    expect(modelNameOf(filename)).toBe(name);
+  });
+});
+
 describe("dirOf", () => {
   it("returns nested folder path", () => {
     expect(dirOf("Lib/brackets/foo.stl")).toBe("Lib/brackets");
@@ -232,10 +245,13 @@ describe("fileListToItems", () => {
 // --- mergeBulkItems ------------------------------------------------------
 
 describe("mergeBulkItems", () => {
-  it("filters out non-mesh files and reports the skip count", () => {
-    const res = mergeBulkItems([], [item("a.stl"), item("notes.txt"), item("pic.png")]);
-    expect(res.items.map((i) => i.file.name)).toEqual(["a.stl"]);
-    expect(res.added).toBe(1);
+  it("keeps Model and G-code files and reports the skip count", () => {
+    const res = mergeBulkItems(
+      [],
+      [item("a.stl"), item("b.gcode"), item("c.gcode.3mf"), item("notes.txt"), item("pic.png")],
+    );
+    expect(res.items.map((i) => i.file.name)).toEqual(["a.stl", "b.gcode", "c.gcode.3mf"]);
+    expect(res.added).toBe(3);
     expect(res.skipped).toBe(2);
   });
 

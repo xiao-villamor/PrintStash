@@ -8,10 +8,11 @@ from sqlmodel import Session
 from app.core.security import require_user
 from app.db.models import User
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
 from app.modules.media.thumbnail import PhotoSize
 from app.modules.printing import print_photos
 from app.modules.storage.artifact_delivery import etag_matches
-from app.schemas.print_photos import PrintPhotoRead
+from app.schemas.print_photos import PhotoAlertRead, PrintPhotoRead
 
 router = APIRouter(
     prefix="/printers/{printer_id}/jobs/{job_id}/photos", tags=["print photos"]
@@ -28,11 +29,24 @@ def list_print_photos(
     session: SessionDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[PrintPhotoRead]:
+    photos = print_photos.list_photos(session, user, printer_id, job_id, limit=limit)
+    alerts = print_photos.photo_alerts(session, {stored_id(photo) for photo in photos})
     return [
-        PrintPhotoRead.model_validate(photo)
-        for photo in print_photos.list_photos(
-            session, user, printer_id, job_id, limit=limit
+        PrintPhotoRead(
+            id=stored_id(photo),
+            kind=photo.kind,
+            captured_at=photo.captured_at,
+            content_type=photo.content_type,
+            size_bytes=photo.size_bytes,
+            width=photo.width,
+            height=photo.height,
+            alert=(
+                PhotoAlertRead.model_validate(alert)
+                if (alert := alerts.get(stored_id(photo))) is not None
+                else None
+            ),
         )
+        for photo in photos
     ]
 
 

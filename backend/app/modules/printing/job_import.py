@@ -689,6 +689,30 @@ def _grams(
     return filament_svc.mm_to_grams(used_mm, material) if used_mm else 0.0
 
 
+def _earlier_end(job: PrintJob, run: _Run) -> datetime | None:
+    """The end the history tells for a print that was recorded as ending later.
+
+    A connection that comes back after the print learns of the end late. With a wall
+    time, the length of the run is counted from the recorded start, so the hour the
+    printer shows does not matter. Without one, its end counts only inside the print.
+    """
+    if (
+        job.state is not run.state
+        or run.run.cut_short
+        or run.finished_at is None
+        or job.started_at is None
+        or job.finished_at is None
+    ):
+        return None
+    began, recorded = ensure_utc(job.started_at), ensure_utc(job.finished_at)
+    ended = ensure_utc(run.finished_at)
+    if run.run.total_duration_s is not None:
+        ended = began + (ended - ensure_utc(run.began_at))
+    if not began <= ended < recorded - CLOCK_TOLERANCE:
+        return None
+    return _naive(ended)
+
+
 def _complete_recorded(
     session: Session,
     job: PrintJob,
@@ -772,7 +796,7 @@ def _complete_recorded(
             job.retryable = True
         dispatch_leases.release(session, job.id)
         if not (vanished and dispatch_leases.bed_used_since(session, job)):
-            dispatch_leases.hold_bed(job, printer, part_left=False)
+            dispatch_leases.hold_bed(session, job, printer, part_left=False)
         if job.state is PrintJobState.COMPLETED:
             job.progress = 1.0
         elif printer.provider is PrinterProvider.MOONRAKER:
@@ -796,6 +820,9 @@ def _complete_recorded(
                 print_results.material_type_for_file(session, job.file_id),
             )
             changed = True
+    if not earlier and (ended := _earlier_end(job, run)) is not None:
+        job.finished_at = ended
+        changed = True
     if unresolved and job.state is PrintJobState.COMPLETED:
         job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
             session, job

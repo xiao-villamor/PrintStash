@@ -1,10 +1,12 @@
 import {
   mismatchReviewCopy,
   mismatchReviewFacts,
+  mismatchText,
   otherMachine,
   reviewedMismatches,
   type ReviewedMismatch,
 } from "@/features/printers/compatibility-confirmation";
+import { inFleetScope, WHOLE_FLEET, type FleetScope } from "@/components/fleet-scope";
 import { ComposerReservationPreview } from "@/components/composer-reservation-preview";
 import { refreshReservations, useReservationPreview } from "@/features/printers/spool-reservations";
 import { useProjectFeeds } from "@/components/project-feed-picker";
@@ -51,6 +53,7 @@ import { useElsewhereReview } from "@/components/use-elsewhere-review";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Modal } from "@/components/ui/modal";
 import { printHistoryChanged } from "@/features/library/model-detail";
+import { MismatchAdvice } from "@/components/mismatch-advice";
 import { fleetCompatibilityOptions } from "@/features/printers/materials";
 import { printerDetailOptions, refreshFleet } from "@/features/printers/queries";
 import { QueueStartField } from "@/features/printers/start-field";
@@ -207,12 +210,15 @@ export function FleetAddJobDialog({
   printers,
   fixedPrinterId,
   repeatRevision,
+  scope = WHOLE_FLEET,
 }: {
   open: boolean;
   onClose: () => void;
   printers: readonly PrinterRead[];
   fixedPrinterId?: number;
   repeatRevision?: RepeatRevision;
+  /** The part of the fleet the dialog was opened from. */
+  scope?: FleetScope;
 }) {
   const { user } = useAuth();
   const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
@@ -230,6 +236,7 @@ export function FleetAddJobDialog({
       administrator={user.is_superuser}
       fixedPrinterId={fixedPrinterId}
       repeatRevision={repeatRevision}
+      scope={scope}
     />
   );
 }
@@ -241,6 +248,7 @@ function AddJobForm({
   administrator,
   fixedPrinterId,
   repeatRevision,
+  scope,
 }: {
   session: number;
   onClose: () => void;
@@ -248,6 +256,7 @@ function AddJobForm({
   administrator: boolean;
   fixedPrinterId?: number;
   repeatRevision?: RepeatRevision;
+  scope: FleetScope;
 }) {
   useUiLocale();
   const client = useQueryClient();
@@ -266,11 +275,19 @@ function AddJobForm({
     : plateIndex === null;
   const [copiesText, setCopiesText] = useState("1");
   const copies = copyCount(copiesText);
-  const [strategy, setStrategy] = useState<RoutingStrategy>("manual");
+  const printable = printers.filter((printer) => printer.access.can_print);
+  // A group is a destination of its own; a printer or the ungrouped ones are not.
+  const scopedGroup =
+    scope.printer === null && scope.group !== null
+      ? (printable.find((printer) => inFleetScope(printer, scope))?.group ?? "")
+      : "";
+  const [strategy, setStrategy] = useState<RoutingStrategy>(
+    scopedGroup.trim() ? "least_busy" : "manual",
+  );
   const fixedPrinter = printers.find((printer) => printer.id === fixedPrinterId);
   const effectiveStrategy = administrator && fixedPrinterId === undefined ? strategy : "manual";
   const [printerId, setPrinterId] = useState<number | null>(null);
-  const [group, setGroup] = useState("");
+  const [group, setGroup] = useState(scopedGroup.trim() && scopedGroup);
   const [priority, setPriority] = useState<JobPriority>("normal");
   const [policy, setPolicy] = useState<CompatibilityPolicy>("safe");
   const [mismatchReview, setMismatchReview] = useState<{
@@ -280,7 +297,6 @@ function AddJobForm({
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const printable = printers.filter((printer) => printer.access.can_print);
   const groups = Array.from(
     new Set(printable.flatMap((printer) => (printer.group ? [printer.group] : []))),
   ).sort();
@@ -289,14 +305,16 @@ function AddJobForm({
     (printer) => !format || printer.capabilities.accepted_print_formats.includes(format),
   );
   const [suggestion, setSuggestion] = useState<{ format: typeof format; id: number } | null>(null);
+  const proposable = targets.filter((printer) => inFleetScope(printer, scope));
   if (suggestion?.format !== format || suggestion === null) {
-    const kept = targets.some((printer) => printer.id === suggestion?.id);
-    const next = kept ? suggestion?.id : suggestPrinter(targets)?.id;
+    const kept = proposable.some((printer) => printer.id === suggestion?.id);
+    const next = kept ? suggestion?.id : suggestPrinter(proposable)?.id;
     if (next !== undefined) setSuggestion({ format, id: next });
   }
   const lastFailure = useFailedDestination(file?.id ?? null);
   const { failed } = lastFailure;
-  const suggested = lastFailure.problem ? undefined : failed ? failed.printer?.id : suggestion?.id;
+  const lastFailedId = proposable.find((printer) => printer.id === failed?.printer?.id)?.id;
+  const suggested = lastFailure.problem ? undefined : failed ? lastFailedId : suggestion?.id;
   const requestedPrinterId = fixedPrinterId ?? printerId ?? suggested;
   const target = targets.find((printer) => printer.id === requestedPrinterId);
   const manualTarget = effectiveStrategy === "manual" ? target : undefined;
@@ -445,13 +463,7 @@ function AddJobForm({
             return;
           }
         } else if (policy === "safe" && assessment.verdict === "mismatch") {
-          setError(
-            machine
-              ? uiText("mismatch.machineRefused", { machine })
-              : uiText(
-                  "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
-                ),
-          );
+          setError(mismatchText(report));
           return;
         }
       }
@@ -760,6 +772,14 @@ function AddJobForm({
                   )}
                 <QueuePriorityField value={priority} onChange={setPriority} />
                 <QueueStartField {...start.field} />
+                {file && plateReady && manualTarget && (
+                  <MismatchAdvice
+                    fileId={file.id}
+                    printerId={manualTarget.id}
+                    plateIndex={plateIndex}
+                    alreadyShown={error}
+                  />
+                )}
                 <QueueCompatibilityField
                   checked={policy === "allow_mismatch"}
                   onChange={(checked) => {

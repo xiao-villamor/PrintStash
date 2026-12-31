@@ -903,7 +903,7 @@ def _stage_disappeared_jobs(
             terminal_usage=True,
         )
         if replaced is None:
-            dispatch_leases.hold_bed(job, printer, part_left=not superseded)
+            dispatch_leases.hold_bed(session, job, printer, part_left=not superseded)
         session.add(job)
         assert job.id is not None
         dispatch_leases.release(session, job.id)
@@ -963,6 +963,7 @@ def _apply_report(
         dispatch_leases.lock_stock_settlement(session, [job])
     reached = feed_changes.RunPosition.of(job)
     changed = session.is_modified(job)
+    last_seen = job.updated_at
     changed |= _fill_reported_fields(job, print_stats)
     changed |= direct_prints.observe(
         session, job, telemetry_counter(print_stats.get("_file_size"))
@@ -979,7 +980,9 @@ def _apply_report(
     just_finished = new_state in _FINISHED_JOB_STATES and job.finished_at is None
     if just_finished:
         changed = True
-        job.finished_at = utcnow()
+        job.finished_at = (
+            utcnow() if watched_live else _unwatched_end(job, report, last_seen)
+        )
         if new_state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
             job.retryable = True
     if report.moonraker and _began_just_now(job):
@@ -1045,6 +1048,24 @@ def _apply_report(
         consumption=consumption.dispatch if consumption else None,
         pending_start=pending_start,
     )
+
+
+def _unwatched_end(job: PrintJob, report: RunReport, last_seen: datetime) -> datetime:
+    """When a print ended that this connection did not watch.
+
+    Moonraker still tells how long the print took, pauses included. Counted from the
+    start on this server's clock, it does not depend on the hour the printer shows.
+    """
+    now = utcnow()
+    if (
+        not report.moonraker
+        or job.started_at is None
+        or report.total_duration is None
+        or report.total_duration <= 0
+    ):
+        return now
+    ended = ensure_utc(job.started_at) + timedelta(seconds=report.total_duration)
+    return min(now, max(ended, ensure_utc(last_seen)))
 
 
 def _fill_reported_fields(job: PrintJob, print_stats: dict[str, object]) -> bool:
@@ -1281,6 +1302,7 @@ def _settle_finished_run(
             session, job, reported_slicer_g=reported_slicer_g
         )
     dispatch_leases.hold_bed(
+        session,
         job,
         session.get(Printer, job.printer_id),
         part_left=job.started_at is not None,

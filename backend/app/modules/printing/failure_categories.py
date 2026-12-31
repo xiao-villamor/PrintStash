@@ -13,6 +13,12 @@ _BAMBU_RUNOUT = frozenset(
     (bank + slot) << 16 | 0x8011 for bank in (0x0700, 0x1800) for slot in range(8)
 )
 _KLIPPER_HEATER_FAULT = re.compile(r"Heater [a-zA-Z0-9_]+ not heating at expected rate")
+# Klipper answers an emergency stop with "Command request", which is a person's
+# choice rather than a fault.
+_KLIPPER_MCU_FAULT = re.compile(
+    r"(?:Previous )?MCU '[^']+' shutdown: (?!Command request).+"
+    r"|Lost communication with MCU '[^']+'"
+)
 
 
 def from_provider(
@@ -27,6 +33,7 @@ def from_provider(
         if lines and (
             lines[0].lower() == "thermal runaway"
             or _KLIPPER_HEATER_FAULT.fullmatch(lines[0])
+            or _KLIPPER_MCU_FAULT.fullmatch(lines[0])
         ):
             return FailureCategory.FIRMWARE_ERROR
     return FailureCategory.UNKNOWN

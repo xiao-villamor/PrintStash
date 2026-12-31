@@ -65,6 +65,14 @@ import { TabBar } from "@/components/ui/tabs";
 import { Localized } from "@/components/ui/localized";
 import { useOptionalI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
+import {
+  groupOptionName,
+  groupOptionValue,
+  printerGroup,
+  readFleetScope,
+  writeFleetScope,
+  type FleetScope,
+} from "@/components/fleet-scope";
 import { FleetQueuePanel, type FleetQueueView } from "@/components/fleet-panels";
 import { FleetMaintenance } from "@/features/printers/care";
 import { usePrinterArtworkPreference } from "@/lib/printer-card-display";
@@ -106,14 +114,6 @@ function fleetView(tab: string | null): FleetView {
 }
 
 const NO_LEVELS: ReadonlyMap<string, FleetSpoolLevel> = new Map();
-
-function printerGroup(printer: PrinterRead): string | null {
-  return printer.group?.trim() || null;
-}
-
-function groupOptionValue(name: string | null): string {
-  return name === null ? "ungrouped" : `group:${name}`;
-}
 
 function groupPrinters(printers: PrinterRead[]) {
   const groups = new Map<string | null, PrinterRead[]>();
@@ -174,7 +174,6 @@ export function PrintersPage() {
   const [modelTarget, setModelTarget] = useState<PrinterRead | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const artworkPreference = usePrinterArtworkPreference();
-  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const [grouped, setGrouped] = useState(() => {
     try {
       return localStorage.getItem(FLEET_GROUPING_KEY) === "true";
@@ -187,12 +186,23 @@ export function PrintersPage() {
   const pathname = usePathname();
   // The URL owns the tab so a reload or shared link reopens the same view.
   const requestedView = fleetView(searchParams.get("tab"));
+  const scope = useMemo(() => readFleetScope(searchParams), [searchParams]);
+  const selectedGroup = scope.group;
+  function replaceSearch(target: URLSearchParams) {
+    router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
+  }
   function setActiveView(next: FleetView) {
     const target = new URLSearchParams(searchParams);
     target.delete("job");
+    target.delete("printer");
     if (next === "fleet") target.delete("tab");
     else target.set("tab", next);
-    router.replace(target.size ? `${pathname}?${target}` : pathname, { resetScroll: false });
+    replaceSearch(target);
+  }
+  function setScope(next: FleetScope) {
+    const target = new URLSearchParams(searchParams);
+    writeFleetScope(target, next);
+    replaceSearch(target);
   }
   const [queueView, setQueueView] = useState<FleetQueueView>(
     searchParams.get("queue") === "recent" ? "recent" : "queued",
@@ -316,7 +326,12 @@ export function PrintersPage() {
       <>
         {addJobOpen && (
           <Suspense fallback={null}>
-            <FleetAddJobDialog open onClose={() => setAddJobOpen(false)} printers={queuePrinters} />
+            <FleetAddJobDialog
+              open
+              onClose={() => setAddJobOpen(false)}
+              printers={queuePrinters}
+              scope={scope}
+            />
           </Suspense>
         )}
         <ConfirmModal
@@ -438,7 +453,9 @@ export function PrintersPage() {
                   <select
                     aria-label={uiText("Group")}
                     value={selectedGroup ?? ""}
-                    onChange={(event) => setSelectedGroup(event.target.value || null)}
+                    onChange={(event) =>
+                      setScope({ printer: null, group: event.target.value || null })
+                    }
                     className="min-h-8 w-44 min-w-0 px-2.5 py-1 text-sm text-foreground wrap-anywhere @max-[24rem]/fleet:flex-[1_1_10rem]"
                   >
                     <option value="">{uiText("All groups")}</option>
@@ -447,6 +464,12 @@ export function PrintersPage() {
                         {name ?? uiText("Ungrouped")}
                       </option>
                     ))}
+                    {selectedGroup !== null &&
+                      !printerGroups.some(([name]) => groupOptionValue(name) === selectedGroup) && (
+                        <option value={selectedGroup}>
+                          {groupOptionName(selectedGroup) ?? uiText("Ungrouped")}
+                        </option>
+                      )}
                   </select>
                 </div>
               </section>
@@ -488,7 +511,7 @@ export function PrintersPage() {
                     <NoMatchingPrinters
                       onClear={() => {
                         setHealthFilter(null);
-                        setSelectedGroup(null);
+                        setScope({ printer: null, group: null });
                       }}
                     />
                   ) : grouped ? (
@@ -528,7 +551,13 @@ export function PrintersPage() {
 
           {activeView === "analytics" && <FleetAnalytics />}
           {activeView === "queue" && (
-            <FleetQueuePanel initialView={queueView} onAdd={addJob} printers={printers} />
+            <FleetQueuePanel
+              initialView={queueView}
+              onAdd={addJob}
+              printers={printers}
+              scope={scope}
+              onScopeChange={setScope}
+            />
           )}
           {activeView === "maintenance" && (
             <FleetMaintenance

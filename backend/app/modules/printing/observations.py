@@ -79,15 +79,21 @@ def clear(session: Session, printer_id: int) -> None:
     session.commit()
 
 
-def _current(ids: set[int]):
-    now = utcnow()
+def _reported(ids: set[int]):
     return (
         col(PrinterObservation.printer_id).in_(ids),
-        col(PrinterObservation.observed_at).between(now - _FRESH, now + _FRESH),
+        col(PrinterObservation.observed_at) <= utcnow() + _FRESH,
         col(PrinterObservation.printer_id) == col(Printer.id),
         col(PrinterObservation.edit_version) == col(Printer.edit_version),
         col(PrinterObservation.edit_epoch) == Printer.edit_epoch,
         live(Printer),
+    )
+
+
+def _current(ids: set[int]):
+    return (
+        *_reported(ids),
+        col(PrinterObservation.observed_at) >= utcnow() - _FRESH,
     )
 
 
@@ -104,11 +110,18 @@ def snapshots(session: Session, ids: set[int]) -> dict[int, dict]:
     }
 
 
-def latest(session: Session, printer_id: int) -> tuple[dict, datetime] | None:
-    """The current snapshot of one printer and when the printer reported it."""
+def latest(
+    session: Session, printer_id: int, *, connected: bool
+) -> tuple[dict, datetime] | None:
+    """The last snapshot of one printer and when the printer reported it.
+
+    A connected printer may have had nothing new to report for a long time, so its
+    last report still stands. Without a connection only a recent one does.
+    """
+    scope = _reported({printer_id}) if connected else _current({printer_id})
     row = session.exec(
         select(PrinterObservation.snapshot, PrinterObservation.observed_at).where(
-            *_current({printer_id})
+            *scope
         )
     ).first()
     return None if row is None else (dict(row[0]), row[1])

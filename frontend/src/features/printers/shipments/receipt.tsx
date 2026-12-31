@@ -7,7 +7,13 @@ import type {
   ShipmentRange,
   ShipmentRead,
 } from "@/lib/api/shipments";
-import { creditLineName, lotName, ordinalLabel, shipmentText as text } from "./presentation";
+import {
+  creditLineName,
+  exceedsStock,
+  lotName,
+  ordinalLabel,
+  shipmentText as text,
+} from "./presentation";
 import { formatNumber } from "@/lib/format";
 import { Reading } from "@/components/statistics/figure";
 import { formatAmount, formatMinorMoney, formatMoney, minorUnitsToDecimal } from "@/lib/currency";
@@ -27,6 +33,27 @@ export function Stock({ lot }: { lot: LotAvailability }) {
         ...(lot.returned_unusable ? [text("stockUnusable", { count: lot.returned_unusable })] : []),
       ].join(" · ")}
     </span>
+  );
+}
+
+/** Demand a draft may keep but a reservation would refuse. */
+export function StockShortage({
+  id,
+  requested,
+  free,
+  replacing = false,
+}: {
+  id?: string;
+  requested: number;
+  free: number;
+  replacing?: boolean;
+}) {
+  if (!exceedsStock(requested, free)) return null;
+  return (
+    <p id={id} role="status" className="text-sm text-warning">
+      {text(replacing ? "stockError" : "draftShortage")}{" "}
+      {text("stockCapacity", { requested, free })}
+    </p>
   );
 }
 

@@ -105,8 +105,28 @@ describe("PrintReviewControl", () => {
       expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
     });
 
-    it.each(["cancelled", "failed"] as const)("suggests No for a %s print", async (state) => {
-      renderReview({ variant: "compact", state });
+    it.each(["prompt", "compact"] as const)(
+      "offers a partial result for a cancelled print in a %s view",
+      async (variant) => {
+        const app = renderReview({ variant, state: "cancelled" }, { [`PUT ${PATH}`]: json(good) });
+        expect(screen.queryByText(QUESTION)).not.toBeInTheDocument();
+        expect(screen.queryByRole("group")).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole("button", { name: "Record partial result" }));
+        const partial = "Is the partial print usable?";
+        const dialog = within(screen.getByRole("dialog", { name: partial }));
+        expect(dialog.getByRole("radiogroup", { name: partial })).toBeVisible();
+        await userEvent.click(dialog.getByRole("radio", { name: "Yes" }));
+        await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+
+        await waitFor(() =>
+          expect(answersSentTo(app)).toEqual([{ url: PATH, answer: { verdict: "good" } }]),
+        );
+      },
+    );
+
+    it("suggests No for a failed print", async () => {
+      renderReview({ variant: "compact", state: "failed" });
 
       await userEvent.click(screen.getByRole("button", { name: QUESTION }));
 

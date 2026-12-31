@@ -805,6 +805,105 @@ describe("PrinterSetupForm", () => {
   });
 });
 
+describe("The scope of the queue", () => {
+  const farm = [
+    makePrinter({ id: 1, name: "Sidewinder", group: "F31-A", status: "ready", is_default: true }),
+    makePrinter({ id: 2, name: "P2S", group: "F31-B", status: "ready" }),
+    makePrinter({ id: 3, name: "Anycubic", group: null, status: "ready" }),
+  ];
+  const jobs = farm.map((printer) =>
+    aPrintJob({ id: printer.id, printer_id: printer.id, remote_filename: `${printer.name}.gcode` }),
+  );
+  const option = (label: string) => screen.getByRole<HTMLOptionElement>("option", { name: label });
+  const queue = () => within(screen.getByRole("region", { name: "Queued print jobs" }));
+  async function openFrom(group: string, auth?: AuthState) {
+    renderPrintersPage({ printers: farm, jobs, auth });
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Group" }), group);
+    await userEvent.click(screen.getByRole("tab", { name: "Queue" }));
+  }
+  async function addToQueue() {
+    const [add] = screen.getAllByRole("button", { name: "Add to queue" });
+    await userEvent.click(add);
+    return within(await screen.findByRole("dialog", { name: "Add to queue" }));
+  }
+
+  it.each([
+    ["F31-B", "P2S.gcode", "Anycubic.gcode"],
+    ["Ungrouped", "Anycubic.gcode", "P2S.gcode"],
+  ])("keeps the group %s chosen in Fleet", async (group, shown, hidden) => {
+    await openFrom(group);
+
+    expect(option(group).selected).toBe(true);
+    expect(queue().getByText(shown)).toBeVisible();
+    expect(queue().queryByText(hidden)).toBeNull();
+  });
+
+  it("sends an administrator's new print to the chosen group", async () => {
+    await openFrom("F31-B");
+
+    const dialog = await addToQueue();
+
+    expect(dialog.getByRole("radio", { name: "Group" })).toBeChecked();
+    expect(dialog.getByRole("button", { name: "Target group" })).toHaveTextContent("F31-B");
+  });
+
+  it("proposes a member a printer of the chosen group", async () => {
+    await openFrom("F31-B", MEMBER_AUTH);
+
+    const dialog = await addToQueue();
+
+    expect(dialog.getByRole("button", { name: "Printer" })).toHaveTextContent("P2S");
+  });
+
+  it("leaves the printer open when none of the group takes prints", async () => {
+    renderPrintersPage({
+      printers: [
+        farm[0],
+        makePrinter({
+          ...farm[1],
+          access: printerAccess({
+            role: "view",
+            can_print: false,
+            can_control: false,
+            can_admin: false,
+          }),
+        }),
+      ],
+      path: "/printers?tab=queue&group=group:F31-B",
+    });
+
+    const dialog = await addToQueue();
+
+    expect(dialog.getByRole("button", { name: "Printer" })).toHaveTextContent("Choose printer");
+  });
+
+  it("opens on the printer its address names", async () => {
+    renderPrintersPage({ printers: farm, jobs, path: "/printers?tab=queue&printer=3" });
+
+    expect(option("Anycubic").selected).toBe(true);
+    expect(queue().getByText("Anycubic.gcode")).toBeVisible();
+    expect(queue().queryByText("P2S.gcode")).toBeNull();
+    const dialog = await addToQueue();
+    expect(dialog.getByRole("button", { name: "Printer" })).toHaveTextContent("Anycubic");
+  });
+
+  it("writes a changed filter in the address", async () => {
+    renderPrintersPage({ printers: farm, jobs, path: "/printers?tab=queue&printer=3" });
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Printer" }), "P2S");
+    expect(
+      new URLSearchParams(screen.getByTestId("location-search").textContent).get("printer"),
+    ).toBe("2");
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Printer" }),
+      "All printers",
+    );
+
+    expect(screen.getByTestId("location-search")).toHaveTextContent("?tab=queue");
+    expect(queue().getByText("Sidewinder.gcode")).toBeVisible();
+  });
+});
+
 describe("PrinterCard", () => {
   it("switches to global queue empty state", async () => {
     renderPrintersPage();

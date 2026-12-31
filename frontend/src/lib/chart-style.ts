@@ -110,7 +110,7 @@ export function niceTicks(top: number, { count = 4, integers = false } = {}): nu
  * a rate keeps, a gutter as wide as the longest label, and the unit written
  * once, on the top tick, so the scale reads as numbers rather than a column
  * of repeated units. A unit that leads the number, such as `$`, stays on
- * every tick.
+ * every tick, and so does one that differs from the top tick's.
  */
 export function valueAxis(
   values: readonly (number | null | undefined)[],
@@ -126,11 +126,12 @@ export function valueAxis(
     ? niceTicks(domain[1], { integers, count }).filter((tick) => tick <= domain[1])
     : niceTicks(Math.max(0, ...known), { integers, count });
   const top = ticks.at(-1) ?? 0;
+  const topUnit = splitUnit(format(top)).unit;
   const label = (value: number) => {
     const shown = format(value);
     if (value === top) return shown;
     const { number, unit } = splitUnit(shown);
-    return unit === null ? shown : number;
+    return unit === null || (value !== 0 && unit !== topUnit) ? shown : number;
   };
   const longest = Math.max(...ticks.map((tick) => label(tick).length));
   const range: [number, number] = [0, domain?.[1] ?? top];

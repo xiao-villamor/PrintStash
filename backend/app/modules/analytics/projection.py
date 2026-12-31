@@ -28,7 +28,7 @@ from app.modules.analytics.outbox import (
     pending_print_job_query,
 )
 from app.modules.analytics.print_facts import (
-    live_terminal_prints,
+    live_print_facts,
     projected_failure_category,
 )
 
@@ -85,7 +85,7 @@ PRINT_COLUMNS = tuple(column.name for column in PRINT_FACT)
 
 def _print_fact_source():
     return (
-        live_terminal_prints()
+        live_print_facts()
         .add_columns(
             col(PrintJob.model_id),
             func.nullif(col(Metadata.material_type), "").label("material_type"),

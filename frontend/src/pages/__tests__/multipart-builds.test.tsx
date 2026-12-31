@@ -7,6 +7,7 @@ import {
   aBuild,
   aBuildPart,
   aBuildAttempt,
+  aBuildJob,
   aModel,
   aRevision,
   aMultipartModel,
@@ -14,7 +15,13 @@ import {
   aFlashforgePrinter,
   printerAccess,
 } from "@/test-support/factories";
-import { adminSession, json, renderApp, type RouteTable } from "@/test-support/render";
+import {
+  adminSession,
+  json,
+  memberSession,
+  renderApp,
+  type RouteTable,
+} from "@/test-support/render";
 import { Link } from "@/lib/link";
 import { focusManager } from "@tanstack/react-query";
 import { storeLogin } from "@/lib/auth-store";
@@ -346,7 +353,7 @@ describe("Multipart manufacturing", () => {
       }),
     );
     expect(await screen.findByLabelText("Confirmed usable")).toHaveValue(0);
-    expect(screen.getByText("Job #1 · Failed")).toBeVisible();
+    expect(within(screen.getByRole("form", { name: "Job #1" })).getByText("Failed")).toBeVisible();
   });
   it("proposes all planned pieces after a completed job", async () => {
     renderBuild(
@@ -613,7 +620,7 @@ describe("Multipart manufacturing", () => {
     await user.click(await screen.findByRole("button", { name: "Queue pieces" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(copy);
   });
-  it.each(["cancelled", "unavailable"])(
+  it.each(["cancelled", "unavailable"] as const)(
     "retains the job identity when its state is %s",
     async (state) => {
       renderBuild(aBuild({ parts: [aBuildPart({ attempts: [aBuildAttempt({ state })] })] }));
@@ -698,8 +705,9 @@ describe("Manufacturing discovery", () => {
     const pending = Promise.withResolvers<Response>();
     renderList(
       {
-        "GET /api/v1/multipart-builds?archived=false&offset=0&limit=50": () => pending.promise,
-        "GET /api/v1/multipart-builds?archived=true&offset=0&limit=50": json([
+        "GET /api/v1/multipart-builds?include_archived=false&offset=0&limit=50": () =>
+          pending.promise,
+        "GET /api/v1/multipart-builds?include_archived=true&offset=0&limit=50": json([
           aBuild({ id: 2, name: "Archived table", archived_at: "2026-01-01T00:00:00Z" }),
         ]),
       },
@@ -955,6 +963,7 @@ describe("Manufacturing plan", () => {
     revision_id: 1,
     strategy: "manual" as const,
     printer_id: 7,
+    target_group: null,
     changes: [],
   };
   const sixPieces = (override = {}) =>
@@ -1019,6 +1028,52 @@ describe("Manufacturing plan", () => {
 
     expect(await screen.findByLabelText("Print jobs to queue")).toHaveValue(1);
     expect(screen.getByText(/saved with 6 pieces left to queue/)).toBeVisible();
+  });
+
+  describe("with every piece already in a job", () => {
+    const renderQueued = () =>
+      renderBuild(
+        aBuild({
+          parts: [
+            sixPieces({
+              active_units: 6,
+              unreserved_units: 0,
+              plan: {
+                ...plan,
+                units_per_job: 1,
+                job_count: 6,
+                remaining_units: 0,
+                strategy: "least_busy",
+                printer_id: null,
+                target_group: "F31-B",
+              },
+            }),
+          ],
+        }),
+        { "GET /api/v1/printers": json([aPrinter({ id: 7, name: "Neptune 4", group: "F31-B" })]) },
+      );
+
+    it("asks for no extra pieces", async () => {
+      renderQueued();
+
+      await screen.findByRole("option", { name: "F31-B" });
+
+      expect(screen.queryByRole("checkbox", { name: /extra piece/ })).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Printer")).toHaveDisplayValue("F31-B");
+      expect(screen.getByRole("button", { name: "Queue pieces" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Save plan" })).toBeDisabled();
+    });
+
+    it("sends nothing when the form is submitted", async () => {
+      const app = renderQueued();
+      const group = await screen.findByRole("option", { name: "F31-B" });
+
+      fireEvent.submit(group.closest("form")!);
+      await act(async () => {});
+
+      expect(app.requestsWithMethod("POST")).toHaveLength(0);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
 
   it("asks to check the pieces per file after the revision changes", async () => {
@@ -1090,6 +1145,404 @@ describe("Manufacturing plan", () => {
       expect(app.requestsWithMethod("POST")).toHaveLength(0);
     },
   );
+});
+
+describe("Attempt history", () => {
+  const p2s = aPrinter({ id: 7, name: "P2S", status: "offline" });
+  const renderAttempt = (attempt: Parameters<typeof aBuildAttempt>[0]) =>
+    renderBuild(aBuild({ parts: [aBuildPart({ attempts: [aBuildAttempt(attempt)] })] }), {
+      "GET /api/v1/printers": json([p2s]),
+    });
+
+  it("explains a queued attempt that waits for its printer", async () => {
+    renderAttempt({
+      job_id: 428,
+      historical_job_id: 428,
+      state: "queued",
+      job: aBuildJob({ blocked_reason: "printer_unavailable" }),
+    });
+
+    const attempt = await screen.findByRole("form", { name: "Job #428" });
+    expect(await within(attempt).findByText("Waiting for P2S")).toBeVisible();
+    expect(within(attempt).getByText("P2S")).toBeVisible();
+    expect(within(attempt).queryByText("Active")).not.toBeInTheDocument();
+    expect(within(attempt).getByRole("link", { name: "Job #428" })).toHaveAttribute(
+      "href",
+      "/printers?tab=queue&job=428",
+    );
+  });
+
+  it("shows an attempt that is printing on its current printer", async () => {
+    renderAttempt({ state: "printing", job: aBuildJob({ printer_id: 8, printer_name: "K1" }) });
+
+    const attempt = await screen.findByRole("form", { name: "Job #1" });
+    expect(within(attempt).getByText("Printing")).toBeVisible();
+    expect(within(attempt).getByText("K1")).toBeVisible();
+  });
+
+  it("names the group while no printer has taken the attempt", async () => {
+    renderAttempt({
+      state: "queued",
+      job: aBuildJob({
+        printer_id: null,
+        printer_name: null,
+        target_group: "F31-B",
+        blocked_reason: "no_eligible_printer",
+      }),
+    });
+
+    const attempt = await screen.findByRole("form", { name: "Job #1" });
+    expect(within(attempt).getByText("Unassigned · F31-B")).toBeVisible();
+    expect(within(attempt).getByText("Waiting for an available printer")).toBeVisible();
+  });
+
+  it("explains a failed attempt beside a link to its printer's jobs", async () => {
+    renderAttempt({
+      job_id: 442,
+      historical_job_id: 442,
+      state: "failed",
+      job: aBuildJob({ error: "Lost communication with MCU 'mcu'" }),
+    });
+
+    const attempt = await screen.findByRole("form", { name: "Job #442" });
+    expect(within(attempt).getByText("Lost communication with MCU 'mcu'")).toBeVisible();
+    expect(await within(attempt).findByRole("link", { name: "Job #442" })).toHaveAttribute(
+      "href",
+      "/printers/7?tab=jobs&job=442",
+    );
+  });
+
+  it("keeps the phase of an attempt whose printer is hidden from the reader", async () => {
+    renderAttempt({ state: "queued", job: null });
+
+    const attempt = await screen.findByRole("form", { name: "Job #1" });
+    expect(within(attempt).getByText("Queued")).toBeVisible();
+    expect(within(attempt).queryByRole("link")).not.toBeInTheDocument();
+  });
+});
+
+describe("History of one multipart set", () => {
+  const renderHistory = (at: string, extra: RouteTable = {}) =>
+    renderApp(<MultipartBuildsPage />, {
+      at,
+      routePath: "/builds",
+      auth: adminSession(),
+      routes: {
+        "GET /api/v1/multipart-builds": json([aBuild()]),
+        "GET /api/v1/multipart-models/7": json(aMultipartModel({ name: "F31 frame" })),
+        ...extra,
+      },
+    });
+  const listRequests = (app: ReturnType<typeof renderHistory>) =>
+    app
+      .requests()
+      .map(({ url }) => new URL(url, "http://localhost"))
+      .filter(({ pathname }) => pathname === "/api/v1/multipart-builds");
+
+  it.each(["/builds?set=7", "/builds?multipart=7"])("reads only that set from %s", async (at) => {
+    const app = renderHistory(at);
+
+    await screen.findByRole("link", { name: "Kitchen table" });
+
+    expect(listRequests(app).map((url) => url.searchParams.get("multipart_model_id"))).toEqual([
+      "7",
+    ]);
+  });
+
+  it("shows which set limits the history", async () => {
+    renderHistory("/builds?set=7");
+
+    expect(await screen.findByText("Source multipart set: F31 frame")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Clear filters" })).toHaveAttribute("href", "/builds");
+    expect(screen.queryByLabelText("Build name")).not.toBeInTheDocument();
+  });
+
+  it("omits the advice to open a set from a set's own history", async () => {
+    renderHistory("/builds?set=7");
+
+    await screen.findByRole("link", { name: "Kitchen table" });
+
+    expect(screen.queryByText(/^Open a multipart set/)).not.toBeInTheDocument();
+  });
+
+  it("shows archived builds beside the active ones", async () => {
+    const active = aBuild({ id: 6, name: "Original" });
+    const archived = aBuild({ id: 7, name: "Copy", archived_at: "2026-01-01T00:00:00Z" });
+    renderHistory("/builds", {
+      "GET /api/v1/multipart-builds?include_archived=false&offset=0&limit=50": json([active]),
+      "GET /api/v1/multipart-builds?include_archived=true&offset=0&limit=50": json([
+        archived,
+        active,
+      ]),
+    });
+    await screen.findByRole("link", { name: "Original" });
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show archived builds" }));
+
+    expect(await screen.findByRole("link", { name: "Copy" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Original" })).toBeVisible();
+  });
+});
+
+describe("Saving feedback", () => {
+  const confirmPath = "POST /api/v1/multipart-builds/1/attempts/1/confirm";
+  const buttonsWithSpinner = () =>
+    screen
+      .getAllByRole("button")
+      .filter((button) => button.textContent !== "Refresh" && button.querySelector("svg"))
+      .map((button) => button.textContent);
+
+  it.each([
+    {
+      label: "confirming a result",
+      button: "Confirm result",
+      route: confirmPath,
+    },
+    {
+      label: "archiving",
+      button: "Archive history",
+      route: "PATCH /api/v1/multipart-builds/1/archive",
+    },
+    {
+      label: "duplicating",
+      button: "Duplicate build",
+      route: "POST /api/v1/multipart-builds/1/duplicate",
+    },
+    {
+      label: "queueing pieces",
+      button: "Queue pieces",
+      route: "POST /api/v1/multipart-builds/1/parts/1/queue",
+    },
+    {
+      label: "saving the plan",
+      button: "Save plan",
+      route: "PUT /api/v1/multipart-builds/1/parts/1/plan",
+    },
+  ])("shows progress only on the action when $label", async ({ button, route }) => {
+    const pending = Promise.withResolvers<Response>();
+    renderBuild(aBuild({ parts: [aBuildPart({ attempts: [aBuildAttempt()] })] }), {
+      [route]: () => pending.promise,
+      "GET /api/v1/multipart-builds/2": json(aBuild({ id: 2 })),
+    });
+    const user = userEvent.setup();
+    fireEvent.change(await screen.findByLabelText("Name for the new build"), {
+      target: { value: "Copy" },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: button })).toBeEnabled());
+
+    await user.click(screen.getByRole("button", { name: button }));
+
+    await waitFor(() => expect(buttonsWithSpinner()).toEqual([button]));
+    await act(async () => pending.resolve(json({ detail: "unavailable" }, 503)));
+    await waitFor(() => expect(buttonsWithSpinner()).toEqual([]));
+  });
+
+  it("never reports a conflict with the result it is saving", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const saved = aBuild({
+      version: 1,
+      parts: [aBuildPart({ attempts: [aBuildAttempt({ version: 1, valid_units: 0 })] })],
+    });
+    const app = renderBuild(aBuild({ parts: [aBuildPart({ attempts: [aBuildAttempt()] })] }), {
+      [confirmPath]: () => pending.promise,
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm result" }));
+    await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+    app.route({ "GET /api/v1/multipart-builds/1": json(saved) });
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(await screen.findByRole("button", { name: "Correct result" })).toBeDisabled();
+    expect(screen.queryByText(/This build changed/)).not.toBeInTheDocument();
+    expect(buttonsWithSpinner()).toEqual(["Correct result"]);
+    await act(async () => pending.resolve(json(saved)));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Correct result" })).toBeEnabled(),
+    );
+    expect(screen.queryByText(/This build changed/)).not.toBeInTheDocument();
+  });
+
+  it("reports a real conflict once the save is refused", async () => {
+    const app = renderBuild(aBuild({ parts: [aBuildPart({ attempts: [aBuildAttempt()] })] }), {
+      [confirmPath]: json({ detail: "build_result_version_conflict" }, 409),
+    });
+    fireEvent.change(await screen.findByLabelText("Confirmed usable"), { target: { value: "3" } });
+    app.route({
+      "GET /api/v1/multipart-builds/1": json(
+        aBuild({
+          version: 1,
+          parts: [aBuildPart({ attempts: [aBuildAttempt({ version: 1, valid_units: 2 })] })],
+        }),
+      ),
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Confirm result" }));
+
+    expect(await screen.findByRole("button", { name: "Review latest version" })).toBeEnabled();
+    expect(screen.getByLabelText("Confirmed usable")).toHaveValue(3);
+  });
+});
+
+describe("Printer group", () => {
+  const printers = json([
+    aPrinter({ id: 7, name: "Neptune 4", group: "F31-B" }),
+    aPrinter({ id: 8, name: "K1", group: "F31-A" }),
+    aPrinter({ id: 9, name: "Loose" }),
+  ]);
+  const groupPlan = {
+    units_per_job: 1,
+    job_count: 4,
+    remaining_units: 4,
+    revision_id: 1,
+    strategy: "least_busy" as const,
+    printer_id: null,
+    target_group: "F31-B",
+    changes: [],
+  };
+
+  it.each([
+    {
+      label: "queues",
+      button: "Queue pieces",
+      method: "POST",
+      route: "POST /api/v1/multipart-builds/1/parts/1/queue",
+      sent: { routing: { strategy: "least_busy", target_group: "F31-B" } },
+    },
+    {
+      label: "saves the plan for",
+      button: "Save plan",
+      method: "PUT",
+      route: "PUT /api/v1/multipart-builds/1/parts/1/plan",
+      sent: { strategy: "least_busy", target_group: "F31-B" },
+    },
+  ])("$label the chosen group only", async ({ button, method, route, sent }) => {
+    const app = renderBuild(aBuild(), {
+      "GET /api/v1/printers": printers,
+      [route]: json(aBuild({ version: 1, parts: [aBuildPart({ plan: groupPlan })] })),
+    });
+    const user = userEvent.setup();
+    await user.selectOptions(
+      await screen.findByLabelText("Printer"),
+      await screen.findByRole("option", { name: "F31-B" }),
+    );
+
+    await user.click(screen.getByRole("button", { name: button }));
+
+    await waitFor(() => expect(app.requestsWithMethod(method)).toHaveLength(1));
+    expect(JSON.parse(app.requestsWithMethod(method)[0].body)).toMatchObject(sent);
+    expect(screen.getByLabelText("Printer")).toHaveDisplayValue("F31-B");
+  });
+
+  it("reopens a plan limited to a group", async () => {
+    renderBuild(aBuild({ parts: [aBuildPart({ plan: groupPlan })] }), {
+      "GET /api/v1/printers": printers,
+    });
+
+    await screen.findByRole("option", { name: "F31-B" });
+
+    expect(screen.getByLabelText("Printer")).toHaveDisplayValue("F31-B");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Queue pieces" })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Save plan" })).toBeDisabled();
+  });
+
+  it("never falls back to every printer when the planned group is gone", async () => {
+    renderBuild(
+      aBuild({ parts: [aBuildPart({ plan: { ...groupPlan, changes: ["group" as const] } })] }),
+      { "GET /api/v1/printers": json([aPrinter({ id: 8, name: "K1", group: "F31-A" })]) },
+    );
+
+    await screen.findByRole("option", { name: "F31-A" });
+
+    expect(screen.getByLabelText("Printer")).toHaveDisplayValue("F31-B");
+    expect(screen.getByText(/^Group F31-B has no printer/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Queue pieces" })).toBeDisabled();
+  });
+
+  describe("whose printers only report", () => {
+    const notice = /^Group F31-B has no printer/;
+    const monitor = aFlashforgePrinter({ id: 7, name: "AD5X", group: "F31-B" });
+    const other = aPrinter({ id: 8, name: "K1", group: "F31-A" });
+    const planned = (changes: Array<"group" | "remaining"> = []) =>
+      aBuild({ parts: [aBuildPart({ plan: { ...groupPlan, changes } })] });
+
+    it.each([
+      { label: "no recorded change", changes: [] },
+      { label: "the server's own report", changes: ["group" as const] },
+      { label: "another change", changes: ["remaining" as const] },
+    ])("explains the unusable group once with $label", async ({ changes }) => {
+      renderBuild(planned(changes), { "GET /api/v1/printers": json([monitor, other]) });
+
+      expect(await screen.findAllByText(notice)).toHaveLength(1);
+      await screen.findByRole("option", { name: "K1" });
+      expect(screen.getAllByText(notice)).toHaveLength(1);
+      expect(screen.getByLabelText("Printer")).toHaveDisplayValue("F31-B");
+      expect(screen.getByRole("button", { name: "Queue pieces" })).toBeDisabled();
+    });
+
+    it("stays quiet until the printers are known", async () => {
+      const pending = Promise.withResolvers<Response>();
+      renderBuild(planned(), { "GET /api/v1/printers": () => pending.promise });
+
+      await screen.findByLabelText("Printer");
+      expect(screen.queryByText(notice)).not.toBeInTheDocument();
+
+      await act(async () => pending.resolve(json([monitor, other])));
+      expect(await screen.findByText(notice)).toBeVisible();
+    });
+
+    it("explains a group that becomes monitor-only while planning", async () => {
+      const app = renderBuild(planned(), { "GET /api/v1/printers": printers });
+      await screen.findByRole("option", { name: "F31-B" });
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Queue pieces" })).toBeEnabled(),
+      );
+      expect(screen.queryByText(notice)).not.toBeInTheDocument();
+      app.route({ "GET /api/v1/printers": json([monitor, other]) });
+
+      await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+      expect(await screen.findByText(notice)).toBeVisible();
+      expect(screen.getByLabelText("Printer")).toHaveDisplayValue("F31-B");
+      expect(screen.getByRole("button", { name: "Queue pieces" })).toBeDisabled();
+    });
+
+    it("accepts another destination in its place", async () => {
+      const app = renderBuild(planned(), {
+        "GET /api/v1/printers": json([monitor, other]),
+        "POST /api/v1/multipart-builds/1/parts/1/queue": json(aBuild({ version: 1 })),
+      });
+      const user = userEvent.setup();
+      await screen.findByText(notice);
+
+      await user.selectOptions(screen.getByLabelText("Printer"), "F31-A");
+
+      expect(screen.queryByText(notice)).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Queue pieces" }));
+      await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+      expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+        routing: { strategy: "least_busy", target_group: "F31-A" },
+      });
+    });
+  });
+
+  it("offers members only the printers they may use", async () => {
+    renderApp(<MultipartBuildsPage />, {
+      at: "/builds/1",
+      routePath: "/builds/:id",
+      auth: memberSession(),
+      routes: {
+        "GET /api/v1/multipart-builds/1": json(aBuild({ effective_role: "edit" })),
+        "GET /api/v1/printers": printers,
+        "GET /api/v1/fleet/failed-destination": json(null),
+        "GET /api/v1/models/1": json(aModel({ files: [aRevision()] })),
+      },
+    });
+
+    await screen.findByRole("option", { name: "Neptune 4" });
+
+    expect(screen.queryByRole("option", { name: "F31-B" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Automatic routing" })).not.toBeInTheDocument();
+  });
 });
 
 describe("Manufacturing access", () => {

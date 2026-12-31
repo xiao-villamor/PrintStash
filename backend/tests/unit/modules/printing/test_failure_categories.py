@@ -25,6 +25,42 @@ class TestProviderFailureCategory:
                 "user report: thermal runaway?",
                 FailureCategory.UNKNOWN,
             ),
+            (
+                PrinterProvider.MOONRAKER,
+                "MCU 'mcu' shutdown: Timer too close\nThis often indicates the host "
+                "computer is overloaded.",
+                FailureCategory.FIRMWARE_ERROR,
+            ),
+            (
+                PrinterProvider.MOONRAKER,
+                "Previous MCU 'toolhead' shutdown: ADC out of range",
+                FailureCategory.FIRMWARE_ERROR,
+            ),
+            (
+                PrinterProvider.MOONRAKER,
+                "Lost communication with MCU 'mcu'",
+                FailureCategory.FIRMWARE_ERROR,
+            ),
+            (
+                PrinterProvider.MOONRAKER,
+                "MCU 'mcu' shutdown: Command request",
+                FailureCategory.UNKNOWN,
+            ),
+            (
+                PrinterProvider.MOONRAKER,
+                "Previous MCU 'mcu' shutdown: Command request",
+                FailureCategory.UNKNOWN,
+            ),
+            (
+                PrinterProvider.MOONRAKER,
+                "note: MCU 'mcu' shutdown: Timer too close",
+                FailureCategory.UNKNOWN,
+            ),
+            (
+                PrinterProvider.OCTOPRINT,
+                "MCU 'mcu' shutdown: Timer too close",
+                FailureCategory.UNKNOWN,
+            ),
             (PrinterProvider.PRUSALINK, None, FailureCategory.UNKNOWN),
             (None, None, FailureCategory.UNKNOWN),
         ],

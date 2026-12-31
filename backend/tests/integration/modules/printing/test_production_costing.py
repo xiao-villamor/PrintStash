@@ -1,12 +1,13 @@
 """Connected printer jobs snapshot rates and settle using terminal evidence."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from printstash_core.printers import ProviderRun, RunOutcome
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from app.db.models import PrintJobState
+from app.core.time import utcnow
+from app.db.models import PrintJobState, ProductionAttempt
 from app.modules.printing import job_import
 from app.modules.printing.dispatch_leases import DispatchAttempt
 from app.modules.printing.printer_jobs import _claim_next_sync
@@ -110,6 +111,39 @@ class TestConnectedPrinterCosting:
             "total": 0.8846,
             "estimated": False,
         }
+
+    def test_charges_a_completed_print_for_the_time_it_was_seen_printing(
+        self, db_session: Session, hub
+    ) -> None:
+        profile = build_printer_profile(db_session, expenses=_EXPENSES)
+        printer = build_printer(db_session, cost_profile_id=profile.id)
+        artifact = build_file(
+            db_session,
+            build_model(db_session),
+            filename="hook.gcode",
+            metadata={"estimated_time_s": 36000},
+        )
+        job = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            started_at=utcnow() - timedelta(minutes=30),
+        )
+        launch_job_cost(db_session, printer, job, artifact)
+        db_session.add(job)
+        db_session.commit()
+
+        hub._sync_active_job_db(printer.id, "complete", job.remote_filename, 1, {})
+
+        db_session.refresh(job)
+        attempt = db_session.exec(
+            select(ProductionAttempt).where(ProductionAttempt.job_id == job.id)
+        ).one()
+        assert job.state is PrintJobState.COMPLETED
+        assert job.production_cost["machine"] == pytest.approx(0.825, abs=0.02)
+        assert job.production_cost["estimated"] is True
+        assert (job.actual_duration_s, attempt.actual_duration_s) == (None, None)
 
     def test_keeps_last_usage_when_stop_resets_telemetry(
         self, db_session: Session, hub

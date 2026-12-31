@@ -267,6 +267,29 @@ class TestPrintStatisticsUnknownValues:
         assert result.total_print_time_s == 40
         assert [row.print_time_s for row in result.top_printers] == [40]
 
+    @pytest.mark.parametrize(
+        ("started_at", "seconds", "recorded"),
+        [
+            pytest.param(MIDDLE - timedelta(seconds=38), 38, 1, id="observed"),
+            pytest.param(
+                MIDDLE - timedelta(milliseconds=400), 0, 1, id="under-a-second"
+            ),
+            pytest.param(None, 120, 0, id="no-start"),
+            pytest.param(MIDDLE, 120, 0, id="instant"),
+            pytest.param(MIDDLE + timedelta(seconds=1), 120, 0, id="reversed"),
+        ],
+    )
+    def test_prefers_an_observed_duration_to_the_estimate(
+        self, db_session, make_finished_print, started_at, seconds, recorded
+    ) -> None:
+        make_finished_print(started_at=started_at, estimate=120)
+
+        result = print_statistics(db_session, MARCH)
+
+        assert result.total_print_time_s == seconds
+        assert result.data_coverage.recorded_time == recorded
+        assert result.data_coverage.slicer_time == 1 - recorded
+
 
 class TestPrintStatisticsRankings:
     def test_ranks_the_ten_busiest_of_each_kind(

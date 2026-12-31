@@ -24,8 +24,14 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("Manufacturing wire contract", () => {
   it("lists archived history with an explicit page", async () => {
-    await listMultipartBuilds(true, 50);
-    expectRequest("/api/v1/multipart-builds?archived=true&offset=50&limit=50");
+    await listMultipartBuilds({ includeArchived: true, multipartModelId: null, offset: 50 });
+    expectRequest("/api/v1/multipart-builds?include_archived=true&offset=50&limit=50");
+  });
+  it("lists the history of one multipart set", async () => {
+    await listMultipartBuilds({ includeArchived: false, multipartModelId: 7, offset: 0 });
+    expectRequest(
+      "/api/v1/multipart-builds?include_archived=false&offset=0&limit=50&multipart_model_id=7",
+    );
   });
   it("reads current results without a cached response", async () => {
     await getMultipartBuild(3);

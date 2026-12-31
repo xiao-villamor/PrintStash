@@ -1895,6 +1895,52 @@ describe("PrinterDetailPage", () => {
       ).toBeVisible();
     });
 
+    it("offers no start until the finished part is off the bed", async () => {
+      const user = userEvent.setup();
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/files": json([aPrinterFile()]),
+          "GET /api/v1/printers/4/jobs": json([
+            aPrintJob({
+              id: 5,
+              printer_id: 4,
+              state: "completed",
+              operator_gate_state: "pending",
+              finished_at: "2026-01-01T00:01:00Z",
+            }),
+          ]),
+        },
+      });
+      await openFiles(user);
+      const reason =
+        "Take the finished part off the bed, then release the bed in the queue's Recent view before you start another print.";
+
+      const start = await screen.findByRole("button", { name: "Start" });
+
+      await waitFor(() => expect(start).toBeDisabled());
+      expect(start).toHaveAccessibleDescription(reason);
+      expect(screen.getByText(reason)).toBeVisible();
+    });
+
+    it("tells how to release the bed when the printer refuses a start", async () => {
+      const user = userEvent.setup();
+      renderPrinter({
+        routes: {
+          "GET /api/v1/printers/4/files": json([aPrinterFile()]),
+          "POST /api/v1/printers/4/start": json({ detail: "bed_release_required" }, 409),
+        },
+      });
+      await openFiles(user);
+
+      await user.click(await screen.findByRole("button", { name: "Start" }));
+
+      expect(
+        await screen.findByText(
+          "Take the finished part off the bed, then release the bed in the queue's Recent view before you start another print.",
+        ),
+      ).toBeVisible();
+    });
+
     it("will not let a viewer start anything", async () => {
       const user = userEvent.setup();
       renderPrinter({
@@ -3464,6 +3510,17 @@ describe("PrinterDetailPage", () => {
           "PrintStash cannot start prints on Bambu Lab printers with several nozzles yet.",
         ),
       ).toBeVisible();
+    });
+
+    it("opens the queue on this printer", async () => {
+      renderPrinter();
+      await pushSnapshot({ print_stats: { state: "standby" } });
+
+      const current = within(screen.getByRole("region", { name: "Current job" }));
+      expect(current.getByRole("link", { name: "View queue" })).toHaveAttribute(
+        "href",
+        "/printers?tab=queue&printer=4",
+      );
     });
 
     it("asks for the finished part before the next print", async () => {

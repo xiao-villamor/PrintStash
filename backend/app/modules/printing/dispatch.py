@@ -235,6 +235,7 @@ async def _admit_send(
     printer = require_printer_role(session, current_user, printer_id, PrinterRole.PRINT)
     if payload.start_print:
         printer_refusals.require_startable(printer)
+        dispatch_leases.require_released_bed(session, printer_id)
     authority = dispatch_leases.DispatchAuthority.capture(printer, current_user)
     provider = provider_builder(printer)
     if not provider.capabilities.can_upload or (

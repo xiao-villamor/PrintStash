@@ -809,6 +809,26 @@ If the last print of a file failed on one printer and you send or queue it to an
 or let the queue choose, PrintStash names the printer where it failed and asks you to
 confirm.
 
+### Finding work in the queue
+
+Choose **View queue** on a printer to see its jobs in the list. The routing
+map still shows the fleet. Selecting a group filters both the list and the
+map. The address keeps your selection when you reload. When you open
+**Add to queue** from a filtered view, PrintStash suggests a destination
+within the selected printer or group. If you have permission to route automatically,
+you can send the job to a group and let it wait there for a free printer.
+When you select a printer, PrintStash warns you about a known mismatch
+with the machine, material or nozzle before you submit. It checks again
+when you send the job.
+
+A batch can span several views. Each heading shows how many copies are in
+that view and how many you requested in total. If maintenance is keeping
+a job on its assigned printer from starting, the queue shows when the
+maintenance window ends. For a group, you can see the earliest end time
+when every suitable printer is in maintenance and you have access to the
+whole group. If another condition could block the group, the queue leaves
+the time out.
+
 ### Fleet cards
 
 The foot of each printer card on **Printers → Fleet** shows its first four
@@ -884,9 +904,17 @@ tells apart files that share a name. If no size matches, only a name that one Mo
 uses links the print, once it ends. Two Models with the same file leave it unlinked.
 
 In **Jobs**, search runs or filter by outcome, then select a run for timestamps,
-evidence and repeat printing. A file that was only transferred reads **Sent to printer**
-and does not count as a print. When the printer has sent nothing for two minutes, the page
-shows **Last reading** with its age, even while the page itself is connected. **Materials & maintenance** puts the loaded feeds,
+evidence and repeat printing. The heading counts the filtered results. Files
+that were only transferred appear as **Sent to printer** and have a separate
+count. With camera access, you can reopen [failure alert photos](failure-alerts.md#what-happens-during-a-print)
+even after the alert was dismissed.
+
+When reports stop, the printer page replaces **Live** with the age of the
+last reading. It does this after about 20 seconds during a running or paused
+print, or two minutes when idle. A connection to the server alone cannot
+confirm that the printer is still reporting.
+
+**Materials & maintenance** puts the loaded feeds,
 nozzle, service history and scheduling controls together. **Diagnostics** shows
 individual check results and the capabilities reported for the integration.
 
@@ -963,8 +991,18 @@ there, such as `SDCARD_PRINT_FILE`, sends it to Klipper as written.
 add a printer. The queue then waits after every print until someone selects
 **Release only** or records how the print came out. This includes a print started
 at the printer, when the queue can print there and PrintStash saw it running.
-Releasing the bed needs the print role on the printer. You can change the
-setting on the printer's page.
+This check also applies when you start a file from the printer’s **Files**
+tab or choose to start it immediately after upload. If a part is waiting,
+remove it and release the bed in the queue before trying again. Releasing
+the bed needs the print role on the printer. You can change the setting on
+the printer’s page.
+
+If another print starts at the printer while the first still awaits release,
+check the bed after the latest print. Releasing that print also clears
+earlier pending requests for prints known to have ended before it started.
+A deliberate operator hold stays in place. If records arrive out of order
+and PrintStash cannot establish that the bed was cleared, it can still ask
+you to check it.
 
 A print can also start and end at the printer while PrintStash is off or
 disconnected. Moonraker, OctoPrint, Elegoo Centauri, UltiMaker and stock Creality

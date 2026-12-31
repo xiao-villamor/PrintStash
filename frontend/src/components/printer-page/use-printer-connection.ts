@@ -69,7 +69,7 @@ export function usePrinterConnection(
     refresh,
     refreshAll,
   }: Pick<ReturnType<typeof usePrinterResources>, "accessDenied" | "refresh" | "refreshAll">,
-  { report, disconnect: disconnectTelemetry, forgetHeaters }: PrinterTelemetry,
+  { report, serverAlive, disconnect: disconnectTelemetry, forgetHeaters }: PrinterTelemetry,
 ) {
   const [error, setError] = useState<string | null>(null);
   const lifetime = useRef(0);
@@ -157,6 +157,10 @@ export function usePrinterConnection(
           try {
             const msg = JSON.parse(ev.data);
             silence.heard(msg.type);
+            if (msg.type === "alive") {
+              serverAlive();
+              return;
+            }
             if (msg.type === "offline") {
               disconnect("offline");
               return;
@@ -218,7 +222,16 @@ export function usePrinterConnection(
       retire();
       disconnect("lost");
     };
-  }, [accessDenied, printerId, refresh, refreshAll, report, disconnectTelemetry, forgetHeaters]);
+  }, [
+    accessDenied,
+    printerId,
+    refresh,
+    refreshAll,
+    report,
+    serverAlive,
+    disconnectTelemetry,
+    forgetHeaters,
+  ]);
 
   return {
     error,

@@ -11,6 +11,7 @@ from "not reachable" while a print is burning filament.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -19,8 +20,10 @@ from fastapi.testclient import TestClient
 from printstash_core.printers import PrintCommandFailure
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import (
     FileType,
+    OperatorGateState,
     PrinterDispatchLease,
     PrinterProvider,
     PrintJob,
@@ -179,6 +182,55 @@ class TestPrinterControl:
         db_session.expire_all()
         assert db_session.get_one(PrintJob, job.id).state is PrintJobState.CANCELLED
         assert db_session.get(PrinterDispatchLease, printer.id) is None
+
+    @pytest.mark.parametrize(
+        ("said", "kept"),
+        [
+            (OperatorGateState.PENDING, OperatorGateState.NOT_REQUIRED),
+            (OperatorGateState.HELD, OperatorGateState.HELD),
+            (OperatorGateState.RELEASED, OperatorGateState.RELEASED),
+        ],
+    )
+    def test_cancel_asks_for_one_release_of_the_bed(
+        self, client: TestClient, auth_headers, db_session: Session, said, kept
+    ):
+        """The print before it was taken off so that this one could start."""
+        printer = build_printer(db_session, operator_release_required=True)
+        artifact = a_gcode_artifact(db_session, "Two plates")
+        now = utcnow()
+        first = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            started_at=now - timedelta(hours=2),
+            finished_at=now - timedelta(hours=1),
+            operator_gate_state=said,
+        )
+        running = build_print_job(
+            db_session,
+            artifact,
+            printer=printer,
+            state=PrintJobState.PRINTING,
+            source="external",
+            started_at=now - timedelta(minutes=5),
+        )
+
+        with patch(
+            "app.modules.printing.printer_provider.MoonrakerProvider.cancel",
+            new_callable=AsyncMock,
+            return_value={"result": "ok"},
+        ):
+            response = client.post(
+                f"/api/v1/printers/{printer.id}/cancel", headers=auth_headers
+            )
+
+        assert response.status_code == 200, response.text
+        db_session.expire_all()
+        assert [
+            db_session.get_one(PrintJob, job.id).operator_gate_state
+            for job in (first, running)
+        ] == [kept, OperatorGateState.PENDING]
 
     def test_set_temperature_builds_gcode(
         self, client: TestClient, auth_headers, db_session: Session

@@ -647,6 +647,174 @@ describe("SendToQueue", () => {
     });
   });
 
+  describe("a mismatch known before the print is sent", () => {
+    const words = /^The selected G-code material or nozzle does not match/;
+    const spare = aPrinter({ id: 8, name: "Spare printer" });
+
+    function mismatchOn(...mismatched: number[]) {
+      checkFleetCompatibility.mockImplementation(async (file_id, ids) => ({
+        file_id,
+        requirements: [],
+        nozzle_diameter_mm: null,
+        printers: ids.map((printer_id) => ({
+          printer_id,
+          verdict: mismatched.includes(printer_id) ? "mismatch" : "compatible",
+          reasons: mismatched.includes(printer_id) ? ["material_type_mismatch"] : [],
+          missing_materials: [],
+          color_advisories: [],
+          compatibility_confirmation: "a".repeat(64),
+        })),
+      }));
+    }
+
+    async function chooseDestination(name: RegExp) {
+      await userEvent.click(screen.getByRole("button", { name: "Destination" }));
+      await userEvent.click(await screen.findByRole("option", { name }));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    }
+
+    it("is told in the queue without queueing anything", async () => {
+      mismatchOn(7);
+      renderPanel({ open: true, initialDeliveryMode: "queue" });
+
+      expect(await screen.findByText(words)).toBeVisible();
+      expect(checkFleetCompatibility.mock.calls).toEqual([[42, [7]]]);
+      expect(screen.getByRole("button", { name: "Add to queue" })).toBeEnabled();
+      expect(enqueueFleetJob).not.toHaveBeenCalled();
+    });
+
+    it("shares its read with the filaments of the file", async () => {
+      mismatchOn(7);
+      renderPanel({
+        open: true,
+        initialDeliveryMode: "queue",
+        onDelivered: vi.fn<NonNullable<PanelOptions["onDelivered"]>>(),
+      });
+
+      expect(await screen.findByText(words)).toBeVisible();
+      expect(checkFleetCompatibility).toHaveBeenCalledOnce();
+    });
+
+    it("is still reviewed at the command", async () => {
+      mismatchOn(7);
+      renderPanel({ open: true, initialDeliveryMode: "queue" });
+      await screen.findByText(words);
+
+      await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+      expect(
+        await screen.findByRole("dialog", { name: "Print with a known material mismatch?" }),
+      ).toBeVisible();
+      expect(checkFleetCompatibility).toHaveBeenCalledTimes(2);
+      expect(enqueueFleetJob).not.toHaveBeenCalled();
+    });
+
+    it("reads the plate that will print", async () => {
+      mismatchOn(7);
+      renderPanel({
+        open: true,
+        initialDeliveryMode: "queue",
+        filename: "cube.gcode.3mf",
+        plates: [1, 2],
+      });
+      expect(checkFleetCompatibility).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole("radio", { name: /Plate 02/ }));
+
+      expect(await screen.findByText(words)).toBeVisible();
+      expect(checkFleetCompatibility.mock.calls).toEqual([[42, [7], 2]]);
+    });
+
+    it("goes with the printer it was about", async () => {
+      mismatchOn(7);
+      renderPanel({
+        open: true,
+        initialDeliveryMode: "queue",
+        preselectPrinterId: 7,
+        printers: [printer, spare],
+      });
+      await screen.findByText(words);
+
+      await userEvent.click(screen.getByRole("button", { name: "Printer" }));
+      await userEvent.click(await screen.findByRole("option", { name: /^Spare printer/ }));
+
+      await waitFor(() => expect(checkFleetCompatibility).toHaveBeenLastCalledWith(42, [8]));
+      expect(screen.queryByText(words)).toBeNull();
+    });
+
+    it("waits for a direct print to ask for the start", async () => {
+      mismatchOn(7);
+      renderPanel({ open: true });
+      expect(checkFleetCompatibility).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+
+      expect(await screen.findByText(words)).toBeVisible();
+      expect(sendToPrinter).not.toHaveBeenCalled();
+    });
+
+    it("stands beside the one destination it is about", async () => {
+      mismatchOn(8);
+      renderPanel({ open: true, preselectPrinterId: 7, printers: [printer, spare] });
+      await chooseDestination(/^Spare printer/);
+
+      await userEvent.click(screen.getByRole("checkbox", { name: "Start print immediately" }));
+
+      const told = await screen.findByText(words);
+      expect(told.closest("li")).toHaveTextContent("Spare printer");
+      expect(screen.getAllByText(words)).toHaveLength(1);
+    });
+
+    it.each([
+      ["the reader may not compare them", () => mismatchOnDenied()],
+      ["the printer fits", () => mismatchOn()],
+    ])("says nothing when %s", async (_case, answer) => {
+      answer();
+      renderPanel({ open: true, initialDeliveryMode: "queue" });
+
+      await waitFor(() => expect(checkFleetCompatibility).toHaveBeenCalledOnce());
+      expect(screen.queryByText(words)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByRole("button", { name: "Add to queue" })).toBeEnabled();
+    });
+
+    function mismatchOnDenied() {
+      checkFleetCompatibility.mockRejectedValue(new ApiError(403, "permission_denied", ""));
+    }
+
+    it("is withdrawn once the reader may no longer compare them", async () => {
+      mismatchOn(7);
+      const { client } = renderPanel({ open: true, initialDeliveryMode: "queue" });
+      await screen.findByText(words);
+
+      mismatchOnDenied();
+      await act(() => client.refetchQueries({ queryKey: ["fleet", "compatibility"] }));
+
+      await waitFor(() => expect(screen.queryByText(words)).toBeNull());
+    });
+
+    it("reads nothing while the dialog is closed", () => {
+      mismatchOn(7);
+      renderPanel({ open: false, initialDeliveryMode: "queue" });
+
+      expect(checkFleetCompatibility).not.toHaveBeenCalled();
+    });
+
+    it("goes when the queue may choose any printer of a group", async () => {
+      mismatchOn(7);
+      renderPanel({
+        open: true,
+        initialDeliveryMode: "queue",
+        printers: [{ ...printer, group: "Rack" }],
+      });
+      await screen.findByText(words);
+
+      await chooseGroup("Rack");
+
+      expect(screen.queryByText(words)).toBeNull();
+    });
+  });
+
   it("discards a bound mismatch review after the destination loses print access", async () => {
     const pending =
       Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
@@ -1452,7 +1620,6 @@ describe("SendToQueue", () => {
       });
       const pending =
         Promise.withResolvers<Awaited<ReturnType<SendToCommands["checkFleetCompatibility"]>>>();
-      checkFleetCompatibility.mockReturnValueOnce(pending.promise);
       sendToPrinter.mockResolvedValue(queuedJob);
       const { client } = renderPanel({
         open: true,
@@ -1467,6 +1634,8 @@ describe("SendToQueue", () => {
       const submit = screen.getByRole("button", {
         name: mode === "send" ? "Send to printer" : "Add to queue",
       });
+      checkFleetCompatibility.mockClear();
+      checkFleetCompatibility.mockReturnValueOnce(pending.promise);
       await userEvent.click(submit);
       expect(checkFleetCompatibility).toHaveBeenCalledOnce();
 
@@ -2169,6 +2338,7 @@ describe("Print revision draft", () => {
         onDelivered: vi.fn<(fileId: number, message: string) => void>(),
       });
       await chooseSecond(panel.client);
+      checkFleetCompatibility.mockClear();
       await userEvent.dblClick(
         screen.getByRole("button", {
           name: mode === "send" ? "Send to printer" : "Add to queue",
@@ -2639,6 +2809,56 @@ describe("Prepare print destination", () => {
     panel.setOpen(true);
 
     expect(await screen.findByRole("button", { name: "Remove Farm printer" })).toBeVisible();
+  });
+});
+
+describe("Send destination when printers are out of service", () => {
+  const offline = aPrinter({ id: 8, name: "Neptune 4", status: "offline", is_default: true });
+  const drained = aPrinter({ id: 9, name: "Voron", drain_mode: true });
+
+  it("proposes the ready printer instead of the first one", async () => {
+    renderPanel({ open: true, printers: [offline, drained, printer] });
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Destination" })).toHaveTextContent("Farm printer"),
+    );
+    expect(screen.getByRole("button", { name: "Send to printer" })).toBeEnabled();
+  });
+
+  it("leaves the destination empty when none is available", async () => {
+    renderPanel({ open: true, printers: [offline, drained] });
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Send to printer" })).toHaveAccessibleDescription(
+        "Choose a printer to continue.",
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+  });
+
+  it("says why each printer is out of service", async () => {
+    renderPanel({ open: true, printers: [offline, drained] });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Destination" }));
+
+    expect(await screen.findByRole("option", { name: /^Neptune 4.*offline/ })).toBeVisible();
+    expect(screen.getByRole("option", { name: /^Voron.*No new jobs/ })).toBeVisible();
+  });
+
+  it("keeps the proposed printer when it goes offline", async () => {
+    const { client } = renderPanel({ open: true, printers: [printer, drained] });
+    const destination = await screen.findByRole("button", { name: "Destination" });
+    await waitFor(() => expect(destination).toHaveTextContent("Farm printer"));
+
+    act(() =>
+      client.setQueryData(queryKeys.printers, [
+        { ...printer, status: "offline" },
+        { ...drained, drain_mode: false },
+      ]),
+    );
+
+    await screen.findByText(/offline/);
+    expect(destination).toHaveTextContent("Farm printer");
   });
 });
 

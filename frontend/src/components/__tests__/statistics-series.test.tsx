@@ -1,15 +1,17 @@
 /** Shared statistics ranges keep all measures on the same calendar and filters. */
 
 import "@testing-library/jest-dom/vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StatisticsSeries } from "@/components/statistics-series";
+import type { MetricReportRow } from "@/lib/api/analytics";
 import type { StatsRange } from "@/lib/stats-range";
 import type { PrintStatisticsRead } from "@/types";
 import { aCollectionNode, aPrinter } from "@/test-support/factories";
 import { givePlotsRoom } from "@/test-support/plots";
+import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import { json, renderApp } from "@/test-support/render";
 import { reading } from "@/test-support/readings";
 
@@ -19,7 +21,7 @@ const prefix = "/api/v1/analytics/metrics/";
 
 function metricQueries(requests: () => { url: string }[]) {
   return requests()
-    .filter(({ url }) => url.startsWith(prefix))
+    .filter(({ url }) => url.startsWith(prefix) && url.includes("/series"))
     .map(({ url }) => new URL(url, "http://localhost").searchParams);
 }
 
@@ -198,6 +200,90 @@ describe("StatisticsSeries", () => {
 
     await waitFor(() => expect(metricQueries(requests).at(-1)?.has("collection_id")).toBe(false));
     expect(metricQueries(requests).at(-1)?.get("printer_id")).toBe("4");
+  });
+
+  it("offers what printed in the range beyond the ten busiest", async () => {
+    const user = userEvent.setup();
+    const labels = { printers: { "11": "Anycubic" }, models: {}, collections: { "12": "Spares" } };
+    const report = (keys: MetricReportRow["keys"]) =>
+      json({ rows: [{ keys, n: 1, values: {} }], labels });
+    const { requests } = renderApp(<StatisticsSeries range={LAST_30} stats={statistics()} />, {
+      at: "/statistics?tab=series",
+      routes: {
+        [`GET ${prefix}`]: json({ rows: [] }),
+        [`GET ${prefix}monthly_printer_totals`]: report({ printer_id: 11 }),
+        [`GET ${prefix}material_consumption`]: report({ material_type: "ASA" }),
+        [`GET ${prefix}collection_totals`]: report({ collection_id: 12 }),
+      },
+    });
+
+    for (const [picker, name] of [
+      ["Material", "ASA"],
+      ["Collection", "Spares"],
+      ["Printer", "Anycubic"],
+    ] as const) {
+      await user.click(screen.getByRole("button", { name: picker }));
+      const dialog = within(await screen.findByRole("dialog", { name: picker }));
+      await user.click(await dialog.findByRole("option", { name }));
+    }
+
+    await waitFor(() => expect(metricQueries(requests).at(-1)?.get("printer_id")).toBe("11"));
+    expect(metricQueries(requests).at(-1)?.get("material_type")).toBe("ASA");
+    expect(metricQueries(requests).at(-1)?.get("collection_id")).toBe("12");
+  });
+
+  it("offers a printer that starts printing outside the ten busiest", async () => {
+    const user = userEvent.setup();
+    const socket: EventSocket = {
+      onopen: null,
+      onclose: null,
+      onmessage: null,
+      send() {},
+      close() {},
+    };
+    setEventSocketFactory(async () => socket);
+    let active = false;
+    renderApp(<StatisticsSeries range={LAST_30} stats={statistics()} />, {
+      at: "/statistics?tab=series",
+      routes: {
+        [`GET ${prefix}`]: json({ rows: [] }),
+        [`GET ${prefix}monthly_printer_totals`]: () =>
+          json({
+            rows: active ? [{ keys: { printer_id: 11 }, n: 1, values: {} }] : [],
+            labels: { printers: { "11": "Anycubic" }, models: {}, collections: {} },
+          }),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Printer" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Printer" }));
+    expect(dialog.queryByRole("option", { name: "Anycubic" })).toBeNull();
+
+    active = true;
+    act(() => socket.onmessage?.({ data: '{"type":"analytics_changed"}' }));
+
+    expect(
+      await dialog.findByRole("option", { name: "Anycubic" }, { timeout: 4000 }),
+    ).toBeVisible();
+  }, 10_000);
+
+  it("totals a small filament use in grams", async () => {
+    const row = (bucket: string, kilograms: number) => ({
+      keys: { bucket },
+      n: 1,
+      values: { filament_kg: { value: kilograms, n: 1 } },
+    });
+    renderApp(<StatisticsSeries range={LAST_30} stats={undefined} />, {
+      at: "/statistics?tab=series",
+      routes: {
+        [`GET ${prefix}`]: json({ rows: [] }),
+        [`GET ${prefix}print_filament_kg/`]: json({
+          rows: [row("2026-03-01", 0.00072), row("2026-03-02", 0.0014316)],
+        }),
+      },
+    });
+
+    const panel = within(await screen.findByRole("region", { name: "Filament" }));
+    expect(panel.getByText(reading("2.15 g"))).toBeVisible();
   });
 
   it("names a chosen filter that printed nothing in the range", async () => {

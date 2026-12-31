@@ -308,9 +308,8 @@ from .printing import PricingTemplate as PricingTemplate
 from .printing import (
     PrintBatch as PrintBatch,
 )
-from .printing import (
-    PrintDispatchResolution as PrintDispatchResolution,
-)
+from .printing import PrintDispatchFailure as PrintDispatchFailure
+from .printing import PrintDispatchResolution as PrintDispatchResolution
 from .printing import (
     Printer as Printer,
 )

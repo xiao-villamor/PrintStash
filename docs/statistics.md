@@ -84,13 +84,24 @@ piece when you print three pieces.
 ## From a print to a delivery
 
 **Attempt history** preserves physical runs, including failed attempts before
-a retry. A failed transfer alone does not count as a print. Users with access
-to the printer and Model can inspect energy evidence. Administrators can
+a retry. If a transfer failed before the printer started, **Earlier attempts**
+can show its destination, time and error. The transfer does not count as a
+physical print. You can only see attempts on printers you can access.
+PrintStash keeps failed transfers when you retry a job after upgrading.
+It cannot recover destinations that earlier versions overwrote.
+
+Users with access to the printer and Model can inspect energy evidence. Administrators can
 review the financial breakdown, explain overrides and close a receipt.
 Each attempt uses one energy source. Alternatives such as printer history
 are shown for comparison. When more evidence arrives after closure, review
 the proposed change before saving a correction. Previous revisions remain
 available.
+
+When calculating machine cost for a newly completed print, PrintStash uses
+the printer’s recorded duration first. If that is missing, it uses elapsed
+time from the recorded start and finish, then the slicer’s estimate. The
+receipt marks a time calculated from timestamps as estimated. Updating
+PrintStash leaves existing closed receipts unchanged.
 
 If G-code analysis finishes later, PrintStash can fill in missing material
 estimates from the same file revision and plate using the original rates.
@@ -110,7 +121,9 @@ In **Statistics → Costs**, administrators can do the following.
   review costs before closing. Zero accepted pieces records a loss without a
   unit price. Closing fixes the manufacturing share of each accepted piece.
 - **Shipments** selects available pieces from one or more closed lots in the
-  same currency. Add the box and postage once for the shipment. Review the
+  same currency. You can save a draft with more pieces than are available.
+  The draft shows what is missing. Reduce the quantity or wait for stock
+  before reserving the pieces. Add the box and postage once for the shipment. Review the
   allocation before reserving and dispatching. For three pieces, a 5.01 EUR
   logistics charge adds 1.67 EUR per piece. If the total does not divide
   evenly, the first positions receive the extra minor units. Splitting a
@@ -207,6 +220,12 @@ The printer ranking uses print time, and the printer filament breakdown ranks
 by total known grams. The printer failure list ranks printers by failed job
 count and includes their completed count for context.
 
+In **Time series**, the printer and material filters use reports for the
+selected period, including printers outside the top ten. The collection
+filter offers the 50 leading collections and keeps a collection you already
+selected. A chart uses grams when all its weights are below one kilogram,
+so you can compare small amounts.
+
 ## Reading counts, costs, and missing values
 
 - A result group's `n` counts observations in its population. Each measure
@@ -222,8 +241,10 @@ count and includes their completed count for context.
 - Filament cost is the saved `cost` of the print. A later adjustment to a
   profile or rate does not change it. Effective filament grams can come from
   recorded usage or a slicer estimate. The dashboard distinguishes recorded
-  and slicer-derived coverage. Total printed time uses recorded duration
-  where available and the slicer estimate otherwise. When no print of the
+  and slicer-derived coverage. Total printed time uses the duration recorded
+  by the printer. For a completed print without a duration, PrintStash uses
+  the time between its observed start and finish, then the slicer estimate
+  if that interval is unavailable. When no print of the
   period has a time, it stays blank instead of showing zero. Times under one
   minute are shown in seconds.
 - For newly completed prints, [Bambu LAN](provider-support.md#bambu-lan)
@@ -361,7 +382,7 @@ from a later format version answers `422`.
 | `print_outcomes` | Terminal jobs, per calendar day by default | Print | Counts completed, failed, and cancelled jobs separately. |
 | `success_rate` | Terminal jobs, one result per selection | Print | Completed ÷ (completed + failed). The denominator counts jobs with a success or failure outcome. |
 | `failures_by_category` | Failed jobs, per recorded category | Print | Counts failed jobs. Historical or unclassified failures, and prints marked bad without a cause, contribute to the unknown category. |
-| `print_hours` | Completed jobs, one result per selection | Print | Sum recorded duration, or estimated duration when missing, divided by 3,600. Coverage counts jobs with either input. |
+| `print_hours` | Completed jobs, one result per selection | Print | Use recorded duration, then observed elapsed time, then the slicer estimate. Divide the sum in seconds by 3,600. Coverage counts jobs with any of these inputs. |
 | `print_filament_kg` | Completed jobs, one result per selection | Print | Sum known effective grams divided by 1,000. |
 | `print_cost` | Completed jobs, one result per selection | Print | Sum known frozen filament costs. Costs are rounded to four decimal places. |
 | `cost_per_completed_print` | Completed jobs, one result per selection | Print | Sum frozen filament cost ÷ count of completed jobs with known cost. Units are saved cost per job. |
@@ -374,10 +395,10 @@ from a later format version answers `422`.
 | Metric | Source and grain | Filters | Calculation, unit, and coverage |
 | --- | --- | --- | --- |
 | `queue_wait` | Terminal jobs with a valid start, per printer | Print | Median and 95th percentile of start minus creation time, in seconds. Starts before creation and missing starts do not contribute. |
-| `dispatch_retries` | Terminal jobs with dispatch attempts, per printer | Print | Sum additional attempts after the first. A job with one attempt contributes zero retries. |
-| `between_failures` | Consecutive failures within the selected jobs, per printer | Print | Mean count of completed jobs and mean actual print hours between failures. An interval with a missing completed-job duration contributes to the count but has unknown hours. |
-| `printer_utilization` | Printer state intervals and maintenance windows, per printer | Fleet | Observed printing seconds outside maintenance ÷ observed online seconds outside maintenance. Returns offline, maintenance, and unknown seconds separately. Both period bounds are required. |
-| `since_maintenance` | Latest eligible maintenance event and subsequent completed jobs, per printer and maintenance category | Fleet | Hours from the latest event in the period to the explicit period end. Print hours sum actual durations for completed jobs since the event in the selection. With no such jobs, print hours are zero. With jobs but no known durations, print hours are unknown. |
+| `dispatch_retries` | Terminal jobs with dispatch attempts, grouped by the job’s final printer | Print | Count attempts after the first, including retries of jobs that never started printing. A single attempt contributes zero retries. |
+| `between_failures` | Consecutive failures within the selected jobs, per printer | Print | Mean count of completed jobs and mean print hours between failures, using recorded durations or observed elapsed time. An interval with a missing completed-job duration contributes to the count but has unknown hours. |
+| `printer_utilization` | Printer state intervals and maintenance windows, per printer | Fleet | Observed printing seconds outside maintenance ÷ observed online seconds outside maintenance. Returns offline, maintenance, and unknown seconds separately. An omitted start uses the earliest observation for the selected printers. An omitted end uses the current time. |
+| `since_maintenance` | Latest eligible maintenance event and subsequent completed jobs, per printer and maintenance category | Fleet | Hours from the latest event in the period to the end of the period, or to now if no end was specified. Print hours sum recorded durations or observed elapsed time for completed jobs since that event. With no such jobs, print hours are zero. With jobs but no known durations, print hours are unknown. |
 
 #### Printer state intervals
 
@@ -578,7 +599,9 @@ To query a print, send `job_id` instead of `from` and `to`. The range
 begins five minutes before its recorded start and ends at the recorded
 finish or the present for an active print. The caller needs current
 view access to the printer. Supplying `printer_id` with `job_id` checks
-that the print belongs to that printer.
+that the print belongs to that printer. The chart includes the five minutes
+of context. The print summary counts only time from the recorded start
+through the end of the print.
 
 ## Business calendar series API
 

@@ -39,7 +39,7 @@ import {
   niceTicks,
 } from "@/lib/chart-style";
 import { userMessage } from "@/lib/errors";
-import { parseApiInstant } from "@/lib/format";
+import { formatDuration, parseApiInstant } from "@/lib/format";
 import { Link } from "@/lib/link";
 import {
   duration,
@@ -309,7 +309,22 @@ function TelemetryGraphs({
   const visibleGaps = data.gaps.filter(
     (gap) => Date.parse(gap.to) - Date.parse(gap.from) >= minimumVisibleSpan,
   );
-  const visibleStates = data.state.filter(
+  const shownFrom = data.job ? Math.max(from, Date.parse(data.job.started_at)) : from;
+  const shownTo = data.job?.finished_at ? Math.min(to, Date.parse(data.job.finished_at)) : to;
+  const shownStates = data.state.flatMap((interval) => {
+    const start = Math.max(shownFrom, Date.parse(interval.starts_at));
+    const end = Math.min(shownTo, Date.parse(interval.ends_at));
+    return end > start
+      ? [
+          {
+            ...interval,
+            starts_at: new Date(start).toISOString(),
+            ends_at: new Date(end).toISOString(),
+          },
+        ]
+      : [];
+  });
+  const visibleStates = shownStates.filter(
     (interval) =>
       Date.parse(interval.ends_at) - Date.parse(interval.starts_at) >= minimumVisibleSpan,
   );
@@ -363,8 +378,8 @@ function TelemetryGraphs({
     nozzleTarget: Boolean(data.series.nozzle_target?.n.some((count) => count > 0)),
     bedTarget: Boolean(data.series.bed_target?.n.some((count) => count > 0)),
   };
-  const stateTime = stateSeconds(data.state, from, to);
-  const workIntervals = data.state.flatMap((interval) =>
+  const stateTime = stateSeconds(shownStates, shownFrom, shownTo);
+  const workIntervals = shownStates.flatMap((interval) =>
     interval.state === "printing" || interval.state === "paused"
       ? [{ ...interval, state: interval.state }]
       : [],
@@ -615,10 +630,13 @@ function TelemetryGraphs({
       )}
       <figure aria-label={uiText("Printer state")}>
         <figcaption className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm">
+          {data.job && <span className="font-medium">{uiText("This print")}</span>}
           {statesShown.map((state) => (
             <span key={state} className="inline-flex items-baseline gap-1.5">
               <span className="text-muted-foreground capitalize">{knownUiText(state)}</span>
-              <span className="font-medium tabular-nums">{duration(stateTime[state])}</span>
+              <span className="font-medium tabular-nums">
+                {data.job ? formatDuration(stateTime[state]) : duration(stateTime[state])}
+              </span>
             </span>
           ))}
         </figcaption>

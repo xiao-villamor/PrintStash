@@ -48,6 +48,10 @@ export function shipmentError(error: Error | null, reading = false) {
   }
 }
 
+export function exceedsStock(requested: number, free: number) {
+  return Number.isSafeInteger(requested) && requested > free;
+}
+
 export function ordinalLabel({ start, end }: ShipmentRange) {
   return shipmentText(end === start + 1 ? "position" : "positions", { start, end: end - 1 });
 }

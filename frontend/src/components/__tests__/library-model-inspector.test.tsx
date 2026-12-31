@@ -1,11 +1,12 @@
 /** Inline inspection shares real query/edit/session owners; keys must keep that command context. */
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { LibraryModelInspector } from "@/components/library-model-inspector";
 import { aModel, aModelListItem, aPrinter, aPrintJob, aRevision } from "@/test-support/factories";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
+import { queryKeys } from "@/lib/query-client";
 import { NO_PREVIEWS } from "@/types/previews";
 
 const file = aRevision({ id: 7, model_id: 1, gcode_revision_number: 1, is_recommended: true });
@@ -128,6 +129,84 @@ describe("Library model inspector", () => {
     await userEvent.click(review.getByRole("button", { name: "Use this printer" }));
 
     await waitFor(() => expect(sent()).toHaveLength(1));
+  });
+
+  describe("the printer it proposes", () => {
+    const away = aPrinter({ id: 8, name: "Neptune 4", status: "offline", is_default: true });
+    const stopped = aPrinter({ id: 9, name: "Voron", drain_mode: true });
+    const composerRoutes: RouteTable = {
+      "GET /api/v1/models/1/printer-files": json([]),
+      "GET /api/v1/fleet/failed-destination": json(null),
+    };
+    const choice = () => screen.getByRole("combobox", { name: "Printer for printing and logging" });
+
+    it("is a ready one before an offline default", async () => {
+      setup({ ...composerRoutes, "GET /api/v1/printers": json([away, stopped, printer]) });
+      await ready();
+      expect(choice()).toHaveDisplayValue("Workshop");
+
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+      const composer = within(await screen.findByRole("dialog"));
+      const destination = await composer.findByRole("button", { name: "Destination" });
+      await waitFor(() => expect(destination).toHaveTextContent("Workshop"));
+    });
+
+    it("is one that accepts the file", async () => {
+      const binaryOnly = aPrinter({
+        id: 10,
+        name: "Binary only",
+        is_default: true,
+        capabilities: { ...printer.capabilities, accepted_print_formats: ["bgcode_binary"] },
+      });
+      setup({ "GET /api/v1/printers": json([binaryOnly, printer]) });
+      await ready();
+
+      expect(choice()).toHaveDisplayValue("Workshop");
+    });
+
+    it("is none when every printer is out of service", async () => {
+      setup({ ...composerRoutes, "GET /api/v1/printers": json([away, stopped]) });
+      await ready();
+      expect(choice()).toHaveDisplayValue("Choose printer");
+      expect(within(choice()).getByRole("option", { name: "Neptune 4 · offline" })).toBeEnabled();
+      expect(within(choice()).getByRole("option", { name: "Voron · No new jobs" })).toBeEnabled();
+
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+      const composer = within(await screen.findByRole("dialog"));
+      await composer.findByText("Choose a printer to continue.");
+      expect(composer.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+    });
+
+    it("stays the offline one someone chose", async () => {
+      setup({ ...composerRoutes, "GET /api/v1/printers": json([away, printer]) });
+      await ready();
+      await userEvent.selectOptions(choice(), "Neptune 4 · offline");
+
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+      const composer = within(await screen.findByRole("dialog"));
+      const destination = await composer.findByRole("button", { name: "Destination" });
+      await waitFor(() => expect(destination).toHaveTextContent("Neptune 4"));
+    });
+
+    it("does not move an open dialog when the printers refresh", async () => {
+      const second = aPrinter({ id: 11, name: "Second" });
+      const app = setup({ ...composerRoutes, "GET /api/v1/printers": json([printer, second]) });
+      await ready();
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+      const composer = within(await screen.findByRole("dialog"));
+      const destination = await composer.findByRole("button", { name: "Destination" });
+      await waitFor(() => expect(destination).toHaveTextContent("Workshop"));
+
+      act(() =>
+        app.client.setQueryData(queryKeys.printers, [{ ...printer, status: "offline" }, second]),
+      );
+
+      await composer.findByText(/offline/);
+      expect(destination).toHaveTextContent("Workshop");
+    });
   });
 
   it("offers download when there is no configured printer", async () => {

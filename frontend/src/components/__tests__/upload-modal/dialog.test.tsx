@@ -21,7 +21,9 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { UploadModal } from "@/components/upload-modal";
+import { UploadModal, type UploadMode } from "@/components/upload-modal";
+import type { BulkItem } from "@/lib/bulk-upload";
+import { uiText } from "@/lib/locale";
 import { queryKeys } from "@/lib/query-client";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
 import type { CollectionRead } from "@/types";
@@ -37,6 +39,8 @@ function renderUpload(
     /** The library the destination picker searches. */
     collections?: CollectionRead[];
     defaultCollection?: string | null;
+    initialMode?: UploadMode;
+    preloadItems?: BulkItem[];
   } = {},
 ) {
   const {
@@ -46,6 +50,8 @@ function renderUpload(
     routes = {},
     onClose = vi.fn<() => void>(),
     onUploaded = vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    initialMode,
+    preloadItems,
     ...rest
   } = options;
   const result = renderApp(
@@ -54,6 +60,8 @@ function renderUpload(
       onClose={onClose}
       onUploaded={onUploaded}
       defaultCollection={defaultCollection}
+      initialMode={initialMode}
+      preloadItems={preloadItems}
     />,
     {
       seed: [[queryKeys.tags, [aTag()]], ...seed],
@@ -142,7 +150,7 @@ describe("UploadModal", () => {
 
       expect(screen.getByRole("button", { name: /Upload to Library/ })).toBeDisabled();
       expect(screen.getByRole("button", { name: /Upload to Library/ })).toHaveAccessibleDescription(
-        "Add a model file to upload.",
+        "Add a Model or G-code file to upload.",
       );
     });
 
@@ -431,6 +439,19 @@ describe("UploadModal", () => {
       ).toBeInTheDocument();
     });
 
+    it("takes a sliced archive dropped on the G-code slot", async () => {
+      renderUpload();
+      const slot = (await screen.findByText("G-code")).nextElementSibling;
+      if (!slot) throw new Error("G-code slot missing");
+
+      fireEvent.drop(slot, {
+        dataTransfer: { files: [new File(["PK"], "plate.gcode.3mf")], types: ["Files"] },
+      });
+
+      expect(await screen.findByText("plate.gcode.3mf")).toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "Model name" })).toHaveValue("plate");
+    });
+
     it("says what the slot does take", async () => {
       renderUpload();
       await screen.findByText(".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf .ctb .goo");
@@ -501,7 +522,56 @@ describe("UploadModal", () => {
   });
 });
 
+describe("files chosen in Bulk", () => {
+  it("leaves out a file that is neither a Model nor a G-code", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    const { container } = renderUpload();
+    await user.click(mode("Bulk"));
+
+    await user.upload(fileInputs(container)[0], [
+      new File(["G28"], "part.gcode"),
+      new File(["note"], "notes.txt"),
+    ]);
+
+    expect(await screen.findByRole("button", { name: "Remove part.gcode" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Remove notes.txt" })).toBeNull();
+    expect(await screen.findByText("Some files skipped")).toBeVisible();
+  });
+});
+
+describe("a mixed choice in Bulk", () => {
+  it("keeps the G-code and says what it left out", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    const { container } = renderUpload();
+    await user.click(mode("Bulk"));
+
+    await user.upload(fileInputs(container)[0], [
+      new File(["G28"], "part.gcode"),
+      new File(["PK"], "pack.zip"),
+      new File(["note"], "notes.txt"),
+    ]);
+
+    expect(await screen.findByRole("button", { name: "Remove part.gcode" })).toBeVisible();
+    expect(await screen.findByText(uiText("uploads.archivesSkipped"))).toBeInTheDocument();
+    expect(await screen.findByText(/^1 file ignored/)).toHaveTextContent(".gcode");
+    expect(screen.queryByRole("button", { name: "Remove pack.zip" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove notes.txt" })).toBeNull();
+  });
+});
+
 describe("folder review choice", () => {
+  it("keeps every file of a folder dropped on the Library", async () => {
+    const names = ["part.stl", "part.gcode", "manual.pdf"];
+    renderUpload({
+      initialMode: "bulk",
+      preloadItems: names.map((name) => ({ file: new File(["x"], name), relPath: "Assembly" })),
+    });
+
+    for (const name of names)
+      expect(await screen.findByRole("button", { name: `Remove ${name}` })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Prepare folder review" })).toBeEnabled();
+  });
+
   it("retains folder auxiliaries before import", async () => {
     renderUpload();
     await userEvent.click(screen.getByRole("tab", { name: /Bulk/ }));
@@ -537,7 +607,7 @@ describe("folder review choice", () => {
     await userEvent.click(screen.getByRole("radio", { name: "Import separate Models directly" }));
     expect(
       screen.getByText(
-        "Only Model files will be imported. Images, guides and other files will be omitted.",
+        "Only Model files will be imported. G-code, images, guides and other files will be omitted.",
       ),
     ).toBeVisible();
     expect(screen.getByRole("list", { name: "Where files will be saved" })).toHaveTextContent(

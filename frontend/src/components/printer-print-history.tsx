@@ -1,6 +1,6 @@
 import { ChartBar } from "@/components/statistics/chart-bar";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 
 import { printErrorText } from "@/features/printers/print-error";
@@ -10,6 +10,7 @@ import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printe
 import { SortableHeader } from "@/components/statistics/sortable-header";
 import { StatsPanel } from "@/components/statistics/stats-panel";
 import { SummaryStrip } from "@/components/statistics/summary-strip";
+import { useAnalyticsRefresh } from "@/components/statistics/use-analytics-refresh";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { ErrorState } from "@/components/ui/error-state";
@@ -454,6 +455,12 @@ function FailureCauses({ printerId, range }: { printerId: number; range: StatsRa
     queryKey: ["print-stats", "fleet-causes", statsRangeKey(range)],
     queryFn: ({ signal }) => getMetricReport("failures_by_category", filters, signal),
     retry: false,
+  });
+  const client = useQueryClient();
+  // A corrected cause reaches these counts only after the server projects it.
+  useAnalyticsRefresh(() => {
+    void client.invalidateQueries({ queryKey: ["print-stats", "printer-causes"] });
+    void client.invalidateQueries({ queryKey: ["print-stats", "fleet-causes"] });
   });
   const mine = causeCounts(printer.data);
   const everyone = causeCounts(fleet.data);

@@ -19,6 +19,7 @@ export function usePrinterFileStart({
   printerId,
   printer,
   telemetry,
+  bedHeld,
   auth,
   connection: { beginRequest, clearError },
   onStarted,
@@ -26,6 +27,7 @@ export function usePrinterFileStart({
   printerId: number;
   printer: PrinterRead | null;
   telemetry: PrinterTelemetry;
+  bedHeld: boolean;
   auth: UseRequireAuthReturn;
   connection: PrinterConnection;
   onStarted: () => void;
@@ -94,7 +96,9 @@ export function usePrinterFileStart({
     start,
     blockReason:
       printer &&
-      (unknownStateReason(telemetry.state) ?? startBlockedBy(printer, telemetry.snapshot)),
+      (unknownStateReason(telemetry.state) ??
+        startBlockedBy(printer, telemetry.snapshot) ??
+        (bedHeld ? uiText("printer.releaseBedBeforeStart") : null)),
     startingId,
     target,
     plates,

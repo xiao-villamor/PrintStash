@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { QueueEditDraft } from "@/components/fleet-queue-draft";
+import { MismatchAdvice } from "@/components/mismatch-advice";
 import { Input, inputClasses } from "@/components/ui/input";
 import { QueueStartField } from "@/features/printers/start-field";
 import type { StartSchedule } from "@/features/printers/start-schedule";
@@ -44,6 +45,10 @@ export function QueueEditForm({
   startChanged: boolean;
   onChange: (draft: QueueEditDraft) => void;
 }) {
+  const destination =
+    draft.strategy === "manual"
+      ? destinations.find((printer) => String(printer.id) === draft.printerId)
+      : undefined;
   const unavailable = destinations.some((printer) => printer.id === assigned?.id)
     ? undefined
     : assigned;
@@ -151,6 +156,13 @@ export function QueueEditForm({
             />
           </label>
         </div>
+        {destination && (
+          <MismatchAdvice
+            fileId={job.file_id}
+            printerId={destination.id}
+            plateIndex={job.plate_index ?? null}
+          />
+        )}
         <label className="field-label">
           {uiText("Material compatibility")}
           <select

@@ -19,10 +19,11 @@ not the advice of your printer's maker: check its manual.
 The count starts again when you log that care. Until you log it once, the printer
 says **No record yet**, because PrintStash cannot know when it was last done.
 
-Print hours are those of the jobs PrintStash knows about: the time each one
-really printed, or the slicer's estimate for a completed print without a recorded
-time. Prints made before you added the printer, or that PrintStash never saw, are
-not counted.
+PrintStash counts the time the printer recorded. For a completed print
+without a recorded duration, it uses the time between the observed start
+and finish. If those times are missing or unreliable, it uses the slicer’s
+estimate. A failed or cancelled print contributes only a recorded duration.
+Prints that PrintStash never saw are outside the count.
 
 ## Log a service
 

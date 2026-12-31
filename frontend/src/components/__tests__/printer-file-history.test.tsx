@@ -21,6 +21,7 @@ import {
 } from "@/test-support/factories";
 import { watchDownloads } from "@/test-support/downloads";
 import { json, renderApp } from "@/test-support/render";
+import type { PrintPhoto } from "@/lib/api/failure-alerts";
 import type { PrinterFileRead } from "@/types";
 
 const printer = aPrinter({ id: 4 });
@@ -410,13 +411,96 @@ describe("Printer Jobs", () => {
     renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[completed, sent]} />);
     const table = within(screen.getByRole("table", { name: "Print history" }));
 
-    expect(screen.getByText("1 run")).toBeVisible();
+    expect(screen.getByText("1 run · 1 file sent")).toBeVisible();
     expect(
       table.getByRole("cell", { name: /^Sent to printer\s*No print start recorded$/ }),
     ).toBeVisible();
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Outcome" }), "Completed");
     expect(table.queryByText("Sent to printer")).toBeNull();
     expect(table.getAllByRole("row")).toHaveLength(2);
+    expect(screen.getByText("1 run")).toBeVisible();
+  });
+
+  it("counts the rows a filter leaves", async () => {
+    const sent = aPrintJob({ ...completed, id: 9, started_at: null, is_print: false });
+    const jobs = [completed, aPrintJob({ ...completed, id: 8 }), external, sent];
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={jobs} />);
+    const outcome = screen.getByRole("combobox", { name: "Outcome" });
+    expect(screen.getByText("3 runs · 1 file sent")).toBeVisible();
+
+    await userEvent.selectOptions(outcome, "Failed");
+    expect(screen.getByText("1 run")).toBeVisible();
+
+    await userEvent.selectOptions(outcome, "Sent to printer");
+    expect(screen.getByText("1 file sent")).toBeVisible();
+  });
+
+  describe("the photos of a failure alert", () => {
+    const cancelled = aPrintJob({ ...completed, state: "cancelled" });
+    const PHOTOS = "GET /api/v1/printers/4/jobs/7/photos";
+    const photo = (id: number, alert: PrintPhoto["alert"]) => ({
+      id,
+      kind: alert ? "alert" : "finish",
+      captured_at: "2026-12-30T07:40:03Z",
+      content_type: "image/jpeg",
+      size_bytes: 10,
+      width: 640,
+      height: 360,
+      alert,
+    });
+    const dismissed: NonNullable<PrintPhoto["alert"]> = {
+      raised_at: "2026-12-30T07:40:03Z",
+      state: "dismissed",
+      closed_at: "2026-12-30T07:43:10Z",
+    };
+    const inspector = () => within(screen.getByRole("complementary", { name: "Selected run" }));
+
+    it("stay with the print once the alert was dismissed", async () => {
+      renderApp(
+        <PrinterJobHistory printer={printer} files={[file]} jobs={[cancelled]} canViewPhotos />,
+        { routes: { [PHOTOS]: json([photo(5, dismissed), photo(6, null)]) } },
+      );
+      const section = within(
+        await inspector().findByRole("region", { name: "Failure alert photos" }),
+      );
+      expect(section.getByText(/^Raised /)).toBeVisible();
+      expect(section.getByText(/^Marked as not a failure /)).toBeVisible();
+
+      await userEvent.click(section.getByRole("button", { name: /Failure alert of/ }));
+
+      expect(await screen.findByRole("dialog", { name: /^Failure alert of/ })).toBeVisible();
+      expect(screen.getAllByRole("button", { name: /Failure alert of/ })).toHaveLength(1);
+    });
+
+    it("say so when the print ended without an answer", async () => {
+      const ended: PrintPhoto["alert"] = { ...dismissed, state: "ended" };
+      renderApp(
+        <PrinterJobHistory printer={printer} files={[file]} jobs={[cancelled]} canViewPhotos />,
+        { routes: { [PHOTOS]: json([photo(5, ended)]) } },
+      );
+
+      expect(await inspector().findByText(/^Unanswered when the print ended /)).toBeVisible();
+    });
+
+    it("are not requested without permission to see the camera", async () => {
+      const app = renderApp(
+        <PrinterJobHistory printer={printer} files={[file]} jobs={[cancelled]} />,
+      );
+      await screen.findByRole("complementary", { name: "Selected run" });
+
+      expect(app.requests().filter(({ url }) => url.includes("/photos"))).toEqual([]);
+    });
+
+    it("report a failed read", async () => {
+      renderApp(
+        <PrinterJobHistory printer={printer} files={[file]} jobs={[cancelled]} canViewPhotos />,
+        { routes: { [PHOTOS]: json({ detail: "forbidden" }, 403) } },
+      );
+
+      expect(
+        await inspector().findByText("Could not load the failure alert photos."),
+      ).toBeVisible();
+    });
   });
 
   it("asks about the print named in the address", () => {
@@ -601,5 +685,30 @@ describe("Printer Jobs", () => {
       "Finished",
       "Duration",
     ]);
+  });
+});
+
+describe("files of an integration that only watches", () => {
+  const watched = (can_upload: boolean) =>
+    aPrinter({
+      id: 4,
+      capabilities: printerCapabilities({ can_list_files: false, can_upload }),
+    });
+
+  it("explains that it cannot receive files", () => {
+    renderApp(<PrinterFiles {...fileProps([])} printer={watched(false)} />);
+
+    expect(
+      screen.getByText(
+        "This integration only reads the printer's activity. It cannot receive files.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Files you send appear in Jobs.")).not.toBeInTheDocument();
+  });
+
+  it("still points to Jobs when files can be sent", () => {
+    renderApp(<PrinterFiles {...fileProps([])} printer={watched(true)} />);
+
+    expect(screen.getByText("Files you send appear in Jobs.")).toBeVisible();
   });
 });

@@ -25,7 +25,7 @@ import type { StatsRange } from "@/lib/stats-range";
 import { type MetricReport, type MetricReportRow, type RankingSort } from "@/lib/api/analytics";
 import { formatMoney } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
-import { hoursText, withoutModelText } from "@/lib/statistics-readings";
+import { hoursText, weightText, withoutModelText } from "@/lib/statistics-readings";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
 import { groupName, materialName, printerTotals } from "@/lib/catalog-panels";
@@ -39,10 +39,6 @@ function measured(row: MetricReportRow, name: string) {
 /** A cell for a reading that may be unknown: unknown reads "—", never zero. */
 function cell(value: number | null, format: (value: number) => string) {
   return { shown: value === null ? "—" : format(value), value };
-}
-
-function kilograms(value: number) {
-  return `${formatNumber(value, { maximumFractionDigits: 2 })} kg`;
 }
 
 /**
@@ -233,7 +229,7 @@ function Rankings({
             measure: printer.completed,
             cells: [
               cell(rate, (value) => `${formatNumber(value * 100, { maximumFractionDigits: 1 })}%`),
-              cell(printer.filamentKg, kilograms),
+              cell(printer.filamentKg, weightText),
             ],
           };
         })}
@@ -242,7 +238,7 @@ function Rankings({
         title={uiText("Filament usage")}
         nameLabel={uiText("Material")}
         measureLabel={uiText("Filament weight")}
-        formatMeasure={kilograms}
+        formatMeasure={weightText}
         columns={[]}
         rows={materials.rows.map((row) => {
           const { label, detail, unknown } = materialName(row);

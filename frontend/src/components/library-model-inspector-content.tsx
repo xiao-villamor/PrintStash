@@ -11,7 +11,7 @@ import { downloadAuthenticatedFile, getAssetUrl, getModel, updateModel } from "@
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { useAuth } from "@/lib/auth-context";
 import { usePrinters } from "@/lib/queries";
-import { uiText } from "@/lib/locale";
+import { knownUiText, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import {
   formatBytes,
@@ -38,7 +38,9 @@ import { STLViewer } from "@/components/stl-viewer-preload";
 import { hasPreviewImages, inspectorMeshFiles, opensOnImages } from "./inspector-preview-source";
 import { normalizeRecommendedGcodeFiles } from "@/components/model-detail/presentation";
 import { useRevisionUpdater } from "@/components/model-detail/use-revision-updater";
-import type { FileRead, MetadataRead, ModelRead } from "@/types";
+import type { FileRead, MetadataRead, ModelRead, PrinterRead } from "@/types";
+import { routingHold } from "@/features/printers/routing-hold";
+import { suggestSendPrinter } from "@/features/printers/suggested-printer";
 import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 type PreviewMode = "model" | "images";
@@ -84,15 +86,21 @@ export function InspectorContent({
     revisions.find((item) => item.is_recommended) ??
     revisions.at(-1);
   const [printerId, setPrinterId] = useState<number | null>(null);
+  const selectedFormat = file?.original_filename.toLowerCase().endsWith(".bgcode")
+    ? "bgcode_binary"
+    : "gcode_text";
+  const receivesFile = (item: PrinterRead) =>
+    item.access.can_print &&
+    item.capabilities.can_upload &&
+    item.capabilities.accepted_print_formats.includes(selectedFormat);
   const printer =
     printers.find((item) => item.id === printerId) ??
-    printers.find((item) => item.is_default) ??
-    printers[0];
+    suggestSendPrinter(printers.filter(receivesFile));
   const [error, setError] = useState<string | null>(null);
-  const [sendOpen, setSendOpen] = useState(false);
+  const [sending, setSending] = useState<{ printerId: number | undefined } | null>(null);
   const printerFiles = useQuery({
     ...modelPrinterFilesOptions(model.id),
-    enabled: administrator && sendOpen,
+    enabled: administrator && sending !== null,
   });
   const revision = useRevisionUpdater(model.id, publish);
   const [descriptionIntent, setDescriptionIntent] = useState<{
@@ -171,27 +179,31 @@ export function InspectorContent({
   const measurement = useMeshGeometryMeasurement(sourceFile ?? null);
   const geometry = meshGeometryFacts(sourceFile ?? null, measurement);
   const printStats = file ? revisionStats(file.metadata) : [];
-  const selectedFormat = file?.original_filename.toLowerCase().endsWith(".bgcode")
-    ? "bgcode_binary"
-    : "gcode_text";
   const canSend =
-    canEdit &&
-    administrator &&
-    !!printer?.access.can_print &&
-    printer.capabilities.can_upload &&
-    printer.capabilities.accepted_print_formats.includes(selectedFormat);
-  const printerControl = printer && (
+    canEdit && administrator && (printer ? receivesFile(printer) : printers.some(receivesFile));
+  const printerControl = printers.length > 0 && (
     <label className="library-inspector-printer">
       <span>{uiText("Printer")}</span>
       <select
-        value={printer.id}
+        value={printer?.id ?? ""}
         disabled={!administrator || printersQuery.isError}
         aria-label={uiText("Printer for printing and logging")}
         onChange={(event) => setPrinterId(Number(event.target.value))}
       >
+        {!printer && (
+          <option value="" disabled>
+            {uiText("Choose printer")}
+          </option>
+        )}
         {printers.map((item) => (
           <option key={item.id} value={item.id}>
-            {item.name}
+            {[
+              item.name,
+              item.status === "ready" ? null : knownUiText(item.status),
+              routingHold(item),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </option>
         ))}
       </select>
@@ -464,7 +476,7 @@ export function InspectorContent({
                 {userMessage(printersQuery.error)}
               </p>
             )}
-            {printer && !canSend && (
+            {printers.length > 0 && !canSend && (
               <p className="library-inspector-caption">
                 {!canEdit
                   ? uiText("Read-only")
@@ -475,7 +487,11 @@ export function InspectorContent({
             )}
             <div className="library-inspector-delivery" data-library-revision-actions>
               {canSend && (
-                <Button size="sm" className="flex-1" onClick={() => setSendOpen(true)}>
+                <Button
+                  size="sm"
+                  className="flex-1"
+                  onClick={() => setSending({ printerId: printer?.id })}
+                >
                   <Printer3D className="size-4 shrink-0" aria-hidden />
                   {uiText("Send to printer")}
                 </Button>
@@ -742,7 +758,7 @@ export function InspectorContent({
           })}
         </ul>
       </section>
-      {sendOpen && canEdit && administrator && (
+      {sending && canEdit && administrator && (
         <div className="hidden">
           <SendToButtons
             modelName={model.name}
@@ -758,9 +774,9 @@ export function InspectorContent({
                 : undefined
             }
             open
-            onOpenChange={setSendOpen}
+            onOpenChange={(open) => !open && setSending(null)}
             preselectFileId={file?.id}
-            preselectPrinterId={printer?.id}
+            preselectPrinterId={sending.printerId}
             compact
           />
         </div>

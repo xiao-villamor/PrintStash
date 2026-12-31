@@ -75,7 +75,9 @@ function renderBulk(over: Partial<BulkFilesProps> = {}) {
 
 /** The drop target wrapping the hint text; every drop test aims at it. */
 function dropZone(): HTMLElement {
-  const zone = screen.getByText(/Drop Model files, a folder or an archive/i).closest("div");
+  const zone = screen
+    .getByText(/Drop Model or G-code files, a folder or an archive/i)
+    .closest("div");
   if (zone === null) throw new Error("drop zone not rendered");
   return zone;
 }
@@ -83,7 +85,9 @@ function dropZone(): HTMLElement {
 describe("BulkFiles", () => {
   it("shows the drop-zone hint and a folder-select action when empty", () => {
     renderBulk();
-    expect(screen.getByText(/Drop Model files, a folder or an archive/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Drop Model or G-code files, a folder or an archive/i),
+    ).toBeInTheDocument();
     expect(screen.getByText(/subfolders become nested collections/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /choose folder/i })).toBeInTheDocument();
   });

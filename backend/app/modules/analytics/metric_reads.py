@@ -6,7 +6,7 @@ transactional read path until projection parity is verified.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from enum import IntEnum
 from typing import Protocol
@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlmodel import Session, col
 
+from app.core.time import utcnow
 from app.db import integer_range
 from app.db.models import AnalyticsFactKind, CollectionRole, File, Model, User
 from app.modules.analytics.metric_catalog import (
@@ -281,6 +282,12 @@ _ARTIFACT_SOURCE = next(
 )
 
 
+# These measure elapsed time, so a period without an end runs until now.
+_ELAPSED_SOURCES = frozenset(
+    (MetricSource.MAINTENANCE, MetricSource.PRINTER_STATE_INTERVAL)
+)
+
+
 def _utc(value: datetime) -> datetime:
     # Transactional source date columns store naive UTC.
     return value.astimezone(UTC).replace(tzinfo=None)
@@ -380,12 +387,8 @@ def authorized_request(
         raise ValueError("This metric has no calendar series")
     if calendar is None and definition.default_grain is not None:
         calendar = Calendar(definition.default_grain)
-    if kind is MetricKind.SINCE_MAINTENANCE and filters.end_at is None:
-        raise ValueError("Maintenance requires an explicit period end")
-    if kind is MetricKind.PRINTER_UTILIZATION and (
-        filters.start_at is None or filters.end_at is None
-    ):
-        raise ValueError("Printer utilization requires both period bounds")
+    if definition.source in _ELAPSED_SOURCES and filters.end_at is None:
+        filters = replace(filters, end_at=utcnow())
 
     for kind_filter in MetricFilter:
         if kind_filter is MetricFilter.PERIOD:

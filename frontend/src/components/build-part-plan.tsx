@@ -24,30 +24,47 @@ import type {
 const MAX_UNITS = 10_000;
 const MAX_JOBS = 1000;
 const NO_PRINTER = "none";
+const GROUP = "group:";
+const groupChoice = (name: string) => `${GROUP}${name}`;
+
+function plannedDestination(plan: MultipartBuildPlan | null): string {
+  if (plan === null) return "";
+  if (plan.strategy !== "manual")
+    return plan.target_group === null ? "" : groupChoice(plan.target_group);
+  return plan.printer_id === null || plan.changes.includes("printer")
+    ? NO_PRINTER
+    : String(plan.printer_id);
+}
 
 interface BuildPartPlanProps {
   build: MultipartBuild;
   part: MultipartBuildPart;
   printers: PrinterRead[];
+  printersLoaded: boolean;
   disabled: boolean;
   mutate: (operation: () => Promise<MultipartBuild>) => Promise<boolean>;
 }
 
-function usePartPlan({ build, part, printers, mutate }: BuildPartPlanProps) {
+function usePartPlan({ build, part, printers, printersLoaded, mutate }: BuildPartPlanProps) {
   const { user } = useAuth();
   const { plan } = part;
   const [draft, setDraft] = useState<{ units?: number; count?: number; printer?: string }>({});
   const changed = (change: MultipartBuildPlanChange) => plan?.changes.includes(change) ?? false;
-  const plannedPrinter =
-    plan?.strategy === "manual"
-      ? plan.printer_id !== null && !changed("printer")
-        ? String(plan.printer_id)
-        : NO_PRINTER
-      : "";
+  const plannedPrinter = plannedDestination(plan);
   const units = draft.units ?? plan?.units_per_job ?? 1;
   const printer = draft.printer ?? plannedPrinter;
   const destination = printers.find((item) => String(item.id) === printer);
-  const canRoute = printer ? destination !== undefined : user?.is_superuser === true;
+  const administrator = user?.is_superuser === true;
+  const groups = administrator
+    ? [...new Set(printers.flatMap((item) => (item.group ? [item.group] : [])))].sort()
+    : [];
+  const group = printer.startsWith(GROUP) ? printer.slice(GROUP.length) : undefined;
+  const groupReady = group !== undefined && groups.includes(group);
+  const groupGone =
+    (group === plan?.target_group && changed("group")) || (administrator && printersLoaded);
+  const unusableGroup = groupGone && !groupReady ? group : undefined;
+  const canRoute = printer ? destination !== undefined || groupReady : administrator;
+  const [pending, setPending] = useState<"plan" | "queue" | null>(null);
   const [acceptedExcess, setAcceptedExcess] = useState<number | null>(null);
   const plannedCount =
     draft.units === undefined && !changed("remaining") ? plan?.job_count : undefined;
@@ -74,31 +91,35 @@ function usePartPlan({ build, part, printers, mutate }: BuildPartPlanProps) {
     undefined,
     part.attempts.map(({ id, state }) => `${id}:${state}`).join(),
   );
-  const commit = (operation: () => Promise<MultipartBuild>) =>
+  const commit = (action: "plan" | "queue", operation: () => Promise<MultipartBuild>) => {
+    setPending(action);
     void mutate(operation).then((done) => {
+      setPending(null);
       if (!done) return;
       setDraft({});
       setAcceptedExcess(null);
     });
+  };
   const savePlan = () =>
-    commit(() =>
+    commit("plan", () =>
       saveBuildPartPlan(build.id, part.id, {
         version: build.version,
         units_per_job: units,
         job_count: count,
         strategy,
         printer_id: destination?.id,
+        target_group: group,
       }),
     );
   const queue = () =>
-    commit(() =>
+    commit("queue", () =>
       queueBuildPart(build.id, part.id, {
         version: build.version,
         units_per_job: units,
         job_count: count,
         expected_remaining_units: part.unreserved_units,
         confirm_excess: excessAccepted,
-        routing: { strategy, printer_id: destination?.id },
+        routing: { strategy, printer_id: destination?.id, target_group: group },
       }),
     );
   const elsewhere = useElsewhereReview(
@@ -123,7 +144,12 @@ function usePartPlan({ build, part, printers, mutate }: BuildPartPlanProps) {
     printer,
     setPrinter: (next: string) => setDraft((current) => ({ ...current, printer: next })),
     destination,
+    groups,
+    group,
+    groupReady,
+    unusableGroup,
     canRoute,
+    pending,
     excess,
     excessAccepted,
     acceptExcess: (accepted: boolean) => setAcceptedExcess(accepted ? excess : null),
@@ -135,13 +161,21 @@ function usePartPlan({ build, part, printers, mutate }: BuildPartPlanProps) {
   };
 }
 
-function PlanChanges({ plan, remaining }: { plan: MultipartBuildPlan; remaining: number }) {
+function PlanChanges({
+  plan,
+  remaining,
+  unusableGroup,
+}: {
+  plan: MultipartBuildPlan | null;
+  remaining: number;
+  unusableGroup: string | undefined;
+}) {
   const { t } = useI18n();
-  if (plan.changes.length === 0) return null;
-  const changed = (change: MultipartBuildPlanChange) => plan.changes.includes(change);
+  const changes = plan?.changes.filter((change) => change !== "group") ?? [];
+  if (changes.length === 0 && unusableGroup === undefined) return null;
   return (
     <div role="status" className="space-y-1 rounded-md bg-muted px-4 py-3 text-sm">
-      {changed("remaining") && (
+      {plan && changes.includes("remaining") && (
         <p>
           {t("build.remainingChanged", {
             before: String(plan.remaining_units),
@@ -149,8 +183,9 @@ function PlanChanges({ plan, remaining }: { plan: MultipartBuildPlan; remaining:
           })}
         </p>
       )}
-      {changed("revision") && <p>{t("build.planRevisionChanged")}</p>}
-      {changed("printer") && <p>{t("build.planPrinterGone")}</p>}
+      {changes.includes("revision") && <p>{t("build.planRevisionChanged")}</p>}
+      {changes.includes("printer") && <p>{t("build.planPrinterGone")}</p>}
+      {unusableGroup !== undefined && <p>{t("build.planGroupGone", { group: unusableGroup })}</p>}
     </div>
   );
 }
@@ -170,7 +205,12 @@ export function BuildPartPlan(props: BuildPartPlanProps) {
     printer,
     setPrinter,
     destination,
+    groups,
+    group,
+    groupReady,
+    unusableGroup,
     canRoute,
+    pending,
     excess,
     excessAccepted,
     acceptExcess,
@@ -180,6 +220,13 @@ export function BuildPartPlan(props: BuildPartPlanProps) {
     lastFailure,
     elsewhere,
   } = usePartPlan(props);
+  const showExcess = planning && excess > 0;
+  const canQueue =
+    !disabled &&
+    planning &&
+    canRoute &&
+    lastFailure.problem === null &&
+    (!showExcess || excessAccepted);
   return (
     <>
       <form
@@ -188,13 +235,17 @@ export function BuildPartPlan(props: BuildPartPlanProps) {
         onSubmit={(event) =>
           validation.handle(event, () => {
             event.preventDefault();
-            if (canRoute) elsewhere.ask();
+            if (canQueue) elsewhere.ask();
           })
         }
       >
         <FieldErrors errors={validation.errors}>
-          {planning && plan !== null && (
-            <PlanChanges plan={plan} remaining={part.unreserved_units} />
+          {planning && (
+            <PlanChanges
+              plan={plan}
+              remaining={part.unreserved_units}
+              unusableGroup={unusableGroup}
+            />
           )}
           <div className="grid gap-4 @min-[34rem]/part:grid-cols-3">
             <FormField label={t("build.unitsPerFile")} htmlFor={`build-units-${part.id}`}>
@@ -231,24 +282,35 @@ export function BuildPartPlan(props: BuildPartPlanProps) {
                 value={printer}
                 onChange={(event) => setPrinter(event.target.value)}
               >
-                {printer && !destination && (
+                {printer && !destination && !groupReady && (
                   <option value={printer} disabled>
-                    {t("build.choosePrinter")}
+                    {group ?? t("build.choosePrinter")}
                   </option>
                 )}
                 <option value="">
                   {t(user?.is_superuser ? "build.automatic" : "build.choosePrinter")}
                 </option>
-                {printers.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
+                {groups.length > 0 && (
+                  <optgroup label={t("Group")}>
+                    {groups.map((name) => (
+                      <option key={name} value={groupChoice(name)}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label={t("Printers")}>
+                  {printers.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </label>
           </div>
           <FailedDestinationNote {...lastFailure} />
-          {excess > 0 && (
+          {showExcess && (
             <label className="flex items-center gap-2">
               <Checkbox
                 disabled={disabled}
@@ -259,21 +321,13 @@ export function BuildPartPlan(props: BuildPartPlanProps) {
             </label>
           )}
           <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="submit"
-              disabled={
-                disabled ||
-                !planning ||
-                !canRoute ||
-                lastFailure.problem !== null ||
-                (excess > 0 && !excessAccepted)
-              }
-            >
+            <Button type="submit" loading={pending === "queue"} disabled={!canQueue}>
               {t("build.queue")}
             </Button>
             <Button
               type="button"
               variant="outline"
+              loading={pending === "plan"}
               disabled={disabled || !planning || !canRoute || planSaved}
               onClick={(event) => {
                 const { form } = event.currentTarget;

@@ -31,9 +31,6 @@ export function isArchiveFile(filename: string): boolean {
   return ARCHIVE_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
-// A queued mesh tagged with the folder path it came from (relative to the
-// drop/pick root, no filename) so we can mirror folders into nested
-// collections. `relPath` is "" for individually-picked files.
 export interface BulkItem {
   file: File;
   relPath: string;
@@ -60,6 +57,16 @@ export function isSourceFile(name: string): boolean {
 
 export function isGcodeFile(name: string): boolean {
   return name.toLowerCase().endsWith(".gcode.3mf") || GCODE_EXTENSIONS.has(extensionOf(name));
+}
+
+/** Whether a file chosen on its own becomes a Model in Bulk. */
+export function isBulkFile(name: string): boolean {
+  return isSourceFile(name) || isGcodeFile(name);
+}
+
+/** The name a Model takes from its file. */
+export function modelNameOf(filename: string): string {
+  return filename.replace(/(?:\.gcode\.3mf|\.[^/.]+)$/i, "");
 }
 
 /** Folder portion of a path, no filename. "Lib/brackets/foo.stl" → "Lib/brackets". */
@@ -111,17 +118,14 @@ export function fileListToItems(files: FileList | File[]): BulkItem[] {
   }));
 }
 
-// Merge newly picked/dropped items into an existing queue: drop non-mesh files
-// and duplicates (matched by folder path + name + size). Returns counts so the
-// caller can surface a "some files skipped" notice.
 export function mergeBulkItems(existing: BulkItem[], incoming: BulkItem[]): BulkMergeResult {
-  const meshes = incoming.filter((it) => isSourceFile(it.file.name));
-  const skipped = incoming.length - meshes.length;
+  const accepted = incoming.filter((it) => isBulkFile(it.file.name));
+  const skipped = incoming.length - accepted.length;
   const keyOf = (it: BulkItem) => `${it.relPath}/${it.file.name}:${it.file.size}`;
   const seen = new Set(existing.map(keyOf));
   const items = [...existing];
   let added = 0;
-  for (const it of meshes) {
+  for (const it of accepted) {
     const key = keyOf(it);
     if (!seen.has(key)) {
       seen.add(key);

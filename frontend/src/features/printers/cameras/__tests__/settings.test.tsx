@@ -295,6 +295,39 @@ describe("CameraSettings", () => {
       });
     });
 
+    it.each([
+      ["camera_untrusted", 502, /certificate could not be verified/],
+      ["camera_refused", 502, /refused the connection/],
+      ["camera_timeout", 502, /did not answer in time/],
+      ["camera_unreachable", 502, /could not reach the camera/],
+      ["camera_closed", 502, /closed the connection/],
+      ["camera_busy", 503, /busy with another request/],
+      ["camera_unavailable", 502, /No image arrived/],
+      ["camera_bad_response", 502, /No image arrived/],
+    ] as const)("explains %s", async (detail, status, message) => {
+      renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
+        routes: { "POST /api/v1/printers/3/cameras/bed/test": json({ detail }, status) },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Edit camera" }));
+      await userEvent.click(dialog.getByRole("button", { name: "Test saved camera" }));
+
+      expect(await dialog.findByRole("alert")).toHaveTextContent(message);
+    });
+
+    it("leaves a failure of the server itself to the general message", async () => {
+      renderApp(<CameraSettings printer={3} catalog={catalog()} />, {
+        routes: {
+          "POST /api/v1/printers/3/cameras/bed/test": json({ detail: "internal_error" }, 500),
+        },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Edit camera" }));
+      await userEvent.click(dialog.getByRole("button", { name: "Test saved camera" }));
+
+      expect(await dialog.findByRole("alert")).not.toHaveTextContent(/camera/i);
+    });
+
     it("shows the frame a draft test captured", async () => {
       vi.stubGlobal(
         "URL",

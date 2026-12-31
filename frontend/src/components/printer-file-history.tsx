@@ -40,6 +40,8 @@ import {
 } from "@/features/printers/artifact-identity";
 import { PrinterFileDownload, PrintTimelapse } from "@/features/printers/bambu";
 import { AttemptHistoryAction } from "@/features/printers/attempts";
+import { PastFailureAlerts } from "@/features/printers/failure-alerts";
+import { printDuration } from "@/features/printers/print-duration";
 import {
   finishPhotoOf,
   OUTCOME_LABELS,
@@ -129,15 +131,6 @@ function dateValue(value: string | null, presentation: "short" | "full" = "full"
         : full}
     </time>
   );
-}
-
-function duration(job: PrintJobRead) {
-  if (job.actual_duration_s != null) return job.actual_duration_s;
-  const start = parseApiInstant(job.started_at);
-  const end = parseApiInstant(job.finished_at);
-  if (!start || !end) return null;
-  const seconds = (end.getTime() - start.getTime()) / 1000;
-  return seconds >= 0 ? seconds : null;
 }
 
 function directory(path: string) {
@@ -554,7 +547,13 @@ export function PrinterFiles({
       {!printer.capabilities.can_list_files ? (
         <div className="printer-explorer-unsupported">
           <p className="text-sm text-muted-foreground">{uiText("printers.filesNotListed")}</p>
-          <p className="text-sm">{uiText("Files you send appear in Jobs.")}</p>
+          <p className="text-sm">
+            {uiText(
+              printer.capabilities.can_upload
+                ? "Files you send appear in Jobs."
+                : "printerFiles.monitorOnly",
+            )}
+          </p>
           <Button size="sm" variant="outline" onClick={onOpenJobs}>
             {uiText("Open in Jobs")}
           </Button>
@@ -784,7 +783,7 @@ export function PrinterRecentRuns({
       {recent.length > 0 && (
         <ul className="divide-y divide-border">
           {recent.map(({ job }, index) => {
-            const elapsed = duration(job);
+            const elapsed = printDuration(job);
             const title = identifyPrintJob(job, inventory).title;
             return (
               <li key={job.id} className="printer-recent-run">
@@ -807,7 +806,7 @@ export function PrinterRecentRuns({
                       modelId={job.model_id}
                       variant={index === 0 ? "prompt" : "compact"}
                     />
-                    <AttemptHistoryAction jobId={job.id} />
+                    <AttemptHistoryAction jobId={job.id} earlier={job.earlier_attempts} />
                   </div>
                 </div>
                 <div className={outcomeTone(shownOutcome(job)) ?? "text-muted-foreground"}>
@@ -901,6 +900,17 @@ function PrinterJobRow({
   );
 }
 
+function listedCount(rows: readonly PrinterRun[]) {
+  const sent = rows.filter(({ job }) => shownOutcome(job) === "sent").length;
+  const runs = rows.length - sent;
+  return [
+    (runs > 0 || sent === 0) && uiText("printerJobs.runCount", { count: runs }),
+    sent > 0 && uiText("printerJobs.sentCount", { count: sent }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function RecordingAction({
   printer,
   job,
@@ -927,10 +937,12 @@ export function PrinterJobHistory({
   printer,
   jobs,
   files,
+  canViewPhotos = false,
 }: {
   printer: PrinterRead;
   jobs: readonly PrintJobRead[];
   files: readonly PrinterFileRead[];
+  canViewPhotos?: boolean;
 }) {
   useUiLocale();
   const id = useId();
@@ -950,7 +962,7 @@ export function PrinterJobHistory({
     return {
       job,
       ...identity,
-      elapsed: duration(job),
+      elapsed: printDuration(job),
       photo: finishPhotoOf(job, printer.id, identity.title),
     };
   });
@@ -971,13 +983,7 @@ export function PrinterJobHistory({
       <WorkHeader
         id={id}
         title={uiText("Print history")}
-        count={
-          status === "ready"
-            ? uiText("printerJobs.runCount", {
-                count: jobs.filter((job) => shownOutcome(job) !== "sent").length,
-              })
-            : undefined
-        }
+        count={status === "ready" ? listedCount(visible) : undefined}
       />
       <div className="printer-explorer-toolbar">
         <Input
@@ -1065,6 +1071,14 @@ export function PrinterJobHistory({
                   className="mt-3 w-full"
                 />
               )}
+              {canViewPhotos && selected.job.is_print && (
+                <PastFailureAlerts
+                  key={`alerts-${selected.job.id}`}
+                  printerId={printer.id}
+                  jobId={selected.job.id}
+                  title={selected.title}
+                />
+              )}
               <div className="mt-3 empty:hidden">
                 <PrintReviewControl
                   key={selected.job.id}
@@ -1118,7 +1132,10 @@ export function PrinterJobHistory({
               />
               <div className="printer-explorer-actions">
                 <RecordingAction printer={printer} job={selected.job} title={selected.title} />
-                <AttemptHistoryAction jobId={selected.job.id} />
+                <AttemptHistoryAction
+                  jobId={selected.job.id}
+                  earlier={selected.job.earlier_attempts}
+                />
                 <Suspense fallback={null}>
                   <QueueAgain key={selected.job.id} job={selected.job} printer={printer} />
                 </Suspense>

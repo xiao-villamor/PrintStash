@@ -9,7 +9,7 @@ import type { CatalogMetric } from "@/lib/api/dashboards";
 import { formatMoney } from "@/lib/currency";
 import { failureCategoryLabel } from "@/lib/failure-categories";
 import { formatDuration, formatNumber } from "@/lib/format";
-import { hoursText } from "@/lib/statistics-readings";
+import { gramsText, hoursText, weightText } from "@/lib/statistics-readings";
 import { uiText, type MessageKey } from "@/lib/locale";
 
 export type CatalogTopic =
@@ -265,9 +265,8 @@ function count(value: number) {
   return formatNumber(value, { maximumFractionDigits: 0 });
 }
 
-function celsius(value: number, signed = false) {
-  const sign = signed && value > 0 ? "+" : "";
-  return `${sign}${formatNumber(value, { maximumFractionDigits: 1 })} °C`;
+function celsius(value: number) {
+  return `${formatNumber(value, { maximumFractionDigits: 1 })} °C`;
 }
 
 /* ---------------------------------------------------------------- labels -- */
@@ -376,7 +375,7 @@ export function catalogFigure(
       });
       return {
         value: grams,
-        shown: grams === null ? "—" : `${count(grams)} g`,
+        shown: grams === null ? "—" : gramsText(grams),
         detail: costs.length ? uiText("dashboards.wasteCost", { cost: costs.join(" · ") }) : null,
       };
     }
@@ -406,7 +405,7 @@ export function catalogFormat(metric: CatalogMetric, ctx: ReadContext): (value: 
     case "cost_per_completed_print":
       return (value) => money(value, ctx.currency);
     case "failed_waste":
-      return (value) => `${count(value)} g`;
+      return gramsText;
     default:
       return percent;
   }
@@ -579,8 +578,7 @@ export function catalogList(
         const value = measurement(row, "filament_kg");
         if (value === null) return null;
         const label = uiText("dashboards.spool", { id: String(row.keys.spool_id ?? "?") });
-        const shown = `${formatNumber(value, { maximumFractionDigits: 2 })} kg`;
-        return { key, label, value, shown, href: null };
+        return { key, label, value, shown: weightText(value), href: null };
       }
       case "thermal_stability": {
         const value = measurement(row, "stddev_c");
@@ -594,13 +592,15 @@ export function catalogList(
         };
       }
       case "thermal_deviation": {
-        const value = measurement(row, "mean_deviation_c");
-        if (value === null) return null;
+        const deviation = row.values.mean_deviation_c;
+        if (!deviation || !("value" in deviation) || deviation.value === null) return null;
         return {
           key,
           ...thermalName(row, ctx),
-          value: Math.abs(value),
-          shown: celsius(value, true),
+          value: deviation.value,
+          // A mean distance from the target has no direction.
+          shown: celsius(deviation.value),
+          note: uiText("{count} prints", { count: deviation.n }),
           href: null,
         };
       }

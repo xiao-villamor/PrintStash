@@ -21,13 +21,14 @@ import { shipmentText as text } from "./presentation";
 import { MorePages, ReadState } from "./read-state";
 import {
   ShipmentAccessContext,
+  useLotAvailability,
   useLotName,
   useShipment,
   useShipmentAccess,
   useShipmentHistory,
   useShipmentPage,
 } from "./queries";
-import { Receipt } from "./receipt";
+import { Receipt, StockShortage } from "./receipt";
 
 const states: ShipmentSummary["state"][] = ["draft", "reserved", "dispatched", "cancelled"];
 
@@ -64,7 +65,22 @@ function Status({ state }: { state: ShipmentSummary["state"] }) {
   );
 }
 
-function RequestedLot({ row }: { row: ShipmentRead["items"][number] }) {
+function DraftStock({ row }: { row: ShipmentRead["items"][number] }) {
+  const query = useLotAvailability(row.lot_id);
+  return (
+    <ReadState pending={false} error={query.error} retry={() => void query.refetch()}>
+      {query.data && <StockShortage requested={row.quantity} free={query.data.free} />}
+    </ReadState>
+  );
+}
+
+function RequestedLot({
+  row,
+  checksStock,
+}: {
+  row: ShipmentRead["items"][number];
+  checksStock: boolean;
+}) {
   const query = useLotName(row.lot_id, true);
   const lot = query.data;
   return (
@@ -84,6 +100,11 @@ function RequestedLot({ row }: { row: ShipmentRead["items"][number] }) {
           </>
         )}
       </ReadState>
+      {checksStock && (
+        <div className="basis-full empty:hidden">
+          <DraftStock row={row} />
+        </div>
+      )}
     </li>
   );
 }
@@ -136,7 +157,11 @@ function ShipmentRevision({ value, actions }: { value: ShipmentRead; actions?: R
           )}
           <ul className="divide-y">
             {value.items.map((row) => (
-              <RequestedLot key={row.lot_id} row={row} />
+              <RequestedLot
+                key={row.lot_id}
+                row={row}
+                checksStock={value.state === "draft" && actions !== undefined}
+              />
             ))}
           </ul>
           {value.lines.length > 0 && (
