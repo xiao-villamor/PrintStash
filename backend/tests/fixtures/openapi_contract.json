@@ -16705,7 +16705,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The slicer project this G-code was made from, when one was kept."
           },
           "revision_label": {
             "anyOf": [
