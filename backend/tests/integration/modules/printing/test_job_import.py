@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 from printstash_core.printers import ProviderRun, RunOutcome, RunSpools
+from printstash_core.printers.history import SliceFacts
 from sqlalchemy import Engine, func
 from sqlmodel import Session, col, create_engine, select
 
@@ -64,7 +65,11 @@ from app.modules.printing.printer_files import build_traceable_remote_filename
 from app.modules.printing.unattributed import ensure_unattributed_artifact
 from app.schemas.production_costing import JobCostRates
 from tests.containers import fresh_postgres_database
-from tests.factories import build_filament_profile, build_history_sync
+from tests.factories import (
+    build_filament_profile,
+    build_history_sync,
+    build_metadata,
+)
 
 FIRST_START = 1_700_000_000.25
 FIRST_END = FIRST_START + 600
@@ -523,11 +528,16 @@ class TestRevisionNames:
     def attributed(self, request, db_session, printer):
         """The revision one run is attributed to, through either kind of import."""
 
-        def run(revision: File, filename: str, size: int | None = None) -> int | None:
+        def run(
+            revision: File,
+            filename: str,
+            size: int | None = None,
+            sliced: SliceFacts = SliceFacts(),
+        ) -> int | None:
             report = job_import.import_runs(
                 db_session,
                 printer_id=printer.id,
-                runs=[_provider_run(filename=filename, file_size=size)],
+                runs=[_provider_run(filename=filename, file_size=size, sliced=sliced)],
                 model_id=revision.model_id if request.param == "model" else None,
             )
             db_session.expire_all()
@@ -574,6 +584,31 @@ class TestRevisionNames:
         sized(1200, db_session.get_one(Model, printed.model_id))
 
         assert attributed(printed, "Benchy.gcode", 900) == printed.id
+
+    @pytest.mark.parametrize(
+        ("sliced", "expected"),
+        [
+            pytest.param(SliceFacts(1440, 2110.5), "older", id="older-slice"),
+            pytest.param(SliceFacts(1440, 700.0), "older", id="only-the-time"),
+            pytest.param(SliceFacts(1812, 2530.1), "newest", id="newest-slice"),
+            pytest.param(SliceFacts(60, 9.0), None, id="another-slice"),
+            pytest.param(SliceFacts(), "newest", id="unread"),
+        ],
+    )
+    def test_the_slice_tells_revisions_of_another_size_apart(
+        self, sized, attributed, db_session, sliced, expected
+    ):
+        older = sized(900)
+        newest = sized(950, db_session.get_one(Model, older.model_id))
+        for file, seconds, length in ((older, 1440, 2110.54), (newest, 1812, 2530.1)):
+            build_metadata(
+                db_session, file, estimated_time_s=seconds, filament_length_mm=length
+            )
+        known = {older.id: "older", newest.id: "newest"}
+
+        found = attributed(older, "Benchy.gcode", 1200, sliced)
+
+        assert known.get(found) == expected
 
     def test_the_size_tells_two_models_apart(self, sized, attributed):
         printed = sized(900)
@@ -841,6 +876,7 @@ def _provider_run(
     spools: tuple[RunSpools, ...] = (),
     cut_short: bool = False,
     file_size: int | None = None,
+    sliced: SliceFacts = SliceFacts(),
 ) -> ProviderRun:
     return ProviderRun(
         filename=filename,
@@ -855,6 +891,7 @@ def _provider_run(
         spools=spools,
         cut_short=cut_short,
         file_size=file_size,
+        sliced=sliced,
     )
 
 

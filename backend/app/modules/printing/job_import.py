@@ -30,6 +30,7 @@ from printstash_core.printers import (
     ProviderRun,
     RunOutcome,
 )
+from printstash_core.printers.history import SliceFacts
 from sqlalchemy import NotNullable, func, or_
 from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
@@ -61,6 +62,7 @@ from app.modules.administration.runtime_config import auto_mark_known_good_enabl
 from app.modules.analytics.jobs import nudge_projection
 from app.modules.printing import (
     attempt_shares,
+    direct_prints,
     dispatch_leases,
     failure_categories,
     print_results,
@@ -118,8 +120,17 @@ _ID_START_TOLERANCE = timedelta(seconds=2)
 _LOST_START_WINDOW = dispatch_leases.START_OBSERVATION_MAX_AGE + CLOCK_TOLERANCE
 
 
-_PrintedFile = tuple[str, int | None]
-"""The name a printer gives a file, and its size there when it says so."""
+@dataclass(frozen=True, slots=True)
+class _PrintedFile:
+    """What a printer says of a file: its name, and more when it knows it."""
+
+    name: str
+    size: int | None
+    sliced: SliceFacts
+
+    @classmethod
+    def of(cls, run: ProviderRun) -> _PrintedFile:
+        return cls(run.filename, run.file_size, run.sliced)
 
 
 def _reported_spools(run: ProviderRun) -> tuple[ReportedSpool, ...]:
@@ -605,7 +616,12 @@ def _revisions_named(
         col(File.model_id),
         col(File.original_filename),
         col(File.size_bytes),
-    ).where(live(File), col(File.file_type) == FileType.GCODE)
+        col(Metadata.estimated_time_s),
+        col(Metadata.filament_length_mm),
+    )
+    base = base.outerjoin(Metadata, col(Metadata.file_id) == col(File.id)).where(
+        live(File), col(File.file_type) == FileType.GCODE
+    )
     if sentinel_model_id is not None:
         base = base.where(col(File.model_id) != sentinel_model_id)
     queries = [
@@ -618,9 +634,19 @@ def _revisions_named(
     if model_id is not None:
         queries.append(base.where(col(File.model_id) == model_id))
     versions = {
-        LibraryRevision(file_id, owner_id, filename, size): version
+        LibraryRevision(
+            file_id, owner_id, filename, size, SliceFacts(seconds, filament_mm)
+        ): version
         for query in queries
-        for version, file_id, owner_id, filename, size in session.execute(query)
+        for (
+            version,
+            file_id,
+            owner_id,
+            filename,
+            size,
+            seconds,
+            filament_mm,
+        ) in session.execute(query)
     }
     named: dict[str, list[LibraryRevision]] = {}
     for revision in sorted(versions, key=lambda row: (versions[row], row.file_id)):
@@ -629,8 +655,7 @@ def _revisions_named(
 
 
 def _revision_for(
-    remote_name: str,
-    size: int | None,
+    printed: _PrintedFile,
     named: dict[str, list[LibraryRevision]],
     model_id: int | None,
 ) -> LibraryRevision | None:
@@ -638,17 +663,23 @@ def _revision_for(
 
     A stored filename names the newest revision of the one Model that uses it,
     or of the Model being imported. Revisions with the size the printer reports come
-    before the others, whichever Model has them. Failing that, ``<stem>.gcode`` can come from
+    before the others, whichever Model has them. Without one, a revision with another
+    print time and other filament is not the file, and the closest one is. Failing that, ``<stem>.gcode`` can come from
     the sliced archive ``<stem>.gcode.3mf``. That is weaker evidence, so no other
     Model may use the archive's name, and the whole Library only one revision.
     """
-    exact = named.get(revision_names.basename(remote_name).lower(), [])
+    exact = named.get(revision_names.basename(printed.name).lower(), [])
     if exact:
-        exact = [revision for revision in exact if revision.size_bytes == size] or exact
+        same_size = [row for row in exact if row.size_bytes == printed.size]
+        exact = same_size or exact
         if model_id is not None:
             exact = [revision for revision in exact if revision.model_id == model_id]
-        return exact[-1] if len({row.model_id for row in exact}) == 1 else None
-    archive = revision_names.sliced_archive_name(remote_name)
+        if len({row.model_id for row in exact}) != 1:
+            return None
+        if same_size:
+            return exact[-1]
+        return revision_names.closest_slice(exact, printed.sliced)
+    archive = revision_names.sliced_archive_name(printed.name)
     archives = named.get(archive.lower(), []) if archive is not None else []
     if model_id is None:
         return archives[0] if len(archives) == 1 else None
@@ -662,18 +693,18 @@ def _attributed_revisions(
     sentinel_model_id: int | None,
 ) -> dict[_PrintedFile, LibraryRevision]:
     """The Library revision of each file that a printer names and one can match."""
-    remote_names = {name for name, _size in printed}
+    remote_names = {file.name for file in printed}
     marked = revision_names.marked_revisions(session, remote_names)
     named = _revisions_named(session, remote_names, model_id, sentinel_model_id)
     found: dict[_PrintedFile, LibraryRevision] = {}
-    for name, size in printed:
-        proven = marked.get(name)
+    for file in printed:
+        proven = marked.get(file.name)
         if proven is None:
-            revision = _revision_for(name, size, named, model_id)
+            revision = _revision_for(file, named, model_id)
         else:
             revision = proven if model_id in (None, proven.model_id) else None
         if revision is not None:
-            found[name, size] = revision
+            found[file] = revision
     return found
 
 
@@ -763,6 +794,7 @@ def _complete_recorded(
     if reported.file_size is not None and job.printer_file_size != reported.file_size:
         job.printer_file_size = reported.file_size
         changed = True
+    changed |= direct_prints.keep_slice(job, reported.sliced)
     if job.energy_kwh is None:
         job.energy_kwh = attempt_shares.whole_energy(earlier, reported.energy_kwh)
         changed |= job.energy_kwh is not None
@@ -853,7 +885,7 @@ def _select_runs(
     results: dict[int, RunImport] = {}
     for index, reported in enumerate(runs):
         name = reported.filename.lower()
-        revision = revisions.get((reported.filename, reported.file_size))
+        revision = revisions.get(_PrintedFile.of(reported))
         if revision is None and require_match:
             continue
         started_at = _naive(reported.started_at)
@@ -1016,7 +1048,7 @@ def import_runs(
     )
     revisions = _attributed_revisions(
         session,
-        {(run.filename, run.file_size) for run in runs},
+        {_PrintedFile.of(run) for run in runs},
         model_id,
         sentinel_model_id,
     )
@@ -1266,6 +1298,8 @@ def import_runs(
             ),
             energy_kwh=reported.energy_kwh,
             printer_file_size=reported.file_size,
+            printer_file_seconds=reported.sliced.seconds,
+            printer_file_filament_mm=reported.sliced.filament_mm,
             artifact_evidence="vault" if run.file_id is not None else "metadata_only",
         )
         if job.state is PrintJobState.COMPLETED:

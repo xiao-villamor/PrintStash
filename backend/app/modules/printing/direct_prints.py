@@ -6,16 +6,18 @@ later slice can reuse it, and so can another Model. A printer that reports the s
 of the file settles that, so a name with the same size is evidence of the revision.
 
 Moonraker can rewrite a file as it arrives, to mark its objects. It only adds lines,
-so the printer then holds a larger file than the Library. While such a print runs it
-belongs to the newest smaller revision of the only Model with its name, as weaker
-evidence that a revision with the exact size still replaces.
+so the printer then holds a larger file than the Library. The print time and filament
+that the slicer wrote in the file survive, so a smaller revision of the only Model with
+that name is the one printed if they agree. A revision with the exact size replaces it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
+from printstash_core.printers.history import SliceFacts
 from sqlalchemy import NotNullable
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
@@ -24,17 +26,21 @@ from app.db.models import (
     SENTINEL_MODEL_HASH,
     File,
     FileType,
+    Metadata,
     Model,
     PrintJob,
 )
-from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.stored_ids import stored_id
 from app.modules.printing import production_attempts, sent_files
 from app.modules.printing.expenses import jobs as settlement_jobs
 from app.modules.printing.expenses import late_material
-from app.modules.printing.revision_names import LibraryRevision, basename
+from app.modules.printing.revision_names import (
+    LibraryRevision,
+    basename,
+    closest_slice,
+)
 
 _UNSENT = ("external", "printer_history")
 
@@ -42,18 +48,23 @@ _UNSENT = ("external", "printer_history")
 def _named(session: Session, remote_name: str) -> list[LibraryRevision]:
     """The live G-code revisions with this name, oldest version first."""
     return [
-        LibraryRevision(file_id, model_id, filename, size)
-        for file_id, model_id, filename, size in session.exec(
-            select(
+        LibraryRevision(
+            file_id, model_id, filename, size, SliceFacts(seconds, filament_mm)
+        )
+        for file_id, model_id, filename, size, seconds, filament_mm in session.execute(
+            sa_select(
                 NotNullable(col(File.id)),
                 col(File.model_id),
-                File.original_filename,
-                File.size_bytes,
+                col(File.original_filename),
+                col(File.size_bytes),
+                col(Metadata.estimated_time_s),
+                col(Metadata.filament_length_mm),
             )
             .join(Model, col(Model.id) == File.model_id)
+            .outerjoin(Metadata, col(Metadata.file_id) == col(File.id))
             .where(
-                File.file_type == FileType.GCODE,
-                File.original_filename == basename(remote_name),
+                col(File.file_type) == FileType.GCODE,
+                col(File.original_filename) == basename(remote_name),
                 live(File),
                 live(Model),
             )
@@ -71,23 +82,46 @@ def _exact(named: list[LibraryRevision], size: int) -> LibraryRevision | None:
     return _newest_of_one_model([row for row in named if row.size_bytes == size])
 
 
-def _rewritten(named: list[LibraryRevision], size: int) -> LibraryRevision | None:
-    """The newest revision the printer can have added lines to, if one Model has all."""
+def _rewritten(
+    named: list[LibraryRevision], size: int, sliced: SliceFacts
+) -> LibraryRevision | None:
+    """The revision the printer added lines to, if one Model has all with its name."""
     if _newest_of_one_model(named) is None:
         return None
-    return _newest_of_one_model([row for row in named if 0 < row.size_bytes < size])
+    smaller = [row for row in named if 0 < row.size_bytes < size]
+    closest = closest_slice(smaller, sliced)
+    if closest is None or not sliced.agreement(closest.sliced):
+        return None
+    return closest
 
 
-def observe(session: Session, job: PrintJob, size: int | None) -> bool:
-    """Keep the size of the file a running print uses and look for its revision."""
-    if (
-        not size
-        or job.source != "external"
-        or job.finished_at is not None
-        or job.printer_file_size == size
-    ):
+def keep_slice(job: PrintJob, sliced: SliceFacts) -> bool:
+    """Keep what the printer read in the file. Whether that is news."""
+    changed = False
+    if sliced.seconds not in (None, job.printer_file_seconds):
+        job.printer_file_seconds = sliced.seconds
+        changed = True
+    if sliced.filament_mm not in (None, job.printer_file_filament_mm):
+        job.printer_file_filament_mm = sliced.filament_mm
+        changed = True
+    return changed
+
+
+def observe(
+    session: Session, job: PrintJob, size: int | None, sliced: SliceFacts
+) -> bool:
+    """Keep what the printer says of a running print's file and look for its revision.
+
+    The size and the slicer's facts can arrive in different reports.
+    """
+    if job.source != "external" or job.finished_at is not None:
         return False
-    job.printer_file_size = size
+    changed = keep_slice(job, sliced)
+    if size and job.printer_file_size != size:
+        job.printer_file_size = size
+        changed = True
+    if not changed or not job.printer_file_size:
+        return changed
     unknown = session.exec(
         select(col(Model.id)).where(
             Model.id == job.model_id, Model.hash == SENTINEL_MODEL_HASH
@@ -96,11 +130,15 @@ def observe(session: Session, job: PrintJob, size: int | None) -> bool:
     if unknown is None:
         return True
     named = _named(session, job.remote_filename)
-    if (revision := _exact(named, size)) is not None:
+    if (revision := _exact(named, job.printer_file_size)) is not None:
         _attach(job, revision)
-    elif (revision := _rewritten(named, size)) is not None:
+    elif revision := _rewritten(named, job.printer_file_size, _printed_slice(job)):
         _attach_by_name(job, revision)
     return True
+
+
+def _printed_slice(job: PrintJob) -> SliceFacts:
+    return SliceFacts(job.printer_file_seconds, job.printer_file_filament_mm)
 
 
 def _attach(job: PrintJob, revision: LibraryRevision) -> None:
@@ -114,6 +152,8 @@ def _attach(job: PrintJob, revision: LibraryRevision) -> None:
 def _attach_by_name(job: PrintJob, revision: LibraryRevision) -> None:
     job.file_id = revision.file_id
     job.model_id = revision.model_id
+    if job.source == "printer_history":
+        job.artifact_evidence = "vault"
 
 
 def adopt(session: Session, file: File) -> int:
@@ -131,10 +171,14 @@ def adopt(session: Session, file: File) -> int:
     if exact is not None:
         for job_id in _recorded_with_size(session, file):
             moved += _move(session, job_id, exact, _attach)
-    for job_id, size in _running_by_name(session, file):
-        revision = _rewritten(named, size)
-        if revision is not None and _exact(named, size) is None:
-            moved += _move(session, job_id, revision, _attach_by_name)
+    arrived = next((row for row in named if row.file_id == file.id), None)
+    if arrived is None or arrived.sliced.seconds is None:
+        return moved
+    for job in _recorded_with_time(session, file, arrived.sliced.seconds):
+        assert job.printer_file_size is not None
+        revision = _rewritten(named, job.printer_file_size, _printed_slice(job))
+        if revision is not None:
+            moved += _move(session, stored_id(job), revision, _attach_by_name)
     return moved
 
 
@@ -158,24 +202,25 @@ def _recorded_with_size(session: Session, file: File) -> list[int]:
     ]
 
 
-def _running_by_name(session: Session, file: File) -> list[tuple[int, int]]:
-    """Unfinished prints of this name without proof of their revision, with sizes.
-
-    The database narrows by state alone: with another filter SQLite can prefer its
-    index and read every print in history that never had a file.
-    """
+def _recorded_with_time(session: Session, file: File, seconds: int) -> list[PrintJob]:
+    """Prints of a larger file with this name and print time, on no exact revision."""
     return [
-        (stored_id(job), job.printer_file_size)
+        job
         for job in session.exec(
             select(PrintJob)
-            .where(ACTIVE_PRINT_STATE_PREDICATE, live(PrintJob))
+            .join(File, col(File.id) == PrintJob.file_id)
+            .where(
+                col(PrintJob.printer_file_seconds).in_(
+                    (seconds - 1, seconds, seconds + 1)
+                ),
+                col(PrintJob.source).in_(_UNSENT),
+                col(PrintJob.printer_file_size) > file.size_bytes,
+                col(File.size_bytes) != col(PrintJob.printer_file_size),
+                live(PrintJob),
+            )
             .order_by(col(PrintJob.id))
         )
-        if job.source == "external"
-        and job.artifact_evidence == "metadata_only"
-        and job.printer_file_size is not None
-        and job.printer_file_size > file.size_bytes
-        and _same_name(job.remote_filename, file)
+        if _same_name(job.remote_filename, file)
     ]
 
 

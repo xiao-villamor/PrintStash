@@ -14,7 +14,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-from printstash_core.printers.history import MAX_RUN_SPOOLS, RunOutcome, RunSpools
+from printstash_core.printers.history import (
+    MAX_RUN_SPOOLS,
+    RunOutcome,
+    RunSpools,
+    SliceFacts,
+)
 from printstash_core.printers.moonraker_runs import (
     HistoryEntryError,
     RunTracker,
@@ -54,6 +59,23 @@ class TestRunFromHistoryJob:
 
         assert run is not None
         assert run.file_size is None
+
+    def test_reads_what_the_slicer_wrote_in_the_file(self) -> None:
+        run = run_from_history_job(
+            _job(metadata={"estimated_time": 1439.6, "filament_total": 2110.54})
+        )
+
+        assert run is not None
+        assert run.sliced == SliceFacts(seconds=1440, filament_mm=2110.54)
+
+    @pytest.mark.parametrize("value", [None, 0, -1, "long", True, float("nan")])
+    def test_keeps_a_run_without_usable_slicer_facts(self, value: object) -> None:
+        run = run_from_history_job(
+            _job(metadata={"estimated_time": value, "filament_total": value})
+        )
+
+        assert run is not None
+        assert run.sliced == SliceFacts()
 
     @pytest.mark.parametrize(
         ("status", "outcome"),
@@ -419,7 +441,8 @@ class TestReportedSpools:
         assert report.spool_ids == tuple(range(1, MAX_RUN_SPOOLS + 1))
 
 
-NEXT_RUN = {"run_id": "00000B", "run_started_at": 1_700_001_000.0}
+NO_FACTS = {"file_seconds": None, "file_filament_mm": None}
+NEXT_RUN = {"run_id": "00000B", "run_started_at": 1_700_001_000.0, **NO_FACTS}
 
 
 def _next_job() -> dict:
@@ -445,9 +468,25 @@ class TestRunTracker:
         assert tracker.changed() == {
             "run_id": "00000A",
             "run_started_at": 1_700_000_000.5,
+            **NO_FACTS,
         }
         # Reported once; unchanged identity is not repeated.
         assert tracker.changed() is None
+
+    def test_tells_what_the_printing_file_holds(self) -> None:
+        tracker = self._tracker("printing")
+        tracker.observe_history_job(
+            _job(
+                status="in_progress",
+                end_time=None,
+                metadata={"estimated_time": 90, "filament_total": 12.5},
+            )
+        )
+
+        told = tracker.changed()
+
+        assert told is not None
+        assert (told["file_seconds"], told["file_filament_mm"]) == (90, 12.5)
 
     def test_a_finished_job_never_names_a_reprint(self) -> None:
         tracker = self._tracker("printing")
@@ -462,6 +501,7 @@ class TestRunTracker:
         assert tracker.changed() == {
             "run_id": "00000A",
             "run_started_at": 1_700_000_000.5,
+            **NO_FACTS,
         }
 
     def test_another_file_is_not_named(self) -> None:
@@ -478,7 +518,11 @@ class TestRunTracker:
         # The reprint starts before Moonraker announces its job.
         tracker.observe_status({"print_stats": {"state": "printing"}})
 
-        assert tracker.changed() == {"run_id": None, "run_started_at": None}
+        assert tracker.changed() == {
+            "run_id": None,
+            "run_started_at": None,
+            **NO_FACTS,
+        }
 
         tracker.observe_history_job(
             _job(job_id="00000B", status="in_progress", start_time=1_700_001_000.0)
@@ -486,6 +530,7 @@ class TestRunTracker:
         assert tracker.changed() == {
             "run_id": "00000B",
             "run_started_at": 1_700_001_000.0,
+            **NO_FACTS,
         }
 
     def test_a_run_announced_before_its_status_waits_for_it(self) -> None:
@@ -513,6 +558,7 @@ class TestRunTracker:
         assert tracker.changed() == {
             "run_id": "00000A",
             "run_started_at": 1_700_000_000.5,
+            **NO_FACTS,
         }
 
     def test_a_reprint_whose_start_no_report_showed_takes_its_run(self) -> None:
