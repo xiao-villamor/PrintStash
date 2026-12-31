@@ -212,13 +212,13 @@ def _merge_frame(
 
 
 def _reconciliation_facts(
-    print_stats: dict[str, object],
+    snap: Mapping[str, dict[str, object]],
     status: Mapping[str, object],
     client: PrinterProviderClient | None,
     provider: PrinterProvider | None,
 ) -> dict[str, object]:
     """Copy the merged print fields and add only what this process vouches for."""
-    facts = dict(print_stats)
+    facts = dict(snap.get("print_stats", {}))
     for key in (
         "_moonraker_pending_start",
         "_moonraker_pending_invalidated",
@@ -228,6 +228,7 @@ def _reconciliation_facts(
         "_moonraker_began_by",
     ):
         facts.pop(key, None)
+    facts["_file_size"] = snap.get("virtual_sdcard", {}).get("file_size")
     if (
         client is not None
         and isinstance(client, ArtifactCaptureClient)
@@ -236,10 +237,7 @@ def _reconciliation_facts(
         facts["_capture_available"] = True
     if isinstance(rfid := status.get("bambu_rfid"), dict):
         facts["_bambu_rfid"] = rfid
-    if (
-        provider is PrinterProvider.ELEGOO_CENTAURI
-        and print_stats.get("state") == "error"
-    ):
+    if provider is PrinterProvider.ELEGOO_CENTAURI and facts.get("state") == "error":
         facts["_error_without_job"] = True
     return facts
 
@@ -831,7 +829,7 @@ class PrinterHub:
         changes = _merge_frame(snap, status, provider)
         print_stats = snap.get("print_stats", {})
         reported_stats = changes.get("print_stats", {})
-        facts = _reconciliation_facts(print_stats, status, client, provider)
+        facts = _reconciliation_facts(snap, status, client, provider)
         print_stats.pop("external_artifact_path", None)
         ms_state, vault_status = derive_printer_status(snap, provider)
         if ms_state not in NO_ACTIVE_JOB_STATES:

@@ -878,6 +878,11 @@ After a Revision is withdrawn, choose an available Revision and upload it
 before starting. A name or size match alone cannot confirm
 which Revision was uploaded.
 
+A print sent from a slicer to a Klipper printer is linked to the Revision with the same
+file name and size, even when PrintStash receives the G-code after the print. The size
+tells apart files that share a name. If no size matches, only a name that one Model
+uses links the print, once it ends. Two Models with the same file leave it unlinked.
+
 In **Jobs**, search runs or filter by outcome, then select a run for timestamps,
 evidence and repeat printing. A file that was only transferred reads **Sent to printer**
 and does not count as a print. When the printer has sent nothing for two minutes, the page

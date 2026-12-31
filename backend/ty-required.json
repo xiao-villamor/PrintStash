@@ -360,6 +360,7 @@
     "app/modules/printing/connection_checks.py",
     "app/modules/printing/connection_problems.py",
     "app/modules/printing/diagnostic_report.py",
+    "app/modules/printing/direct_prints.py",
     "app/modules/printing/discovery",
     "app/modules/printing/dispatch.py",
     "app/modules/printing/dispatch_leases.py",

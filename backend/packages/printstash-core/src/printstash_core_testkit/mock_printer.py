@@ -536,6 +536,7 @@ class MockState:
             "description": "Spool IDs used",
             "units": None,
         }
+        content = self.file_contents.get(self.sim.filename)
         return {
             "job_id": f"{self._job_id + 1:06X}",
             "exists": True,
@@ -547,7 +548,7 @@ class MockState:
             "total_duration": 0.0,
             "start_time": self._job_started_at,
             "end_time": None,
-            "metadata": {},
+            "metadata": {"size": len(content)} if content else {},
             "auxiliary_data": [spools] if self._job_spool_ids else [],
         }
 

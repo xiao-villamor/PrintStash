@@ -38,6 +38,23 @@ def _job(**overrides: object) -> dict[str, object]:
 
 
 class TestRunFromHistoryJob:
+    def test_reads_the_size_the_file_had(self) -> None:
+        run = run_from_history_job(_job(metadata={"size": 48_213}))
+
+        assert run is not None
+        assert run.file_size == 48_213
+
+    @pytest.mark.parametrize(
+        "metadata",
+        [None, {}, [], {"size": None}, {"size": -1}, {"size": 0}, {"size": "large"}],
+        ids=str,
+    )
+    def test_a_run_without_a_usable_size_is_kept(self, metadata: object) -> None:
+        run = run_from_history_job(_job(metadata=metadata))
+
+        assert run is not None
+        assert run.file_size is None
+
     @pytest.mark.parametrize(
         ("status", "outcome"),
         [

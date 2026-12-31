@@ -68,7 +68,9 @@ it as known good or failed in PrintStash once it is printed.
   PrintStash is off, the file waits on your computer and is sent later, even after you
   restart OrcaSlicer.
 - **Direct prints.** **Print** and **Upload** to a Klipper or OctoPrint printer save the
-  same file that the printer receives. Tried with a simulated printer.
+  same file that the printer receives. Tried with a simulated printer. If that Klipper
+  printer is also in PrintStash, each print appears on the Revision it used, by the name
+  and size of the file.
 - **Bambu Lab printers.** OrcaSlicer does not tell plugins when a plate is exported, so
   each slice appears as **Sliced, not saved**. Press **Save** to keep it. Printing or
   sending saves it by itself when only one slice is waiting. Not tried with a printer.

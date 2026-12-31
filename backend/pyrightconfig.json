@@ -184,6 +184,7 @@
     "app/modules/printing/camera_media",
     "app/modules/printing/cameras.py",
     "app/modules/printing/costing.py",
+    "app/modules/printing/direct_prints.py",
     "app/modules/printing/discovery",
     "app/modules/printing/dispatch.py",
     "app/modules/printing/dispatch_grants.py",
