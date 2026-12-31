@@ -42,6 +42,7 @@ import {
   memberSession,
   renderApp,
   type RenderAppOptions,
+  type RouteAnswer,
 } from "@/test-support/render";
 import { printerKeys } from "@/features/printers/queries";
 import { queryClient } from "@/lib/query-client";
@@ -3652,35 +3653,58 @@ describe("PrinterDetailPage", () => {
       );
     });
 
-    it.each([
-      { moment: "a free bed", state: "standby" },
-      { moment: "a print", state: "printing" },
-    ])("offers the bed label during $moment", async ({ state }) => {
-      const { requests } = renderPrinter({
-        printer: aPrinter({ id: 4, name: "Voron", operator_release_required: true }),
-        routes: { "GET /api/v1/printers/4/bed-label": json(null) },
+    describe("the bed label", () => {
+      const LABEL_READ = { method: "GET", url: "/api/v1/printers/4/bed-label", body: "" };
+
+      async function openBedLabel(snapshot: PrinterSnapshot, answer: RouteAnswer = json(null)) {
+        const { requests } = renderPrinter({
+          printer: aPrinter({ id: 4, name: "Voron", operator_release_required: true }),
+          routes: { "GET /api/v1/printers/4/bed-label": answer },
+        });
+        const reads = () => requests().filter(({ url }) => url.endsWith("/bed-label"));
+        await pushSnapshot(snapshot);
+        const current = within(screen.getByRole("region", { name: "Current job" }));
+        expect(reads()).toEqual([]);
+
+        await act(async () => userEvent.click(current.getByRole("button", { name: "Bed label" })));
+        await waitFor(() => expect(reads()).toEqual([LABEL_READ]));
+        await act(async () => vi.dynamicImportSettled());
+        return { reads, dialog: within(screen.getByRole("dialog", { name: "Bed label" })) };
+      }
+
+      it.each([
+        { moment: "a free bed", state: "standby" },
+        { moment: "a print", state: "printing" },
+      ])("is offered during $moment", async ({ state }) => {
+        const { reads, dialog } = await openBedLabel({
+          print_stats: { state, filename: "bracket.gcode" },
+        });
+
+        expect(await dialog.findByRole("button", { name: "Create label" })).toBeEnabled();
+        expect(reads()).toEqual([LABEL_READ]);
       });
-      await pushSnapshot({ print_stats: { state, filename: "bracket.gcode" } });
-      const current = within(screen.getByRole("region", { name: "Current job" }));
-      expect(requests().filter(({ url }) => url.endsWith("/bed-label"))).toEqual([]);
 
-      await userEvent.click(current.getByRole("button", { name: "Bed label" }));
+      it("offers to create one only after a slow answer says there is none", async () => {
+        const answer = Promise.withResolvers<Response>();
+        const { reads, dialog } = await openBedLabel(READY, () => answer.promise);
+        expect(dialog.queryByRole("button", { name: "Create label" })).not.toBeInTheDocument();
+        expect(dialog.getByRole("button", { name: "Print" })).toBeDisabled();
 
-      expect(await screen.findByRole("button", { name: "Create label" })).toBeEnabled();
-    });
+        await act(async () => answer.resolve(json(null)));
 
-    it("keeps the bed label open when a print starts", async () => {
-      renderPrinter({
-        printer: aPrinter({ id: 4, name: "Voron", operator_release_required: true }),
-        routes: { "GET /api/v1/printers/4/bed-label": json(null) },
+        expect(await dialog.findByRole("button", { name: "Create label" })).toBeEnabled();
+        expect(dialog.getByRole("radio", { name: /^Anyone with the label/ })).toBeChecked();
+        expect(reads()).toEqual([LABEL_READ]);
       });
-      await pushSnapshot(READY);
-      await userEvent.click(screen.getByRole("button", { name: "Bed label" }));
-      await screen.findByRole("button", { name: "Create label" });
 
-      await pushSnapshot({ print_stats: { state: "printing", filename: "bracket.gcode" } });
+      it("stays open when a print starts", async () => {
+        const { dialog } = await openBedLabel(READY);
+        await dialog.findByRole("button", { name: "Create label" });
 
-      expect(screen.getByRole("dialog", { name: "Bed label" })).toBeVisible();
+        await pushSnapshot({ print_stats: { state: "printing", filename: "bracket.gcode" } });
+
+        expect(screen.getByRole("dialog", { name: "Bed label" })).toBeVisible();
+      });
     });
 
     it.each([
