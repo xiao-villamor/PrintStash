@@ -78,6 +78,9 @@ class TestTab:
             pytest.param(None, id="nothing"),
             pytest.param({"type": "unknown"}, id="unknown"),
             pytest.param({"type": "retry", "id": 5}, id="wrong-type"),
+            pytest.param(
+                {"type": "switch", "name": "api_key", "on": False}, id="not-a-switch"
+            ),
         ],
     )
     def test_ignores_a_message_it_does_not_know(self, connected, message):
@@ -171,13 +174,13 @@ class TestSaveExports:
         connected.steps = f"Dimmer;{STEP}"
         page, _ = connected.open()
 
-        page.on_message({"type": "saving", "on": False})
+        page.on_message({"type": "switch", "name": "saving", "on": False})
 
         assert connected.steps == "Dimmer"
 
     def test_stays_off_after_a_restart(self, connected):
         page, _ = connected.open()
-        page.on_message({"type": "saving", "on": False})
+        page.on_message({"type": "switch", "name": "saving", "on": False})
         connected.plugin.desk.close()
         connected.capabilities.clear()
 
@@ -272,7 +275,7 @@ class TestExport:
 
     def test_keeps_nothing_while_turned_off(self, connected, gcode):
         page, step = connected.open()
-        page.on_message({"type": "saving", "on": False})
+        page.on_message({"type": "switch", "name": "saving", "on": False})
 
         step.execute(slicing_context(gcode, "cube.gcode"))
 

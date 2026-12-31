@@ -31,6 +31,17 @@ class State(StrEnum):
     FAILED = "failed"
 
 
+class Project(StrEnum):
+    """The 3MF project of an export, on its own way to PrintStash."""
+
+    NONE = "none"
+    EXPECTED = "expected"
+    """Orca has not written it yet; only its window thread can."""
+    READY = "ready"
+    SAVED = "saved"
+    FAILED = "failed"
+
+
 @dataclass(frozen=True)
 class Export:
     id: str
@@ -45,10 +56,19 @@ class Export:
     model_id: int | None = None
     attempts: int = 0
     next_try: float = 0.0
+    file_id: int | None = None
+    label: str = ""
+    notes: str = ""
+    sources: tuple[dict[str, object], ...] = ()
+    project: Project = Project.NONE
+
+    @property
+    def owes_project(self) -> bool:
+        return self.state is State.SAVED and self.project is Project.READY
 
     @property
     def settled(self) -> bool:
-        return self.state is State.SAVED
+        return self.state is State.SAVED and not self.owes_project
 
 
 class Outbox:
@@ -67,19 +87,38 @@ class Outbox:
         for record in self._folder.glob("*.json"):
             try:
                 stored = json.loads(record.read_text(encoding="utf-8"))
-                export = Export(**{**stored, "state": State(stored["state"])})
+                export = Export(
+                    **{
+                        **stored,
+                        "state": State(stored["state"]),
+                        "project": Project(stored.get("project", Project.NONE)),
+                        "sources": tuple(stored.get("sources", ())),
+                    }
+                )
             except (OSError, ValueError, KeyError, TypeError):
                 continue
             if export.state is State.SENDING:
                 export = replace(export, state=State.WAITING)
+            if export.project is Project.EXPECTED or (
+                export.project is Project.READY
+                and not self.project_file(export).is_file()
+            ):
+                export = replace(export, project=Project.NONE)
             found.append(export)
         return found
 
     def _drop_strays(self) -> None:
         for file in self._folder.iterdir():
             export = self._exports.get(file.name.split(".")[0])
-            if export is None or (export.settled and file.suffix == ".gcode"):
+            if (
+                export is None
+                or (export.state is State.SAVED and file.suffix == ".gcode")
+                or (export.project is not Project.READY and file.suffix == ".3mf")
+            ):
                 file.unlink(missing_ok=True)
+
+    def project_file(self, export: Export) -> Path:
+        return self._folder / f"{export.id}.3mf"
 
     def file(self, export: Export) -> Path:
         return self._folder / f"{export.id}.gcode"
@@ -92,7 +131,13 @@ class Outbox:
         self._exports[export.id] = export
         return export
 
-    def add(self, source: Path, name: str, state: State = State.WAITING) -> Export:
+    def add(
+        self,
+        source: Path,
+        name: str,
+        state: State = State.WAITING,
+        **known: object,
+    ) -> Export:
         export = Export(
             id=uuid.uuid4().hex,
             name=name,
@@ -100,6 +145,7 @@ class Outbox:
             created=self._now(),
             state=state,
             source=str(source) if state is State.SLICED else "",
+            **known,
         )
         shutil.copyfile(source, self.file(export))
         with self._lock:
@@ -137,8 +183,10 @@ class Outbox:
             if export is None:
                 return None
             export = self._store(replace(export, **changes))
-            if export.settled:
+            if export.state is State.SAVED:
                 self.file(export).unlink(missing_ok=True)
+            if export.project in {Project.SAVED, Project.FAILED}:
+                self.project_file(export).unlink(missing_ok=True)
             return export
 
     def remove(self, export_id: str) -> None:
@@ -147,6 +195,7 @@ class Outbox:
             if export is not None:
                 (self._folder / f"{export.id}.json").unlink(missing_ok=True)
                 self.file(export).unlink(missing_ok=True)
+                self.project_file(export).unlink(missing_ok=True)
 
     def queue(self, export_id: str) -> None:
         """Send it as soon as possible, whatever happened before."""
@@ -171,5 +220,5 @@ class Outbox:
         return [
             export
             for export in reversed(self.all())
-            if export.state in {State.WAITING, State.FILING}
+            if export.state in {State.WAITING, State.FILING} or export.owes_project
         ]

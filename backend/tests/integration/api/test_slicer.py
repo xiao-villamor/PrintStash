@@ -602,6 +602,22 @@ class TestKnownSources:
             twins[1].design_version_id,
         )
 
+    def test_returns_to_the_model_of_the_project_it_was_opened_from(
+        self, client, db_session, owner_key, twins, make_file
+    ) -> None:
+        project_of = make_file(
+            db_session.get(Model, twins[1].model_id), file_type=FileType.GCODE
+        )
+
+        response = upload(
+            client, owner_key, sources=self.named(("bracket.stl", project_of))
+        )
+
+        assert response.status_code == 201, response.text
+        drain_work()
+        db_session.expire_all()
+        assert {file.model_id for file in revisions(db_session)} == {twins[1].model_id}
+
     def test_files_a_plate_of_several_parts_on_their_model(
         self, client, db_session, owner_key, make_model, make_file
     ) -> None:

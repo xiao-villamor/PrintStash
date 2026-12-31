@@ -1,4 +1,4 @@
-"""The tab: one HTML file with its texts in the language Orca is using."""
+"""The tab and the panel: HTML files with their texts in the language Orca is using."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ _FALLBACK = "en"
 
 @cache
 def _messages() -> dict[str, dict[str, str]]:
-    return json.loads((_HERE / "messages.json").read_text(encoding="utf-8"))
+    return json.loads(_read("messages.json"))
 
 
 def language(orca_language: str) -> str:
@@ -28,11 +28,20 @@ def notice(orca_language: str, message: str, name: str = "") -> str:
     return _messages()[language(orca_language)][message].replace("{name}", name)
 
 
-def render(orca_language: str = _FALLBACK) -> str:
-    messages = json.dumps(
-        _messages()[language(orca_language)], ensure_ascii=False
-    ).replace("<", "\\u003c")
-    html = (_HERE / "page.html").read_text(encoding="utf-8")
-    return html.replace("__MESSAGES__", messages).replace(
-        "__LANGUAGE__", language(orca_language).replace("_", "-")
-    )
+def _read(name: str) -> str:
+    return (_HERE / name).read_text(encoding="utf-8")
+
+
+def render(page: str, orca_language: str = _FALLBACK) -> str:
+    spoken = language(orca_language)
+    messages = json.dumps(_messages()[spoken], ensure_ascii=False)
+    slots = {
+        "__STYLE__": _read("shared.css"),
+        "__SCRIPT__": _read("shared.js"),
+        "__MESSAGES__": messages.replace("<", "\\u003c"),
+        "__LANGUAGE__": spoken.replace("_", "-"),
+    }
+    html = _read(page)
+    for slot, content in slots.items():
+        html = html.replace(slot, content)
+    return html

@@ -6,7 +6,9 @@ is the only stand-in: see ``tests/fakes/orca_host.py``.
 
 from __future__ import annotations
 
+import queue
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -16,7 +18,7 @@ from app.main import app
 from tests.e2e._jobs import settle
 from tests.factories import build_collection, build_user
 from tests.factories.identity import PASSWORD, bearer
-from tests.fakes.orca_host import OrcaHost, orca_host, slicing_context
+from tests.fakes.orca_host import PROJECT, OrcaHost, orca_host, slicing_context
 from tests.fakes.server import start_server
 
 pytestmark = pytest.mark.asyncio
@@ -75,6 +77,20 @@ def in_state(wanted: str):
     )
 
 
+async def add_model(api, owner, name: str, content: bytes) -> int:
+    """A Model whose file is called like the file of every other one."""
+    sent = await api.post(
+        "/api/v1/ingest/model",
+        data={"model_name": name},
+        files={"file": ("bracket.stl", content)},
+        headers=bearer(owner),
+    )
+    assert sent.status_code == 202, sent.text
+    settle()
+    job = await api.get(f"/api/v1/jobs/{sent.json()['job_id']}", headers=bearer(owner))
+    return job.json()["model_id"]
+
+
 class TestOrcaSlicerPlugin:
     async def test_saves_an_export_in_the_chosen_collection(
         self, api, connected, owner, e2e_db, tmp_path
@@ -96,6 +112,54 @@ class TestOrcaSlicerPlugin:
         models = await api.get("/api/v1/models", headers=bearer(owner))
         saved = models.json()[0]
         assert (saved["name"], saved["collection"]) == ("bracket", "brackets")
+
+    async def test_returns_a_library_part_to_its_model_with_the_project(
+        self, api, connected, owner, e2e_db, tmp_path, monkeypatch
+    ):
+        rivals = [
+            await add_model(api, owner, name, bytes([80 + index]) * 100)
+            for index, name in enumerate(("Left bracket", "Right bracket"))
+        ]
+        opened = queue.Queue[Path]()
+        monkeypatch.setattr(
+            connected.plugin.launch, "open_in_orca", lambda file, _: opened.put(file)
+        )
+        page = connected.plugin.desk.page
+        step = connected.capabilities[1]()
+        gcode = tmp_path / "plate.gcode"
+        gcode.write_text("; printing object bracket.stl id:0 copy 0\nG28\n")
+
+        page.on_message({"type": "add", "id": rivals[1], "file": 0})
+        connected.answer_errand()
+        connected.put_on_plate("bracket.stl", opened.get(timeout=10))
+        panel = connected.panels[0]
+        panel.on_message({"type": "note", "label": "Strong", "notes": "Brim 5 mm"})
+        step.execute(slicing_context(gcode, "bracket.gcode"))
+        connected.fire("SlicingJobComplete")
+        connected.wait_for(in_state("filing"))
+        settle()
+        connected.wait_for(
+            lambda message: any(
+                export["project"] == "saved" for export in message.get("exports", [])
+            )
+        )
+
+        plate = await api.get(
+            "/api/v1/plate-history",
+            params={"file_id": connected.plugin.desk.service.outbox.all()[0].file_id},
+            headers=bearer(owner),
+        )
+        [part] = plate.json()["parts"]
+        [revision] = part["model"]["revisions"]
+        assert part["model"]["id"] == rivals[1]
+        assert (revision["revision_label"], revision["revision_notes"]) == (
+            "Strong",
+            "Brim 5 mm",
+        )
+        project = await api.get(
+            f"/api/v1/files/{revision['file_id']}/project", headers=bearer(owner)
+        )
+        assert project.content == PROJECT
 
     async def test_is_still_connected_after_a_restart(self, connected, tmp_path):
         config = connected.config

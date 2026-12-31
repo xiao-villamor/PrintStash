@@ -57,6 +57,15 @@ class TestMatching:
 
         assert (part["name"], part["model"]["id"]) == ("bracket.stl", bracket[0].id)
 
+    def test_finds_a_part_of_a_kept_project_by_its_revision(
+        self, client, plugin, bracket, slice_of
+    ) -> None:
+        revision = slice_of(bracket[0])
+
+        [part] = _ask(client, plugin, file_id=revision.id)
+
+        assert part["model"]["id"] == bracket[0].id
+
     def test_a_file_decides_between_models_with_the_same_name(
         self, client, plugin, bracket, make_model, make_file
     ) -> None:
@@ -168,9 +177,7 @@ class TestRevisions:
             failed.id,
         ]
 
-    def test_lists_five_of_many(
-        self, client, plugin, bracket, slice_of
-    ) -> None:
+    def test_lists_five_of_many(self, client, plugin, bracket, slice_of) -> None:
         for version in range(2, 10):
             slice_of(bracket[0], version=version)
 

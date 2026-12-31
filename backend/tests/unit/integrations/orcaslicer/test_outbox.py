@@ -165,6 +165,60 @@ class TestQueue:
         assert outbox.get(export.id).state is states.FILING
 
 
+class TestProject:
+    @pytest.fixture
+    def projects(self, orca):
+        return orca.plugin.outbox.Project
+
+    def test_is_given_up_when_orca_closed_before_writing_it(
+        self, outbox, reopened, gcode, projects
+    ):
+        export = outbox.add(gcode, "bracket.gcode", project=projects.EXPECTED)
+
+        assert reopened().get(export.id).project is projects.NONE
+
+    @pytest.mark.parametrize("written", [True, False])
+    def test_survives_a_restart_with_its_file(
+        self, outbox, reopened, gcode, projects, written
+    ):
+        export = outbox.add(gcode, "bracket.gcode", project=projects.READY)
+        if written:
+            outbox.project_file(export).write_bytes(b"project")
+
+        again = reopened()
+
+        kept = projects.READY if written else projects.NONE
+        assert again.get(export.id).project is kept
+        assert again.project_file(export).exists() is written
+
+    @pytest.mark.parametrize("end", ["SAVED", "FAILED"])
+    def test_is_deleted_once_it_is_settled(self, outbox, gcode, projects, end):
+        export = outbox.add(gcode, "bracket.gcode", project=projects.READY)
+        outbox.project_file(export).write_bytes(b"project")
+
+        outbox.update(export.id, project=projects[end])
+
+        assert not outbox.project_file(export).exists()
+
+    def test_keeps_its_export_in_a_long_list(self, outbox, gcode, states, projects):
+        owing = outbox.add(gcode, "owing.gcode", project=projects.READY)
+        outbox.update(owing.id, state=states.SAVED)
+
+        for number in range(50):
+            outbox.add(gcode, f"{number}.gcode")
+
+        assert outbox.get(owing.id) is not None
+
+    def test_waits_for_its_gcode(self, outbox, gcode, states, projects):
+        export = outbox.add(gcode, "bracket.gcode", states.SLICED)
+        outbox.update(export.id, project=projects.READY)
+        assert outbox.pending() == []
+
+        outbox.update(export.id, state=states.SAVED)
+
+        assert [owing.id for owing in outbox.pending()] == [export.id]
+
+
 class TestPending:
     def test_gives_the_oldest_export_first(self, outbox, gcode):
         names = ["first.gcode", "second.gcode", "third.gcode"]

@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="__LANGUAGE__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrintStash</title>
+<style>
+__STYLE__
+body { display: flex; flex-direction: column; font-size: 13px; }
+#plate { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
+.message { padding: 24px 8px; text-align: center; display: grid; gap: 10px; justify-items: center; }
+h1 { font-size: 15px; overflow-wrap: anywhere; }
+h2 { font-size: 13px; }
+.quiet { overflow-wrap: anywhere; }
+.back { justify-self: start; margin: -4px 0 -4px -8px; padding: 0 8px; height: 28px; }
+.head { display: grid; gap: 2px; }
+.head button { justify-self: start; margin-top: 4px; }
+.list { list-style: none; overflow: hidden; }
+.list li + li { border-top: 1px solid var(--line); }
+.list button { width: 100%; height: auto; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 0; text-align: left; background: transparent; white-space: normal; display: grid; gap: 1px; }
+.list button:focus-visible { outline-offset: -2px; }
+.list button[aria-current="true"] { background: var(--hover); }
+.list strong { font-weight: 500; overflow-wrap: anywhere; }
+.revision { padding: 12px; display: grid; gap: 10px; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--quiet); }
+.tags span { display: inline-flex; align-items: center; gap: 6px; }
+.tags span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.tags .recommended { color: var(--busy); }
+.tags .known_good { color: var(--good); }
+.tags .failed { color: var(--bad); }
+.tags .needs_test, .tags .design { color: var(--hold); }
+dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; }
+dt { color: var(--quiet); }
+dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.others { display: grid; gap: 6px; }
+.others p:empty { display: none; }
+.notes { white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 10px; border-top: 1px solid var(--line); }
+#note { flex: none; padding: 12px 14px 14px; border-top: 1px solid var(--line); display: grid; gap: 8px; background: var(--card); }
+#note input { height: 32px; padding: 0 10px; }
+#note textarea { height: 52px; padding: 6px 10px; resize: none; display: block; }
+</style>
+</head>
+<body>
+<main id="plate"></main>
+<form id="note" hidden>
+  <div><h2 data-text="note.title"></h2><p class="quiet" data-text="note.hint"></p></div>
+  <input id="label" maxlength="128" autocomplete="off">
+  <textarea id="notes" maxlength="4096"></textarea>
+</form>
+<script>
+__SCRIPT__
+let plate = { state: "loading" };
+let chosen = null;
+let shown = null;
+let opening = null;
+const lang = document.documentElement.lang;
+const amount = (value, unit, digits = 0) => new Intl.NumberFormat(lang, { style: "unit", unit, unitDisplay: "short", maximumFractionDigits: digits }).format(value);
+
+for (const field of ["label", "notes"]) {
+  $(field).placeholder = say(`note.${field}`);
+  $(field).setAttribute("aria-label", say(`note.${field}`));
+  $(field).oninput = () => send("note", { label: $("label").value, notes: $("notes").value });
+}
+$("note").onsubmit = (event) => event.preventDefault();
+
+function duration(seconds) {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  const parts = [[Math.floor(minutes / 60), "hour"], [minutes % 60, "minute"]];
+  return parts.filter(([value]) => value).map(([value, unit]) => amount(value, unit)).join(" ");
+}
+function printed(prints) {
+  if (!prints) return "";
+  const parts = [["good", prints.completed], ["failed", prints.failed]].filter(([, count]) => count);
+  return parts.length ? parts.map(([how, count]) => say(`prints.${how}`, { count })).join(" · ") : say("prints.none");
+}
+function settings(revision) {
+  const heat = [revision.nozzle_temperature_c, revision.bed_temperature_c].filter((value) => value != null);
+  const material = [revision.material_brand, revision.material_type].filter(Boolean).join(" ");
+  return Object.entries({
+    printer: revision.printer_model,
+    material,
+    layer: revision.layer_height_mm != null && `${revision.layer_height_mm.toLocaleString(lang)} mm`,
+    nozzle: revision.nozzle_diameter_mm != null && `${revision.nozzle_diameter_mm.toLocaleString(lang)} mm`,
+    infill: revision.infill_percent != null && amount(revision.infill_percent, "percent"),
+    walls: revision.wall_loops,
+    supports: revision.support_material != null && say(revision.support_material ? "settings.yes" : "settings.no"),
+    heat: heat.length && heat.map((value) => `${value.toLocaleString(lang)} °C`).join(" / "),
+    time: revision.estimated_time_s && duration(revision.estimated_time_s),
+    filament: revision.filament_weight_g && amount(revision.filament_weight_g, "gram", 1),
+  }).filter(([, value]) => value || value === 0);
+}
+function title(revision) {
+  const name = say("revision.name", { number: revision.revision_number });
+  return revision.revision_label ? `${name}: ${revision.revision_label}` : name;
+}
+function tags(revision) {
+  const row = element("p", "tags");
+  const add = (name) => row.append(element("span", name, say(`tag.${name}`)));
+  if (revision.is_recommended) add("recommended");
+  if (revision.revision_status) add(revision.revision_status);
+  if (!revision.same_design) add("design");
+  return row;
+}
+function revisionCard(revision) {
+  const card = element("section", "card revision");
+  const facts = element("dl");
+  for (const [name, value] of settings(revision)) facts.append(element("dt", "", say(`settings.${name}`)), element("dd", "", String(value)));
+  card.append(element("h2", "", title(revision)));
+  const marks = tags(revision);
+  if (marks.children.length) card.append(marks);
+  if (revision.prints) card.append(element("p", "", printed(revision.prints)));
+  if (facts.children.length) card.append(facts);
+  if (revision.revision_notes) card.append(element("p", "notes", revision.revision_notes));
+  if (revision.has_project) {
+    const now = opening?.id === revision.file_id ? opening : null;
+    const open = button(say(now?.state === "busy" ? "project.opening" : "project.open"), "", () => {
+      opening = { id: revision.file_id, state: "busy" };
+      show();
+      send("project", { id: revision.file_id, name: title(revision).replaceAll(":", "") });
+    });
+    open.disabled = now?.state === "busy";
+    card.append(open);
+    const told = now?.state === "failed" ? problemText(now.problem) : now?.state === "second_window" ? say("library.secondWindow") : "";
+    if (told) { const note = element("p", now.state === "failed" ? "problem" : "quiet", told); note.setAttribute("role", "status"); card.append(note); }
+  }
+  return card;
+}
+function choices(items, describe, current, choose) {
+  const list = element("ul", "card list");
+  for (const item of items) {
+    const row = element("li");
+    const [name, detail] = describe(item);
+    const pick = button("", "", () => choose(item));
+    pick.append(element("strong", "", name), element("span", "quiet", detail));
+    if (current) pick.setAttribute("aria-current", String(item === current));
+    row.append(pick);
+    list.append(row);
+  }
+  return list;
+}
+function brief(revision) {
+  const facts = [revision.layer_height_mm != null && `${revision.layer_height_mm.toLocaleString(lang)} mm`, revision.material_type, printed(revision.prints)];
+  return [title(revision), facts.filter(Boolean).join(" · ")];
+}
+function detail(model) {
+  const parts = [];
+  if (plate.models.length > 1) parts.push(button(say("panel.back"), "plain back", () => { chosen = null; shown = null; show(); }));
+  const head = element("header", "head");
+  head.append(element("h1", "", model.name));
+  const facts = [model.collection_label, printed(model.prints)].filter(Boolean).join(" · ");
+  if (facts) head.append(element("p", "quiet", facts));
+  head.append(button(say("panel.view"), "link", () => send("view", { id: model.id })));
+  parts.push(head);
+  if (!model.revisions.length) { parts.push(element("p", "quiet", say("panel.noRevisions"))); return parts; }
+  const revision = model.revisions.find((item) => item.file_id === shown) ?? model.revisions[0];
+  parts.push(revisionCard(revision));
+  if (model.revisions.length > 1) {
+    const others = element("section", "others");
+    const more = model.revision_count > model.revisions.length ? say("panel.shown", { shown: model.revisions.length, total: model.revision_count }) : "";
+    others.append(element("h2", "", say("panel.revisions")), element("p", "quiet", more));
+    others.append(choices(model.revisions, brief, revision, (item) => { shown = item.file_id; show(); $("plate").scrollTop = 0; }));
+   
+    parts.push(others);
+  }
+  return parts;
+}
+function message(text, action) {
+  const box = element("div", "message quiet");
+  box.append(element("p", "", text));
+  if (action) box.append(action);
+  return [box];
+}
+function content() {
+  if (plate.state === "empty") return message(say("panel.empty"));
+  if (plate.state === "loading") return message(say("panel.loading"));
+  if (plate.state === "problem") return message(problemText(plate.problem), button(say("action.retry"), "", () => send("retry")));
+  const model = plate.models.length === 1 ? plate.models[0] : plate.models.find((item) => item.id === chosen);
+  if (model) return [...detail(model), ...(plate.models.length === 1 ? unmatched() : [])];
+  const parts = plate.models.length ? [choices(plate.models, (item) => [item.name, printed(item.prints)], null, (item) => { chosen = item.id; shown = null; show(); })] : [];
+  return [...parts, ...unmatched()];
+}
+function unmatched() {
+  return ["not_found", "ambiguous"].filter((kind) => plate[kind].length).map((kind) => {
+    const section = element("section");
+    section.append(element("h2", "", say(`panel.${kind}`)), element("p", "quiet", plate[kind].join(", ")));
+    return section;
+  });
+}
+function show() { $("plate").replaceChildren(...content()); }
+
+window.orca.onMessage((received) => {
+  if (received.type === "errand") send("errand", { token: received.token });
+  if (received.type === "note") {
+    $("label").value = received.label;
+    $("notes").value = received.notes;
+    if ("saving" in received) $("note").hidden = !received.saving;
+  }
+  if (received.type === "opening") { opening = received; show(); }
+  if (received.type === "plate") {
+    plate = received;
+    if (plate.state === "ready" && !plate.models.some((item) => item.id === chosen)) chosen = null;
+    show();
+  }
+});
+show();
+send("refresh");
+</script>
+</body>
+</html>

@@ -7,10 +7,13 @@ per host. ``urllib`` would make it ask again for every address on that host.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import ssl
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection
@@ -22,6 +25,9 @@ _TIMEOUT = 20
 _CHUNK = 256 * 1024
 _LONGEST_REPLY = 1024 * 1024
 KEY_ACCESS = "library_upload"
+_OPENED_BY_ORCA = frozenset({"stl", "3mf", "obj", "step"})
+_MOST_PARTS = 20
+"""How many parts the server answers for in one question."""
 
 
 class Problem(StrEnum):
@@ -42,6 +48,9 @@ class Problem(StrEnum):
     IMPORT_FAILED = "import_failed"
     FILE_MISSING = "file_missing"
     NOT_STORED = "not_stored"
+    GONE = "gone"
+    NOT_OPENED = "not_opened"
+    NOT_ALLOWED = "not_allowed"
 
 
 _TEMPORARY = frozenset({Problem.UNREACHABLE, Problem.TOO_MANY_ATTEMPTS})
@@ -118,6 +127,35 @@ class Reply:
 class ImportJob:
     finished: bool
     model_id: int | None
+    file_id: int | None = None
+
+
+@dataclass(frozen=True)
+class Upload:
+    """One G-code file and what PrintStash should know about it."""
+
+    file: Path
+    name: str
+    collection: str = ""
+    sources: tuple[dict[str, object], ...] = ()
+    label: str = ""
+    notes: str = ""
+
+
+@dataclass(frozen=True)
+class FoundModel:
+    id: int
+    name: str
+    collection: str
+    thumbnail: str
+    gcodes: int
+
+
+@dataclass(frozen=True)
+class SourceFile:
+    id: int
+    name: str
+    size: int
 
 
 @dataclass(frozen=True)
@@ -147,14 +185,15 @@ class Server:
         kind = HTTPSConnection if self.address.scheme == "https" else HTTPConnection
         return kind(self.address.host, self.address.port, timeout=_TIMEOUT)
 
-    def _send(
+    @contextmanager
+    def _exchange(
         self,
         method: str,
         path: str,
         *,
         body: bytes | Iterator[bytes] | None = None,
         headers: dict[str, str] | None = None,
-    ) -> Reply:
+    ) -> Iterator[HTTPResponse]:
         connection = self._connection()
         self._open = connection
         try:
@@ -164,12 +203,7 @@ class Server:
                 body=body,
                 headers={"Accept": "application/json", **(headers or {})},
             )
-            response: HTTPResponse = connection.getresponse()
-            return Reply(
-                response.status,
-                response.read(_LONGEST_REPLY),
-                response.getheader("Location", ""),
-            )
+            yield connection.getresponse()
         except ssl.SSLCertVerificationError as error:
             raise ServerError(Problem.CERTIFICATE) from error
         except PermissionError as error:
@@ -181,6 +215,21 @@ class Server:
         finally:
             self._open = None
             connection.close()
+
+    def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | Iterator[bytes] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Reply:
+        with self._exchange(method, path, body=body, headers=headers) as response:
+            return Reply(
+                response.status,
+                response.read(_LONGEST_REPLY),
+                response.getheader("Location", ""),
+            )
 
     def _call(
         self,
@@ -275,18 +324,144 @@ class Server:
             if isinstance(item, dict) and isinstance(item.get("path"), str)
         ]
 
-    def upload(
+    def _read(self, path: str) -> dict[str, object]:
+        """A read of the library with the key, or the reason it did not work."""
+        reply = self._call("GET", path, token=self._key)
+        if reply.status == 200:
+            return reply.json()
+        raise _read_refusal(reply)
+
+    def models(self, query: str, limit: int) -> tuple[list[FoundModel], int]:
+        """The newest Models, or the ones that match, and how many there are."""
+        search = {"limit": limit, "sort": "relevance" if query else "date-desc"}
+        if query:
+            search["q"] = query[:128]
+        page = self._read(f"/api/v1/models/page?{urlencode(search)}")
+        items, total = page.get("items"), page.get("total")
+        if not isinstance(items, list) or not isinstance(total, int):
+            raise ServerError(Problem.TOO_OLD)
+        return [
+            FoundModel(
+                id=item["id"],
+                name=str(item["name"]),
+                collection=str(item.get("collection_label") or ""),
+                thumbnail=str(item.get("thumbnail_url") or ""),
+                gcodes=int(item.get("gcode_file_count") or 0),
+            )
+            for item in items
+        ], total
+
+    def thumbnail(self, url: str) -> bytes:
+        """The picture of a Model; nothing when it has none to show."""
+        if not url.startswith("/api/v1/"):
+            return b""
+        reply = self._call("GET", url, token=self._key)
+        return reply.body if reply.status == 200 else b""
+
+    def sources(self, model_id: int) -> list[SourceFile]:
+        """The files of the Model's current design that OrcaSlicer can open."""
+        model = self._read(f"/api/v1/models/{model_id}")
+        files = model.get("files")
+        if not isinstance(files, list):
+            raise ServerError(Problem.TOO_OLD)
+        current = model.get("active_design_version_id")
+        return [
+            SourceFile(file["id"], file["original_filename"], file["size_bytes"])
+            for file in files
+            if file.get("file_type") in _OPENED_BY_ORCA
+            and current in {None, file.get("design_version_id")}
+        ]
+
+    def history(self, file_ids: list[int], names: list[str]) -> list[dict[str, object]]:
+        """What is known about the parts on the plate, in the server's own terms."""
+        asked = [("file_id", str(value)) for value in file_ids]
+        asked += [("name", name) for name in names]
+        parts: list[dict[str, object]] = []
+        for start in range(0, len(asked), _MOST_PARTS):
+            query = urlencode(asked[start : start + _MOST_PARTS])
+            found = self._read(f"/api/v1/plate-history?{query}").get("parts")
+            if not isinstance(found, list):
+                raise ServerError(Problem.TOO_OLD)
+            parts += found
+        return parts
+
+    def download(self, path: str, target: Path) -> None:
+        """Write a file of the library to *target*, complete or not at all."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        draft = target.with_name(f"{target.name}.part")
+        headers = {
+            "Authorization": f"Bearer {self._key}",
+            "X-PrintStash-Delivery": "proxy",
+        }
+        try:
+            with (
+                self._exchange("GET", path, headers=headers) as response,
+                draft.open("wb") as file,
+            ):
+                if response.status != 200:
+                    raise _read_refusal(
+                        Reply(response.status, response.read(_LONGEST_REPLY), "")
+                    )
+                shutil.copyfileobj(response, file, _CHUNK)
+                if response.length:
+                    raise ServerError(Problem.UNREACHABLE)
+            os.replace(draft, target)
+        finally:
+            draft.unlink(missing_ok=True)
+
+    def upload(self, upload: Upload, progress: Callable[[float], None]) -> str:
+        """Send one G-code file and return the Job that files it."""
+        fields = {
+            "path": upload.collection,
+            "print": "false",
+            "sources": json.dumps(upload.sources) if upload.sources else "",
+            "revision_label": upload.label,
+            "revision_notes": upload.notes,
+        }
+        reply = self._send_file(
+            "POST",
+            "/slicer/api/files/local",
+            upload.file,
+            upload.name,
+            {
+                name: value
+                for name, value in fields.items()
+                if value or name in {"path", "print"}
+            },
+            progress,
+        )
+        if reply.status == 201:
+            told = reply.json().get("printstash")
+            job = told.get("job_id") if isinstance(told, dict) else None
+            if isinstance(job, str):
+                return job
+        raise _upload_refusal(reply)
+
+    def keep_project(self, file_id: int, project: Path) -> None:
+        """Store the project next to the G-code it was sliced into."""
+        reply = self._send_file(
+            "PUT",
+            f"/api/v1/files/{file_id}/project",
+            project,
+            "project.3mf",
+            {},
+            lambda _: None,
+        )
+        if reply.status != 200:
+            raise _upload_refusal(reply)
+
+    def _send_file(
         self,
+        method: str,
+        path: str,
         file: Path,
         name: str,
-        collection: str,
+        fields: dict[str, str],
         progress: Callable[[float], None],
-    ) -> str:
-        """Send one G-code file and return the Job that files it."""
+    ) -> Reply:
         boundary = uuid.uuid4().hex
         head = b"".join(
-            _field(boundary, field, value)
-            for field, value in (("path", collection), ("print", "false"))
+            _field(boundary, field, value) for field, value in fields.items()
         ) + _file_header(boundary, name)
         tail = f"\r\n--{boundary}--\r\n".encode()
         try:
@@ -304,22 +479,16 @@ class Server:
                     progress(sent / size)
             yield tail
 
-        reply = self._send(
-            "POST",
-            "/slicer/api/files/local",
+        return self._send(
+            method,
+            path,
             body=body(),
             headers={
-                "X-Api-Key": self._key,
+                "Authorization": f"Bearer {self._key}",
                 "Content-Type": f"multipart/form-data; boundary={boundary}",
                 "Content-Length": str(len(head) + size + len(tail)),
             },
         )
-        if reply.status == 201:
-            told = reply.json().get("printstash")
-            job = told.get("job_id") if isinstance(told, dict) else None
-            if isinstance(job, str):
-                return job
-        raise _upload_refusal(reply)
 
     def job(self, job_id: str) -> ImportJob:
         reply = self._call(
@@ -334,10 +503,11 @@ class Server:
         job = reply.json()
         if job.get("state") in {"failed", "cancelled"}:
             raise ServerError(Problem.IMPORT_FAILED)
-        model_id = job.get("model_id")
+        model_id, file_id = job.get("model_id"), job.get("file_id")
         return ImportJob(
             finished=job.get("state") == "completed",
             model_id=model_id if isinstance(model_id, int) else None,
+            file_id=file_id if isinstance(file_id, int) else None,
         )
 
 
@@ -354,6 +524,17 @@ def _file_header(boundary: str, name: str) -> bytes:
         f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
         f'filename="{safe}"\r\nContent-Type: application/octet-stream\r\n\r\n'
     ).encode()
+
+
+def _read_refusal(reply: Reply) -> ServerError:
+    if reply.status in {401, 403}:
+        return ServerError(Problem.KEY_REFUSED)
+    if reply.status == 429:
+        return ServerError(Problem.TOO_MANY_ATTEMPTS)
+    if reply.status in {404, 410}:
+        unknown_route = reply.json().get("detail") == "Not Found"
+        return ServerError(Problem.TOO_OLD if unknown_route else Problem.GONE)
+    return ServerError(Problem.UNREACHABLE)
 
 
 def _upload_refusal(reply: Reply) -> ServerError:

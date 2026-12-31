@@ -17,7 +17,9 @@ def orca(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OrcaHost]:
         def at_once(work: Callable[[], object]) -> None:
             work()
 
-        monkeypatch.setattr(host.plugin, "_in_background", at_once)
+        monkeypatch.setattr(host.plugin.launch, "in_background", at_once)
+        monkeypatch.setattr(host.plugin.desk, "settle", 0)
+        monkeypatch.setattr(host.plugin.desk, "reading", 0)
         monkeypatch.setattr(host.plugin.service.Service, "start", lambda _: None)
         yield host
 

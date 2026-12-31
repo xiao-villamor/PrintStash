@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
 from app.db.models import (
@@ -80,7 +80,8 @@ def _origins(
 ) -> tuple[dict[int, list[_Origin]], dict[str, list[_Origin]]]:
     """Look the parts up by their own indexes, then check access to those Models.
 
-    Asked in one step, the planner walks every accessible Model instead.
+    Asked in one step, the planner walks every accessible Model instead. A part has
+    a Revision's id when it came from the project kept with that Revision.
     """
     wanted = (
         select(col(File.id))
@@ -93,7 +94,10 @@ def _origins(
             File.id, File.original_filename, File.model_id, File.design_version_id
         ).where(
             col(File.id).in_(wanted),
-            col(File.file_type) != FileType.GCODE,
+            or_(
+                col(File.id).in_(file_ids),
+                col(File.file_type) != FileType.GCODE,
+            ),
             col(File.model_id).in_(
                 accessible_live_model_ids_stmt(session, user).where(
                     col(Model.id).in_(candidates)

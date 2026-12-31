@@ -16,12 +16,28 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
-from .outbox import Export, Outbox, State
-from .server import Address, Problem, Server, ServerError, parse_address
+from .outbox import Export, Outbox, Project, State
+from .server import (
+    Address,
+    FoundModel,
+    Problem,
+    Server,
+    ServerError,
+    SourceFile,
+    Upload,
+    parse_address,
+)
+from .shelf import Part, Shelf
 
 _BACKOFF = (15, 60, 300, 900)
 _JOB_POLL = 1.0
 _CONTAINER = b"PK\x03\x04"
+_MOST_FOUND = 24
+_LONGEST_LABEL = 128
+_LONGEST_NOTE = 4096
+_LONGEST_ASKED = 512
+_MOST_ASKED = 100
+"""Parts of one plate to ask about; the panel could not show more."""
 
 
 @dataclass(frozen=True)
@@ -34,6 +50,10 @@ class Settings:
     collection: str = ""
     collection_label: str = ""
     saving: bool = True
+    projects: bool = True
+    panel: bool = True
+    tip: bool = True
+    """Until the user dismisses it: how to stop Orca's question for each file."""
 
     @property
     def connected(self) -> bool:
@@ -47,7 +67,19 @@ class Settings:
             for name in ("url", "username", "api_key", "collection", "collection_label")
             if isinstance(value := values.get(name), str)
         }
-        return cls(**texts, saving=values.get("saving") is not False)
+        switches = {
+            name: values.get(name) is not False
+            for name in ("saving", "projects", "panel", "tip")
+        }
+        return cls(**texts, **switches)
+
+
+@dataclass(frozen=True)
+class Note:
+    """What the user wants to remember about the next G-code."""
+
+    label: str = ""
+    notes: str = ""
 
 
 class Host(Protocol):
@@ -60,6 +92,8 @@ class Host(Protocol):
     def saved(self, export: Export) -> None: ...
 
     def failed(self, export: Export) -> None: ...
+
+    def note_used(self) -> None: ...
 
 
 def upload_name(output_name: str, content: Path) -> str:
@@ -90,7 +124,11 @@ class Service:
         connect: Callable[[Address, str], Server] = Server,
         now: Callable[[], float] = time.time,
     ) -> None:
-        self.outbox = Outbox(folder, now)
+        self.outbox = Outbox(folder / "outbox", now)
+        self._library = folder / "library"
+        self.parts: tuple[Part, ...] = ()
+        self.note = Note()
+        self._noting = threading.Lock()
         self.settings = settings
         self._host = host
         self._connect = connect
@@ -144,35 +182,140 @@ class Service:
         self._keep(replace(self.settings, collection=path, collection_label=label))
         self._host.changed()
 
-    def save_exports(self, on: bool) -> None:
-        self._keep(replace(self.settings, saving=on))
+    def switch(self, name: str, on: bool) -> None:
+        """Turn one of the settings that are on or off."""
+        self._keep(replace(self.settings, **{name: on}))
         self._host.changed()
 
     def server(self) -> Server:
         return self._connect(parse_address(self.settings.url), self.settings.api_key)
 
+    def shelf(self) -> Shelf:
+        return Shelf(self._library, self.settings.url)
+
+    def set_note(self, label: str, notes: str) -> None:
+        with self._noting:
+            self.note = Note(
+                label.strip()[:_LONGEST_LABEL], notes.strip()[:_LONGEST_NOTE]
+            )
+
+    def _take_note(self) -> dict[str, str]:
+        """A note belongs to one G-code, the next one that is saved."""
+        with self._noting:
+            note, self.note = self.note, Note()
+        if note != Note():
+            self._host.note_used()
+        return asdict(note)
+
     def export(self, source: Path, output_name: str) -> Export:
-        return self._added(self.outbox.add(source, upload_name(output_name, source)))
+        export = self.outbox.add(
+            source,
+            upload_name(output_name, source),
+            sources=self.shelf().sources(self.parts),
+            project=Project.EXPECTED if self.settings.projects else Project.NONE,
+            **self._take_note(),
+        )
+        return self._added(export)
 
     def sliced(self, source: Path, name: str) -> Export:
-        return self._added(
-            self.outbox.add(source, upload_name(name, source), State.SLICED)
+        export = self.outbox.add(
+            source,
+            upload_name(name, source),
+            State.SLICED,
+            sources=self.shelf().sources(self.parts),
         )
+        return self._added(export)
+
+    def copy_projects(self, write: Callable[[Path], object] | None) -> None:
+        """Let Orca write the projects it owes; without *write*, it owes none."""
+        for export in self.outbox.all():
+            if export.project is not Project.EXPECTED:
+                continue
+            if write is None:
+                self.outbox.update(export.id, project=Project.NONE)
+            else:
+                self.copy_project(export, write)
+
+    def copy_project(self, export: Export, write: Callable[[Path], object]) -> None:
+        try:
+            write(self.outbox.project_file(export))
+            project = Project.READY
+        except Exception:  # noqa: BLE001 - the export is worth more than its project
+            traceback.print_exc()
+            project = Project.FAILED
+        self.outbox.update(export.id, project=project)
+        self._wake.set()
+
+    def find_models(self, query: str) -> tuple[list[FoundModel], int]:
+        return self.server().models(query, _MOST_FOUND)
+
+    def fetch(self, file: SourceFile) -> Path:
+        """Bring a library file to this computer, once."""
+        target = self.shelf().model(file.id, file.name)
+        if not target.is_file() or target.stat().st_size != file.size:
+            self.server().download(f"/api/v1/files/{file.id}/download", target)
+        target.parent.touch()
+        return target
+
+    def fetch_project(self, file_id: int, name: str) -> Path:
+        target = self.shelf().project(file_id, name)
+        if not target.is_file():
+            self.server().download(f"/api/v1/files/{file_id}/project", target)
+        target.parent.touch()
+        return target
+
+    def plate(self) -> dict[str, object]:
+        """What PrintStash knows about the parts on the plate, for the panel."""
+        shelf = self.shelf()
+        parts = self.parts[:_MOST_ASKED]
+        questions = {
+            part: [file_id]
+            if (file_id := shelf.file_id(part)) is not None
+            else [name for name in part.names if len(name) <= _LONGEST_ASKED]
+            for part in parts
+        }
+        asked = dict.fromkeys(ask for asks in questions.values() for ask in asks)
+        found = self.server().history(
+            [ask for ask in asked if isinstance(ask, int)],
+            [ask for ask in asked if isinstance(ask, str)],
+        )
+        answers = {
+            answer.get("file_id") or answer.get("name"): answer for answer in found
+        }
+        models: dict[object, dict[str, object]] = {}
+        unmatched: dict[str, list[str]] = {"ambiguous": [], "not_found": []}
+        for part, asks in questions.items():
+            told = [answers[ask] for ask in asks if ask in answers]
+            known = next((a["model"] for a in told if a["match"] == "matched"), None)
+            if known is not None:
+                models.setdefault(known["id"], known)
+                continue
+            several = any(a["match"] == "ambiguous" for a in told)
+            unmatched["ambiguous" if several else "not_found"].append(part.name)
+        return {
+            "models": list(models.values()),
+            **{kind: list(dict.fromkeys(names)) for kind, names in unmatched.items()},
+        }
 
     def _added(self, export: Export) -> Export:
         self._host.changed()
         self._wake.set()
         return export
 
-    def print_sent(self, name: str) -> None:
+    def print_sent(self, name: str) -> Export | None:
         """Orca sent a print and does not say which plate: only one leaves no doubt."""
         sliced = [e for e in self.outbox.all() if e.state is State.SLICED]
-        if len(sliced) == 1:
-            if name:
-                self.outbox.update(sliced[0].id, name=f"{name}.gcode")
-            self.retry(sliced[0].id)
+        if len(sliced) != 1:
+            return None
+        if name:
+            self.outbox.update(sliced[0].id, name=f"{name}.gcode")
+        self.retry(sliced[0].id)
+        return sliced[0]
 
     def retry(self, export_id: str) -> None:
+        export = self.outbox.get(export_id)
+        if export is not None and export.state is State.SLICED:
+            self.outbox.update(export_id, **self._take_note())
         self.outbox.queue(export_id)
         self._host.changed()
         self._wake.set()
@@ -195,6 +338,7 @@ class Service:
         return self._progress.get(export.id, 0.0)
 
     def start(self) -> None:
+        self.shelf().tidy()
         threading.Thread(target=self._run, name="printstash", daemon=True).start()
 
     def stop(self) -> None:
@@ -228,7 +372,9 @@ class Service:
             return delay
         try:
             self._sending = self.server()
-            if export.state is State.WAITING:
+            if export.owes_project:
+                self._keep_project(self._sending, export)
+            elif export.state is State.WAITING:
                 self._upload(self._sending, export)
             else:
                 self._follow(self._sending, export)
@@ -243,9 +389,14 @@ class Service:
         self._host.changed()
         try:
             job_id = server.upload(
-                self.outbox.file(export),
-                export.name,
-                self.settings.collection,
+                Upload(
+                    file=self.outbox.file(export),
+                    name=export.name,
+                    collection=self.settings.collection,
+                    sources=export.sources,
+                    label=export.label,
+                    notes=export.notes,
+                ),
                 lambda done: self._advance(export, done),
             )
         finally:
@@ -267,20 +418,46 @@ class Service:
             self.outbox.update(export.id, next_try=self._now() + _JOB_POLL)
             return
         saved = self.outbox.update(
-            export.id, state=State.SAVED, model_id=job.model_id, problem=""
+            export.id,
+            state=State.SAVED,
+            model_id=job.model_id,
+            file_id=job.file_id,
+            problem="",
+            attempts=0,
         )
         self._host.changed()
         if saved is not None:
             self._host.saved(saved)
 
+    def _keep_project(self, server: Server, export: Export) -> None:
+        """The G-code is safe by now, so a refused project is only noted down."""
+        try:
+            if export.file_id is None:
+                raise ServerError(Problem.TOO_OLD)
+            server.keep_project(export.file_id, self.outbox.project_file(export))
+            project = Project.SAVED
+        except ServerError as error:
+            if error.temporary:
+                raise
+            project = Project.FAILED
+        self.outbox.update(export.id, project=project, attempts=0)
+        self._host.changed()
+
     def _put_off(self, export: Export, error: ServerError) -> None:
         if self._stopping:
+            return
+        delay = _BACKOFF[min(export.attempts, len(_BACKOFF) - 1)]
+        if export.owes_project:
+            self.outbox.update(
+                export.id,
+                attempts=export.attempts + 1,
+                next_try=self._now() + delay,
+            )
             return
         state = State.FILING if export.state is State.FILING else State.WAITING
         job_id = export.job_id
         if error.problem is Problem.IMPORT_FAILED:
             job_id = ""
-        delay = _BACKOFF[min(export.attempts, len(_BACKOFF) - 1)]
         stored = self.outbox.update(
             export.id,
             state=state if error.temporary else State.FAILED,

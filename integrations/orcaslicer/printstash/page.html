@@ -5,38 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PrintStash</title>
 <style>
-:root {
-  --page: #fafafa; --card: #ffffff; --ink: #171717; --quiet: #666666; --line: #e5e5e5;
-  --edge: #d4d4d4; --field: #f5f5f5; --hover: #f5f5f5; --primary: #171717; --on-primary: #ffffff;
-  --primary-hover: #404040; --focus: #2d7eac; --good: #3d704c; --bad: #9d523d; --busy: #2d7eac; --hold: #896027;
-}
-html[data-orca-theme="dark"] {
-  --page: #0a0a0a; --card: #171717; --ink: #fafafa; --quiet: #a1a1a1; --line: #262626;
-  --edge: #404040; --field: #262626; --hover: #262626; --primary: #fafafa; --on-primary: #171717;
-  --primary-hover: #e5e5e5; --focus: #4682b8; --good: #83c1a0; --bad: #d08a6c; --busy: #add0e8; --hold: #deb77a;
-}
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-html, body { height: 100%; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 var(--orca-font, system-ui, sans-serif); -webkit-font-smoothing: antialiased; }
-h1, h2, p, ul { margin: 0; padding: 0; }
-h1, h2 { color: var(--ink); font-weight: 600; }
-h2 { font-size: 14px; }
-.quiet { color: var(--quiet); font-size: 13px; }
-
-button { font: inherit; font-weight: 500; height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--edge); background: var(--card); color: var(--ink); cursor: default; white-space: nowrap; }
-button:hover:not(:disabled) { background: var(--hover); filter: none; }
-button:disabled { opacity: .5; }
-button.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
-button.primary:hover:not(:disabled) { background: var(--primary-hover); }
-button.plain { border-color: transparent; background: transparent; color: var(--quiet); }
-button.plain:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-button.icon { width: 32px; padding: 0; display: grid; place-items: center; }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-input { font: inherit; width: 100%; height: 36px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--edge); background: var(--field); color: var(--ink); }
-input:focus { outline: 2px solid var(--focus); outline-offset: -1px; border-color: transparent; }
-input::placeholder { color: var(--quiet); }
-
+__STYLE__
 #connect { min-height: 100%; display: grid; place-items: center; padding: 32px 16px; }
 #connect form { width: 100%; max-width: 380px; display: grid; gap: 16px; }
 #connect .mark { width: 44px; height: 44px; border-radius: 10px; }
@@ -47,16 +16,38 @@ input::placeholder { color: var(--quiet); }
 .field label { font-weight: 500; font-size: 13px; }
 .actions { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
 .actions .plain { margin-left: -12px; }
-.problem { color: var(--bad); font-size: 13px; }
-.problem:empty { display: none; }
 
-#home { max-width: 880px; margin: 0 auto; padding: 28px 24px 48px; display: grid; gap: 24px; }
+#home { max-width: 1360px; margin: 0 auto; padding: 24px 24px 48px; display: grid; gap: 24px; }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 32px; align-items: start; }
+.side { display: grid; gap: 24px; }
+h2 { margin-bottom: 10px; }
+.heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+#models { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; margin-top: 12px; }
+.model { display: flex; flex-direction: column; overflow: hidden; }
+.picture { aspect-ratio: 4 / 3; display: grid; place-items: center; background: var(--field); color: var(--quiet); overflow: hidden; }
+.picture img { width: 100%; height: 100%; object-fit: contain; }
+.model .about { padding: 10px 12px 0; min-width: 0; }
+.model .about > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model .about strong { font-weight: 500; }
+.model .about .quiet { min-height: 19px; }
+.model .do { padding: 10px 12px 12px; margin-top: auto; }
+.model .do button { width: 100%; }
+.model .about .problem { white-space: normal; }
+.message { padding: 24px 16px; grid-column: 1 / -1; text-align: center; }
+.hint { display: flex; align-items: flex-start; gap: 12px; padding: 12px 8px 12px 16px; margin-top: 12px; }
+.hint p { flex: 1; padding: 5px 0; }
+#files { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / .4); }
+#files > div { width: 100%; max-width: 420px; padding: 16px; border-color: var(--edge); box-shadow: 0 8px 24px rgb(0 0 0 / .16); }
+#files h2 { overflow-wrap: anywhere; }
+#files ul { list-style: none; max-height: 50vh; overflow-y: auto; margin: 0 -8px 12px; padding: 2px; }
+#files li button { width: 100%; height: 36px; padding: 0 8px; border: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 400; background: transparent; }
+#files li span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#files .end { text-align: right; }
 .top { display: flex; align-items: center; gap: 12px; }
 .top .mark { width: 32px; height: 32px; border-radius: 7px; flex: none; }
 .top h1 { font-size: 16px; }
 .top > div { flex: 1; min-width: 0; }
 .top p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
 .row { display: flex; align-items: center; gap: 16px; padding: 14px 16px; }
 .row + .row { border-top: 1px solid var(--line); }
 .row > div:first-child { flex: 1; min-width: 0; }
@@ -78,7 +69,6 @@ input::placeholder { color: var(--quiet); }
 .menu li button[aria-current="true"] { font-weight: 500; background: var(--hover); }
 .menu .note { padding: 8px; }
 
-#exports-title { margin-bottom: 10px; }
 .empty { text-align: center; padding: 40px 16px; }
 .empty strong { font-weight: 500; display: block; margin-bottom: 4px; }
 .export { min-height: 60px; padding: 10px 8px 10px 16px; gap: 12px; }
@@ -91,8 +81,11 @@ input::placeholder { color: var(--quiet); }
 .state.failed { color: var(--bad); }
 .state.sending::before, .state.filing::before { background: var(--busy); }
 .state.sliced::before, .state.waiting::before { background: var(--hold); }
+@media (max-width: 1000px) { .columns { grid-template-columns: minmax(0, 1fr); } }
+.side .row:has(.picker) { flex-wrap: wrap; gap: 8px; }
+.side .picker { width: 100%; }
+.side .menu { left: 0; width: 100%; max-width: none; }
 @media (max-width: 560px) { .row { flex-wrap: wrap; } .export { flex-wrap: nowrap; } .picker { width: 100%; } .menu { left: 0; } }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
@@ -139,42 +132,56 @@ input::placeholder { color: var(--quiet); }
     <button class="plain" type="button" id="disconnect" data-text="connected.disconnect"></button>
     <button type="button" id="open" data-text="connected.open"></button>
   </header>
-  <section class="card">
-    <div class="row">
-      <div><strong id="saving-title" data-text="save.title"></strong><p class="quiet" id="saving-detail"></p></div>
-      <button class="switch" type="button" role="switch" id="saving" aria-labelledby="saving-title" aria-describedby="saving-detail"></button>
-    </div>
-    <div class="row">
-      <div><strong id="collection-title" data-text="collection.title"></strong><p class="quiet" data-text="collection.hint"></p></div>
-      <div class="picker" id="picker">
-        <button type="button" id="collection" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="collection-title collection-name"><span id="collection-name"></span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button>
-        <div class="menu" id="menu" role="dialog" aria-labelledby="collection-title" hidden>
-          <input id="query" autocomplete="off" spellcheck="false">
-          <ul id="found"></ul>
+  <div class="columns">
+    <section aria-labelledby="library-title">
+      <div class="heading"><h2 id="library-title" data-text="library.title"></h2><span class="quiet" id="models-shown" role="status"></span></div>
+      <input id="model-query" type="search" autocomplete="off" spellcheck="false">
+      <div class="card hint" id="second-window" role="alert" hidden><p data-text="library.secondWindow"></p></div>
+      <div class="card hint" id="tip" hidden><p class="quiet" data-text="library.permission"></p></div>
+      <div id="models"></div>
+    </section>
+    <div class="side">
+      <section aria-labelledby="exports-title">
+        <h2 id="exports-title" data-text="exports.title"></h2>
+        <div class="card" id="exports"></div>
+      </section>
+      <section class="card">
+        <div class="row">
+          <div><strong id="saving-title" data-text="save.title"></strong><p class="quiet" id="saving-detail"></p></div>
+          <button class="switch" type="button" role="switch" id="saving" aria-labelledby="saving-title" aria-describedby="saving-detail"></button>
         </div>
-      </div>
+        <div class="row">
+          <div><strong id="projects-title" data-text="projects.title"></strong><p class="quiet" id="projects-detail"></p></div>
+          <button class="switch" type="button" role="switch" id="projects" aria-labelledby="projects-title" aria-describedby="projects-detail"></button>
+        </div>
+        <div class="row">
+          <div><strong id="panel-title" data-text="panel.title"></strong><p class="quiet" id="panel-detail"></p></div>
+          <button class="switch" type="button" role="switch" id="panel" aria-labelledby="panel-title" aria-describedby="panel-detail"></button>
+        </div>
+        <div class="row">
+          <div><strong id="collection-title" data-text="collection.title"></strong><p class="quiet" data-text="collection.hint"></p></div>
+          <div class="picker" id="picker">
+            <button type="button" id="collection" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="collection-title collection-name"><span id="collection-name"></span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button>
+            <div class="menu" id="menu" role="dialog" aria-labelledby="collection-title" hidden>
+              <input id="query" autocomplete="off" spellcheck="false">
+              <ul id="found"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
-  </section>
-  <section>
-    <h2 id="exports-title" data-text="exports.title"></h2>
-    <div class="card" id="exports"></div>
-  </section>
+  </div>
+  <div id="files" role="dialog" aria-modal="true" aria-labelledby="files-title" hidden>
+    <div class="card">
+      <h2 id="files-title"></h2>
+      <ul id="files-list"></ul>
+      <p class="end"><button type="button" id="files-close" data-text="library.cancel"></button></p>
+    </div>
+  </div>
 </main>
 
 <script>
-const messages = __MESSAGES__;
-const $ = (id) => document.getElementById(id);
-const send = (type, rest) => window.orca.postMessage({ type, ...rest });
-function say(name, values = {}) {
-  return Object.entries(values).reduce((text, [key, value]) => text.replace(`{${key}}`, value), messages[name] ?? name);
-}
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-for (const node of document.querySelectorAll("[data-text]")) node.textContent = say(node.dataset.text);
+__SCRIPT__
 $("query").placeholder = say("collection.search");
 $("query").setAttribute("aria-label", say("collection.search"));
 
@@ -182,12 +189,6 @@ let state = null;
 let withKey = false;
 let denied = false;
 let filled = false;
-
-function problemText(code, detail, connecting) {
-  if (code === "key_refused" && connecting) return say("problem.key_new_refused");
-  if (code === "refused" && detail) return detail;
-  return say(`problem.${code}`, { detail });
-}
 
 function showWay() {
   for (const field of document.querySelectorAll("[data-with]")) field.hidden = (field.dataset.with === "key") !== withKey;
@@ -228,16 +229,14 @@ function toggleMenu(open) {
 function closeMenu() { if (!$("menu").hidden) { toggleMenu(false); $("collection").focus(); } }
 $("collection").onclick = () => toggleMenu($("menu").hidden);
 $("query").oninput = () => { clearTimeout(searching); searching = setTimeout(() => send("collections", { query: $("query").value }), 200); };
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenu(); });
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") { closeMenu(); closeFiles(); } });
 document.addEventListener("pointerdown", (event) => { if (!$("picker").contains(event.target)) toggleMenu(false); });
 function choice(path, label) {
   const item = element("li");
-  const button = element("button", "", label);
-  button.type = "button";
-  button.title = label;
-  button.setAttribute("aria-current", String(path === "" ? !state.collection : label === state.collection));
-  button.onclick = () => { closeMenu(); send("collection", { path, label: path && label }); };
-  item.append(button);
+  const choose = button(label, "", () => { closeMenu(); send("collection", { path, label: path && label }); });
+  choose.title = label;
+  choose.setAttribute("aria-current", String(path === "" ? !state.collection : label === state.collection));
+  item.append(choose);
   return item;
 }
 function showCollections(reply) {
@@ -248,15 +247,99 @@ function showCollections(reply) {
   $("found").replaceChildren(...items);
 }
 
-const CROSS = '<svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 3 8 8M11 3l-8 8"/></svg>';
-function size(bytes) {
-  const mega = bytes / 1048576;
-  return mega >= 0.1 ? `${mega.toLocaleString(document.documentElement.lang, { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+const CUBE = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm0 9 8-4.5M12 12v9m0-9L4 7.5"/></svg>';
+let library = null;
+let asking = 0;
+const adding = new Map();
+$("model-query").placeholder = say("library.search");
+$("model-query").setAttribute("aria-label", say("library.search"));
+const findModels = () => send("models", { query: $("model-query").value.trim() });
+$("model-query").oninput = () => { clearTimeout(asking); asking = setTimeout(findModels, 250); };
+
+function picture(model) {
+  const frame = element("div", "picture");
+  if (!model.picture) { frame.innerHTML = CUBE; return frame; }
+  const image = element("img");
+  image.alt = "";
+  image.src = model.picture;
+  image.onerror = () => { frame.innerHTML = CUBE; };
+  frame.append(image);
+  return frame;
 }
-function moment(seconds) {
-  const date = new Date(seconds * 1000);
-  const today = date.toDateString() === new Date().toDateString();
-  return date.toLocaleString(document.documentElement.lang, today ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" });
+function addToPlate(model, file = 0) {
+  adding.set(model.id, { state: "busy" });
+  showModels();
+  send("add", { id: model.id, file });
+}
+function modelCard(model) {
+  const card = element("article", "card model");
+  card.dataset.id = model.id;
+  const about = element("div", "about");
+  const name = element("strong", "", model.name);
+  name.title = model.name;
+  const facts = [model.collection, model.gcodes ? say(model.gcodes === 1 ? "library.gcode" : "library.gcodes", { count: model.gcodes }) : ""];
+  const now = adding.get(model.id);
+  const told = now?.state === "failed" ? problemText(now.problem) : ["opened", "nothing"].includes(now?.state) ? say(`library.${now.state}`) : "";
+  const line = element("span", now?.state === "failed" ? "problem" : "quiet", told || facts.filter(Boolean).join(" · "));
+  if (told) line.setAttribute("role", "status");
+  about.append(name, line);
+  const action = element("div", "do");
+  const add = button(say(now?.state === "busy" ? "library.adding" : "library.add"), "", () => addToPlate(model));
+  add.disabled = now?.state === "busy";
+  add.setAttribute("aria-label", `${add.textContent}: ${model.name}`);
+  action.append(add);
+  card.append(picture(model), about, action);
+  return card;
+}
+function showModels() {
+  if (!library) { $("models").replaceChildren(element("p", "quiet message", say("library.loading"))); return; }
+  const items = library.items ?? [];
+  $("models-shown").textContent = items.length < library.total ? say("library.shown", { shown: items.length, total: library.total }) : "";
+  if (items.length) {
+    const held = document.activeElement?.closest?.(".model")?.dataset.id;
+    $("models").replaceChildren(...items.map(modelCard));
+    if (held) document.querySelector(`.model[data-id="${held}"] button`)?.focus();
+    return;
+  }
+  const message = library.problem ? problemText(library.problem) : say(library.query ? "library.noMatch" : "library.empty");
+  $("models").replaceChildren(element("p", library.problem ? "problem message" : "quiet message", message));
+}
+function showAdding(message) {
+  const model = library?.items?.find((item) => item.id === message.id);
+  if (message.state === "second_window") { $("second-window").hidden = false; return; }
+  if (message.state === "opened" && state.tip) $("tip").hidden = false;
+  if (message.state === "choose") adding.delete(message.id); else adding.set(message.id, message);
+  if (message.state === "choose" && model) chooseFile(model, message.files);
+  showModels();
+}
+function chooseFile(model, files) {
+  $("files-title").textContent = say("library.choose", { name: model.name });
+  $("files-list").replaceChildren(...files.map((file) => {
+    const item = element("li");
+    const choose = button("", "", () => { closeFiles(); addToPlate(model, file.id); });
+    choose.title = file.name;
+    choose.append(element("span", "", file.name), element("span", "quiet", size(file.size)));
+    item.append(choose);
+    return item;
+  }));
+  $("files").hidden = false;
+  $("files").dataset.model = model.id;
+  $("files-list").querySelector("button").focus();
+}
+function closeFiles() {
+  if ($("files").hidden) return;
+  $("files").hidden = true;
+  document.querySelector(`.model[data-id="${$("files").dataset.model}"] button`)?.focus();
+}
+$("files-close").onclick = closeFiles;
+$("files").onclick = (event) => { if (event.target === $("files")) closeFiles(); };
+
+const CROSS = '<svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 3 8 8M11 3l-8 8"/></svg>';
+for (const [id, dismissed] of [["second-window", () => {}], ["tip", () => send("switch", { name: "tip", on: false })]]) {
+  const dismiss = button("", "plain icon", () => { $(id).hidden = true; dismissed(); });
+  dismiss.innerHTML = CROSS;
+  dismiss.setAttribute("aria-label", say("library.dismiss"));
+  $(id).append(dismiss);
 }
 function exportRow(entry) {
   const row = element("div", "row export");
@@ -264,16 +347,16 @@ function exportRow(entry) {
   const about = element("div");
   const name = element("span", "name", entry.name);
   name.title = entry.name;
-  const why = entry.problem ? problemText(entry.problem, entry.detail) : `${moment(entry.created)} · ${size(entry.size)}`;
+  const project = { saved: "exports.withProject", failed: "exports.withoutProject" }[entry.project];
+  const facts = [entry.label, moment(entry.created), size(entry.size), project && say(project)];
+  const why = entry.problem ? problemText(entry.problem, entry.detail) : facts.filter(Boolean).join(" · ");
   about.append(name, element("span", "why", why));
   const buttons = element("div", "buttons");
   const action = (text, type, className = "") => {
-    const button = element("button", className, text);
-    button.type = "button";
-    button.dataset.action = type;
-    button.onclick = () => send(type, { id: entry.id });
-    buttons.append(button);
-    return button;
+    const node = button(text, className, () => send(type, { id: entry.id }));
+    node.dataset.action = type;
+    buttons.append(node);
+    return node;
   };
   if (entry.state === "saved" && entry.viewable) action(say("action.view"), "view");
   if (entry.state === "sliced") action(say("action.save"), "retry");
@@ -302,28 +385,46 @@ function showExports() {
 function showHome() {
   const host = state.url.replace(/^https?:\/\//, "");
   $("where").textContent = state.username ? say("connected.as", { host, user: state.username }) : say("connected.to", { host });
-  $("saving").setAttribute("aria-checked", String(state.saving));
-  $("saving-detail").textContent = say(state.saving ? "save.on" : "save.off");
+  for (const [name, text] of Object.entries(SWITCHES)) {
+    $(name).setAttribute("aria-checked", String(state[name]));
+    $(`${name}-detail`).textContent = say(`${text}.${state[name] ? "on" : "off"}`);
+  }
   $("collection-name").textContent = state.collection || say("collection.none");
   showExports();
 }
-$("saving").onclick = () => send("saving", { on: !state.saving });
+const SWITCHES = { saving: "save", projects: "projects", panel: "panel" };
+for (const name of Object.keys(SWITCHES)) $(name).onclick = () => send("switch", { name, on: !state[name] });
 $("disconnect").onclick = () => { filled = false; $("password").value = $("key").value = ""; send("disconnect"); };
 $("open").onclick = () => send("view", { id: "" });
 
 window.orca.onMessage((message) => {
   if (message.type === "denied") { denied = true; showConnect(); return; }
   if (message.type === "collections") { showCollections(message); return; }
+  if (message.type === "errand") { send("errand", { token: message.token }); return; }
+  if (message.type === "models") { if (message.query === $("model-query").value.trim()) { library = message; showModels(); } return; }
+  if (message.type === "adding") { showAdding(message); return; }
+  if (message.type === "picture") {
+    const model = library?.items?.find((item) => item.id === message.id);
+    if (model) { model.picture = message.data; document.querySelector(`.model[data-id="${model.id}"] .picture`)?.replaceWith(picture(model)); }
+    return;
+  }
   if (message.type !== "state") return;
   const arrived = state?.connecting && message.connected;
+  const opened = message.connected && !state?.connected;
   state = message;
   $("connect").hidden = state.connected;
   $("home").hidden = !state.connected;
   if (state.connected) { $("password").value = $("key").value = ""; showHome(); } else showConnect();
+  if (!state.connected) library = null;
+  if (opened) { showModels(); findModels(); }
   if (arrived) send("refresh");
 });
 showWay();
-document.addEventListener("visibilitychange", () => { if (!document.hidden) send("refresh"); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  send("refresh");
+  if (state?.connected) findModels();
+});
 send("refresh");
 </script>
 </body>

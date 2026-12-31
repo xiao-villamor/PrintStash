@@ -63,8 +63,9 @@ class TestLanguage:
 
 class TestRender:
     @pytest.mark.parametrize("language", LANGUAGES)
-    def test_replaces_every_slot_of_the_file(self, orca, language):
-        assert not re.search(r"__[A-Z]+__", orca.plugin.page.render(language))
+    @pytest.mark.parametrize("page", ["page.html", "panel.html"])
+    def test_replaces_every_slot_of_the_file(self, orca, language, page):
+        assert not re.search(r"__[A-Z]+__", orca.plugin.page.render(page, language))
 
     def test_declares_the_language_for_dates(self, orca):
-        assert '<html lang="zh-CN">' in orca.plugin.page.render("zh_CN")
+        assert '<html lang="zh-CN">' in orca.plugin.page.render("page.html", "zh_CN")

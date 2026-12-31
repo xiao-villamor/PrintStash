@@ -7,6 +7,8 @@ what can get better by itself may be tried again.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Iterator
 
 import pytest
@@ -25,6 +27,11 @@ LOGIN = "/api/v1/auth/login"
 KEYS = "/api/v1/auth/api-keys"
 JOB = "/api/v1/jobs/job"
 COLLECTIONS = "/api/v1/collections/search"
+MODELS = "/api/v1/models/page"
+MODEL = "/api/v1/models/7"
+HISTORY = "/api/v1/plate-history"
+DOWNLOAD = "/api/v1/files/1/download"
+PROJECT = "/api/v1/files/40/project"
 
 
 class PrintStash:
@@ -32,13 +39,20 @@ class PrintStash:
 
     def __init__(self) -> None:
         self.received: list[tuple[str, dict[str, str], bytes]] = []
+        self.queries: list[str] = []
         self.replies: dict[str, Response] = {
             PROVIDERS: JSONResponse({"oidc_enabled": False}),
             VERSION: JSONResponse({"text": "OctoPrint (PrintStash)"}),
             LOGIN: JSONResponse({"access_token": "session"}),
             KEYS: JSONResponse({"api_key": "new-key"}),
             UPLOAD: JSONResponse({"printstash": {"job_id": "job"}}, 201),
-            JOB: JSONResponse({"state": "completed", "model_id": 7}),
+            JOB: JSONResponse({"state": "completed", "model_id": 7, "file_id": 40}),
+            MODELS: JSONResponse(
+                {"items": [{"id": 7, "name": "Bracket"}], "total": 31}
+            ),
+            HISTORY: JSONResponse({"parts": [{"match": "not_found"}]}),
+            DOWNLOAD: Response(b"solid bracket"),
+            PROJECT: JSONResponse({"size_bytes": 7}),
             COLLECTIONS: JSONResponse(
                 {"items": [{"path": "parts", "display_path": "Parts"}]}
             ),
@@ -47,6 +61,7 @@ class PrintStash:
     async def answer(self, request: Request) -> Response:
         body = await request.body()
         self.received.append((request.url.path, dict(request.headers), body))
+        self.queries.append(request.url.query)
         return self.replies.get(request.url.path, Response(status_code=404))
 
 
@@ -65,7 +80,9 @@ def printstash() -> PrintStash:
 def server(orca, printstash):
     running = start_server(
         Starlette(
-            routes=[Route("/{path:path}", printstash.answer, methods=["GET", "POST"])]
+            routes=[
+                Route("/{path:path}", printstash.answer, methods=["GET", "POST", "PUT"])
+            ]
         )
     )
     module = orca.plugin.server
@@ -88,8 +105,14 @@ def refusal(orca):
 
 
 @pytest.fixture
-def upload(server, gcode_file):
-    return lambda: server.upload(gcode_file, "cube.gcode", "parts", lambda _: None)
+def upload(orca, server, gcode_file):
+    def send(progress=lambda _: None, **about):
+        named = {"name": "cube.gcode", **about}
+        return server.upload(
+            orca.plugin.server.Upload(file=gcode_file, **named), progress
+        )
+
+    return send
 
 
 @pytest.fixture
@@ -209,20 +232,34 @@ class TestUpload:
 
         assert gcode_file.read_bytes() in printstash.received[-1][2]
 
-    def test_reports_its_progress_to_the_end(self, server, gcode_file):
+    def test_reports_its_progress_to_the_end(self, upload):
         shares: list[float] = []
 
-        server.upload(gcode_file, "cube.gcode", "", shares.append)
+        upload(shares.append)
 
         assert shares == sorted(shares)
         assert shares[-1] == 1.0
 
-    def test_keeps_a_hostile_name_inside_its_field(
-        self, server, printstash, gcode_file
-    ):
-        name = 'a"\r\nX-Injected: 1.gcode'
+    def test_says_what_it_knows_about_the_file(self, upload, printstash):
+        upload(
+            collection="parts",
+            sources=({"name": "cube.stl", "file_id": 1},),
+            label="Strong",
+            notes="Brim 5 mm",
+        )
 
-        server.upload(gcode_file, name, "", lambda _: None)
+        body = printstash.received[-1][2].decode()
+        fields = dict(re.findall(r'name="(\w+)"\r\n\r\n(.*)\r\n', body))
+        assert json.loads(fields.pop("sources")) == [{"name": "cube.stl", "file_id": 1}]
+        assert fields == {
+            "path": "parts",
+            "print": "false",
+            "revision_label": "Strong",
+            "revision_notes": "Brim 5 mm",
+        }
+
+    def test_keeps_a_hostile_name_inside_its_field(self, upload, printstash):
+        upload(name='a"\r\nX-Injected: 1.gcode')
 
         assert b'filename="a%22  X-Injected: 1.gcode"' in printstash.received[-1][2]
 
@@ -259,9 +296,11 @@ class TestJob:
     @pytest.mark.parametrize(
         ("job", "finished"),
         [
-            pytest.param({"state": "running"}, (False, None), id="running"),
+            pytest.param({"state": "running"}, (False, None, None), id="running"),
             pytest.param(
-                {"state": "completed", "model_id": 7}, (True, 7), id="completed"
+                {"state": "completed", "model_id": 7, "file_id": 40},
+                (True, 7, 40),
+                id="completed",
             ),
         ],
     )
@@ -270,7 +309,7 @@ class TestJob:
 
         followed = server.job("job")
 
-        assert (followed.finished, followed.model_id) == finished
+        assert (followed.finished, followed.model_id, followed.file_id) == finished
 
     @pytest.mark.parametrize(
         ("reply", "problem"),
@@ -289,3 +328,127 @@ class TestJob:
         printstash.replies[JOB] = reply
 
         assert refusal(server.job, "job") == problem
+
+
+class TestModels:
+    def test_lists_the_newest_first(self, server, printstash):
+        [model], total = server.models("", 24)
+
+        assert (model.id, model.name, total) == (7, "Bracket", 31)
+        assert printstash.queries[-1] == "limit=24&sort=date-desc"
+
+    def test_puts_the_best_match_first_in_a_search(self, server, printstash):
+        server.models("wall bracket", 24)
+
+        assert printstash.queries[-1] == "limit=24&sort=relevance&q=wall+bracket"
+
+    @pytest.mark.parametrize(
+        ("reply", "problem"),
+        [
+            pytest.param(Response(status_code=401), "KEY_REFUSED", id="revoked"),
+            pytest.param(Response(status_code=429), "TOO_MANY_ATTEMPTS", id="limited"),
+            pytest.param(Response(status_code=503), "UNREACHABLE", id="starting"),
+            pytest.param(
+                JSONResponse({"detail": "Not Found"}, 404), "TOO_OLD", id="old"
+            ),
+            pytest.param(JSONResponse({"items": 5}), "TOO_OLD", id="another-shape"),
+        ],
+    )
+    def test_explains_a_refusal(self, server, printstash, refusal, reply, problem):
+        printstash.replies[MODELS] = reply
+
+        assert refusal(server.models, "", 24) == problem
+
+
+class TestThumbnail:
+    def test_gives_the_picture(self, server, printstash):
+        printstash.replies["/api/v1/models/7/cover/content"] = Response(b"picture")
+
+        assert server.thumbnail("/api/v1/models/7/cover/content") == b"picture"
+
+    def test_never_sends_the_key_elsewhere(self, server, printstash):
+        assert server.thumbnail("//example.com/picture") == b""
+
+        assert printstash.received == []
+
+
+class TestSources:
+    def test_offers_what_orca_opens_of_the_current_design(self, server, printstash):
+        def file(id_: int, kind: str, version: int) -> dict[str, object]:
+            return {
+                "id": id_,
+                "original_filename": f"{id_}.{kind}",
+                "size_bytes": 5,
+                "file_type": kind,
+                "design_version_id": version,
+            }
+
+        printstash.replies[MODEL] = JSONResponse(
+            {
+                "active_design_version_id": 2,
+                "files": [
+                    file(1, "stl", 1),
+                    file(2, "stl", 2),
+                    file(3, "gcode", 2),
+                    file(4, "3mf", 2),
+                ],
+            }
+        )
+
+        assert [source.name for source in server.sources(7)] == ["2.stl", "4.3mf"]
+
+    def test_explains_a_model_that_is_gone(self, server, printstash, refusal):
+        printstash.replies[MODEL] = JSONResponse({"detail": "model_not_found"}, 404)
+
+        assert refusal(server.sources, 7) == "GONE"
+
+
+class TestHistory:
+    def test_asks_for_a_full_plate_in_parts_the_server_accepts(
+        self, server, printstash
+    ):
+        parts = server.history([1, 2], [f"{n}.stl" for n in range(20)])
+
+        assert [query.count("=") for query in printstash.queries] == [20, 2]
+        assert len(parts) == 2
+
+
+class TestDownload:
+    def test_writes_the_whole_file(self, server, tmp_path):
+        target = tmp_path / "models" / "1" / "bracket.stl"
+
+        server.download(DOWNLOAD, target)
+
+        assert target.read_bytes() == b"solid bracket"
+
+    @pytest.mark.parametrize(
+        ("reply", "problem"),
+        [
+            pytest.param(
+                JSONResponse({"detail": "file_not_found"}, 404), "GONE", id="deleted"
+            ),
+            pytest.param(Response(status_code=503), "UNREACHABLE", id="starting"),
+        ],
+    )
+    def test_leaves_nothing_behind_when_it_fails(
+        self, server, printstash, refusal, tmp_path, reply, problem
+    ):
+        printstash.replies[DOWNLOAD] = reply
+        target = tmp_path / "bracket.stl"
+
+        assert refusal(server.download, DOWNLOAD, target) == problem
+        assert not list(tmp_path.glob("bracket*"))
+
+
+class TestKeepProject:
+    def test_sends_the_whole_project(self, server, printstash, gcode_file):
+        server.keep_project(40, gcode_file)
+
+        path, _, body = printstash.received[-1]
+        assert path == PROJECT
+        assert gcode_file.read_bytes() in body
+
+    def test_explains_a_refusal(self, server, printstash, refusal, gcode_file):
+        printstash.replies[PROJECT] = Response(status_code=413)
+
+        assert refusal(server.keep_project, 40, gcode_file) == "TOO_LARGE"

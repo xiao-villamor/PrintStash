@@ -36,6 +36,9 @@ class Orca:
     def failed(self, export):
         self.told.append(("failed", export.name))
 
+    def note_used(self):
+        self.told.append(("note_used", ""))
+
 
 class Server:
     """A PrintStash whose answers a test decides. An exception is raised once."""
@@ -44,7 +47,9 @@ class Server:
         self.address, self.key = address, key
 
     answers: dict[str, list[object]]
-    uploads: list[tuple[str, str]]
+    uploads: list
+    projects: list[tuple[int, bytes]]
+    downloads: list[str]
 
     def _answer(self, call, usual):
         planned = self.answers.get(call)
@@ -63,10 +68,22 @@ class Server:
     def check_key(self):
         self._answer("check_key", None)
 
-    def upload(self, file, name, collection, progress):
+    def upload(self, upload, progress):
         progress(0.5)
-        self.uploads.append((name, collection))
+        self.uploads.append(upload)
         return self._answer("upload", "job")
+
+    def keep_project(self, file_id, project):
+        self._answer("keep_project", None)
+        self.projects.append((file_id, project.read_bytes()))
+
+    def history(self, file_ids, names):
+        return self._answer("history", [])
+
+    def download(self, path, target):
+        self.downloads.append(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"solid")
 
     def job(self, job_id):
         return self._answer("job", self.done)
@@ -97,13 +114,14 @@ def make_service(orca, tmp_path, host, answers, uploads, clock):
     server_module = orca.plugin.server
 
     class Scripted(Server):
-        done = server_module.ImportJob(finished=True, model_id=7)
+        done = server_module.ImportJob(finished=True, model_id=7, file_id=40)
 
     Scripted.answers, Scripted.uploads = answers, uploads
+    Scripted.projects, Scripted.downloads = [], []
 
     def make(**settings):
         return orca.plugin.service.Service(
-            tmp_path / "outbox",
+            tmp_path / "plugin_data",
             orca.plugin.service.Settings(**settings),
             host,
             Scripted,
@@ -127,7 +145,7 @@ def error(orca):
 class TestSettings:
     def test_reads_back_what_it_stored(self, orca):
         settings = orca.plugin.service.Settings(
-            HOME, "ana", "key", "parts", "Parts", saving=False
+            HOME, "ana", "key", "parts", "Parts", saving=False, projects=False
         )
 
         assert orca.plugin.service.Settings.read(asdict(settings)) == settings
@@ -254,7 +272,8 @@ class TestStep:
 
         service.step()
 
-        assert uploads == [("cube.gcode", "parts")]
+        [upload] = uploads
+        assert (upload.name, upload.collection) == ("cube.gcode", "parts")
 
     def test_remembers_the_model_it_was_saved_in(self, service, gcode):
         export = service.export(gcode, "cube.gcode")
@@ -360,6 +379,164 @@ class TestStep:
         service.step()
 
         assert service.outbox.all() == []
+
+
+class TestKnownParts:
+    def test_tells_printstash_where_the_parts_came_from(
+        self, orca, service, uploads, gcode
+    ):
+        path = service.shelf().model(1, "bracket.stl")
+        service.parts = (orca.plugin.shelf.Part("bracket.stl", str(path)),)
+
+        service.export(gcode, "cube.gcode")
+        service.parts = ()
+        service.step()
+
+        assert uploads[0].sources == ({"name": "bracket.stl", "file_id": 1},)
+
+
+class TestNote:
+    def test_belongs_to_one_export(self, service, uploads, gcode):
+        service.set_note(" Strong ", "Brim 5 mm")
+
+        for name in ("first.gcode", "second.gcode"):
+            service.export(gcode, name)
+            service.step()
+            service.step()
+
+        assert [(u.label, u.notes) for u in uploads] == [
+            ("Strong", "Brim 5 mm"),
+            ("", ""),
+        ]
+
+    def test_waits_until_a_bambu_slice_is_wanted(self, service, gcode):
+        service.set_note("Strong", "")
+        sliced = service.sliced(gcode, "cube.gcode")
+        assert service.note.label == "Strong"
+
+        service.retry(sliced.id)
+
+        assert service.outbox.get(sliced.id).label == "Strong"
+
+    def test_fits_what_printstash_accepts(self, service):
+        service.set_note("x" * 200, "y" * 5000)
+
+        assert (len(service.note.label), len(service.note.notes)) == (128, 4096)
+
+
+class TestProject:
+    @pytest.fixture
+    def exported(self, service, gcode):
+        """An export whose G-code PrintStash has, and whose project is next."""
+        export = service.export(gcode, "cube.gcode")
+        service.copy_projects(lambda path: path.write_bytes(b"project"))
+        service.step()
+        service.step()
+        return export
+
+    @pytest.fixture
+    def kept(self, service):
+        return service._connect.projects
+
+    def test_follows_the_gcode_it_belongs_to(self, service, exported, kept):
+        service.step()
+
+        assert kept == [(40, b"project")]
+        assert service.outbox.get(exported.id).project == "saved"
+        assert service.step() is None
+
+    def test_is_sent_again_when_the_server_is_back(
+        self, service, exported, answers, error, clock, kept
+    ):
+        answers["keep_project"] = [error("UNREACHABLE")]
+        service.step()
+        assert service.step() == 15
+        clock[0] += 15
+
+        service.step()
+
+        assert len(kept) == 1
+
+    def test_refused_leaves_the_export_saved(
+        self, service, exported, answers, error, host
+    ):
+        answers["keep_project"] = [error("TOO_LARGE")]
+
+        service.step()
+
+        stored = service.outbox.get(exported.id)
+        assert (stored.state, stored.project) == ("saved", "failed")
+        assert host.told == [("saved", "cube.gcode")]
+
+    def test_is_not_wanted_when_turned_off(self, service, gcode):
+        service.switch("projects", False)
+
+        export = service.export(gcode, "cube.gcode")
+
+        assert export.project == "none"
+
+
+class TestPlate:
+    @pytest.fixture
+    def part(self, orca):
+        return orca.plugin.shelf.Part
+
+    @staticmethod
+    def found(model_id: int, **asked):
+        model = {"id": model_id, "name": "Box"}
+        return {
+            "match": "matched",
+            "name": None,
+            "file_id": None,
+            "model": model,
+        } | asked
+
+    def test_shows_a_model_once_for_all_its_parts(self, service, answers, part):
+        service.parts = (part("body.stl"), part("lid.stl"))
+        answers["history"] = [
+            [self.found(7, name="body.stl"), self.found(7, name="lid.stl")]
+        ]
+
+        assert service.plate() == {
+            "models": [{"id": 7, "name": "Box"}],
+            "ambiguous": [],
+            "not_found": [],
+        }
+
+    def test_knows_a_part_of_a_project_by_its_own_name(self, service, answers, part):
+        service.parts = (part("lid.stl", "/home/ana/box.3mf"),)
+        unknown = {"match": "not_found", "name": "box.3mf", "file_id": None}
+        answers["history"] = [[unknown, self.found(7, name="lid.stl")]]
+
+        plate = service.plate()
+
+        assert [model["id"] for model in plate["models"]] == [7]
+        assert plate["not_found"] == []
+
+    def test_says_which_part_several_models_have(self, service, answers, part):
+        service.parts = (part("lid.stl"),)
+        answers["history"] = [
+            [{"match": "ambiguous", "name": "lid.stl", "file_id": None}]
+        ]
+
+        assert service.plate()["ambiguous"] == ["lid.stl"]
+
+
+class TestFetch:
+    @pytest.fixture
+    def file(self, orca):
+        return orca.plugin.server.SourceFile(1, "bracket.stl", len(b"solid"))
+
+    def test_brings_a_file_once(self, service, file):
+        first, second = service.fetch(file), service.fetch(file)
+
+        assert first == second
+        assert service._connect.downloads == ["/api/v1/files/1/download"]
+
+    def test_brings_a_damaged_file_again(self, service, file):
+        service.fetch(file).write_bytes(b"so")
+
+        assert service.fetch(file).read_bytes() == b"solid"
 
 
 class TestPrintSent:

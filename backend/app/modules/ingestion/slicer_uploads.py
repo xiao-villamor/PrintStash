@@ -15,6 +15,7 @@ from app.db.models import (
     CollectionRole,
     File,
     FileRevisionStatus,
+    FileType,
     Model,
     User,
 )
@@ -96,7 +97,8 @@ def _known_origin(
     """The one Design Version every part was opened from, when the slicer knows it.
 
     The G-code decides which parts are on it. A part without a source, or parts
-    of several designs, leave the choice to the file names.
+    of several designs, leave the choice to the file names. A part is also known by
+    the Revision whose project it was opened from.
     """
     parts = _printed_parts(context)
     ids = {source.file_id for source in sources if source.name in parts}
@@ -107,7 +109,7 @@ def _known_origin(
         .join(Model, col(Model.id) == col(File.model_id))
         .where(
             col(File.id).in_(ids),
-            col(File.file_type).in_(orca.SOURCE_FILE_TYPES),
+            col(File.file_type).in_({*orca.SOURCE_FILE_TYPES, FileType.GCODE}),
             col(File.model_id).in_(accessible_live_model_ids_stmt(session, user)),
             live(File),
         )
