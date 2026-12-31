@@ -278,6 +278,32 @@ test.describe("MCP OAuth through the bundled proxy", () => {
       await expect(page.locator("body")).toHaveCSS("background-color", "rgb(10, 10, 10)");
     });
 
+    test("limits a bot to the requested reads", async ({ page, request }) => {
+      const endpoints = await discover(request);
+      const clientId = await register(request, endpoints, callback.redirectUri);
+      const verifier = randomBytes(48).toString("base64url");
+      await page.goto(
+        authorizationUrl(endpoints, clientId, callback.redirectUri, "monitor", verifier),
+      );
+      const button = page.getByRole("button", { name: "Allow read-only access" });
+      await expect(button).toBeVisible();
+      await button.focus();
+      await button.press("Enter");
+      const returned = await callback.next();
+      const exchanged = await request.post(endpoints.token, {
+        form: {
+          grant_type: "authorization_code",
+          client_id: clientId,
+          code: returned.searchParams.get("code")!,
+          code_verifier: verifier,
+          redirect_uri: callback.redirectUri,
+          resource: endpoints.resource,
+        },
+      });
+      expect(exchanged.status()).toBe(200);
+      expect((await exchanged.json()).scope).toBe("printstash:read");
+    });
+
     test("returns a denial to the client", async ({ page, request }) => {
       const endpoints = await discover(request);
       const clientId = await register(request, endpoints, callback.redirectUri);

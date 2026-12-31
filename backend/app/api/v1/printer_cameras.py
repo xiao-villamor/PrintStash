@@ -8,7 +8,12 @@ from fastapi.responses import StreamingResponse
 from sqlmodel import Session
 
 from app.core.config import settings
-from app.core.security import require_auth, require_user
+from app.core.security import (
+    McpPrinterOperation,
+    allow_mcp_printer_operation,
+    require_auth,
+    require_user,
+)
 from app.db.models import User
 from app.db.session import get_session
 from app.modules.printing import cameras
@@ -52,6 +57,7 @@ def camera_printer_ids(user: UserDep, session: SessionDep) -> list[int]:
 
 
 @router.get(base)
+@allow_mcp_printer_operation(McpPrinterOperation.CAMERA)
 def printer_cameras(
     printer_id: int, user: UserDep, session: SessionDep
 ) -> CameraCatalog:
@@ -166,6 +172,7 @@ async def test_saved_camera(
 
 
 @router.get(f"{base}/{{camera_id}}/snapshot", response_class=Response)
+@allow_mcp_printer_operation(McpPrinterOperation.CAMERA)
 async def camera_snapshot(
     printer_id: int,
     camera_id: UUID,

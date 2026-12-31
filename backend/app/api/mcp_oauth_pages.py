@@ -18,10 +18,12 @@ from starlette.responses import HTMLResponse
 from app.db.models import User
 from app.modules.identity.mcp_oauth import (
     ADMIN_SCOPE,
+    CAMERA_SCOPE,
     CONSENT_PATH,
     CONSENT_TTL,
     DASHBOARDS_SCOPE,
     EDIT_SCOPE,
+    MONITOR_SCOPES,
     PRINTER_CONTROL_SCOPE,
     PRINTER_QUEUE_SCOPE,
     PRINTER_READ_SCOPE,
@@ -52,6 +54,10 @@ COPY = {
     "oauth.adminStatistics": "View all print statistics",
     "oauth.adminWithheld": "Administrator access was also requested, but your account cannot grant it.",
     "oauth.unexpected": "Only allow this if you started it from {client}.",
+    "oauth.camera": "View private camera snapshots",
+    "oauth.readOnly": "Allow read-only access",
+    "oauth.monitorAccess": "Includes library downloads and requested printer status. Excludes cameras and all changes.",
+    "oauth.libraryAccess": "Includes library downloads. Excludes cameras and all changes.",
     "oauth.allow": "Allow access",
     "oauth.deny": "Deny",
     "oauth.terms": "Access lasts {days} days. You will return to {address}.",
@@ -77,6 +83,7 @@ _GROUPS = (
         "oauth.printers",
         (
             (PRINTER_READ_SCOPE, "oauth.printersRead"),
+            (CAMERA_SCOPE, "oauth.camera"),
             # A queued job can start on its own, so the queue also starts prints.
             (PRINTER_QUEUE_SCOPE, "oauth.printersQueue"),
             (PRINTER_CONTROL_SCOPE, "oauth.printersControl"),
@@ -160,6 +167,19 @@ def consent_page(issuer: str, nonce: str, grant: Consent, user: User) -> HTMLRes
     note = _message("p", "oauth.adminWithheld", css="quiet") if withheld else ""
     target = urlsplit(str(grant.params.redirect_uri))
     path = f"{CONSENT_PATH}/{nonce}"
+    limited = ""
+    if requested - MONITOR_SCOPES:
+        description = (
+            "oauth.monitorAccess"
+            if PRINTER_READ_SCOPE in requested
+            else "oauth.libraryAccess"
+        )
+        limited = (
+            f'<form class="limited" method="post" action="{path}?decision=read_only">'
+            + _message("button", "oauth.readOnly", css="outline")
+            + _message("p", description, css="quiet")
+            + "</form>"
+        )
     return _page(
         issuer,
         f"""<div class="who">
@@ -175,6 +195,7 @@ def consent_page(issuer: str, nonce: str, grant: Consent, user: User) -> HTMLRes
 <form method="post" action="{path}?decision=deny">{_message("button", "oauth.deny", css="outline")}</form>
 <form method="post" action="{path}?decision=allow">{_message("button", "oauth.allow")}</form>
 </div>
+{limited}
 {_message("p", "oauth.terms", css="terms", address=target.netloc, days=REFRESH_TTL // 86_400)}
 </div>
 </div>""",

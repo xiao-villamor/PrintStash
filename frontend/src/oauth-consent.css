@@ -162,6 +162,12 @@ ul {
   flex: 1 1 0;
 }
 
+.limited {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
 .terms {
   margin-top: 12px;
   color: var(--muted-foreground);

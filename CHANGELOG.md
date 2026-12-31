@@ -4,6 +4,8 @@
 
 ### Added
 
+- **MCP for print farms.** Copy a setup message for Meta Muse on WhatsApp. Give an assistant read-only access, check what needs attention, schedule checks for failed prints, and see which filament is running low. With separate permissions it can inspect a camera image, save a public URL to Pending Imports or schedule a batch after you review the plan. [Connect an assistant](docs/mcp.md#monitor-with-dots-or-grok-bot)
+
 - **Shared guides.** Open a Collection’s instructions from each Model’s Documentation tab. Choose which guides also appear on Models in subcollections. [Collection documents](docs/vault-maintenance-and-capture.md#collection-documents-on-model-pages)
 
 - **Incremental backups.** Keep encrypted snapshots on disk or in S3, verify a date and restore it on another server. Review and confirm each cleanup in Settings → Backups. [Recovery guide](docs/disaster-recovery.md#incremental-backups)
