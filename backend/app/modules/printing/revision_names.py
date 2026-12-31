@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from sqlalchemy import NotNullable
-from sqlmodel import Session, col, select
+from sqlalchemy import select as sa_select
+from sqlmodel import Session, col
 
 from app.db.integer_range import fits
 from app.db.models import File, FileType
@@ -57,6 +58,7 @@ class LibraryRevision:
     file_id: int
     model_id: int
     filename: str
+    size_bytes: int
 
 
 def basename(remote_name: str) -> str:
@@ -99,14 +101,17 @@ def marked_revisions(
     if not ids:
         return dict.fromkeys(markers)
     stored = {
-        file_id: (LibraryRevision(file_id, model_id, filename), digest)
-        for file_id, model_id, filename, digest in session.exec(
-            select(
+        file_id: (LibraryRevision(file_id, model_id, filename, size), digest)
+        for file_id, model_id, filename, size, digest in session.execute(
+            sa_select(
                 NotNullable(col(File.id)),
                 col(File.model_id),
                 col(File.original_filename),
+                col(File.size_bytes),
                 col(File.sha256),
-            ).where(col(File.id).in_(ids), File.file_type == FileType.GCODE, live(File))
+            ).where(
+                col(File.id).in_(ids), col(File.file_type) == FileType.GCODE, live(File)
+            )
         )
     }
     revisions: dict[str, LibraryRevision | None] = {}

@@ -31,6 +31,7 @@ from printstash_core.printers import (
     RunOutcome,
 )
 from sqlalchemy import NotNullable, func, or_
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc, utcnow
@@ -115,6 +116,10 @@ _SAME_INSTANT = timedelta(seconds=1)
 # attempt recorded, if any, agrees: Moonraker reuses IDs after deletions.
 _ID_START_TOLERANCE = timedelta(seconds=2)
 _LOST_START_WINDOW = dispatch_leases.START_OBSERVATION_MAX_AGE + CLOCK_TOLERANCE
+
+
+_PrintedFile = tuple[str, int | None]
+"""The name a printer gives a file, and its size there when it says so."""
 
 
 def _reported_spools(run: ProviderRun) -> tuple[ReportedSpool, ...]:
@@ -594,12 +599,13 @@ def _revisions_named(
         for name in remote_names
         if (archive := revision_names.sliced_archive_name(name)) is not None
     )
-    base = select(
-        File.version,
+    base = sa_select(
+        col(File.version),
         NotNullable(col(File.id)),
-        File.model_id,
-        File.original_filename,
-    ).where(live(File), File.file_type == FileType.GCODE)
+        col(File.model_id),
+        col(File.original_filename),
+        col(File.size_bytes),
+    ).where(live(File), col(File.file_type) == FileType.GCODE)
     if sentinel_model_id is not None:
         base = base.where(col(File.model_id) != sentinel_model_id)
     queries = [
@@ -610,11 +616,11 @@ def _revisions_named(
         for batch in batched(sorted(wanted), 250, strict=False)
     ]
     if model_id is not None:
-        queries.append(base.where(File.model_id == model_id))
+        queries.append(base.where(col(File.model_id) == model_id))
     versions = {
-        LibraryRevision(file_id, owner_id, filename): version
+        LibraryRevision(file_id, owner_id, filename, size): version
         for query in queries
-        for version, file_id, owner_id, filename in session.exec(query)
+        for version, file_id, owner_id, filename, size in session.execute(query)
     }
     named: dict[str, list[LibraryRevision]] = {}
     for revision in sorted(versions, key=lambda row: (versions[row], row.file_id)):
@@ -623,17 +629,22 @@ def _revisions_named(
 
 
 def _revision_for(
-    remote_name: str, named: dict[str, list[LibraryRevision]], model_id: int | None
+    remote_name: str,
+    size: int | None,
+    named: dict[str, list[LibraryRevision]],
+    model_id: int | None,
 ) -> LibraryRevision | None:
     """The revision a filename stands for, or None rather than a guess.
 
     A stored filename names the newest revision of the one Model that uses it,
-    or of the Model being imported. Failing that, ``<stem>.gcode`` can come from
+    or of the Model being imported. Revisions with the size the printer reports come
+    before the others, whichever Model has them. Failing that, ``<stem>.gcode`` can come from
     the sliced archive ``<stem>.gcode.3mf``. That is weaker evidence, so no other
     Model may use the archive's name, and the whole Library only one revision.
     """
     exact = named.get(revision_names.basename(remote_name).lower(), [])
     if exact:
+        exact = [revision for revision in exact if revision.size_bytes == size] or exact
         if model_id is not None:
             exact = [revision for revision in exact if revision.model_id == model_id]
         return exact[-1] if len({row.model_id for row in exact}) == 1 else None
@@ -646,22 +657,23 @@ def _revision_for(
 
 def _attributed_revisions(
     session: Session,
-    remote_names: Collection[str],
+    printed: Collection[_PrintedFile],
     model_id: int | None,
     sentinel_model_id: int | None,
-) -> dict[str, LibraryRevision]:
-    """The Library revision of each printer filename that names one."""
+) -> dict[_PrintedFile, LibraryRevision]:
+    """The Library revision of each file that a printer names and one can match."""
+    remote_names = {name for name, _size in printed}
     marked = revision_names.marked_revisions(session, remote_names)
     named = _revisions_named(session, remote_names, model_id, sentinel_model_id)
-    found: dict[str, LibraryRevision] = {}
-    for name in remote_names:
+    found: dict[_PrintedFile, LibraryRevision] = {}
+    for name, size in printed:
         proven = marked.get(name)
         if proven is None:
-            revision = _revision_for(name, named, model_id)
+            revision = _revision_for(name, size, named, model_id)
         else:
             revision = proven if model_id in (None, proven.model_id) else None
         if revision is not None:
-            found[name] = revision
+            found[name, size] = revision
     return found
 
 
@@ -722,6 +734,9 @@ def _complete_recorded(
                 earlier, Counter.DURATION, reported.observed_duration_s
             )
         )
+        changed = True
+    if reported.file_size is not None and job.printer_file_size != reported.file_size:
+        job.printer_file_size = reported.file_size
         changed = True
     if job.energy_kwh is None:
         job.energy_kwh = attempt_shares.whole_energy(earlier, reported.energy_kwh)
@@ -792,7 +807,7 @@ def _complete_recorded(
 
 def _select_runs(
     runs: Sequence[ProviderRun],
-    revisions: Mapping[str, LibraryRevision],
+    revisions: Mapping[_PrintedFile, LibraryRevision],
     *,
     require_match: bool,
 ) -> tuple[list[_Run], dict[int, RunImport]]:
@@ -803,7 +818,7 @@ def _select_runs(
     results: dict[int, RunImport] = {}
     for index, reported in enumerate(runs):
         name = reported.filename.lower()
-        revision = revisions.get(reported.filename)
+        revision = revisions.get((reported.filename, reported.file_size))
         if revision is None and require_match:
             continue
         started_at = _naive(reported.started_at)
@@ -965,7 +980,10 @@ def import_runs(
         ).one_or_none()
     )
     revisions = _attributed_revisions(
-        session, {run.filename for run in runs}, model_id, sentinel_model_id
+        session,
+        {(run.filename, run.file_size) for run in runs},
+        model_id,
+        sentinel_model_id,
     )
     names = {
         name for run in runs for name in _recorded_names(run.filename, printer.provider)
@@ -1210,6 +1228,7 @@ def import_runs(
                 printer.provider, used_mm, md.material_type if md else None
             ),
             energy_kwh=reported.energy_kwh,
+            printer_file_size=reported.file_size,
             artifact_evidence="vault" if run.file_id is not None else "metadata_only",
         )
         if job.state is PrintJobState.COMPLETED:

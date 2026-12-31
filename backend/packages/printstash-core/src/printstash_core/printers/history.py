@@ -128,6 +128,8 @@ class ProviderRun:
     cut_short: bool = False
     """The printer stopped recording here, and the print may have gone on."""
     corrected_start: datetime | None = None
+    file_size: int | None = None
+    """Bytes of the file as the printer had it when the run began."""
 
     @property
     def began_at(self) -> datetime:
@@ -167,6 +169,7 @@ class ProviderRun:
         _finite_or_none(self.total_duration_s, "total duration")
         _finite_or_none(self.filament_used_mm, "filament use")
         _finite_or_none(self.energy_kwh, "energy")
+        _finite_or_none(self.file_size, "file size")
         object.__setattr__(self, "spools", tuple(self.spools))
         providers = [entry.provider for entry in self.spools]
         if len(set(providers)) != len(providers):

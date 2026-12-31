@@ -28,6 +28,7 @@ from .history import (
     RunOutcome,
     RunSpools,
 )
+from .models import telemetry_counter
 
 # Moonraker's terminal history statuses. ``in_progress`` is not an outcome.
 _OUTCOMES = {
@@ -176,6 +177,13 @@ def _corrected_start(
     return finished_at - lasted
 
 
+def _file_size(metadata: object) -> int | None:
+    """Moonraker keeps the metadata a file had when its job began."""
+    if not isinstance(metadata, Mapping):
+        return None
+    return telemetry_counter(metadata.get("size")) or None
+
+
 def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
     """One finished run, or None for a run still in progress or unknown.
 
@@ -216,6 +224,7 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
         spools=_run_spools(job.get("auxiliary_data")),
         cut_short=may_still_print(job),
         corrected_start=corrected_start,
+        file_size=_file_size(job.get("metadata")),
     )
 
 
