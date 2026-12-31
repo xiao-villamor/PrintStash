@@ -113,6 +113,7 @@ function makeJob(overrides: Partial<PrintJobRead> = {}): PrintJobRead {
     state: "queued",
     is_print: true,
     progress: 0,
+    elapsed_known: false,
     source: "vault",
     external_display_name: null,
     external_task_id: null,
@@ -1266,7 +1267,7 @@ describe("FleetQueuePanel", () => {
       };
     }
 
-    it("is told for the plate and the printer the job has", async () => {
+    it("is told for the job's own plate on its own printer", async () => {
       const job = makeJob({ routing_strategy: "manual", plate_index: 2 });
       const { app, checks, dialog } = await openEdit(job);
 

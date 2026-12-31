@@ -245,7 +245,7 @@ describe("fileListToItems", () => {
 // --- mergeBulkItems ------------------------------------------------------
 
 describe("mergeBulkItems", () => {
-  it("keeps Model and G-code files and reports the skip count", () => {
+  it("reports skipped files in a mixed Model or G-code selection", () => {
     const res = mergeBulkItems(
       [],
       [item("a.stl"), item("b.gcode"), item("c.gcode.3mf"), item("notes.txt"), item("pic.png")],

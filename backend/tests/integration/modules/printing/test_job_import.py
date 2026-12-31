@@ -1200,6 +1200,62 @@ class TestEndToldByTheHistory:
 
         assert db_session.get_one(PrintJob, job.id).finished_at == kept
 
+    @pytest.mark.parametrize(
+        "late_by", [timedelta(hours=48), timedelta(seconds=10)], ids=["late", "close"]
+    )
+    def test_makes_an_unproven_end_known(self, db_session, printer, late, late_by):
+        """The run it tells of is charged for its own ten minutes, not an estimate."""
+        job = late(
+            finished_at=_instant(FIRST_END) + late_by,
+            finish_time_known=False,
+            production_rates={
+                "currency": "EUR",
+                "machine_per_hour": 6,
+                "material_per_kg": None,
+                "slicer_seconds": 7200,
+                "slicer_grams": None,
+            },
+        )
+
+        _sync(db_session, printer, [_provider_run()])
+
+        ended = db_session.get_one(PrintJob, job.id)
+        attempt = db_session.exec(
+            select(ProductionAttempt).where(ProductionAttempt.job_id == job.id)
+        ).one()
+        assert ended.finished_at == _instant(FIRST_END)
+        assert ended.elapsed_known and attempt.elapsed_known
+        assert ended.production_cost["machine"] == 1
+        assert ended.actual_duration_s is None
+
+    @pytest.mark.parametrize(
+        "run", [{"end": None}, {"cut_short": True}], ids=["no-end", "cut-short"]
+    )
+    def test_leaves_an_end_unproven_that_it_does_not_tell(
+        self, db_session, printer, late, run
+    ):
+        job = late(finish_time_known=False)
+
+        _sync(db_session, printer, [_provider_run(**run)])
+
+        assert not db_session.get_one(PrintJob, job.id).elapsed_known
+
+    @pytest.mark.parametrize(
+        ("run", "known"),
+        [
+            pytest.param({}, True, id="whole"),
+            pytest.param({"end": None}, False, id="no-end"),
+            pytest.param({"cut_short": True}, False, id="cut-short"),
+        ],
+    )
+    def test_a_run_only_the_history_saw_is_known_by_its_own_times(
+        self, db_session, printer, run, known
+    ):
+        _sync(db_session, printer, [_provider_run(**run)])
+
+        [job] = _printer_attempts(db_session, printer)
+        assert job.elapsed_known is known
+
     @pytest.mark.parametrize("clock", [timedelta(hours=-6), timedelta(hours=6)])
     def test_ignores_an_end_outside_the_print(self, db_session, printer, late, clock):
         """Without a wall time only the clock tells, and this one is wrong."""

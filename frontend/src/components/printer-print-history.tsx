@@ -457,7 +457,6 @@ function FailureCauses({ printerId, range }: { printerId: number; range: StatsRa
     retry: false,
   });
   const client = useQueryClient();
-  // A corrected cause reaches these counts only after the server projects it.
   useAnalyticsRefresh(() => {
     void client.invalidateQueries({ queryKey: ["print-stats", "printer-causes"] });
     void client.invalidateQueries({ queryKey: ["print-stats", "fleet-causes"] });

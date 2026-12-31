@@ -287,6 +287,50 @@ function percentageTraces(
   });
 }
 
+function shownWindow({ job, state }: TelemetrySeries, from: number, to: number) {
+  const shownFrom = job ? Math.max(from, Date.parse(job.started_at)) : from;
+  const shownTo = job?.finished_at ? Math.min(to, Date.parse(job.finished_at)) : to;
+  const shownStates = state.flatMap((interval) => {
+    const start = Math.max(shownFrom, Date.parse(interval.starts_at));
+    const end = Math.min(shownTo, Date.parse(interval.ends_at));
+    return end > start
+      ? [
+          {
+            ...interval,
+            starts_at: new Date(start).toISOString(),
+            ends_at: new Date(end).toISOString(),
+          },
+        ]
+      : [];
+  });
+  return { shownFrom, shownTo, shownStates };
+}
+
+type PrintSummaryRead = NonNullable<NonNullable<TelemetrySeries["job"]>["summary"]>;
+
+function PrintSummary({ summary }: { summary: PrintSummaryRead }) {
+  return (
+    <dl className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-4">
+      <div>
+        <dt className="text-xs text-muted-foreground">{uiText("telemetry.samples")}</dt>
+        <dd>{summary.samples}</dd>
+      </div>
+      <div>
+        <dt className="text-xs text-muted-foreground">{uiText("telemetry.missedSamples")}</dt>
+        <dd>{summary.missed_samples}</dd>
+      </div>
+      <div>
+        <dt className="text-xs text-muted-foreground">{uiText("telemetry.nozzlePeak")}</dt>
+        <dd>{formatValue(summary.nozzle_peak_c)}</dd>
+      </div>
+      <div>
+        <dt className="text-xs text-muted-foreground">{uiText("telemetry.bedPeak")}</dt>
+        <dd>{formatValue(summary.bed_peak_c)}</dd>
+      </div>
+    </dl>
+  );
+}
+
 function TelemetryGraphs({
   data,
   zoom,
@@ -309,21 +353,7 @@ function TelemetryGraphs({
   const visibleGaps = data.gaps.filter(
     (gap) => Date.parse(gap.to) - Date.parse(gap.from) >= minimumVisibleSpan,
   );
-  const shownFrom = data.job ? Math.max(from, Date.parse(data.job.started_at)) : from;
-  const shownTo = data.job?.finished_at ? Math.min(to, Date.parse(data.job.finished_at)) : to;
-  const shownStates = data.state.flatMap((interval) => {
-    const start = Math.max(shownFrom, Date.parse(interval.starts_at));
-    const end = Math.min(shownTo, Date.parse(interval.ends_at));
-    return end > start
-      ? [
-          {
-            ...interval,
-            starts_at: new Date(start).toISOString(),
-            ends_at: new Date(end).toISOString(),
-          },
-        ]
-      : [];
-  });
+  const { shownFrom, shownTo, shownStates } = shownWindow(data, from, to);
   const visibleStates = shownStates.filter(
     (interval) =>
       Date.parse(interval.ends_at) - Date.parse(interval.starts_at) >= minimumVisibleSpan,
@@ -608,26 +638,7 @@ function TelemetryGraphs({
 
   return (
     <div className="space-y-4">
-      {data.job?.summary && (
-        <dl className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-4">
-          <div>
-            <dt className="text-xs text-muted-foreground">{uiText("telemetry.samples")}</dt>
-            <dd>{data.job.summary.samples}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">{uiText("telemetry.missedSamples")}</dt>
-            <dd>{data.job.summary.missed_samples}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">{uiText("telemetry.nozzlePeak")}</dt>
-            <dd>{formatValue(data.job.summary.nozzle_peak_c)}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">{uiText("telemetry.bedPeak")}</dt>
-            <dd>{formatValue(data.job.summary.bed_peak_c)}</dd>
-          </div>
-        </dl>
-      )}
+      {data.job?.summary && <PrintSummary summary={data.job.summary} />}
       <figure aria-label={uiText("Printer state")}>
         <figcaption className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm">
           {data.job && <span className="font-medium">{uiText("This print")}</span>}

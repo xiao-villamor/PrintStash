@@ -282,7 +282,6 @@ _ARTIFACT_SOURCE = next(
 )
 
 
-# These measure elapsed time, so a period without an end runs until now.
 _ELAPSED_SOURCES = frozenset(
     (MetricSource.MAINTENANCE, MetricSource.PRINTER_STATE_INTERVAL)
 )

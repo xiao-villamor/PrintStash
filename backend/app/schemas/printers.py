@@ -552,6 +552,9 @@ class PrintJobRead(BaseModel):
         description="Whether a print began. A file that was only sent also completes."
     )
     progress: float
+    elapsed_known: bool = Field(
+        description="Whether finished_at - started_at is how long it printed."
+    )
     actual_duration_s: int | None = None
     production_cost: JobProductionCost | None = None
     source: str

@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, memo, Suspense, useState, useSyncExternalStore } from "react";
+import { lazy, memo, Suspense, useState, useSyncExternalStore, type ComponentProps } from "react";
 
 import { PrintInsights } from "@/components/print-insights";
 import { PrinterJobHistory } from "@/components/printer-file-history";
@@ -72,6 +72,23 @@ function PrinterTelemetryTab({
         <PrinterTelemetryHistory key={printerId} printerId={printerId} jobs={jobs} />
       </div>
     </div>
+  );
+}
+
+function PrinterJobsTab(props: ComponentProps<typeof PrinterJobHistory>) {
+  return (
+    <div className="space-y-4">
+      <PrintInsights printerId={props.printer.id} />
+      <StableJobHistory {...props} />
+    </div>
+  );
+}
+
+function PrinterAddJobDialog({ printer, onClose }: { printer: PrinterRead; onClose: () => void }) {
+  return (
+    <Suspense fallback={null}>
+      <FleetAddJobDialog open onClose={onClose} printers={[printer]} fixedPrinterId={printer.id} />
+    </Suspense>
   );
 }
 
@@ -152,14 +169,7 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
   return (
     <>
       {addJobOpen && access.can_print && (
-        <Suspense fallback={null}>
-          <FleetAddJobDialog
-            open
-            onClose={() => setAddJobOpen(false)}
-            printers={[printer]}
-            fixedPrinterId={printerId}
-          />
-        </Suspense>
+        <PrinterAddJobDialog printer={printer} onClose={() => setAddJobOpen(false)} />
       )}
       <PrinterFileStartDialog fileStart={fileStart} />
       {confirmations}
@@ -230,15 +240,12 @@ function PrinterDetailView({ printerId, initialPrinter }: PrinterDetailProps) {
           />
         )}
         {tabs.active === "jobs" && (
-          <div className="space-y-4">
-            <PrintInsights printerId={printerId} />
-            <StableJobHistory
-              printer={printer}
-              jobs={jobs}
-              files={files}
-              canViewPhotos={cameras.catalog !== undefined}
-            />
-          </div>
+          <PrinterJobsTab
+            printer={printer}
+            jobs={jobs}
+            files={files}
+            canViewPhotos={cameras.catalog !== undefined}
+          />
         )}
         {tabs.active === "config" && (
           <PrinterConfigTab printerId={printerId} resources={resources} />

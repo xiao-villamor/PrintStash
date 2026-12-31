@@ -6,7 +6,12 @@ import {
   reviewedMismatches,
   type ReviewedMismatch,
 } from "@/features/printers/compatibility-confirmation";
-import { inFleetScope, WHOLE_FLEET, type FleetScope } from "@/components/fleet-scope";
+import {
+  inFleetScope,
+  scopedTargetGroup,
+  WHOLE_FLEET,
+  type FleetScope,
+} from "@/components/fleet-scope";
 import { ComposerReservationPreview } from "@/components/composer-reservation-preview";
 import { refreshReservations, useReservationPreview } from "@/features/printers/spool-reservations";
 import { useProjectFeeds } from "@/components/project-feed-picker";
@@ -18,6 +23,7 @@ import {
   useQuery,
   useQueryClient,
   type QueryKey,
+  type UseQueryResult,
 } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
@@ -76,6 +82,7 @@ import {
   enqueueFleetJob,
   getPrintJobSpools,
 } from "@/lib/api/fleet";
+import type { GcodePlates } from "@/lib/api/plates";
 import { createRequestKeys } from "@/lib/request-key";
 import { onAuthChange } from "@/lib/auth-store";
 import { useAuth } from "@/lib/auth-context";
@@ -217,7 +224,6 @@ export function FleetAddJobDialog({
   printers: readonly PrinterRead[];
   fixedPrinterId?: number;
   repeatRevision?: RepeatRevision;
-  /** The part of the fleet the dialog was opened from. */
   scope?: FleetScope;
 }) {
   const { user } = useAuth();
@@ -238,6 +244,61 @@ export function FleetAddJobDialog({
       repeatRevision={repeatRevision}
       scope={scope}
     />
+  );
+}
+
+function RepeatRevisionSummary({
+  chosen,
+  file,
+  plates,
+  plateIndex,
+  plateReady,
+}: {
+  chosen: ReturnType<typeof useSavedRevision>["query"];
+  file: ReturnType<typeof useSavedRevision>["file"];
+  plates: UseQueryResult<GcodePlates>;
+  plateIndex: number | null;
+  plateReady: boolean;
+}) {
+  return (
+    <div className="grid gap-2">
+      <p className="text-xs text-muted-foreground">{uiText("Revision")}</p>
+      {file && chosen.data ? (
+        <p className="wrap-anywhere text-sm font-semibold">
+          {chosen.data.name} · {revisionLabel(file)}
+        </p>
+      ) : chosen.isFetching ? (
+        <p role="status" className="text-sm">
+          {uiText("Loading...")}
+        </p>
+      ) : (
+        <p role="alert" className="text-xs text-destructive">
+          {chosen.isError
+            ? userMessage(chosen.error)
+            : uiText("This Revision cannot be queued on this printer.")}
+        </p>
+      )}
+      {file && isSlicedRevision(file) && (
+        <>
+          <p className="text-sm">
+            {uiText("Sliced plate")}: {plateIndex}
+          </p>
+          {plates.isPending ? (
+            <p role="status" className="text-sm">
+              {uiText("Loading sliced plates…")}
+            </p>
+          ) : (
+            !plateReady && (
+              <p role="alert" className="text-xs text-destructive">
+                {plates.isError
+                  ? userMessage(plates.error)
+                  : uiText("This Revision cannot be queued on this printer.")}
+              </p>
+            )
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -276,18 +337,12 @@ function AddJobForm({
   const [copiesText, setCopiesText] = useState("1");
   const copies = copyCount(copiesText);
   const printable = printers.filter((printer) => printer.access.can_print);
-  // A group is a destination of its own; a printer or the ungrouped ones are not.
-  const scopedGroup =
-    scope.printer === null && scope.group !== null
-      ? (printable.find((printer) => inFleetScope(printer, scope))?.group ?? "")
-      : "";
-  const [strategy, setStrategy] = useState<RoutingStrategy>(
-    scopedGroup.trim() ? "least_busy" : "manual",
-  );
+  const scopedGroup = scopedTargetGroup(printable, scope);
+  const [strategy, setStrategy] = useState<RoutingStrategy>(scopedGroup ? "least_busy" : "manual");
   const fixedPrinter = printers.find((printer) => printer.id === fixedPrinterId);
   const effectiveStrategy = administrator && fixedPrinterId === undefined ? strategy : "manual";
   const [printerId, setPrinterId] = useState<number | null>(null);
-  const [group, setGroup] = useState(scopedGroup.trim() && scopedGroup);
+  const [group, setGroup] = useState(scopedGroup);
   const [priority, setPriority] = useState<JobPriority>("normal");
   const [policy, setPolicy] = useState<CompatibilityPolicy>("safe");
   const [mismatchReview, setMismatchReview] = useState<{
@@ -577,44 +632,13 @@ function AddJobForm({
             what={
               <>
                 {repeatRevision ? (
-                  <div className="grid gap-2">
-                    <p className="text-xs text-muted-foreground">{uiText("Revision")}</p>
-                    {file && chosen.data ? (
-                      <p className="wrap-anywhere text-sm font-semibold">
-                        {chosen.data.name} · {revisionLabel(file)}
-                      </p>
-                    ) : chosen.isFetching ? (
-                      <p role="status" className="text-sm">
-                        {uiText("Loading...")}
-                      </p>
-                    ) : (
-                      <p role="alert" className="text-xs text-destructive">
-                        {chosen.isError
-                          ? userMessage(chosen.error)
-                          : uiText("This Revision cannot be queued on this printer.")}
-                      </p>
-                    )}
-                    {sliced && (
-                      <>
-                        <p className="text-sm">
-                          {uiText("Sliced plate")}: {plateIndex}
-                        </p>
-                        {plates.isPending ? (
-                          <p role="status" className="text-sm">
-                            {uiText("Loading sliced plates…")}
-                          </p>
-                        ) : (
-                          !plateReady && (
-                            <p role="alert" className="text-xs text-destructive">
-                              {plates.isError
-                                ? userMessage(plates.error)
-                                : uiText("This Revision cannot be queued on this printer.")}
-                            </p>
-                          )
-                        )}
-                      </>
-                    )}
-                  </div>
+                  <RepeatRevisionSummary
+                    chosen={chosen}
+                    file={file}
+                    plates={plates}
+                    plateIndex={plateIndex}
+                    plateReady={plateReady}
+                  />
                 ) : (
                   <SavedRevisionPicker
                     label={uiText("Model")}

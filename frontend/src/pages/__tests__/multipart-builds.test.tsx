@@ -1212,6 +1212,46 @@ describe("Attempt history", () => {
     );
   });
 
+  describe("without a recorded reason", () => {
+    const missing = "The reason was not received. Check the printer's screen and log.";
+
+    it.each([null, ""])("says that the reason of a failure is missing: %j", async (error) => {
+      renderAttempt({ state: "failed", job: aBuildJob({ error }) });
+
+      const attempt = await screen.findByRole("form", { name: "Job #1" });
+      expect(within(attempt).getByText("Failed")).toBeVisible();
+      expect(within(attempt).getByText(missing)).toBeVisible();
+      expect(await within(attempt).findByRole("link", { name: "Job #1" })).toHaveAttribute(
+        "href",
+        "/printers/7?tab=jobs&job=1",
+      );
+    });
+
+    it("adds nothing to a failure that has its reason", async () => {
+      renderAttempt({ state: "failed", job: aBuildJob({ error: "Nozzle clogged" }) });
+
+      const attempt = await screen.findByRole("form", { name: "Job #1" });
+      expect(within(attempt).getByText("Nozzle clogged")).toBeVisible();
+      expect(within(attempt).queryByText(missing)).toBeNull();
+    });
+
+    it("says nothing about a failure hidden from the reader", async () => {
+      renderAttempt({ state: "failed", job: null });
+
+      const attempt = await screen.findByRole("form", { name: "Job #1" });
+      expect(within(attempt).getByText("Failed")).toBeVisible();
+      expect(within(attempt).queryByText(missing)).toBeNull();
+      expect(within(attempt).queryByRole("link")).not.toBeInTheDocument();
+    });
+
+    it("says nothing about a print that was cancelled", async () => {
+      renderAttempt({ state: "cancelled", job: aBuildJob() });
+
+      const attempt = await screen.findByRole("form", { name: "Job #1" });
+      expect(within(attempt).queryByText(missing)).toBeNull();
+    });
+  });
+
   it("keeps the phase of an attempt whose printer is hidden from the reader", async () => {
     renderAttempt({ state: "queued", job: null });
 

@@ -161,6 +161,63 @@ function usePartPlan({ build, part, printers, printersLoaded, mutate }: BuildPar
   };
 }
 
+function DestinationField({
+  printers,
+  groups,
+  value,
+  group,
+  unavailable,
+  disabled,
+  onChange,
+}: {
+  printers: PrinterRead[];
+  groups: string[];
+  value: string;
+  group: string | undefined;
+  unavailable: boolean;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useI18n();
+  const { user } = useAuth();
+  return (
+    <label className="field-label">
+      {t("build.printer")}
+      <select
+        className={inputClasses}
+        disabled={disabled}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {unavailable && (
+          <option value={value} disabled>
+            {group ?? t("build.choosePrinter")}
+          </option>
+        )}
+        <option value="">
+          {t(user?.is_superuser ? "build.automatic" : "build.choosePrinter")}
+        </option>
+        {groups.length > 0 && (
+          <optgroup label={t("Group")}>
+            {groups.map((name) => (
+              <option key={name} value={groupChoice(name)}>
+                {name}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        <optgroup label={t("Printers")}>
+          {printers.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </optgroup>
+      </select>
+    </label>
+  );
+}
+
 function PlanChanges({
   plan,
   remaining,
@@ -194,7 +251,6 @@ function PlanChanges({
 export function BuildPartPlan(props: BuildPartPlanProps) {
   const { part, printers, disabled } = props;
   const { t } = useI18n();
-  const { user } = useAuth();
   const validation = useFormValidation();
   const { plan } = part;
   const {
@@ -274,40 +330,15 @@ export function BuildPartPlan(props: BuildPartPlanProps) {
                 onChange={(event) => setCount(Number(event.target.value))}
               />
             </FormField>
-            <label className="field-label">
-              {t("build.printer")}
-              <select
-                className={inputClasses}
-                disabled={disabled}
-                value={printer}
-                onChange={(event) => setPrinter(event.target.value)}
-              >
-                {printer && !destination && !groupReady && (
-                  <option value={printer} disabled>
-                    {group ?? t("build.choosePrinter")}
-                  </option>
-                )}
-                <option value="">
-                  {t(user?.is_superuser ? "build.automatic" : "build.choosePrinter")}
-                </option>
-                {groups.length > 0 && (
-                  <optgroup label={t("Group")}>
-                    {groups.map((name) => (
-                      <option key={name} value={groupChoice(name)}>
-                        {name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                <optgroup label={t("Printers")}>
-                  {printers.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            </label>
+            <DestinationField
+              printers={printers}
+              groups={groups}
+              value={printer}
+              unavailable={!!printer && !destination && !groupReady}
+              group={group}
+              disabled={disabled}
+              onChange={setPrinter}
+            />
           </div>
           <FailedDestinationNote {...lastFailure} />
           {showExcess && (

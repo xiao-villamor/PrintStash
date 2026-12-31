@@ -689,8 +689,8 @@ def _grams(
     return filament_svc.mm_to_grams(used_mm, material) if used_mm else 0.0
 
 
-def _earlier_end(job: PrintJob, run: _Run) -> datetime | None:
-    """The end the history tells for a print that was recorded as ending later.
+def _told_end(job: PrintJob, run: _Run) -> datetime | None:
+    """The end the history tells for a print whose recorded end is late or unproven.
 
     A connection that comes back after the print learns of the end late. With a wall
     time, the length of the run is counted from the recorded start, so the hour the
@@ -708,7 +708,8 @@ def _earlier_end(job: PrintJob, run: _Run) -> datetime | None:
     ended = ensure_utc(run.finished_at)
     if run.run.total_duration_s is not None:
         ended = began + (ended - ensure_utc(run.began_at))
-    if not began <= ended < recorded - CLOCK_TOLERANCE:
+    latest = recorded + (-CLOCK_TOLERANCE if job.finish_time_known else CLOCK_TOLERANCE)
+    if not began <= ended < latest:
         return None
     return _naive(ended)
 
@@ -792,6 +793,11 @@ def _complete_recorded(
             or (unseen_ending and run.finished_at is not None)
         ):
             job.finished_at = run.finished_at or run.began_at
+            job.finish_time_known = run.finished_at is not None and not (
+                reported.cut_short
+            )
+            if job.finish_time_known:
+                production_costing.forget_last_seen(job)
         if run.state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
             job.retryable = True
         dispatch_leases.release(session, job.id)
@@ -820,8 +826,10 @@ def _complete_recorded(
                 print_results.material_type_for_file(session, job.file_id),
             )
             changed = True
-    if not earlier and (ended := _earlier_end(job, run)) is not None:
+    if not earlier and (ended := _told_end(job, run)) is not None:
         job.finished_at = ended
+        job.finish_time_known = True
+        production_costing.forget_last_seen(job)
         changed = True
     if unresolved and job.state is PrintJobState.COMPLETED:
         job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
@@ -1248,6 +1256,8 @@ def import_runs(
             provider_started_at=run.started_at,
             started_at=run.began_at,
             finished_at=run.finished_at,
+            start_time_known=True,
+            finish_time_known=run.finished_at is not None and not reported.cut_short,
             progress=1.0 if run.state is PrintJobState.COMPLETED else 0.0,
             actual_duration_s=reported.observed_duration_s,
             filament_used_mm=used_mm,

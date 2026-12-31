@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,8 @@ import { printErrorText } from "../print-error";
 import { EnergyDetails, Facts, ReceiptDetails } from "./details";
 import { receiptReadError, receiptState, recordedDate } from "./presentation";
 import { ReceiptEditor } from "./receipt-editor";
+
+export { printDuration, recordedDate };
 
 type EarlierTarget = NonNullable<PrintJobRead["earlier_attempts"]>[number];
 

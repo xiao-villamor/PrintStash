@@ -16,13 +16,23 @@ from app.schemas.expenses import ExpenseLine
 from app.schemas.production_costing import JobCostRates, JobProductionCost
 
 
-def _duration(attempt: ProductionAttempt) -> Decimal | None:
+def _duration(
+    attempt: ProductionAttempt, rates: JobCostRates | None
+) -> tuple[Decimal | None, bool]:
+    """How long it printed, and whether that is only an estimate."""
     if attempt.actual_duration_s is not None:
-        return Decimal(attempt.actual_duration_s)
-    if attempt.started_at is not None and attempt.finished_at is not None:
-        elapsed = ensure_utc(attempt.finished_at) - ensure_utc(attempt.started_at)
-        return Decimal(str(elapsed.total_seconds()))
-    return None
+        return Decimal(attempt.actual_duration_s), False
+    if attempt.elapsed_known is False and attempt.state is PrintJobState.COMPLETED:
+        planned = rates.slicer_seconds if rates is not None else None
+        return (None, False) if planned is None else (Decimal(planned), True)
+    if attempt.started_at is None or attempt.finished_at is None:
+        return None, False
+    start, end = ensure_utc(attempt.started_at), ensure_utc(attempt.finished_at)
+    last_seen = rates.last_seen_printing if rates is not None else None
+    unseen_end = attempt.elapsed_known is False and last_seen is not None
+    if unseen_end:
+        end = max(start, min(end, ensure_utc(last_seen)))
+    return Decimal(str((end - start).total_seconds())), unseen_end
 
 
 def _material(
@@ -92,7 +102,7 @@ def compose_attempt(
     material, estimated = _material(attempt, rates, receipt)
     if manual.material is not None:
         material, estimated = manual.material, False
-    seconds = _duration(attempt)
+    seconds, estimated_time = _duration(attempt, rates)
     machine = manual.machine
     electricity = manual.electricity
     combined = False
@@ -102,6 +112,7 @@ def compose_attempt(
                 str(rates.electricity_per_hour)
             )
             machine = seconds * hourly / 3600
+            estimated |= estimated_time
         if scheduled and electricity is None:
             electricity = scheduled_amount
             estimated |= energy_estimated

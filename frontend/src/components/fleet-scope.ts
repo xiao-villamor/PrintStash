@@ -2,7 +2,6 @@ import type { PrinterRead } from "@/types";
 
 /** The part of the fleet a person is looking at, shared by the printers, the queue and a new job. */
 export interface FleetScope {
-  /** A printer id, or "unassigned" for the jobs without one. */
   printer: string | null;
   group: string | null;
 }
@@ -53,4 +52,10 @@ export function inFleetScope(printer: PrinterRead, scope: FleetScope): boolean {
       scope.printer === String(printer.id)) &&
     (scope.group === null || scope.group === groupOptionValue(printerGroup(printer)))
   );
+}
+
+export function scopedTargetGroup(printers: readonly PrinterRead[], scope: FleetScope): string {
+  if (scope.printer !== null || scope.group === null) return "";
+  const group = printers.find((printer) => inFleetScope(printer, scope))?.group ?? "";
+  return group.trim() && group;
 }

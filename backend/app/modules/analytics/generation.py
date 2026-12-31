@@ -11,7 +11,7 @@ from app.modules.analytics.configuration import DuckDBConfig
 from app.modules.analytics.layout import PRINT_FACT
 from app.modules.analytics.statistics_facts import STATISTICS_TABLES
 
-_PRINT_LAYOUT = 8
+_PRINT_LAYOUT = 9
 _LAYOUT_FINGERPRINT = sha256(
     repr(
         (

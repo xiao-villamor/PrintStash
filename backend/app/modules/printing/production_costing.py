@@ -276,32 +276,55 @@ def leave_out(job: PrintJob, stopped: timedelta) -> None:
     }
 
 
-def _measure_around_stops(job: PrintJob, stopped_seconds: int) -> None:
-    if (
-        stopped_seconds
-        and job.actual_duration_s is None
-        and job.started_at is not None
-        and job.finished_at is not None
+def forget_last_seen(job: PrintJob) -> None:
+    """Drop when a print was last seen, once its end itself is known."""
+    if job.production_rates is not None and "last_seen_printing" in (
+        job.production_rates
     ):
-        elapsed = ensure_utc(job.finished_at) - ensure_utc(job.started_at)
-        job.actual_duration_s = max(0, int(elapsed.total_seconds()) - stopped_seconds)
+        job.production_rates = {**job.production_rates, "last_seen_printing": None}
+
+
+def _unseen_since(job: PrintJob, rates: JobCostRates) -> datetime | None:
+    """When PrintStash last saw a print whose end it did not see."""
+    return None if job.finish_time_known else rates.last_seen_printing
+
+
+def _elapsed(job: PrintJob, rates: JobCostRates) -> int | None:
+    """The time a print is known to have taken, without the time it stood still.
+
+    A print that stopped early took no slicer estimate either. Without a known end
+    it counts until it was last seen.
+    """
+    if job.started_at is None or job.finished_at is None:
+        return None
+    if job.state is PrintJobState.COMPLETED:
+        seconds = (
+            elapsed_seconds(job.started_at, job.finished_at)
+            if job.elapsed_known
+            else None
+        )
+    else:
+        end = ensure_utc(job.finished_at)
+        if (seen := _unseen_since(job, rates)) is not None:
+            end = min(end, ensure_utc(seen))
+        seconds = max(0, int((end - ensure_utc(job.started_at)).total_seconds()))
+    return None if seconds is None else max(0, seconds - rates.stopped_seconds)
 
 
 def finish_job_cost(job: PrintJob) -> None:
     if job.production_rates is None:
         return
     rates = JobCostRates.model_validate(job.production_rates)
-    _measure_around_stops(job, rates.stopped_seconds)
     seconds = job.actual_duration_s
     grams = job.filament_used_g
     estimated_time = seconds is None or rates.stopped_seconds > 0
     estimated_material = grams is None
     if seconds is None:
-        seconds = elapsed_seconds(job.started_at, job.finished_at)
+        seconds = _elapsed(job, rates)
+        if rates.stopped_seconds and _unseen_since(job, rates) is None:
+            job.actual_duration_s = seconds
         if seconds is None and job.state is PrintJobState.COMPLETED:
             seconds = rates.slicer_seconds
-        if seconds is None and None not in (job.started_at, job.finished_at):
-            seconds = 0
     if grams is None and rates.slicer_grams is not None:
         if job.state is PrintJobState.COMPLETED:
             grams = rates.slicer_grams

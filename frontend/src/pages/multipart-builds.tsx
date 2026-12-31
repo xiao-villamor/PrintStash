@@ -42,6 +42,7 @@ import type {
   MultipartBuildPart,
   MultipartBuildAttempt,
 } from "@/types/multipart-builds";
+import type { MultipartModelRead } from "@/types/multipart-models";
 import type { PrinterRead } from "@/types";
 import { BuildPartPlan } from "@/components/build-part-plan";
 import { Button } from "@/components/ui/button";
@@ -85,6 +86,116 @@ export default function MultipartBuildsPage(): React.ReactNode {
     <BuildDetail key={id} id={Number(id)} />
   ) : (
     <BuildList key={`${search.get("multipart")}/${search.get("set")}`} />
+  );
+}
+
+function buildStatus({
+  archived_at,
+  completed,
+}: Pick<MultipartBuild, "archived_at" | "completed">): MessageKey {
+  if (archived_at) return "build.archived";
+  return completed ? "build.complete" : "build.inProgress";
+}
+
+function SourceSet({
+  compositionId,
+  composition,
+}: {
+  compositionId: number;
+  composition: MultipartModelRead | undefined;
+}) {
+  const { t } = useI18n();
+  return (
+    <section
+      aria-label={t("build.sourceSet")}
+      className="border-t bg-muted/30 p-4 sm:p-5 @min-[50rem]/page:border-l @min-[50rem]/page:border-t-0"
+    >
+      <h3 className="mb-3 text-xs font-semibold text-muted-foreground">{t("build.sourceSet")}</h3>
+      {composition ? (
+        <>
+          <div className="flex min-w-0 items-center gap-4">
+            <div className="h-20 w-20 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
+              <Cover src={composition.cover_thumbnail_url} alt="" />
+            </div>
+            <div className="min-w-0">
+              <Link
+                href={`/multipart-models/${compositionId}`}
+                className="break-words text-sm font-semibold hover:underline"
+              >
+                {composition.name}
+              </Link>
+              <p className="mt-1 text-xs text-muted-foreground">
+                <Count
+                  count={composition.part_count}
+                  one={t("multipart.part")}
+                  many={t("multipart.parts")}
+                />
+                {" · "}
+                <Count
+                  count={composition.model_count}
+                  one={t("multipart.model")}
+                  many={t("multipart.models")}
+                />
+              </p>
+            </div>
+          </div>
+          {composition.parts.length > 0 && (
+            <ul className="mt-4 max-h-48 divide-y divide-border overflow-y-auto">
+              {composition.parts.map((part) => (
+                <li key={part.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                  <span className="min-w-0 break-words">{part.name}</span>
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                    × {part.quantity}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : (
+        <div role="status" aria-label={t("build.loading")} className="space-y-3">
+          <Skeleton className="h-20 w-20" />
+          <Skeleton className="h-4 w-48" />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function BuildRow({ build }: { build: MultipartBuild }) {
+  const { t } = useI18n();
+  return (
+    <li>
+      <Link
+        href={`/builds/${build.id}`}
+        aria-label={build.name}
+        className="flex flex-wrap items-center gap-3 px-4 py-4 transition-colors duration-press hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-5"
+      >
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+          <MultipartSet className="h-4 w-4 text-muted-foreground" aria-hidden />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="break-words text-sm font-semibold">{build.name}</p>
+          <p className="mt-1 break-words text-xs text-muted-foreground">
+            {build.composition_name}
+            {" · "}
+            {t("build.objectCount", { count: String(build.object_quantity) })}
+          </p>
+        </div>
+        <span className="flex w-full items-center gap-1.5 pl-12 text-xs text-muted-foreground @min-[36rem]/page:w-auto @min-[36rem]/page:pl-0">
+          {build.completed ? (
+            <CheckCircle2 className="h-4 w-4 text-success" aria-hidden />
+          ) : (
+            <Clock3 className="h-4 w-4" aria-hidden />
+          )}
+          {t(buildStatus(build))}
+        </span>
+        <ChevronRight
+          className="hidden h-4 w-4 shrink-0 text-muted-foreground @min-[36rem]/page:block"
+          aria-hidden
+        />
+      </Link>
+    </li>
   );
 }
 
@@ -222,64 +333,7 @@ function BuildList() {
                     {t("build.snapshotHelp")}
                   </p>
                 </div>
-                <section
-                  aria-label={t("build.sourceSet")}
-                  className="border-t bg-muted/30 p-4 sm:p-5 @min-[50rem]/page:border-l @min-[50rem]/page:border-t-0"
-                >
-                  <h3 className="mb-3 text-xs font-semibold text-muted-foreground">
-                    {t("build.sourceSet")}
-                  </h3>
-                  {composition.data ? (
-                    <>
-                      <div className="flex min-w-0 items-center gap-4">
-                        <div className="h-20 w-20 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
-                          <Cover src={composition.data.cover_thumbnail_url} alt="" />
-                        </div>
-                        <div className="min-w-0">
-                          <Link
-                            href={`/multipart-models/${compositionId}`}
-                            className="break-words text-sm font-semibold hover:underline"
-                          >
-                            {composition.data.name}
-                          </Link>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            <Count
-                              count={composition.data.part_count}
-                              one={t("multipart.part")}
-                              many={t("multipart.parts")}
-                            />
-                            {" · "}
-                            <Count
-                              count={composition.data.model_count}
-                              one={t("multipart.model")}
-                              many={t("multipart.models")}
-                            />
-                          </p>
-                        </div>
-                      </div>
-                      {composition.data.parts.length > 0 && (
-                        <ul className="mt-4 max-h-48 divide-y divide-border overflow-y-auto">
-                          {composition.data.parts.map((part) => (
-                            <li
-                              key={part.id}
-                              className="flex items-center justify-between gap-3 py-2 text-sm"
-                            >
-                              <span className="min-w-0 break-words">{part.name}</span>
-                              <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                                × {part.quantity}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </>
-                  ) : (
-                    <div role="status" aria-label={t("build.loading")} className="space-y-3">
-                      <Skeleton className="h-20 w-20" />
-                      <Skeleton className="h-4 w-48" />
-                    </div>
-                  )}
-                </section>
+                <SourceSet compositionId={compositionId} composition={composition.data} />
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-muted/30 p-3">
                 <Button asChild variant="outline">
@@ -359,43 +413,7 @@ function BuildList() {
           ) : (
             <ul className="divide-y divide-border">
               {rows.map((build) => (
-                <li key={build.id}>
-                  <Link
-                    href={`/builds/${build.id}`}
-                    aria-label={build.name}
-                    className="flex flex-wrap items-center gap-3 px-4 py-4 transition-colors duration-press hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-5"
-                  >
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
-                      <MultipartSet className="h-4 w-4 text-muted-foreground" aria-hidden />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="break-words text-sm font-semibold">{build.name}</p>
-                      <p className="mt-1 break-words text-xs text-muted-foreground">
-                        {build.composition_name}
-                        {" · "}
-                        {t("build.objectCount", { count: String(build.object_quantity) })}
-                      </p>
-                    </div>
-                    <span className="flex w-full items-center gap-1.5 pl-12 text-xs text-muted-foreground @min-[36rem]/page:w-auto @min-[36rem]/page:pl-0">
-                      {build.completed ? (
-                        <CheckCircle2 className="h-4 w-4 text-success" aria-hidden />
-                      ) : (
-                        <Clock3 className="h-4 w-4" aria-hidden />
-                      )}
-                      {t(
-                        build.archived_at
-                          ? "build.archived"
-                          : build.completed
-                            ? "build.complete"
-                            : "build.inProgress",
-                      )}
-                    </span>
-                    <ChevronRight
-                      className="hidden h-4 w-4 shrink-0 text-muted-foreground @min-[36rem]/page:block"
-                      aria-hidden
-                    />
-                  </Link>
-                </li>
+                <BuildRow key={build.id} build={build} />
               ))}
             </ul>
           )}
@@ -425,23 +443,13 @@ function BuildList() {
   );
 }
 
-function BuildDetail({ id }: { id: number }) {
-  useUiLocale();
-  const validation = useFormValidation();
-  const { t } = useI18n();
-  const client = useQueryClient();
-  const detail = useQuery(buildDetailOptions(id, client));
-  const printerQuery = usePrinters();
-  const printers = buildDestinations(printerQuery);
-  const build = denied(detail.error) ? undefined : detail.data;
+function useBuildActions(id: number, refetch: () => void) {
   const commands = useBuildCommands();
   const [error, setError] = useState<MessageKey | null>(null);
   const [copyName, setCopyName] = useState("");
   const [copyId, setCopyId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState<"duplicate" | "archive" | null>(null);
-  const readError = detail.error ?? printerQuery.error;
-  const displayedError = error ?? (readError ? errorKey(readError.message) : null);
   const mutate = async (operation: () => Promise<MultipartBuild>): Promise<boolean> => {
     if (!commands.isCurrent()) return false;
     setBusy(true);
@@ -451,15 +459,119 @@ function BuildDetail({ id }: { id: number }) {
     } catch (reason) {
       if (commands.isCurrent()) {
         setError(errorKey(reason instanceof Error ? reason.message : ""));
-        if (reason instanceof ApiError && reason.status === 409) void detail.refetch();
+        if (reason instanceof ApiError && reason.status === 409) refetch();
       }
       return false;
     } finally {
       if (commands.isCurrent()) setBusy(false);
     }
   };
-  const refresh = () => {
+  const duplicate = () => {
+    if (!commands.isCurrent()) return;
+    setBusy(true);
+    setSaving("duplicate");
     setError(null);
+    void commands
+      .run(() => duplicateMultipartBuild(id, copyName))
+      .then(
+        (copy) => {
+          if (copy && commands.isCurrent()) setCopyId(copy.id);
+        },
+        (reason) => {
+          if (commands.isCurrent())
+            setError(errorKey(reason instanceof Error ? reason.message : ""));
+        },
+      )
+      .finally(() => {
+        if (!commands.isCurrent()) return;
+        setBusy(false);
+        setSaving(null);
+      });
+  };
+  const archive = (build: MultipartBuild) => {
+    setSaving("archive");
+    void mutate(() => archiveMultipartBuild(id, build.version, !build.archived_at)).finally(() =>
+      setSaving(null),
+    );
+  };
+  return {
+    error,
+    clearError: () => setError(null),
+    copyName,
+    setCopyName,
+    copyId,
+    busy,
+    saving,
+    mutate,
+    duplicate,
+    archive,
+  };
+}
+
+function BuildActions({
+  build,
+  actions,
+}: {
+  build: MultipartBuild;
+  actions: ReturnType<typeof useBuildActions>;
+}) {
+  const validation = useFormValidation();
+  const { t } = useI18n();
+  const { copyName, setCopyName, busy, saving, duplicate, archive } = actions;
+  return (
+    <section className="space-y-4 border-t border-border pt-5">
+      <form
+        {...validation.formProps}
+        className="flex max-w-xl flex-wrap items-end gap-3"
+        onSubmit={(event) =>
+          validation.handle(event, () => {
+            event.preventDefault();
+            duplicate();
+          })
+        }
+      >
+        <FieldErrors errors={validation.errors}>
+          <FormField label={t("build.copyName")} htmlFor="build-copy-name" className="grow">
+            <Input
+              id="build-copy-name"
+              required
+              maxLength={255}
+              value={copyName}
+              onChange={(event) => setCopyName(event.target.value)}
+            />
+          </FormField>
+          <Button loading={saving === "duplicate"} disabled={busy} type="submit" variant="outline">
+            {t("build.duplicate")}
+          </Button>
+        </FieldErrors>
+      </form>
+      <p className="text-sm text-muted-foreground">{t("build.duplicateHelp")}</p>
+      <Button
+        loading={saving === "archive"}
+        disabled={busy}
+        variant="outline"
+        onClick={() => archive(build)}
+      >
+        {t(build.archived_at ? "build.unarchive" : "build.archive")}
+      </Button>
+    </section>
+  );
+}
+
+function BuildDetail({ id }: { id: number }) {
+  useUiLocale();
+  const { t } = useI18n();
+  const client = useQueryClient();
+  const detail = useQuery(buildDetailOptions(id, client));
+  const printerQuery = usePrinters();
+  const printers = buildDestinations(printerQuery);
+  const build = denied(detail.error) ? undefined : detail.data;
+  const actions = useBuildActions(id, detail.refetch);
+  const { error, clearError, copyId, busy, mutate } = actions;
+  const readError = detail.error ?? printerQuery.error;
+  const displayedError = error ?? (readError ? errorKey(readError.message) : null);
+  const refresh = () => {
+    clearError();
     void detail.refetch();
     void printerQuery.refetch();
   };
@@ -497,13 +609,7 @@ function BuildDetail({ id }: { id: number }) {
             }
           />
           <p role="status" className="font-medium">
-            {t(
-              build.archived_at
-                ? "build.archived"
-                : build.completed
-                  ? "build.complete"
-                  : "build.inProgress",
-            )}
+            {t(buildStatus(build))}
           </p>
           <p className="text-sm text-muted-foreground">{t("build.resultHelp")}</p>
           {build.parts.map((part) => (
@@ -518,73 +624,7 @@ function BuildDetail({ id }: { id: number }) {
               mutate={mutate}
             />
           ))}
-          {canEdit && (
-            <section className="space-y-4 border-t border-border pt-5">
-              <form
-                {...validation.formProps}
-                className="flex max-w-xl flex-wrap items-end gap-3"
-                onSubmit={(event) =>
-                  validation.handle(event, () => {
-                    event.preventDefault();
-                    if (!commands.isCurrent()) return;
-                    setBusy(true);
-                    setSaving("duplicate");
-                    setError(null);
-                    void commands
-                      .run(() => duplicateMultipartBuild(id, copyName))
-                      .then(
-                        (copy) => {
-                          if (copy && commands.isCurrent()) setCopyId(copy.id);
-                        },
-                        (reason) => {
-                          if (commands.isCurrent())
-                            setError(errorKey(reason instanceof Error ? reason.message : ""));
-                        },
-                      )
-                      .finally(() => {
-                        if (!commands.isCurrent()) return;
-                        setBusy(false);
-                        setSaving(null);
-                      });
-                  })
-                }
-              >
-                <FieldErrors errors={validation.errors}>
-                  <FormField label={t("build.copyName")} htmlFor="build-copy-name" className="grow">
-                    <Input
-                      id="build-copy-name"
-                      required
-                      maxLength={255}
-                      value={copyName}
-                      onChange={(event) => setCopyName(event.target.value)}
-                    />
-                  </FormField>
-                  <Button
-                    loading={saving === "duplicate"}
-                    disabled={busy}
-                    type="submit"
-                    variant="outline"
-                  >
-                    {t("build.duplicate")}
-                  </Button>
-                </FieldErrors>
-              </form>
-              <p className="text-sm text-muted-foreground">{t("build.duplicateHelp")}</p>
-              <Button
-                loading={saving === "archive"}
-                disabled={busy}
-                variant="outline"
-                onClick={() => {
-                  setSaving("archive");
-                  void mutate(() =>
-                    archiveMultipartBuild(id, build.version, !build.archived_at),
-                  ).finally(() => setSaving(null));
-                }}
-              >
-                {t(build.archived_at ? "build.unarchive" : "build.archive")}
-              </Button>
-            </section>
-          )}
+          {canEdit && <BuildActions build={build} actions={actions} />}
         </>
       )}
     </PageContainer>
@@ -750,7 +790,8 @@ function attemptHref({ job, job_id, state }: MultipartBuildAttempt, printer?: Pr
 
 function attemptCause({ job, state }: MultipartBuildAttempt, printer?: PrinterRead) {
   if (!job) return null;
-  if (state === "failed") return job.error && printErrorText(job.error);
+  if (state === "failed")
+    return job.error ? printErrorText(job.error) : uiText("queue.failureUnknown");
   if (state !== "queued") return null;
   if (job.hold_reason) return queueHoldLabel(job.hold_reason);
   return (

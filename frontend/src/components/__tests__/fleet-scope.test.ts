@@ -1,7 +1,12 @@
 /** The address says which part of the fleet a page shows; a broken one shows all of it. */
 import { describe, expect, it } from "vitest";
 
-import { inFleetScope, readFleetScope, writeFleetScope } from "@/components/fleet-scope";
+import {
+  inFleetScope,
+  readFleetScope,
+  scopedTargetGroup,
+  writeFleetScope,
+} from "@/components/fleet-scope";
 import { aPrinter } from "@/test-support/factories";
 
 describe("The scope in an address", () => {
@@ -38,5 +43,27 @@ describe("A printer in the scope", () => {
     [{ printer: "unassigned", group: null }, true],
   ])("with %j is proposed: %s", (scope, proposed) => {
     expect(inFleetScope(printer, scope)).toBe(proposed);
+  });
+});
+
+describe("The group a new job may go to", () => {
+  const printers = [
+    aPrinter({ id: 1, group: null }),
+    aPrinter({ id: 2, group: " " }),
+    aPrinter({ id: 3, group: " F31-B " }),
+  ];
+
+  it.each([
+    ["the whole fleet", { printer: null, group: null }, ""],
+    [
+      "a chosen group, as its printer records it",
+      { printer: null, group: "group:F31-B" },
+      " F31-B ",
+    ],
+    ["one printer of a group", { printer: "3", group: "group:F31-B" }, ""],
+    ["printers without a group", { printer: null, group: "ungrouped" }, ""],
+    ["a group without printers", { printer: null, group: "group:Gone" }, ""],
+  ])("for %s", (_label, scope, group) => {
+    expect(scopedTargetGroup(printers, scope)).toBe(group);
   });
 });

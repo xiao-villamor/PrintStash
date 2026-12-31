@@ -18,6 +18,48 @@ A finished print is reported every few seconds until the next one, on a printer 
 
 [Run matching tests](../../backend/tests/integration/modules/printing/test_run_matching.py) compare every rule's decision with the one taken over the whole history. [Run identity tests](../../backend/tests/integration/modules/printing/printer_hub/test_run_identity.py), [spool accounting tests](../../backend/tests/integration/modules/printing/printer_hub/test_spool_consumption.py) and [provider contract tests](../../backend/tests/contract/modules/printing/test_printer_hub.py) cover these distinctions.
 
+## Distinguish the time of a print from the time of a report
+
+The first report may describe a print already under way. A completion may
+arrive hours after a disconnect. Keep both timestamps for the operator and
+record separately whether each one identifies the corresponding event.
+An acknowledged start or a transition from idle can establish the start.
+An observed finish or a complete history record can establish the end.
+The [job](../../backend/app/db/models/printing.py) exposes a usable interval
+only when both endpoints are known and the finish follows the start.
+
+For completed prints, prefer a measurement, including zero, then a reliable
+interval, then the slicer estimate. For a print that stopped during an
+outage, [costing](../../backend/app/modules/printing/production_costing.py)
+uses the last observation to avoid billing the outage. Keep this evidence
+on the individual attempt when retrying. Older attempts without a decision
+retain their original accounting. [Integration tests](../../backend/tests/integration/modules/printing/printer_hub/test_print_time_evidence.py)
+compare the job, attempt, printer care and statistics for the same run.
+
+## Separate dispatch failures from printed work
+
+A rejected transfer can be retried without ever starting a physical print.
+The [print projection](../../backend/app/modules/analytics/layout.py) keeps
+one row per job. A dispatch end without a print state records dispatch
+activity alone. Without either value the row represents a deletion. This
+keeps [retry counts](../../backend/tests/integration/modules/analytics/test_metric_reads.py)
+out of physical print totals while preserving the previous destinations
+in the operational history.
+
+Only an explicit provider diagnosis establishes a failure category. A
+Klipper shutdown reporting `Command request` can follow an operator stop,
+so [classification](../../backend/app/modules/printing/failure_categories.py)
+leaves that case unknown. The [provider examples](../../backend/tests/unit/modules/printing/test_failure_categories.py)
+distinguish it from a firmware fault.
+
+[Statistics](../../backend/app/modules/analytics/metric_reads.py) bound
+open maintenance and observation intervals at the time of the read. A
+correction can arrive before the analytics projection updates. The
+[refresh hook](../../frontend/src/components/statistics/use-analytics-refresh.ts)
+groups bursts of projection notifications before reading again so the
+[history panel](../../frontend/src/components/__tests__/printer-print-history.test.tsx)
+eventually shows the revised totals.
+
 ## Keep live evidence scoped to its source
 
 The initial query can resume a print and expose connection errors. Only the live subscription can establish idle time or a fresh start. Retire callbacks when the subscription ends. PrusaLink and OctoPrint can return normally between polls, so retain the observation across successful poll cycles. A lost connection resets continuity and permits another history request. Reload printer settings on reconnect.

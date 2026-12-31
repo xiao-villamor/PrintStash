@@ -11,7 +11,7 @@ import { downloadAuthenticatedFile, getAssetUrl, getModel, updateModel } from "@
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { useAuth } from "@/lib/auth-context";
 import { usePrinters } from "@/lib/queries";
-import { knownUiText, uiText } from "@/lib/locale";
+import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import {
   formatBytes,
@@ -39,8 +39,8 @@ import { hasPreviewImages, inspectorMeshFiles, opensOnImages } from "./inspector
 import { normalizeRecommendedGcodeFiles } from "@/components/model-detail/presentation";
 import { useRevisionUpdater } from "@/components/model-detail/use-revision-updater";
 import type { FileRead, MetadataRead, ModelRead, PrinterRead } from "@/types";
-import { routingHold } from "@/features/printers/routing-hold";
-import { suggestSendPrinter } from "@/features/printers/suggested-printer";
+import { InspectorPrinterChoice } from "./inspector-printer-choice";
+import { suggestSendPrinter, useDestinationHolds } from "@/features/printers/suggested-printer";
 import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 type PreviewMode = "model" | "images";
@@ -93,9 +93,10 @@ export function InspectorContent({
     item.access.can_print &&
     item.capabilities.can_upload &&
     item.capabilities.accepted_print_formats.includes(selectedFormat);
-  const printer =
-    printers.find((item) => item.id === printerId) ??
-    suggestSendPrinter(printers.filter(receivesFile));
+  const holds = useDestinationHolds(administrator);
+  const chosen = printers.find((item) => item.id === printerId);
+  const suggested = suggestSendPrinter(printers.filter(receivesFile), holds.rows);
+  const printer = chosen ?? suggested;
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState<{ printerId: number | undefined } | null>(null);
   const printerFiles = useQuery({
@@ -182,32 +183,13 @@ export function InspectorContent({
   const canSend =
     canEdit && administrator && (printer ? receivesFile(printer) : printers.some(receivesFile));
   const printerControl = printers.length > 0 && (
-    <label className="library-inspector-printer">
-      <span>{uiText("Printer")}</span>
-      <select
-        value={printer?.id ?? ""}
-        disabled={!administrator || printersQuery.isError}
-        aria-label={uiText("Printer for printing and logging")}
-        onChange={(event) => setPrinterId(Number(event.target.value))}
-      >
-        {!printer && (
-          <option value="" disabled>
-            {uiText("Choose printer")}
-          </option>
-        )}
-        {printers.map((item) => (
-          <option key={item.id} value={item.id}>
-            {[
-              item.name,
-              item.status === "ready" ? null : knownUiText(item.status),
-              routingHold(item),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </option>
-        ))}
-      </select>
-    </label>
+    <InspectorPrinterChoice
+      printers={printers}
+      value={printer?.id}
+      rows={holds.rows}
+      disabled={!administrator || printersQuery.isError}
+      onChange={setPrinterId}
+    />
   );
 
   async function saveDescription(reviewedBase?: ModelRead) {
@@ -490,7 +472,7 @@ export function InspectorContent({
                 <Button
                   size="sm"
                   className="flex-1"
-                  onClick={() => setSending({ printerId: printer?.id })}
+                  onClick={() => setSending({ printerId: (holds.settled ? printer : chosen)?.id })}
                 >
                   <Printer3D className="size-4 shrink-0" aria-hidden />
                   {uiText("Send to printer")}

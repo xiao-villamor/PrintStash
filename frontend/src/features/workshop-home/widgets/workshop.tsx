@@ -205,7 +205,6 @@ function monthFigures(
     },
     {
       label: t("Filament used"),
-      // Statistics reads the month's filament the same way, so both screens agree.
       value: month.total_filament_g === null ? null : weightText(month.total_filament_g / 1000),
       change: null,
       better: "neither",

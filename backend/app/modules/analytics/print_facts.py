@@ -73,13 +73,14 @@ class DashboardPrint(NamedTuple):
     estimated_time_s: int | None
     started_at: datetime | None
     finished_at: datetime | None
+    elapsed_known: bool
 
     @property
     def observed_duration_s(self) -> int | None:
-        """The recorded duration, else the time from start to finish of a print."""
+        """The recorded duration, else the time between a known start and finish."""
         if self.actual_duration_s is not None:
             return self.actual_duration_s
-        if self.state is not PrintJobState.COMPLETED:
+        if self.state is not PrintJobState.COMPLETED or not self.elapsed_known:
             return None
         return elapsed_seconds(self.started_at, self.finished_at)
 

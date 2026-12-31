@@ -2,7 +2,7 @@
 
 A printer's own prints are the clock. A print counts the time the printer
 measured. A completed print without one counts the time from its start to its
-finish, or its slicer estimate when those two say nothing. One that stopped
+finish when PrintStash knows both, and its slicer estimate otherwise. One that stopped
 early without a measured time counts nothing, because nobody knows how far it
 got. A deleted Model does not take back the hours its prints put on a machine.
 """
@@ -125,10 +125,11 @@ def _print_hours(
     """Hours in total under ``None``, and since each kind of care was last done."""
     completed = col(PrintJob.state) == PrintJobState.COMPLETED
     started_at, finished_at = col(PrintJob.started_at), col(PrintJob.finished_at)
+    known = col(PrintJob.start_time_known) & col(PrintJob.finish_time_known)
     elapsed = cast(extract("epoch", finished_at) - extract("epoch", started_at), Float)
     seconds = func.coalesce(
         col(PrintJob.actual_duration_s),
-        case((completed & (finished_at > started_at), elapsed)),
+        case((completed & known & (finished_at > started_at), elapsed)),
         case((completed, col(Metadata.estimated_time_s))),
         0,
     )

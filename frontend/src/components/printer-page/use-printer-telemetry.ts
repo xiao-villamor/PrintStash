@@ -13,7 +13,7 @@ import { startsAnotherPrint, tellsPrintsApart, type PrintStats } from "./printer
 
 /**
  * `waiting` has heard nothing yet. `silent` hears the server, which has no report of the
- * printer to give. `lost` knew the state, and does not any more.
+ * printer to give. `lost` knew the state, and does not any more. Only a report ends it.
  */
 export type TelemetryState = "waiting" | "silent" | "live" | "lost" | "offline";
 
@@ -57,15 +57,17 @@ export function usePrinterTelemetry(printer: PrinterRead | null) {
   }, []);
 
   const serverAlive = useCallback(
-    () =>
-      setState((previous) => (previous === "waiting" || previous === "lost" ? "silent" : previous)),
+    () => setState((previous) => (previous === "waiting" ? "silent" : previous)),
     [],
   );
 
   const disconnect = useCallback((next: "lost" | "offline") => {
     connection.current += 1;
     setSnapshot({});
-    setState((previous) => (next === "lost" && previous === "waiting" ? "waiting" : next));
+    setState((previous) => {
+      const neverKnown = previous === "waiting" || previous === "silent";
+      return next === "lost" && neverKnown ? "waiting" : next;
+    });
   }, []);
 
   const forgetHeaters = useCallback(() => setObserved(emptyHeaterHistory), []);

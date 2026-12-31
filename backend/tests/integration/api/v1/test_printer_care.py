@@ -110,6 +110,24 @@ class TestPrintHours:
                 id="finished-as-observed",
             ),
             pytest.param(
+                {
+                    "hours": None,
+                    "started_at": ENDED - timedelta(hours=48),
+                    "start_time_known": False,
+                },
+                5,
+                id="first-seen-under-way",
+            ),
+            pytest.param(
+                {
+                    "hours": None,
+                    "started_at": ENDED - timedelta(hours=48),
+                    "finish_time_known": False,
+                },
+                5,
+                id="end-heard-late",
+            ),
+            pytest.param(
                 {"hours": 1, "started_at": ENDED - timedelta(hours=2)},
                 1,
                 id="measured-over-observed",

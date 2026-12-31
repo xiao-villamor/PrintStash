@@ -337,6 +337,7 @@ export function aPrintJob(override?: Partial<PrintJobRead>): PrintJobRead {
     state: "queued",
     is_print: !["queued", "uploading"].includes(override?.state ?? "queued"),
     progress: 0,
+    elapsed_known: override?.started_at != null && override.finished_at != null,
     source: "vault",
     external_display_name: null,
     external_task_id: null,

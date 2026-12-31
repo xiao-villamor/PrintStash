@@ -28,6 +28,7 @@ import { clearLogin } from "@/lib/auth-store";
 import { ApiError } from "@/lib/errors";
 import { storeLogin } from "@/lib/auth";
 import { aMaterialSlot, aRevision, aPrinter, aMetadata, aSpool } from "@/test-support/factories";
+import { aFleetRow, aFleetSummary } from "@/test-support/fleet-summary";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import type { FailedDestination } from "@/lib/api/fleet";
 import { queryKeys } from "@/lib/query-client";
@@ -88,6 +89,7 @@ const queuedJob: PrintJobRead = {
   state: "queued",
   is_print: false,
   progress: 0,
+  elapsed_known: false,
   source: "vault",
   external_display_name: null,
   external_task_id: null,
@@ -251,6 +253,10 @@ function renderPanel({
   });
   if (plates !== undefined) client.setQueryData(["gcode-plates", 42], { plates });
   client.setQueryData(queryKeys.printers, printers);
+  client.setQueryData(
+    queryKeys.fleetSummary,
+    aFleetSummary(printers.map((item) => aFleetRow(item))),
+  );
   for (const state of materialStates) {
     client.setQueryData(["printers", state.printer_id, "material-state"], state);
   }
@@ -893,7 +899,6 @@ describe("SendToQueue", () => {
   it("refreshes fleet projections after a queue command", async () => {
     const app = renderPanel();
     app.client.setQueryData(queryKeys.fleetQueue, []);
-    app.client.setQueryData(queryKeys.fleetSummary, {});
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /Send to printer/ }));
     await user.click(screen.getByRole("radio", { name: "Add to queue" }));
@@ -1276,6 +1281,7 @@ describe("SendToQueue", () => {
     "stock_shortage",
     "printer_not_ready",
     "printer_busy",
+    "bed_release_required",
     "printer_did_not_answer",
     "printer_file_not_visible",
     "printer_file_list_too_large",
@@ -1413,12 +1419,33 @@ describe("SendToQueue", () => {
   });
 
   it.each([
-    { code: "printer_not_ready", nextProof: "a", needsReview: false },
-    { code: "printer_not_ready", nextProof: "b", needsReview: true },
-    { code: "material_mismatch_confirmation_required", nextProof: "b", needsReview: true },
+    {
+      code: "printer_not_ready",
+      nextProof: "a",
+      needsReview: false,
+      advice: /the printer is not ready/i,
+    },
+    {
+      code: "printer_not_ready",
+      nextProof: "b",
+      needsReview: true,
+      advice: /the printer is not ready/i,
+    },
+    {
+      code: "bed_release_required",
+      nextProof: "a",
+      needsReview: false,
+      advice: /take the finished part off the bed/i,
+    },
+    {
+      code: "material_mismatch_confirmation_required",
+      nextProof: "b",
+      needsReview: true,
+      advice: /review the machine, material or nozzle mismatch/i,
+    },
   ])(
     "rechecks the reviewed proof after $code with proof $nextProof",
-    async ({ code, nextProof, needsReview }) => {
+    async ({ code, nextProof, needsReview, advice }) => {
       let proof = "a".repeat(64);
       checkFleetCompatibility.mockImplementation(async (file_id) => ({
         file_id,
@@ -1447,11 +1474,12 @@ describe("SendToQueue", () => {
       await userEvent.click(await screen.findByRole("button", { name: "Print anyway" }));
       await waitFor(() => expect(sendToPrinter).toHaveBeenCalledTimes(1));
 
-      const advice =
-        code === "material_mismatch_confirmation_required"
-          ? /review the machine, material or nozzle mismatch/i
-          : /the printer is not ready/i;
       expect(await screen.findByText(advice)).toBeVisible();
+      expect(
+        screen.queryByText(/check the printer and queue before sending to this destination/i),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Destination" })).toHaveTextContent("Farm printer");
+      expect(screen.getByRole("button", { name: "Spool" })).toHaveTextContent("PLA Red");
       proof = nextProof.repeat(64);
       await waitFor(() => expect(send).toBeEnabled());
       await userEvent.click(send);

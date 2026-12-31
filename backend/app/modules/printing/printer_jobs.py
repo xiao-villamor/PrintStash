@@ -1391,6 +1391,7 @@ def _mark_dispatch_started(
                 .values(
                     state=PrintJobState.STARTED,
                     started_at=now,
+                    start_time_known=True,
                     error=None,
                     retryable=False,
                     blocked_reason=None,

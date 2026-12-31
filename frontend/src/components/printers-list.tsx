@@ -21,7 +21,7 @@ import { PrinterSettingsReview } from "@/features/printers/settings-review";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { lazy, Suspense, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { OutletChange } from "@/features/printers/energy";
 import {
   FoundCount,
@@ -66,13 +66,13 @@ import { Localized } from "@/components/ui/localized";
 import { useOptionalI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
 import {
-  groupOptionName,
   groupOptionValue,
   printerGroup,
   readFleetScope,
   writeFleetScope,
   type FleetScope,
 } from "@/components/fleet-scope";
+import { FleetGroupSelect } from "@/components/fleet-group-select";
 import { FleetQueuePanel, type FleetQueueView } from "@/components/fleet-panels";
 import { FleetMaintenance } from "@/features/printers/care";
 import { usePrinterArtworkPreference } from "@/lib/printer-card-display";
@@ -143,6 +143,32 @@ function levelsByPrinter(levels: readonly FleetSpoolLevel[]) {
     byPrinter.set(level.printer_id, slots);
   }
   return byPrinter;
+}
+
+function PrinterGroupSection({
+  name,
+  count,
+  children,
+}: {
+  name: string | null;
+  count: number;
+  children: ReactNode;
+}) {
+  const label = name ?? uiText("Ungrouped");
+  return (
+    <section
+      aria-label={label}
+      className="relative w-fit max-w-full rounded-xl border-2 border-dotted border-border-strong bg-card/35 p-3 sm:p-4"
+    >
+      <h2 className="absolute inset-x-3 top-0 -translate-y-1/2 text-xs font-medium">
+        <span className="inline-flex max-w-full items-center gap-1.5 rounded-sm bg-background px-1.5">
+          <span className="min-w-0 truncate">{label}</span>
+          <span className="shrink-0 tabular-nums text-muted-foreground">{formatNumber(count)}</span>
+        </span>
+      </h2>
+      <div className="flex min-w-0 flex-wrap gap-4">{children}</div>
+    </section>
+  );
 }
 
 export function PrintersPage() {
@@ -261,7 +287,6 @@ export function PrintersPage() {
         ),
     [printers, fleetRows, selectedGroup, healthFilter],
   );
-  const printerGroups = useMemo(() => groupPrinters(printers), [printers]);
   const visibleGroups = useMemo(
     () => (grouped ? groupPrinters(visiblePrinters) : []),
     [grouped, visiblePrinters],
@@ -450,27 +475,12 @@ export function PrintersPage() {
                     )}
                     {uiText("Group printers")}
                   </Button>
-                  <select
-                    aria-label={uiText("Group")}
-                    value={selectedGroup ?? ""}
-                    onChange={(event) =>
-                      setScope({ printer: null, group: event.target.value || null })
-                    }
+                  <FleetGroupSelect
+                    printers={printers}
+                    group={selectedGroup}
+                    onChange={setScope}
                     className="min-h-8 w-44 min-w-0 px-2.5 py-1 text-sm text-foreground wrap-anywhere @max-[24rem]/fleet:flex-[1_1_10rem]"
-                  >
-                    <option value="">{uiText("All groups")}</option>
-                    {printerGroups.map(([name]) => (
-                      <option key={groupOptionValue(name)} value={groupOptionValue(name)}>
-                        {name ?? uiText("Ungrouped")}
-                      </option>
-                    ))}
-                    {selectedGroup !== null &&
-                      !printerGroups.some(([name]) => groupOptionValue(name) === selectedGroup) && (
-                        <option value={selectedGroup}>
-                          {groupOptionName(selectedGroup) ?? uiText("Ungrouped")}
-                        </option>
-                      )}
-                  </select>
+                  />
                 </div>
               </section>
             )}
@@ -516,28 +526,15 @@ export function PrintersPage() {
                     />
                   ) : grouped ? (
                     <div className="flex flex-wrap items-start gap-5 pt-2">
-                      {visibleGroups.map(([name, members]) => {
-                        const label = name ?? uiText("Ungrouped");
-                        return (
-                          <section
-                            key={groupOptionValue(name)}
-                            aria-label={label}
-                            className="relative w-fit max-w-full rounded-xl border-2 border-dotted border-border-strong bg-card/35 p-3 sm:p-4"
-                          >
-                            <h2 className="absolute inset-x-3 top-0 -translate-y-1/2 text-xs font-medium">
-                              <span className="inline-flex max-w-full items-center gap-1.5 rounded-sm bg-background px-1.5">
-                                <span className="min-w-0 truncate">{label}</span>
-                                <span className="shrink-0 tabular-nums text-muted-foreground">
-                                  {formatNumber(members.length)}
-                                </span>
-                              </span>
-                            </h2>
-                            <div className="flex min-w-0 flex-wrap gap-4">
-                              {renderCards(members)}
-                            </div>
-                          </section>
-                        );
-                      })}
+                      {visibleGroups.map(([name, members]) => (
+                        <PrinterGroupSection
+                          key={groupOptionValue(name)}
+                          name={name}
+                          count={members.length}
+                        >
+                          {renderCards(members)}
+                        </PrinterGroupSection>
+                      ))}
                     </div>
                   ) : (
                     <div className="grid min-w-0 gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,26rem),1fr))]">

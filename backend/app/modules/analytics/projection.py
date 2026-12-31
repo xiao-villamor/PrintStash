@@ -111,6 +111,9 @@ def _print_fact_source():
             col(PrintJob.requested_by),
             col(PrintJob.created_at),
             col(PrintJob.finished_at),
+            (col(PrintJob.start_time_known) & col(PrintJob.finish_time_known)).label(
+                "elapsed_known"
+            ),
             col(PrintJob.actual_duration_s),
             col(PrintJob.filament_used_g),
             col(PrintJob.progress),

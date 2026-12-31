@@ -22,7 +22,7 @@ from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, column_property
 from sqlmodel import Field, select
 
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.encrypted import EncryptedText
 from app.db.enum_columns import EnumText, enum_check
 
@@ -743,8 +743,30 @@ class PrintJob(SQLModel, table=True):
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
     started_at: Optional[NaiveDatetime] = None
     finished_at: Optional[NaiveDatetime] = None
+    start_time_known: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default="0")
+    )
+    finish_time_known: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default="0")
+    )
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+    @property
+    def elapsed_known(self) -> bool:
+        """Whether the time from start to finish is how long the print took.
+
+        Each flag tells that its time is when the print really began or ended, not
+        when PrintStash heard of it. It is written together with that time. One
+        report that set both times measured nothing.
+        """
+        return (
+            self.start_time_known
+            and self.finish_time_known
+            and self.started_at is not None
+            and self.finished_at is not None
+            and ensure_utc(self.finished_at) > ensure_utc(self.started_at)
+        )
 
 
 class PrinterHistorySync(SQLModel, table=True):

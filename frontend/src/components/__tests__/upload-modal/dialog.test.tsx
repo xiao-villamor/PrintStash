@@ -540,7 +540,7 @@ describe("files chosen in Bulk", () => {
 });
 
 describe("a mixed choice in Bulk", () => {
-  it("keeps the G-code and says what it left out", async () => {
+  it("reports skipped files beside the retained G-code", async () => {
     const user = userEvent.setup({ applyAccept: false });
     const { container } = renderUpload();
     await user.click(mode("Bulk"));

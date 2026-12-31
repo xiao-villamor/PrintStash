@@ -7,7 +7,7 @@ import { Localized } from "@/components/ui/localized";
 import { Printer3D } from "@/components/ui/printer-3d";
 import type { updateFleetJob } from "@/lib/api";
 import { useUiLocale } from "@/lib/i18n";
-import { recordedDate } from "@/features/printers/attempts/presentation";
+import { recordedDate } from "@/features/printers/attempts";
 import { printErrorText } from "@/features/printers/print-error";
 import { upcomingStart, waitsForStart } from "@/features/printers/start-schedule";
 import { knownUiText, uiText } from "@/lib/locale";

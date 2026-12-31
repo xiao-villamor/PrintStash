@@ -162,6 +162,7 @@ def _job_item(
         **context,
         progress=progress,
         is_print=is_print,
+        elapsed_known=job.elapsed_known,
         stock_held=stock_held,
         review=review["review"] if review is not None else None,
         can_review=review is not None and review["can_review"],

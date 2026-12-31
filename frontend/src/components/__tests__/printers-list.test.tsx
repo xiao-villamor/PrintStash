@@ -806,6 +806,10 @@ describe("PrinterSetupForm", () => {
 });
 
 describe("The scope of the queue", () => {
+  beforeAll(async () => {
+    await import("@/components/fleet-add-job");
+  });
+
   const farm = [
     makePrinter({ id: 1, name: "Sidewinder", group: "F31-A", status: "ready", is_default: true }),
     makePrinter({ id: 2, name: "P2S", group: "F31-B", status: "ready" }),

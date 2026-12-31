@@ -598,7 +598,6 @@ export function catalogList(
           key,
           ...thermalName(row, ctx),
           value: deviation.value,
-          // A mean distance from the target has no direction.
           shown: celsius(deviation.value),
           note: uiText("{count} prints", { count: deviation.n }),
           href: null,

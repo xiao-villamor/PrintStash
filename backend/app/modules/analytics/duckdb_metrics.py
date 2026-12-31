@@ -410,10 +410,9 @@ def _bind_scope(
     )
 
 
-# The SQL form of ``DashboardPrint.observed_duration_s``.
 _OBSERVED_SECONDS = """
     coalesce(p.actual_duration_s, CASE
-        WHEN p.state = 'completed' AND p.finished_at > p.started_at
+        WHEN p.state = 'completed' AND p.elapsed_known AND p.finished_at > p.started_at
         THEN floor(epoch(p.finished_at - p.started_at))::BIGINT
     END)
 """

@@ -39,9 +39,8 @@ import {
   remoteFileName,
 } from "@/features/printers/artifact-identity";
 import { PrinterFileDownload, PrintTimelapse } from "@/features/printers/bambu";
-import { AttemptHistoryAction } from "@/features/printers/attempts";
+import { AttemptHistoryAction, printDuration } from "@/features/printers/attempts";
 import { PastFailureAlerts } from "@/features/printers/failure-alerts";
-import { printDuration } from "@/features/printers/print-duration";
 import {
   finishPhotoOf,
   OUTCOME_LABELS,

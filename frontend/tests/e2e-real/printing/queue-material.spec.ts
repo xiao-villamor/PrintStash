@@ -100,7 +100,7 @@ test.describe("queue material", () => {
     expect(await jobs(shop)).toHaveLength(3);
   });
 
-  test("a mismatch and a group in maintenance are told before the print is due", async ({
+  test("the queue explains material conflicts or group maintenance before dispatch", async ({
     site,
   }, info) => {
     const shop = await openWorkshop(site, ["--print-seconds=3"], { group: "Rack" });

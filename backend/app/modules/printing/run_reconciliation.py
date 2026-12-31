@@ -174,6 +174,11 @@ class RunMemory:
             return None
         return cached[1]
 
+    def saw_it_idle(self, printer_id: int) -> bool:
+        """Whether this connection last heard that nothing was printing."""
+        previous = self.last_writes.get(printer_id)
+        return previous is not None and previous.state not in ("printing", "paused")
+
     def just_printed_out(self, printer_id: int, print_stats: dict[str, object]) -> bool:
         """Whether this report is the first to say every layer is done."""
         previous = self.last_writes.get(printer_id)
@@ -441,6 +446,7 @@ def _reconcile_report(
         usage,
         pending_start=pending_start,
         watched_live=watched_live,
+        saw_it_begin=memory.saw_it_idle(report.printer_id),
         printed_out=memory.just_printed_out(report.printer_id, print_stats),
         pause_asked=report.state == "paused"
         and memory.take_asked_pause(report.printer_id),
@@ -457,7 +463,9 @@ def _reopen(session: Session, vanished: PrintJob, report: RunReport) -> PrintJob
     assert job is not None
     stopped = run_continuity.stood_still(job, report, production_costing.last_seen(job))
     production_costing.leave_out(job, stopped)
+    production_costing.forget_last_seen(job)
     job.finished_at = None
+    job.finish_time_known = False
     job.actual_duration_s = None
     job.error = None
     production_costing.restore_launch_cost(job)
@@ -809,6 +817,7 @@ def _withdraw_provisional_start(
             .values(
                 state=PrintJobState.STARTED,
                 started_at=PrintJob.start_confirmed_at,
+                start_time_known=True,
                 progress=0.0,
                 updated_at=utcnow(),
             )
@@ -891,8 +900,7 @@ def _stage_disappeared_jobs(
         PRINT_JOB.enter(job, PrintJobState.FAILED)
         job.error = PROVIDER_JOB_DISAPPEARED
         job.finished_at = now
-        if printer is not None and printer.provider is PrinterProvider.BAMBU_LAN:
-            production_costing.remember_last_seen(job)
+        production_costing.remember_last_seen(job)
         job.updated_at = now
         production_costing.finish_job_cost(job)
         production_attempts.record(
@@ -954,6 +962,7 @@ def _apply_report(
     *,
     pending_start: PendingStart | None,
     watched_live: bool,
+    saw_it_begin: bool,
     printed_out: bool,
     pause_asked: bool,
 ) -> ReconciledJob:
@@ -975,14 +984,21 @@ def _apply_report(
     changed |= _enter_state(session, job, new_state, printer, print_stats)
     if was_printing and new_state is PrintJobState.PAUSED:
         needs_you.paused(session, job, print_stats, asked=pause_asked)
-    changed |= _advance_progress(job, new_state, progress)
+    changed |= _advance_progress(job, new_state, progress, saw_it_begin=saw_it_begin)
     changed |= feed_changes.observe(session, job, print_stats)
     just_finished = new_state in _FINISHED_JOB_STATES and job.finished_at is None
     if just_finished:
         changed = True
+        now = utcnow()
+        told = None if watched_live else _counted_end(job, report)
         job.finished_at = (
-            utcnow() if watched_live else _unwatched_end(job, report, last_seen)
+            now if told is None else min(now, max(told, ensure_utc(last_seen)))
         )
+        job.finish_time_known = watched_live or told == job.finished_at
+        if job.finish_time_known:
+            production_costing.forget_last_seen(job)
+        else:
+            production_costing.remember_last_seen(job)
         if new_state is PrintJobState.FAILED and job.dispatch_claimed_at is not None:
             job.retryable = True
     if report.moonraker and _began_just_now(job):
@@ -1050,22 +1066,20 @@ def _apply_report(
     )
 
 
-def _unwatched_end(job: PrintJob, report: RunReport, last_seen: datetime) -> datetime:
-    """When a print ended that this connection did not watch.
+def _counted_end(job: PrintJob, report: RunReport) -> datetime | None:
+    """When a print that nobody watched ended, by the time its printer counted.
 
     Moonraker still tells how long the print took, pauses included. Counted from the
     start on this server's clock, it does not depend on the hour the printer shows.
     """
-    now = utcnow()
     if (
         not report.moonraker
         or job.started_at is None
         or report.total_duration is None
         or report.total_duration <= 0
     ):
-        return now
-    ended = ensure_utc(job.started_at) + timedelta(seconds=report.total_duration)
-    return min(now, max(ended, ensure_utc(last_seen)))
+        return None
+    return ensure_utc(job.started_at) + timedelta(seconds=report.total_duration)
 
 
 def _fill_reported_fields(job: PrintJob, print_stats: dict[str, object]) -> bool:
@@ -1189,7 +1203,9 @@ def _enter_state(
     return True
 
 
-def _advance_progress(job: PrintJob, new_state: PrintJobState, progress: float) -> bool:
+def _advance_progress(
+    job: PrintJob, new_state: PrintJobState, progress: float, *, saw_it_begin: bool
+) -> bool:
     changed = False
     if (
         new_state in (PrintJobState.FAILED, PrintJobState.CANCELLED)
@@ -1203,6 +1219,7 @@ def _advance_progress(job: PrintJob, new_state: PrintJobState, progress: float) 
         changed = True
     if new_state in OBSERVED_ACTIVE_JOB_STATES and job.started_at is None:
         job.started_at = utcnow()
+        job.start_time_known = saw_it_begin
         changed = True
     return changed
 

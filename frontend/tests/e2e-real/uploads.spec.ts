@@ -349,7 +349,7 @@ test.describe("uploads", () => {
     expect(thumbnailResponses.length).toBeGreaterThanOrEqual(3);
   });
 
-  test("bulk upload turns plain and binary G-codes into independent Models", async ({ page }) => {
+  test("bulk upload turns mixed G-code formats into independent Models", async ({ page }) => {
     const collection = `e2e-gcodes-${Date.now()}`;
     const names = ["left", "middle", "right"].map((part) => `${collection}-${part}`);
     const [left, middle, right] = names;

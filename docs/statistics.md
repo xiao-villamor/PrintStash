@@ -98,10 +98,18 @@ the proposed change before saving a correction. Previous revisions remain
 available.
 
 When calculating machine cost for a newly completed print, PrintStash uses
-the printer’s recorded duration first. If that is missing, it uses elapsed
-time from the recorded start and finish, then the slicer’s estimate. The
-receipt marks a time calculated from timestamps as estimated. Updating
-PrintStash leaves existing closed receipts unchanged.
+the printer’s recorded duration first, even when it is zero. Otherwise it
+uses elapsed time if both ends of the run are known, then the slicer’s
+estimate. The receipt marks a time calculated from timestamps as estimated.
+Updating PrintStash leaves existing closed receipts unchanged.
+
+For example, a printer may finish while disconnected. If all PrintStash
+knows is when the printer came back online, that report cannot tell you
+how long it printed. The same applies if PrintStash first saw a print
+partway through. You can still see the timestamps in the history. Without
+a measurement or a reliable interval, the duration appears as **Not
+recorded**. Older jobs may lack the information needed to tell whether
+PrintStash saw both events.
 
 If G-code analysis finishes later, PrintStash can fill in missing material
 estimates from the same file revision and plate using the original rates.

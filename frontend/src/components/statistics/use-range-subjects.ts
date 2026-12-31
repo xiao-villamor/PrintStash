@@ -27,7 +27,6 @@ function distinct(subjects: readonly Subject[]) {
   return [...known.values()];
 }
 
-/** The groups of a report that it can name; one removed since has no name. */
 function named(read: Read, key: "printer_id" | "collection_id", table: "printers" | "collections") {
   const { rows, labels } = reported(read);
   return rows.flatMap((row): Subject[] => {

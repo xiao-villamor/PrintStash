@@ -112,7 +112,8 @@ class TestConnectedPrinterCosting:
             "estimated": False,
         }
 
-    def test_charges_a_completed_print_for_the_time_it_was_seen_printing(
+    @pytest.mark.asyncio
+    async def test_charges_a_completed_print_for_the_time_it_was_seen_printing(
         self, db_session: Session, hub
     ) -> None:
         profile = build_printer_profile(db_session, expenses=_EXPENSES)
@@ -134,7 +135,11 @@ class TestConnectedPrinterCosting:
         db_session.add(job)
         db_session.commit()
 
-        hub._sync_active_job_db(printer.id, "complete", job.remote_filename, 1, {})
+        for state in ("printing", "complete"):
+            await hub._handle_status(
+                printer.id,
+                {"print_stats": {"state": state, "filename": job.remote_filename}},
+            )
 
         db_session.refresh(job)
         attempt = db_session.exec(

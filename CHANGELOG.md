@@ -4,6 +4,8 @@
 
 **After updating, PrintStash rebuilds print analytics once.** Some statistics
 panels may be unavailable while the rebuild runs. Your print history is preserved.
+For older prints without a measured duration or reliable start and finish times,
+the history may now show **Not recorded**. Closed receipts stay unchanged.
 
 ### Added
 
@@ -112,7 +114,7 @@ panels may be unavailable while the rebuild runs. Your print history is preserve
 - **Covers.** A Model keeps a valid cover when the file it came from is moved to Trash and restored.
 - **Print history.** PrintStash recognizes the last movements after an OctoPrint completion so they do not count as another print. You can find photos from dismissed failure alerts on the corresponding job.
 - **Print queue.** Direct starts respect bed release. The queue keeps the selected destination, shows the full batch size and explains maintenance waits and earlier dispatch failures.
-- **Statistics.** Completed prints use observed elapsed time before slicer estimates. Small filament amounts are easier to compare, and the utilization and maintenance panels handle the full history.
+- **Statistics.** Completed prints use measured time first, then a reliable start and finish, then the slicer estimate. Time spent waiting to reconnect after a print ends no longer counts as printing. Small filament amounts are easier to compare, and the utilization and maintenance panels handle the full history.
 - **Files sent to a printer.** They read **Sent to printer** in the history, not as a print.
 - **Cancelled prints.** A print cancelled right after it starts is recorded once. Duplicates already in the history stay there.
 - **Silent printers.** When updates stop, the printer page shows the age of the last reading after about 20 seconds during an active or paused print, or two minutes when idle.

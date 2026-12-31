@@ -386,6 +386,7 @@ class TestCreateManualPrintJob:
         receipt = response.json()
         [saved] = client.get(url, headers=auth_headers).json()
         assert saved["id"] == receipt["id"]
+        assert receipt["elapsed_known"] is saved["elapsed_known"] is True
         attempt = db_session.exec(
             select(ProductionAttempt).where(ProductionAttempt.job_id == receipt["id"])
         ).one()

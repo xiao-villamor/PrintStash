@@ -209,6 +209,7 @@ def _copy_job(
     earlier: Sequence[ProductionAttempt] = (),
 ) -> None:
     frozen_material = attempt.material_extraction_state is not None
+    ended_before = attempt.id is not None and attempt.state in TERMINAL
     if not frozen_material:
         attempt.file_id = job.file_id
         attempt.model_id = job.model_id
@@ -234,6 +235,11 @@ def _copy_job(
             attempt.observed_finished_at = _naive_utc(job.finished_at)
     elif job.provider_started_at not in (None, job.started_at):
         attempt.observed_started_at = _naive_utc(job.started_at)
+    if attempt.elapsed_known is not None or not ended_before:
+        told_by_history = (
+            attempt.elapsed_known is True and attempt.provider_finished_at is not None
+        )
+        attempt.elapsed_known = job.elapsed_known or told_by_history
     attempt.actual_duration_s = job.actual_duration_s
     attempt.filament_used_mm = job.filament_used_mm
     attempt.filament_used_g = job.filament_used_g
@@ -244,6 +250,15 @@ def _copy_job(
         attempt.cost = job.cost
         if attempt.production_rates is None:
             attempt.production_rates = deepcopy(job.production_rates)
+    last_seen = (job.production_rates or {}).get("last_seen_printing")
+    if (
+        attempt.production_rates is not None
+        and attempt.production_rates.get("last_seen_printing") != last_seen
+    ):
+        attempt.production_rates = {
+            **attempt.production_rates,
+            "last_seen_printing": last_seen,
+        }
     attempt.production_cost = deepcopy(job.production_cost)
     if job.energy_kwh is not None and not earlier:
         attempt.energy_kwh = job.energy_kwh
@@ -378,6 +393,8 @@ def _merge_history(attempt: ProductionAttempt, run: ProviderRun) -> None:
         attempt.provider_started_at = _naive_utc(run.started_at)
     if run.finished_at is not None:
         attempt.provider_finished_at = _naive_utc(run.finished_at)
+        if not run.cut_short:
+            attempt.elapsed_known = True
     if attempt.provider_job_id is None:
         attempt.provider_job_id = run.run_id
     if attempt.actual_duration_s is None and run.observed_duration_s is not None:
@@ -502,7 +519,9 @@ def retire_for_retry(session: Session, job: PrintJob) -> ProductionAttempt | Non
 
     job.progress = 0.0
     job.started_at = None
+    job.start_time_known = False
     job.finished_at = None
+    job.finish_time_known = False
     job.provider_job_id = None
     job.provider_started_at = None
     job.external_display_name = None
@@ -659,6 +678,7 @@ def historical_attempt(
     """Only frozen evidence survives an upgrade. No modern price or meter is inferred."""
     row = _new_attempt(job, 1, provider)
     _copy_job(row, job, end_observed=True)
+    row.elapsed_known = job.elapsed_known or None
     if job.source == "printer_history":
         row.provider_started_at = _naive_utc(job.provider_started_at or job.started_at)
         row.provider_finished_at = _naive_utc(job.finished_at)

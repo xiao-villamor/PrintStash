@@ -12,7 +12,12 @@ import { isLoggedIn, onAuthChange } from "@/lib/auth-store";
 import { parseApiError } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import type { PrinterSnapshot } from "@/types";
-import { isSnapshotSection, mergeSnapshot, printChanged } from "./printer-snapshot";
+import {
+  isSnapshotSection,
+  mergeSnapshot,
+  printChanged,
+  type PrintStats,
+} from "./printer-snapshot";
 import type { PrinterTelemetry } from "./use-printer-telemetry";
 
 const RECONNECT_MIN_MS = 3_000;
@@ -40,6 +45,20 @@ function watchSilence(onSilence: () => void) {
       stop();
       timer = setTimeout(onSilence, SILENCE_MS);
     },
+  };
+}
+
+function followJobs(printerId: number, refresh: ReturnType<typeof usePrinterResources>["refresh"]) {
+  let lastRead = 0;
+  return (previous: PrintStats | undefined, stats: PrintStats) => {
+    const interval = activePrintState(stats.state) ? FLEET_LIVE_REFRESH_MS : PRINTER_JOBS_STALE_MS;
+    const elapsed = performance.now();
+    const changed = previous !== undefined && printChanged(previous, stats);
+    if (!previous || changed || elapsed - lastRead >= interval) {
+      lastRead = elapsed;
+      void refresh(printerKeys.jobs(printerId));
+    }
+    if (changed) void refresh(printerKeys.detail(printerId));
   };
 }
 
@@ -85,7 +104,7 @@ export function usePrinterConnection(
     let opened = false;
     let failures = 0;
     let latest: PrinterSnapshot = {};
-    let lastJobRead = 0;
+    const jobs = followJobs(printerId, refresh);
 
     function release() {
       silence.stop();
@@ -174,18 +193,7 @@ export function usePrinterConnection(
             latest = msg.type === "snapshot" ? data : mergeSnapshot(latest, data);
             report({ snapshot: latest, reported: data, full: msg.type === "snapshot", at });
             const stats = latest.print_stats;
-            if (data.print_stats && stats?.state) {
-              const interval = activePrintState(stats.state)
-                ? FLEET_LIVE_REFRESH_MS
-                : PRINTER_JOBS_STALE_MS;
-              const elapsed = performance.now();
-              const changed = previous !== undefined && printChanged(previous, stats);
-              if (!previous || changed || elapsed - lastJobRead >= interval) {
-                lastJobRead = elapsed;
-                void refresh(printerKeys.jobs(printerId));
-              }
-              if (changed) void refresh(printerKeys.detail(printerId));
-            }
+            if (data.print_stats && stats?.state) jobs(previous, stats);
           } catch {
             return;
           }

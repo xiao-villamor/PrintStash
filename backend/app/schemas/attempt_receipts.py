@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.db.models.attempt_receipts import ReceiptState
 from app.db.models.types import PrintJobState
@@ -48,7 +48,23 @@ class AttemptRead(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     actual_duration_s: int | None
+    elapsed_known: bool = Field(
+        description="Whether finished_at - started_at is how long it printed."
+    )
     plate_index: int | None
+
+    @field_validator("elapsed_known", mode="before")
+    @classmethod
+    def unrecorded_is_unknown(cls, value: bool | None) -> bool:
+        return value is True
+
+    @model_validator(mode="after")
+    def coincident_times_measure_nothing(self) -> Self:
+        if self.started_at is None or self.finished_at is None:
+            self.elapsed_known = False
+        elif self.finished_at <= self.started_at:
+            self.elapsed_known = False
+        return self
 
 
 class AttemptPage(BaseModel):

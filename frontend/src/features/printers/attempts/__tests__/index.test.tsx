@@ -542,6 +542,43 @@ describe("the duration of an attempt", () => {
     const label = await dialog.findByText("Duration");
     expect(label.parentElement).toHaveTextContent(`Duration${shown}`);
   });
+
+  it.each([
+    {
+      run: "an end noticed two days later",
+      evidence: { elapsed_known: false, actual_duration_s: null },
+      shown: "Not recorded",
+    },
+    {
+      run: "an unwatched end with a measured zero",
+      evidence: { elapsed_known: false, actual_duration_s: 0 },
+      shown: "0s",
+    },
+    {
+      run: "a watched two-day run",
+      evidence: { elapsed_known: true, actual_duration_s: null },
+      shown: "48h 0m",
+    },
+  ])("keeps the dates of $run beside $shown", async ({ evidence, shown }) => {
+    const recorded = {
+      ...attempt,
+      state: "completed" as const,
+      started_at: "2026-12-28T12:00:00Z",
+      finished_at: "2026-12-30T12:00:00Z",
+      ...evidence,
+    };
+    const app = setup({
+      routes: { [`GET ${jobPath}`]: () => json({ items: [recorded], next_cursor: null }) },
+    });
+    const dialog = await app.open();
+
+    await app.user.click(await dialog.findByRole("button", { name: /Attempt 1/ }));
+
+    const label = await dialog.findByText("Duration");
+    expect(label.parentElement).toHaveTextContent(`Duration${shown}`);
+    expect(dialog.getByText("Started").parentElement).toHaveTextContent("Dec 28");
+    expect(dialog.getByText("Finished").parentElement).toHaveTextContent("Dec 30");
+  });
 });
 
 describe("the targets a job tried before", () => {
@@ -563,7 +600,7 @@ describe("the targets a job tried before", () => {
     return within(await screen.findByRole("dialog", { name: "Attempt history" }));
   }
 
-  it("lists each printer with its time and reason beside the starts", async () => {
+  it("lists when each printer failed, with its reason, beside the starts", async () => {
     const dialog = await openWith([attempt]);
     const list = within(await dialog.findByRole("list", { name: "Earlier attempts" }));
     const [first, second] = list.getAllByRole("listitem");

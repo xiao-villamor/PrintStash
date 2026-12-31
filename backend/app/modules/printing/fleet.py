@@ -95,7 +95,7 @@ from app.modules.printing.printer_provider import (
     capabilities_for_provider,
     routing_capabilities,
 )
-from app.modules.printing.production_costing import finish_job_cost
+from app.modules.printing.production_costing import finish_job_cost, remember_last_seen
 from app.schemas.fleet import (
     BatchCreate,
     PrinterRoutingUpdate,
@@ -343,26 +343,6 @@ def _can_take_work(
         capabilities is not None
         and can_schedule_printer(effective_capabilities(printer, capabilities))
         and _idle(session, printer, snapshot)
-    )
-
-
-def could_ever_take(
-    printer: Printer,
-    file_id: int,
-    snapshot: RoutingSnapshot,
-    *,
-    capabilities: CapabilityLookup = capabilities_for_provider,
-) -> bool:
-    """Whether automatic routing may send the file here once the printer is free."""
-    base = routing_capabilities(capabilities, printer.provider)
-    if base is None:
-        return False
-    effective = effective_capabilities(printer, base)
-    artifact_format = snapshot.artifact_formats_by_file.get(file_id)
-    return (
-        can_schedule_printer(effective)
-        and (artifact_format is None or effective.accepts_format(artifact_format))
-        and snapshot.machine_fit(printer.id, file_id) is not MachineFit.OTHER
     )
 
 
@@ -1638,6 +1618,7 @@ def resolve_active_job(
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
     if reached_the_printer:
+        remember_last_seen(job)
         dispatch_leases.hold_bed(session, job, printer, part_left=True)
     if bound_upload:
         dispatch_leases.release_unstarted(session, job)

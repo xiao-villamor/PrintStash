@@ -52,6 +52,8 @@ const completed = aPrintJob({
   printer_id: 4,
   progress: 1,
 });
+/** The printer was out of reach when it ended: its end was noticed two days later. */
+const unwatched = { ...completed, finished_at: "2026-01-03T03:22:00Z", elapsed_known: false };
 const external = aPrintJob({
   id: 6,
   printer_id: 4,
@@ -337,6 +339,35 @@ describe("PrinterRecentRuns", () => {
     expect(run.getByText("The printer integration reported an error.")).toBeVisible();
   });
 
+  it.each([
+    { run: "an unwatched run", job: unwatched, ended_at: "2026-01-03T03:22:00.000Z", shown: "" },
+    {
+      run: "an unwatched run the printer measured at zero",
+      job: { ...unwatched, actual_duration_s: 0 },
+      ended_at: "2026-01-03T03:22:00.000Z",
+      shown: " · 0s",
+    },
+    {
+      run: "a watched run",
+      job: { ...completed, elapsed_known: true },
+      ended_at: "2026-01-01T03:23:06.000Z",
+      shown: " · 1m 6s",
+    },
+  ])("shows the end of $run with no invented duration", ({ job, ended_at, shown }) => {
+    renderApp(
+      <PrinterRecentRuns
+        printerId={4}
+        jobs={[job]}
+        inventory={printerArtifactInventory([file])}
+        jobsHref="/printers/4?tab=jobs"
+      />,
+    );
+
+    const ended = within(screen.getByRole("listitem")).getByRole("time");
+    expect(ended).toHaveAttribute("datetime", ended_at);
+    expect(ended.parentElement?.textContent).toBe(`${ended.textContent}${shown}`);
+  });
+
   it("names a print started at the printer after its file", () => {
     const local = aPrintJob({
       id: 9,
@@ -599,6 +630,46 @@ describe("Printer Jobs", () => {
     const unknown = table.getByRole("row", { name: /Prime tower/ });
     expect(within(timed).getAllByRole("cell").at(-1)).toHaveTextContent("1m 6s");
     expect(within(unknown).getAllByRole("cell").at(-1)).toHaveTextContent("—");
+  });
+
+  it.each([
+    {
+      run: "an unwatched end",
+      job: unwatched,
+      ended_at: "2026-01-03T03:22:00.000Z",
+      cell: "—",
+      detail: "Not recorded",
+    },
+    {
+      run: "a start noticed late",
+      job: { ...completed, started_at: "2026-01-01T03:23:00Z", elapsed_known: false },
+      ended_at: "2026-01-01T03:23:06.000Z",
+      cell: "—",
+      detail: "Not recorded",
+    },
+    {
+      run: "an unwatched end with a measured zero",
+      job: { ...unwatched, actual_duration_s: 0 },
+      ended_at: "2026-01-03T03:22:00.000Z",
+      cell: "0s",
+      detail: "0s",
+    },
+    {
+      run: "a watched run",
+      job: { ...completed, elapsed_known: true },
+      ended_at: "2026-01-01T03:23:06.000Z",
+      cell: "1m 6s",
+      detail: "1m 6s",
+    },
+  ])("shows $cell as the duration of $run", ({ job, ended_at, cell, detail }) => {
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[job]} />);
+
+    const row = within(screen.getByRole("row", { name: /Thermal calibration coupon/ }));
+    expect(row.getAllByRole("cell").at(-1)).toHaveTextContent(cell);
+    const run = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(run.getByText("Duration").parentElement).toHaveTextContent(`Duration${detail}`);
+    const finished = within(run.getByText("Finished").parentElement!).getByRole("time");
+    expect(finished).toHaveAttribute("datetime", ended_at);
   });
 
   it("does not call a run failed when nobody saw how it ended", () => {

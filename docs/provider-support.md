@@ -442,6 +442,14 @@ Bambu `.3mf` files, and refuses them.
 - PrusaLink and OctoPrint feeds are manual in this release, and so are those of a
   Centauri Carbon without a Canvas.
 
+When you send a file from the Library, PrintStash looks for a ready
+printer first, then one that is printing or paused. It skips printers in
+maintenance, printers waiting for a part to be removed and printers that
+are offline or blocked from taking work. If the fleet summary cannot
+confirm a destination, choose one yourself. You can still select a printer
+to upload a file without starting a print. A new reading never replaces a
+choice you made.
+
 **Prepare print** lists the filaments the print needs beside the slots of the
 chosen printer. A sliced 3MF gives the material, color and estimated weight for
 the selected plate. Any other G-code gives the materials and colors listed in
@@ -1751,6 +1759,13 @@ using an `X-Api-Key`. Supported:
 Raw G-code commands and measured filament consumption are not supported.
 The socket reports OctoPrint's brief cancelling state and its print-done,
 cancelled and failed events, so a cancelled print is recorded as cancelled.
+
+The printer can still be moving when OctoPrint reports that a file finished.
+PrintStash records the completion once and waits for the printer to become
+available before starting another job. After a reconnect, the `finishing`
+flag identifies these last moves. If the server omits that flag and the
+connection missed the completion event, the same print can appear twice.
+
 OctoPrint keeps only the latest run of each file and counts a cancel as a
 failure, so history recovers at most one run per file, as completed or failed.
 A failed print shows a reason only when OctoPrint gives an error text.

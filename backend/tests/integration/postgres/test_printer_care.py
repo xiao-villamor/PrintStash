@@ -67,6 +67,16 @@ class TestPrinterCare:
                         started_at=started_at,
                         finished_at=ended,
                     )
+                for unknown in ("start_time_known", "finish_time_known"):
+                    build_print_job(
+                        session,
+                        file,
+                        printer=printer,
+                        state=PrintJobState.COMPLETED,
+                        started_at=ended - timedelta(hours=48),
+                        finished_at=ended,
+                        **{unknown: False},
+                    )
                 for category, days_ago in (("Nozzle", 20), ("nozzle", 5)):
                     build_printer_maintenance_log(
                         session,
@@ -81,8 +91,7 @@ class TestPrinterCare:
 
                 (read,) = care.printers
                 (nozzle,) = read.cares
-                # Two observed prints, then two whose clocks say nothing.
-                observed = 1.5 + 2 * 5
+                observed = 1.5 + 4 * 5
                 assert read.print_hours == pytest.approx(107 + observed, abs=0.001)
                 assert nozzle.print_hours_since == pytest.approx(
                     7 + observed, abs=0.001

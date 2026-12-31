@@ -29,14 +29,13 @@ import { useQueueStart, type QueueRoute } from "@/features/printers/start-schedu
 import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 
-import { knownUiText } from "@/lib/locale";
 import { uiMessage } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "@/lib/link";
-import { ArrowUpRight, Loader2, Send, WifiOff, X } from "lucide-react";
+import { ArrowUpRight, Loader2, Send, WifiOff } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
 
 import {
@@ -79,14 +78,13 @@ import {
   QueuePriorityField,
 } from "@/components/queue-composer";
 import { SlicedPlateField } from "@/components/sliced-plate-field";
-import { routingHold } from "@/features/printers/routing-hold";
-import { openingPrinters } from "@/features/printers/suggested-printer";
+import { SendDestinationField } from "./send-destination-field";
+import { openingPrinters, useDestinationHolds } from "@/features/printers/suggested-printer";
 import { useFailedDestination } from "@/components/use-failed-destination";
 import { FailedDestinationNote } from "@/components/failed-destination";
 import { useElsewhereReview } from "@/components/use-elsewhere-review";
 import { useDraftIdentity } from "./use-draft-identity";
 import { OptionPicker } from "@/components/ui/option-picker";
-import { providerLabel } from "@/lib/printer-providers";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Localized } from "@/components/ui/localized";
@@ -303,6 +301,7 @@ export function SendToButtons({
   const printersQuery = usePrinters({ refetchOnWindowFocus: showSend ? "always" : true });
   const printers = printersQuery.data ?? [];
   const printersLoading = printersQuery.isLoading;
+  const holds = useDestinationHolds(showSend);
   const [selectedPrinterIds, setSelectedPrinterIds] = useState<number[]>([]);
   // Keep successful or uncertain destinations out of a simple retry of the
   // same start action. A new dialog is a separate operator intent.
@@ -346,13 +345,20 @@ export function SendToButtons({
     selectedFile !== null &&
     !printersLoading &&
     !lastFailure.problem &&
+    (preselectPrinterId !== undefined || failed || holds.settled) &&
     (!destination ||
       (!destination.edited &&
         (destination.preselectPrinterId !== preselectPrinterId ||
           destination.fileId !== selectedFile ||
           destination.failedAt !== failedAt)))
   ) {
-    const opening = openingPrinters(availablePrinters, preselectPrinterId, failed, !preparingModel);
+    const opening = openingPrinters(
+      availablePrinters,
+      preselectPrinterId,
+      failed,
+      !preparingModel,
+      holds.rows,
+    );
     setDestination({ preselectPrinterId, fileId: selectedFile, failedAt, edited: false });
     setSelectedPrinterIds(opening.send ? [opening.send.id] : []);
     setQueuePrinterId(opening.queue?.id ?? null);
@@ -1386,114 +1392,27 @@ export function SendToButtons({
                     </>
                   )}
                   {deliveryMode === "send" && printers.length > 0 && (
-                    <div className="space-y-3">
-                      <OptionPicker
-                        multiple
-                        label={uiText("Destination")}
-                        placeholder={uiText("Choose printers")}
-                        searchPlaceholder={uiText("Search printers")}
-                        value={directSelection}
-                        onChange={(ids) => {
-                          directRetryProofs.current.clear();
-                          editDestination();
-                          setSelectedPrinterIds(ids);
-                        }}
-                        disabled={sending}
-                        options={printers.map((printer) => {
-                          const allowed = availablePrinters.some(
-                            (candidate) => candidate.id === printer.id,
-                          );
-                          const capability = !printer.access.can_print
-                            ? uiText("No print access")
-                            : !printer.capabilities.can_upload
-                              ? uiText("Upload unsupported")
-                              : !allowed
-                                ? uiText("Format unsupported")
-                                : printer.capabilities.can_start
-                                  ? uiText("Upload + start")
-                                  : uiText("Upload only");
-                          const verdict = compatibility?.printers.find(
-                            (row) => row.printer_id === printer.id,
-                          )?.verdict;
-                          return {
-                            value: printer.id,
-                            label: printer.name,
-                            description: [
-                              providerLabel(printer),
-                              knownUiText(printer.status),
-                              routingHold(printer),
-                              capability,
-                              verdict ? knownUiText(verdict) : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · "),
-                            disabled:
-                              !allowed ||
-                              (retiredForStart && retiredDirectIds.includes(printer.id)),
-                          };
-                        })}
-                      />
-                      {selectedPrinters.length > 0 && (
-                        <ul className="space-y-2">
-                          {selectedPrinters.map((printer) => (
-                            <li
-                              key={printer.id}
-                              className="flex min-w-0 items-center gap-3 rounded-md border border-border px-3 py-2"
-                            >
-                              <span
-                                aria-hidden
-                                className={`size-2 shrink-0 rounded-full ${printer.status === "ready" ? "bg-success" : "bg-muted-foreground"}`}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <span className="block wrap-anywhere text-sm font-medium">
-                                  {printer.name}
-                                </span>
-                                <span className="block text-xs text-muted-foreground">
-                                  {[
-                                    providerLabel(printer),
-                                    knownUiText(printer.status),
-                                    routingHold(printer),
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </span>
-                                {startPrint && mismatchAdvice(printer)}
-                              </div>
-                              {preparingModel ? (
-                                <Button
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  disabled={sending}
-                                  aria-label={uiText("Remove {value1}", { value1: printer.name })}
-                                  title={uiText("Remove")}
-                                  onClick={() => {
-                                    directRetryProofs.current.delete(printer.id);
-                                    editDestination();
-                                    setSelectedPrinterIds((ids) =>
-                                      ids.filter((id) => id !== printer.id),
-                                    );
-                                  }}
-                                >
-                                  <X className="size-4" aria-hidden />
-                                </Button>
-                              ) : (
-                                <Link
-                                  href={`/printers/${printer.id}`}
-                                  className="shrink-0 text-xs text-muted-foreground hover:underline"
-                                >
-                                  {uiText("Printer details")}
-                                </Link>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      <p className="text-xs leading-relaxed text-muted-foreground">
-                        {uiText(
-                          "Based on the last recorded printer state. Unknown values don't block sending.",
-                        )}
-                      </p>
-                    </div>
+                    <SendDestinationField
+                      printers={printers}
+                      available={availablePrinters}
+                      selected={selectedPrinters}
+                      retiredIds={retiredForStart ? retiredDirectIds : []}
+                      rows={holds.rows}
+                      compatibility={compatibility}
+                      removable={preparingModel}
+                      disabled={sending}
+                      advice={(printer) => startPrint && mismatchAdvice(printer)}
+                      onChange={(ids) => {
+                        directRetryProofs.current.clear();
+                        editDestination();
+                        setSelectedPrinterIds(ids);
+                      }}
+                      onRemove={(id) => {
+                        directRetryProofs.current.delete(id);
+                        editDestination();
+                        setSelectedPrinterIds((ids) => ids.filter((other) => other !== id));
+                      }}
+                    />
                   )}
 
                   {printersLoading && <p role="status">{uiText("Loading printers…")}</p>}

@@ -1939,6 +1939,11 @@
             ],
             "title": "Actual Duration S"
           },
+          "elapsed_known": {
+            "description": "Whether finished_at - started_at is how long it printed.",
+            "title": "Elapsed Known",
+            "type": "boolean"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -2010,6 +2015,7 @@
           "started_at",
           "finished_at",
           "actual_duration_s",
+          "elapsed_known",
           "plate_index"
         ],
         "title": "AttemptRead",
@@ -27966,6 +27972,11 @@
             ],
             "title": "Download Url"
           },
+          "elapsed_known": {
+            "description": "Whether finished_at - started_at is how long it printed.",
+            "title": "Elapsed Known",
+            "type": "boolean"
+          },
           "error": {
             "anyOf": [
               {
@@ -28242,6 +28253,7 @@
           "file_id",
           "remote_filename",
           "state",
+          "elapsed_known",
           "planned_spools",
           "reported_spools",
           "plate_index",
@@ -34343,6 +34355,11 @@
             "title": "Earlier Attempts",
             "type": "array"
           },
+          "elapsed_known": {
+            "description": "Whether finished_at - started_at is how long it printed.",
+            "title": "Elapsed Known",
+            "type": "boolean"
+          },
           "error": {
             "anyOf": [
               {
@@ -34821,6 +34838,7 @@
           "state",
           "is_print",
           "progress",
+          "elapsed_known",
           "source",
           "external_display_name",
           "external_task_id",

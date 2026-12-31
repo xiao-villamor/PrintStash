@@ -147,6 +147,7 @@ class TestPrinterControl:
         db_session.refresh(job)
         assert job.state == PrintJobState.CANCELLED
         assert job.finished_at is not None
+        assert job.finish_time_known
         assert job.production_cost == {
             "currency": "USD",
             "material": 0.5,

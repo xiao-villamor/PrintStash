@@ -482,7 +482,7 @@ def dashboard_print_rows(
                    job.printer_id, job.printer_name,
                    coalesce(job.printer_name, job.recorded_printer_name),
                    job.material_type, job.material_brand, job.estimated_time_s,
-                   job.started_at, job.finished_at
+                   job.started_at, job.finished_at, job.elapsed_known
             FROM print_job AS job
             LEFT JOIN analytics_model AS model ON model.id = job.model_id AND model.present
             LEFT JOIN analytics_collection AS collection

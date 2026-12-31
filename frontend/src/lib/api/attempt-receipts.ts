@@ -13,6 +13,7 @@ export interface ProductionAttempt {
   started_at: string | null;
   finished_at: string | null;
   actual_duration_s: number | null;
+  elapsed_known?: boolean;
   plate_index: number | null;
 }
 

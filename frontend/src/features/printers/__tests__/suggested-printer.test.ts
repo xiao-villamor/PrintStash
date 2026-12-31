@@ -6,7 +6,9 @@ import {
   suggestPrinter,
   suggestSendPrinter,
 } from "@/features/printers/suggested-printer";
+import type { PrinterRead } from "@/types";
 import { aPrinter } from "@/test-support/factories";
+import { aFleetRow, type FleetRow } from "@/test-support/fleet-summary";
 
 const offline = aPrinter({ id: 1, status: "offline" });
 const defaultOffline = aPrinter({ id: 2, status: "offline", is_default: true });
@@ -24,6 +26,9 @@ const paused = aPrinter({ id: 8, status: "paused", is_default: true });
 const unknown = aPrinter({ id: 9, status: "unknown" });
 const faulty = aPrinter({ id: 10, status: "error" });
 
+const rowsOf = (printers: readonly PrinterRead[], holds: Record<number, Partial<FleetRow>> = {}) =>
+  new Map(printers.map((printer) => [printer.id, aFleetRow(printer, holds[printer.id])]));
+
 describe("suggestSendPrinter", () => {
   it.each([
     ["the default when it is ready", [ready, defaultReady], 4],
@@ -39,7 +44,25 @@ describe("suggestSendPrinter", () => {
     ["nothing on a printer that cannot start prints", [blocked], undefined],
     ["nothing without printers", [], undefined],
   ])("proposes %s", (_case, printers, id) => {
-    expect(suggestSendPrinter(printers)?.id).toBe(id);
+    expect(suggestSendPrinter(printers, rowsOf(printers))?.id).toBe(id);
+  });
+
+  it.each([
+    ["maintenance", { maintenance: true }],
+    ["a finished part", { pending_operator_release: true }],
+    ["a stop its own record does not show yet", { drain_mode: true }],
+  ])("passes over a default held by %s", (_case, hold) => {
+    const printers = [defaultReady, printing];
+    expect(suggestSendPrinter(printers, rowsOf(printers, { 4: hold }))?.id).toBe(7);
+    expect(suggestSendPrinter([defaultReady], rowsOf([defaultReady], { 4: hold }))).toBeUndefined();
+  });
+
+  it("proposes nothing before the summary is known", () => {
+    expect(suggestSendPrinter([defaultReady], undefined)).toBeUndefined();
+  });
+
+  it("proposes only printers the summary reports", () => {
+    expect(suggestSendPrinter([defaultReady, ready], rowsOf([ready]))?.id).toBe(3);
   });
 });
 
@@ -54,6 +77,13 @@ describe("suggestPrinter", () => {
     ["the default when none takes jobs", [blocked, drained], 5],
   ])("proposes %s", (_case, printers, id) => {
     expect(suggestPrinter(printers)?.id).toBe(id);
+  });
+
+  it.each([
+    ["a free one before a default in maintenance", [defaultReady, offline], 1],
+    ["the default when all are held", [defaultReady], 4],
+  ])("proposes %s", (_case, printers, id) => {
+    expect(suggestPrinter(printers, rowsOf(printers, { 4: { maintenance: true } }))?.id).toBe(id);
   });
 
   it("proposes nothing without printers", () => {
@@ -92,7 +122,7 @@ describe("openingPrinters", () => {
       undefined,
     ],
   ])("opens on %s", (_case, printers, preselected, failed, mayChoose, send, queue) => {
-    const opening = openingPrinters(printers, preselected, failed, mayChoose);
+    const opening = openingPrinters(printers, preselected, failed, mayChoose, rowsOf(printers));
     expect(opening.send?.id).toBe(send);
     expect(opening.queue?.id).toBe(queue);
   });

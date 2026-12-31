@@ -42,12 +42,12 @@ import {
 } from "@/lib/api";
 import { getFailedDestination, getFocusedFleetJob } from "@/lib/api/fleet";
 import {
-  groupOptionName,
   groupOptionValue,
   printerGroup,
   WHOLE_FLEET,
   type FleetScope,
 } from "@/components/fleet-scope";
+import { FleetGroupSelect } from "@/components/fleet-group-select";
 import { useAuth } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
 import { isDispatchDestination } from "@/lib/printer-providers";
@@ -290,7 +290,6 @@ export function FleetQueuePanel({
   deps,
 }: {
   printers: PrinterRead[];
-  /** What the address narrows the queue to. Without it the panel keeps its own filters. */
   scope?: FleetScope;
   onScopeChange?: (scope: FleetScope) => void;
   initialView?: FleetQueueView;
@@ -449,14 +448,6 @@ export function FleetQueuePanel({
     return destination !== undefined;
   }
 
-  const groups = [
-    ...new Set([
-      ...printers.map((printer) => groupOptionValue(printerGroup(printer))),
-      ...(groupFilter === null ? [] : [groupFilter]),
-    ]),
-  ]
-    .map((value) => ({ value, name: groupOptionName(value) }))
-    .sort((a, b) => (a.name === null ? 1 : b.name === null ? -1 : a.name.localeCompare(b.name)));
   function showPrinterJobs(id: string, view?: FleetQueueView) {
     setScope({ printer: id === "all" ? null : id, group: groupFilter });
     // Toggling a table row only changes the filter. An explicit link to a
@@ -1188,21 +1179,12 @@ export function FleetQueuePanel({
                 </label>
                 <label>
                   {uiText("Group")}
-                  <select
+                  <FleetGroupSelect
                     className={inputClasses}
-                    aria-label={uiText("Group")}
-                    value={groupFilter ?? "all"}
-                    onChange={({ target: { value } }) =>
-                      setScope({ printer: null, group: value === "all" ? null : value })
-                    }
-                  >
-                    <option value="all">{uiText("All groups")}</option>
-                    {groups.map(({ value, name }) => (
-                      <option key={value} value={value}>
-                        {name ?? uiText("Ungrouped")}
-                      </option>
-                    ))}
-                  </select>
+                    printers={printers}
+                    group={groupFilter}
+                    onChange={setScope}
+                  />
                 </label>
                 {canReviewStock && (
                   <Button

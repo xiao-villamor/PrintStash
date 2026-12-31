@@ -678,6 +678,7 @@ def confirm_start(session: Session, job_id: int, requested_at: datetime) -> bool
             started_at=case(
                 (uploading, literal(now, columns.started_at.type)), else_=started_at
             ),
+            start_time_known=uploading | col(PrintJob.start_time_known),
             error=None,
             retryable=False,
             blocked_reason=None,

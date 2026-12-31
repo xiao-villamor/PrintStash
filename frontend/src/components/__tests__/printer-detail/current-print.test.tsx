@@ -1,13 +1,13 @@
 /** The page tells one print from the next, and never presents an old report as the present. */
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrinterDetailPage } from "@/components/printer-detail";
 import { setEventSocketFactory } from "@/lib/events";
-import { aPrinter, aPrintJob } from "@/test-support/factories";
+import { aPrinter, aPrinterFile, aPrintJob } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
-import type { PrinterRead, PrinterSnapshot, PrintJobRead } from "@/types";
+import type { PrinterFileRead, PrinterRead, PrinterSnapshot, PrintJobRead } from "@/types";
 
 class FakeSocket {
   static latest: FakeSocket | null = null;
@@ -52,7 +52,11 @@ function frame(message: {
   act(() => FakeSocket.latest?.onmessage?.({ data: JSON.stringify(message) }));
 }
 
-function renderPrinter(override: Partial<PrinterRead> = {}, jobs: PrintJobRead[] = []) {
+function renderPrinter(
+  override: Partial<PrinterRead> = {},
+  jobs: PrintJobRead[] = [],
+  files: PrinterFileRead[] = [],
+) {
   const printer = aPrinter({ id: 4, name: "Voron", ...override });
   return renderApp(<PrinterDetailPage printerId={4} initialPrinter={printer} />, {
     routes: {
@@ -66,7 +70,7 @@ function renderPrinter(override: Partial<PrinterRead> = {}, jobs: PrintJobRead[]
         alert: null,
       }),
       "GET /api/v1/printers/4/jobs": json(jobs),
-      "GET /api/v1/printers/4/files": json([]),
+      "GET /api/v1/printers/4/files": json(files),
       "GET /api/v1/printers/4/material-state": json({ slots: [], tools: [] }),
       "GET /api/v1/printers/4/console": json([]),
       "GET /api/v1/printers/4/macros": json([]),
@@ -289,6 +293,112 @@ describe("a report that is not current", () => {
     expect(
       currentJob().getByText(/Last job · Extrusion Test · Completed · Run #431/),
     ).toBeVisible();
+    page.unmount();
+  });
+
+  describe("after the connection to the server was lost", () => {
+    const STANDBY = reported({ state: "standby" });
+
+    async function hearOnlyTheServer(heartbeats: number) {
+      act(() => FakeSocket.latest?.onclose?.());
+      await act(async () => vi.advanceTimersByTimeAsync(3_000));
+      act(() => FakeSocket.latest?.onopen?.());
+      await stayAlive(heartbeats * 5);
+    }
+
+    async function openFiles() {
+      const page = renderPrinter({ status: "ready" }, [], [aPrinterFile()]);
+      await settle();
+      fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+      await settle();
+      return page;
+    }
+
+    const start = () => screen.getByRole("button", { name: "Start" });
+    const remove = () => screen.getByRole("button", { name: "Delete" });
+
+    it.each([1, 3])("holds the file controls through %i heartbeats", async (heartbeats) => {
+      const page = await openFiles();
+      frame({ type: "snapshot", data: STANDBY });
+      expect(start()).toBeEnabled();
+      const lost = FakeSocket.latest;
+
+      await hearOnlyTheServer(heartbeats);
+
+      expect(FakeSocket.latest).not.toBe(lost);
+      expect(start()).toBeDisabled();
+      expect(start()).toHaveAccessibleDescription("Waiting for live printer status.");
+      expect(remove()).toBeDisabled();
+      page.unmount();
+    });
+
+    it("offers the file controls again once the printer reports", async () => {
+      const page = await openFiles();
+      frame({ type: "snapshot", data: STANDBY });
+      await hearOnlyTheServer(1);
+
+      frame({ type: "snapshot", data: STANDBY });
+
+      expect(start()).toBeEnabled();
+      expect(remove()).toBeEnabled();
+      page.unmount();
+    });
+
+    it.each([1, 3])("holds an open cancellation through %i heartbeats", async (heartbeats) => {
+      const page = renderPrinter({ status: "printing" });
+      await settle();
+      frame({ type: "snapshot", data: FIRST });
+      fireEvent.click(currentJob().getByRole("button", { name: "Cancel print…" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Cancel this print?" }));
+
+      await hearOnlyTheServer(heartbeats);
+
+      const confirm = dialog.getByRole("button", { name: "Cancel print" });
+      expect(confirm).toBeDisabled();
+      expect(dialog.getByText("Waiting for live printer status.")).toBeVisible();
+      frame({ type: "snapshot", data: FIRST });
+      expect(confirm).toBeEnabled();
+      page.unmount();
+    });
+
+    it("holds the file controls of a printer that was offline before", async () => {
+      const page = await openFiles();
+      frame({ type: "snapshot", data: STANDBY });
+      frame({ type: "offline" });
+
+      await hearOnlyTheServer(1);
+
+      expect(start()).toBeDisabled();
+      expect(remove()).toBeDisabled();
+      page.unmount();
+    });
+
+    it("keeps the file controls of a printer that has not reported yet", async () => {
+      const page = await openFiles();
+      frame({ type: "alive" });
+      expect(start()).toBeEnabled();
+
+      await hearOnlyTheServer(1);
+
+      expect(start()).toBeEnabled();
+      expect(remove()).toBeEnabled();
+      page.unmount();
+    });
+  });
+
+  it("keeps an offline printer offline while only the server is heard", async () => {
+    const page = renderPrinter({ status: "ready" }, [], [aPrinterFile()]);
+    await settle();
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    await settle();
+    frame({ type: "offline" });
+
+    await stayAlive(15);
+
+    expect(heading().getByText("offline")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start" })).toHaveAccessibleDescription(
+      "Printer is offline. Check its address and connection before sending commands.",
+    );
     page.unmount();
   });
 });

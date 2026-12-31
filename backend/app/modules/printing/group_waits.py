@@ -29,7 +29,14 @@ from app.modules.identity import printer_rbac
 from app.modules.printing import fleet, spool_reservations, start_schedule
 from app.modules.printing.kept_printers import KeptPrinters
 from app.modules.printing.maintenance_windows import maintenance_ends
+from app.modules.printing.native_dispatch import effective_capabilities
 from app.modules.printing.printer_fit import RoutingSnapshot
+from app.modules.printing.printer_names import MachineFit
+from app.modules.printing.printer_provider import (
+    can_schedule_printer,
+    capabilities_for_provider,
+    routing_capabilities,
+)
 
 _WAITS_FOR_THE_GROUP = frozenset(
     {None, "no_eligible_printer", fleet.NO_MACHINE_COMPATIBLE_PRINTER}
@@ -83,6 +90,24 @@ def _held_jobs(session: Session, jobs: Sequence[PrintJob]) -> set[int]:
     )
 
 
+def _could_ever_take(
+    printer: Printer,
+    file_id: int,
+    snapshot: RoutingSnapshot,
+) -> bool:
+    """Whether automatic routing may send the file here once the printer is free."""
+    base = routing_capabilities(capabilities_for_provider, printer.provider)
+    if base is None:
+        return False
+    effective = effective_capabilities(printer, base)
+    artifact_format = snapshot.artifact_formats_by_file.get(file_id)
+    return (
+        can_schedule_printer(effective)
+        and (artifact_format is None or effective.accepts_format(artifact_format))
+        and snapshot.machine_fit(printer.id, file_id) is not MachineFit.OTHER
+    )
+
+
 def _earliest_end(
     session: Session,
     job: PrintJob,
@@ -92,7 +117,7 @@ def _earliest_end(
 ) -> datetime | None:
     found: list[datetime] = []
     for printer in routing.printers:
-        if printer.group != job.target_group or not fleet.could_ever_take(
+        if printer.group != job.target_group or not _could_ever_take(
             printer, job.file_id, routing
         ):
             continue

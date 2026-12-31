@@ -1097,7 +1097,22 @@ class TestObservedDuration:
                 {"started_at": _MAR_29, "actual_duration_s": 0}, 0, id="recorded-zero"
             ),
             pytest.param({}, 120, id="no-start"),
-            # One report can set both times at once; that measured nothing.
+            pytest.param(
+                {
+                    "started_at": _MAR_29 - timedelta(hours=48),
+                    "start_time_known": False,
+                },
+                120,
+                id="first-seen-under-way",
+            ),
+            pytest.param(
+                {
+                    "started_at": _MAR_29 - timedelta(hours=48),
+                    "finish_time_known": False,
+                },
+                120,
+                id="end-heard-late",
+            ),
             pytest.param(
                 {"started_at": _MAR_29 + timedelta(hours=1)}, 120, id="instant"
             ),
