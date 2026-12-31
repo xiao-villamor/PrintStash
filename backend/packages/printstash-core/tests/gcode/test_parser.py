@@ -534,6 +534,56 @@ class TestParse:
 
         assert parse(path).filament_weight_g is None
 
+    @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+    @pytest.mark.parametrize("blank", ["", " "], ids=["bare", "trailing-space"])
+    @pytest.mark.parametrize(
+        ("key", "field"),
+        [
+            ("printer_model", "printer_model"),
+            ("printer_settings_id", "printer_model"),
+            ("machine_name", "printer_model"),
+            ("printer_settings_id", "printer_preset_name"),
+            ("estimated printing time (normal mode)", "estimated_time_s"),
+            ("estimated_printing_time", "estimated_time_s"),
+            ("filament_type", "material_type"),
+            ("filament type", "material_type"),
+            ("filament_brand", "material_brand"),
+            ("filament_vendor", "material_brand"),
+            ("filament_settings_id", "material_brand"),
+        ],
+    )
+    def test_an_empty_setting_stays_unknown(
+        self, tmp_path: Path, key: str, field: str, blank: str, newline: str
+    ) -> None:
+        path = tmp_path / "empty-setting.gcode"
+        path.write_bytes(
+            f"; {key} ={blank}{newline}; printer_notes = 2h{newline}".encode()
+        )
+
+        assert getattr(parse(path), field) is None
+
+    def test_an_empty_printer_model_falls_back_to_the_printer_preset(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "empty-model.gcode"
+        path.write_text(
+            "; printer_model = \n; printer_notes = \n; printer_settings_id = Voron 2.4\n"
+        )
+
+        assert parse(path).printer_model == "Voron 2.4"
+
+    @pytest.mark.parametrize("key", ["filament_colour", "filament colour"])
+    def test_an_empty_colour_does_not_read_the_next_line(
+        self, tmp_path: Path, key: str
+    ) -> None:
+        path = tmp_path / "empty-colour.gcode"
+        path.write_text(f"; filament_type = PLA\n; {key} =\nFF0000\n")
+
+        requirements = parse(path).material_requirements
+
+        assert requirements is not None
+        assert requirements[0].color_hex is None
+
     def test_returns_empty_metadata_for_a_missing_file(self, tmp_path: Path) -> None:
         # A queued parse races the library: the artifact can be purged between
         # the job being enqueued and the parse starting.
