@@ -11,6 +11,12 @@ describe("localization assets", () => {
     expect(catalog).toEqual(localeDefinitions.en.messages);
   });
 
+  it("groups shared English key prefixes for compression", () => {
+    const catalog = runInNewContext(englishCatalogModule().replace("export default ", ""));
+    const keys = Object.keys(catalog);
+    expect(keys.find((key, index) => index > 0 && key < keys[index - 1])).toBeUndefined();
+  });
+
   it("stores literal English printer labels once", () => {
     expect(englishCatalogModule().split('"Print speed override"')).toHaveLength(2);
   });
