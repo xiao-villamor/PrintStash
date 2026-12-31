@@ -114,7 +114,7 @@ class TestSourceFileLifecycle:
         make_file,
     ) -> None:
         model = make_model("Linked")
-        linked = _source(make_file, model, "remote.stl", is_external=True)
+        linked = _source(make_file, model, "remote.stl", external=True)
 
         response = client.delete(
             f"/api/v1/models/{model.id}/files/{linked.id}", headers=auth_headers

@@ -94,6 +94,15 @@ def default_lanes() -> dict[LaneName, Lane]:
             scope="global",
             pace=LanePace.RELAXED,
         ),
+        # Short scheduled upkeep, apart from the long maintenance Jobs (scans,
+        # backups, audits, projection) that would otherwise hold its one slot
+        # for an hour.
+        Lane(
+            LaneName.PERIODIC,
+            settings.jobs_periodic_concurrency,
+            scope="global",
+            pace=LanePace.RELAXED,
+        ),
         Lane(
             LaneName.SEARCH,
             settings.jobs_search_concurrency,

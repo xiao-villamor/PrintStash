@@ -5,16 +5,18 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
 from threading import RLock
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.time import ensure_utc, utcnow
+from app.core.topology import shared_runtime, try_lease
+from app.db.affected import affected
 from app.db.models import (
     ArtifactDerivative,
     ArtifactUploadSession,
@@ -34,17 +36,17 @@ from app.modules.administration.runtime_config import (
     activate_config,
     update_storage_provider,
 )
-from app.modules.storage import migration_journal
 from app.modules.storage.capacity import (
     CapacityManager,
     CapacityReservationHandle,
     CapacityResource,
 )
-from app.modules.storage.migration_backup import verify_migration_backup as _backup
+from app.modules.storage.migration_backup import MigrationBackupVerifier
 from app.modules.storage.migration_census import census
 from app.modules.storage.migration_identity import namespace_ref, validate_isolation
 from app.modules.storage.migration_progress import transition
 from app.modules.storage.migration_transfer import validate_destination_limits
+from app.modules.storage.native_upload_receipts import completion_receipt
 from app.modules.storage.storage_backend import generations
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
@@ -65,6 +67,7 @@ from app.modules.storage.storage_providers import (
     parse_provider_config,
     split_provider_config,
 )
+from app.runtime import migration_journal
 from app.runtime.maintenance import (
     activating_storage_configuration,
     allow_retained_destination_destruction,
@@ -77,18 +80,30 @@ from app.runtime.maintenance import (
 from app.schemas.vault_migration import MigrationPolicy
 
 _lock = RLock()
-_retentions: dict[str, AbstractContextManager] = {}
 
 
 @contextmanager
 def _drained_recovery():
-    """Recovery proves authority against a stable catalogue, even on manual retry."""
+    """Recovery proves authority against a stable catalogue, even on manual retry.
+
+    Readers that do not drain refuse the attempt before any evidence is read,
+    so maintenance stays as it was found. Past that point a failure leaves the
+    active side unproven and holds writes.
+    """
+    already_held = restore_in_progress()
     begin_restore_maintenance()
-    try:
-        yield
-    except BaseException:
-        hold_restore_maintenance()
-        raise
+    with ExitStack() as activation:
+        try:
+            activation.enter_context(generations.activation())
+        except TimeoutError:
+            if not already_held:
+                end_restore_maintenance()
+            raise
+        try:
+            yield
+        except BaseException:
+            hold_restore_maintenance()
+            raise
 
 
 def _json(value: object) -> str:
@@ -138,17 +153,18 @@ def _source_config(session: Session) -> str:
     return _json(parse_provider_config(payload).model_dump(mode="json"))
 
 
-def _retain(run_id: str) -> None:
-    if run_id not in _retentions:
-        guard = retain_storage_objects()
-        guard.__enter__()
-        _retentions[run_id] = guard
-
-
-def _release(run_id: str) -> None:
-    guard = _retentions.pop(run_id, None)
-    if guard:
-        guard.__exit__(None, None, None)
+@contextmanager
+def _migration_operation():
+    """Only one control operation or copy batch advances a vault at once."""
+    with _lock:
+        if not shared_runtime():
+            yield
+            return
+        lease = try_lease("migration")
+        if lease is None:
+            raise ValueError("migration_operation_in_progress")
+        with lease:
+            yield
 
 
 def _objects(session: Session, run_id: str) -> list[VaultMigrationObject]:
@@ -194,11 +210,12 @@ class VaultMigrations:
         destination: dict,
         *,
         backup_id: str,
+        verify_backup: MigrationBackupVerifier,
         backup_source_ref: str | None = None,
         actor_id: int | None = None,
         policy: dict | None = None,
     ) -> dict[str, object]:
-        with _lock:
+        with _migration_operation():
             if restore_in_progress():
                 raise ValueError("migration_recovery_required")
             with self.factory.scoped_session() as session:
@@ -207,7 +224,7 @@ class VaultMigrations:
                     for run in session.exec(select(VaultMigrationRun)).all()
                 ):
                     raise ValueError("migration_already_running")
-            backup_summary = _backup(backup_id, backup_source_ref)
+            backup_summary = verify_backup(backup_id, backup_source_ref)
             migration_policy = MigrationPolicy.model_validate(policy or {})
             candidate_config = parse_provider_config(destination)
             candidate = build_configured_backend(candidate_config)
@@ -365,11 +382,7 @@ class VaultMigrations:
             if receipt is None and blob.resource_type == "artifact_upload_staging":
                 upload = session.get(ArtifactUploadSession, blob.resource_id)
                 if upload:
-                    from app.modules.ingestion.artifact_uploads.native_parts import (
-                        NativeMultipartUploadAdapter,
-                    )
-
-                    claimed = NativeMultipartUploadAdapter.completion_receipt(upload)
+                    claimed = completion_receipt(upload)
                     if (
                         claimed
                         and claimed.key == blob.source_key
@@ -466,7 +479,13 @@ class VaultMigrations:
         return self.capacity.reserve(operation_id, resources, durable=True)
 
     def start(self, run_id: str, plan_digest: str) -> dict[str, object]:
-        with _lock, self.factory.scoped_session() as session:
+        # Bridge the first census through the durable baseline. Subsequent
+        # operations read retention from the journal, even after a crash.
+        with (
+            _migration_operation(),
+            retain_storage_objects(),
+            self.factory.scoped_session() as session,
+        ):
             run = self._run(session, run_id)
             if (
                 run.state != "planned"
@@ -479,7 +498,6 @@ class VaultMigrations:
                 or generations.current_epoch() != run.source_epoch
             ):
                 raise ValueError("migration_source_generation_changed")
-            _retain(run.id)
             source = get_bound_backend()
             candidate = build_configured_backend(
                 parse_provider_config(json.loads(run.destination_config))
@@ -508,7 +526,7 @@ class VaultMigrations:
         return self.get(run_id)
 
     def resume(self, run_id: str, *, failed_only: bool = False) -> dict[str, object]:
-        with _lock, self.factory.scoped_session() as session:
+        with _migration_operation(), self.factory.scoped_session() as session:
             run = self._run(session, run_id)
             if restore_in_progress():
                 raise ValueError("migration_recovery_required")
@@ -527,7 +545,6 @@ class VaultMigrations:
                 obj.state = "copied" if obj.destination_receipt else "pending"
                 obj.error_code = None
                 session.add(obj)
-            _retain(run_id)
             transition(session, run, "copying")
             session.commit()
         return self.get(run_id)
@@ -549,7 +566,7 @@ class VaultMigrations:
     def advance(self, run_id: str, *, batch_size: int = 16) -> dict[str, object]:
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
-        with _lock:
+        with _migration_operation():
             try:
                 with self.factory.scoped_session() as session:
                     run = self._run(session, run_id)
@@ -571,12 +588,12 @@ class VaultMigrations:
                     ):
                         candidate.ensure_setup()
                     policy = MigrationPolicy.model_validate_json(run.policy_json)
-                    _retain(run_id)
-                    pending = [
-                        obj.id
-                        for obj in _objects(session, run_id)
-                        if obj.in_final and obj.state not in {"verified", "skipped"}
-                    ][: max(1, min(batch_size, 64))]
+                    pending: list[int] = []
+                    for obj in _objects(session, run_id):
+                        if obj.in_final and obj.state not in {"verified", "skipped"}:
+                            assert obj.id is not None
+                            pending.append(obj.id)
+                    pending = pending[: max(1, min(batch_size, 64))]
                 self._reserve(run_id, candidate)
                 # Default one transfer. Explicit concurrency is bounded; each
                 # transfer owns its session and exact source/destination proof.
@@ -587,7 +604,6 @@ class VaultMigrations:
                     self._reserve(run_id, candidate)
                     ids = pending[offset : offset + policy.concurrency]
                     if policy.concurrency == 1:
-                        assert ids[0] is not None
                         self._copy(run_id, ids[0], source, candidate)
                     else:
                         with ThreadPoolExecutor(max_workers=policy.concurrency) as pool:
@@ -619,16 +635,6 @@ class VaultMigrations:
                         session.commit()
                 raise
         return self.get(run_id)
-
-    def work_pending(self) -> None:
-        with self.factory.scoped_session() as session:
-            ids = [
-                run.id
-                for run in session.exec(select(VaultMigrationRun)).all()
-                if run.state == "copying"
-            ]
-        for run_id in ids:
-            self.advance(run_id, batch_size=4)
 
     def _copy(
         self,
@@ -768,8 +774,10 @@ class VaultMigrations:
             transition(session, self._run(session, run_id), state, **kwargs)
             session.commit()
 
-    def cutover(self, run_id: str) -> dict[str, object]:
-        with _lock:
+    def cutover(
+        self, run_id: str, *, verify_backup: MigrationBackupVerifier
+    ) -> dict[str, object]:
+        with _migration_operation():
             with self.factory.scoped_session() as session:
                 run = self._run(session, run_id)
                 if run.state not in {"copying", "ready", "paused"}:
@@ -816,7 +824,7 @@ class VaultMigrations:
                     objects = [obj for obj in _objects(session, run_id) if obj.in_final]
                     if any(obj.state not in {"verified", "skipped"} for obj in objects):
                         raise ValueError("migration_partial_destination")
-                    _backup(
+                    verify_backup(
                         run.backup_id,
                         run.backup_source_ref,
                         expected_digest=json.loads(run.backup_summary_json)[
@@ -935,7 +943,6 @@ class VaultMigrations:
                 migration_journal.append(
                     {"phase": "complete", "run_id": run_id, "nonce": nonce}
                 )
-                _release(run_id)
                 self.capacity.release("vault-migration:" + run_id)
                 end_restore_maintenance()
             except Exception as exc:
@@ -1011,8 +1018,11 @@ class VaultMigrations:
 
         Missing or conflicting evidence remains in maintenance. A destination
         epoch is never rolled back automatically, including before first write.
+        An unknown run is refused first: it decides nothing about maintenance.
         """
-        with _lock, _drained_recovery(), generations.activation():
+        with self.factory.scoped_session() as session:
+            self._run(session, run_id)
+        with _migration_operation(), _drained_recovery():
             activated = False
             evidence = [
                 event
@@ -1110,7 +1120,6 @@ class VaultMigrations:
                                 obj.destination_receipt = _json(event["receipt"])
                                 obj.state = "copied"
                                 session.add(obj)
-                    _retain(run_id)
                     if run.state != "paused":
                         transition(session, run, "recovery_required")
                         transition(session, run, "paused", retryable=True)
@@ -1143,7 +1152,6 @@ class VaultMigrations:
                     migration_journal.append(
                         {"phase": "complete", "run_id": run_id, "nonce": nonce}
                     )
-                    _release(run_id)
                     self.capacity.release("vault-migration:" + run_id)
                 except Exception:
                     hold_restore_maintenance()
@@ -1154,7 +1162,7 @@ class VaultMigrations:
         return self.get(run_id)
 
     def full_audit(self, run_id: str) -> dict[str, object]:
-        with _lock:
+        with _migration_operation():
             with self.factory.scoped_session() as session:
                 run = self._run(session, run_id)
                 if (
@@ -1175,7 +1183,7 @@ class VaultMigrations:
     def retain(
         self, run_id: str, *, remove_credentials: bool = False
     ) -> dict[str, object]:
-        with _lock, self.factory.scoped_session() as session:
+        with _migration_operation(), self.factory.scoped_session() as session:
             run = self._run(session, run_id)
             if run.state != "active":
                 raise ValueError("migration_destination_not_active")
@@ -1195,10 +1203,11 @@ class VaultMigrations:
         *,
         confirmation: str,
         source: bool,
+        verify_backup: MigrationBackupVerifier,
         backup_id: str | None = None,
         backup_source_ref: str | None = None,
     ) -> dict[str, object]:
-        with _lock:
+        with _migration_operation():
             if confirmation != run_id:
                 raise ValueError("migration_cleanup_confirmation_required")
             with self.factory.scoped_session() as session:
@@ -1217,8 +1226,8 @@ class VaultMigrations:
                         select(ArtifactUploadSession).where(
                             ArtifactUploadSession.destination_ref
                             == run.source_provider_ref,
-                            ArtifactUploadSession.protected_native_id.is_not(None),
-                            ArtifactUploadSession.state.not_in(
+                            col(ArtifactUploadSession.protected_native_id).is_not(None),
+                            col(ArtifactUploadSession.state).not_in(
                                 ["completed", "aborted", "expired"]
                             ),
                         )
@@ -1234,7 +1243,7 @@ class VaultMigrations:
                         or audit["critical_count"]
                     ):
                         raise ValueError("migration_full_audit_required")
-                    _backup(
+                    verify_backup(
                         backup_id or "",
                         backup_source_ref,
                         created_after=run.activated_at,
@@ -1323,7 +1332,6 @@ class VaultMigrations:
                 )
                 session.commit()
                 if not source and not findings:
-                    _release(run_id)
                     migration_journal.append(
                         {
                             "phase": "discarded",
@@ -1348,17 +1356,18 @@ def record_first_destination_write() -> None:
         row = session.get(VaultGeneration, 1)
         if row is None or row.epoch != epoch or row.first_write_at is not None:
             return
-        result = session.execute(
+        recorded = affected(
+            session,
             update(VaultGeneration)
             .where(
-                VaultGeneration.id == 1,
-                VaultGeneration.epoch == epoch,
-                VaultGeneration.first_write_at.is_(None),
+                col(VaultGeneration.id) == 1,
+                col(VaultGeneration.epoch) == epoch,
+                col(VaultGeneration.first_write_at).is_(None),
             )
-            .values(first_write_at=utcnow())
+            .values(first_write_at=utcnow()),
         )
         session.commit()
-        if result.rowcount:
+        if recorded:
             run = session.get(VaultMigrationRun, row.activation_run_id)
             if run is None:
                 raise ValueError("migration_recovery_ambiguous")

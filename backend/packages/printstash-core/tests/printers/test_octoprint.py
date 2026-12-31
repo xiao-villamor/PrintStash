@@ -39,10 +39,12 @@ import pytest
 
 from printstash_core.printers.contracts import PrinterClient
 from printstash_core.printers.models import (
+    CHAMBER_SENSOR,
     OctoPrintConfig,
     PrinterSnapshot,
     ProviderError,
     PrusaLinkConfig,
+    TemperatureSnapshot,
 )
 from printstash_core.printers.octoprint import (
     OCTOPRINT_CAPABILITIES,
@@ -70,8 +72,9 @@ PRINTING_ENVELOPE = {
             "print_stats": {
                 "state": "printing",
                 "filename": "cube.gcode",
-                "message": "Printing",
+                "message": "",
                 "print_duration": 120,
+                "remaining_minutes": None,
             },
             "virtual_sdcard": {"progress": 0.25},
             "heater_bed": {"temperature": 59.5, "target": 60},
@@ -86,6 +89,13 @@ def _client(handler: Any) -> OctoPrintClient:
         OctoPrintConfig("http://octopi.local/", API_KEY),
         transport=httpx.MockTransport(handler),
     )
+
+
+def failing(fault: type[httpx.RequestError]) -> Any:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        raise fault("private upstream detail")
+
+    return handler
 
 
 def printing_client() -> OctoPrintClient:
@@ -179,6 +189,19 @@ class TestQueryStatus:
 
 class TestQuerySnapshot:
     @pytest.mark.asyncio
+    async def test_reads_chamber_from_the_printer_response(self) -> None:
+        seen: list[tuple[str, str]] = []
+        printer = {
+            "temperature": {"chamber": {"actual": 32.5, "target": 40, "offset": 5}}
+        }
+        client = _client(recording(seen, **{"/api/printer": printer}))
+
+        snapshot = await client.query_snapshot()
+
+        assert snapshot.chamber == TemperatureSnapshot(temperature=32.5, target=40)
+        assert sorted(seen) == [("GET", "/api/job"), ("GET", "/api/printer")]
+
+    @pytest.mark.asyncio
     async def test_returns_the_same_reading_as_the_legacy_envelope(self) -> None:
         client = printing_client()
 
@@ -191,6 +214,145 @@ class TestQuerySnapshot:
 
 
 class TestNormalizeStatus:
+    @pytest.mark.parametrize(
+        ("flags", "seconds", "minutes"),
+        [
+            pytest.param({"printing": True}, 61, 2, id="partial-minute"),
+            pytest.param({"printing": True}, 0, 0, id="zero"),
+            pytest.param({"paused": True}, 120, 2, id="paused"),
+            pytest.param({"pausing": True}, 1, 1, id="pausing"),
+        ],
+    )
+    def test_reports_minutes_for_an_active_print(
+        self, flags: dict[str, bool], seconds: int, minutes: int
+    ) -> None:
+        status = OctoPrintClient._normalize_status(
+            {"state": {"flags": flags}}, {"progress": {"printTimeLeft": seconds}}
+        )
+
+        assert status["print_stats"]["remaining_minutes"] == minutes
+
+    @pytest.mark.parametrize(
+        ("chamber", "reading"),
+        [
+            pytest.param({"actual": 0}, TemperatureSnapshot(0), id="actual-zero"),
+            pytest.param({"target": 0}, TemperatureSnapshot(target=0), id="heater-off"),
+            pytest.param(
+                {"actual": 30, "target": True}, TemperatureSnapshot(30), id="bad-target"
+            ),
+            pytest.param(
+                {"actual": "bad", "target": 40},
+                TemperatureSnapshot(target=40),
+                id="bad-actual",
+            ),
+        ],
+    )
+    def test_preserves_known_chamber_values(
+        self, chamber: dict[str, object], reading: TemperatureSnapshot
+    ) -> None:
+        status = OctoPrintClient._normalize_status(
+            {"temperature": {"chamber": chamber}}, {}
+        )
+
+        assert PrinterSnapshot.from_legacy_payload(status).chamber == reading
+
+    @pytest.mark.parametrize(
+        ("flags", "completion", "state"),
+        [
+            pytest.param({}, 0, "standby", id="ready"),
+            pytest.param({}, 100, "complete", id="done"),
+            pytest.param({"error": True}, 25, "error", id="failed"),
+            pytest.param(
+                {"printing": True, "cancelling": True},
+                25,
+                "cancelling",
+                id="cancelling",
+            ),
+        ],
+    )
+    def test_clears_the_countdown_outside_an_active_print(
+        self, flags: dict[str, bool], completion: int, state: str
+    ) -> None:
+        status = OctoPrintClient._normalize_status(
+            {"state": {"flags": flags}},
+            {
+                **PRINTING_JOB,
+                "progress": {"completion": completion, "printTimeLeft": 120},
+            },
+        )
+
+        assert status["print_stats"]["state"] == state
+        assert status["print_stats"]["remaining_minutes"] is None
+
+    @pytest.mark.parametrize(
+        "job",
+        [
+            pytest.param({}, id="absent"),
+            pytest.param({"progress": "bad"}, id="bad-progress"),
+            pytest.param({"progress": {"printTimeLeft": None}}, id="unknown"),
+            pytest.param({"progress": {"printTimeLeft": False}}, id="boolean"),
+            pytest.param({"progress": {"printTimeLeft": -1}}, id="negative"),
+            pytest.param({"progress": {"printTimeLeft": 2**31}}, id="overflow"),
+            pytest.param({"progress": {"printTimeLeft": float("inf")}}, id="nonfinite"),
+        ],
+    )
+    def test_clears_an_unusable_polled_estimate(self, job: dict[str, Any]) -> None:
+        status = OctoPrintClient._normalize_status(PRINTING_PRINTER, job)
+
+        assert status["print_stats"]["remaining_minutes"] is None
+
+    @pytest.mark.parametrize(
+        "flags",
+        [
+            pytest.param({"printing": "false"}, id="string"),
+            pytest.param({"paused": 1}, id="number"),
+            pytest.param({"printing": True, "error": True}, id="error"),
+            pytest.param({"paused": True, "cancelling": True}, id="cancelling"),
+        ],
+    )
+    def test_requires_a_confirmed_active_flag_for_a_countdown(
+        self, flags: dict[str, object]
+    ) -> None:
+        status = OctoPrintClient._normalize_status(
+            {"state": {"flags": flags}}, {"progress": {"printTimeLeft": 60}}
+        )
+
+        assert status["print_stats"]["remaining_minutes"] is None
+
+    @pytest.mark.parametrize(
+        "chamber",
+        [
+            pytest.param("bad", id="wrong-shape"),
+            pytest.param({}, id="empty"),
+            pytest.param({"actual": False, "target": None}, id="boolean"),
+            pytest.param(
+                {"actual": float("nan"), "target": float("inf")}, id="nonfinite"
+            ),
+            pytest.param({"actual": 10**400}, id="overflow"),
+        ],
+    )
+    def test_omits_unusable_chamber_readings(self, chamber: object) -> None:
+        status = OctoPrintClient._normalize_status(
+            {"temperature": {"chamber": chamber}}, {}
+        )
+
+        assert CHAMBER_SENSOR not in status
+
+    @pytest.mark.parametrize(
+        "value", [None, "bad", "NaN", "-inf", float("inf"), True, 10**400]
+    )
+    def test_rejects_unusable_completion(self, value: object) -> None:
+        status = OctoPrintClient._normalize_status(
+            {},
+            {
+                "job": {"file": {"name": "part.gcode"}},
+                "progress": {"completion": value},
+            },
+        )
+
+        assert status["print_stats"]["state"] == "standby"
+        assert status["virtual_sdcard"] == {"progress": None}
+
     def test_falls_back_to_the_files_path_when_it_has_no_name(self) -> None:
         status = OctoPrintClient._normalize_status(
             {}, {"job": {"file": {"path": "folder/cube.gcode"}}}
@@ -242,12 +404,46 @@ class TestNormalizeStatus:
 
 
 class TestFlattenFiles:
+    def test_excludes_files_under_sd_folders(self) -> None:
+        entries = [
+            {
+                "type": "folder",
+                "name": "remote",
+                "origin": "sdcard",
+                "children": [{"name": "card.gcode"}],
+            },
+            {"name": "local.gcode", "origin": "local"},
+            {"name": "old.gcode"},
+        ]
+        files = OctoPrintClient._flatten_files(entries)
+        assert [row["path"] for row in files] == ["local.gcode", "old.gcode"]
+
+    @pytest.mark.parametrize("origin", [None, False, "", "other", [], {}])
+    def test_refuses_an_unknown_storage_origin(self, origin: object) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            OctoPrintClient._flatten_files([{"path": "part.gcode", "origin": origin}])
+        assert failure.value.code == "provider_invalid_response"
+
     def test_lists_a_file_at_the_top_level(self) -> None:
         files = OctoPrintClient._flatten_files(
             [{"name": "cube.gcode", "path": "cube.gcode", "type": "machinecode"}]
         )
 
         assert [item["path"] for item in files] == ["cube.gcode"]
+
+    def test_qualifies_short_names_under_their_parent(self) -> None:
+        part = {"name": "part.gcode"}
+        folder = {"name": "parts", "type": "folder", "children": [part]}
+        files = OctoPrintClient._flatten_files(
+            [
+                part,
+                {"type": "folder", "path": "root/sub", "children": [folder]},
+            ]
+        )
+        assert [row["path"] for row in files] == [
+            "part.gcode",
+            "root/sub/parts/part.gcode",
+        ]
 
     def test_descends_into_a_folder(self) -> None:
         files = OctoPrintClient._flatten_files(
@@ -297,16 +493,6 @@ class TestFlattenFiles:
 
         assert files == []
 
-    def test_skips_an_entry_that_is_not_an_object(self) -> None:
-        assert OctoPrintClient._flatten_files(["a.gcode"]) == []
-
-    def test_skips_a_folder_whose_children_are_the_wrong_shape(self) -> None:
-        files = OctoPrintClient._flatten_files(
-            [{"name": "f", "type": "folder", "children": "broken"}]
-        )
-
-        assert files == []
-
 
 class TestListFiles:
     @pytest.mark.asyncio
@@ -323,12 +509,106 @@ class TestListFiles:
         assert seen == ["http://octopi.local/api/files?recursive=true"]
 
     @pytest.mark.asyncio
-    async def test_returns_nothing_for_an_empty_listing(self) -> None:
-        assert await _client(listing([])).list_files() == []
+    @pytest.mark.parametrize("body", [[], {"files": []}], ids=["bare", "wrapped"])
+    async def test_returns_nothing_for_an_empty_listing(self, body: object) -> None:
+        assert (
+            await _client(lambda _r: httpx.Response(200, json=body)).list_files() == []
+        )
 
     @pytest.mark.asyncio
-    async def test_returns_nothing_when_the_listing_is_the_wrong_shape(self) -> None:
-        assert await _client(listing("unavailable")).list_files() == []
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param(httpx.Response(204), id="no-content"),
+            pytest.param(httpx.Response(206, json={"files": []}), id="partial"),
+            pytest.param(httpx.Response(302, json={"files": []}), id="redirect"),
+            pytest.param(httpx.Response(200, content="null"), id="null"),
+            pytest.param(httpx.Response(200, json={}), id="missing-files"),
+            pytest.param(
+                httpx.Response(200, json={"files": "unavailable"}), id="wrong-shape"
+            ),
+            pytest.param(
+                httpx.Response(200, json={"error": "busy", "files": []}), id="error"
+            ),
+            pytest.param(
+                httpx.Response(200, json={"success": False, "files": []}), id="failed"
+            ),
+            pytest.param(
+                httpx.Response(200, json={"ok": False, "files": []}), id="not-ok"
+            ),
+        ],
+    )
+    async def test_rejects_an_unconfirmed_listing(self, reply: httpx.Response) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            await _client(lambda _r: reply).list_files()
+
+        assert failure.value.code == "provider_invalid_response"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            pytest.param("bad", id="scalar"),
+            pytest.param({}, id="missing-identity"),
+            pytest.param({"name": "a.gcode", "error": "busy"}, id="entry-error"),
+            pytest.param(
+                {"name": "a.gcode", "type": " machinecode "}, id="padded-type"
+            ),
+            pytest.param({"name": "a.gcode", "type": []}, id="invalid-type"),
+            pytest.param({"name": "a.gcode", "type": " "}, id="blank-type"),
+            pytest.param({"name": "a.gcode", "type": None}, id="null-type"),
+            pytest.param({"name": "a.gcode", "path": False}, id="invalid-path"),
+            pytest.param({"name": "a.gcode", "path": ""}, id="empty-path"),
+            pytest.param({"path": "a.gcode", "name": 1}, id="invalid-name"),
+            pytest.param({"name": " "}, id="blank-name"),
+            pytest.param({"path": " / "}, id="root"),
+            pytest.param(
+                {"type": "folder", "children": [{"name": "orphan.gcode"}]},
+                id="unknown-parent",
+            ),
+            pytest.param(
+                {"type": "folder", "name": "", "children": [{"name": "orphan.gcode"}]},
+                id="empty-parent",
+            ),
+            pytest.param({"name": "f", "type": "folder"}, id="missing-children"),
+            pytest.param(
+                {"type": "folder", "children": "broken"}, id="invalid-children"
+            ),
+            pytest.param(
+                {"type": "folder", "children": [{"name": "b.gcode"}, None]},
+                id="bad-child",
+            ),
+            pytest.param(
+                {"name": "a.gcode", "children": [{"name": "b.gcode"}]},
+                id="hidden-children",
+            ),
+        ],
+    )
+    async def test_rejects_an_incomplete_tree(self, entry: object) -> None:
+        client = _client(listing([{"name": "valid.gcode"}, entry]))
+
+        with pytest.raises(OctoPrintError) as failure:
+            await client.list_files()
+
+        assert failure.value.code == "provider_invalid_response"
+
+    @pytest.mark.asyncio
+    async def test_preserves_printable_files_in_a_mixed_tree(self) -> None:
+        nested = {"type": "machinecode", "path": "a/b/last.gcode"}
+        folder = {"type": "folder", "children": [nested]}
+        rows = [
+            {"name": "first.gcode"},
+            {"type": "model", "name": "part.stl"},
+            {"type": "folder", "children": []},
+            {"type": "folder", "children": [folder]},
+        ]
+
+        files = await _client(listing(rows)).list_files()
+
+        assert [(item["path"], item["filename"]) for item in files] == [
+            ("first.gcode", "first.gcode"),
+            ("a/b/last.gcode", "a/b/last.gcode"),
+        ]
 
     @pytest.mark.asyncio
     async def test_reads_a_listing_returned_as_a_bare_array(self) -> None:
@@ -436,6 +716,124 @@ class TestStart:
         assert paths == ["/api/files/local/sub/dir/cube.gcode"]
         assert b'"command":"select"' in bodies[0].replace(b" ", b"")
         assert b'"print":true' in bodies[0].replace(b" ", b"")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("reply", "code"),
+        [
+            pytest.param(
+                httpx.Response(400), "provider_transport_error", id="bad-request"
+            ),
+            pytest.param(
+                httpx.Response(401), "provider_authentication_failed", id="unauthorized"
+            ),
+            pytest.param(
+                httpx.Response(403), "provider_authentication_failed", id="forbidden"
+            ),
+            pytest.param(
+                httpx.Response(404), "provider_endpoint_not_supported", id="not-found"
+            ),
+            pytest.param(httpx.Response(409), "provider_no_active_job", id="conflict"),
+        ],
+    )
+    async def test_preserves_an_explicit_start_refusal(
+        self, reply: httpx.Response, code: str
+    ) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            await _client(lambda _request: reply).start("cube.gcode")
+
+        assert failure.value.code == code
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            pytest.param(httpx.Response(302), id="empty-redirect"),
+            pytest.param(httpx.Response(303, json={}), id="json-redirect"),
+            pytest.param(httpx.Response(307, text="Moved"), id="text-redirect"),
+            pytest.param(httpx.Response(500), id="server-error"),
+            pytest.param(httpx.Response(502), id="bad-gateway"),
+            pytest.param(httpx.Response(503), id="unavailable"),
+            pytest.param(httpx.Response(504), id="gateway-timeout"),
+            pytest.param(httpx.Response(200, text="<html>Proxy</html>"), id="html"),
+            pytest.param(httpx.Response(200, text='{"result":'), id="truncated-json"),
+        ],
+    )
+    async def test_an_unreadable_start_reply_is_uncertain(
+        self, reply: httpx.Response
+    ) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            await _client(lambda _request: reply).start("cube.gcode")
+
+        assert failure.value.code == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("fault", "code"),
+        [
+            (httpx.ConnectError, "provider_transport_error"),
+            (httpx.ConnectTimeout, "provider_timeout"),
+            (httpx.PoolTimeout, "provider_timeout"),
+            (httpx.ProxyError, "provider_transport_error"),
+            (httpx.UnsupportedProtocol, "provider_transport_error"),
+            (httpx.LocalProtocolError, "provider_transport_error"),
+        ],
+        ids=lambda value: value if isinstance(value, str) else value.__name__,
+    )
+    async def test_preserves_failures_before_start_delivery(
+        self, fault: type[httpx.RequestError], code: str
+    ) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            await _client(failing(fault)).start("cube.gcode")
+
+        assert failure.value.code == code
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            httpx.ReadTimeout,
+            httpx.WriteTimeout,
+            httpx.ReadError,
+            httpx.WriteError,
+            httpx.CloseError,
+            httpx.RemoteProtocolError,
+            httpx.DecodingError,
+        ],
+        ids=lambda fault: fault.__name__,
+    )
+    async def test_lost_start_receipt_is_uncertain(
+        self, fault: type[httpx.RequestError]
+    ) -> None:
+        with pytest.raises(OctoPrintError) as failure:
+            await _client(failing(fault)).start("cube.gcode")
+
+        assert failure.value.code == "dispatch_outcome_unknown"
+        assert str(failure.value) == "dispatch_outcome_unknown"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "command", ["pause", "resume", "cancel", "delete_file", "upload"]
+    )
+    async def test_a_lost_reply_to_another_command_keeps_its_own_code(
+        self, tmp_path: Path, command: str
+    ) -> None:
+        source = tmp_path / "cube.gcode"
+        source.write_bytes(b"G28\n")
+        client = _client(failing(httpx.ReadTimeout))
+        calls = {
+            "pause": client.pause,
+            "resume": client.resume,
+            "cancel": client.cancel,
+            "delete_file": lambda: client.delete_file("cube.gcode"),
+            "upload": lambda: client.upload(source, "cube.gcode"),
+        }
+
+        with pytest.raises(OctoPrintError) as failure:
+            await calls[command]()
+
+        assert failure.value.code == "provider_timeout"
 
 
 class TestDeleteFile:
@@ -602,13 +1000,6 @@ class TestSubscribeSnapshots:
 
 
 class TestCapabilities:
-    def test_declares_itself_beta(self) -> None:
-        # `docs/provider-support.md` publishes this level and the UI shows it,
-        # so the two must not drift: the doc says beta because physical-printer
-        # coverage is still expanding, and the UI's "supervise first prints"
-        # warning is driven from here.
-        assert OCTOPRINT_CAPABILITIES.support_level == "beta"
-
     def test_satisfies_the_neutral_printer_protocol(self) -> None:
         client = OctoPrintFactory().build(
             OctoPrintConfig("http://octoprint.local", "key")
@@ -689,6 +1080,31 @@ class TestRequestErrorMapping:
             await client.info()
 
         assert caught.value.code == "provider_timeout"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "http://printer.local:71z5",
+            "http://printer.local:65536",
+            "http://xn--/",
+        ],
+    )
+    async def test_a_malformed_address_is_an_undelivered_provider_error(
+        self, address: str
+    ) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            raise AssertionError("no request can be addressed")
+
+        client = OctoPrintClient(
+            OctoPrintConfig(address, API_KEY),
+            transport=httpx.MockTransport(handler),
+        )
+
+        with pytest.raises(OctoPrintError) as failure:
+            await client.start("cube.gcode")
+
+        assert failure.value.code == "provider_transport_error"
 
     @pytest.mark.asyncio
     async def test_reports_a_transport_failure(self) -> None:
@@ -782,9 +1198,18 @@ class TestStatusStateMapping:
             ),
             pytest.param({"paused": True}, 40.0, "paused", id="paused"),
             pytest.param({"pausing": True}, 40.0, "paused", id="pausing"),
-            pytest.param({"cancelling": True}, 40.0, "cancelled", id="cancelling"),
+            pytest.param(
+                {"printing": True, "cancelling": True},
+                40.0,
+                "cancelling",
+                id="cancelling",
+            ),
             pytest.param({"error": True}, 0.0, "error", id="error"),
-            pytest.param({"closedOrError": True}, 0.0, "error", id="closed-or-error"),
+            pytest.param(
+                {"error": True, "closedOrError": True}, 0.0, "error", id="failed"
+            ),
+            pytest.param({"closedOrError": True}, 0.0, "shutdown", id="closed"),
+            pytest.param({"operational": False}, 100.0, "shutdown", id="connecting"),
             pytest.param({}, 100.0, "complete", id="complete-at-100"),
             pytest.param({}, 99.9, "complete", id="complete-at-boundary"),
             pytest.param({}, 99.8, "standby", id="below-boundary-is-standby"),
@@ -814,6 +1239,86 @@ class TestStatusStateMapping:
         # still set is a print about to end, not one that ended. Reading the
         # percentage alone closes the job record while the nozzle is moving.
         assert snapshot.state == expected
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("Offline", "shutdown", id="off"),
+            pytest.param("Offline after error", "shutdown", id="cable-pulled"),
+            pytest.param("Opening serial connection", "shutdown", id="connecting"),
+            pytest.param("Error", "error", id="firmware-error"),
+            pytest.param(None, "shutdown", id="no-text"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_reads_a_refused_printer_from_its_job(
+        self, text: str | None, expected: str
+    ) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/printer":
+                return httpx.Response(409)
+            return httpx.Response(200, json={"job": {"file": {}}, "state": text})
+
+        snapshot = await _client(handler).query_snapshot()
+
+        assert snapshot.state == expected
+
+    @pytest.mark.parametrize(
+        ("text", "flags", "message"),
+        [
+            pytest.param("Printing", {"printing": True}, "", id="printing"),
+            pytest.param("Operational", {"operational": True}, "", id="ready"),
+            pytest.param("Error", {"error": True}, "", id="error-without-a-reason"),
+            pytest.param(
+                "Error: Heating failed",
+                {"error": True},
+                "Error: Heating failed",
+                id="firmware-error",
+            ),
+            pytest.param(
+                "Offline after error",
+                {"error": True, "closedOrError": True},
+                "Offline after error",
+                id="cable-pulled",
+            ),
+            pytest.param("Connecting", {}, "Connecting", id="connecting"),
+        ],
+    )
+    def test_gives_a_message_only_for_a_printer_that_stopped(
+        self, text: str, flags: dict[str, bool], message: str
+    ) -> None:
+        """OctoPrint always names the state, which says nothing about a failure."""
+        state = {"text": text, "flags": {"operational": bool(flags), **flags}}
+
+        status = OctoPrintClient._push_status({"state": state})
+
+        assert status["print_stats"]["message"] == message
+
+    def test_a_failed_print_forgets_the_text_before_it(self) -> None:
+        status = OctoPrintClient._event_status(
+            {"type": "PrintFailed", "payload": {"path": "a.gcode", "reason": "error"}}
+        )
+
+        assert status is not None
+        assert (status["print_stats"]["state"], status["print_stats"]["message"]) == (
+            "error",
+            "",
+        )
+
+    def test_a_cable_pulled_by_push_is_no_firmware_error(self) -> None:
+        flags = {"error": True, "closedOrError": True, "operational": False}
+        payload = {"state": {"text": "Offline after error", "flags": flags}}
+
+        status = OctoPrintClient._push_status(payload)
+
+        assert status["print_stats"]["state"] == "shutdown"
+
+    def test_names_a_file_with_its_folder(self) -> None:
+        file = {"name": "cube.gcode", "path": "parts/cube.gcode"}
+
+        status = OctoPrintClient._normalize_status({}, {"job": {"file": file}})
+
+        assert status["print_stats"]["filename"] == "parts/cube.gcode"
 
     @pytest.mark.asyncio
     async def test_reports_standby_for_a_printer_with_no_file(self) -> None:

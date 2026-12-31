@@ -43,28 +43,44 @@ import type {
   NotificationTarget,
   PrinterRead,
 } from "@/types";
+import type { TelegramChatKind } from "@/types/telegram";
 
 const EDIT_BASE = { edit_epoch: "a".repeat(32), edit_version: 1 };
 
 const FROZEN_NOW = "2026-01-01T00:00:00Z";
 
-function aChannel(over: Partial<NotificationChannel> = {}): NotificationChannel {
+type ConfiguredChannel = Extract<NotificationChannel, { telegram_chat: null }>;
+
+function aChannel(over: Partial<ConfiguredChannel> = {}): ConfiguredChannel {
   return {
     ...EDIT_BASE,
     id: 3,
     name: "Workshop webhook",
     target: "webhook",
+    telegram_chat: null,
     enabled: true,
     // As the server returns it: the URL is a secret, so it comes back masked.
     config: { url: "********" },
     config_flags: { has_url: true },
     events: ["print_completed", "print_failed"],
     printer_ids: null,
+    include_photo: false,
     last_status: "sent",
-    last_error: null,
+    last_failure: null,
+    last_failure_http_status: null,
     last_delivered_at: FROZEN_NOW,
     consecutive_failures: 0,
     ...over,
+  };
+}
+
+function aBotChat(chat: TelegramChatKind, name: string): NotificationChannel {
+  return {
+    ...aChannel({ id: chat === "person" ? 7 : 8, name }),
+    target: "telegram",
+    telegram_chat: chat,
+    config: {},
+    config_flags: {},
   };
 }
 
@@ -76,7 +92,8 @@ function aDelivery(over: Partial<NotificationDelivery> = {}): NotificationDelive
     printer_id: 4,
     status: "sent",
     attempts: 1,
-    last_error: null,
+    last_failure: null,
+    last_failure_http_status: null,
     created_at: FROZEN_NOW,
     delivered_at: FROZEN_NOW,
     ...over,
@@ -104,7 +121,7 @@ function stubDeps(over: Partial<NotificationsPanelDeps> = {}): NotificationsPane
     deleteNotificationChannel: vi.fn<(id: number) => Promise<void>>().mockResolvedValue(undefined),
     testNotificationChannel: vi
       .fn<(id: number) => Promise<NotificationTestResult>>()
-      .mockResolvedValue({ ok: true, error: null }),
+      .mockResolvedValue({ ok: true, failure: null, http_status: null }),
     listNotificationDeliveries: vi
       .fn<(limit?: number) => Promise<NotificationDelivery[]>>()
       .mockResolvedValue([aDelivery()]),
@@ -162,6 +179,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -170,6 +188,10 @@ const targetLabels = {
   discord: ["Discord webhook URL"],
   telegram: ["Bot token", "Chat ID"],
   ntfy: ["Server URL", "Topic", "Access token (optional)"],
+  bark: ["Device key", "Server URL (optional)"],
+  wecom: ["Robot webhook URL"],
+  feishu: ["Robot webhook URL", "Signing secret (optional)"],
+  dingtalk: ["Robot webhook URL", "Signing secret (optional)"],
 } satisfies Record<NotificationTarget, string[]>;
 
 const targetLabelCases = Object.entries(targetLabels).flatMap(([target, labels]) =>
@@ -178,13 +200,13 @@ const targetLabelCases = Object.entries(targetLabels).flatMap(([target, labels])
 
 describe("NotificationsPanel", () => {
   describe("field labels", () => {
-    it.each(["Name", "Type"])("focuses %s from its visible label", async (label) => {
+    it.each(["Channel name", "Type"])("focuses %s from its visible label", async (label) => {
       const user = userEvent.setup();
       renderPanel();
       await openDraft(user);
 
       const control = screen.getByLabelText(label, { exact: true });
-      await user.click(screen.getByText(label, { selector: "label", exact: true }));
+      await user.click(screen.getByText(label, { selector: "label, label > span", exact: true }));
 
       expect(control).toHaveFocus();
       expect(control).toHaveAccessibleName(label);
@@ -199,7 +221,7 @@ describe("NotificationsPanel", () => {
         await user.selectOptions(screen.getByRole("combobox", { name: "Type" }), target);
 
         const control = screen.getByLabelText(label, { exact: true });
-        await user.click(screen.getByText(label, { selector: "label", exact: true }));
+        await user.click(screen.getByText(label, { selector: "label, label > span", exact: true }));
 
         expect(control).toHaveFocus();
         expect(control).toHaveAccessibleName(label);
@@ -215,6 +237,98 @@ describe("NotificationsPanel", () => {
     });
   });
 
+  describe("group robots", () => {
+    async function choose(target: NotificationTarget, locale?: import("@/lib/locale").Locale) {
+      const user = userEvent.setup();
+      const result = renderPanel({}, true, locale);
+      await openDraft(user);
+      await user.selectOptions(screen.getByRole("combobox", { name: "Type" }), target);
+      return { user, ...result };
+    }
+
+    it("creates a signed DingTalk channel", async () => {
+      const { user, deps } = await choose("dingtalk");
+      await user.type(screen.getByLabelText("Channel name"), "Workshop group");
+      await user.type(screen.getByLabelText("Robot webhook URL"), "https://robot.test/send");
+      await user.type(screen.getByLabelText("Signing secret (optional)"), "SEC-fake");
+
+      await user.click(screen.getByRole("button", { name: "Create channel" }));
+
+      await waitFor(() =>
+        expect(deps.createNotificationChannel).toHaveBeenCalledWith(
+          expect.objectContaining({
+            target: "dingtalk",
+            config: { url: "https://robot.test/send", secret: "SEC-fake" },
+          }),
+          expect.anything(),
+        ),
+      );
+    });
+
+    it("names the keyword a robot can filter by", async () => {
+      await choose("feishu");
+
+      expect(screen.getByText(/use PrintStash as the keyword/)).toBeVisible();
+    });
+
+    it("asks for the Bark device key before saving", async () => {
+      const { user, deps } = await choose("bark");
+      await user.type(screen.getByLabelText("Channel name"), "Phone");
+
+      await user.click(screen.getByRole("button", { name: "Create channel" }));
+
+      expect(screen.getByLabelText("Device key")).toBeInvalid();
+      expect(deps.createNotificationChannel).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["bark", "Bark"],
+      ["feishu", "Feishu"],
+      ["dingtalk", "DingTalk"],
+    ] as const)("explains that %s receives no photo", async (target, name) => {
+      await choose(target);
+
+      expect(
+        screen.getByText(
+          `PrintStash can't send photos to ${name}, so this channel sends only text.`,
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("switch", { name: "Include photo" })).not.toBeInTheDocument();
+    });
+
+    it("says that WeCom shows the photo after the text", async () => {
+      await choose("wecom");
+
+      expect(screen.getByRole("switch", { name: "Include photo" })).toHaveAccessibleDescription(
+        "WeCom shows the photo as a second message.",
+      );
+    });
+
+    it("says in the reader's language that a message was delivered", async () => {
+      renderPanel({}, true, "zh-CN");
+
+      expect(await screen.findAllByText("已送达")).not.toHaveLength(0);
+    });
+
+    it("names the channel type in the reader's language", async () => {
+      renderPanel(
+        {
+          getNotificationsSettings: vi
+            .fn<NotificationsPanelDeps["getNotificationsSettings"]>()
+            .mockResolvedValue({
+              ...EDIT_BASE,
+              enabled: true,
+              channels: [aChannel({ name: "工作室", target: "wecom" })],
+            }),
+        },
+        true,
+        "zh-CN",
+      );
+
+      expect(await screen.findByText("企业微信")).toBeVisible();
+    });
+  });
+
   it("retries unavailable notification settings", async () => {
     const read = vi
       .fn<NotificationsPanelDeps["getNotificationsSettings"]>()
@@ -222,7 +336,7 @@ describe("NotificationsPanel", () => {
       .mockResolvedValue({ ...EDIT_BASE, enabled: true, channels: [aChannel()] });
     renderPanel({ getNotificationsSettings: read });
     expect(await screen.findByRole("alert")).toBeVisible();
-    expect(screen.queryByText("No notification channels yet")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No notification channels yet/)).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry notification settings" }));
     expect(await screen.findByText("Workshop webhook")).toBeVisible();
@@ -243,6 +357,17 @@ describe("NotificationsPanel", () => {
       pending.resolve(aChannel());
       await pending.promise;
     });
+  });
+
+  it("reads a delivery time without an offset as UTC", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    renderPanel({
+      listNotificationDeliveries: vi
+        .fn<NotificationsPanelDeps["listNotificationDeliveries"]>()
+        .mockResolvedValue([aDelivery({ created_at: "2026-12-24T03:38:55.123456" })]),
+    });
+
+    expect(await screen.findByText("Dec 23, 2026, 7:38 PM")).toBeVisible();
   });
 
   it("reports unavailable delivery history separately", async () => {
@@ -287,7 +412,10 @@ describe("NotificationsPanel", () => {
       .mockReturnValue(pending.promise);
     const { client, deps } = renderPanel({ updateNotificationChannel: write });
     await userEvent.click(await screen.findByTitle("Edit channel"));
-    await userEvent.type(screen.getAllByPlaceholderText("•••••••• (unchanged)")[0]!, "fake-secret");
+    await userEvent.type(
+      screen.getAllByPlaceholderText("•••••••• (unchanged)")[0]!,
+      "https://fake-secret.test/hook",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
 
@@ -298,7 +426,7 @@ describe("NotificationsPanel", () => {
     });
 
     expect(write.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
-    expect(screen.queryByDisplayValue("fake-secret")).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue("https://fake-secret.test/hook")).not.toBeInTheDocument();
     expect(JSON.stringify(client.getQueryData(notificationKeys.settings) ?? null)).not.toContain(
       "Old session receipt",
     );
@@ -331,13 +459,16 @@ describe("NotificationsPanel", () => {
       .mockReturnValue(pending.promise);
     const { client } = renderPanel({ updateNotificationChannel: write });
     await userEvent.click(await screen.findByTitle("Edit channel"));
-    await userEvent.type(screen.getAllByPlaceholderText("•••••••• (unchanged)")[0]!, "fake-secret");
+    await userEvent.type(
+      screen.getAllByPlaceholderText("•••••••• (unchanged)")[0]!,
+      "https://fake-secret.test/hook",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
 
     expect(client.getMutationCache().getAll()).toEqual([]);
     expect(JSON.stringify(client.getQueryData(notificationKeys.settings))).not.toContain(
-      "fake-secret",
+      "https://fake-secret.test/hook",
     );
     await act(async () => {
       pending.resolve(aChannel());
@@ -356,7 +487,7 @@ describe("NotificationsPanel", () => {
         .fn<NotificationsPanelDeps["setNotificationsEnabled"]>()
         .mockResolvedValue({ ...EDIT_BASE, enabled: true }),
     });
-    const toggle = await screen.findByRole("checkbox");
+    const toggle = await screen.findByRole("switch", { name: "Notifications" });
 
     await userEvent.click(toggle);
 
@@ -500,7 +631,7 @@ describe("NotificationsPanel", () => {
         .mockResolvedValue(receipt),
     });
 
-    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Notifications" }));
 
     await waitFor(() =>
       expect(client.getQueryData<NotificationsSettings>(notificationKeys.settings)).toMatchObject(
@@ -638,7 +769,7 @@ describe("NotificationsPanel", () => {
     expect(await screen.findByRole("button", { name: "Save revised changes" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Use current values" }));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Local draft");
+    expect(screen.getByRole("textbox", { name: "Channel name" })).toHaveValue("Local draft");
 
     await act(async () => {
       pending.resolve(replacement);
@@ -646,7 +777,7 @@ describe("NotificationsPanel", () => {
     });
 
     await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Replacement"),
+      expect(screen.getByRole("textbox", { name: "Channel name" })).toHaveValue("Replacement"),
     );
     expect(screen.queryByDisplayValue("fake-old-secret")).not.toBeInTheDocument();
   });
@@ -711,12 +842,14 @@ describe("NotificationsPanel", () => {
       .mockRejectedValueOnce(failure)
       .mockResolvedValue({ ...EDIT_BASE, edit_version: 3, enabled: false });
     renderPanel({ getNotificationsSettings: read, setNotificationsEnabled: write });
-    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Notifications" }));
 
     await userEvent.click(await screen.findByRole("button", { name: "Review current values" }));
     await userEvent.click(await screen.findByRole("button", { name: "Save revised changes" }));
 
-    await waitFor(() => expect(screen.getByRole("checkbox")).not.toBeChecked());
+    await waitFor(() =>
+      expect(screen.getByRole("switch", { name: "Notifications" })).not.toBeChecked(),
+    );
     expect(write).toHaveBeenLastCalledWith(false, {
       base: { ...EDIT_BASE, edit_version: 2 },
       signal: expect.any(AbortSignal),
@@ -805,14 +938,14 @@ describe("NotificationsPanel", () => {
         .fn<NotificationsPanelDeps["setNotificationsEnabled"]>()
         .mockRejectedValue(new ApiError(412, "edit_conflict", "edit_conflict")),
     });
-    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Notifications" }));
 
     await userEvent.click(await screen.findByRole("button", { name: "Review current values" }));
 
     expect(await screen.findByRole("button", { name: "Save revised changes" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Use current values" }));
-    expect(screen.getByRole("checkbox")).not.toBeChecked();
-    expect(screen.getByRole("checkbox")).toBeEnabled();
+    expect(screen.getByRole("switch", { name: "Notifications" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Notifications" })).toBeEnabled();
   });
 
   it("preserves a newer observed master receipt", async () => {
@@ -821,7 +954,7 @@ describe("NotificationsPanel", () => {
       .fn<NotificationsPanelDeps["setNotificationsEnabled"]>()
       .mockReturnValue(pending.promise);
     const { client } = renderPanel({ setNotificationsEnabled: write });
-    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Notifications" }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
 
     act(() =>
@@ -837,7 +970,7 @@ describe("NotificationsPanel", () => {
       await pending.promise;
     });
 
-    expect(screen.getByRole("checkbox")).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Notifications" })).toBeChecked();
     expect(
       client.getQueryData<NotificationsSettings>(notificationKeys.settings)?.edit_version,
     ).toBe(3);
@@ -860,7 +993,7 @@ describe("NotificationsPanel", () => {
         .fn<NotificationsPanelDeps["setNotificationsEnabled"]>()
         .mockRejectedValue(new ApiError(412, "edit_conflict", "edit_conflict")),
     });
-    await userEvent.click(await screen.findByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("switch", { name: "Notifications" }));
     await userEvent.click(await screen.findByRole("button", { name: "Review current values" }));
     await screen.findByRole("button", { name: "Use current values" });
     act(() =>
@@ -874,8 +1007,10 @@ describe("NotificationsPanel", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Use current values" }));
 
-    await waitFor(() => expect(screen.getByRole("checkbox")).toBeEnabled());
-    expect(screen.getByRole("checkbox")).toBeChecked();
+    await waitFor(() =>
+      expect(screen.getByRole("switch", { name: "Notifications" })).toBeEnabled(),
+    );
+    expect(screen.getByRole("switch", { name: "Notifications" })).toBeChecked();
     expect(client.getQueryData<NotificationsSettings>(notificationKeys.settings)?.edit_epoch).toBe(
       "b".repeat(32),
     );
@@ -896,14 +1031,14 @@ describe("NotificationsPanel", () => {
     it("reads as on when notifications are enabled", async () => {
       renderPanel();
 
-      expect(await screen.findByRole("checkbox")).toBeChecked();
+      expect(await screen.findByRole("switch", { name: "Notifications" })).toBeChecked();
     });
 
     it("turns notifications off when the operator asks", async () => {
       const user = userEvent.setup();
       const { deps } = renderPanel();
 
-      await user.click(await screen.findByRole("checkbox"));
+      await user.click(await screen.findByRole("switch", { name: "Notifications" }));
 
       await waitFor(() =>
         expect(deps.setNotificationsEnabled).toHaveBeenCalledWith(false, {
@@ -911,6 +1046,7 @@ describe("NotificationsPanel", () => {
           signal: expect.any(AbortSignal),
         }),
       );
+      await waitFor(() => expect(deps.toast.success).toHaveBeenCalledWith("Saved."));
     });
 
     it("leaves the switch alone when the server refuses", async () => {
@@ -922,7 +1058,7 @@ describe("NotificationsPanel", () => {
           .fn<(enabled: boolean) => Promise<NotificationsSettings>>()
           .mockRejectedValue(new Error("nope")),
       });
-      const toggle = await screen.findByRole("checkbox");
+      const toggle = await screen.findByRole("switch", { name: "Notifications" });
 
       await user.click(toggle);
 
@@ -970,7 +1106,7 @@ describe("NotificationsPanel", () => {
           .mockResolvedValue({ ...EDIT_BASE, enabled: true, channels: [] }),
       });
 
-      expect(await screen.findByText("No notification channels yet")).toBeInTheDocument();
+      expect(await screen.findByText(/No notification channels yet/)).toBeInTheDocument();
     });
 
     it("distinguishes a channel that disabled itself from one the operator turned off", async () => {
@@ -980,11 +1116,21 @@ describe("NotificationsPanel", () => {
         getNotificationsSettings: vi.fn<() => Promise<NotificationsSettings>>().mockResolvedValue({
           ...EDIT_BASE,
           enabled: true,
-          channels: [aChannel({ enabled: false, consecutive_failures: 5, last_error: "410" })],
+          channels: [
+            aChannel({
+              enabled: false,
+              consecutive_failures: 5,
+              last_failure: "http",
+              last_failure_http_status: 410,
+            }),
+          ],
         }),
       });
 
-      expect(await screen.findByText("Auto-disabled")).toBeInTheDocument();
+      expect(await screen.findByText("Auto-disabled")).toHaveAttribute(
+        "title",
+        "The receiver answered HTTP 410.",
+      );
     });
 
     it("marks a channel the operator turned off as simply disabled", async () => {
@@ -1010,14 +1156,17 @@ describe("NotificationsPanel", () => {
         getNotificationsSettings: vi.fn<() => Promise<NotificationsSettings>>().mockResolvedValue({
           ...EDIT_BASE,
           enabled: true,
-          channels: [aChannel({ last_status: "failed", last_error: "connection refused" })],
+          channels: [aChannel({ last_status: "failed", last_failure: "unreachable" })],
         }),
         listNotificationDeliveries: vi
           .fn<(limit?: number) => Promise<NotificationDelivery[]>>()
           .mockResolvedValue([]),
       });
 
-      expect(await screen.findByText("Failed")).toBeInTheDocument();
+      expect(await screen.findByText("Failed")).toHaveAttribute(
+        "title",
+        "Couldn't connect to the receiver.",
+      );
     });
 
     it("shows a channel that has never delivered anything", async () => {
@@ -1082,8 +1231,27 @@ describe("NotificationsPanel", () => {
             config: { url: "https://hooks.example/abc" },
             events: ["print_completed", "print_failed"],
             printer_ids: null,
+            include_photo: true,
           }),
           { signal: expect.any(AbortSignal) },
+        ),
+      );
+    });
+
+    it("turns the photo on for an existing channel", async () => {
+      const { deps } = renderPanel();
+      await userEvent.click(await screen.findByTitle("Edit channel"));
+      const photo = screen.getByRole("switch", { name: "Include photo" });
+      expect(photo).not.toBeChecked();
+
+      await userEvent.click(photo);
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(deps.updateNotificationChannel).toHaveBeenCalledWith(
+          3,
+          { include_photo: true },
+          expect.anything(),
         ),
       );
     });
@@ -1137,6 +1305,7 @@ describe("NotificationsPanel", () => {
       const { deps } = renderPanel();
       await openDraft(user);
       await user.type(screen.getByPlaceholderText(/Living-room/), "Alerts");
+      await user.type(screen.getByPlaceholderText("https://example.com/hook"), "https://x.test/h");
       await user.click(screen.getByRole("checkbox", { name: "All printers" }));
       await user.click(await screen.findByRole("checkbox", { name: "Voron" }));
 
@@ -1171,6 +1340,7 @@ describe("NotificationsPanel", () => {
       });
       await openDraft(user);
       await user.type(screen.getByPlaceholderText(/Living-room/), "Alerts");
+      await user.type(screen.getByPlaceholderText("https://example.com/hook"), "https://x.test/h");
 
       await user.click(screen.getByRole("button", { name: /Create channel/ }));
 
@@ -1262,6 +1432,71 @@ describe("NotificationsPanel", () => {
     });
   });
 
+  describe("a chat of the Telegram bot", () => {
+    const withChats = (...channels: NotificationChannel[]) => ({
+      getNotificationsSettings: vi
+        .fn<() => Promise<NotificationsSettings>>()
+        .mockResolvedValue({ ...EDIT_BASE, enabled: true, channels }),
+    });
+
+    it.each([
+      { chat: "person" as const, badge: "Telegram, private chat" },
+      { chat: "group" as const, badge: "Telegram, group" },
+    ])("is recognisable as a $chat in the list", async ({ chat, badge }) => {
+      renderPanel(withChats(aBotChat(chat, "Workshop")));
+
+      expect(await screen.findByText(badge)).toBeVisible();
+    });
+
+    it("keeps the plain name for a channel with its own token", async () => {
+      renderPanel(withChats(aChannel({ target: "telegram", config: { chat_id: "-100" } })));
+
+      expect(await screen.findByText("Telegram")).toBeVisible();
+    });
+
+    it("asks for no credentials when edited", async () => {
+      const user = userEvent.setup();
+      renderPanel(withChats(aBotChat("person", "Workshop")));
+
+      await user.click(await screen.findByTitle("Edit channel"));
+
+      expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent(
+        "Telegram, private chat",
+      );
+      expect(screen.queryByLabelText("Bot token")).toBeNull();
+      expect(screen.queryByLabelText("Chat ID")).toBeNull();
+    });
+
+    it("saves its events without a config", async () => {
+      const user = userEvent.setup();
+      const { deps } = renderPanel(withChats(aBotChat("group", "Workshop")));
+      await user.click(await screen.findByTitle("Edit channel"));
+
+      await user.click(screen.getByRole("checkbox", { name: "Printer offline" }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(deps.updateNotificationChannel).toHaveBeenCalledWith(
+          8,
+          { events: ["print_completed", "print_failed", "printer_offline"] },
+          expect.anything(),
+        ),
+      );
+    });
+
+    it("rereads who is linked after its channel is deleted", async () => {
+      const user = userEvent.setup();
+      const { client } = renderPanel(withChats(aBotChat("person", "Workshop")));
+      client.setQueryData(notificationKeys.telegram, "linked");
+
+      await user.click(await screen.findByTitle("Delete channel"));
+
+      await waitFor(() =>
+        expect(client.getQueryState(notificationKeys.telegram)?.isInvalidated).toBe(true),
+      );
+    });
+  });
+
   describe("testing a channel", () => {
     it("asks the server to deliver a test", async () => {
       const user = userEvent.setup();
@@ -1283,13 +1518,16 @@ describe("NotificationsPanel", () => {
       const { deps } = renderPanel({
         testNotificationChannel: vi
           .fn<(id: number) => Promise<NotificationTestResult>>()
-          .mockResolvedValue({ ok: false, error: "connection refused" }),
+          .mockResolvedValue({ ok: false, failure: "http", http_status: 401 }),
       });
 
       await user.click(await screen.findByTitle("Send a test notification"));
 
       await waitFor(() =>
-        expect(deps.toast.warning).toHaveBeenCalledWith("Test failed", "connection refused"),
+        expect(deps.toast.warning).toHaveBeenCalledWith(
+          "Test failed",
+          "The receiver answered HTTP 401.",
+        ),
       );
     });
 
@@ -1335,7 +1573,7 @@ describe("NotificationsPanel", () => {
         pending.resolve();
         await pending.promise;
       });
-      expect(await screen.findByText("No notification channels yet")).toBeVisible();
+      expect(await screen.findByText(/No notification channels yet/)).toBeVisible();
     });
   });
 

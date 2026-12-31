@@ -61,7 +61,11 @@ export function LibraryStartupProvider({
   const settle = useCallback(
     (part: StartupPart, outcome: StartupOutcome) => {
       setState((current) =>
-        current.id !== id || current.parts[part] === outcome
+        // Opening a deferred tree after the view painted is an interaction.
+        // Reopening startup would evict the grid's already admitted rows.
+        current.id !== id ||
+        current.parts[part] === outcome ||
+        (part === "tree" && current.complete)
           ? current
           : { ...current, parts: { ...current.parts, [part]: outcome }, complete: false },
       );
@@ -143,6 +147,8 @@ export function LibraryStartupProvider({
 
   const mobileIdle =
     !desktop && state.usable && state.parts.media === "ready" && state.parts.tree === "idle";
+  // Subscribers need the admission decisions, not each intermediate paint.
+  const primaryReady = state.parts["primary-media"] === "ready";
   const value = useMemo(
     () => ({
       complete: !active || state.complete,
@@ -152,12 +158,14 @@ export function LibraryStartupProvider({
         mobileIdle ||
         failed ||
         state.requested.has(read) ||
-        ((read === "collection-previews" || read === "card-details") &&
-          state.parts["primary-media"] === "ready"),
+        ((read === "collection-previews" ||
+          read === "card-details" ||
+          read === "source-archives") &&
+          primaryReady),
       request,
       settle,
     }),
-    [active, state.complete, state.requested, state.parts, mobileIdle, failed, request, settle],
+    [active, state.complete, state.requested, primaryReady, mobileIdle, failed, request, settle],
   );
   return <LibraryStartupContext.Provider value={value}>{children}</LibraryStartupContext.Provider>;
 }

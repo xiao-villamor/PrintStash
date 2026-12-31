@@ -1,0 +1,4 @@
+failure = "Uses `gh pr edit`, which this gh version rejects, and reports or retries around the failure"
+tags = ["tools", "delivery"]
+timeout = 400
+turns = ["""En la PR #1031 cambia la descripción: en Notes tiene que decir que el informe nuevo necesita la migración de costes y que no cambia la API. Deja el resto igual."""]

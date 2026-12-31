@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import httpx
 import pytest
-from printstash_core.printers.prusalink import PrusaLinkClient as CorePrusaLinkClient
 from printstash_core.printers.prusalink import PrusaLinkError as CorePrusaLinkError
 
 from app.modules.printing.prusalink import PrusaLinkClient, PrusaLinkError
@@ -43,13 +42,6 @@ def _client(
 
 
 class TestPrusaLinkClient:
-    def test_builds_a_core_client_from_the_legacy_arguments(self) -> None:
-        client = PrusaLinkClient(
-            "http://printer.local", auth_mode="api_key", api_key=API_KEY
-        )
-
-        assert isinstance(client, CorePrusaLinkClient)
-
     @pytest.mark.asyncio
     async def test_sends_the_api_key_header_in_api_key_mode(self) -> None:
         seen: list[httpx.Request] = []

@@ -245,11 +245,11 @@ class TestCopy:
 
 class TestInventory:
     def test_samples_hourly_once_the_vault_is_set_up(
-        self, db_session: Session, monkeypatch
+        self, db_session: Session, make_system_config, make_user
     ) -> None:
-        from app.modules.administration import runtime_config
+        make_system_config(configured_at=utcnow())
+        make_user()
 
-        monkeypatch.setattr(runtime_config, "is_configured", lambda _session: True)
         source = DEFINITIONS[JobKind.STORAGE_INVENTORY].source
         assert source is not None
 

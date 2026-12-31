@@ -1,20 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { FleetMaintenancePanel } from "@/components/fleet-panels";
+import { PrinterMaintenancePanel } from "@/components/printer-maintenance-panel";
 import { PrinterMaterials } from "@/components/printer-materials";
+import { PrinterSpoolmanOwnership } from "@/components/printer-spoolman-ownership";
+import { useSpoolmanAdministrator } from "@/lib/queries/settings-spoolman";
 import { uiText } from "@/lib/locale";
 import type { PrinterRead } from "@/types";
 
 export function PrinterServiceWorkspace({
   printer,
   section,
+  slotInUse,
   onRoutingChanged,
 }: {
   printer: PrinterRead;
   section: "materials" | "maintenance";
+  slotInUse?: string | null;
   onRoutingChanged: () => void;
 }) {
   const maintenance = useRef<HTMLElement>(null);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const spoolmanSession = useSpoolmanAdministrator();
 
   useEffect(() => {
     if (section === "maintenance") maintenance.current?.focus();
@@ -27,7 +32,14 @@ export function PrinterServiceWorkspace({
           <header>
             <h2>{uiText("Materials & tools")}</h2>
           </header>
-          <PrinterMaterials printer={printer} inWorkspace />
+          <PrinterMaterials printer={printer} inWorkspace slotInUse={slotInUse} />
+          {spoolmanSession !== null && (
+            <PrinterSpoolmanOwnership
+              key={`${spoolmanSession}:${printer.id}`}
+              printerId={printer.id}
+              session={spoolmanSession}
+            />
+          )}
         </section>
       )}
       {printer.access.can_admin && (
@@ -41,11 +53,10 @@ export function PrinterServiceWorkspace({
             <h2>{uiText("Maintenance")}</h2>
             <div ref={setActions} />
           </header>
-          <FleetMaintenancePanel
-            compact
+          <PrinterMaintenancePanel
+            printer={printer}
+            onPrinterChanged={onRoutingChanged}
             actionsHost={actions}
-            printers={[printer]}
-            onPrintersChanged={onRoutingChanged}
           />
         </section>
       )}

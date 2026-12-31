@@ -487,6 +487,39 @@ class TestReusableMeasurements:
         assert calls == [True]
         assert (tmp_path / "out.png").read_bytes() == expected
 
+    @pytest.mark.parametrize("encoding", ["binary", "ascii"])
+    @pytest.mark.parametrize("reuse", [False, True])
+    def test_rejects_reordered_facets_with_coincident_timestamps(
+        self, stl, tmp_path, monkeypatch, encoding, reuse
+    ):
+        from app.modules.media import stl_reader
+
+        encode = _binary_stl if encoding == "binary" else _ascii_stl
+        source = stl(encode([TRIANGLE, SECOND]))
+        original = stl_reader.snapshot_stl(source)
+        # Simulate an in-place rewrite within one filesystem clock tick.
+        monkeypatch.setattr(stl_reader, "_identity", lambda _stat: original)
+        monkeypatch.setattr(stl_reader, "snapshot_stl", lambda _path: original)
+        monkeypatch.setattr(worker, "snapshot_stl", lambda _path: original)
+        measurements = stl_reader.scan_stl(source) if reuse else None
+        render = worker._render
+
+        def reorder(*args, **kwargs):
+            source.write_bytes(encode([SECOND, TRIANGLE]))
+            assert source.stat().st_size == original.size
+            return render(*args, **kwargs)
+
+        monkeypatch.setattr(worker, "_render", reorder)
+        code = worker.main(
+            TestMain()._argv(source, tmp_path),
+            apply_limits=False,
+            measurements=measurements,
+        )
+
+        assert code == 3
+        assert not (tmp_path / "out.png").exists()
+        assert not (tmp_path / "out.json").exists()
+
     def test_refuses_stale_measurements_before_rendering(self, stl, tmp_path):
         from app.modules.media.stl_reader import scan_stl
 

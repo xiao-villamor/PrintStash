@@ -1,0 +1,85 @@
+import { queryOptions, useQueryClient } from "@tanstack/react-query";
+import * as browserApi from "@/lib/api/browser-pairings";
+import { ApiError, parseApiError } from "@/lib/errors";
+import { requireSessionVersion } from "@/lib/session-transport";
+import type { BrowserDeviceRead } from "@/types";
+import type { EditingBase } from "@/types/editing";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+
+export type BrowserPairingsTransport = typeof browserApi;
+export const browserDevicesKey = ["browser-devices"] as const;
+
+export function browserDevicesOptions(api: BrowserPairingsTransport = browserApi) {
+  return queryOptions({
+    queryKey: browserDevicesKey,
+    queryFn: ({ signal }) => api.listBrowserDevices({ signal }),
+    retry: false,
+  });
+}
+
+export function useBrowserDeviceCommands(api: BrowserPairingsTransport = browserApi) {
+  const client = useQueryClient();
+  const lifecycle = useCommandLifecycle();
+
+  async function run<T>(
+    session: number,
+    operation: (signal: AbortSignal, current: () => void) => Promise<T>,
+  ): Promise<T> {
+    requireSessionVersion(session);
+    if (!lifecycle.isLive()) throw new DOMException("Browser settings disposed", "AbortError");
+    if (lifecycle.isBusy()) throw new Error("Browser command already pending");
+    const request = lifecycle.begin();
+    const current = () => {
+      requireSessionVersion(session);
+      request.signal.throwIfAborted();
+    };
+    try {
+      await client.cancelQueries({ queryKey: browserDevicesKey });
+      current();
+      const result = await operation(request.signal, current);
+      current();
+      return result;
+    } catch (error) {
+      current();
+      if ([401, 403, 404].includes(parseApiError(error).status))
+        await client.invalidateQueries({ queryKey: browserDevicesKey });
+      throw error;
+    } finally {
+      lifecycle.end(request);
+    }
+  }
+  return {
+    pair: (session: number) => run(session, (signal) => api.createBrowserPairing({ signal })),
+    rename: (id: number, name: string, base: EditingBase, session: number) =>
+      run(session, async (signal, current) => {
+        const result = await api.renameBrowserDevice(id, { name }, { base, signal });
+        current();
+        await client.cancelQueries({ queryKey: browserDevicesKey });
+        current();
+        client.setQueryData<BrowserDeviceRead[]>(browserDevicesKey, (rows) =>
+          rows?.map((row) =>
+            row.id === result.id &&
+            !(row.edit_epoch === result.edit_epoch && row.edit_version > result.edit_version)
+              ? result
+              : row,
+          ),
+        );
+        return result;
+      }),
+    reviewDevice: (id: number, session: number) =>
+      run(session, async (signal, current) => {
+        const rows = await api.listBrowserDevices({ signal });
+        current();
+        const snapshot = rows.find((row) => row.id === id);
+        if (!snapshot)
+          throw new ApiError(404, "browser_device_not_found", "browser_device_not_found");
+        return snapshot;
+      }),
+    revoke: (id: number, session: number) =>
+      run(session, async (signal, current) => {
+        await api.revokeBrowserDevice(id, { signal });
+        current();
+        await client.invalidateQueries({ queryKey: browserDevicesKey });
+      }),
+  };
+}

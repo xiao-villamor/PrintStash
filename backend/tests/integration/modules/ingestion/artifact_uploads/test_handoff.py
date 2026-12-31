@@ -13,8 +13,10 @@ hourly occurrence expires abandoned uploads.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -29,12 +31,16 @@ from app.db.models import (
     Job,
     JobKind,
     JobState,
+    Model,
     StagingLease,
     User,
 )
 from app.db.session import get_session_factory
 from app.modules.ingestion import staging_leases
 from app.modules.ingestion.artifact_uploads import handoff
+from app.modules.ingestion.ingestion import resolve_or_create_model
+from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_ownership import prepare_file
 from app.modules.work import service as work_service
 from app.modules.work.contracts import JobOutcome
 from app.modules.work.jobs import jobs
@@ -54,6 +60,10 @@ GCODE = b"; handoff revision\nG28\n"
 def owner(make_user: MakeUser, tmp_path: Path) -> User:
     use_local_storage(tmp_path)
     return make_user("handoff-owner", superuser=True)
+
+
+class _Killed(BaseException):
+    """The process ends here: no handler of the attempt may run."""
 
 
 def _verified(
@@ -94,6 +104,35 @@ def _verified(
         )
         session.commit()
     return row, job.id
+
+
+def _stored(session: Session) -> list[File]:
+    digest = hashlib.sha256(STL).hexdigest()
+    return list(session.exec(select(File).where(File.sha256 == digest)))
+
+
+def _killed_before_its_row(session: Session, job_id: str) -> Path:
+    """Leave what a process killed between moving the bytes and the File row leaves."""
+    lease = staging_leases.job_leases(session, job_id)[0]
+    staged, digest = Path(lease.path), lease.sha256
+    model, _created = resolve_or_create_model(
+        session, dedup_hash=digest, model_name="Interrupted"
+    )
+    backend = get_backend()
+    key = backend.blob_key(model.slug, 1, "interrupted.stl")
+    session.commit()
+    prepare_file(
+        session,
+        backend,
+        key,
+        staged,
+        object_kind="artifact",
+        sha256=digest,
+        move=True,
+    )
+    session.commit()
+    assert not staged.exists()
+    return Path(key)
 
 
 def _settled(session: Session, make_job: MakeJob, owner: User) -> ArtifactUploadSession:
@@ -247,10 +286,7 @@ class TestRunVerifiedUploadIngestion:
 
         status = jobs.get(job_id)
         assert status is not None
-        assert (status.state, status.error) == (
-            "failed",
-            "artifact_revision_ingestion_failed",
-        )
+        assert (status.state, status.error) == ("failed", "model_not_found")
 
     def test_fails_an_unsupported_purpose_without_a_retry(
         self,
@@ -287,6 +323,140 @@ class TestRunVerifiedUploadIngestion:
         assert status is not None
         assert (status.state, status.error) == ("failed", "staging_expired")
 
+    def test_finishes_an_upload_killed_after_its_bytes_moved(
+        self,
+        db_session: Session,
+        make_job: MakeJob,
+        owner: User,
+        work_engine: InlineJobEngine,
+    ) -> None:
+        _upload, job_id = _verified(db_session, make_job, owner)
+        _killed_before_its_row(db_session, job_id)
+
+        _run(work_engine, db_session)
+
+        models = db_session.exec(select(Model).where(Model.name == "Interrupted")).all()
+        artifact = _stored(db_session)[0]
+        assert [model.id for model in models] == [artifact.model_id]
+        assert Path(artifact.path).read_bytes() == STL
+
+    @pytest.mark.parametrize("purpose", ["model", "revision"])
+    def test_finishes_an_upload_killed_after_its_artifact_committed(
+        self,
+        db_session: Session,
+        make_job: MakeJob,
+        make_model: MakeModel,
+        owner: User,
+        monkeypatch: pytest.MonkeyPatch,
+        purpose: str,
+    ) -> None:
+        revised = make_model("Revised")
+        upload, job_id = _verified(
+            db_session,
+            make_job,
+            owner,
+            content=GCODE if purpose == "revision" else STL,
+            filename="part.gcode" if purpose == "revision" else "part.stl",
+            purpose=purpose,
+            target_id=str(revised.id) if purpose == "revision" else None,
+        )
+        upload_id = upload.id
+        killed, recovered = build_job_context(job_id), build_job_context(job_id)
+
+        def die(*_args: object, **_kw: object) -> None:
+            raise _Killed
+
+        with monkeypatch.context() as ending:
+            ending.setattr(type(killed), "settle", die)
+            ending.setattr(type(killed), "finish", die)
+            with pytest.raises(_Killed):
+                handoff.run_verified_upload_ingestion(
+                    upload_id=upload_id,
+                    job_context=killed,
+                    session_factory=get_session_factory(),
+                )
+        db_session.rollback()
+        committed = db_session.exec(
+            select(File.id).where(File.original_filename == upload.filename)
+        ).all()
+
+        handoff.run_verified_upload_ingestion(
+            upload_id=upload_id,
+            job_context=recovered,
+            session_factory=get_session_factory(),
+        )
+
+        db_session.expire_all()
+        status = jobs.get(job_id)
+        assert status is not None
+        assert (status.state, [status.file_id]) == (JobState.COMPLETED, committed)
+        assert (
+            db_session.exec(
+                select(File.id).where(File.original_filename == upload.filename)
+            ).all()
+            == committed
+        )
+        row = db_session.get(ArtifactUploadSession, upload_id)
+        assert row is not None and row.state == ArtifactUploadState.COMPLETED
+        assert staging_leases.job_leases(db_session, job_id) == []
+
+    def test_an_unreadable_store_fails_the_upload_retryably(
+        self,
+        db_session: Session,
+        make_job: MakeJob,
+        owner: User,
+        work_engine: InlineJobEngine,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        upload, job_id = _verified(db_session, make_job, owner)
+        moved = _killed_before_its_row(db_session, job_id)
+
+        def unreadable(*_args: object, **_kw: object) -> None:
+            raise OSError(errno.EIO, "Input/output error")
+
+        monkeypatch.setattr(type(get_backend()), "download_to_path", unreadable)
+
+        _run(work_engine, db_session)
+
+        row = db_session.get(ArtifactUploadSession, upload.id)
+        assert row is not None
+        assert (row.state, row.retryable) == (ArtifactUploadState.FAILED, True)
+        assert moved.read_bytes() == STL
+
+    def test_releases_the_staged_bytes_it_brought_back(
+        self,
+        db_session: Session,
+        make_job: MakeJob,
+        owner: User,
+        work_engine: InlineJobEngine,
+    ) -> None:
+        _upload, job_id = _verified(db_session, make_job, owner)
+        staged = Path(staging_leases.job_leases(db_session, job_id)[0].path)
+        _killed_before_its_row(db_session, job_id)
+
+        _run(work_engine, db_session)
+
+        assert staging_leases.job_leases(db_session, job_id) == []
+        assert not staged.exists()
+
+    def test_refuses_moved_bytes_that_are_not_the_uploaded_ones(
+        self,
+        db_session: Session,
+        make_job: MakeJob,
+        owner: User,
+        work_engine: InlineJobEngine,
+    ) -> None:
+        _upload, job_id = _verified(db_session, make_job, owner)
+        moved = _killed_before_its_row(db_session, job_id)
+        moved.write_bytes(b"x" * len(STL))
+
+        _run(work_engine, db_session)
+
+        status = jobs.get(job_id)
+        assert status is not None
+        assert (status.state, status.error) == ("failed", "staging_expired")
+        assert _stored(db_session) == []
+
     def test_ignores_a_session_that_no_longer_owns_ingestion(
         self, db_session: Session, make_job: MakeJob, owner: User
     ) -> None:
@@ -307,6 +477,43 @@ class TestRunVerifiedUploadIngestion:
             ).all()
             == []
         )
+
+
+class TestTerminalWrite:
+    @pytest.mark.parametrize("event", ["cancel", "failure", "completed"])
+    def test_records_the_terminal_instant_once(
+        self, db_session: Session, make_job: MakeJob, owner: User, monkeypatch, event
+    ) -> None:
+        upload, job_id = _verified(
+            db_session, make_job, owner, updated_at=datetime(2025, 1, 1), version=4
+        )
+        subject = handoff.subject_key(upload.id)
+        instant = datetime(2026, 3, 5, 6, 7, 8, 999999, tzinfo=UTC)
+        monkeypatch.setattr(handoff, "utcnow", lambda: instant)
+
+        if event == "cancel":
+            work_service.cancel(job_id, actor=owner)
+        elif event == "failure":
+            build_job_context(job_id).finish(
+                JobOutcome.FAILED, error="boom", retryable=True
+            )
+        else:
+            build_job_context(job_id).settle(JobOutcome.COMPLETED)
+        db_session.expire_all()
+        row = db_session.get_one(ArtifactUploadSession, upload.id)
+        expected = (5, instant.replace(tzinfo=None))
+        assert (row.version, row.updated_at) == expected
+        saved = (row.state, row.error_code, row.retryable)
+
+        monkeypatch.setattr(handoff, "utcnow", lambda: instant.replace(year=2027))
+        UPLOAD.cancel(db_session, subject)
+        UPLOAD.on_failure(db_session, subject, "late failure")
+        UPLOAD.on_settled(db_session, subject)
+        db_session.commit()
+        db_session.expire_all()
+        row = db_session.get_one(ArtifactUploadSession, upload.id)
+        assert (row.version, row.updated_at) == expected
+        assert (row.state, row.error_code, row.retryable) == saved
 
 
 class TestCancel:

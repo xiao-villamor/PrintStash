@@ -51,7 +51,7 @@ class ChunkReader(io.RawIOBase):
 class ThrottledReader:
     def __init__(
         self,
-        stream: BinaryIO,
+        stream: BinaryIO | io.RawIOBase,
         bytes_per_second: int | None,
         *,
         expected_size: int | None = None,

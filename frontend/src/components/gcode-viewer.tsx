@@ -1,4 +1,5 @@
 import { uiText } from "@/lib/locale";
+import { ViewerGestures } from "@/components/viewer-gestures";
 import { formatNumber } from "@/lib/format";
 import { ApiError } from "@/lib/errors";
 import { createPortal } from "react-dom";
@@ -33,8 +34,9 @@ import {
 } from "@/lib/thumbnail-camera";
 import { bedCentre, type ToolpathData } from "@/lib/gcode";
 import { TOOLPATH_FEATURE_COLOURS, type ToolpathFeature } from "@/lib/gcode-features";
-import { createToolpathLines } from "@/lib/toolpath-lines";
+import { useToolpathResources } from "./gcode-resources";
 import { parseGcodeInWorker, ToolpathParseError } from "@/lib/gcode-worker-client";
+import { useSceneColors } from "@/lib/theme-tokens";
 
 import type { ViewerControls, ViewerCameraPreset } from "@/components/stl-viewer";
 
@@ -89,43 +91,11 @@ function GcodeScene({
   const interactionStart = useRef<THREE.Quaternion | null>(null);
   const presetRef = useRef<ViewerCameraPreset>("isometric");
 
-  const extrusions = useMemo(() => createToolpathLines(data), [data]);
-
-  const travelGeo = useMemo(() => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(data.travelPositions, 3));
-    return geo;
-  }, [data]);
-
-  const travelMat = useMemo(
-    () => new THREE.LineBasicMaterial({ color: "#94a3b8", transparent: true, opacity: 0.2 }),
-    [],
-  );
-
-  // Stable LineSegments objects — must be memoized so <primitive> identity is stable across renders
-  const travelLines = useMemo(
-    () => new THREE.LineSegments(travelGeo, travelMat),
-    [travelGeo, travelMat],
-  );
-
-  // Bed geometry (actual mm dimensions — gcode coords are real mm)
-  const bedGeo = useMemo(() => {
-    if (!printerBedMm) return null;
-    return new THREE.PlaneGeometry(printerBedMm.x, printerBedMm.y);
-  }, [printerBedMm]);
-  const bedEdgesGeo = useMemo(() => (bedGeo ? new THREE.EdgesGeometry(bedGeo) : null), [bedGeo]);
-
-  // R3F does not own <primitive> resources. Release the previous plate's GPU
-  // buffers when switching plates, including when the next preview fails.
-  useEffect(() => () => extrusions.dispose(), [extrusions]);
-  useEffect(() => () => travelGeo.dispose(), [travelGeo]);
-  useEffect(() => () => travelMat.dispose(), [travelMat]);
-  useEffect(
-    () => () => {
-      bedGeo?.dispose();
-      bedEdgesGeo?.dispose();
-    },
-    [bedGeo, bedEdgesGeo],
+  const sceneColors = useSceneColors();
+  const { extrusions, travelLines, bed } = useToolpathResources(
+    data,
+    printerBedMm,
+    sceneColors.travel,
   );
 
   // Layers are counted in vertices; the tubes are drawn per segment (two vertices).
@@ -239,25 +209,30 @@ function GcodeScene({
       {showTravel && data.travelPositions.length > 0 && <primitive object={travelLines} />}
 
       {/* Bed platform (only in bed-fit mode) */}
-      {showBed && bedGeo && bedEdgesGeo && printerBedMm && bedPosition && (
+      {showBed && bed && printerBedMm && bedPosition && (
         <group
           position={[bedPosition.x, floorY - 0.5, bedPosition.z]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
-          <mesh geometry={bedGeo}>
+          <mesh geometry={bed.plane}>
             <meshStandardMaterial
-              color="#1e3a5f"
+              color={sceneColors.bed}
               transparent
               opacity={0.15}
               side={THREE.DoubleSide}
             />
           </mesh>
-          <lineSegments geometry={bedEdgesGeo}>
-            <lineBasicMaterial color="#3b82f6" transparent opacity={0.8} />
+          <lineSegments geometry={bed.edges}>
+            <lineBasicMaterial color={sceneColors.bed} transparent opacity={0.8} />
           </lineSegments>
           {showGrid && (
             <gridHelper
-              args={[Math.max(printerBedMm.x, printerBedMm.y), 10, "#1e40af", "#1e3a5f"]}
+              args={[
+                Math.max(printerBedMm.x, printerBedMm.y),
+                10,
+                sceneColors.gridMajor,
+                sceneColors.grid,
+              ]}
               rotation={[Math.PI / 2, 0, 0]}
             />
           )}
@@ -267,7 +242,7 @@ function GcodeScene({
       {/* Default floor grid (when not in bed-fit mode) */}
       {showGrid && (!showBed || !printerBedMm) && (
         <gridHelper
-          args={[gridHalfSize * 2, 20, "#475569", "#334155"]}
+          args={[gridHalfSize * 2, 20, sceneColors.gridMajor, sceneColors.grid]}
           position={[0, floorY - 0.5, 0]}
         />
       )}
@@ -317,8 +292,8 @@ class GcodeErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
-          <AlertTriangle className="h-8 w-8" />
-          <span className="font-mono text-xs">{this.props.renderFailed}</span>
+          <AlertTriangle className="h-5 w-5" />
+          <span className="text-sm">{this.props.renderFailed}</span>
         </div>
       );
     }
@@ -351,14 +326,55 @@ function DefaultCanvasRenderer({ children, className, dpr, gl }: CanvasRendererP
   );
 }
 
-/** The outcome of one completed toolpath fetch, tagged with the url it was for. */
-interface LoadedToolpath {
+interface ToolpathRequest {
   url: string;
   fetcher: typeof getDerivedText;
-  data: ToolpathData | null;
-  errorKind: "limit" | "resource" | "busy" | "invalid" | "load" | "disabled" | null;
-  /** The toolpath is a derivative still being produced; check again shortly. */
-  preparing?: boolean;
+  parser: typeof parseGcodeInWorker;
+  privateEventsEnabled: boolean;
+}
+
+const FAILURE_MESSAGES = {
+  limit: "viewer.segmentLimit",
+  resource: "viewer.resourceLimit",
+  busy: "viewer.converterBusy",
+  invalid: "viewer.invalidToolpath",
+  source: "source_unavailable",
+  load: "viewer.loadFailed",
+  disabled: "viewer.processingDisabled",
+} satisfies Record<string, MessageKey>;
+
+type ToolpathFailure = keyof typeof FAILURE_MESSAGES;
+type ToolpathLoad =
+  | { status: "loading" }
+  | { status: "preparing" }
+  | { status: "ready"; data: ToolpathData }
+  | { status: "failed"; cause: ToolpathFailure }
+  | { status: "retrying" };
+
+interface ToolpathAttempt {
+  request: ToolpathRequest;
+  load: ToolpathLoad;
+}
+
+// A fresh request object identifies each visit, including a return to the
+// same URL and provider or a retry while the source stays selected.
+function newAttempt(source: ToolpathRequest, status: "loading" | "retrying"): ToolpathAttempt {
+  return { request: { ...source }, load: { status } };
+}
+
+function toolpathFailure(cause: unknown): ToolpathFailure {
+  if (cause instanceof ToolpathParseError) return cause.code === "limit" ? "limit" : "invalid";
+  if (!(cause instanceof ApiError)) return "load";
+  if (cause.status === 409 && cause.code === "derivative_group_disabled") return "disabled";
+  if (
+    cause.status === 410 &&
+    (cause.code === "file_blob_missing" || cause.code === "file_blob_unavailable")
+  )
+    return "source";
+  if (cause.status === 413 || cause.status === 504) return "resource";
+  if (cause.status === 429) return "busy";
+  if (cause.status === 422) return "invalid";
+  return "load";
 }
 
 /** How often a toolpath still being derived is checked again. */
@@ -408,15 +424,20 @@ export function GcodeViewer({
   const i18n = useOptionalI18n();
   const previewPreferences = usePreviewPreferences();
   const CanvasRenderer = canvasRenderer ?? DefaultCanvasRenderer;
-  // One state for the fetch that has actually completed, tagged with its url,
-  // so switching files derives "loading" during render instead of clearing the
-  // previous file's toolpath from an effect.
   const [grid, setGrid] = useState(externalGrid ?? true);
   const [dimensions, setDimensions] = useState(externalDimensions ?? true);
   const showGrid = externalGrid ?? grid;
   const showDimensions = externalDimensions ?? dimensions;
-  const [retry, setRetry] = useState(0);
-  const [loaded, setLoaded] = useState<LoadedToolpath | null>(null);
+  const source = { url, fetcher: toolpathFetcher, parser: toolpathParser, privateEventsEnabled };
+  const [{ request, load }, setAttempt] = useState(() => newAttempt(source, "loading"));
+  if (
+    request.url !== url ||
+    request.fetcher !== toolpathFetcher ||
+    request.parser !== toolpathParser ||
+    request.privateEventsEnabled !== privateEventsEnabled
+  ) {
+    setAttempt(newAttempt(source, "loading"));
+  }
   const [currentLayer, setCurrentLayer] = useState(0);
   const [layerEntry, setLayerEntry] = useState<string | null>(null);
   const [onlyCurrentLayer, setOnlyCurrentLayer] = useState(false);
@@ -436,95 +457,51 @@ export function GcodeViewer({
   );
 
   useEffect(() => {
-    if (!privateEventsEnabled) return;
-    return subscribeEvents((notice) => {
-      if (notice.type === "derivative_policy" || notice.type === "resync") {
-        setLoaded(null);
-        setRetry((value) => value + 1);
-      }
-    });
-  }, [privateEventsEnabled]);
-
-  const current = loaded?.url === url && loaded.fetcher === toolpathFetcher ? loaded : null;
-  const loading = current === null;
-  const data = current?.data ?? null;
-  const errorKind = current?.errorKind ?? null;
-
-  useEffect(() => {
-    // A response for a file the viewer has already left must not be shown as
-    // this url's toolpath.
-    let live = true;
-
     const controller = new AbortController();
-    let recheck: ReturnType<typeof setTimeout> | null = null;
-    toolpathFetcher(url, controller.signal)
-      .then(async (derived) => {
+    const { signal } = controller;
+    let recheck: ReturnType<typeof setTimeout> | undefined;
+    function cancel() {
+      clearTimeout(recheck);
+      controller.abort();
+    }
+    const unsubscribe = request.privateEventsEnabled
+      ? subscribeEvents((notice) => {
+          if (notice.type !== "derivative_policy" && notice.type !== "resync") return;
+          // Retire immediately. A pending fetch can resolve before React commits
+          // the refresh and would otherwise start a parser for the old policy.
+          cancel();
+          setAttempt(newAttempt(request, "loading"));
+        })
+      : undefined;
+
+    async function read() {
+      try {
+        const derived = await request.fetcher(request.url, signal);
+        if (signal.aborted) return;
         if (!derived.ready) {
-          if (!live) return;
-          // A binary toolpath is converted in the background; the old response
-          // was the conversion itself, now it is a derivative that may not
-          // exist yet.
-          setLoaded({
-            url,
-            fetcher: toolpathFetcher,
-            data: null,
-            errorKind: null,
-            preparing: true,
-          });
-          recheck = setTimeout(() => setRetry((value) => value + 1), PREPARING_POLL_MS);
+          setAttempt({ request, load: { status: "preparing" } });
+          recheck = setTimeout(read, PREPARING_POLL_MS);
           return;
         }
-        const parsed = await toolpathParser(derived.text, controller.signal);
-        if (!live) return;
-        setLoaded({ url, fetcher: toolpathFetcher, data: parsed, errorKind: null });
-        setCurrentLayer(parsed.totalLayers - 1);
+        const data = await request.parser(derived.text, signal);
+        if (signal.aborted) return;
+        setAttempt({ request, load: { status: "ready", data } });
+        if (data.totalLayers > 0) setCurrentLayer(data.totalLayers - 1);
         setLayerEntry(null);
-      })
-      .catch((cause: unknown) => {
-        if (!live) return;
-        setLoaded({
-          url,
-          fetcher: toolpathFetcher,
-          data: null,
-          errorKind:
-            cause instanceof ApiError &&
-            cause.status === 409 &&
-            cause.code === "derivative_group_disabled"
-              ? "disabled"
-              : cause instanceof ToolpathParseError
-                ? cause.code === "limit"
-                  ? "limit"
-                  : "invalid"
-                : cause instanceof ApiError && [413, 504].includes(cause.status)
-                  ? "resource"
-                  : cause instanceof ApiError && cause.status === 429
-                    ? "busy"
-                    : cause instanceof ApiError && cause.status === 422
-                      ? "invalid"
-                      : "load",
-        });
-      });
-
+      } catch (cause) {
+        if (!signal.aborted)
+          setAttempt({ request, load: { status: "failed", cause: toolpathFailure(cause) } });
+      }
+    }
+    void read();
     return () => {
-      live = false;
-      if (recheck !== null) clearTimeout(recheck);
-      controller.abort();
+      unsubscribe?.();
+      cancel();
     };
-  }, [url, toolpathParser, toolpathFetcher, retry]);
+  }, [request]);
 
   const loadingCopy = viewerCopy(i18n, "viewer.loadingToolpath");
   const renderFailedCopy = viewerCopy(i18n, "viewer.renderFailed");
-  const errors = {
-    limit: "viewer.segmentLimit",
-    resource: "viewer.resourceLimit",
-    busy: "viewer.converterBusy",
-    invalid: "viewer.invalidToolpath",
-    load: "viewer.loadFailed",
-    disabled: "viewer.processingDisabled",
-  } satisfies Record<NonNullable<LoadedToolpath["errorKind"]>, MessageKey>;
-  const errorCopy = viewerCopy(i18n, errors[errorKind ?? "load"]);
-  const noDataCopy = viewerCopy(i18n, "viewer.noToolpathData");
-  const noToolpathCopy = viewerCopy(i18n, "viewer.noToolpathFound");
 
   const layout = (canvas: React.ReactNode, layers?: React.ReactNode, view?: React.ReactNode) =>
     controlsContainers === undefined ? (
@@ -539,35 +516,44 @@ export function GcodeViewer({
       </>
     );
 
-  if (loading || current?.preparing) {
+  if (load.status === "loading" || load.status === "preparing") {
     return layout(
       <div role="status" className="toolpath-notice">
-        <Loader2 className="h-8 w-8 animate-spin" />
-        <span className="font-mono text-xs">
-          {current?.preparing ? viewerCopy(i18n, "viewer.preparingToolpath") : loadingCopy}
+        <Loader2 className="h-5 w-5 animate-spin" />
+        <span className="text-sm">
+          {load.status === "preparing" ? viewerCopy(i18n, "viewer.preparingToolpath") : loadingCopy}
         </span>
       </div>,
     );
   }
 
-  if (errorKind === "disabled") {
+  if (load.status === "failed" && load.cause === "disabled") {
     return layout(
       <div role="status" className="toolpath-notice">
-        <span className="font-mono text-xs">{errorCopy}</span>
+        <span className="text-sm">{viewerCopy(i18n, FAILURE_MESSAGES.disabled)}</span>
       </div>,
     );
   }
 
-  if (errorKind || !data) {
+  if (load.status === "failed" || load.status === "retrying") {
+    const retrying = load.status === "retrying";
     return layout(
-      <div role="alert" className="toolpath-notice">
-        <AlertTriangle className="h-8 w-8" />
-        <span className="font-mono text-xs">{errorKind ? errorCopy : noDataCopy}</span>
+      <div role={retrying ? "status" : "alert"} className="toolpath-notice">
+        {retrying ? (
+          <Loader2 className="size-5 animate-spin" aria-hidden />
+        ) : (
+          <AlertTriangle className="size-5" aria-hidden />
+        )}
+        <span className="max-w-[32ch] text-sm text-balance">
+          {retrying ? loadingCopy : viewerCopy(i18n, FAILURE_MESSAGES[load.cause])}
+        </span>
         <Button
           variant="outline"
+          className="h-auto min-h-11 max-w-full py-2 whitespace-normal"
+          aria-disabled={retrying}
           onClick={() => {
-            setLoaded(null);
-            setRetry((value) => value + 1);
+            if (retrying) return;
+            setAttempt(newAttempt(request, "retrying"));
           }}
         >
           {viewerCopy(i18n, "viewer.retry")}
@@ -576,11 +562,12 @@ export function GcodeViewer({
     );
   }
 
+  const { data } = load;
   if (data.totalLayers === 0) {
     return layout(
       <div className="toolpath-notice">
-        <Layers className="h-8 w-8 opacity-40" />
-        <span className="font-mono text-xs">{noToolpathCopy}</span>
+        <Layers className="h-5 w-5 opacity-40" />
+        <span className="text-sm">{viewerCopy(i18n, "viewer.noToolpathFound")}</span>
       </div>,
     );
   }
@@ -610,7 +597,7 @@ export function GcodeViewer({
       onClick={() => change(!checked)}
       className={
         checked
-          ? "toolpath-toggle bg-accent text-accent-foreground hover:bg-accent"
+          ? "toolpath-toggle bg-accent text-accent-foreground hover:bg-muted"
           : "toolpath-toggle hover:bg-muted hover:text-foreground"
       }
     >
@@ -619,7 +606,7 @@ export function GcodeViewer({
         {description && <span className="toolpath-toggle-description">{description}</span>}
       </span>
       <span className="toolpath-check" aria-hidden>
-        {checked && <Check className="h-3.5 w-3.5" />}
+        {checked && <Check className="h-4 w-4" />}
       </span>
     </Button>
   );
@@ -649,80 +636,83 @@ export function GcodeViewer({
             screenshotName={screenshotName}
           />
         </CanvasRenderer>
+        <ViewerGestures />
       </GcodeErrorBoundary>
     </div>,
-    <section className="toolpath-section" aria-label={uiText("Layers")}>
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="toolpath-section-title">{uiText("Layers")}</h3>
-        <span className="font-mono text-xs text-muted-foreground">
-          {uiText("{value1} mm", {
-            value1: formatNumber(data.layerRanges[currentLayer]?.z ?? 0, {
-              maximumFractionDigits: 2,
-            }),
+    <>
+      <section className="toolpath-section" aria-label={uiText("Layers")}>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="toolpath-section-title">{uiText("Layers")}</h3>
+          <span className="rounded-md bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
+            {uiText("{value1} mm", {
+              value1: formatNumber(data.layerRanges[currentLayer]?.z ?? 0, {
+                maximumFractionDigits: 2,
+              }),
+            })}
+          </span>
+        </div>
+        <div className="toolpath-layer-entry">
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label={uiText("Previous layer")}
+            disabled={currentLayer <= 0}
+            onClick={() => selectLayer(currentLayer - 1)}
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden />
+          </Button>
+          <Input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={data.totalLayers}
+            step={1}
+            aria-label={uiText("Layer number")}
+            value={layerEntry ?? currentLayer + 1}
+            onChange={(event) => setLayerEntry(event.target.value)}
+            onBlur={commitLayer}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commitLayer();
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setLayerEntry(null);
+              }
+            }}
+            className="min-w-0 font-mono text-center"
+          />
+          <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">
+            / {data.totalLayers}
+          </span>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label={uiText("Next layer")}
+            disabled={currentLayer >= data.totalLayers - 1}
+            onClick={() => selectLayer(currentLayer + 1)}
+          >
+            <ChevronRight className="h-4 w-4" aria-hidden />
+          </Button>
+        </div>
+        <input
+          aria-label={viewerCopy(i18n, "viewer.currentLayer")}
+          aria-valuetext={viewerCopy(i18n, "viewer.layer", {
+            current: String(currentLayer + 1),
+            total: String(data.totalLayers),
           })}
-        </span>
-      </div>
-      <div className="toolpath-layer-entry">
-        <Button
-          variant="outline"
-          size="icon-sm"
-          aria-label={uiText("Previous layer")}
-          disabled={currentLayer <= 0}
-          onClick={() => selectLayer(currentLayer - 1)}
-        >
-          <ChevronLeft className="h-4 w-4" aria-hidden />
-        </Button>
-        <Input
-          type="number"
-          inputMode="numeric"
-          min={1}
-          max={data.totalLayers}
-          step={1}
-          aria-label={uiText("Layer number")}
-          value={layerEntry ?? currentLayer + 1}
-          onChange={(event) => setLayerEntry(event.target.value)}
-          onBlur={commitLayer}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              commitLayer();
-            }
-            if (event.key === "Escape") {
-              event.preventDefault();
-              setLayerEntry(null);
-            }
-          }}
-          className="min-w-0 font-mono text-center"
+          type="range"
+          min={0}
+          max={data.totalLayers - 1}
+          value={currentLayer}
+          onChange={(event) => selectLayer(Number(event.target.value))}
+          className="toolpath-layer-slider"
         />
-        <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">
-          / {data.totalLayers}
-        </span>
-        <Button
-          variant="outline"
-          size="icon-sm"
-          aria-label={uiText("Next layer")}
-          disabled={currentLayer >= data.totalLayers - 1}
-          onClick={() => selectLayer(currentLayer + 1)}
-        >
-          <ChevronRight className="h-4 w-4" aria-hidden />
-        </Button>
-      </div>
-      <input
-        aria-label={viewerCopy(i18n, "viewer.currentLayer")}
-        aria-valuetext={viewerCopy(i18n, "viewer.layer", {
-          current: String(currentLayer + 1),
-          total: String(data.totalLayers),
-        })}
-        type="range"
-        min={0}
-        max={data.totalLayers - 1}
-        value={currentLayer}
-        onChange={(event) => selectLayer(Number(event.target.value))}
-        className="toolpath-layer-slider"
-      />
-      {toggle(uiText("This layer"), onlyCurrentLayer, setOnlyCurrentLayer)}
+        {toggle(uiText("This layer"), onlyCurrentLayer, setOnlyCurrentLayer)}
+      </section>
       {data.features.length > 0 && (
-        <section className="toolpath-features" aria-label={uiText("Features")}>
+        <section className="toolpath-section" aria-label={uiText("Features")}>
           <div className="flex items-center justify-between gap-2">
             <h3 className="toolpath-section-title">{uiText("Features")}</h3>
             {hiddenFeatures.size > 0 && (
@@ -767,7 +757,7 @@ export function GcodeViewer({
           </ul>
         </section>
       )}
-    </section>,
+    </>,
     <>
       {!sharedControls && (
         <section className="toolpath-section" aria-label={uiText("Camera view")}>

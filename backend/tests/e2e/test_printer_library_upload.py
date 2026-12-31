@@ -1,11 +1,101 @@
-"""A saved Revision reaches a disposable Moonraker through the upload-only API."""
+"""Library Revisions reach disposable printers and stay intact on remote deletion."""
 
 import pytest
+from fastapi.responses import JSONResponse
+from sqlmodel import Session
 
+from app.db.models import PrinterProvider
+from app.modules.printing.printer_provider import (
+    build_provider_registry,
+    get_provider_client,
+)
 from app.modules.storage.storage_backend.runtime import get_backend
-from tests.factories import a_gcode_artifact, build_printer
+from tests.factories import a_gcode_artifact, build_printer, content
+from tests.fakes.mock_octoprint import create_app as create_octoprint
 from tests.fakes.mock_printer import create_app
+from tests.fakes.mock_prusalink import create_app as create_prusalink
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(
+            (PrinterProvider.MOONRAKER, create_app, "moonraker_url"), id="moonraker"
+        ),
+        pytest.param(
+            (PrinterProvider.OCTOPRINT, create_octoprint, "octoprint_url"),
+            id="octoprint",
+        ),
+        pytest.param(
+            (PrinterProvider.PRUSALINK, create_prusalink, "prusalink_url"),
+            id="prusalink",
+        ),
+    ],
+)
+def remote_file_printer(request: pytest.FixtureRequest, e2e_db: Session):
+    provider, create_controller, url_field = request.param
+    controller, _ = create_controller()
+    server = start_server(controller)
+    try:
+        yield build_printer(e2e_db, provider=provider, **{url_field: server.base_url})
+    finally:
+        server.stop()
+
+
+class TestDeleteRemoteFile:
+    @pytest.mark.critical
+    @pytest.mark.asyncio
+    async def test_removes_only_the_remote_copy(
+        self, api, superuser_headers, e2e_db, remote_file_printer
+    ) -> None:
+        printer = remote_file_printer
+        native = get_provider_client(printer, registry=build_provider_registry())
+        revision = a_gcode_artifact(e2e_db, "remote-copy")
+        payload = content.gcode()
+        get_backend().write_bytes(payload, revision.path)
+        path = f"/api/v1/printers/{printer.id}"
+        original_inventory = {
+            row["path"]: row["size"] for row in await native.list_files()
+        }
+        assert original_inventory
+        sent = await api.post(
+            f"{path}/send",
+            headers=superuser_headers,
+            json={"file_id": revision.id, "start_print": False},
+        )
+        assert sent.status_code == 200, sent.text
+        remote_name = sent.json()["remote_filename"]
+        assert remote_name not in original_inventory
+        assert {row["path"]: row["size"] for row in await native.list_files()} == {
+            **original_inventory,
+            remote_name: len(payload),
+        }
+        synced = await api.post(f"{path}/files/sync", headers=superuser_headers)
+        assert synced.status_code == 200, synced.text
+        target = next(
+            row for row in synced.json() if row["remote_filename"] == remote_name
+        )
+
+        deleted = await api.delete(
+            f"{path}/files/{target['id']}",
+            headers={**superuser_headers, "If-Match": target["delete_etag"]},
+        )
+
+        assert deleted.status_code == 200, deleted.text
+        assert {
+            row["path"]: row["size"] for row in await native.list_files()
+        } == original_inventory
+        resynced = await api.post(f"{path}/files/sync", headers=superuser_headers)
+        assert resynced.status_code == 200, resynced.text
+        assert {row["remote_filename"] for row in resynced.json()} == set(
+            original_inventory
+        )
+        downloaded = await api.get(
+            f"/api/v1/files/{revision.id}/download", headers=superuser_headers
+        )
+        assert downloaded.status_code == 200, downloaded.text
+        assert downloaded.content == payload
 
 
 @pytest.fixture
@@ -23,13 +113,66 @@ def bambu_cache(e2e_db, monkeypatch):
         e2e_db,
         provider="bambu_lan",
         bambu_host="127.0.0.1",
-        bambu_serial="TEST",
+        bambu_serial="01P00A000000001",
         bambu_access_code="test-code",
     )
     return printer, ftp, clients, sim
 
 
 class TestUploadFromLibrary:
+    @pytest.mark.asyncio
+    async def test_prusalink_keeps_commands_on_the_upload_volume(
+        self, api, superuser_headers, e2e_db
+    ):
+        controller, sim = create_prusalink(storage_path="/usb")
+        writes = []
+        switched = True
+
+        @controller.middleware("http")
+        async def change_volume(request, call_next):
+            path = request.url.path
+            if switched and writes and path == "/api/v1/storage":
+                return JSONResponse(
+                    {"storage_list": [{"path": "/local", "available": True}]}
+                )
+            if path.startswith("/api/v1/files/") and request.method != "GET":
+                writes.append((request.method, path))
+            return await call_next(request)
+
+        server = start_server(controller)
+        try:
+            printer = build_printer(
+                e2e_db,
+                provider=PrinterProvider.PRUSALINK,
+                prusalink_url=server.base_url,
+            )
+            revision = a_gcode_artifact(e2e_db, "volume-switch")
+            get_backend().write_bytes(content.gcode(), revision.path)
+            path = f"/api/v1/printers/{printer.id}"
+            sent = await api.post(
+                f"{path}/send",
+                headers=superuser_headers,
+                json={"file_id": revision.id, "start_print": True},
+            )
+            assert sent.status_code == 502, sent.text
+            assert not sim.is_active()
+            files = await api.get(f"{path}/files", headers=superuser_headers)
+            (uploaded,) = files.json()
+            name = uploaded["remote_filename"]
+            assert writes == [("PUT", f"/api/v1/files/usb/{name}")]
+            target = f"{path}/files/{uploaded['id']}"
+            headers = {**superuser_headers, "If-Match": uploaded["delete_etag"]}
+            refused = await api.delete(target, headers=headers)
+            assert refused.status_code == 409
+            assert len(writes) == 1
+            switched = False
+            deleted = await api.delete(target, headers=headers)
+            assert deleted.status_code == 200, deleted.text
+            assert writes[1:] == [("DELETE", f"/api/v1/files/usb/{name}")]
+            assert name not in {row["remote_filename"] for row in deleted.json()}
+        finally:
+            server.stop()
+
     @pytest.mark.asyncio
     async def test_upload_only_exposes_the_confirmed_file_without_starting_the_printer(
         self, api, superuser_headers, e2e_db
@@ -188,7 +331,6 @@ class TestBambuReconnect:
         """A recent local start needs an identified active report to own the outcome."""
         from app.main import app
         from app.modules.printing.bambu_adapter import BambuLanProvider
-        from app.modules.printing.printer_hub import PrinterHub
         from tests.fakes.mock_bambu import make_mqtt_factory
 
         printer, _, _, sim = bambu_cache
@@ -219,7 +361,7 @@ class TestBambuReconnect:
 
         # Recreate process-local observer state, retaining the application DB.
         # The public MQTT double replays the printer's first identified report.
-        hub = PrinterHub()
+        hub = build_hub()
         monkeypatch.setattr(app.state, "printer_hub", hub)
         packet = {
             "print": {

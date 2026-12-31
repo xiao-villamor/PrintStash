@@ -6,11 +6,12 @@ runtime overrides (DB-backed) on top. See ADR-0002.
 
 from __future__ import annotations
 
-import asyncio
 from enum import StrEnum
 from pathlib import Path
+from threading import RLock
 from typing import Any, Literal
 
+from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 from pydantic import (
     Field,
@@ -22,14 +23,32 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.host_cpus import default_native_jobs
+from app.core.telemetry_retention import MAX_DAYS, RetentionText
+from app.core.telemetry_sampling import DEFAULT_TELEMETRY_INTERVAL, TelemetryInterval
 
 # ---------------------------------------------------------------------------
 # Shared overlay dict — written by runtime_config, read by ConfigResolver.
-# Protected by _overlay_lock for writes; reads are GIL-safe dict lookups.
+# Readers must never see an empty overlay while a persisted revision loads.
 # ---------------------------------------------------------------------------
 
 _overlay: dict[str, Any] = {}
-_overlay_lock = asyncio.Lock()
+_overlay_lock = RLock()
+
+
+def overlay_snapshot() -> dict[str, object]:
+    """Copy the runtime overrides, waiting for a reload that is filling them.
+
+    A reload empties the overrides and sets them one by one under the same lock.
+    """
+    with _overlay_lock:
+        return dict(_overlay)
+
+
+def override_setting(name: str, value: object) -> None:
+    """Make a saved choice the effective value of a setting in this process."""
+    with _overlay_lock:
+        _overlay[name] = value
+
 
 # The secret shipped in .env.example and the compose defaults. Public knowledge,
 # therefore never usable: ``runtime_config.ensure_jwt_secret`` replaces it with a
@@ -62,16 +81,30 @@ DATA_ROOT_LAYOUT: dict[str, str] = {
     "backup_dir": "backups",
     "artifact_cache_root": "artifact-cache",
     "embedding_cache_dir": "ai-models",
+    "failure_model_dir": "failure-model",
     "secrets_key_file": "db/.printstash-secrets-key",
 }
 SQLITE_DATABASE_PATH = "db/printstash.sqlite"
 
 
+class PrinterDiscoveryNetwork(StrEnum):
+    """Where printer discovery runs (``VAULT_PRINTER_DISCOVERY_NETWORK``).
+
+    ``auto`` looks at the interfaces. ``local`` and ``bridge`` correct a wrong guess, and
+    ``off`` keeps PrintStash from looking at the network at all.
+    """
+
+    AUTO = "auto"
+    LOCAL = "local"
+    BRIDGE = "bridge"
+    OFF = "off"
+
+
 class ProcessRole(StrEnum):
     """What one process of a deployment does (``VAULT_PROCESS_ROLE``).
 
-    ``all`` serves HTTP and runs every Job; ``api`` is the HTTP process of a
-    deployment with workers; ``worker`` runs Jobs and serves nothing.
+    ``all`` serves HTTP and runs every Job; ``api`` serves HTTP in a split
+    deployment. A ``worker`` runs Jobs and serves nothing.
     """
 
     ALL = "all"
@@ -99,6 +132,9 @@ class Settings(BaseSettings):
 
     storage_backend: str = "local"
     storage_provider: str = ""
+    native_printer_queues: dict[str, SecretStr] = Field(
+        default_factory=dict, repr=False
+    )
     storage_provider_config: str = ""
     storage_provider_secrets: str = ""
     storage_identity: str = ""
@@ -142,6 +178,17 @@ class Settings(BaseSettings):
     s3_root: str = "vault-data"
     s3_presigned_url_expire_seconds: int = Field(default=900, gt=0)
     s3_multipart_threshold_mb: int = Field(default=50, gt=0)
+
+    # An empty camera allowlist disables LAN camera access on hosted vaults.
+    camera_allowed_networks: str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+    energy_allowed_networks: str = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+    energy_denied_networks: str = ""
+    energy_ca_pem: str = ""
+    camera_gateway_url: str = ""
+    failure_detector_allowed_networks: str = (
+        "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+    )
+    failure_model_dir: Path = Field(default=None, validate_default=True)
 
     db_url: str = Field(default=None, validate_default=True)
     sqlite_synchronous: str = "NORMAL"
@@ -189,6 +236,9 @@ class Settings(BaseSettings):
     oidc_display_name: str = "Single sign-on"
     oidc_redirect_uri: str = ""
     oidc_allow_insecure_http: bool = False
+    # Public resource URL and confidential introspection credentials for the
+    # OAuth issuer already configured for PrintStash sign-in.
+    mcp_public_url: str = ""
     # MyMiniFactory OAuth application credentials.  Both values are redacted by
     # Pydantic's SecretStr in settings dumps, exceptions, and repr output.
     mmf_client_id: SecretStr | None = None
@@ -203,7 +253,6 @@ class Settings(BaseSettings):
     # Keep slow file commands and engine hints off the general request limiter.
     api_command_concurrency: int = Field(default=8, ge=1, le=128)
     max_upload_mb: int = Field(default=512, gt=0)
-    portable_manifest_max_mb: int = Field(default=128, gt=0)
     staging_max_pending: int = Field(default=32, gt=0)
     staging_max_active_per_user: int = Field(default=4, gt=0)
     staging_max_gb: int = Field(default=4, gt=0)
@@ -218,7 +267,13 @@ class Settings(BaseSettings):
     # tick is a safety net: hot paths and job completions nudge the one source
     # that has new work, so the interval only bounds how long a lost nudge waits.
     process_role: ProcessRole = ProcessRole.ALL
+    printer_discovery_network: PrinterDiscoveryNetwork = PrinterDiscoveryNetwork.AUTO
     api_runs_jobs: bool = True
+    analytics_url: SecretStr = SecretStr("")
+    analytics_telemetry_enabled: bool = False
+    analytics_telemetry_interval: TelemetryInterval = DEFAULT_TELEMETRY_INTERVAL
+    analytics_telemetry_retention: RetentionText | None = None
+    analytics_telemetry_retention_days: int = Field(default=90, ge=1, le=MAX_DAYS)
     executor_id: str | None = Field(default=None, min_length=1, max_length=128)
     shared_storage: bool = False
     # DBOS polls each lane. This is dispatch latency, separate from the
@@ -288,12 +343,15 @@ class Settings(BaseSettings):
     jobs_notify_rate_per_minute: int = Field(default=30, ge=1, le=6000)
     jobs_printing_concurrency: int = Field(default=1, ge=1, le=16)
     jobs_maintenance_concurrency: int = Field(default=1, ge=1, le=16)
+    # Short scheduled upkeep (telemetry samples and summaries, Job housekeeping)
+    # has its own lane, so a long scan or backup on the maintenance lane never
+    # holds a sample back.
+    jobs_periodic_concurrency: int = Field(default=1, ge=1, le=16)
     # AI Search: projection and indexing, captions, and sparse expansion each
     # have their own lane, so a slow caption never holds indexing back.
     jobs_search_concurrency: int = Field(default=1, ge=1, le=16)
     jobs_captions_concurrency: int = Field(default=1, ge=1, le=16)
     jobs_expansion_concurrency: int = Field(default=1, ge=1, le=16)
-    media_worker_timeout_seconds: int = Field(default=180, gt=0)
     # Best-effort archive ceiling for files recovered from a Bambu printer's
     # short-lived FTPS cache. Zero disables automatic external-job capture.
     bambu_external_capture_max_mb: int = Field(default=256, ge=0)
@@ -379,6 +437,9 @@ class Settings(BaseSettings):
     # aspect ratio. The Settings UI offers bounded presets so higher fidelity is
     # an explicit CPU/RAM/storage tradeoff on self-hosted machines.
     model_thumbnail_width: int = Field(default=640, ge=320, le=1280)
+    # Supersampling of generated studio covers up to 640 px wide; 1280 px
+    # covers keep 1×. Lower factors render faster with softer edges.
+    model_thumbnail_supersample: ThumbnailSupersample = ThumbnailSupersample.X2
 
     # Similar Models remains opt-in. Its geometry budget is bounded by the
     # renderer's adaptive budget and the descriptor implementation's own cap.
@@ -513,6 +574,14 @@ class Settings(BaseSettings):
     max_archive_central_directory_mb: int = Field(default=32, gt=0)
     max_archive_depth: int = Field(default=32, gt=0)
     max_archive_path_bytes: int = Field(default=1024, gt=0)
+    # Archive layers opened, the uploaded or scanned archive being layer 1: an
+    # archive inside it is layer 2. Folder depth inside one archive is the
+    # separate ``max_archive_depth``. Entry and size limits above also bound
+    # all opened layers together.
+    max_archive_layers: int = Field(default=3, ge=1, le=8)
+    # An inner archive inflating to more than this many times its own size is
+    # skipped once it holds over 1 MiB of files.
+    max_archive_compression_ratio: int = Field(default=200, gt=0)
 
     # Deprecated compatibility input. MakerWorld files are transferred by the
     # browser extension and this value is never used for network requests.
@@ -522,6 +591,7 @@ class Settings(BaseSettings):
     # Zero means eligible for cleanup immediately; negative retention is invalid.
     backup_retention_days: int = Field(default=30, ge=0)
     trash_retention_days: int = Field(default=30, ge=0)
+    print_request_retention_days: int = Field(default=90, ge=1, le=3650)
     # Approved GC plans retain restorable catalog rows for this interval before
     # any exact owned object may be physically deleted.
     gc_quarantine_days: int = Field(default=7, ge=1, le=90)
@@ -533,7 +603,7 @@ class Settings(BaseSettings):
     backup_s3_secret_key: str = ""
 
     app_name: str = "PrintStash"
-    app_version: str = "0.15.1"
+    app_version: str = "0.18.0"
 
     @field_validator("max_render_jobs", mode="before")
     @classmethod
@@ -597,7 +667,8 @@ class ConfigResolver:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
-        overlay_val = _overlay.get(name)
+        with _overlay_lock:
+            overlay_val = _overlay.get(name)
         if overlay_val is not None:
             return overlay_val
         return getattr(self._frozen, name)
@@ -612,12 +683,12 @@ class ConfigResolver:
 
     @property
     def incoming_dir(self) -> Path:
-        staging = _overlay.get("staging_dir", self._frozen.staging_dir)
+        staging = self.staging_dir
         return staging / "_incoming"
 
     @property
     def max_upload_bytes(self) -> int:
-        max_mb = _overlay.get("max_upload_mb", self._frozen.max_upload_mb)
+        max_mb = self.max_upload_mb
         return max_mb * 1024 * 1024
 
     @property

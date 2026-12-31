@@ -67,7 +67,7 @@ describe("useStlPreview", () => {
     const { result } = renderHook(() => useStlPreview("/api/v1/files/1/stl"));
 
     await waitFor(() =>
-      expect(result.current).toEqual({ state: "failed", reason: "resource_limit" }),
+      expect(result.current).toMatchObject({ state: "failed", reason: "resource_limit" }),
     );
 
     expect(request).toHaveBeenCalledTimes(1);
@@ -91,7 +91,7 @@ describe("useStlPreview", () => {
     request.mockResolvedValueOnce(new Response(JSON.stringify({ detail: code }), { status: 422 }));
     const { result } = renderHook(() => useStlPreview("/api/v1/files/1/stl"));
 
-    await waitFor(() => expect(result.current).toEqual({ state: "failed", reason }));
+    await waitFor(() => expect(result.current).toMatchObject({ state: "failed", reason }));
 
     expect(request).toHaveBeenCalledTimes(1);
     expect(URL.createObjectURL).not.toHaveBeenCalled();

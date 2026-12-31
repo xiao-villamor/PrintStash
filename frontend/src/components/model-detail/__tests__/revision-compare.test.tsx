@@ -204,6 +204,7 @@ describe("RevisionCompare", () => {
         routes: {
           "GET /api/v1/files/4/plates": json({
             state: "ready",
+            placement_issue: null,
             plates: [aFilePlate(), aFilePlate({ number: 2 })],
           }),
         },
@@ -226,7 +227,11 @@ describe("RevisionCompare", () => {
   ])("distinguishes $state empty plate data from a missing count", async ({ state, values }) => {
     const view = renderApp(
       <RevisionCompare left={source} right={alternate} initialMode="source" />,
-      { routes: { "GET /api/v1/files/4/plates": json({ state, plates: [] }) } },
+      {
+        routes: {
+          "GET /api/v1/files/4/plates": json({ state, placement_issue: null, plates: [] }),
+        },
+      },
     );
 
     await waitFor(() =>

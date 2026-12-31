@@ -12,16 +12,32 @@ A PrintStash backup archive contains:
 - thumbnails
 - a manifest with backup id, timestamp, and app version
 
+It does **not** contain the encryption key. Passwords and API keys you saved for
+printers, storage and other services are in the archive, encrypted, and only that
+key opens them. PrintStash creates it as `db/.printstash-secrets-key` in its data
+folder, which is `/data` in the container, unless you set `VAULT_SECRETS_KEY` or
+`VAULT_SECRETS_KEY_FILE`. Keep a copy of the file or of the value away from the
+server, and apart from the archives: whoever holds both can read every saved
+credential. For example:
+
+```bash
+docker compose cp printstash:/data/db/.printstash-secrets-key ./printstash-secrets-key
+```
+
+If you lose the key, your files and library data still come back. See
+[Restoring Without The Encryption Key](#restoring-without-the-encryption-key).
+
 Backup archives are built once, then published to each selected destination.
 Legacy S3/R2 settings remain readable for upgrades but are no longer configured
 in the UI. Reusable remote connections can receive independent replicas on S3,
 WebDAV, SFTP or Google Drive. A failed destination does not discard successful
 copies or prevent another selected destination from receiving the archive.
 
-Under **Settings → Backup**, administrators can enable one automatic backup per
-UTC day, choose its time, and independently select each remote connection for
-manual and automatic replicas. Automatic backups are disabled by default. The
-local destination is independently selectable for each mode. At least one
+Under **Settings → Backups**, administrators can enable one automatic backup per
+UTC day, choose its time in their own time zone, and independently select each
+remote connection for manual and automatic replicas. Automatic backups are
+disabled by default. The local destination is independently selectable for each
+mode. At least one
 destination must be selected; remote-only backups do not retain a local archive.
 
 Connections can be edited under **Settings → Remote storage**. Blank stored
@@ -34,7 +50,7 @@ verifiable.
 
 Add those connections under **Settings → Remote storage** and allow **Backup
 replicas** (or both uses). Create, upload, retain, and restore archives under
-**Settings → Backup**. Backup archives use the reserved
+**Settings → Backups**. Backup archives use the reserved
 `printstash-backups` folder; do not select that path as a Library source. Remote
 restores are accepted only when the saved ownership receipt, provider profile,
 object identity, size, and SHA-256 still agree. Google Drive is beta: restore is
@@ -58,12 +74,24 @@ Job path for SQLite and PostgreSQL.
 
 ## Run History And Exact Replica Retry
 
-**Settings → Backup** shows each run as running, completed, partial or failed.
+**Settings → Backups → Run history** shows each run as running, completed, partial or failed.
 Completed means every selected destination committed its publication, including
 any connection that was invalid when the run began. A publication timestamp is
 not a verification timestamp: last verified success advances only after the
 exact archive passes digest and compatibility checks. Operational health reports
 the latest outcome and last verified time.
+
+Verification reads the archive to its last byte. A backup whose bytes no longer
+match the digest recorded when PrintStash took ownership of it fails with
+`backup_digest_mismatch`, even if the changed archive is well formed. Restore
+another copy, or create a new backup. An archive that cannot be read answers 503
+`backup_source_unavailable`: check the disk or mount and verify again. The Vault
+audit reports each damaged copy and goes on to the next one.
+
+New backups also record the size and digest of the database inside the archive. A
+copy moved to another installation has no receipt there, and this is what detects
+a replaced database. Backups from earlier releases lack that record and stay
+valid, so keep their original receipt when you can.
 
 For a failed destination, **Retry** reads a live surviving owned copy, verifies
 its exact digest, and sends that same archive to the original saved target. It
@@ -90,6 +118,45 @@ destination while one is queued or running answers 409
 `backup_retry_in_progress`. An interrupted Job's next attempt settles the run it
 left open.
 
+## Backup Deletions Stopped By An Earlier Release
+
+Releases 0.15.0 to 0.17.1 could stop the deletion of a remote backup copy by
+checking it against the Vault's own storage. The copy stays in the bucket but is
+no longer listed as an owned backup. Upgrading prevents new cases but never
+resumes the old ones by itself.
+
+1. Upgrade, then create a backup and verify it.
+2. Connect the destination that holds the copy, with the endpoint, region,
+   bucket and folder it had when the backup was deleted. A remote
+   connection that was removed and created again is a different destination, even
+   with the same settings. Rotated credentials are fine.
+3. Open **Settings → Maintenance** and select **Run quick check**. Each stopped
+   deletion is listed as **Backup deletion was stopped by mistake** with its
+   archive name, destination, location, version ID and the date the deletion was
+   requested. The check reads only the database for these entries.
+4. Select **Delete backup version** on one entry, compare those details in the
+   dialog and confirm. PrintStash checks the retired ownership record, the
+   provider, the location and the exact version before it contacts the
+   destination, then deletes that version. Other versions with the same name
+   stay. There is no bulk action.
+
+PrintStash keeps the version while another backup in this installation may use
+it, even through a different connection. It cannot see other installations: if
+one shares the bucket and uses that version, it loses it too.
+
+| Result | What it means |
+| --- | --- |
+| Repair completed | The destination accepted the deletion, or that version was already gone. |
+| `backup_deletion_pending` | The destination did not confirm. The hourly cleanup retries the same version. Repeating **Delete backup version** does not contact the destination early. |
+| `backup_deletion_target_unavailable` | The destination is missing, disabled or different. Nothing was deleted. Restore its settings and repeat step 4. |
+| No **Delete backup version** button, or `backup_deletion_evidence_missing` | The version cannot be proven, or another backup may still use it. PrintStash keeps the copy. |
+
+PrintStash never deletes a copy it cannot prove. Before removing one with your
+provider's own tools, find it by the location and version ID in the entry and
+compare them with the backups you want to keep. The date in the entry is when
+the deletion was requested, not when the copy was uploaded. Do not edit the
+`storage_delete_intents` table: a blocked row can also be a genuine refusal.
+
 ## Create A Backup Before Risky Work
 
 Via API:
@@ -100,7 +167,7 @@ curl -X POST \
   http://localhost:8000/api/v1/backups
 ```
 
-Via UI: open **Settings → Backup**, then create a backup before upgrading.
+Via UI: open **Settings → Backups**, then create a backup before upgrading.
 
 Automatic GC approval has a stricter requirement than an ordinary recovery
 backup. Its witness must be no more than 24 hours old, fully verified,
@@ -115,7 +182,9 @@ independent. See [Storage Data Safety](./storage-data-safety.md).
 3. Keep a copy of the current broken volume or data directory if disk space
    allows.
 4. Start only the API container with the same storage settings used by the
-   backup.
+   backup. A backup records the full location of every file, so another
+   installation must keep its files at the same path, or in the same bucket and
+   prefix. PrintStash refuses any other backup and changes nothing.
 5. If more than one backup location has the same backup id, first list exact
    sources and choose the intended opaque `source_ref` after checking its
    namespace, key, size, digest, and provider identity:
@@ -128,14 +197,14 @@ curl \
 
    Older validated local, legacy S3, or OpenDAL archives that are not yet owned
    remain untouched until an administrator explicitly adopts the exact candidate
-   in **Settings → Backup**. Recreate the matching connection under **Remote
+   in **Settings → Backups**. Recreate the matching connection under **Remote
    storage** first if this is a fresh installation. PrintStash re-downloads the
    archive and verifies the exact connection identity and SHA-256 before adoption.
    Never infer a source from backup id alone.
 
    If the archive is on another machine or provider that is not configured as a
-   remote connection, download it yourself and use **Upload backup archive** in
-   **Settings → Backup**. Uploaded archives are size-bounded and fully validated
+   remote connection, download it yourself and use **Upload backup** in
+   **Settings → Backups**. Uploaded archives are size-bounded and fully validated
    before they are registered or offered for restore.
 
 6. Restore the chosen backup. Pass `source_ref` when the id is present in more
@@ -147,8 +216,177 @@ curl -X POST \
   "http://localhost:8000/api/v1/backups/<backup-id>/restore?source_ref=<opaque-source-ref>"
 ```
 
-7. Restart the full stack.
+   If PrintStash stops during a restore, start it again and repeat this step
+   with the same backup. A restore writes each step to a record in the backup
+   folder before it takes it, so that folder needs storage that honours
+   `fsync`. If a power cut can lose a confirmed write, as with some network
+   shares and disk caches, PrintStash can start as if the restore had never
+   begun, with the library partly restored. In that case, restore the backup
+   again before you use the library. If it answers `restore_destination_exists`,
+   the power cut left a file empty or damaged, and the server log names it. Move
+   that file out of the library folder and repeat the restore, until no file is
+   named.
+
+   If the disk fills up during a restore, the request fails with
+   `backup_restore_failed`, and PrintStash may keep refusing changes with
+   `restore_in_progress` while you can still browse. Free some space and repeat
+   the restore with the **same** backup; another one is refused with
+   `restore_recovery_required` until that restore finishes.
+
+   If it fails with `restore_post_swap_recovery_required`, the restored database
+   is already in place and everyone is signed out. Sign in with a password from
+   the backup and repeat the restore with the same backup. If it answers
+   `restore_destination_changed`, a restored file is missing or was changed
+   since. The server log names it: put the file from the backup back in its
+   place, then repeat the restore.
+
+7. Restart the full stack, then sign in with a password from the backup.
 8. Run the smoke checks from [UPGRADE.md](../UPGRADE.md).
+9. Review accounts, roles and API keys before you let other people in.
+10. Review the print queue before you expect it to print.
+
+### Everyone Signs In Again
+
+A backup also holds the sessions and keys of the day it was taken. A restore
+never makes one work again after it was signed out or revoked:
+
+| Access | After a restore |
+| --- | --- |
+| Browser and API sessions, including yours | Signed out. Sign in again. |
+| Pairing codes, unfinished provider sign-ins and MCP approvals, slicer download links | Cancelled. Start again. |
+| API keys and paired browser extensions | Kept if they still worked just before the restore and their owner was active. Otherwise revoked. |
+| MCP assistants | Kept if still connected just before the restore. Otherwise they need a new approval. |
+| Public share links | Kept if they still worked just before the restore. Otherwise revoked. |
+
+A key, extension, assistant or link added after the backup is not in it, so it
+stops working too. It stays revoked if you then restore a newer backup that does
+contain it, for example after choosing the wrong one first.
+
+**On a new installation, every API key, paired extension, MCP assistant and
+share link stops working.** The new database has no record of which ones you had
+revoked. Create them again. If the new installation signs sessions with a
+different secret, the restart in step 7 signs you out once more.
+
+Accounts, passwords, roles and access to printers and collections come back
+exactly as they were in the backup:
+
+- An account you disabled or deleted since is active again, with its old
+  password. Disable it again before you reopen the installation to others.
+- A password changed since is the old one again. Change it again if you had
+  replaced it because somebody else knew it.
+- An administrator you demoted since is an administrator again.
+
+Saved credentials for other services, such as cloud storage, model sites, Home
+Assistant and notifications, also return as they were if the server has the
+encryption key of the backup. If you had replaced one, enter the new value in
+**Settings**.
+
+The audit log records how many credentials the restore ended and kept, under
+`restore.access_closed`. A restore that fails and rolls back signs nobody out.
+
+### Restoring Without The Encryption Key
+
+If you kept the key, put it in place before you restore: copy the file with its
+original content to `db/.printstash-secrets-key` in the data folder, or set
+`VAULT_SECRETS_KEY`, and restart. Every saved credential then comes back.
+
+Without it, or on a server that has a different key, the restore still brings
+back your Models, history, accounts, settings and the files the archive holds.
+PrintStash makes a new signing secret for itself and removes every credential it
+cannot read. When the restore ends, a dialog lists what to enter again. The same
+list is in the audit log, under `restore.credentials_lost`, and in
+`lost_credentials` in the answer of the restore API.
+
+| What | After the restore |
+| --- | --- |
+| Printers, Spoolman | The secret is empty. Enter it again. |
+| Single sign-on | If it is in the list, off until you enter the client secret again. |
+| S3 backup settings from earlier releases | If they are in the list, not used until their credentials are set again, which only the API does. You can add the bucket as a remote storage connection instead. |
+| Remote storage connections | The connection stays, without its credentials. Enter them again. The endpoint, bucket and folder cannot change while something uses them. Google Drive accepts the credentials of any account, and PrintStash cannot check which one it was: use the same one. |
+| SFTP storage and connections that sign in with a mounted key file | Not listed. Mount the same file. If the key has a passphrase, enter it again. |
+| Notification channels | Turned off, without an address. Enter it again and turn the channel on. |
+| Cameras with their own address | Removed. Add them again. Built-in chamber cameras stay. |
+| Energy meters | The connection and its history stay. Enter the address and the token again. |
+| Model site accounts, and assistants connected over MCP | Removed. Connect them again. |
+| AI services | The service and its index stay. Enter the key again if it used one. |
+| Imports that needed a sign-in | Start the import again. |
+| A storage move that had not finished | Cancelled. Start it again. Files it had already copied stay at the destination. |
+
+**If your files are in S3 or other remote storage**, set up the new installation
+with that same storage before you restore. PrintStash then keeps the credentials
+the new installation is using. If the backup names a different endpoint, bucket,
+folder or account, the restore does not send those credentials there: the storage
+stays disconnected, nothing in it is changed or deleted, and the list includes
+**Storage for your files**. Enter its credentials in **Settings → Storage**, with
+the endpoint, region, bucket, folder and addressing it had, and restart to reach the
+files again. For storage from earlier releases, keep the provider type **Amazon S3 or
+compatible**. PrintStash refuses other values while the Library has files.
+
+**If you keep secrets in environment variables**, a restore does not send them to an
+address that only the backup names, whether or not this server has the key of the
+backup. This covers `VAULT_OIDC_CLIENT_SECRET`, `VAULT_S3_*` and `VAULT_BACKUP_S3_*`.
+When the backup names an address and does not bring a usable secret for it:
+
+- If this server already used that address, it goes on with what it used there: the
+  secret saved in PrintStash, or the one in the environment if none was saved. A
+  server that restores its own backup asks for nothing.
+- If the environment names that address, its secret is used.
+- Otherwise the service stays disconnected and is in the list, even if its secret
+  was never saved in PrintStash. Expect this once when you move to a new server with
+  the address in Settings and the secret in the environment.
+
+To connect a listed service, check the address and enter the secret in PrintStash. Or
+set both the address and the secret in the environment, and restart:
+
+| Service | Address | Secret |
+| --- | --- | --- |
+| Single sign-on | `VAULT_OIDC_ISSUER_URL` | `VAULT_OIDC_CLIENT_SECRET` |
+| S3 storage from earlier releases | `VAULT_S3_BUCKET`, `VAULT_S3_ENDPOINT_URL` | `VAULT_S3_ACCESS_KEY`, `VAULT_S3_SECRET_KEY` |
+| S3 backups from earlier releases | `VAULT_BACKUP_S3_BUCKET`, `VAULT_BACKUP_S3_ENDPOINT_URL` | `VAULT_BACKUP_S3_ACCESS_KEY`, `VAULT_BACKUP_S3_SECRET_KEY` |
+
+The address alone does not connect a listed service. A disconnected S3 service does
+not try the default Amazon credentials of the machine, such as an Amazon role. If
+your server signs in to S3 with a role and the backup holds no keys, set the address
+in the environment before you restore. If you already restored, set it, restart and
+restore the same backup again.
+
+Single sign-on that works without a client secret stays connected if the environment
+has no secret for it either. Check its issuer before you add
+`VAULT_OIDC_CLIENT_SECRET` to a restored server.
+
+All of this applies only to a restore. If the key goes missing in any other way,
+PrintStash does not start and asks for it, because the credentials can still be
+recovered by putting the key back.
+
+### The Restored Print Queue Is Held
+
+A backup lists the jobs that were waiting when it was taken. Some may have
+printed since, and a printer may hold a different plate or filament now. A
+restore therefore never uploads a file or starts a print by itself:
+
+- Every queued job comes back on hold, including batch copies and jobs that were
+  already waiting for a feed. **Printers → Queue** shows why. Restarting
+  PrintStash, reconnecting a printer or adding new jobs does not lift the hold.
+- Check that the job has not printed yet, then choose **Release** on its row.
+  Delete the jobs you no longer need. Releasing requires print access to the
+  assigned printer, or an administrator when no printer is assigned. Editing a
+  held job does not release it.
+- A released job goes through the usual checks. If it was already waiting for a
+  feed, it keeps waiting for it. A job with selected Spoolman spools also asks
+  you to review its stock, because a restore voids the selection.
+- A job the backup caught while claimed or uploading appears under **Recent**
+  with **Print outcome unknown**. Look at the printer, then use **Resolve print
+  outcome**. PrintStash sends nothing else to that printer until you do.
+- A print that was running or paused comes back unchanged, and its printer stays
+  reserved. PrintStash sends nothing to it until the printer reports on that
+  print, reports that it is idle, or you mark the job as failed or cancelled in
+  the queue. An idle report ends that job as failed.
+- A print the backup caught between its start and the first report from the
+  printer keeps the printer reserved even while it is idle. Look at the printer,
+  then mark the job as failed or cancelled.
+- Finished history comes back unchanged.
+
+New jobs added after the restore are not held.
 
 ## If The UI/API Cannot Start
 

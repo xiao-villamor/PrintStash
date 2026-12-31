@@ -13,7 +13,8 @@ import os
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import Mock
+from typing import Callable
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -58,6 +59,49 @@ class TestStreamChunks:
 
         assert len(chunks) == 3
         assert b"".join(chunks) == b"a" * 5000
+
+
+_READS: dict[str, Callable[[str], object]] = {
+    "stat_size": lambda key: LocalStorageBackend().stat_size(key),
+    "read_bytes": lambda key: LocalStorageBackend().read_bytes(key),
+    "stream_chunks": lambda key: list(LocalStorageBackend().stream_chunks(key)),
+}
+
+
+class TestReadFailures:
+    """Only a path that is not there may be reported as an absent object."""
+
+    @pytest.mark.parametrize("read", _READS)
+    def test_reports_a_missing_object_as_file_not_found(
+        self, tmp_path: Path, read: str
+    ) -> None:
+        with pytest.raises(FileNotFoundError):
+            _READS[read](str(tmp_path / "missing.stl"))
+
+    def test_describes_a_missing_object_as_none(self, tmp_path: Path) -> None:
+        assert LocalStorageBackend().object_info(str(tmp_path / "missing.stl")) is None
+
+    @pytest.mark.parametrize("read", ["read_bytes", "stream_chunks"])
+    def test_preserves_a_permission_refusal(self, tmp_path: Path, read: str) -> None:
+        blob = tmp_path / "part.stl"
+        failure = PermissionError(errno.EACCES, "permission denied", str(blob))
+
+        with patch.object(Path, "open", side_effect=failure):
+            with pytest.raises(PermissionError) as raised:
+                _READS[read](str(blob))
+
+        assert raised.value is failure
+
+    def test_preserves_an_unavailable_mount_when_describing_an_object(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def unavailable(*_args, **_kwargs):
+            raise OSError(errno.EIO, "mount unavailable")
+
+        monkeypatch.setattr(storage_local.Path, "stat", unavailable)
+
+        with pytest.raises(OSError, match="mount unavailable"):
+            LocalStorageBackend().object_info(str(tmp_path / "part.stl"))
 
 
 class TestDownloadToPath:

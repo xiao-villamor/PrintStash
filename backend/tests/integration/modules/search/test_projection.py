@@ -7,15 +7,24 @@ database's writer while it reads the library, or a page read before a change
 can overwrite what that change asked for.
 """
 
+from datetime import timedelta
+
 import pytest
+from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlalchemy import event
 from sqlmodel import delete, select
 
 from app.db.models import ModelTagLink, SearchPassage, SearchProjectionRequest
-from app.db.projections import bind_content_projection, content_changed
+from app.db.projections import (
+    NEW_COLLECTION,
+    ContentSource,
+    bind_content_projection,
+    content_changed,
+)
 from app.modules.library.commands import update_model
 from app.modules.search.projection import (
     LibraryProjection,
+    affected_subjects,
     apply_prepared,
     prepare_pending,
     process_pending,
@@ -218,6 +227,34 @@ class TestContentProjection:
         assert db_session.exec(select(SearchPassage)).all() == []
         bind_content_projection(previous)
 
+    @pytest.mark.parametrize("size", [1, 64, 129])
+    def test_bulk_registration_writes_one_bounded_statement(
+        self, projection, db_session, sql_statements, size
+    ):
+        # Half the source IDs already have work waiting. The change must reset those
+        # cursors and advance their revisions atomically alongside the new requests.
+        content_changed(db_session, "model", range(1, size, 2))
+        db_session.commit()
+        with sql_statements.recording():
+            content_changed(db_session, "model", range(1, size + 1))
+        writes = [
+            s
+            for s in sql_statements.statements
+            if s.sql.startswith("INSERT INTO search_projection_requests")
+        ]
+        assert len(writes) == 1
+        assert writes[0].bound_parameters <= 999
+        revisions = dict(
+            db_session.exec(
+                select(
+                    SearchProjectionRequest.source_id, SearchProjectionRequest.revision
+                )
+            ).all()
+        )
+        assert revisions == {
+            i: 1 + (i % 2 == 1 and i < size) for i in range(1, size + 1)
+        }
+
 
 @pytest.fixture
 def statements(db_session) -> list[str]:
@@ -233,7 +270,82 @@ def statements(db_session) -> list[str]:
     event.remove(target, "before_cursor_execute", record)
 
 
+class TestAffectedSubjects:
+    def test_successive_sources_reach_only_their_own_subjects(
+        self, db_session, make_collection, make_model
+    ):
+        # "a_b" as a LIKE pattern also matches "axb": each source must bind its
+        # own escaped prefix, not the one a previous read used.
+        underscored = make_collection("Underscored", slug="a_b")
+        lookalike = make_collection("Lookalike", slug="axb")
+        inside = make_model("Inside", collection=underscored)
+        nested = make_collection("Nested", parent=lookalike)
+        beside = make_model("Beside", collection=nested)
+
+        reached = [
+            set(affected_subjects(db_session, source))
+            for source in (
+                ContentSource("collection", underscored.id),
+                ContentSource("collection", lookalike.id),
+                ContentSource("model", inside.id),
+            )
+        ]
+
+        assert reached == [
+            {
+                SearchSubject(SubjectType.COLLECTION, underscored.id),
+                SearchSubject(SubjectType.MODEL, inside.id),
+            },
+            {
+                SearchSubject(SubjectType.COLLECTION, lookalike.id),
+                SearchSubject(SubjectType.COLLECTION, nested.id),
+                SearchSubject(SubjectType.MODEL, beside.id),
+            },
+            {SearchSubject(SubjectType.MODEL, inside.id)},
+        ]
+
+    def test_a_new_collection_reaches_only_itself(
+        self, db_session, make_collection, make_model
+    ):
+        collection = make_collection("Shelf")
+        make_model("Already inside", collection=collection)
+
+        reached = list(
+            affected_subjects(db_session, ContentSource(NEW_COLLECTION, collection.id))
+        )
+
+        assert reached == [SearchSubject(SubjectType.COLLECTION, collection.id)]
+
+    def test_a_deleted_collection_still_reaches_itself(self, db_session):
+        # Its passages are removed by projecting it to nothing.
+        gone = ContentSource("collection", 999_999)
+
+        reached = list(affected_subjects(db_session, gone))
+
+        assert reached == [SearchSubject(SubjectType.COLLECTION, 999_999)]
+
+
 class TestPreparePending:
+    def test_prepares_tied_requests_in_registration_order(
+        self, db_session, make_model, make_search_projection_request
+    ):
+        from app.core.time import utcnow
+
+        older, newer = make_model("Older"), make_model("Newer")
+        due = utcnow() - timedelta(seconds=1)
+        first = make_search_projection_request(
+            ContentSource("model", newer.id), next_attempt_at=due
+        )
+        make_search_projection_request(
+            ContentSource("model", older.id), next_attempt_at=due
+        )
+
+        page = prepare_pending(db_session, limit=1)
+
+        assert page is not None
+        assert [request.request_id for request in page.requests] == [first.id]
+        assert [subject.subject_id for subject, _ in page.subjects] == [newer.id]
+
     def test_reads_the_page_without_writing(
         self, db_session, make_model, make_search_projection_request, statements
     ):
@@ -339,6 +451,58 @@ class TestPreparePending:
 
 
 class TestApplyPrepared:
+    def test_checks_a_full_batch_of_requests_in_one_read(
+        self, db_session, make_model, make_search_projection_request
+    ):
+        from app.modules.search.projection import SOURCE_BATCH_SIZE
+        from tests._statements import StatementLog
+
+        for index in range(SOURCE_BATCH_SIZE):
+            model = make_model(f"Part {index}")
+            make_search_projection_request(ContentSource("model", model.id))
+        page = prepare_pending(db_session)
+        db_session.commit()
+
+        with StatementLog().recording() as sql:
+            written = apply_prepared(db_session, page)
+
+        assert written == SOURCE_BATCH_SIZE
+        checks = [
+            s.sql
+            for s in sql.statements
+            if "search_projection_requests" in s.sql
+            and s.sql.startswith(("SELECT", "UPDATE"))
+        ]
+        assert len(checks) == 1
+
+    @pytest.mark.parametrize("same_source", [False, True], ids=["different", "same"])
+    def test_rejects_a_reused_request_id(
+        self, db_session, make_model, make_search_projection_request, same_source
+    ):
+        first = make_model("First")
+        replacement = first if same_source else make_model("Second")
+        request = make_search_projection_request(ContentSource("model", first.id))
+        page = prepare_pending(db_session)
+        request_id = request.id
+        later = request.created_at + timedelta(seconds=1)
+        db_session.delete(request)
+        db_session.commit()
+        # SQLite can reuse the last rowid, with the same initial revision
+        # and empty cursor. A new request still owns the work.
+        make_search_projection_request(
+            ContentSource("model", replacement.id), id=request_id, created_at=later
+        )
+
+        written = apply_prepared(db_session, page)
+        db_session.commit()
+
+        assert written is None
+        assert db_session.exec(select(SearchPassage)).all() == []
+        assert (
+            db_session.exec(select(SearchProjectionRequest.source_id)).one()
+            == replacement.id
+        )
+
     def test_writes_the_prepared_page(
         self, db_session, make_model, make_search_projection_request
     ):
@@ -663,6 +827,7 @@ class TestApplyPrepared:
     def test_a_failed_source_leaves_other_sources_progressing(
         self, db_session, make_model, make_search_projection_request, monkeypatch
     ):
+        from app.db.models.search import SearchLexicalState
         from app.db.projections import ContentSource
         from app.modules.search import projection
 
@@ -686,6 +851,12 @@ class TestApplyPrepared:
             db_session.commit()
 
         assert db_session.exec(select(SearchPassage.text)).all() == ["Title: Good"]
+        counts = db_session.get(SearchLexicalState, 1)
+        assert counts.document_count == 1
+        assert (
+            counts.total_length
+            == db_session.exec(select(SearchPassage.token_count)).one()
+        )
         retained = db_session.exec(select(SearchProjectionRequest)).one()
         assert (retained.id, retained.attempts, retained.error_code) == (
             request.id,

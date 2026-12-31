@@ -5,9 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
+from typing import NamedTuple
 
-from sqlalchemy import Integer, String, and_, column, func, values
+from sqlalchemy import JSON, BindParameter, Select, and_, bindparam, func, type_coerce
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -37,6 +41,7 @@ from app.modules.media.preview_contracts import (
 )
 from app.modules.media.sliced_archive import ArchiveImage
 from app.modules.media.sliced_gcode import is_sliced_filename
+from app.modules.media.thumbnail_urls import CoverSource
 from app.schemas.previews import (
     REASONED_STATES,
     ArchiveImageRead,
@@ -65,7 +70,7 @@ def published(row: ArtifactDerivative, sha256: str) -> PreviewManifest | None:
     return manifest if manifest.source_sha256 == sha256 else None
 
 
-def _ranked_files(model_ids: list[int], meshless_ids):
+def _ranked_files(model_ids: BindParameter, meshless_ids, versions):
     return (
         select(
             col(File.id).label("id"),
@@ -80,6 +85,7 @@ def _ranked_files(model_ids: list[int], meshless_ids):
         )
         .where(
             col(File.model_id).in_(model_ids),
+            col(File.design_version_id).in_(versions),
             col(File.file_type).in_(MESH_TYPES),
             col(File.id).not_in(meshless_ids),
             live(File),
@@ -102,31 +108,38 @@ class CoverInfo:
     image_kind: PreviewImageKind | None
 
 
-def _preview_sources(session: Session, models: list[Model]):
-    """Read selected mesh, meshless archive and cover data in one bounded query."""
-    requested = (
-        values(
-            column("model_id", Integer),
-            column("cover_filename", String),
-            column("thumbnail_file_id", Integer),
-            column("thumbnail_path", String),
-        )
-        .data(
-            [
-                (
-                    model.id,
-                    model.cover_filename,
-                    model.thumbnail_file_id,
-                    model.thumbnail_path,
-                )
-                for model in models
-            ]
-        )
-        .cte("requested_previews")
+class _PreviewQueries(NamedTuple):
+    sources: Select
+    source_images: Select
+    derivatives: Select
+
+
+@lru_cache(maxsize=2)
+def _preview_queries(dialect: str) -> _PreviewQueries:
+    """Immutable statement structure; each read binds its own Models and Artifacts.
+
+    Results stay within the calling request. Binding the requested rows as one
+    JSON value keeps a single statement shape for every batch size, which a
+    VALUES list with one row per Model cannot.
+    """
+    model_ids = bindparam("preview_model_ids", expanding=True)
+    elements = (
+        func.json_array_elements if dialect == "postgresql" else func.json_each
+    )(bindparam("requested_previews", type_=JSON)).table_valued("value")
+    request = type_coerce(elements.c.value, JSON)
+    requested = sa_select(
+        request["model_id"].as_integer().label("model_id"),
+        request["cover_filename"].as_string().label("cover_filename"),
+        request["thumbnail_file_id"].as_integer().label("thumbnail_file_id"),
+        request["thumbnail_path"].as_string().label("thumbnail_path"),
+        request["design_version_id"].as_integer().label("design_version_id"),
+    ).cte("requested_previews")
+    archives = meshless_archive_rows(dialect, model_ids).cte("preview_archives")
+    selected = _ranked_files(
+        model_ids,
+        select(archives.c.file_id),
+        select(requested.c.design_version_id),
     )
-    model_ids = [model.id for model in models if model.id is not None]
-    archives = meshless_archive_rows(session, model_ids).cte("preview_archives")
-    selected = _ranked_files(model_ids, select(archives.c.file_id))
     thumbnail = (
         select(col(ArtifactDerivative.id))
         .where(
@@ -140,13 +153,13 @@ def _preview_sources(session: Session, models: list[Model]):
         .correlate(requested)
         .scalar_subquery()
     )
-    rows = session.execute(
-        select(
+    sources = (
+        sa_select(
             requested,
             col(ModelCover.sha256).label("cover_digest"),
             col(ArtifactDerivative.output_json).label("thumbnail_output"),
-            File.file_type,
-            File.original_filename,
+            col(File.file_type),
+            col(File.original_filename),
             selected.c.id.label("mesh_id"),
             selected.c.sha256.label("mesh_sha256"),
             archives.c.file_id.label("archive_id"),
@@ -167,8 +180,54 @@ def _preview_sources(session: Session, models: list[Model]):
             selected,
             and_(selected.c.model_id == requested.c.model_id, selected.c.position == 1),
         )
-        .outerjoin(archives, archives.c.model_id == requested.c.model_id)
+        .outerjoin(
+            archives,
+            and_(
+                archives.c.model_id == requested.c.model_id,
+                archives.c.design_version_id == requested.c.design_version_id,
+            ),
+        )
         .order_by(archives.c.file_version.desc(), archives.c.recipe_version.desc())
+    )
+    source_images = (
+        select(ModelProvenanceSource, ModelSourceCover)
+        .join(
+            ModelSourceCover,
+            col(ModelSourceCover.provenance_source_id) == col(ModelProvenanceSource.id),
+        )
+        .where(col(ModelProvenanceSource.model_id).in_(model_ids))
+        .order_by(col(ModelProvenanceSource.id), col(ModelSourceCover.position))
+    )
+    derivatives = (
+        select(ArtifactDerivative)
+        .where(
+            col(ArtifactDerivative.file_id).in_(
+                bindparam("preview_file_ids", expanding=True)
+            ),
+            col(ArtifactDerivative.kind) == DerivativeKind.PREVIEWS,
+        )
+        .order_by(col(ArtifactDerivative.recipe_version).desc())
+    )
+    return _PreviewQueries(sources, source_images, derivatives)
+
+
+def _preview_sources(session: Session, models: Sequence[CoverSource]):
+    """Read selected mesh, meshless archive and cover data in one bounded query."""
+    rows = session.execute(
+        _preview_queries(session.get_bind().dialect.name).sources,
+        {
+            "requested_previews": [
+                {
+                    "model_id": model.id,
+                    "cover_filename": model.cover_filename,
+                    "thumbnail_file_id": model.thumbnail_file_id,
+                    "thumbnail_path": model.thumbnail_path,
+                    "design_version_id": model.active_design_version_id,
+                }
+                for model in models
+            ],
+            "preview_model_ids": [model.id for model in models if model.id is not None],
+        },
     )
     files: dict[int, PreviewFile] = {}
     archive_files: dict[int, tuple[int, str, tuple[ArchiveImage, ...]]] = {}
@@ -258,7 +317,7 @@ def _archive_image_url(
 
 
 def summaries(
-    session: Session, models: list[Model], *, root: str | None = None
+    session: Session, models: Sequence[CoverSource], *, root: str | None = None
 ) -> dict[int, ModelPreviewRead]:
     """Batch preview state; *root* addresses one shared Model's delivery routes."""
     model_ids = [model.id for model in models if model.id is not None]
@@ -266,17 +325,12 @@ def summaries(
         raise ValueError("shared_preview_root_needs_one_model")
     if not model_ids:
         return {}
+    queries = _preview_queries(session.get_bind().dialect.name)
     source_images: dict[int, list[SourceImageRead]] = defaultdict(list)
     if root is None:
-        for source, image in session.exec(
-            select(ModelProvenanceSource, ModelSourceCover)
-            .join(
-                ModelSourceCover,
-                ModelSourceCover.provenance_source_id == ModelProvenanceSource.id,
-            )
-            .where(col(ModelProvenanceSource.model_id).in_(model_ids))
-            .order_by(ModelProvenanceSource.id, ModelSourceCover.position)
-        ).all():
+        for source, image in session.execute(
+            queries.source_images, {"preview_model_ids": model_ids}
+        ):
             version = hashlib.sha256(
                 f"{image.storage_key}:{image.updated_at.isoformat()}".encode()
             ).hexdigest()[:16]
@@ -294,16 +348,10 @@ def summaries(
     include_poles = policy.preview_poles(session) if files else False
     by_file: dict[int, list[ArtifactDerivative]] = defaultdict(list)
     if files:
-        for row in session.exec(
-            select(ArtifactDerivative)
-            .where(
-                col(ArtifactDerivative.file_id).in_(
-                    [file.id for file in files.values()]
-                ),
-                col(ArtifactDerivative.kind) == DerivativeKind.PREVIEWS,
-            )
-            .order_by(col(ArtifactDerivative.recipe_version).desc())
-        ).all():
+        for row in session.scalars(
+            queries.derivatives,
+            {"preview_file_ids": [file.id for file in files.values()]},
+        ):
             by_file[row.file_id].append(row)
     archive_by_model: dict[int, list[ArchiveImageRead]] = {}
     if root is None:
@@ -482,12 +530,10 @@ def resolve(
     )
     if file is not None:
         assert file.id is not None
-        for row in session.exec(
-            select(ArtifactDerivative).where(
-                col(ArtifactDerivative.file_id) == file.id,
-                col(ArtifactDerivative.kind) == DerivativeKind.PREVIEWS,
-            )
-        ).all():
+        for row in session.scalars(
+            _preview_queries(session.get_bind().dialect.name).derivatives,
+            {"preview_file_ids": [file.id]},
+        ):
             manifest = published(row, file.sha256)
             if manifest is not None and generation(row) == version:
                 return row, PreviewManifestRead(

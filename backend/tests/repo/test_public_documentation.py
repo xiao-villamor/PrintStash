@@ -6,7 +6,9 @@ guides available. Inspect the index too so force-adding a private file fails CI.
 
 from __future__ import annotations
 
+import re
 import subprocess
+from urllib.parse import unquote, urlsplit
 
 import pytest
 
@@ -14,6 +16,24 @@ from tests.paths import REPO_ROOT
 
 
 class TestPublicDocumentation:
+    def test_app_map_links_target_tracked_files(self) -> None:
+        markdown = (REPO_ROOT / "APP-MAP.md").read_text(encoding="utf-8")
+        # The map uses inline links relative to the repository root.
+        targets = set()
+        for href in re.findall(r"\]\(([^)\s]+)\)", markdown):
+            link = urlsplit(href)
+            if not link.scheme and not link.netloc and link.path:
+                targets.add(unquote(link.path).removeprefix("./"))
+
+        assert targets, "APP-MAP.md has no local file links"
+        tracked = subprocess.check_output(
+            ["git", "ls-files", "-z"], cwd=REPO_ROOT, text=True
+        ).split("\0")
+        missing = targets.difference(tracked)
+        assert not missing, (
+            f"Untracked or missing APP-MAP.md targets: {sorted(missing)}"
+        )
+
     @pytest.mark.parametrize(
         "path",
         [

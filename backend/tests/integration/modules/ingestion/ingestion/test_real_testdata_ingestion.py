@@ -32,6 +32,7 @@ from app.modules.ingestion.ingestion import (
     add_gcode_revision_to_model,
     commit_staged_artifact,
 )
+from app.modules.library.design_versions import revision_target
 from app.runtime.engine.inline import InlineJobEngine
 from tests._env import use_local_storage
 from tests.paths import TESTDATA_DIR, require_fixtures
@@ -276,6 +277,7 @@ class TestModel:
         second = add_gcode_revision_to_model(
             session=db_session,
             model=model,
+            design=revision_target(db_session, model.id, None),
             staged_path=_stage_copy(BENCHY_GCODE_B),
             original_filename=BENCHY_GCODE_B.name,
             revision_label="faster",
@@ -307,6 +309,7 @@ class TestFirst:
         second = add_gcode_revision_to_model(
             session=db_session,
             model=model,
+            design=revision_target(db_session, model.id, None),
             staged_path=_stage_copy(BENCHY_GCODE_B),
             original_filename=BENCHY_GCODE_B.name,
             revision_label="1h13m variant",

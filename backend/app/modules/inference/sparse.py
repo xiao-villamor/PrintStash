@@ -82,7 +82,7 @@ class SparseNativeProvider:
         session_factory=None,
     ):
         import onnxruntime as ort
-        from tokenizers import Tokenizer
+        from tokenizers import Tokenizer, Truncation
 
         from app.modules.inference.onnx_cpu import (
             OnnxCpuProvider,
@@ -96,9 +96,7 @@ class SparseNativeProvider:
         self.manifest = manifest
         self.tokenizer = Tokenizer.from_str(
             _verified_bytes(directory, manifest.tokenizer).decode()
-        )
-        self.tokenizer.no_padding()
-        self.tokenizer.no_truncation()
+        ).compile()
         if self.tokenizer.get_vocab_size() != manifest.vocabulary_size:
             raise EmbeddingError("embedding_sparse_vocabulary_mismatch")
         self.words = {
@@ -108,8 +106,7 @@ class SparseNativeProvider:
             and re.fullmatch(r"\w+", token)
             and token == token.casefold()
         }
-        self.bounded_tokenizer = Tokenizer.from_str(self.tokenizer.to_str())
-        self.bounded_tokenizer.enable_truncation(max_length=manifest.max_tokens)
+        self.bounds = Truncation(max_length=manifest.max_tokens)
         options = ort.SessionOptions()
         options.intra_op_num_threads, options.inter_op_num_threads = threads, 1
         options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
@@ -185,8 +182,10 @@ class SparseNativeProvider:
         import numpy as np
 
         manifest = self.manifest
-        full = self.tokenizer.encode_batch(texts)
-        encoded = self.bounded_tokenizer.encode_batch(texts)
+        full = self.tokenizer.encode_batch(texts, padding=None, truncation=None)
+        encoded = self.tokenizer.encode_batch(
+            texts, padding=None, truncation=self.bounds
+        )
         length = max(len(item.ids) for item in encoded)
         # Token ID 0 is masked; special-token vocabulary identity remains unchanged.
         values = {}
@@ -211,14 +210,19 @@ class SparseNativeProvider:
             or not np.isfinite(values).all()
         ):
             raise EmbeddingError("embedding_output_invalid")
-        weights = np.max(np.log1p(np.maximum(values, 0)) * mask[:, :, None], axis=1)
+        if length == 0:
+            raise ValueError(
+                "zero-size array to reduction operation maximum which has no identity"
+            )
+        weights = np.max(values, axis=1, initial=0, where=mask.astype(bool)[:, :, None])
+        np.log1p(weights, out=weights)
         results = []
         for row, tokens in zip(weights, full, strict=True):
             ranked = sorted(
                 (
-                    (self.words[index], min(float(weight), 10.0))
-                    for index, weight in enumerate(row)
-                    if weight > 0 and index in self.words
+                    (self.words[index], min(float(row[index]), 10.0))
+                    for index in np.flatnonzero(row > 0).tolist()
+                    if index in self.words
                 ),
                 key=lambda item: (-item[1], item[0]),
             )

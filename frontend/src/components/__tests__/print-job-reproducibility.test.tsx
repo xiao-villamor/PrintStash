@@ -24,6 +24,7 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { aPrintJob } from "@/test-support/factories";
 import { TestRouter } from "@/test-support/router";
 
 import { PrintJobReproducibility } from "@/components/print-job-reproducibility";
@@ -59,6 +60,22 @@ beforeEach(() => {
 });
 
 describe("PrintJobReproducibility", () => {
+  it.each([
+    ["project_archived", true],
+    ["gcode_archived", true],
+    ["legacy_archived", false],
+  ] as const)("limits downloads for %s evidence", (evidence, archived) => {
+    const job = aPrintJob({
+      printer_id: null,
+      source: "external",
+      artifact_evidence: evidence,
+      download_url: "/api/v1/files/1/download",
+    });
+    const read = resolvePrintJobReproducibility(job);
+    expect(read.downloadUrl).toBe(archived ? job.download_url : null);
+    expect(read.level).toBe(archived ? "exact" : "basic");
+  });
+
   it("prefers the nested contract and keeps the reported display name separate from the file", () => {
     const job = makeJob({
       external_display_name: "Bambu project label",
@@ -153,6 +170,39 @@ describe("PrintJobReproducibility", () => {
     expect(
       screen.queryByRole("button", { name: /download archived artifact/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["es", "Abrir detalle del modelo"],
+    ["de", "Modelldetails öffnen"],
+    ["zh-CN", "打开模型详情"],
+  ])("localizes the default model detail link in %s", async (locale, label) => {
+    localStorage.setItem("printstash.locale", locale);
+    render(
+      <TestRouter>
+        <PrintJobReproducibility
+          job={makeJob({ artifact_evidence: "gcode_archived" })}
+          previewHref="/models/7"
+        />
+      </TestRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: label })).toHaveAttribute("href", "/models/7");
+  });
+
+  it("uses the supplied model detail link label verbatim", async () => {
+    localStorage.setItem("printstash.locale", "de");
+    render(
+      <TestRouter>
+        <PrintJobReproducibility
+          job={makeJob({ artifact_evidence: "gcode_archived" })}
+          previewHref="/models/7"
+          previewLabel="My model detail link"
+        />
+      </TestRouter>,
+    );
+
+    expect(await screen.findByRole("link", { name: "My model detail link" })).toBeVisible();
   });
 
   it("uses an authoritative reported path and blocks URLs from failed captures", async () => {

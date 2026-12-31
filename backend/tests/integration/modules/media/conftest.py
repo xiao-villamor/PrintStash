@@ -75,14 +75,6 @@ def encode_stl_count(encoding):
 
 
 @pytest.fixture
-def expected_materialization_reads(encoding):
-    return {
-        "binary": lambda size: [84, size],
-        "ascii": lambda size: [84, size + 84],
-    }[encoding]
-
-
-@pytest.fixture
 def canonical_stl_consumer(consumer):
     from app.modules.media import stl_fallback, stl_reader
 

@@ -7,13 +7,19 @@
  * to pick the newest rather than render both, because two badges reading
  * "recommended" on one model gives a user no way to know which file to print.
  */
+// @vitest-environment node
 
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "@/lib/locale";
 
 import { aMetadata } from "@/test-support/factories";
 import { DEFAULT_METADATA_PREFERENCES } from "@/lib/metadata-preferences";
-import { buildPrintSettingRows, normalizeRecommendedGcodeFiles } from "../presentation";
+import {
+  buildPrintSettingRows,
+  normalizeRecommendedGcodeFiles,
+  revisionStatusLabel,
+  sourceProviderName,
+} from "../presentation";
 
 describe("normalizeRecommendedGcodeFiles", () => {
   it("shows only newest G-code revision as recommended when legacy data contains duplicates", () => {
@@ -25,6 +31,33 @@ describe("normalizeRecommendedGcodeFiles", () => {
     ]);
 
     expect(files.map((file) => file.is_recommended)).toEqual([false, true, false, true]);
+  });
+});
+
+describe("revisionStatusLabel", () => {
+  afterEach(() => setLocale("en"));
+  it.each([
+    ["es", "Verificada", "Pendiente de prueba", "Fallida", "Archivada"],
+    ["fr", "Validée", "À tester", "Échouée", "Archivée"],
+    ["ja", "動作確認済み", "要テスト", "失敗", "アーカイブ済み"],
+  ] as const)(
+    "uses the wording for a G-code revision in %s",
+    (locale, good, test, failed, archived) => {
+      setLocale(locale);
+      expect(revisionStatusLabel("known_good")).toBe(good);
+      expect(revisionStatusLabel("needs_test")).toBe(test);
+      expect(revisionStatusLabel("failed")).toBe(failed);
+      expect(revisionStatusLabel("archived")).toBe(archived);
+    },
+  );
+});
+
+describe("sourceProviderName", () => {
+  it.each([
+    ["makerworld", "MakerWorld"],
+    ["makerworld_cn", "MakerWorld China"],
+  ])("tells the %s site apart", (provider, name) => {
+    expect(sourceProviderName(provider)).toBe(name);
   });
 });
 

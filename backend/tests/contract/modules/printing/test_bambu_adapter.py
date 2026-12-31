@@ -87,14 +87,32 @@ class TestStart:
 
         async def _run() -> None:
             await provider.start(REMOTE)
-            assert built[0].published[0]["print"]["command"] == "gcode_file"
+            assert built[0].published[0]["pushing"]["command"] == "pushall"
+            assert built[0].published[1]["print"]["command"] == "gcode_file"
             assert built[0].subscriptions == [("device/01S00A000000000/report", 1)]
-            assert built[0].published_topics == ["device/01S00A000000000/request"]
+            assert built[0].published_topics == ["device/01S00A000000000/request"] * 2
             await _wait_state(provider, "complete")
 
         asyncio.run(_run())
         assert built[0].username == "bblp"
         assert built[0].tls_configured is True
+
+
+class TestStartProject:
+    def test_the_printer_names_the_project_it_was_sent(self) -> None:
+        provider, _built = _provider(
+            PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
+        )
+
+        async def _run() -> dict[str, Any]:
+            await provider.start_project("cube.gcode.3mf", 1, "1742")
+            return (await provider.query_status())["result"]["status"]["print_stats"]
+
+        shown = asyncio.run(_run())
+
+        assert shown["state"] == "printing"
+        assert shown["external_subtask_id"] == "1742"
+        assert shown["external_display_name"] == "cube.gcode"
 
 
 class TestSubscribeStatus:
@@ -118,7 +136,7 @@ class TestSubscribeStatus:
         asyncio.run(_run())
         assert len(built) == 1
         assert built[0].subscriptions == [("device/01S00A000000000/report", 1)]
-        assert built[0].published_topics == ["device/01S00A000000000/request"]
+        assert built[0].published_topics == ["device/01S00A000000000/request"] * 2
         assert built[0].published == [
             {
                 "pushing": {
@@ -127,7 +145,13 @@ class TestSubscribeStatus:
                     "version": 1,
                     "sequence_id": built[0].published[0]["pushing"]["sequence_id"],
                 }
-            }
+            },
+            {
+                "info": {
+                    "command": "get_version",
+                    "sequence_id": built[0].published[1]["info"]["sequence_id"],
+                }
+            },
         ]
 
     def test_project_file_report_preserves_external_capture_hint(self) -> None:
@@ -154,21 +178,19 @@ class TestSubscribeStatus:
                 stop.set()
 
             await provider.subscribe_status(on_status, stop_event=stop)
-            assert received == [
-                {
-                    "print_stats": {
-                        "state": "printing",
-                        "filename": "Benchy",
-                        "external_display_name": "Benchy",
-                        "external_task_id": "task-42",
-                        "external_artifact_path": "ftps://01S00A000000000/cache/benchy.3mf",
-                    }
+            assert received[0] == {
+                "print_stats": {
+                    "state": "printing",
+                    "filename": "Benchy",
+                    "external_display_name": "Benchy",
+                    "external_task_id": "task-42",
+                    "external_artifact_path": "ftps://01S00A000000000/cache/benchy.3mf",
                 }
-            ]
+            }
 
         asyncio.run(_run())
         assert built[0].subscriptions == [("device/01S00A000000000/report", 1)]
-        assert built[0].published_topics == ["device/01S00A000000000/request"]
+        assert built[0].published_topics == ["device/01S00A000000000/request"] * 2
 
 
 class TestResume:
@@ -187,9 +209,7 @@ class TestResume:
 
 
 class TestCancel:
-    def test_cancel_reports_finish(self) -> None:
-        # Bambu's gcode_state has no distinct "cancelled" value — a stopped print
-        # reports FINISH, same as a completed one (see _SIM_TO_BAMBU_STATE).
+    def test_cancel_reports_a_cancelled_run(self) -> None:
         sim = PrintSim(total_mm=1000.0, total_seconds=10.0, print_seconds=5.0)
         provider, built = _provider(sim)
 
@@ -197,7 +217,7 @@ class TestCancel:
             await provider.start(REMOTE)
             await _wait_state(provider, "printing")
             await provider.cancel()
-            await _wait_state(provider, "complete")
+            await _wait_state(provider, "cancelled")
             assert built[-2].published[-1]["print"]["command"] == "stop"
 
         asyncio.run(_run())

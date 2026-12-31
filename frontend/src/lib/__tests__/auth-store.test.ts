@@ -23,6 +23,7 @@ import {
   consumeSessionExpired,
   emitUnauthorized,
   getToken,
+  holdSessionExpiry,
   clearLogin,
   onUnauthorized,
   onAuthChange,
@@ -194,5 +195,55 @@ describe("persisted identity", () => {
     });
 
     expect(consumeSessionExpired()).toBe(false);
+  });
+});
+
+describe("holdSessionExpiry", () => {
+  const user = { id: 1, username: "admin", email: null, is_superuser: true };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    storeLogin("", user);
+  });
+
+  it("ends the session a 401 rejected once the hold is released", () => {
+    const release = holdSessionExpiry();
+    emitUnauthorized();
+    expect(getUser()).toEqual(user);
+
+    release();
+
+    expect(getUser()).toBeNull();
+    expect(consumeSessionExpired()).toBe(true);
+  });
+
+  it("keeps a session nothing rejected", () => {
+    holdSessionExpiry()();
+
+    expect(getUser()).toEqual(user);
+  });
+
+  it("waits for every hold", () => {
+    const first = holdSessionExpiry();
+    const second = holdSessionExpiry();
+    emitUnauthorized();
+
+    first();
+    first();
+    expect(getUser()).toEqual(user);
+    second();
+
+    expect(getUser()).toBeNull();
+  });
+
+  it("spares a session that started during the hold", () => {
+    const release = holdSessionExpiry();
+    emitUnauthorized();
+    storeLogin("", { ...user, id: 2 });
+
+    release();
+
+    expect(getUser()?.id).toBe(2);
   });
 });

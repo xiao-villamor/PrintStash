@@ -5,14 +5,14 @@ publishing its credential hash; credential use never changes the editing base.
 """
 
 import hashlib
-import re
 
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
+from app.core.conditional_edits import parse_if_match
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import BrowserDevice, User
-from app.schemas.editing import EditContract, EditingBase, EditPrecondition
+from app.schemas.editing import EditingBase, EditPrecondition
 
 
 def editing_base(device: BrowserDevice) -> EditingBase:
@@ -28,30 +28,7 @@ def editing_base(device: BrowserDevice) -> EditingBase:
 def _expected_base(
     device_id: int, precondition: EditPrecondition
 ) -> EditingBase | None:
-    if (
-        precondition.contract is not None
-        and precondition.contract != EditContract.CONDITIONAL_V1.value
-    ):
-        raise OperationError("edit_contract_invalid")
-    if precondition.if_match is None:
-        if precondition.contract is not None:
-            raise OperationError(
-                "edit_precondition_required", kind=ErrorKind.PRECONDITION_REQUIRED
-            )
-        return None
-    match = re.fullmatch(
-        r'"browser-device-([1-9][0-9]*)-e([0-9a-f]{32})-v([1-9][0-9]*)"',
-        precondition.if_match,
-    )
-    maximum = str(2**63 - 1)
-    if (
-        match is None
-        or match[1] != str(device_id)
-        or len(match[3]) > len(maximum)
-        or (len(match[3]) == len(maximum) and match[3] > maximum)
-    ):
-        raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
-    return EditingBase(edit_epoch=match[2], edit_version=int(match[3]))
+    return parse_if_match(f"browser-device-{device_id}", precondition)
 
 
 def rename(

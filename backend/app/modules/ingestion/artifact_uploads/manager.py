@@ -14,11 +14,13 @@ from pathlib import Path
 
 from printstash_core.files import PublicationStrategy
 from sqlalchemy import func, update
-from sqlmodel import Session, select
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.core.metrics import record_artifact_upload_bytes, record_artifact_upload_event
 from app.core.time import ensure_utc, utcnow
+from app.db.affected import affected
 from app.db.models import (
     ArtifactUploadPart,
     ArtifactUploadSession,
@@ -28,12 +30,16 @@ from app.db.models import (
 )
 from app.modules.storage.migration_identity import namespace_ref
 from app.modules.storage.storage_backend.contracts import StorageBackend
-from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_backend.runtime import (
+    StorageBackendNotBound,
+    get_backend,
+)
 
+from ..staging_leases import holds_a_slot
 from .api_chunks import CHUNK_SIZE, ApiChunkUploadAdapter
 from .contracts import ChunkReceipt, UploadPlan, UploadRequest, VerifiedStagedArtifact
 from .native_parts import NativeMultipartUploadAdapter
-from .state import require_transition
+from .state import ArtifactUploadTransitionError, require_transition
 
 
 class ArtifactUploadError(ValueError):
@@ -62,7 +68,7 @@ class SqlArtifactUploadManager:
         if backend is None:
             try:
                 backend = get_backend()
-            except RuntimeError:
+            except StorageBackendNotBound:
                 backend = None
         self.api_adapter = ApiChunkUploadAdapter(
             staging_root or settings.incoming_dir / "artifact-uploads",
@@ -131,9 +137,13 @@ class SqlArtifactUploadManager:
                         request.client_sha256.lower() if request.client_sha256 else None
                     ),
                     ArtifactUploadSession.request_json == request_json,
-                    ArtifactUploadSession.state.in_(_ACTIVE),
+                    col(ArtifactUploadSession.state).in_(_ACTIVE),
+                    ArtifactUploadSession.expires_at > utcnow(),
                 )
-                .order_by(ArtifactUploadSession.created_at.desc())
+                .order_by(
+                    col(ArtifactUploadSession.created_at).desc(),
+                    col(ArtifactUploadSession.id).desc(),
+                )
             ).first()
             if existing is not None:
                 return existing
@@ -218,7 +228,7 @@ class SqlArtifactUploadManager:
 
         pre_ingestion = self.session.exec(
             select(ArtifactUploadSession).where(
-                ArtifactUploadSession.state.in_(
+                col(ArtifactUploadSession.state).in_(
                     {
                         ArtifactUploadState.CREATED,
                         ArtifactUploadState.UPLOADING,
@@ -230,18 +240,19 @@ class SqlArtifactUploadManager:
         ingesting_api = self.session.exec(
             select(ArtifactUploadSession).where(
                 ArtifactUploadSession.state == ArtifactUploadState.INGESTING,
-                ArtifactUploadSession.adapter_id.in_(_API_MODES),
+                col(ArtifactUploadSession.adapter_id).in_(_API_MODES),
             )
         ).all()
         lease_count, leased_bytes = self.session.exec(
             select(
-                func.count(StagingLease.id),
+                func.count(col(StagingLease.id)).filter(holds_a_slot()),
                 func.coalesce(func.sum(StagingLease.size_bytes), 0),
             )
         ).one()
         owner_leases = self.session.exec(
-            select(func.count(StagingLease.id)).where(
-                StagingLease.owner_user_id == owner_user_id
+            select(func.count(col(StagingLease.id))).where(
+                holds_a_slot(),
+                StagingLease.owner_user_id == owner_user_id,
             )
         ).one()
         pending_count = len(pre_ingestion) + int(lease_count)
@@ -288,7 +299,7 @@ class SqlArtifactUploadManager:
             self.session.exec(
                 select(ArtifactUploadPart)
                 .where(ArtifactUploadPart.session_id == upload.id)
-                .order_by(ArtifactUploadPart.part_number)
+                .order_by(col(ArtifactUploadPart.part_number))
             )
         )
 
@@ -363,11 +374,8 @@ class SqlArtifactUploadManager:
             size_bytes=receipt.size_bytes,
             sha256=receipt.sha256.lower(),
         )
-        self.session.add(part)
-        self.transition(
-            upload,
-            ArtifactUploadState.UPLOADING,
-            received_bytes=previous_received + receipt.size_bytes,
+        self._record_part(
+            upload, part, received_bytes=previous_received + receipt.size_bytes
         )
         record_artifact_upload_bytes(
             upload.adapter_id, receipt.size_bytes, bypassed_api=False
@@ -447,15 +455,26 @@ class SqlArtifactUploadManager:
             sha256=checksum_sha256.lower(),
             provider_receipt_json=receipt_json,
         )
-        self.session.add(part)
-        self.transition(
-            upload,
-            ArtifactUploadState.UPLOADING,
-            received_bytes=previous_received + size_bytes,
-        )
+        self._record_part(upload, part, received_bytes=previous_received + size_bytes)
         record_artifact_upload_bytes(upload.adapter_id, size_bytes, bypassed_api=True)
         self.session.refresh(part)
         return part
+
+    def _record_part(
+        self,
+        upload: ArtifactUploadSession,
+        part: ArtifactUploadPart,
+        *,
+        received_bytes: int,
+    ) -> None:
+        self.session.add(part)
+        try:
+            self.transition(
+                upload, ArtifactUploadState.UPLOADING, received_bytes=received_bytes
+            )
+        except IntegrityError as exc:
+            self.session.rollback()
+            raise ArtifactUploadError("artifact_upload_state_conflict") from exc
 
     def finalize(
         self, session_id: str, actor: User
@@ -541,13 +560,33 @@ class SqlArtifactUploadManager:
         upload = self.get(session_id, actor)
         if upload.state == ArtifactUploadState.ABORTED:
             return upload
-        if upload.state in {ArtifactUploadState.COMPLETED, ArtifactUploadState.EXPIRED}:
-            raise ArtifactUploadError("artifact_upload_state_conflict")
-        self.adapter_for(upload).abort_owned(upload)
-        for part in self.parts(upload):
-            self.session.delete(part)
-        self.transition(upload, ArtifactUploadState.ABORTED)
-        return upload
+        self._require_abortable(upload)
+        with self.operation(session_id) as acquired:
+            if not acquired:
+                raise ArtifactUploadError("artifact_upload_state_conflict")
+            self.session.refresh(upload)
+            if upload.state == ArtifactUploadState.ABORTED:
+                return upload
+            self._require_abortable(upload)
+            adapter = self.adapter_for(upload)
+            if upload.state != ArtifactUploadState.FAILED or upload.retryable:
+                self.transition(
+                    upload,
+                    ArtifactUploadState.FAILED,
+                    error_code="artifact_upload_abort_pending",
+                    retryable=False,
+                )
+            adapter.abort_owned(upload)
+            for part in self.parts(upload):
+                self.session.delete(part)
+            return self.transition(upload, ArtifactUploadState.ABORTED, error_code=None)
+
+    @staticmethod
+    def _require_abortable(upload: ArtifactUploadSession) -> None:
+        try:
+            require_transition(upload.state, ArtifactUploadState.ABORTED)
+        except ArtifactUploadTransitionError as exc:
+            raise ArtifactUploadError("artifact_upload_state_conflict") from exc
 
     def adapter_for(
         self, upload: ArtifactUploadSession
@@ -588,12 +627,13 @@ class SqlArtifactUploadManager:
         current = ArtifactUploadState(upload.state)
         require_transition(current, target, retryable=upload.retryable)
         expected_version = upload.version
-        result = self.session.execute(
+        moved = affected(
+            self.session,
             update(ArtifactUploadSession)
             .where(
-                ArtifactUploadSession.id == upload.id,
-                ArtifactUploadSession.version == expected_version,
-                ArtifactUploadSession.state == current.value,
+                col(ArtifactUploadSession.id) == upload.id,
+                col(ArtifactUploadSession.version) == expected_version,
+                col(ArtifactUploadSession.state) == current.value,
             )
             .values(
                 state=target.value,
@@ -601,9 +641,9 @@ class SqlArtifactUploadManager:
                 updated_at=utcnow(),
                 **changes,
             )
-            .execution_options(synchronize_session=False)
+            .execution_options(synchronize_session=False),
         )
-        if result.rowcount != 1:
+        if moved != 1:
             self.session.rollback()
             raise ArtifactUploadError("artifact_upload_state_conflict")
         self.session.commit()

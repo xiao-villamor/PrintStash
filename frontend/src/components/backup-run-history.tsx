@@ -1,25 +1,21 @@
-import { currentLocale } from "@/lib/locale";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { History } from "lucide-react";
+import { formatDateTime } from "@/components/settings/settings-format";
 import { Button } from "@/components/ui/button";
-import { SettingsCard } from "@/components/settings-card";
 import { backupRunsOptions, useBackupDestinationRetry } from "@/lib/queries/settings-backup-runs";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
 import { parseApiError } from "@/lib/errors";
 import { useI18n } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
+/** What each backup run did at every destination, with a retry for a copy that failed. */
 export function BackupRunHistory({ onPublished }: { onPublished: () => void }) {
   const { t } = useI18n();
   const { user } = useAuth();
-  const admin = useRef(!!user?.is_superuser);
-  useLayoutEffect(() => {
-    admin.current = !!user?.is_superuser;
-  }, [user?.is_superuser]);
-  const live = useRef(true);
+  const admin = useLatest(!!user?.is_superuser);
   const [retired, setRetired] = useState(false);
   const history = useQuery({ ...backupRunsOptions(), enabled: !!user?.is_superuser && !retired });
   const command = useBackupDestinationRetry();
@@ -28,18 +24,11 @@ export function BackupRunHistory({ onPublished }: { onPublished: () => void }) {
   const runs = user?.is_superuser && !denied && !retired ? (history.data ?? []) : [];
   const loading = !!user?.is_superuser && history.isPending;
   const failed = history.isError || !user?.is_superuser;
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => setRetired(true));
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle({ onSessionChange: () => setRetired(true) });
   async function retry(id: string) {
     const session = getSessionVersion();
     function current() {
-      return live.current && admin.current && !retired && session === getSessionVersion();
+      return lifecycle.isLive() && admin.current && !retired && session === getSessionVersion();
     }
     try {
       await command.retry({ session, destinationId: id, taskTitle: t("settings.backupRetryTask") });
@@ -73,90 +62,71 @@ export function BackupRunHistory({ onPublished }: { onPublished: () => void }) {
 
   if (retired) return null;
   return (
-    <SettingsCard
-      icon={History}
-      title={t("settings.backupRunsTitle")}
-      description={t("settings.backupRunsDescription")}
-      action={
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!user?.is_superuser || loading || retrying !== null}
-          onClick={() => void history.refetch()}
+    <div className="space-y-4 py-4" aria-busy={loading}>
+      {failed && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("settings.backupRunsLoadFailed")}
+        </p>
+      )}
+      {!loading && !failed && runs.length === 0 && (
+        <p className="text-sm text-muted-foreground">{t("settings.backupRunsEmpty")}</p>
+      )}
+      {runs.map((run) => (
+        <article
+          key={run.id}
+          aria-label={`${run.backup_id}: ${runLabels[run.outcome]}`}
+          className="space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0"
         >
-          {t("settings.backupRunRefresh")}
-        </Button>
-      }
-    >
-      <div className="space-y-4 p-4 sm:p-5" aria-busy={loading}>
-        {failed && (
-          <p role="alert" className="text-sm text-destructive">
-            {t("settings.backupRunsLoadFailed")}
-          </p>
-        )}
-        {!loading && !failed && runs.length === 0 && (
-          <p className="text-sm text-muted-foreground">{t("settings.backupRunsEmpty")}</p>
-        )}
-        {runs.map((run) => (
-          <article
-            key={run.id}
-            aria-label={`${run.backup_id}: ${runLabels[run.outcome]}`}
-            className="space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <p className="text-sm font-medium">{runLabels[run.outcome]}</p>
-              <time className="text-xs text-muted-foreground" dateTime={run.created_at}>
-                {new Date(run.created_at).toLocaleString(currentLocale())}
-              </time>
-            </div>
-            <ul className="space-y-3">
-              {run.destinations.map((destination) => (
-                <li
-                  key={destination.id}
-                  className="flex flex-wrap items-start justify-between gap-3"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <p className="text-sm font-medium">
-                      {destination.name} · {replicaLabels[destination.outcome]}
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-sm font-medium">{runLabels[run.outcome]}</p>
+            <time className="text-xs text-muted-foreground" dateTime={run.created_at}>
+              {formatDateTime(run.created_at)}
+            </time>
+          </div>
+          <ul className="space-y-3">
+            {run.destinations.map((destination) => (
+              <li key={destination.id} className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-sm font-medium">
+                    {destination.name} · {replicaLabels[destination.outcome]}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {destination.verified_at
+                      ? `${t("settings.backupLastVerified")}: ${formatDateTime(destination.verified_at)}`
+                      : t("settings.backupNeverVerified")}
+                  </p>
+                  {run.outcome === "failed" && run.archive_sha256 === null ? (
+                    <p className="max-w-prose text-sm text-destructive">
+                      {t("settings.backupRetryNewRequired")}
                     </p>
-                    <p className="text-xs text-muted-foreground">
-                      {destination.verified_at
-                        ? `${t("settings.backupLastVerified")}: ${new Date(destination.verified_at).toLocaleString(currentLocale())}`
-                        : t("settings.backupNeverVerified")}
+                  ) : destination.error_code ? (
+                    <p className="max-w-prose text-sm text-destructive">
+                      {reason(destination.error_code)}
                     </p>
-                    {run.outcome === "failed" && run.archive_sha256 === null ? (
-                      <p className="max-w-prose text-sm text-destructive">
-                        {t("settings.backupRetryNewRequired")}
-                      </p>
-                    ) : destination.error_code ? (
-                      <p className="max-w-prose text-sm text-destructive">
-                        {reason(destination.error_code)}
-                      </p>
-                    ) : null}
-                  </div>
-                  {destination.outcome === "failed" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        retrying !== null ||
-                        failed ||
-                        run.outcome === "running" ||
-                        run.archive_sha256 === null
-                      }
-                      onClick={() => void retry(destination.id)}
-                    >
-                      {retrying === destination.id
-                        ? t("settings.backupRetrying")
-                        : t("settings.backupRetry")}
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </article>
-        ))}
-      </div>
-    </SettingsCard>
+                  ) : null}
+                </div>
+                {destination.outcome === "failed" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      retrying !== null ||
+                      failed ||
+                      run.outcome === "running" ||
+                      run.archive_sha256 === null
+                    }
+                    onClick={() => void retry(destination.id)}
+                  >
+                    {retrying === destination.id
+                      ? t("settings.backupRetrying")
+                      : t("settings.backupRetry")}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </article>
+      ))}
+    </div>
   );
 }

@@ -26,6 +26,7 @@ import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { stlPreviewMessage, type StlPreviewFailure } from "@/lib/use-stl-preview";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
 import type { DerivativeRead, DerivativeState } from "@/types";
 
 export interface DerivativeStatusApi {
@@ -45,6 +46,12 @@ function kindLabel(kind: string): string {
       return uiText("Metadata");
     case "viewer_stl":
       return uiText("3D preview");
+    case "viewer_mesh":
+      return uiText("Compact 3D mesh");
+    case "canonical_3mf":
+      return uiText("Compact 3MF");
+    case "project_conversion":
+      return uiText("Slicer conversion");
     case "project_profile":
       return uiText("3MF project settings");
     case "plates":
@@ -61,15 +68,23 @@ export function DerivativeStatus({
   fileId,
   canRetry,
   previewFailure = null,
+  showReady = false,
+  plateCount = null,
+  className,
   api = DERIVATIVE_API,
 }: {
   modelId: number;
   fileId: number;
   canRetry: boolean;
   previewFailure?: StlPreviewFailure | null;
+  /** Show the settled preview state as a processing row, not only work in flight. */
+  showReady?: boolean;
+  /** Plates detected in the file, when the page already knows them. */
+  plateCount?: number | null;
+  className?: string;
   api?: DerivativeStatusApi;
 }) {
-  useUiLocale();
+  const locale = useUiLocale();
   const [derivatives, setDerivatives] = useState<DerivativeRead[]>([]);
   const [retrying, setRetrying] = useState<string | null>(null);
 
@@ -113,17 +128,26 @@ export function DerivativeStatus({
     const cause = derivativeFailureCause(item.failure_reason);
     failures.set(cause, [...(failures.get(cause) ?? []), item]);
   }
-  const disabled = derivatives.some((item) => item.state === "disabled");
+  const previewJobs = derivatives.filter(
+    (item) => item.kind === "viewer_stl" || item.kind === "previews" || item.kind === "plates",
+  );
+  const ready =
+    showReady &&
+    previewJobs.some((item) => item.state === "ready") &&
+    !previewJobs.some((item) => item.state === "disabled");
   const previewMessage = previewFailure === null ? null : stlPreviewMessage(previewFailure);
   const showPreviewFailure =
     previewMessage !== null && ![...failures.keys()].some((cause) => cause === previewFailure);
-  if (preparing.length === 0 && failed.length === 0 && !disabled && !showPreviewFailure)
-    return null;
+  // A disabled kind follows the processing policy an administrator chose, so
+  // every file would repeat it. Settings owns that notice; a card shows only
+  // work in flight, results and actionable failures (#756).
+  if (preparing.length === 0 && failed.length === 0 && !showPreviewFailure && !ready) return null;
 
+  const kindList = new Intl.ListFormat(locale, { style: "narrow" });
   return (
-    <ul className="min-w-0 space-y-2">
+    <ul className={cn("min-w-0 space-y-2", className)}>
       {showPreviewFailure && (
-        <li role="status" className="flex items-start gap-1.5 text-2xs">
+        <li role="status" className="flex items-start gap-1.5 text-xs">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning" aria-hidden />
           <div className="min-w-0 flex-1 space-y-1 break-words">
             <p className="font-medium text-on-surface">{uiText("Failed to load 3D preview")}</p>
@@ -131,26 +155,36 @@ export function DerivativeStatus({
           </div>
         </li>
       )}
-      {disabled && (
-        <li role="status" className="text-2xs text-on-surface-variant">
-          {uiText("Processing disabled")}
+      {ready && (
+        <li className="flex items-start gap-2.5 text-sm">
+          <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-success" />
+          <span className="min-w-0 flex-1 leading-5">
+            {uiText("Preview and plates ready")}
+            <span className="block text-muted-foreground">
+              {plateCount !== null && plateCount > 1
+                ? uiText("{count} plates detected · thumbnails and dimensions available", {
+                    count: plateCount,
+                  })
+                : uiText("Thumbnail and dimensions available")}
+            </span>
+          </span>
         </li>
       )}
       {preparing.length > 0 && (
-        <li role="status" className="flex items-center gap-1.5 text-2xs text-on-surface-variant">
+        <li role="status" className="flex items-center gap-1.5 text-xs text-on-surface-variant">
           <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
           {uiText("Preparing {kinds}…", {
-            kinds: preparing.map((item) => kindLabel(item.kind)).join(", "),
+            kinds: kindList.format(preparing.map((item) => kindLabel(item.kind))),
           })}
         </li>
       )}
       {[...failures].map(([cause, items]) => (
-        <li key={cause} className="flex items-start gap-1.5 text-2xs">
+        <li key={cause} className="flex items-start gap-1.5 text-xs">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning" aria-hidden />
           <div className="min-w-0 flex-1 space-y-1 break-words">
             <p className="font-medium text-on-surface">
               {uiText("{kinds} failed", {
-                kinds: items.map((item) => kindLabel(item.kind)).join(", "),
+                kinds: kindList.format(items.map((item) => kindLabel(item.kind))),
               })}
             </p>
             <p className="text-xs leading-relaxed text-on-surface-variant">

@@ -727,7 +727,9 @@ class TestManagedCacheContent:
     ):
         import zipfile
 
-        from app.modules.ingestion.library_transfer import create_archive
+        from app.modules.ingestion.library_transfer.library_export import (
+            create_archive,
+        )
         from app.modules.storage.storage_backend.runtime import (
             bind_backend,
             get_backend,

@@ -65,6 +65,22 @@ class PrinterProvider(str, Enum):
     PRUSALINK = "prusalink"
     ELEGOO_CENTAURI = "elegoo_centauri"
     OCTOPRINT = "octoprint"
+    FLASHFORGE = "flashforge"
+    CREALITY_LAN = "creality_lan"
+    DUET = "duet"
+    ULTIMAKER = "ultimaker"
+    RAISE3D = "raise3d"
+
+
+MONITORING_PROVIDERS = frozenset(
+    {
+        PrinterProvider.FLASHFORGE,
+        PrinterProvider.CREALITY_LAN,
+        PrinterProvider.DUET,
+        PrinterProvider.ULTIMAKER,
+        PrinterProvider.RAISE3D,
+    }
+)
 
 
 class PrintJobState(str, Enum):
@@ -76,6 +92,101 @@ class PrintJobState(str, Enum):
     COMPLETED = "completed"
     CANCELLED = "cancelled"
     FAILED = "failed"
+
+
+class FeedChangeKind(StrEnum):
+    """What a print drawing from a new tray means."""
+
+    FIRST = "first"
+    """The tray the printer picked for a print nobody chose a tray for."""
+    TAKEOVER = "takeover"
+    """It took over from a tray of this print."""
+    UNEXPLAINED = "unexplained"
+    """It feeds this print, and nothing says which filament."""
+
+
+class FeedHoldReason(StrEnum):
+    REQUIRED = "feed_assignment_required"
+    SLOT_EMPTY = "feed_slot_empty"
+    MATERIAL_CHANGED = "feed_material_changed"
+    COLOR_CHANGED = "feed_color_changed"
+    UNIT_MISSING = "feed_unit_missing"
+    STATE_UNKNOWN = "feed_state_unknown"
+    UNSUPPORTED = "feed_mapping_unsupported"
+
+
+class RestoreHoldReason(StrEnum):
+    """A restored queue entry may already have printed after its backup."""
+
+    RESTORED = "restored_from_backup"
+
+
+class StartMode(StrEnum):
+    """When a queued print may start; no mode means as soon as possible."""
+
+    AT_TIME = "at_time"
+    CHEAPEST = "cheapest"
+
+
+class ScheduleHoldReason(StrEnum):
+    """The latest start a person accepted passed before the print could start."""
+
+    WINDOW_MISSED = "start_window_missed"
+
+
+DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
+PROVIDER_JOB_DISAPPEARED = "provider_job_disappeared"
+
+
+class DispatchResolution(StrEnum):
+    REBOUND = "rebound"
+    PRINTED = "printed"
+    DID_NOT_PRINT = "did_not_print"
+
+
+class FailureCategory(StrEnum):
+    ADHESION = "adhesion"
+    SPAGHETTI = "spaghetti"
+    CLOG = "clog"
+    LAYER_SHIFT = "layer_shift"
+    FILAMENT_RUNOUT = "filament_runout"
+    POWER_LOSS = "power_loss"
+    FIRMWARE_ERROR = "firmware_error"
+    USER_CANCELLED = "user_cancelled"
+    UNKNOWN = "unknown"
+
+
+class PrintVerdict(StrEnum):
+    """What a person said about the pieces of a print."""
+
+    GOOD = "good"
+    BAD = "bad"
+
+
+class PrintPhotoKind(StrEnum):
+    """Why the printer's camera photographed a print."""
+
+    FINISH = "finish"
+    ALERT = "alert"
+
+
+class PrintPhotoType(StrEnum):
+    JPEG = "image/jpeg"
+    PNG = "image/png"
+
+
+class PrintSpoolRole(StrEnum):
+    """Which record of a print attempt a spool row belongs to.
+
+    ``PLANNED`` is the operator's selection when starting or logging the
+    attempt. ``REPORTED`` is what the printer's own history says it tracked
+    during the run. The two are kept apart because a flat provider report
+    does not say which tool used which spool, and a reimport must never
+    rewrite what the operator chose.
+    """
+
+    PLANNED = "planned"
+    REPORTED = "reported"
 
 
 class VaultAuditMode(str, Enum):
@@ -124,6 +235,19 @@ class InboxSourceKind(str, Enum):
 class InboxImportIntent(str, Enum):
     REVIEW = "review"
     IMPORT = "import"
+
+
+class InboxGrouping(str, Enum):
+    """What the files of one Pending Import become in the library.
+
+    ``MULTIPART`` reads the print profiles of a design as alternatives of one Part.
+    ``PARTS`` makes each profile a Part too, for a design whose profiles are the
+    different pieces it needs.
+    """
+
+    SEPARATE = "separate"
+    MULTIPART = "multipart"
+    PARTS = "parts"
 
 
 class InboxReviewReason(str, Enum):
@@ -201,16 +325,23 @@ class JobKind(StrEnum):
     """
 
     ADMINISTRATION_AUDIT = "administration.audit"
+    ANALYTICS_PROJECT = "analytics.project"
+    ANALYTICS_TELEMETRY = "analytics.telemetry"
+    ANALYTICS_TELEMETRY_SUMMARY = "analytics.telemetry_summary"
+    ANALYTICS_INSIGHTS = "analytics.insights"
     BACKUPS_AUTOMATIC = "backups.automatic"
     BACKUPS_CREATE = "backups.create"
     BACKUPS_RETRY_DESTINATION = "backups.retry_destination"
     BACKUPS_TRASH_GC = "backups.trash_gc"
+    DERIVATIVES_CANONICAL_3MF = "derivatives.canonical_3mf"
     DERIVATIVES_GCODE = "derivatives.gcode"
     DERIVATIVES_MESH = "derivatives.mesh"
     DERIVATIVES_PREVIEWS = "derivatives.previews"
+    DERIVATIVES_PROJECT_CONVERSION = "derivatives.project_conversion"
     DERIVATIVES_PLATES = "derivatives.plates"
     DERIVATIVES_PROJECT_PROFILE = "derivatives.project_profile"
     DERIVATIVES_TOOLPATH = "derivatives.toolpath"
+    DERIVATIVES_VIEWER_MESH = "derivatives.viewer_mesh"
     DERIVATIVES_VIEWER_STL = "derivatives.viewer_stl"
     IDENTITY_RETENTION = "identity.retention"
     INFERENCE_MODEL_DOWNLOAD = "inference.model_download"
@@ -228,9 +359,23 @@ class JobKind(StrEnum):
     INGESTION_URL_SELECTION = "ingestion.url_selection"
     INGESTION_SAMPLES = "ingestion.samples"
     INGESTION_SCRATCH_CLEANUP = "ingestion.scratch_cleanup"
+    LIBRARY_EXPORT_CLEANUP = "library.export_cleanup"
+    LIBRARY_MULTIPART_EXPORT = "library.multipart_export"
     NOTIFICATIONS_DELIVER = "notifications.deliver"
     NOTIFICATIONS_RETENTION = "notifications.retention"
     PRINTING_DISPATCH = "printing.dispatch"
+    PRINTING_HISTORY_SYNC = "printing.history_sync"
+    PRINTING_FAILURE_WATCH = "printing.failure_watch"
+    PRINTING_FAILURE_MODEL = "printing.failure_model"
+    PRINTING_ENERGY_RETENTION = "printing.energy_retention"
+    PRINTING_ENERGY = "printing.energy"
+    PRINTING_SETTLE = "printing.settle"
+    PRINTING_SLICER_QUEUE = "printing.slicer_queue"
+    PRINTING_BACKFILL = "printing.backfill"
+    PRINTING_DISCOVER = "printing.discover"
+    PRINTING_FINISH_PHOTO = "printing.finish_photo"
+    PRINTING_TIMELAPSE = "printing.timelapse"
+    PRINTING_SPOOL_ESTIMATE = "printing.spool_estimate"
     SEARCH_CAPTION = "search.caption"
     SEARCH_CAPTION_QUEUE = "search.caption_queue"
     SEARCH_EXPAND = "search.expand"
@@ -238,6 +383,7 @@ class JobKind(StrEnum):
     SEARCH_INDEX = "search.index"
     SEARCH_PROJECT = "search.project"
     SEARCH_REPAIR = "search.repair"
+    SHARING_REQUEST_RETENTION = "sharing.request_retention"
     SIMILARITY_ANALYZE = "similarity.analyze"
     SIMILARITY_VERIFY = "similarity.verify"
     SOURCES_SCAN = "sources.scan"
@@ -257,6 +403,7 @@ class LaneName(StrEnum):
     MAINTENANCE = "maintenance"
     NETWORK = "network"
     NOTIFY = "notify"
+    PERIODIC = "periodic"
     PRINTING = "printing"
     RECONCILE = "reconcile"
     SEARCH = "search"
@@ -273,6 +420,9 @@ class DerivativeKind(StrEnum):
     THUMBNAIL = "thumbnail"
     TOOLPATH = "toolpath"
     VIEWER_STL = "viewer_stl"
+    VIEWER_MESH = "viewer_mesh"
+    CANONICAL_3MF = "canonical_3mf"
+    PROJECT_CONVERSION = "project_conversion"
 
 
 class DerivativeState(StrEnum):
@@ -324,6 +474,22 @@ class MaterialSource(str, Enum):
     MANUAL = "manual"
     BAMBU_AMS = "bambu_ams"
     MOONRAKER_SPOOLMAN = "moonraker_spoolman"
+    QIDI_BOX = "qidi_box"
+    CREALITY_CFS = "creality_cfs"
+    SNAPMAKER_U1 = "snapmaker_u1"
+    HAPPY_HARE = "happy_hare"
+    MOONRAKER_LANES = "moonraker_lanes"
+    FLASHFORGE_STATION = "flashforge_station"
+    ELEGOO_CANVAS = "elegoo_canvas"
+
+
+class MaterialPresenceBasis(str, Enum):
+    """What makes a slot count as loaded or empty."""
+
+    SENSOR = "sensor"
+    TAG = "tag"
+    DECLARED = "declared"
+    UNKNOWN = "unknown"
 
 
 class JobPriority(str, Enum):
@@ -342,6 +508,20 @@ class OperatorGateState(str, Enum):
     PENDING = "pending"
     RELEASED = "released"
     HELD = "held"
+
+
+class ApiKeyAccess(StrEnum):
+    ACCOUNT = "account"
+    LIBRARY_READ = "library_read"
+    LIBRARY_UPLOAD = "library_upload"
+    LIBRARY_EDIT = "library_edit"
+    LIBRARY_WRITE = "library_write"
+    SLICER_PRINT = "slicer_print"
+    """Reads the library, uploads, and queues those uploads on its user's printers."""
+
+    @property
+    def queues_prints(self) -> bool:
+        return self in (ApiKeyAccess.ACCOUNT, ApiKeyAccess.SLICER_PRINT)
 
 
 class CollectionRole(str, Enum):
@@ -369,14 +549,18 @@ class NotificationEventType(str, Enum):
     PRINT_COMPLETED = "print_completed"
     PRINT_FAILED = "print_failed"
     PRINT_CANCELLED = "print_cancelled"
+    PRINT_FAILURE_SUSPECTED = "print_failure_suspected"
     PRINTER_OFFLINE = "printer_offline"
+    PRINTER_NEEDS_YOU = "printer_needs_you"
     STORAGE_REGRESSION = "storage_regression"
     STORAGE_RECOVERY = "storage_recovery"
     STORAGE_AUDIT_FAILED = "storage_audit_failed"
     STORAGE_AUDIT_CANCELLED = "storage_audit_cancelled"
     STORAGE_AUDIT_OVERDUE = "storage_audit_overdue"
     STORAGE_REPAIR_FAILED = "storage_repair_failed"
+    ANALYTICS_INSIGHT = "analytics_insight"
     VAULT_MIGRATION = "vault_migration"
+    PRINT_REQUEST_RECEIVED = "print_request_received"
 
 
 class NotificationTarget(str, Enum):
@@ -386,6 +570,10 @@ class NotificationTarget(str, Enum):
     DISCORD = "discord"
     TELEGRAM = "telegram"
     NTFY = "ntfy"
+    BARK = "bark"
+    WECOM = "wecom"
+    FEISHU = "feishu"
+    DINGTALK = "dingtalk"
 
 
 class NotificationDeliveryStatus(str, Enum):
@@ -393,6 +581,30 @@ class NotificationDeliveryStatus(str, Enum):
     SENDING = "sending"  # claimed by a dispatcher, in flight
     SENT = "sent"  # delivered successfully
     FAILED = "failed"  # gave up after exhausting retries
+
+
+class NotificationFailure(str, Enum):
+    """Why the last notification attempt failed.
+
+    Stored instead of the receiver's own text, which can echo webhook URLs or
+    tokens. The UI translates each value; HTTP failures also keep the status.
+    """
+
+    RENDER_FAILED = "render_failed"  # the channel's config cannot build a message
+    BLOCKED_HOST = "blocked_host"  # the target resolves to a non-public address
+    HTTP = "http"  # the receiver answered with a non-2xx status
+    REFUSED = "refused"
+    TIMEOUT = "timeout"
+    UNREACHABLE = "unreachable"  # the connection could not be opened
+    TRANSPORT = "transport"  # any other failure while sending
+    CANCELLED = "cancelled"
+    INSIGHT_SUBSCRIPTION_WITHDRAWN = "insight_subscription_withdrawn"
+
+
+class DocumentVisibility(StrEnum):
+    COLLECTION = "collection"
+    DIRECT = "direct"
+    SUBTREE = "subtree"
 
 
 class DocumentKind(str, Enum):
@@ -408,6 +620,39 @@ class ExternalLibraryCollectionMode(str, Enum):
     MIRROR = "mirror"
     # Drop everything into one fixed target collection (``target_collection_id``).
     SINGLE = "single"
+
+
+class ExternalLibraryArchiveMode(str, Enum):
+    """What a library source's archive files (ZIP, 7z, RAR, tar) become.
+
+    A listed archive is shown in the folder that holds it and can be
+    downloaded from the source. An indexed archive is also read, without
+    being copied or changed, and the models inside it are indexed where they
+    lie, the archive and its folders becoming collections.
+    """
+
+    # Archives are left out of the catalog (the default, as before).
+    IGNORE = "ignore"
+    # Each archive is listed in its folder for download.
+    LIST = "list"
+    # Listed, and the models inside it are indexed (mounted sources only).
+    INDEX = "index"
+
+
+class ArchiveSkipReason(StrEnum):
+    """Why an archive, or an entry inside one, was not read."""
+
+    LAYER_LIMIT = "layer_limit"
+    ENCRYPTED = "encrypted"
+    CORRUPT = "corrupt"
+    UNSUPPORTED_FORMAT = "unsupported_format"
+    FORMAT_UNAVAILABLE = "format_unavailable"
+    TOO_MANY_ENTRIES = "too_many_entries"
+    TOO_LARGE = "too_large"
+    COMPRESSION_RATIO = "compression_ratio"
+    PATH_TOO_DEEP = "path_too_deep"
+    UNSAFE_ENTRY = "unsafe_entry"
+    DUPLICATE_ENTRY = "duplicate_entry"
 
 
 class ExternalLibraryScanStatus(str, Enum):

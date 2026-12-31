@@ -1,16 +1,16 @@
 [project]
 name = "printstash"
-version = "0.15.1"
-description = "PrintStash — self-hosted 3D printing asset manager"
+version = "0.18.0"
+description = "PrintStash — self-hosted 3D printing workspace, from model library to printer"
 requires-python = ">=3.14"
 dependencies = [
     "printstash-core[mesh,network,printers-all]",
-    "cryptography>=50,<51",
+    "cryptography>=50,<52",
     "alembic>=1.19,<2",
     "anyio>=4.15.1,<5",
     "boto3>=1.43,<2",
     "botocore>=1.43,<2",
-    "croniter>=6.2,<7",
+    "croniter>=7,<9",
     "fastapi>=0.141,<1",
     # SQLAlchemy needs greenlet for every asyncio path, but declares it only for
     # platform_machine in (AMD64, WIN32, aarch64, amd64, ppc64le, win32, x86_64).
@@ -19,31 +19,30 @@ dependencies = [
     # at runtime on a developer Mac while passing in CI. Declare it ourselves so
     # the async DB capability is present on every platform we support.
     "greenlet>=3.5,<4",
-    "httpx>=0.28,<0.29",
+    "httpx>=0.28,<0.30",
+    "mcp>=2.3,<3",
     "lxml>=6.1.3,<7",
     # The 3MF reference reader. PyPI ships x86_64 only; elsewhere 3MF scenes
     # are read by the XML reader.
     "lib3mf==2.5.0; platform_machine == 'x86_64'",
     "networkx>=3.6,<4",
-    "numpy>=2.5.3,<3",
+    "numpy>=2.5.5,<3",
     "orjson>=3.11,<4",
-    "pillow>=12.3.0,<13",
+    "pillow>=13.0.0,<14",
     "prometheus-client>=0.26,<1",
-    "pydantic>=2.13,<3",
+    "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.15,<3",
     "pwdlib[argon2,bcrypt]>=0.3,<1",
     "PyJWT>=2.13,<3",
     "python-multipart>=0.0.32,<0.1",
     "psycopg[binary]>=3.3,<4",
     "scipy>=1.18.1,<2",
-    "SQLAlchemy>=2.0.52,<2.1",
-    # 0.0.45 stores every datetime as DateTime(timezone=True) and rejects naive
-    # values: adopting it needs a TIMESTAMPTZ migration, not a version bump.
-    "sqlmodel>=0.0.39,<0.0.45",
+    "SQLAlchemy>=2.1,<2.2",
+    "sqlmodel>=0.0.50,<0.1",
     "starlette>=1.6,<2",
-    "trimesh>=5.1.1,<6",
+    "trimesh>=5.2.2,<6",
     # Rhino .3dm meshes; ships amd64 and arm64 Linux wheels.
-    "rhino3dm>=8.35,<9",
+    "rhino3dm>=9.2,<10",
     # FBX through assimp; the scene's unit and axes are read separately.
     "assimp-py>=1.2,<2",
     # 7z and RAR archives are transcoded to ZIP before review. RAR extraction
@@ -53,34 +52,39 @@ dependencies = [
     "uvicorn[standard]>=0.52,<1",
     "watchfiles>=1.2,<2",
     "pycentauri==0.9.1",
-    "dbos>=3.5,<4",
+    "dbos>=3.9,<4",
     "jsonschema>=4.26,<5",
 ]
 
 [project.optional-dependencies]
+# Ibis loads its SQL compiler registry at runtime, which imports packaging
+# even when only compiling DuckDB SQL.
+analytics = ["duckdb>=1.5,<3", "ibis-framework>=12,<13", "packaging>=25,<27"]
 async-db = [
     "aiosqlite>=0.22,<1",
 ]
 step = [
     # OpenCASCADE tessellation; 0.1.1 ships amd64 and arm64 Linux wheels.
     "cascadio>=0.1.1,<0.2",
-    "cadquery-ocp-novtk==7.9.3.1.1",
+    "cadquery-ocp-novtk==8.0.1.1.0",
 ]
 full = [
     "sqlite-vec==0.1.9",
     "onnx>=1.22,<2",
-    "onnxruntime>=1.30,<2",
-    "tokenizers>=0.23,<0.24",
+    "onnxruntime>=1.32,<2",
+    "tokenizers>=1.0,<1.1",
     "asyncssh>=2.21,<3",
     "cascadio>=0.1.1,<0.2",
-    "cadquery-ocp-novtk==7.9.3.1.1",
-    "opendal==0.47.10",
+    "cadquery-ocp-novtk==8.0.1.1.0",
+    "opendal==0.48.0",
 ]
 storage-opendal = [
     "asyncssh>=2.21,<3",
-    "opendal==0.47.10",
+    "opendal==0.48.0",
 ]
 dev = [
+    "duckdb>=1.5,<3",
+    "ibis-framework>=12,<13",
     # Builds tiny licensed ONNX contract fixtures; never downloads model weights.
     "onnx>=1.22,<2",
     # Shipped as the `async-db` extra for operators; installed for every
@@ -91,6 +95,7 @@ dev = [
     "bandit>=1.8",
     "deptry>=0.23,<1",
     "httpx2>=2.10,<3",
+    "hypothesis>=6.177.3,<7",
     "pip-audit>=2.7",
     "pytest>=8",
     "pytest-asyncio>=0.24",
@@ -98,6 +103,7 @@ dev = [
     "pytest-testmon>=2.2,<3",
     "pytest-xdist>=3.8,<4",
     "pytest-randomly>=3.15",
+    "schemathesis==4.36.5",
     # Portable RSS for the mesh-reclamation tests. `/proc` is Linux-only, and a
     # memory test that silently skips on the maintainer's machine is a memory test
     # nobody runs.
@@ -109,29 +115,29 @@ dev = [
     # Without a Docker daemon those tests skip, naming the prerequisite.
     "testcontainers[postgres]>=4.9,<5",
     "wsproto>=1.3,<2",
-    "WsgiDAV>=4.3,<5",
+    "WsgiDAV==4.4.1",
     "cheroot>=11,<12",
-    "ty>=0.0.1",
+    "ty>=1.5.0",
     "fast-simplification>=0.2.0,<0.3",
 ]
 ai = [
     "sqlite-vec==0.1.9",
     "onnx>=1.22,<2",
-    "onnxruntime>=1.30,<2",
-    "tokenizers>=0.23,<0.24",
+    "onnxruntime>=1.32,<2",
+    "tokenizers>=1.0,<1.1",
 ]
 gpu-render = [
-    "wgpu>=0.32,<0.33",
+    "wgpu>=0.33,<0.34",
 ]
 gpu = [
     "onnx>=1.22,<2",
-    "tokenizers>=0.23,<0.24",
-    "wgpu>=0.32,<0.33",
-    "onnxruntime>=1.30,<2",
-    "onnxruntime-ep-webgpu>=0.4,<0.5",
+    "tokenizers>=1.0,<1.1",
+    "wgpu>=0.33,<0.34",
+    "onnxruntime>=1.32,<2",
+    "onnxruntime-ep-webgpu>=0.6,<0.7",
 ]
 webgpu-pilot = [
-    "wgpu==0.32.0",
+    "wgpu==0.33.0",
 ]
 gpu-pilot = [
     "glcontext>=3.0.0,<4",
@@ -139,9 +145,12 @@ gpu-pilot = [
 ]
 
 [tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 # -ra surfaces every skip and xfail reason in the summary, so a resource-gated subset
 # that silently stopped running is visible rather than invisible.
 addopts = "--capture=sys --strict-markers -ra"
+faulthandler_timeout = 360
+faulthandler_exit_on_timeout = true
 markers = [
     # Tiers. The directory a test lives in decides these; conftest.py applies them from
     # the path. unit/ and integration/ carry no marker — the lanes select them by path.
@@ -168,14 +177,19 @@ markers = [
 target-version = "py314"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "B"]
+select = ["E4", "E7", "E9", "F", "I", "B", "RUF006"]
 ignore = ["B008"]  # FastAPI Depends() in argument defaults is the standard pattern
 
 [tool.deptry]
 extend_exclude = ["tests"]
-known_first_party = ["app"]
+# printstash_native is this repository's Rust extension (backend/rust), built into
+# the image by its Dockerfile stage; it is optional at runtime and not on PyPI.
+known_first_party = ["app", "printstash_native"]
 # The GPU experiment is tooling, not an application backend.
 optional_dependencies_dev_groups = ["dev", "gpu-pilot", "webgpu-pilot"]
+
+[tool.deptry.package_module_name_map]
+cadquery-ocp-novtk = "OCP"
 
 [tool.deptry.per_rule_ignores]
 # Runtime plugins/drivers are imported by their owning frameworks rather than
@@ -186,6 +200,7 @@ DEP002 = [
     "greenlet",
     "lxml",
     "networkx",
+    "packaging",
     "psycopg",
     "python-multipart",
     "uvicorn",

@@ -34,7 +34,7 @@ def eligible(session: Session, user: User | None = None):
     """Use the oldest live mesh, preserving identity when G-code revisions arrive."""
     statement = (
         select(func.min(File.id))
-        .join(Model, Model.id == File.model_id)
+        .join(Model, col(Model.id) == File.model_id)
         .where(
             live(File),
             live(Model),
@@ -56,9 +56,9 @@ def eligible(session: Session, user: User | None = None):
     )
     if user is not None:
         statement = statement.where(
-            Model.id.in_(accessible_live_model_ids_stmt(session, user))
+            col(Model.id).in_(accessible_live_model_ids_stmt(session, user))
         )
-    return statement.group_by(File.model_id)
+    return statement.group_by(col(File.model_id))
 
 
 def units_per_file(recipe: VisualRecipe | PointRecipe) -> int:
@@ -71,28 +71,28 @@ def complete_files(session: Session, generation_id: int, space):
     recipe = recipe_for(space)
     prefix = literal("file:") + cast(File.id, String) + literal(":")
     valid_unit = and_(
-        PassageVector.unit_kind
+        col(PassageVector.unit_kind)
         == ("point_cloud" if recipe.profile == "point_cloud" else "visual_mean"),
-        PassageVector.unit_key
+        col(PassageVector.unit_key)
         == prefix + literal("point" if recipe.profile == "point_cloud" else "mean"),
     )
     if recipe.profile == "multiview":
         valid_unit = or_(
             valid_unit,
             and_(
-                PassageVector.unit_kind == "visual_view",
-                PassageVector.unit_key.in_(
+                col(PassageVector.unit_kind) == "visual_view",
+                col(PassageVector.unit_key).in_(
                     [prefix + literal(f"view:{index}") for index in range(6)]
                 ),
             ),
             and_(
-                PassageVector.unit_kind == "visual_thumbnail",
-                PassageVector.unit_key == prefix + literal("thumbnail"),
+                col(PassageVector.unit_kind) == "visual_thumbnail",
+                col(PassageVector.unit_key) == prefix + literal("thumbnail"),
             ),
         )
     return (
         select(PassageVector.file_id)
-        .join(File, File.id == PassageVector.file_id)
+        .join(File, col(File.id) == PassageVector.file_id)
         .where(
             PassageVector.generation_id == generation_id,
             PassageVector.native_dimension == space.dimension,
@@ -100,9 +100,9 @@ def complete_files(session: Session, generation_id: int, space):
             PassageVector.subject_type == "model",
             PassageVector.subject_id == File.model_id,
             valid_unit,
-            File.id.in_(eligible(session)),
+            col(File.id).in_(eligible(session)),
         )
-        .group_by(PassageVector.file_id)
+        .group_by(col(PassageVector.file_id))
         .having(func.count() == units_per_file(recipe))
     )
 
@@ -126,20 +126,22 @@ def current_vectors(
     )
     statement = select(PassageVector.id).where(
         PassageVector.generation_id == generation_id,
-        PassageVector.file_id.in_(complete_files(session, generation_id, space)),
+        col(PassageVector.file_id).in_(complete_files(session, generation_id, space)),
         PassageVector.unit_kind == kind,
-        PassageVector.unit_key.in_(keys),
+        col(PassageVector.unit_key).in_(keys),
         PassageVector.native_dimension == space.dimension,
     )
     if user is not None:
-        statement = statement.where(PassageVector.file_id.in_(eligible(session, user)))
+        statement = statement.where(
+            col(PassageVector.file_id).in_(eligible(session, user))
+        )
     return statement
 
 
 def missing(session: Session, generation_id: int, space):
     return select(File.id).where(
-        File.id.in_(eligible(session)),
-        File.id.not_in(complete_files(session, generation_id, space)),
+        col(File.id).in_(eligible(session)),
+        col(File.id).not_in(complete_files(session, generation_id, space)),
     )
 
 
@@ -155,12 +157,12 @@ def counts(session: Session, generation_id: int, space) -> tuple[int, int, int]:
     quarantined = session.exec(
         select(func.count())
         .select_from(SearchIndexFailure)
-        .join(File, File.id == SearchIndexFailure.file_id)
+        .join(File, col(File.id) == SearchIndexFailure.file_id)
         .where(
             SearchIndexFailure.generation_id == generation_id,
             SearchIndexFailure.state == "quarantined",
             SearchIndexFailure.input_hash == File.sha256,
-            File.id.in_(eligible(session)),
+            col(File.id).in_(eligible(session)),
         )
     ).one()
     return total, indexed, quarantined

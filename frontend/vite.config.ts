@@ -3,6 +3,8 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { localizationAssets } from "./scripts/localization-assets.ts";
+import { oauthConsentAssets } from "./scripts/oauth-consent-assets.ts";
+import { startupPreload } from "./scripts/startup-preload.ts";
 
 const API_TARGET = process.env.VITE_API_URL || "http://localhost:8000";
 
@@ -12,6 +14,8 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     tanstackRouter({ target: "react", autoCodeSplitting: true }),
     localizationAssets(),
+    oauthConsentAssets(),
+    startupPreload(),
     tailwindcss(),
     // Only measured tree components opt in with "use memo". Broad compilation
     // remains a separate diagnostic mode for unsupported component patterns.
@@ -34,14 +38,32 @@ export default defineConfig(({ mode }) => ({
       "three",
       "three/webgpu",
       "three/addons/loaders/STLLoader.js",
+      "meshoptimizer/decoder",
       "three-stdlib",
       "@react-three/fiber",
       "@react-three/drei",
     ],
   },
+  // Workers are module workers (`{ type: "module" }`), so their bundles may
+  // split: the mesh worker loads three's STL reader only for an STL.
+  worker: {
+    format: "es",
+  },
   server: {
     port: 3000,
     proxy: {
+      "^/(?:mcp(?:/consent/[A-Za-z0-9_-]+)?|authorize|register|token|revoke)(?:\\?|$)": {
+        target: API_TARGET,
+        changeOrigin: false,
+      },
+      "^/\\.well-known/oauth-(?:protected-resource/mcp|authorization-server)$": {
+        target: API_TARGET,
+        changeOrigin: false,
+      },
+      "^/slicer/(?:printers/\\d+/)?api/": {
+        target: API_TARGET,
+        changeOrigin: false,
+      },
       "/api/v1": {
         target: API_TARGET,
         changeOrigin: false,
@@ -106,7 +128,7 @@ export default defineConfig(({ mode }) => ({
     // would swallow the Playwright specs.
     globals: true,
     environment: "jsdom",
-    setupFiles: ["./vitest.setup.ts", "./vitest.locale.ts"],
+    setupFiles: ["./vitest.environment.ts", "./vitest.locale.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}", "tests/repo/**/*.{test,spec}.{ts,tsx}"],
     exclude: ["tests/e2e/**", "tests/e2e-real/**", "tests/performance/**", "node_modules/**"],
     coverage: {

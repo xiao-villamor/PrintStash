@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.db.models.types import IngestionEntryState
 from app.modules.work.contracts import JobExecution
+
+if TYPE_CHECKING:
+    from app.modules.media.three_mf_preview import ProjectAbsence
 
 
 def _text(value: str, name: str) -> None:
@@ -38,6 +46,47 @@ class InboxBatch:
 
 
 BatchOwner = JobBatch | InboxBatch
+
+
+@dataclass(frozen=True)
+class ArchiveDigest:
+    """Identity evidence for a digest in an exclusively owned scratch window."""
+
+    sha256: str
+    device: int
+    inode: int
+    size: int
+    ctime_ns: int
+    mtime_ns: int
+
+    @classmethod
+    def seal(cls, sha256: str, info: os.stat_result) -> ArchiveDigest:
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("batch_snapshot_mismatch")
+        return cls(
+            sha256,
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_ctime_ns,
+            info.st_mtime_ns,
+        )
+
+
+@dataclass(frozen=True)
+class StagedArchiveEntry:
+    path: Path
+    name: str
+    digest: ArchiveDigest | None
+    on_reserved: Callable[[], None] | None = None
+    project_absence: ProjectAbsence | None = None
+
+    def received_sha256(self) -> str | None:
+        if self.digest is None:
+            return None
+        if self.digest != ArchiveDigest.seal(self.digest.sha256, self.path.lstat()):
+            raise ValueError("batch_snapshot_mismatch")
+        return self.digest.sha256
 
 
 class EntrySourceKind(StrEnum):
@@ -266,6 +315,7 @@ class BatchCommitReference:
     owner: BatchOwner
     entry_id: int
     execution: JobExecution
+    project_absence: ProjectAbsence | None = None
 
     def __post_init__(self) -> None:
         _positive(self.entry_id, "entry_id")

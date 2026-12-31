@@ -18,8 +18,12 @@ from dataclasses import dataclass
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.runtime.native_admission import Resources
+
+if TYPE_CHECKING:
+    from app.modules.media.three_mf_native import AdmittedPreflight
 
 # Cold NumPy + trimesh + scipy.spatial imports measured 293 MiB virtual
 # memory / 112 MiB RSS on Python 3.14.8 Linux x86_64 with the current numeric
@@ -418,23 +422,30 @@ def _source_triangle_count(source: MeshSource, *, minimum_faces: int = 0) -> int
     return None
 
 
-def _three_mf_claim(source: MeshSource, work: GeometryWork | RasterWork) -> int | None:
-    """Weight one package by its bounded structure, or ``None`` when unknown."""
+def _three_mf_limits() -> tuple[int, int]:
+    """The face cap and model-part limit a package is bounded under."""
     from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
 
     from app.core.native_settings import settings
+
+    return MAX_ANALYSIS_FACES, settings.mesh_3mf_max_xml_mb * 1024 * 1024
+
+
+def _three_mf_claim(source: MeshSource, work: GeometryWork | RasterWork) -> int | None:
+    """Weight one package by its bounded structure, or ``None`` when unknown."""
     from app.modules.media.three_mf_bounds import bounds
 
+    face_cap, max_model_bytes = _three_mf_limits()
     measured = bounds(
         source.path,
-        face_cap=MAX_ANALYSIS_FACES,
-        max_model_bytes=settings.mesh_3mf_max_xml_mb * 1024 * 1024,
+        face_cap=face_cap,
+        max_model_bytes=max_model_bytes,
         wall_seconds=THREE_MF_PREFLIGHT_WALL_SECONDS,
         cpu_seconds=THREE_MF_PREFLIGHT_CPU_SECONDS,
     )
     # A package beyond the reader's face ceiling is refused once it is read;
     # until then it is as unknown as one the scan could not bound.
-    if measured is None or measured.placed_faces > MAX_ANALYSIS_FACES:
+    if measured is None or measured.placed_faces > face_cap:
         return None
     minimum, incremental, face_bytes = _work_memory(work)
     faces = measured.placed_faces
@@ -460,6 +471,25 @@ def _three_mf_claim(source: MeshSource, work: GeometryWork | RasterWork) -> int 
         ),
     )
     return claim + incremental
+
+
+def admitted_three_mf_preflight(
+    sources: tuple[MeshSource, ...],
+) -> AdmittedPreflight | None:
+    """The lib3mf preflight admission proved for a lone 3MF source, if any.
+
+    Only an answer remembered for the file as it is now qualifies; nothing is
+    scanned here. The worker still checks it against the file it opens.
+    """
+    if len(sources) != 1 or sources[0].file_type.lower().lstrip(".") != "3mf":
+        return None
+    from app.modules.media.three_mf_bounds import remembered
+
+    face_cap, max_model_bytes = _three_mf_limits()
+    measured = remembered(
+        sources[0].path, face_cap=face_cap, max_model_bytes=max_model_bytes
+    )
+    return None if measured is None else measured.preflight
 
 
 def optimistic_step_claim(pool: Resources, work: WorkProfile) -> Resources | None:
@@ -509,9 +539,35 @@ def plan_sources(
     sources: tuple[MeshSource, ...],
     *,
     work: WorkProfile,
+    stl_cover: bool = False,
 ) -> NativeBudget:
     """Plan both resident credits and the existing capped worker ceiling."""
-    return _estimate(pool, sources, work, split=True)
+    return _estimate(pool, sources, work, split=True, stl_cover=stl_cover)
+
+
+def _cover_resident_bytes(estimate: int, incremental: int = 0) -> int:
+    # Keep a third of headroom over a half-virtual resident estimate. Base
+    # this on the uncapped weight so large jobs can still occupy the pool.
+    # Charge any extra frame workspace in full.
+    return (2 * (estimate - incremental) + 2) // 3 + incremental
+
+
+def _stl_cover_bytes(source: MeshSource, work: RasterWork, estimate: int) -> int:
+    from app.core.native_settings import settings
+    from app.modules.media.stl_reader import binary_stl_info
+
+    if work.width > 640 or work.height > 480:
+        return estimate
+    info = binary_stl_info(source.path)
+    # A byte bound (ASCII or malformed) cannot qualify a materialized mesh.
+    # The binary count must also agree with the original preflight.
+    if info is None or info[0] * WEBP_FACE_BYTES != estimate:
+        return estimate
+    if info[0] > settings.mesh_max_render_triangles:
+        # The streaming cover processes fixed-size facet and raster batches.
+        return MIN_WEBP_MEMORY
+    # Even counted, in-memory STL covers must retain the full startup floor.
+    return max(MIN_WEBP_MEMORY, _cover_resident_bytes(estimate))
 
 
 def _estimate(
@@ -520,6 +576,7 @@ def _estimate(
     work: WorkProfile,
     *,
     split: bool,
+    stl_cover: bool = False,
 ) -> NativeBudget:
     from app.modules.media.mesh_observability import record_estimate
     from app.modules.media.mesh_telemetry import EstimateBasis, EstimateStats
@@ -548,17 +605,15 @@ def _estimate(
         and isinstance(work, RasterWork)
         and work.codec is RasterCodec.WEBP
         and work.frames == 1
-        and file_types in {("obj",), ("3mf",)}
     ):
-        # The mixed cover lab measured ~270 MiB for the 640 MiB floor and
-        # 1.6 GiB for the 3MF with a ceiling capped at 3 GiB. Budget two thirds
-        # of the *uncapped* virtual estimate: at least 427 MiB at startup and
-        # a third of headroom over a half-virtual resident estimate. Charge
-        # additional frame workspace in full. Inputs outside this measured
-        # profile or without a count keep their full hard allowance.
-        resident_bytes = min(
-            hard_bytes, (2 * (estimate - incremental) + 2) // 3 + incremental
-        )
+        if file_types in {("obj",), ("3mf",)}:
+            resident_bytes = min(
+                hard_bytes, _cover_resident_bytes(estimate, incremental)
+            )
+        elif stl_cover and file_types == ("stl",) and hard_bytes > MIN_WEBP_MEMORY:
+            resident_bytes = min(
+                hard_bytes, _stl_cover_bytes(sources[0], work, estimate)
+            )
     budget = NativeBudget(Resources(1, resident_bytes), hard_bytes)
     record_estimate(
         EstimateStats(

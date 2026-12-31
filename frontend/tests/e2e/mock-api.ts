@@ -1,19 +1,39 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { aVaultConfig, aPrinter, aRevision } from "../../src/test-support/factories";
+import {
+  aFleetCare,
+  aLibrarySelectionPage,
+  aVaultConfig,
+  aPrinter,
+  aRevision,
+  printerCares,
+} from "../../src/test-support/factories";
 import { NO_PREVIEWS } from "../../src/types/previews";
-import type { VaultConfigUpdate, PrinterUpdate } from "../../src/types";
+import type { CompatibilityRead, VaultConfigUpdate, PrinterUpdate } from "../../src/types";
 import { aCaption } from "../../src/test-support/captions";
 import { searchPreferences, searchStatus } from "../../src/test-support/search";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import type { SubjectCaption } from "../../src/types/captions";
 import type { SearchStatus } from "../../src/types/search";
-import type { ModelProvenanceRead, ModelSourceCoverRead } from "../../src/types/provenance";
-import type { ManualPrintJobCreate, MetadataRead, ModelPrintJobRead } from "../../src/types/models";
+import type { CardPrintOutcome } from "../../src/types/library-browse";
+import type {
+  ModelProvenancePatch,
+  ModelProvenanceRead,
+  ModelSourceCoverRead,
+} from "../../src/types/provenance";
+import type {
+  DesignVersionPage,
+  ManualPrintJobCreate,
+  MetadataRead,
+  ModelPrintJobRead,
+} from "../../src/types/models";
 
 const now = "2026-06-04T00:24:22.000000";
-const collectionEdits = new Map<number, { tags: string[]; readme: string | null }>();
+const collectionEdits = new Map<
+  number,
+  { tags: string[]; readme: string | null; edit_version: number }
+>();
 
 function mockCollection(id: number, name: string, path: string, modelCount: number) {
   return {
@@ -26,6 +46,8 @@ function mockCollection(id: number, name: string, path: string, modelCount: numb
     effective_role: "admin",
     tags: collectionEdits.get(id)?.tags ?? [],
     has_readme: Boolean(collectionEdits.get(id)?.readme),
+    edit_epoch: "a".repeat(32),
+    edit_version: collectionEdits.get(id)?.edit_version ?? 1,
   };
 }
 
@@ -78,6 +100,39 @@ const metadata: MetadataRead = {
   triangle_count: null,
 };
 
+function designVersions(): DesignVersionPage {
+  return {
+    model_id: 1,
+    active_design_version_id: 1,
+    total: 1,
+    next_before: null,
+    items: [
+      {
+        id: 1,
+        model_id: 1,
+        number: 1,
+        label: null,
+        notes: null,
+        origin: "migrated",
+        created_at: "2026-05-31T10:46:55.658492",
+        created_by: null,
+        created_by_name: null,
+        archived_at: null,
+        is_active: true,
+        parents: [],
+        file_count: 2,
+        gcode_count: 1,
+        primary_file_id: 1,
+        recommended_file_id: 2,
+        prints: { completed: 0, failed: 0, last_printed_at: null },
+        estimated_filament_g: null,
+        estimated_time_s: null,
+        dimensions: null,
+      },
+    ],
+  };
+}
+
 const model = {
   edit_epoch: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   edit_version: 1,
@@ -96,6 +151,8 @@ const model = {
   thumbnail_url: "/api/v1/files/1/thumbnail",
   // Cover only: specs that browse generated views supply their own set.
   previews: NO_PREVIEWS,
+  active_design_version_id: 1,
+  design_version_count: 1,
   created_at: "2026-05-31T10:46:55.658492",
   updated_at: now,
   files: [
@@ -159,7 +216,8 @@ const initialPrinter = aPrinter({
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
-    support_level: "stable",
+    can_import_history: true,
+    controls: [],
     support_notes: [],
     unsupported_actions: [],
     accepted_print_formats: ["gcode_text"],
@@ -223,7 +281,6 @@ const printerProfiles = [
 const printerDiagnostics = {
   printer_id: printer.id,
   provider: printer.provider,
-  support_level: "stable",
   capabilities: {
     can_start: true,
     can_pause: true,
@@ -234,6 +291,7 @@ const printerDiagnostics = {
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
+    can_import_history: true,
   },
   unsupported_actions: [],
   notes: [],
@@ -280,6 +338,7 @@ const modelList = [
 
 // Mutable server state a test can flip before navigating (workers: 1, serial).
 let inboxCollectionId: number | null = null;
+let creatorOverride: string | null = null;
 let fleetJobState: "paused" | "failed" = "paused";
 let manualPrintRecords: ModelPrintJobRead[] = [];
 let nextManualPrintId = 4;
@@ -291,7 +350,6 @@ const state = {
   apiKeySequence: 0,
   inboxCaptured: false,
   inboxImported: false,
-  sourceOverride: false,
   sourceEditVersion: 1,
   sourceCover: true,
   browserDeviceRevoked: false,
@@ -478,7 +536,39 @@ function artifactUploadStatus(uploadState: "created" | "uploading" | "ingesting"
   };
 }
 
+/** Each test's own Statistics dashboards, as the server would store them. */
+let dashboards: {
+  id: number;
+  name: string;
+  panels: unknown[];
+  created_at: string;
+  updated_at: string;
+}[] = [];
+
+/** The user's overview panels, or null for the default arrangement. */
+let overviewPanels: unknown[] | null = null;
+const DEFAULT_OVERVIEW = [
+  { id: "summary", kind: "summary", printer_id: null, width: 3 },
+  {
+    id: "completed",
+    kind: "trend",
+    measure: "completed_prints",
+    step: "day",
+    chart: "line",
+    printer_id: null,
+    width: 2,
+  },
+  { id: "causes", kind: "failure_causes", printer_id: null, width: 1 },
+  { id: "printers", kind: "printers", width: 3 },
+].map((panel) => ({ ...panel, collection_id: null, material_type: null }));
+
+function overview() {
+  return { panels: overviewPanels ?? DEFAULT_OVERVIEW, customized: overviewPanels !== null };
+}
+
 export function resetMockApiState(): void {
+  dashboards = [];
+  overviewPanels = null;
   collectionEdits.clear();
   printer = { ...initialPrinter };
   configuration = aVaultConfig({ storage_tier: "unguarded" });
@@ -490,7 +580,7 @@ export function resetMockApiState(): void {
   state.inboxCaptured = false;
   state.inboxImported = false;
   inboxCollectionId = null;
-  state.sourceOverride = false;
+  creatorOverride = null;
   state.sourceEditVersion = 1;
   state.sourceCover = true;
   state.browserDeviceRevoked = false;
@@ -515,7 +605,16 @@ function gcPlan() {
     quarantine_until: planState === "quarantined" ? "2099-06-11T00:24:22Z" : null,
     backup_id: planState === "quarantined" ? "backup-verified" : null,
     last_error: null,
-    items: [],
+    items: [
+      {
+        id: 1,
+        resource_kind: "model",
+        resource_id: 91,
+        key_count: 4,
+        size_bytes: 1572864,
+        deleted_at_snapshot: now,
+      },
+    ],
   };
 }
 
@@ -525,6 +624,7 @@ function fleetJob() {
     printer_id: printer.id,
     file_id: 2,
     model_id: model.id,
+    display_name: "interrupted-part.gcode",
     remote_filename: "interrupted-part.gcode",
     state: fleetJobState,
     progress: 0.42,
@@ -687,12 +787,12 @@ function provenance(): ModelProvenanceRead & { schema_version: 2 } {
             field_name: "creator_name",
             captured_value: "Fixture maker",
             captured_origin: "confirmed",
-            user_value: state.sourceOverride ? "Corrected maker" : null,
-            user_override_set: state.sourceOverride,
-            effective_value: state.sourceOverride ? "Corrected maker" : "Fixture maker",
-            effective_origin: state.sourceOverride ? "user" : "confirmed",
+            user_value: creatorOverride,
+            user_override_set: creatorOverride !== null,
+            effective_value: creatorOverride ?? "Fixture maker",
+            effective_origin: creatorOverride !== null ? "user" : "confirmed",
             captured_at: now,
-            user_updated_at: state.sourceOverride ? now : null,
+            user_updated_at: creatorOverride === null ? null : now,
           },
           {
             field_name: "license_text",
@@ -742,9 +842,9 @@ function storageProviders() {
       id: "local",
       label: "This machine",
       category: "this_machine",
-      description: "Local filesystem directories.",
+      description: "Folders on this server.",
       expected_tier: "verified",
-      expected_tier_note: "Verified on local filesystems with working hardlinks.",
+      expected_tier_note: "PrintStash can confirm that every file it saves here is complete.",
       consequences: [],
       documentation_url: "/docs/storage-providers.md#local",
       available: true,
@@ -825,9 +925,12 @@ const externalLibrary = {
   watch_mode: "auto",
   fs_kind: "network",
   watch_active: false,
+  writeback_enabled: true,
   binding_state: "bound",
   binding_reason: null,
   root_enrollable: false,
+  pending_removal_count: null,
+  approved_removal_count: null,
   collection_mode: "mirror",
   target_collection_id: null,
   last_scanned_at: now,
@@ -915,6 +1018,22 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
 
+  // Server-rendered MCP OAuth hops, shaped like the API's /authorize and consent pages.
+  if (url.pathname === "/authorize") {
+    res.writeHead(302, { Location: "/mcp/consent/pwa-consent" });
+    res.end();
+    return;
+  }
+  if (url.pathname === "/mcp/consent/pwa-consent") {
+    res.writeHead(303, { Location: "/login?mcp_request=pwa-consent" });
+    res.end();
+    return;
+  }
+  if (url.pathname === "/mcp/consent/expired") {
+    res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><title>Authorization request expired</title><h1>Request expired</h1>");
+    return;
+  }
   if (url.pathname === "/api/v1/pwa-old-worker.js") {
     res.writeHead(200, { "Content-Type": "application/javascript", "Service-Worker-Allowed": "/" });
     res.end(
@@ -955,17 +1074,18 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, []);
     return;
   }
-  if (url.pathname === "/api/v1/provider-connections") {
-    sendJson(res, [
-      { provider: "myminifactory", connected: false, updated_at: null },
-      { provider: "cults", connected: false, updated_at: null },
-    ]);
+  if (url.pathname === "/api/v1/admin/user-access") {
+    sendJson(res, { printer_count: 0, users: [] });
     return;
   }
   if (url.pathname === "/api/v1/browser-pairings") {
     if (req.method === "POST") {
       drainRequest(req, () =>
-        sendJson(res, { code: "PAIR-1234", expires_at: "2026-06-04T00:34:22.000000" }, 201),
+        sendJson(
+          res,
+          { code: "PAIR-1234", expires_at: new Date(Date.now() + 600_000).toISOString() },
+          201,
+        ),
       );
       return;
     }
@@ -1170,9 +1290,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       sendJson(res, { detail: "collection_not_found" }, 404);
       return;
     }
-    const current = collectionEdits.get(id) ?? { tags: [], readme: null };
+    const current = collectionEdits.get(id) ?? { tags: [], readme: null, edit_version: 1 };
+    const saved = { edit_epoch: row.edit_epoch, edit_version: current.edit_version + 1 };
     if (req.method === "GET" && collectionEdit[2] === "readme") {
-      sendJson(res, { readme: current.readme });
+      sendJson(res, {
+        readme: current.readme,
+        edit_epoch: row.edit_epoch,
+        edit_version: current.edit_version,
+      });
       return;
     }
     if (req.method !== "PUT") {
@@ -1186,14 +1311,18 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     req.on("end", () => {
       if (collectionEdit[2] === "tags") {
         const update: { tags: string[] } = JSON.parse(body);
-        collectionEdits.set(id, { ...current, tags: update.tags });
-        sendJson(res, { ...row, tags: update.tags });
+        collectionEdits.set(id, { ...current, ...saved, tags: update.tags });
+        sendJson(res, { ...row, ...saved, tags: update.tags });
       } else {
         const update: { readme: string | null } = JSON.parse(body);
-        collectionEdits.set(id, { ...current, readme: update.readme });
-        sendJson(res, { readme: update.readme });
+        collectionEdits.set(id, { ...current, ...saved, readme: update.readme });
+        sendJson(res, { readme: update.readme, ...saved });
       }
     });
+    return;
+  }
+  if (url.pathname === "/api/v1/collections/trash") {
+    sendJson(res, []);
     return;
   }
   if (url.pathname === "/api/v1/collections/children") {
@@ -1229,8 +1358,141 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, []);
     return;
   }
+  if (url.pathname === "/api/v1/analytics/dashboards/overview") {
+    if (req.method === "GET") {
+      sendJson(res, overview());
+      return;
+    }
+    if (req.method === "DELETE") {
+      overviewPanels = null;
+      sendJson(res, overview());
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk.toString();
+    });
+    req.on("end", () => {
+      const change: { panels: unknown[] } = JSON.parse(body);
+      overviewPanels = change.panels;
+      sendJson(res, overview());
+    });
+    return;
+  }
+  const dashboardPath = /^\/api\/v1\/analytics\/dashboards(?:\/(\d+))?$/.exec(url.pathname);
+  if (dashboardPath) {
+    const id = dashboardPath[1] === undefined ? null : Number(dashboardPath[1]);
+    if (req.method === "GET" && id === null) {
+      sendJson(res, dashboards);
+      return;
+    }
+    if (req.method === "DELETE" && id !== null) {
+      dashboards = dashboards.filter((entry) => entry.id !== id);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk.toString();
+    });
+    req.on("end", () => {
+      const change: { name?: string; panels?: unknown[] } = JSON.parse(body);
+      const now = new Date().toISOString();
+      if (id === null) {
+        const created = {
+          id: dashboards.length + 1,
+          name: change.name ?? "",
+          panels: change.panels ?? [],
+          created_at: now,
+          updated_at: now,
+        };
+        dashboards = [...dashboards, created];
+        sendJson(res, created, 201);
+        return;
+      }
+      dashboards = dashboards.map((entry) =>
+        entry.id === id ? { ...entry, ...change, updated_at: now } : entry,
+      );
+      sendJson(
+        res,
+        dashboards.find((entry) => entry.id === id),
+      );
+    });
+    return;
+  }
+  // The Statistics page's period totals: an empty month.
+  if (url.pathname === "/api/v1/models/stats/prints") {
+    sendJson(res, {
+      period: url.searchParams.get("period") ?? "30d",
+      start_at: null,
+      end_at: now,
+      total_prints: 0,
+      outcomes: { failed: 0, cancelled: 0 },
+      printer_failures: [],
+      data_coverage: {
+        recorded_time: 0,
+        slicer_time: 0,
+        recorded_filament: 0,
+        slicer_filament: 0,
+        known_cost: 0,
+      },
+      printer_filaments: [],
+      total_cost: 0,
+      total_filament_g: 0,
+      avg_filament_g: 0,
+      total_print_time_s: 0,
+      top_collections: [],
+      top_filaments: [],
+      top_models: [],
+      top_printers: [],
+      cost_over_time: [],
+    });
+    return;
+  }
+  // Statistics reads: two failure causes, and no dated prints.
+  if (url.pathname === "/api/v1/analytics/metrics/failures_by_printer") {
+    sendJson(res, {
+      rows: [
+        {
+          keys: { printer_id: 3, failure_category: "adhesion" },
+          n: 4,
+          values: { failed: { value: 4, n: 4 } },
+        },
+        {
+          keys: { printer_id: 3, failure_category: "clog" },
+          n: 2,
+          values: { failed: { value: 2, n: 2 } },
+        },
+      ],
+      labels: { printers: { "3": printer.name }, models: {}, collections: {} },
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/analytics/metrics/failures_by_category") {
+    sendJson(res, {
+      rows: [
+        { keys: { failure_category: "adhesion" }, n: 4, values: { failed: { value: 4, n: 4 } } },
+        { keys: { failure_category: "clog" }, n: 2, values: { failed: { value: 2, n: 2 } } },
+      ],
+      labels: { printers: {}, models: {}, collections: {} },
+    });
+    return;
+  }
+  if (url.pathname.startsWith("/api/v1/analytics/metrics/")) {
+    sendJson(res, { rows: [], labels: { printers: {}, models: {}, collections: {} } });
+    return;
+  }
   if (url.pathname === "/api/v1/saved-views") {
     sendJson(res, []);
+    return;
+  }
+  if (url.pathname === "/api/v1/print-requests/summary") {
+    sendJson(res, { visible: false, open: 0 });
+    return;
+  }
+  if (url.pathname === "/api/v1/inbox/count") {
+    sendJson(res, state.inboxCaptured && !state.inboxImported ? 1 : 0);
     return;
   }
   if (url.pathname === "/api/v1/inbox") {
@@ -1303,6 +1565,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     drainRequest(req, () => sendJson(res, importedInboxItem()));
     return;
   }
+  if (url.pathname === "/api/v1/models/1/design-versions") {
+    sendJson(res, designVersions());
+    return;
+  }
   if (/^\/api\/v1\/models\/\d+\/related-profiles$/.test(url.pathname)) {
     sendJson(res, { items: [], has_more: false });
     return;
@@ -1316,9 +1582,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
   if (url.pathname === "/api/v1/models/1/provenance/8" && req.method === "PATCH") {
-    drainRequest(req, () => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
       if (!claimSourceEdit(req, res)) return;
-      state.sourceOverride = !state.sourceOverride;
+      const patch: ModelProvenancePatch = JSON.parse(body);
+      if (patch.clear_overrides.includes("creator_name")) creatorOverride = null;
+      else if (patch.overrides.creator_name !== undefined)
+        creatorOverride = patch.overrides.creator_name;
       sendJson(res, provenance());
     });
     return;
@@ -1432,8 +1703,41 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/models/browse/card-revisions") {
+    const file = model.files.find((item) => item.file_type === "gcode");
+    const asked = url.searchParams.getAll("model_id").map(Number).includes(model.id);
+    const outcomes: CardPrintOutcome[] = [
+      ...manualPrintRecords
+        .filter((record) => record.file_id === file?.id)
+        .map(({ state: result, printer_name }) => ({ state: result, printer_name, count: 1 })),
+      { state: "completed", printer_name: printer.name, count: 2 },
+    ];
+    sendJson(res, {
+      items:
+        asked && file
+          ? [
+              {
+                model_id: model.id,
+                file_id: file.id,
+                original_filename: file.original_filename,
+                revision_number: 1,
+                revision_label: file.revision_label ?? null,
+                revision_status: file.revision_status,
+                is_recommended: file.is_recommended,
+                outcomes,
+              },
+            ]
+          : [],
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/source-archives") {
+    // No mocked Library source lists archive files.
+    sendJson(res, { items: [], total: 0 });
+    return;
+  }
   if (url.pathname === "/api/v1/models/browse/revision") {
-    sendJson(res, { browse_revision: "r1", authorization_revision: "a1" });
+    sendJson(res, { browse_revision: "r1", authorization_revision: "a1", geometry_revision: "g1" });
     return;
   }
   if (url.pathname === "/api/v1/models/browse/collection-preview") {
@@ -1451,6 +1755,11 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/models/browse/selection") {
+    const listed = url.searchParams.get("view") === "multipart" ? [] : modelList;
+    sendJson(res, aLibrarySelectionPage(listed));
+    return;
+  }
   if (url.pathname === "/api/v1/models/browse") {
     const items =
       url.searchParams.get("view") === "multipart"
@@ -1462,6 +1771,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       total: items.length,
       browse_revision: "r1",
       authorization_revision: "a1",
+      geometry_revision: null,
     });
     return;
   }
@@ -1616,6 +1926,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
           file_id: file.id,
           remote_filename: file.original_filename,
           source: "manual",
+          is_print: true,
           external_display_name: null,
           artifact_evidence: "vault",
           reproducibility_level: "exact",
@@ -1648,13 +1959,32 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
                         : jobState === "cancelled"
                           ? "cancelled"
                           : "completed",
+          finish_photo_id: null,
+          review: null,
+          can_review: jobState === "completed",
           material_type: null,
           error: payload.error ?? null,
+          failure_category: jobState === "failed" ? (payload.failure_category ?? "unknown") : null,
+          fault: null,
           filament_used_g: null,
           actual_duration_s: null,
           filament_cost: null,
           spool_id: payload.spool_id ?? null,
           spool_name: payload.spool_name ?? null,
+          planned_spools:
+            payload.spool_id == null
+              ? []
+              : [
+                  {
+                    tool_index: null,
+                    spool_id: payload.spool_id,
+                    spool_name: payload.spool_name ?? null,
+                    spool_filament_id: payload.spool_filament_id ?? null,
+                  },
+                ],
+          reported_spools: [],
+          plate_index: null,
+          batch_id: null,
           started_at: payload.started_at ?? null,
           finished_at: payload.finished_at ?? null,
           created_at: createdAt,
@@ -1677,6 +2007,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         file_id: 2,
         remote_filename: "subtask-9",
         source: "external",
+        is_print: true,
         external_display_name: "Bambu project label",
         artifact_evidence: "project_archived",
         reproducibility_level: "exact",
@@ -1715,6 +2046,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: "2026-06-04T00:00:00.000000",
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-04T00:00:00.000000",
       },
       {
@@ -1724,6 +2057,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         file_id: 2,
         remote_filename: "cache/partial.gcode",
         source: "external",
+        is_print: true,
         external_display_name: "Partial Bambu plate",
         artifact_evidence: "capture_failed",
         reproducibility_level: "metadata",
@@ -1760,6 +2094,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: null,
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-03T00:00:00.000000",
       },
       {
@@ -1769,6 +2105,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         file_id: 2,
         remote_filename: "cache/basic.gcode",
         source: "external",
+        is_print: true,
         external_display_name: "Basic external print",
         artifact_evidence: "metadata_only",
         reproducibility_level: "basic",
@@ -1805,6 +2142,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         error: null,
         started_at: null,
         finished_at: now,
+        planned_spools: [],
+        reported_spools: [],
         created_at: "2026-06-02T00:00:00.000000",
       },
     ]);
@@ -1823,6 +2162,56 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, printerProfiles);
     return;
   }
+  // Printer and Model pages ask for print insights; the mock vault has none.
+  if (
+    url.pathname === "/api/v1/analytics/insights" ||
+    url.pathname === "/api/v1/analytics/insights/duration"
+  ) {
+    sendJson(res, []);
+    return;
+  }
+  if (
+    url.pathname === "/api/v1/printer-camera-access" ||
+    url.pathname.endsWith("/camera-permissions")
+  ) {
+    return sendJson(res, []);
+  }
+  if (url.pathname === "/api/v1/failure-detector") {
+    return sendJson(res, { detector: null, model: null, public_url: null });
+  }
+  if (/^\/api\/v1\/printers\/\d+\/dispatch-grant$/.test(url.pathname)) {
+    return sendJson(res, {
+      state: "off",
+      address: "http://192.168.1.50:8898",
+      machines: ["Flashforge Adventurer 5M", "Flashforge Adventurer 5M Pro"],
+      evidence: ["live_status", "upload", "start", "pause", "resume", "cancel"].map((action) => ({
+        action,
+        level: "emulator_only",
+      })),
+    });
+  }
+  if (/^\/api\/v1\/printers\/\d+\/failure-alerts$/.test(url.pathname)) {
+    return sendJson(res, {
+      enabled: false,
+      sensitivity: "normal",
+      status: "not_configured",
+      checked_at: null,
+      alert: null,
+    });
+  }
+  if (/^\/api\/v1\/printers\/\d+\/cameras$/.test(url.pathname)) {
+    return sendJson(res, {
+      printer_name: "Test printer",
+      role: null,
+      can_configure_source: false,
+      gateway_configured: false,
+      chamber_available: false,
+      sources_enabled: true,
+      photo_on_finish: true,
+      cameras: [],
+    });
+  }
+
   if (url.pathname === "/api/v1/printers") {
     sendJson(res, [printer]);
     return;
@@ -1839,6 +2228,49 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/telegram/bot") {
+    sendJson(res, { bot: null });
+    return;
+  }
+  if (url.pathname === "/api/v1/telegram/me") {
+    sendJson(res, { bot_username: null, linked_at: null });
+    return;
+  }
+  if (/^\/api\/v1\/fleet\/printers\/\d+\/maintenance-(log|windows)$/.test(url.pathname)) {
+    sendJson(res, []);
+    return;
+  }
+  if (url.pathname === "/api/v1/fleet/maintenance") {
+    sendJson(res, aFleetCare({ printers: [printerCares(printer.id, {})] }));
+    return;
+  }
+  if (url.pathname === "/api/v1/fleet/maintenance/services") {
+    sendJson(res, { items: [], total: 0 });
+    return;
+  }
+  if (url.pathname === "/api/v1/fleet/compatibility" && req.method === "POST") {
+    let body = "";
+    req.on("data", (chunk: string) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      const asked: { file_id: number; printer_ids: number[] } = JSON.parse(body);
+      const report: CompatibilityRead = {
+        file_id: asked.file_id,
+        requirements: [{ tool_index: 0, material_type: "PLA", color_hex: null }],
+        nozzle_diameter_mm: 0.4,
+        printers: asked.printer_ids.map((printer_id) => ({
+          printer_id,
+          verdict: "compatible",
+          reasons: [],
+          missing_materials: [],
+          color_advisories: [],
+        })),
+      };
+      sendJson(res, report);
+    });
+    return;
+  }
   if (url.pathname === "/api/v1/fleet/queue") {
     sendJson(res, [fleetJob()]);
     return;
@@ -1847,6 +2279,23 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     drainRequest(req, () => {
       fleetJobState = "failed";
       sendJson(res, fleetJob());
+    });
+    return;
+  }
+  if (url.pathname === "/api/v1/printer-discovery" && req.method === "GET") {
+    sendJson(res, {
+      network_mode: "off",
+      own_range: null,
+      suggested_range: null,
+      settings: {
+        background_enabled: true,
+        cadence: "hourly",
+        probe_mode: "on_demand",
+        ranges: [],
+      },
+      detectors: [],
+      active_job_id: null,
+      printers: [],
     });
     return;
   }
@@ -1896,8 +2345,19 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, { sample_interval_ms: 1000, extruder: [], heater_bed: [] });
     return;
   }
+  if (
+    req.method === "GET" &&
+    (url.pathname === "/api/v1/printers/3/console" || url.pathname === "/api/v1/printers/3/macros")
+  ) {
+    sendJson(res, []);
+    return;
+  }
   if (url.pathname === "/api/v1/printers/3/bed-mesh/measurement" && req.method === "GET") {
     sendJson(res, { supported: false });
+    return;
+  }
+  if (url.pathname === "/api/v1/printers/3/bed-label") {
+    sendJson(res, null);
     return;
   }
   if (url.pathname === "/api/v1/printers/3/bed-mesh") {
@@ -1962,10 +2422,12 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         printer_id: printer.id,
         file_id: 2,
         model_id: model.id,
+        display_name: "skadis_kitchen-roll_screw_PLA_30m12s.gcode",
         remote_filename: "skadis_kitchen-roll_screw_PLA_30m12s.gcode",
         state: "completed",
         progress: 100,
         source: "vault",
+        is_print: true,
         external_display_name: null,
         artifact_evidence: "vault",
         reproducibility_level: "exact",
@@ -2006,10 +2468,12 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         printer_id: printer.id,
         file_id: 2,
         model_id: model.id,
+        display_name: "cache/partial.gcode",
         remote_filename: "cache/partial.gcode",
         state: "failed",
         progress: 0.2,
         source: "external",
+        is_print: true,
         external_display_name: "Partial Bambu plate",
         external_task_id: "task-43",
         external_subtask_id: "subtask-10",
@@ -2059,10 +2523,12 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         printer_id: printer.id,
         file_id: 2,
         model_id: model.id,
+        display_name: "cache/basic.gcode",
         remote_filename: "cache/basic.gcode",
         state: "completed",
         progress: 1,
         source: "external",
+        is_print: true,
         external_display_name: "Basic external print",
         artifact_evidence: "metadata_only",
         reproducibility_level: "basic",
@@ -2227,6 +2693,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/v1/jobs/archive-job-1/discard-staging") {
+    drainRequest(req, () => {
+      res.writeHead(204, { "access-control-allow-origin": "*" });
+      res.end();
+    });
+    return;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/v1/jobs/mock-preview-1/cancel") {
     state.previewJobCancelled = true;
     drainRequest(req, () => sendJson(res, { job_id: "mock-preview-1", state: "cancelled" }));
@@ -2243,6 +2717,28 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       started_at: now,
       finished_at: now,
     });
+    return;
+  }
+  if (url.pathname === "/api/v1/storage-connections" && req.method === "GET") {
+    sendJson(res, []);
+    return;
+  }
+  if (url.pathname === "/api/v1/config/mcp" && req.method === "GET") {
+    sendJson(res, { url: null });
+    return;
+  }
+  if (url.pathname === "/api/v1/config/mcp/access" && req.method === "GET") {
+    sendJson(res, {
+      enabled: false,
+      address: null,
+      edit_epoch: "a".repeat(32),
+      edit_version: 1,
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/v1/config/preview-look" && req.method === "GET") {
+    sendJson(res, { preview_look: configuration.preview_look });
     return;
   }
   if (url.pathname === "/api/v1/config") {
@@ -2515,6 +3011,11 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       started_at: now,
       finished_at: now,
     });
+    return;
+  }
+  // Spoolman settings list consumption receipts that need review; none are pending here.
+  if (url.pathname === "/api/v1/spoolman/consumption-receipts" && req.method === "GET") {
+    sendJson(res, { items: [], next_cursor: null });
     return;
   }
   if (url.pathname === "/api/v1/spoolman") {

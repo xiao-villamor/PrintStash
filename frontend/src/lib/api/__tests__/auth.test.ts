@@ -19,16 +19,21 @@ import {
   getAuthProviders,
   getMe,
   listAdminUsers,
+  grantUserCollections,
   listApiKeys,
+  listUserCollections,
+  listUserPrinters,
   login,
   logout,
   oidcLoginUrl,
+  readUserAccess,
   resetAdminUserPassword,
   revokeApiKey,
   updateAdminUser,
 } from "@/lib/api/auth";
 import { clearLogin, getUser, storeLogin } from "@/lib/auth-store";
 
+import type { GetJsonOptions } from "@/lib/api/request";
 import { expectRequest, fetchMock, lastBody, lastCall, respondWith } from "./_wire";
 
 const USER = { id: 1, username: "alice", is_active: true, is_superuser: false };
@@ -160,6 +165,54 @@ describe("listAdminUsers", () => {
   });
 });
 
+describe("what one person can open", () => {
+  it("reads the access counts of everyone at once", async () => {
+    const overview = { printer_count: 5, users: [{ user_id: 2, collections: 1, printers: 0 }] };
+    respondWith(overview);
+
+    expect(await readUserAccess()).toEqual(overview);
+
+    expectRequest("/api/v1/admin/user-access");
+  });
+
+  it("asks for the first page of collections without a cursor", async () => {
+    respondWith({ items: [], next_cursor: null });
+
+    await listUserCollections(2, null);
+
+    expectRequest("/api/v1/admin/users/2/collections");
+  });
+
+  it("sends the cursor of the next page encoded", async () => {
+    respondWith({ items: [], next_cursor: null });
+
+    await listUserCollections(2, "a b/=");
+
+    expectRequest("/api/v1/admin/users/2/collections?cursor=a+b%2F%3D");
+  });
+
+  it("POSTs several collections with one role", async () => {
+    respondWith(null, 204);
+
+    await grantUserCollections(2, {
+      collection_ids: [5, 6],
+      role: "view",
+      include_descendants: true,
+    });
+
+    expectRequest("/api/v1/admin/users/2/collections", "POST");
+    expect(lastBody()).toEqual({ collection_ids: [5, 6], role: "view", include_descendants: true });
+  });
+
+  it("reads every printer with the person's role in it", async () => {
+    respondWith([]);
+
+    await listUserPrinters(2);
+
+    expectRequest("/api/v1/admin/users/2/printers");
+  });
+});
+
 describe("createAdminUser", () => {
   it("POSTs the new user", async () => {
     respondWith(USER);
@@ -256,6 +309,15 @@ describe("account caller cancellation", () => {
   it.each([
     { label: "API keys", read: listApiKeys },
     { label: "admin Users", read: listAdminUsers },
+    { label: "access counts", read: readUserAccess },
+    {
+      label: "one person's collections",
+      read: (options: GetJsonOptions) => listUserCollections(2, null, options),
+    },
+    {
+      label: "one person's printers",
+      read: (options: GetJsonOptions) => listUserPrinters(2, options),
+    },
   ])("cancels an active $label read", async ({ read }) => {
     let signal: AbortSignal | null | undefined;
     fetchMock.mockImplementation(

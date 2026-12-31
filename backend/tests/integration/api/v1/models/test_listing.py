@@ -15,13 +15,28 @@ editing base needed for a conditional drag.
 
 from __future__ import annotations
 
+import base64
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.core.time import utcnow
-from app.db.models import CollectionRole, Model
-from tests.factories import build_model
+from app.db.models import (
+    CollectionRole,
+    FileRevisionStatus,
+    FileType,
+    Model,
+    PrintJobState,
+)
+from tests.factories import (
+    bearer,
+    build_design_version,
+    build_file,
+    build_model,
+    grant_collection_role,
+)
 
 OUTLINER_FIELDS = {
     "id",
@@ -118,6 +133,75 @@ class TestListModels:
 
 
 class TestPageModels:
+    @pytest.mark.parametrize(
+        ("material", "order"), [("PLA", "name-asc"), ("PETG", "name-desc")]
+    )
+    def test_structured_filter_cursor_cost_stays_bounded(
+        self,
+        client,
+        db_session,
+        make_collection,
+        make_model,
+        make_print_job,
+        make_user,
+        sql_statements,
+        material,
+        order,
+    ):
+        viewer = make_user()
+        shared = make_collection("Shared")
+        lab = make_collection("Lab", parent=shared)
+        hidden = make_collection("Hidden")
+        grant_collection_role(db_session, viewer, shared)
+        headers = bearer(viewer)
+        expected = []
+        bounds = []
+        for i in range(120):
+            visible = i % 7 != 6
+            label = f"Rig {i:03d}"
+            model = make_model(label, collection=lab if visible else hidden)
+            resin = "PETG" if i % 3 == 0 else "PLA"
+            file = build_file(
+                db_session,
+                model,
+                file_type=FileType.GCODE,
+                metadata={"material_type": resin},
+            )
+            state = PrintJobState.FAILED if i % 5 == 4 else PrintJobState.COMPLETED
+            make_print_job(file, state=state)
+            if visible and resin == material and state == PrintJobState.COMPLETED:
+                expected.append(label)
+            if i not in (29, 119):
+                continue
+            params = {
+                "collection": shared.path,
+                "q": "Rig",
+                "file_type": "gcode",
+                "material_type": material,
+                "print_outcome": "completed",
+                "sort": order,
+                "limit": 2,
+            }
+            labels = sorted(expected, reverse=order == "name-desc")
+            at_size = []
+            for page in range(2):
+                with sql_statements.recording():
+                    response = client.get(
+                        "/api/v1/models/page", headers=headers, params=params
+                    )
+                assert response.status_code == 200, response.text
+                result = response.json()
+                assert result["total"] == len(labels)
+                assert [r["name"] for r in result["items"]] == labels[
+                    2 * page : 2 * page + 2
+                ]
+                params["cursor"] = result["next_cursor"]
+                at_size.append(
+                    (sql_statements.count, sql_statements.max_bound_parameters)
+                )
+            bounds.append(at_size)
+        assert bounds[0] == bounds[1], bounds
+
     def test_returns_a_page_in_the_requested_order(
         self, client: TestClient, auth_headers, make_model
     ) -> None:
@@ -132,6 +216,75 @@ class TestPageModels:
 
         assert response.status_code == 200, response.text
         assert [item["name"] for item in response.json()["items"]] == ["API Page Alpha"]
+
+    def test_a_card_shows_only_the_active_design_version(
+        self, client: TestClient, db_session: Session, auth_headers, make_model
+    ) -> None:
+        model = make_model("API Page Versioned")
+        v1 = build_design_version(db_session, model)
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        for version, size, label, minutes in (
+            (v1, 20.0, "v1 plate", 30),
+            (v2, 80.0, "v2 plate", 90),
+        ):
+            build_file(
+                db_session,
+                model,
+                design_version=version,
+                file_type=FileType.STL,
+                metadata={"bbox_x_mm": size, "bbox_y_mm": size, "bbox_z_mm": size},
+            )
+            build_file(
+                db_session,
+                model,
+                design_version=version,
+                file_type=FileType.GCODE,
+                recommended=True,
+                revision_label=label,
+                metadata={"estimated_time_s": minutes * 60},
+            )
+
+        response = client.get(
+            "/api/v1/models/page",
+            headers=auth_headers,
+            params={"q": "API Page Versioned"},
+        )
+
+        [card] = response.json()["items"]
+        assert card["file_count"] == 2
+        assert card["gcode_file_count"] == 1
+        assert card["bounding_box"] == {"x_mm": 20.0, "y_mm": 20.0, "z_mm": 20.0}
+        assert card["recommended_revision_label"] == "v1 plate"
+        assert card["print_summary"]["estimated_time_s"] == 30 * 60
+
+    def test_readiness_follows_the_active_design_version(
+        self, client: TestClient, db_session: Session, auth_headers, make_model
+    ) -> None:
+        model = make_model("API Page Readiness")
+        v1 = build_design_version(db_session, model)
+        build_file(
+            db_session,
+            model,
+            design_version=v1,
+            file_type=FileType.GCODE,
+            recommended=True,
+            status=FileRevisionStatus.KNOWN_GOOD,
+        )
+        build_design_version(db_session, model, parents=(v1,), activate=True)
+
+        page = client.get(
+            "/api/v1/models/page",
+            headers=auth_headers,
+            params={"q": "API Page Readiness", "revision_status": "known_good"},
+        )
+        facets = client.get(
+            "/api/v1/models/facets",
+            headers=auth_headers,
+            params={"q": "API Page Readiness"},
+        )
+
+        assert page.json()["items"] == []
+        assert facets.json()["revision_status"] == []
 
     def test_reports_the_total_behind_the_page(
         self, client: TestClient, auth_headers, make_model
@@ -188,6 +341,41 @@ class TestPageModels:
     ) -> None:
         response = client.get(
             "/api/v1/models/page?cursor=not-a-cursor", headers=auth_headers
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "invalid_model_cursor"
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param({"id": float("inf")}, id="infinite-id"),
+            pytest.param({"total": float("inf")}, id="infinite-total"),
+            pytest.param({"value": ["API Page Alpha"]}, id="list-as-the-name"),
+            pytest.param(None, id="not-an-object"),
+        ],
+    )
+    def test_refuses_an_edited_cursor(
+        self, client: TestClient, auth_headers, make_model, change
+    ) -> None:
+        make_model("API Page Zulu")
+        make_model("API Page Alpha")
+        params = {"q": "API Page", "sort": "name-asc", "limit": 1}
+        cursor = client.get(
+            "/api/v1/models/page", headers=auth_headers, params=params
+        ).json()["next_cursor"]
+        payload = json.loads(base64.urlsafe_b64decode(cursor + "=="))
+        edited = [payload] if change is None else payload | change
+
+        response = client.get(
+            "/api/v1/models/page",
+            headers=auth_headers,
+            params={
+                **params,
+                "cursor": base64.urlsafe_b64encode(
+                    json.dumps(edited).encode()
+                ).decode(),
+            },
         )
 
         assert response.status_code == 400, response.text

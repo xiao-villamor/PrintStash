@@ -10,6 +10,11 @@ const MAX_INACTIVE_BYTES = 32 * 1024 * 1024;
 // share that reader with the selected slide and need their own transfer slot.
 const ARCHIVE_IMAGE_PATH = /^\/api\/v1\/files\/\d+\/archive-images\//;
 
+/** Archive previews share one backend reader; the browser must not fetch them in parallel. */
+export function isArchiveImagePath(path: string): boolean {
+  return ARCHIVE_IMAGE_PATH.test(path);
+}
+
 type AssetStatus = "queued" | "loading" | "ready" | "retired";
 // Explicit preview intent takes the next slot. Visible covers and mosaics can
 // fill the rest before hover-initiated work takes its single speculative slot.
@@ -34,7 +39,7 @@ class AssetEntry {
   readonly archiveImage: boolean;
 
   constructor(readonly path: string) {
-    this.archiveImage = ARCHIVE_IMAGE_PATH.test(path);
+    this.archiveImage = isArchiveImagePath(path);
     let resolve!: (url: string) => void;
     let reject!: (reason: Error) => void;
     this.promise = new Promise<string>((accept, refuse) => {

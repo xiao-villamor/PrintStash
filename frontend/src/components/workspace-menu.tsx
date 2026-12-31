@@ -1,26 +1,42 @@
 "use client";
 
+import { UserAvatar } from "@/components/user-avatar";
+import { useCollectionsPane } from "@/lib/collections-pane-context";
+
 import {
   BarChart3,
-  ExternalLink,
-  Keyboard,
+  Compass,
+  ArrowUpRight,
   Layers,
   LogOut,
+  ClipboardList,
+  Monitor,
+  Moon,
+  Sun,
+  X,
+  type LucideIcon,
   Settings,
-  SlidersHorizontal,
+  FileSliders,
   Star,
   Trash2,
 } from "lucide-react";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { APP_VERSION } from "@/lib/app-version";
-import { localeDefinitions, SUPPORTED_LOCALES, uiText } from "@/lib/locale";
+import { cn } from "@/lib/utils";
+import { uiText } from "@/lib/locale";
+import { usePrintRequestSummary } from "@/lib/queries/print-request-summary";
+import { useTelegramLanguage } from "@/lib/queries/telegram-language";
 import { useThemeMode, setThemeMode, type ThemeMode } from "@/lib/theme";
-import { openKeyboardShortcuts } from "@/lib/keyboard-commands";
+import { WorkspaceMcpMenu } from "@/components/workspace-mcp-menu";
+import { FilamentSpool } from "@/components/ui/filament-spool";
+import { LocaleToggle } from "@/components/locale-toggle";
 
 export function WorkspaceMenu({
   pathname,
   username,
+  userId,
+  avatarVersion,
   printersInQuickAccess,
   isAdmin,
   onNavigate,
@@ -29,6 +45,8 @@ export function WorkspaceMenu({
 }: {
   pathname: string;
   username: string;
+  userId: number | null;
+  avatarVersion?: string | null;
   printersInQuickAccess: boolean;
   isAdmin: boolean;
   onNavigate: () => void;
@@ -36,42 +54,124 @@ export function WorkspaceMenu({
   mobile?: boolean;
 }) {
   useUiLocale();
-  const { locale, setLocale, t } = useI18n();
+  const { t } = useI18n();
   const theme = useThemeMode();
+  const speakInTelegram = useTelegramLanguage();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const themeOptions: { mode: ThemeMode; text: string }[] = [
-    { mode: "light", text: uiText("Light") },
-    { mode: "dark", text: uiText("Dark") },
-    { mode: "system", text: uiText("System") },
+  const pane = useCollectionsPane();
+  const themeOptions: { mode: ThemeMode; text: string; icon: LucideIcon }[] = [
+    { mode: "light", text: uiText("Light"), icon: Sun },
+    { mode: "dark", text: uiText("Dark"), icon: Moon },
+    { mode: "system", text: uiText("System"), icon: Monitor },
   ];
-  const items = [
-    ...(mobile || !printersInQuickAccess
-      ? [
-          { href: "/?favorites=true", text: uiText("Favorites"), icon: Star },
-          ...(mobile && !printersInQuickAccess
-            ? []
-            : [{ href: "/profiles", text: t("nav.profiles"), icon: SlidersHorizontal }]),
-          { href: "/library/similar", text: t("similarity.title"), icon: Layers },
-          ...(isAdmin
-            ? [{ href: "/settings?section=trash", text: uiText("settings.trash"), icon: Trash2 }]
-            : []),
-        ]
-      : []),
-    ...(isAdmin ? [{ href: "/statistics", text: t("nav.statistics"), icon: BarChart3 }] : []),
-    { href: "/settings", text: t("nav.settings"), icon: Settings },
-  ];
-  return (
-    <div className="workspace-menu w-max min-w-65 max-w-85 border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
-      <div className="mb-1 flex items-center gap-2.5 border-b border-border px-2 pb-2.5 pt-2">
-        <span
+  const favorites = { href: "/?favorites=true", text: uiText("Favorites"), icon: Star };
+  const profiles = { href: "/profiles", text: t("nav.profiles"), icon: FileSliders };
+  const similar = { href: "/library/similar", text: t("similarity.title"), icon: Layers };
+  const trash = { href: "/settings?section=trash", text: uiText("settings.trash"), icon: Trash2 };
+  const statistics = { href: "/statistics", text: t("nav.statistics"), icon: BarChart3 };
+  const guide = { href: "/getting-started", text: t("nav.gettingStarted"), icon: Compass };
+  const settings = { href: "/settings", text: t("nav.settings"), icon: Settings };
+  const requests = { href: "/requests", text: t("requests.title"), icon: ClipboardList };
+  const { data: received } = usePrintRequestSummary(mobile);
+  const materials = { href: "/materials", text: t("nav.materials"), icon: FilamentSpool };
+  const items = mobile
+    ? [
+        ...(received?.visible ? [requests] : []),
+        ...(isAdmin ? [materials] : []),
+        ...(printersInQuickAccess ? [profiles] : []),
+        ...(isAdmin ? [statistics] : []),
+        favorites,
+        similar,
+        settings,
+      ]
+    : [
+        ...(printersInQuickAccess
+          ? []
+          : [favorites, profiles, similar, ...(isAdmin ? [trash] : [])]),
+        settings,
+      ];
+
+  function destination(item: typeof settings, tile: boolean) {
+    const target = new URL(item.href, window.location.origin);
+    const dedicatedTrash = searchParams.get("section") === "trash";
+    const active =
+      pathname === target.pathname &&
+      (target.search
+        ? [...target.searchParams].every(([key, value]) => searchParams.get(key) === value) &&
+          (!target.searchParams.has("section") || dedicatedTrash)
+        : item.href !== "/settings" || !dedicatedTrash);
+    return (
+      <a
+        key={item.href}
+        href={item.href}
+        role="menuitem"
+        aria-current={active ? "page" : undefined}
+        onClick={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
+          event.preventDefault();
+          if (item.href === "/settings") pane?.dismissTool();
+          onNavigate();
+          if (item.href !== "/settings" || !active) router.push(item.href);
+        }}
+        className={cn(
+          "flex min-w-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          tile
+            ? "workspace-tile flex-col justify-center gap-1.5 bg-muted px-1 py-2 text-center text-field font-medium leading-4 active:bg-accent"
+            : "min-h-9 gap-2.5 px-2.5 text-field hover:bg-muted focus-visible:bg-muted",
+          active ? "bg-accent text-accent-foreground" : "text-foreground",
+          tile && !active && "hover:ring-1 hover:ring-inset hover:ring-input",
+          tile && active && "font-semibold ring-1 ring-inset ring-muted-foreground",
+        )}
+      >
+        <item.icon
+          className={cn("shrink-0", tile ? "size-5" : "size-4 text-muted-foreground")}
           aria-hidden
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-input bg-accent text-xs font-semibold text-accent-foreground"
-        >
-          {username.charAt(0).toUpperCase()}
-        </span>
+        />
+        <span className={tile ? "text-balance" : "flex-1"}>{item.text}</span>
+      </a>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "workspace-menu",
+        mobile
+          ? "px-4 pt-3 pb-2"
+          : "w-max min-w-65 max-w-85 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl",
+      )}
+    >
+      <div
+        className={cn(
+          "flex items-center",
+          mobile
+            ? "workspace-identity gap-3 pb-3"
+            : "mb-1 gap-2.5 border-b border-border px-2 pb-2.5 pt-2",
+        )}
+      >
+        {userId !== null && (
+          <UserAvatar
+            user={{ id: userId, username, avatar_version: avatarVersion }}
+            className={cn(
+              "rounded-full border border-input bg-accent text-accent-foreground",
+              mobile ? "size-10 text-base" : "size-7 text-xs",
+            )}
+          />
+        )}
         <div className="min-w-0">
-          <p className="truncate text-[13px] font-semibold" title={username}>
+          <p
+            className={cn("truncate font-semibold", mobile ? "text-base" : "text-field")}
+            title={username}
+          >
             {username}
           </p>
           <p className="text-xs text-muted-foreground">
@@ -79,127 +179,99 @@ export function WorkspaceMenu({
             {uiText("· v{value1}", { value1: APP_VERSION })}
           </p>
         </div>
-      </div>
-      {items.map((item) => {
-        const target = new URL(item.href, window.location.origin);
-        const dedicatedTrash =
-          searchParams.get("section") === "trash" && searchParams.get("view") !== "settings";
-        const active =
-          pathname === target.pathname &&
-          (target.search
-            ? [...target.searchParams].every(([key, value]) => searchParams.get(key) === value) &&
-              (!target.searchParams.has("section") || dedicatedTrash)
-            : item.href !== "/settings" || !dedicatedTrash);
-        return (
-          <a
-            key={item.href}
-            href={item.href}
+        {mobile && (
+          <button
+            type="button"
             role="menuitem"
-            aria-current={active ? "page" : undefined}
-            onClick={(event) => {
-              if (
-                event.defaultPrevented ||
-                event.button !== 0 ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey
-              )
-                return;
-              event.preventDefault();
-              onNavigate();
-              router.push(item.href);
-            }}
-            className={`flex min-h-9 items-center gap-2.5 px-2.5 text-[13px] hover:bg-muted focus-visible:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${active ? "bg-accent text-accent-foreground" : "text-foreground"}`}
+            aria-label={uiText("Close")}
+            onClick={onNavigate}
+            className="ms-auto flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <item.icon
-              className="h-4 w-4 shrink-0 text-muted-foreground"
-              strokeWidth={1.6}
-              aria-hidden
-            />
-            <span className="flex-1">{item.text}</span>
-          </a>
-        );
-      })}
-      <div role="separator" className="mx-0.5 my-1 border-t border-border" />
+            <X className="size-5" aria-hidden />
+          </button>
+        )}
+      </div>
+      <div
+        className={
+          mobile
+            ? cn(
+                "workspace-destinations mb-4 grid gap-2",
+                items.length === 4 ? "grid-cols-2" : "grid-cols-3",
+              )
+            : undefined
+        }
+      >
+        {items.map((item) => destination(item, mobile))}
+      </div>
+      {!mobile && <div role="separator" className="mx-0.5 my-1 border-t border-border" />}
       <div
         role="group"
         aria-label={uiText("Theme")}
-        className="flex min-h-10 items-center justify-between gap-3 pl-2.5 pr-1"
+        className={
+          mobile
+            ? "workspace-theme mb-1"
+            : "flex min-h-10 items-center justify-between gap-3 pl-2.5 pr-1"
+        }
       >
-        <span className="text-[13px]">{uiText("Theme")}</span>
-        <div className="flex gap-0.5 bg-muted p-0.5">
-          {themeOptions.map(({ mode, text }) => (
+        {!mobile && <span className="text-field">{uiText("Theme")}</span>}
+        <div
+          className={cn(
+            "gap-0.5 rounded-md bg-muted",
+            mobile ? "grid grid-cols-3 p-0.5" : "flex p-0.5",
+          )}
+        >
+          {themeOptions.map(({ mode, text, icon: Icon }) => (
             <button
               key={mode}
               type="button"
               role="menuitemradio"
               aria-checked={theme === mode}
               onClick={() => setThemeMode(mode)}
-              className={`h-6.5 px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${theme === mode ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:bg-card"}`}
+              className={cn(
+                "rounded-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                mobile
+                  ? "flex min-h-11 items-center justify-center gap-1.5 text-field"
+                  : "h-6.5 px-2.5 text-xs",
+                theme === mode
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:bg-card",
+              )}
             >
+              {mobile && <Icon aria-hidden className="size-4 shrink-0" />}
               {text}
             </button>
           ))}
         </div>
       </div>
-      <div
-        role="group"
-        aria-label={t("locale.label")}
-        className="flex min-h-10 items-center justify-between gap-3 pl-2.5 pr-1"
-      >
-        <span className="text-[13px]">{t("locale.label")}</span>
-        <div className="flex gap-0.5 bg-muted p-0.5">
-          {SUPPORTED_LOCALES.map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="menuitemradio"
-              lang={option}
-              aria-checked={locale === option}
-              onClick={() => setLocale(option)}
-              className={`h-6.5 px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${locale === option ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:bg-card"}`}
-            >
-              {localeDefinitions[option].name}
-            </button>
-          ))}
-        </div>
-      </div>
+      <LocaleToggle variant="submenu" onChoose={speakInTelegram} />
       <div role="separator" className="mx-0.5 my-1 border-t border-border" />
-      <a
-        href="https://www.printstash.org/docs/"
-        role="menuitem"
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={onNavigate}
-        className="flex min-h-9 items-center gap-2.5 px-2.5 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <ExternalLink className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} aria-hidden />
-        <span className="flex-1">{uiText("Docs")}</span>
-        <small className="text-xs text-muted-foreground">{uiText("printstash.org")}</small>
-      </a>
-      {mobile && (
-        <button
-          type="button"
+      <div className={cn(mobile && "workspace-tools grid", mobile && isAdmin && "grid-cols-2")}>
+        {userId !== null && <WorkspaceMcpMenu userId={userId} onNavigate={onNavigate} />}
+        {isAdmin && <div className="grid col-span-full">{destination(guide, false)}</div>}
+        {mobile && isAdmin && destination(trash, false)}
+        <a
+          href="https://www.printstash.org/docs/"
           role="menuitem"
-          onClick={() => {
-            onNavigate();
-            openKeyboardShortcuts();
-          }}
-          className="flex min-h-9 w-full items-center gap-2.5 px-2.5 text-left text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={onNavigate}
+          className="flex min-h-9 items-center gap-2.5 rounded-md px-2.5 text-field hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <Keyboard className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} aria-hidden />
-          {uiText("Keyboard shortcuts")}
-        </button>
-      )}
+          <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+          <span className="flex-1">{uiText("Docs")}</span>
+          {!mobile && (
+            <small className="text-xs text-muted-foreground">{uiText("printstash.org")}</small>
+          )}
+        </a>
+      </div>
       <div role="separator" className="mx-0.5 my-1 border-t border-border" />
       <button
         type="button"
         role="menuitem"
         onClick={onLogout}
-        className="flex min-h-9 w-full items-center gap-2.5 px-2.5 text-left text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-field hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <LogOut className="h-4 w-4 text-muted-foreground" strokeWidth={1.6} aria-hidden />
+        <LogOut className="h-4 w-4 text-muted-foreground" aria-hidden />
         {t("nav.logOut")}
       </button>
     </div>

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from pydantic import ValidationError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import CollectionRole, File, FileType, Model, User
 from app.db.scopes import live
@@ -38,6 +38,8 @@ class OrcaContextError(ValueError):
 class SourceResolution:
     status: str
     model: Model | None = None
+    design_version_ids: tuple[int, ...] = ()
+    candidates: tuple[Model, ...] = ()
 
 
 def parse_native_context(value: str | None) -> OrcaNativeContext | None:
@@ -68,11 +70,11 @@ def resolve_source_model(
     accessible_ids = accessible_live_model_ids_stmt(session, user)
     rows = session.exec(
         select(Model)
-        .join(File, File.model_id == Model.id)  # pyright: ignore[reportArgumentType]
+        .join(File, col(File.model_id) == Model.id)
         .where(
-            Model.id.in_(accessible_ids),  # type: ignore[union-attr]
+            col(Model.id).in_(accessible_ids),
             File.original_filename == filename,
-            File.file_type.in_(SOURCE_FILE_TYPES),  # type: ignore[union-attr]
+            col(File.file_type).in_(SOURCE_FILE_TYPES),
             live(File),
             live(Model),
         )
@@ -89,8 +91,19 @@ def resolve_source_model(
     if not editable:
         return SourceResolution("not_found")
     if len(editable) > 1:
-        return SourceResolution("ambiguous")
-    return SourceResolution("matched", editable[0])
+        return SourceResolution("ambiguous", candidates=tuple(editable))
+    versions = session.exec(
+        select(col(File.design_version_id))
+        .where(
+            File.model_id == editable[0].id,
+            File.original_filename == filename,
+            col(File.file_type).in_(SOURCE_FILE_TYPES),
+            live(File),
+        )
+        .distinct()
+        .order_by(col(File.design_version_id))
+    ).all()
+    return SourceResolution("matched", editable[0], tuple(versions))
 
 
 def display_name(

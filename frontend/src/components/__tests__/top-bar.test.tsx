@@ -1,10 +1,12 @@
 /** The topbar exposes route context and launches workbench actions. */
 
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CollectionsPaneHost, CollectionsPaneProvider } from "@/components/collections-pane";
+import { LibraryInspectorToggle } from "@/components/library-inspector-toggle";
+import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
 import { TopBar } from "@/components/top-bar";
 import { type AuthState } from "@/lib/auth-context";
 import { useCollectionSearch } from "@/lib/queries";
@@ -13,6 +15,7 @@ import { aCollection, aModel } from "@/test-support/factories";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { searchStatus } from "@/test-support/search";
+import { clearCompletedTasks, createTask } from "@/lib/task-center";
 import { usePathname, useSearchParams } from "@/lib/navigation";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -22,6 +25,7 @@ function session(overrides: Partial<AuthState> = {}): AuthState {
     user: { id: 1, username: "admin", email: null, is_superuser: true },
     loading: false,
     login: async () => {},
+    establishVerifiedSession: () => {},
     logout: async () => {},
     refresh: async () => {},
     ...overrides,
@@ -71,40 +75,50 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearCompletedTasks();
   vi.unstubAllGlobals();
 });
 
 describe("TopBar", () => {
-  it("reflects the Library inspector owner state", async () => {
+  it("has no Details control without a mounted Library owner", () => {
     renderTopBar();
-    fireEvent(
-      window,
-      new CustomEvent("printstash:library-inspector-state", {
-        detail: { available: true, open: true },
-      }),
-    );
-    expect(screen.getByRole("button", { name: "Show or hide details" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    fireEvent(
-      window,
-      new CustomEvent("printstash:library-inspector-state", {
-        detail: { available: false, open: false },
-      }),
-    );
     expect(screen.queryByRole("button", { name: "Show or hide details" })).not.toBeInTheDocument();
   });
-  it("ignores malformed inspector events", () => {
-    renderTopBar();
-    fireEvent(
-      window,
-      new CustomEvent("printstash:library-inspector-state", {
-        detail: { available: "yes", open: true },
-      }),
+
+  it("lets the Library owner decide when the toggle changes", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn<(opener: HTMLButtonElement) => void>();
+    const shell = (open: boolean) => (
+      <NavigationShellProvider>
+        <TopBar />
+        <LibraryInspectorToggle open={open} coversGrid={false} onToggle={onToggle} />
+      </NavigationShellProvider>
     );
-    expect(screen.queryByRole("button", { name: "Show or hide details" })).not.toBeInTheDocument();
+    const { rerender } = renderApp(shell(false));
+    const trigger = await screen.findByRole("button", { name: "Show or hide details" });
+    expect(screen.getByRole("banner")).toContainElement(trigger);
+    await user.click(trigger);
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(trigger);
+    expect(trigger).toHaveAttribute("aria-pressed", "false");
+    rerender(shell(true));
+    expect(trigger).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("releases the header when a covering inspector unmounts", async () => {
+    const shell = (mounted: boolean) => (
+      <NavigationShellProvider>
+        <TopBar />
+        {mounted && <LibraryInspectorToggle open coversGrid onToggle={() => {}} />}
+      </NavigationShellProvider>
+    );
+    const { rerender } = renderApp(shell(true));
+    const header = await screen.findByRole("banner", { hidden: true });
+    expect(header).toHaveAttribute("inert");
+    rerender(shell(false));
+    expect(header).not.toHaveAttribute("inert");
+    expect(screen.queryByRole("button", { name: "Show or hide details" })).toBeNull();
+  });
+
   it("labels an unknown page in the breadcrumb", () => {
     renderTopBar({ at: "/page-that-does-not-exist" });
 
@@ -123,10 +137,11 @@ describe("TopBar", () => {
         seed: [[queryKeys.model(1), aModel({ name: "Garden bracket", collection })]],
       });
 
-      expect(
-        within(screen.getByRole("navigation", { name: "Breadcrumbs" })).getByText("Garden bracket"),
-      ).toBeVisible();
-      const link = screen.getByRole("link", { name: "Back" });
+      const breadcrumb = within(screen.getByRole("navigation", { name: "Breadcrumbs" }));
+      expect(breadcrumb.getByText("Garden bracket")).toBeVisible();
+      expect(breadcrumb.getAllByRole("link")).toHaveLength(1);
+      const link = breadcrumb.getByRole("link", { name: "Back" });
+      expect(link).toHaveTextContent("Library");
       const target = new URL(link.getAttribute("href") ?? "", "http://test");
       expect(target.pathname).toBe("/");
       expect(target.searchParams.get("c")).toBe(expected);
@@ -152,7 +167,7 @@ describe("TopBar", () => {
       });
 
       const target = new URL(
-        screen.getByRole("link", { name: "Back" }).getAttribute("href") ?? "",
+        screen.getByRole("link", { name: "Back to Library" }).getAttribute("href") ?? "",
         "http://test",
       );
       expect(target.searchParams.get("c")).toBe("parts/brackets");
@@ -166,7 +181,7 @@ describe("TopBar", () => {
       });
 
       const target = new URL(
-        screen.getByRole("link", { name: "Back" }).getAttribute("href") ?? "",
+        screen.getByRole("link", { name: "Back to Library" }).getAttribute("href") ?? "",
         "http://test",
       );
       expect(target.searchParams.get("c")).toBe("parts");
@@ -223,10 +238,18 @@ describe("TopBar", () => {
         },
       );
 
-      await waitFor(() => expect(screen.getByRole("button", { name: "Upload" })).toBeEnabled());
-      expect(
-        app.requests().filter((request) => request.url.includes("/collections/search")),
-      ).toHaveLength(1);
+      await waitFor(() =>
+        expect(
+          app.requests().filter((request) => request.url.includes("/collections/search")),
+        ).toHaveLength(1),
+      );
+      expect(app.requests().filter((r) => r.url.includes("/collections/search"))).toHaveLength(1);
+    });
+
+    it("leaves Upload to the Library header on the Library itself", () => {
+      renderTopBar({ at: "/", auth: memberSession() });
+
+      expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
     });
   });
 
@@ -264,26 +287,23 @@ describe("TopBar", () => {
   });
 
   describe("home link", () => {
-    it("returns to the vault root by default", () => {
-      renderTopBar({ at: "/settings" });
+    it("returns to the Library from Getting started", async () => {
+      const user = userEvent.setup();
+      renderTopBar({ at: "/getting-started" });
 
-      expect(
-        within(screen.getByRole("navigation", { name: "Breadcrumbs" })).getByRole("link", {
-          name: "PrintStash",
-        }),
-      ).toHaveAttribute("href", "/");
+      const breadcrumb = within(screen.getByRole("navigation", { name: "Breadcrumbs" }));
+      await user.click(breadcrumb.getByRole("link", { name: "Library" }));
+      expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/);
     });
 
     it("returns to the collection the user was last in", () => {
-      // The logo is the way back to browsing, so dropping the remembered folder
-      // means every trip through settings costs the user their place.
-      localStorage.setItem("printstash.last.collection", "Calibration/Boats");
+      localStorage.setItem("printstash.last.collection.1", "Calibration/Boats");
 
-      renderTopBar({ at: "/settings" });
+      renderTopBar({ at: "/settings", auth: session({ verified: true }) });
 
       expect(
         within(screen.getByRole("navigation", { name: "Breadcrumbs" })).getByRole("link", {
-          name: "PrintStash",
+          name: "Library",
         }),
       ).toHaveAttribute("href", "/?c=Calibration%2FBoats");
     });
@@ -297,6 +317,84 @@ describe("TopBar", () => {
       await user.click(screen.getByRole("button", { name: "Notifications" }));
 
       expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("closes the task list when focus leaves it", async () => {
+      const user = userEvent.setup();
+      renderTopBar();
+      await user.click(screen.getByRole("button", { name: "Notifications" }));
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      outside.focus();
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      outside.remove();
+    });
+
+    it("discards staged input through its confirmation without closing the task list", async () => {
+      const user = userEvent.setup();
+      const discards: string[] = [];
+      createTask({
+        title: "Prepare PrintData.zip",
+        status: "completed",
+        jobId: "job-1",
+        staging: {
+          retained_bytes: 1024,
+          lease_count: 1,
+          earliest_expiry: "2026-12-10T21:48:00Z",
+          discard_available: true,
+        },
+      });
+      renderTopBar({
+        routes: {
+          "POST /api/v1/jobs/job-1/discard-staging": () => {
+            discards.push("job-1");
+            return new Response(null, { status: 204 });
+          },
+        },
+      });
+
+      await user.click(screen.getByRole("button", { name: "Notifications" }));
+      await user.click(screen.getByRole("button", { name: "Discard staged input" }));
+      const confirm = await screen.findByRole("dialog", { name: "Discard staged input?" });
+      expect(screen.getByRole("dialog", { name: "Notifications" })).not.toHaveAttribute("inert");
+      await user.click(within(confirm).getByRole("button", { name: "Discard staged input" }));
+      expect(screen.getByRole("dialog", { name: "Notifications" })).not.toHaveAttribute("inert");
+
+      await waitFor(() => expect(discards).toEqual(["job-1"]));
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Discard staged input?" })).toBeNull(),
+      );
+      const tray = screen.getByRole("dialog", { name: "Notifications" });
+      expect(within(tray).queryByText(/Retained input/)).toBeNull();
+    });
+
+    it("keeps the task list open when Escape dismisses a confirmation opened from it", async () => {
+      const user = userEvent.setup();
+      createTask({
+        title: "Prepare PrintData.zip",
+        status: "completed",
+        jobId: "job-1",
+        staging: {
+          retained_bytes: 1024,
+          lease_count: 1,
+          earliest_expiry: "2026-12-10T21:48:00Z",
+          discard_available: true,
+        },
+      });
+      renderTopBar();
+
+      await user.click(screen.getByRole("button", { name: "Notifications" }));
+      await user.click(screen.getByRole("button", { name: "Discard staged input" }));
+      await screen.findByRole("dialog", { name: "Discard staged input?" });
+      await user.keyboard("{Escape}");
+
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Discard staged input?" })).toBeNull(),
+      );
+      expect(screen.getByRole("dialog", { name: "Notifications" })).toBeInTheDocument();
     });
   });
 });

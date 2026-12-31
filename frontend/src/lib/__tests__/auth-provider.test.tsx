@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useState } from "react";
 
+import { ApiError } from "@/lib/errors";
 import { AuthProvider } from "@/lib/auth-provider";
 import { useAuth, type AuthApi } from "@/lib/auth-context";
 import { clearLogin, getUser, storeLogin } from "@/lib/auth-store";
@@ -55,11 +56,17 @@ function stubApi(over: Partial<AuthApi> = {}): AuthApi {
 
 /** Renders the session state as text, plus buttons for each transition. */
 function Probe() {
-  const { user, loading, login, logout, refresh } = useAuth();
+  const { user, loading, verified, login, logout, refresh, externalSessionCheck } = useAuth();
   return (
     <div>
       <p>{loading ? "loading" : user ? `signed in as ${user.username}` : "signed out"}</p>
+      <span>{verified ? "verified session" : "unverified session"}</span>
       <span>{user?.is_superuser ? "administrator" : "member"}</span>
+      {externalSessionCheck?.phase === "unavailable" && (
+        <button type="button" onClick={externalSessionCheck.retry}>
+          retry external session
+        </button>
+      )}
       <button type="button" onClick={() => void login("maker", "hunter2").catch(() => {})}>
         sign in
       </button>
@@ -215,6 +222,93 @@ describe("AuthProvider", () => {
     expect(screen.getByText("signed in as maker")).toBeVisible();
   });
 
+  it("verifies the server identity after another tab signs in", async () => {
+    const current = aUser({ id: 9, username: "current" });
+    const getMe = vi.fn<AuthApi["getMe"]>().mockResolvedValue(current);
+    renderProvider({ getMe });
+    act(() => {
+      localStorage.setItem(
+        "printstash.user",
+        JSON.stringify({ ...current, username: "storage hint" }),
+      );
+      window.dispatchEvent(new StorageEvent("storage", { key: "printstash.user" }));
+    });
+    expect(await screen.findByText("verified session")).toBeVisible();
+    expect(screen.getByText("signed in as current")).toBeVisible();
+    expect(screen.queryByText("signed in as storage hint")).toBeNull();
+  });
+
+  it("does not publish the prior tab session after external sign-out", async () => {
+    const reply = Promise.withResolvers<UserRead>();
+    const getMe = vi.fn<AuthApi["getMe"]>(() => reply.promise);
+    renderProvider({ getMe });
+    act(() => {
+      localStorage.setItem("printstash.user", JSON.stringify(aUser()));
+      window.dispatchEvent(new StorageEvent("storage", { key: "printstash.user" }));
+    });
+    await waitFor(() => expect(getMe).toHaveBeenCalledOnce());
+    act(() => {
+      localStorage.removeItem("printstash.user");
+      window.dispatchEvent(new StorageEvent("storage", { key: "printstash.user" }));
+    });
+    await act(async () => reply.resolve(aUser()));
+    expect(getMe.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+    expect(screen.getByText("signed out")).toBeVisible();
+    expect(screen.getByText("unverified session")).toBeVisible();
+  });
+
+  it("recovers an external verification failure without publishing local hints", async () => {
+    const current = aUser({ id: 8, username: "current" });
+    const getMe = vi
+      .fn<AuthApi["getMe"]>()
+      .mockResolvedValueOnce(aUser())
+      .mockRejectedValueOnce(new ApiError(503, "unavailable", "unavailable"))
+      .mockResolvedValueOnce(current);
+    withStoredSession();
+    renderProvider({ getMe });
+    expect(await screen.findByText("signed in as maker")).toBeVisible();
+    act(() => {
+      localStorage.setItem(
+        "printstash.user",
+        JSON.stringify({ ...current, username: "storage hint" }),
+      );
+      window.dispatchEvent(new StorageEvent("storage", { key: "printstash.user" }));
+    });
+
+    const retry = await screen.findByRole("button", { name: "retry external session" });
+    expect(screen.queryByText("signed in as maker")).toBeNull();
+    expect(screen.queryByText("signed in as storage hint")).toBeNull();
+    expect(getUser()?.id).toBe(8);
+    await act(async () => retry.click());
+    expect(await screen.findByText("signed in as current")).toBeVisible();
+    expect(screen.getByText("verified session")).toBeVisible();
+  });
+
+  it("discards an external verification retry after sign-out", async () => {
+    const reply = Promise.withResolvers<UserRead>();
+    const getMe = vi
+      .fn<AuthApi["getMe"]>()
+      .mockRejectedValueOnce(new ApiError(503, "unavailable", "unavailable"))
+      .mockImplementationOnce(() => reply.promise);
+    renderProvider({ getMe });
+    act(() => {
+      localStorage.setItem("printstash.user", JSON.stringify(aUser()));
+      window.dispatchEvent(new StorageEvent("storage", { key: "printstash.user" }));
+    });
+    const retry = await screen.findByRole("button", { name: "retry external session" });
+    act(() => retry.click());
+    await waitFor(() => expect(getMe).toHaveBeenCalledTimes(2));
+    act(() => {
+      localStorage.removeItem("printstash.user");
+      window.dispatchEvent(new StorageEvent("storage", { key: "printstash.user" }));
+    });
+    await act(async () => reply.resolve(aUser()));
+    expect(getMe.mock.calls[1]?.[0]?.signal?.aborted).toBe(true);
+    expect(screen.getByText("signed out")).toBeVisible();
+    expect(screen.getByText("unverified session")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "retry external session" })).toBeNull();
+  });
+
   it("accepts same-user auth changes after session validation", async () => {
     withStoredSession();
     renderProvider();
@@ -347,6 +441,49 @@ describe("AuthProvider", () => {
       screen.getByRole("button", { name: "refresh" }).click();
 
       await waitFor(() => expect(screen.getByText("signed out")).toBeInTheDocument());
+    });
+
+    it("keeps the stored user when the first check meets a server error", async () => {
+      withStoredSession();
+      renderProvider({
+        getMe: vi
+          .fn<AuthApi["getMe"]>()
+          .mockRejectedValue(new ApiError(503, "unavailable", "unavailable")),
+      });
+
+      expect(await screen.findByText("signed in as maker")).toBeInTheDocument();
+    });
+
+    it("keeps the user signed in when the server errors during a refresh", async () => {
+      withStoredSession();
+      renderProvider({
+        getMe: vi
+          .fn<AuthApi["getMe"]>()
+          .mockResolvedValueOnce(aUser())
+          .mockRejectedValue(new ApiError(503, "unavailable", "unavailable")),
+      });
+      await screen.findByText("signed in as maker");
+
+      screen.getByRole("button", { name: "refresh" }).click();
+
+      await act(async () => {});
+      expect(screen.getByText("signed in as maker")).toBeInTheDocument();
+    });
+
+    it("keeps the user signed in when the connection drops during a refresh", async () => {
+      withStoredSession();
+      renderProvider({
+        getMe: vi
+          .fn<AuthApi["getMe"]>()
+          .mockResolvedValueOnce(aUser())
+          .mockRejectedValue(new TypeError("Failed to fetch")),
+      });
+      await screen.findByText("signed in as maker");
+
+      screen.getByRole("button", { name: "refresh" }).click();
+
+      await act(async () => {});
+      expect(screen.getByText("signed in as maker")).toBeInTheDocument();
     });
   });
 });

@@ -18,19 +18,27 @@ from fastapi import (
     status,
 )
 from fastapi import File as UploadFileParam
-from printstash_core.files import slugify
+from printstash_core.files import bounded_slug, slugify
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, col, delete, select
 
 from app.api.command_actor import CommandActor, command_session, require_command_writer
 from app.api.command_execution import bounded_command
 from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
-from app.core.security import require_auth, require_user
+from app.core.security import (
+    ApiKeyOperation,
+    allow_mcp_library_read,
+    allow_scoped_api_key,
+    require_auth,
+    require_user,
+)
 from app.core.time import utcnow
 from app.db.models import (
     Collection,
     CollectionRole,
+    Document,
+    DocumentKind,
     MultipartModel,
     MultipartModelStar,
     MultipartModelTagLink,
@@ -39,6 +47,8 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
+from app.db.text_bounds import column_length
 from app.modules.identity import rbac
 from app.modules.library import multipart_covers, multipart_models, taxonomy, trash
 from app.modules.library.edit_preconditions import (
@@ -61,6 +71,7 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     cleanup_status,
     enqueue_prepared_owned_deletion,
+    finish_scoped_storage_deletions,
     process_storage_delete_intents,
 )
 from app.modules.storage.storage_ownership import (
@@ -97,7 +108,7 @@ def _collection_for_write(
 
 
 def _unique_slug(session: Session, name: str, *, exclude_id: int | None = None) -> str:
-    slug = slugify(name)
+    slug = bounded_slug(slugify(name), column_length(MultipartModel.slug))
     existing = session.exec(
         select(MultipartModel).where(MultipartModel.slug == slug)
     ).first()
@@ -138,7 +149,7 @@ def restore_multipart_model(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> MultipartModelRead:
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session,
         current_user,
         multipart_model_id,
@@ -165,7 +176,7 @@ def purge_multipart_model(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> MultipartTrashPurgeRead:
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session,
         current_user,
         multipart_model_id,
@@ -175,7 +186,7 @@ def purge_multipart_model(
     if aggregate.deleted_at is None:
         raise HTTPException(status_code=400, detail="multipart_model_not_in_trash")
     try:
-        trash.hard_delete_multipart(
+        intent_ids = trash.hard_delete_multipart(
             session, aggregate, confirm_storage_risk=confirm_storage_risk
         )
         session.commit()
@@ -187,7 +198,7 @@ def purge_multipart_model(
         raise HTTPException(
             status_code=409, detail="storage_ownership_unverified"
         ) from exc
-    result = process_storage_delete_intents()
+    result = finish_scoped_storage_deletions(intent_ids)
     return MultipartTrashPurgeRead(
         purged_model_ids=[],
         purged_multipart_model_ids=[multipart_model_id],
@@ -202,6 +213,7 @@ def purge_multipart_model(
 @router.get(
     "", response_model=list[MultipartModelListItem], summary="List multipart models"
 )
+@allow_mcp_library_read
 def list_multipart_models(
     collection: Optional[str] = Query(None),
     direct: bool = Query(False),
@@ -233,6 +245,7 @@ def list_multipart_models(
     dependencies=[Depends(require_auth)],
     summary="Create a multipart model",
 )
+@allow_scoped_api_key(ApiKeyOperation.EDIT)
 def create_multipart_model(
     payload: MultipartModelCreate,
     current_user: User = Depends(require_user),
@@ -261,6 +274,19 @@ def create_multipart_model(
             content_changed(
                 session, "multipart_model", (row.id for row in (aggregate,))
             )
+        if payload.guide is not None:
+            session.flush()
+            guide = Document(
+                name=payload.guide.name,
+                kind=DocumentKind.MARKDOWN,
+                collection_id=aggregate.collection_id,
+                multipart_model_id=aggregate.id,
+                body=payload.guide.body,
+                created_by=current_user.id,
+                updated_by=current_user.id,
+            )
+            session.add(guide)
+            content_changed(session, "document", (row.id for row in (guide,)))
         session.commit()
     except multipart_models.MultipartModelError as exc:
         session.rollback()
@@ -292,13 +318,13 @@ def replace_multipart_model_tags(
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> MultipartModelRead:
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.EDIT
     )
     claim_edit(session, current_user, aggregate, precondition)
     session.exec(
         delete(MultipartModelTagLink).where(
-            MultipartModelTagLink.multipart_model_id == multipart_model_id
+            col(MultipartModelTagLink.multipart_model_id) == multipart_model_id
         )
     )
     tags = taxonomy.resolve_or_create_tags_in_transaction(session, payload.tags)
@@ -306,7 +332,7 @@ def replace_multipart_model_tags(
         session.add(
             MultipartModelTagLink(
                 multipart_model_id=multipart_model_id,
-                tag_id=int(tag.id),
+                tag_id=stored_id(tag),
             )
         )
     aggregate.updated_at = utcnow()
@@ -327,13 +353,14 @@ def replace_multipart_model_tags(
     response_model=MultipartModelRead,
     summary="Get a multipart model",
 )
+@allow_mcp_library_read
 def get_multipart_model(
     multipart_model_id: int,
     response: Response,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> MultipartModelRead:
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.VIEW
     )
     result = multipart_models.read(session, current_user, aggregate)
@@ -352,7 +379,7 @@ def get_multipart_model_cover(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> Response:
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.VIEW
     )
     key = _uploaded_cover_key(aggregate)
@@ -386,7 +413,7 @@ def put_multipart_model_cover(
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> MultipartModelRead:
     with command_session(actor) as (session, current_user):
-        aggregate = multipart_models.require(
+        aggregate = rbac.require_multipart_model(
             session, current_user, multipart_model_id, CollectionRole.EDIT
         )
         expected_base(EditKind.MULTIPART, multipart_model_id, precondition)
@@ -403,7 +430,7 @@ def put_multipart_model_cover(
         )
         response.headers["ETag"] = etag(
             EditKind.MULTIPART,
-            aggregate.id,
+            stored_id(aggregate),
             aggregate.edit_version,
             aggregate.edit_epoch,
         )
@@ -423,7 +450,7 @@ def delete_multipart_model_cover(
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> MultipartModelRead:
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.EDIT
     )
     claim_edit(session, current_user, aggregate, precondition)
@@ -440,7 +467,10 @@ def delete_multipart_model_cover(
     process_storage_delete_intents()
     session.refresh(aggregate)
     response.headers["ETag"] = etag(
-        EditKind.MULTIPART, aggregate.id, aggregate.edit_version, aggregate.edit_epoch
+        EditKind.MULTIPART,
+        stored_id(aggregate),
+        aggregate.edit_version,
+        aggregate.edit_epoch,
     )
     return multipart_models.read(session, current_user, aggregate)
 
@@ -449,7 +479,7 @@ def delete_multipart_model_cover(
     "/{multipart_model_id}",
     response_model=MultipartModelRead,
     dependencies=[Depends(require_auth)],
-    summary="Update multipart model metadata",
+    summary="Update multipart model metadata or move it to another collection",
 )
 def update_multipart_model(
     multipart_model_id: int,
@@ -459,7 +489,7 @@ def update_multipart_model(
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> MultipartModelRead:
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.EDIT
     )
     claim_edit(session, current_user, aggregate, precondition)
@@ -468,10 +498,15 @@ def update_multipart_model(
         if not name:
             raise HTTPException(status_code=422, detail="name_required")
         if name != aggregate.name:
-            aggregate.slug = _unique_slug(session, name, exclude_id=int(aggregate.id))
+            aggregate.slug = _unique_slug(
+                session, name, exclude_id=stored_id(aggregate)
+            )
             aggregate.name = name
     if "description" in payload.model_fields_set:
         aggregate.description = payload.description
+    if "collection_id" in payload.model_fields_set:
+        _collection_for_write(session, current_user, payload.collection_id)
+        aggregate.collection_id = payload.collection_id
     removed_uploaded_cover = None
     if "cover_image_url" in payload.model_fields_set:
         if payload.cover_image_url is not None and aggregate.cover_filename is not None:
@@ -521,7 +556,7 @@ def replace_multipart_parts(
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> MultipartModelRead:
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.EDIT
     )
     claim_edit(session, current_user, aggregate, precondition)
@@ -558,7 +593,7 @@ def save_multipart_model(
     session: Session = Depends(get_session),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> MultipartModelRead:
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.EDIT
     )
     claim_edit(session, current_user, aggregate, precondition)
@@ -569,7 +604,7 @@ def save_multipart_model(
         if not name:
             raise HTTPException(status_code=422, detail="name_required")
         if name != aggregate.name:
-            slug = _unique_slug(session, name, exclude_id=int(aggregate.id))
+            slug = _unique_slug(session, name, exclude_id=stored_id(aggregate))
     collection_set = "collection_id" in payload.model_fields_set
     if collection_set:
         _collection_for_write(session, current_user, payload.collection_id)
@@ -630,7 +665,7 @@ def list_multipart_candidates(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> list[MultipartMemberRead]:
-    multipart_models.require(
+    rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.VIEW
     )
     return multipart_models.candidates(
@@ -655,19 +690,19 @@ def star_multipart_model(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> MultipartModelStarRead:
-    multipart_models.require(
+    rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.VIEW
     )
     existing = session.exec(
         select(MultipartModelStar).where(
-            MultipartModelStar.user_id == current_user.id,
-            MultipartModelStar.multipart_model_id == multipart_model_id,
+            col(MultipartModelStar.user_id) == current_user.id,
+            col(MultipartModelStar.multipart_model_id) == multipart_model_id,
         )
     ).first()
     if existing is None:
         session.add(
             MultipartModelStar(
-                user_id=int(current_user.id), multipart_model_id=multipart_model_id
+                user_id=stored_id(current_user), multipart_model_id=multipart_model_id
             )
         )
         session.commit()
@@ -685,13 +720,13 @@ def unstar_multipart_model(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> MultipartModelStarRead:
-    multipart_models.require(
+    rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.VIEW
     )
     session.exec(
         delete(MultipartModelStar).where(
-            MultipartModelStar.user_id == current_user.id,
-            MultipartModelStar.multipart_model_id == multipart_model_id,
+            col(MultipartModelStar.user_id) == current_user.id,
+            col(MultipartModelStar.multipart_model_id) == multipart_model_id,
         )
     )
     session.commit()
@@ -710,7 +745,7 @@ def delete_multipart_model(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> Response:
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session, current_user, multipart_model_id, CollectionRole.EDIT
     )
     trash.soft_delete_multipart(session, aggregate, current_user)

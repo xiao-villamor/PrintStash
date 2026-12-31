@@ -8,6 +8,7 @@ import {
   observeInteraction,
   openAvailableLibraryTree,
 } from "../../scripts/library-performance/observer.mjs";
+import { aSearchResult, searchResponse } from "../../src/test-support/search";
 import { aCollectionNode, aModelListItem, aOutlinerModel } from "../../src/test-support/factories";
 
 declare global {
@@ -59,13 +60,11 @@ test.describe("Library readiness", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?c=maraio");
     await expect(page.getByRole("heading", { name: "maraio", exact: true })).toBeVisible();
-    const toggle = page
-      .locator("header")
-      .getByRole("button", { name: "Toggle sidebar", exact: true });
+    const toggle = page.locator("header").getByRole("button", { name: "Collections", exact: true });
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect((await toggle.boundingBox())!.x).toBe(8);
     await toggle.click();
-    const tree = page.getByRole("dialog", { name: "Collections", exact: true });
+    const tree = page.getByRole("dialog", { name: "Library", exact: true });
     await expect(tree.getByRole("treeitem", { name: "maraio", exact: true })).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await page.keyboard.press("Escape");
@@ -143,26 +142,34 @@ test.describe("Library readiness", () => {
 
   test("completes the committed mobile search destination", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.route("**/api/v1/search?*", (route) =>
+      route.fulfill({
+        json: searchResponse({
+          items: [
+            aSearchResult({
+              subject_type: "collection",
+              subject_id: 1,
+              name: "maraio",
+              href: "/?c=maraio",
+            }),
+          ],
+        }),
+      }),
+    );
     await page.goto("/?c=maraio");
-    await page
-      .locator("header")
-      .getByRole("button", { name: "Toggle sidebar", exact: true })
-      .click();
+    await page.locator("header").getByRole("button", { name: "Collections", exact: true }).click();
     await expect.poll(() => phases(page, "complete")).toHaveLength(1);
     await page.keyboard.press("Escape");
-    await page
-      .getByRole("dialog", { name: "Collections", exact: true })
-      .waitFor({ state: "hidden" });
+    await page.getByRole("dialog", { name: "Library", exact: true }).waitFor({ state: "hidden" });
     await page.keyboard.press("/");
     await page.getByRole("searchbox", { name: "Search library" }).fill("skadis");
-    await expect(page).toHaveURL(/q=skadis/);
-    await page.keyboard.press("Escape");
-    // The compact search owns the full header while focused, as in the reference.
-    await page.getByRole("main").getByRole("heading", { name: "maraio", exact: true }).click();
+    await expect(page).toHaveURL(/\/search\?q=skadis/);
     await page
-      .locator("header")
-      .getByRole("button", { name: "Toggle sidebar", exact: true })
+      .getByRole("main")
+      .getByRole("link", { name: /maraio/i })
       .click();
+    await expect(page).toHaveURL(/c=maraio/);
+    await page.locator("header").getByRole("button", { name: "Collections", exact: true }).click();
     await expect
       .poll(async () => {
         const name = await page.evaluate<string | null>(
@@ -193,7 +200,10 @@ test.describe("Library readiness", () => {
       const released = await page.evaluate(() => performance.now());
       gate.resolve();
       await expect(
-        page.locator('aside [role="treeitem"][title="skadis_kitchen-roll_screw"]'),
+        page.locator("aside").getByRole("treeitem", {
+          name: "skadis_kitchen-roll_screw",
+          exact: true,
+        }),
       ).toBeVisible();
       await expect.poll(() => phases(page, "complete")).toHaveLength(1);
       expect((await phases(page, "complete"))[0]).toBeGreaterThan(released);
@@ -237,18 +247,22 @@ test.describe("Library readiness", () => {
     });
     const catalogs: string[] = [];
     page.on("request", (request) => {
-      const path = new URL(request.url()).pathname;
-      if (["/api/v1/tags", "/api/v1/printers", "/api/v1/models/facets"].includes(path))
-        catalogs.push(path);
+      const url = new URL(request.url());
+      if (["/api/v1/tags", "/api/v1/printers", "/api/v1/models/facets"].includes(url.pathname))
+        catalogs.push(
+          url.pathname === "/api/v1/models/facets" && url.searchParams.has("direct")
+            ? `${url.pathname}?direct=true`
+            : url.pathname,
+        );
     });
     try {
       await page.goto("/?c=maraio", { waitUntil: "domcontentloaded" });
       await page
         .locator("header")
-        .getByRole("button", { name: "Toggle sidebar", exact: true })
+        .getByRole("button", { name: "Collections", exact: true })
         .click();
-      const drawer = page.getByRole("dialog", { name: "Collections", exact: true });
-      await expect(drawer.getByRole("heading", { name: "Collections", exact: true })).toBeVisible();
+      const drawer = page.getByRole("dialog", { name: "Library", exact: true });
+      await expect(drawer.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
       await page.evaluate(
         () =>
           new Promise<void>((resolve) =>
@@ -264,7 +278,14 @@ test.describe("Library readiness", () => {
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Filter Models", exact: true })).toBeVisible();
-      await expect.poll(() => catalogs.length).toBe(3);
+      await expect
+        .poll(() => [...catalogs].sort())
+        .toEqual([
+          "/api/v1/models/facets",
+          "/api/v1/models/facets?direct=true",
+          "/api/v1/printers",
+          "/api/v1/tags",
+        ]);
     } finally {
       rootsGate.resolve();
       await page.evaluate(() => window.releaseReadinessDecode());
@@ -306,18 +327,22 @@ test.describe("Library readiness", () => {
     });
     const catalogs: string[] = [];
     page.on("request", (request) => {
-      const path = new URL(request.url()).pathname;
-      if (["/api/v1/tags", "/api/v1/printers", "/api/v1/models/facets"].includes(path))
-        catalogs.push(path);
+      const url = new URL(request.url());
+      if (["/api/v1/tags", "/api/v1/printers", "/api/v1/models/facets"].includes(url.pathname))
+        catalogs.push(
+          url.pathname === "/api/v1/models/facets" && url.searchParams.has("direct")
+            ? `${url.pathname}?direct=true`
+            : url.pathname,
+        );
     });
     try {
       await page.goto("/?c=maraio", { waitUntil: "domcontentloaded" });
       await page
         .locator("header")
-        .getByRole("button", { name: "Toggle sidebar", exact: true })
+        .getByRole("button", { name: "Collections", exact: true })
         .click();
-      const drawer = page.getByRole("dialog", { name: "Collections", exact: true });
-      await expect(drawer.getByRole("heading", { name: "Collections", exact: true })).toBeVisible();
+      const drawer = page.getByRole("dialog", { name: "Library", exact: true });
+      await expect(drawer.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
       await page.evaluate(
         () =>
           new Promise<void>((resolve) =>
@@ -328,7 +353,14 @@ test.describe("Library readiness", () => {
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Filter Models", exact: true })).toBeVisible();
-      await expect.poll(() => catalogs.length).toBe(3);
+      await expect
+        .poll(() => [...catalogs].sort())
+        .toEqual([
+          "/api/v1/models/facets",
+          "/api/v1/models/facets?direct=true",
+          "/api/v1/printers",
+          "/api/v1/tags",
+        ]);
       expect(await phases(page, "complete")).toEqual([]);
     } finally {
       rootsGate.resolve();
@@ -401,6 +433,7 @@ test.describe("Library readiness", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -452,7 +485,7 @@ test.describe("Library readiness", () => {
             .some((entry) => /^printstash:navigation:\d+:complete$/.test(entry.name))
         )
           return;
-        const drawer = document.querySelector('[role="dialog"][aria-label="Collections"]');
+        const drawer = document.querySelector('[role="dialog"][aria-label="Library"]');
         if (drawer)
           window.completedDrawer = {
             left: drawer.getBoundingClientRect().left,
@@ -466,12 +499,11 @@ test.describe("Library readiness", () => {
     await restored;
     await expect.poll(() => phases(page, "media")).toHaveLength(1);
     expect(await phases(page, "complete")).toEqual([]);
-    await page
-      .locator("header")
-      .getByRole("button", { name: "Toggle sidebar", exact: true })
-      .click();
+    await page.locator("header").getByRole("button", { name: "Collections", exact: true }).click();
     await expect(
-      page.locator('[role="dialog"] [role="treeitem"][title="skadis_kitchen-roll_screw"]'),
+      page
+        .getByRole("dialog", { name: "Library", exact: true })
+        .getByRole("treeitem", { name: "skadis_kitchen-roll_screw", exact: true }),
     ).toBeVisible();
     await expect.poll(() => phases(page, "complete")).toHaveLength(1);
     expect(await page.evaluate(() => window.completedDrawer)).toEqual({ left: 0, running: 0 });
@@ -549,9 +581,10 @@ test.describe("Library readiness", () => {
       if (width === 390)
         await page
           .locator("header")
-          .getByRole("button", { name: "Toggle sidebar", exact: true })
+          .getByRole("button", { name: "Collections", exact: true })
           .click();
       const tree = page.locator(width === 390 ? '[role="dialog"]' : "aside");
+      if (width === 390) await expect.poll(async () => (await tree.boundingBox())?.x).toBe(0);
       const positions: number[] = [];
       for (const node of nodes) {
         const row = tree.getByRole("treeitem", { name: node.name, exact: true });
@@ -562,14 +595,11 @@ test.describe("Library readiness", () => {
         // Every level must remain visibly nested, including levels beyond two.
         expect(positions[index] - positions[index - 1]).toBeGreaterThanOrEqual(8);
       }
-      const leaf = tree.getByRole("treeitem", { name: "Nested Model", exact: true });
+      const branch = tree.locator(`[data-tree-node="${nodes[7].path}"]`);
+      const leaf = branch.getByRole("treeitem", { name: "Nested Model", exact: true });
       await expect(leaf).toBeVisible();
-      const parentIcon = tree
-        .getByRole("treeitem", { name: "Nested 8", exact: true })
-        .locator("svg");
-      expect(
-        (await leaf.locator("svg").boundingBox())!.x - (await parentIcon.boundingBox())!.x,
-      ).toBeGreaterThanOrEqual(8);
+      await expect(leaf).toHaveAttribute("aria-level", "9");
+      expect((await leaf.boundingBox())!.width).toBeGreaterThan(40);
       const target = page
         .locator(width === 390 ? '[role="dialog"]' : "aside")
         .getByRole("treeitem", { name: "Nested 8", exact: true });
@@ -586,7 +616,7 @@ test.describe("Library readiness", () => {
       await page.route("**/", (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>All Models</h1><input data-model-search><div data-collection-path="folder">Folder</div></main>',
+          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>Library</h1><input data-model-search><div data-collection-path="folder">Folder</div></main>',
         }),
       );
     });
@@ -598,7 +628,7 @@ test.describe("Library readiness", () => {
         target: {
           expanded: [],
           collection: null,
-          titles: { en: "All Models", es: "Todos los modelos" },
+          titles: { en: "Library", es: "Biblioteca" },
           branches: [],
           leaves: [],
           folders: ["folder"],
@@ -632,7 +662,7 @@ test.describe("Library readiness", () => {
         target: {
           expanded: [],
           collection: null,
-          titles: { en: "All Models", es: "Todos los modelos" },
+          titles: { en: "Library", es: "Biblioteca" },
           branches: [],
           leaves: [],
           folders: ["folder"],
@@ -650,7 +680,7 @@ test.describe("Library readiness", () => {
       await page.route("**/", (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>All Models</h1><input data-model-search><div data-collection-path="folder">Folder</div><article data-library-entry="/models/1"><div data-library-thumbnail="pending"><img width="80" height="80" src="/pending-image.svg"></div></article></main>',
+          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>Library</h1><input data-model-search><div data-collection-path="folder">Folder</div><article data-library-entry="/models/1"><div data-library-thumbnail="pending"><img width="80" height="80" src="/pending-image.svg"></div></article></main>',
         }),
       );
       try {
@@ -680,7 +710,7 @@ test.describe("Library readiness", () => {
       await page.route("**/", (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: `<aside class="bg-sidebar" style="width:200px;height:100px"><button role="button" title="Repeated" ${attribute}="wrong" style="width:100px">Repeated</button></aside><main><h1>All Models</h1><input data-model-search></main>`,
+          body: `<aside class="bg-sidebar" style="width:200px;height:100px"><button role="button" title="Repeated" ${attribute}="wrong" style="width:100px">Repeated</button></aside><main><h1>Library</h1><input data-model-search></main>`,
         }),
       );
       await page.addInitScript(installObserver, {
@@ -689,7 +719,7 @@ test.describe("Library readiness", () => {
         target: {
           expanded: [],
           collection: null,
-          titles: { en: "All Models", es: "Todos los modelos" },
+          titles: { en: "Library", es: "Biblioteca" },
           branches: kind === "branch" ? ["Repeated"] : [],
           leaves: kind === "leaf" ? ["Repeated"] : [],
           entries: [],
@@ -767,13 +797,14 @@ test.describe("Library readiness", () => {
       "data-outliner-collection",
       "parts",
     );
-    await expect(tree.locator('[role="treeitem"][title="Repeated"]')).toHaveAttribute(
-      "data-outliner-entry",
-      "/models/11",
-    );
-    await expect(
-      tree.locator('[role="treeitem"][title="Repeated · Multipart set"]'),
-    ).toHaveAttribute("data-outliner-entry", "/multipart-models/12");
+    const repeated = tree.getByRole("treeitem", { name: "Repeated", exact: true });
+    await expect
+      .poll(() =>
+        repeated.evaluateAll((rows) =>
+          rows.map((row) => row.getAttribute("data-outliner-entry")).sort(),
+        ),
+      )
+      .toEqual(["/models/11", "/multipart-models/12"]);
   });
 
   test("keeps the measurement clock across a document restart", async ({ page }) => {
@@ -785,7 +816,7 @@ test.describe("Library readiness", () => {
         body:
           documents === 1
             ? "<main><h1>Starting</h1></main><script>setTimeout(() => location.reload(), 80)</script>"
-            : '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>All Models</h1><input data-model-search></main>',
+            : '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>Library</h1><input data-model-search></main>',
       });
     });
     await page.addInitScript(installObserver, {
@@ -794,7 +825,7 @@ test.describe("Library readiness", () => {
       target: {
         expanded: [],
         collection: null,
-        titles: { en: "All Models", es: "Todos los modelos" },
+        titles: { en: "Library", es: "Biblioteca" },
         branches: [],
         leaves: [],
         entries: [],
@@ -816,13 +847,13 @@ test.describe("Library readiness", () => {
       await page.route("**/", (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>All Models</h1><input data-model-search><button>Next</button></main>',
+          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>Library</h1><input data-model-search><button>Next</button></main>',
         }),
       );
       const target = {
         expanded: [],
         collection: null,
-        titles: { en: "All Models", es: "Todos los modelos" },
+        titles: { en: "Library", es: "Biblioteca" },
         branches: [],
         leaves: [],
         entries: [],
@@ -856,7 +887,7 @@ test.describe("Library readiness", () => {
       await page.route("**/", (route) =>
         route.fulfill({
           contentType: "text/html",
-          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>All Models</h1><input data-model-search hidden disabled><input data-model-search disabled><button aria-label="Filters" hidden>Filters</button><button disabled>Filters</button></main>',
+          body: '<aside class="bg-sidebar" style="width:200px;height:100px">Tree</aside><main><h1>Library</h1><input data-model-search hidden disabled><input data-model-search disabled><button aria-label="Filters" hidden>Filters</button><button disabled>Filters</button></main>',
         }),
       );
       await page.addInitScript(installObserver, {
@@ -865,7 +896,7 @@ test.describe("Library readiness", () => {
         target: {
           expanded: [],
           collection: null,
-          titles: { en: "All Models", es: "Todos los modelos" },
+          titles: { en: "Library", es: "Biblioteca" },
           branches: [],
           leaves: [],
           entries: [],

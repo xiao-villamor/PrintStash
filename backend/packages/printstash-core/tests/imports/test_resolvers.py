@@ -31,8 +31,10 @@ import json
 from typing import Any
 
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
-from printstash_core.imports import classify_page, resolvers
+from printstash_core.imports import resolvers
 from printstash_core.imports.contracts import CaptureContractError
 
 CANONICAL_URL = "https://www.printables.com/model/3161-3d-benchy"
@@ -96,11 +98,70 @@ def next_data_html(payload: object) -> str:
     )
 
 
-class TestPackageExports:
-    def test_exports_the_classifier_from_the_package_root(self) -> None:
-        # Callers import from `printstash_core.imports`, so re-export drift
-        # would silently give them a different function.
-        assert classify_page is resolvers.classify_page
+_REPLY_KEYS = st.sampled_from(
+    [
+        "collection",
+        "data",
+        "defaultInstanceId",
+        "favorite",
+        "files",
+        "getDownloadLink",
+        "id",
+        "instances",
+        "link",
+        "name",
+        "output",
+        "pageProps",
+        "props",
+        "stls",
+        "title",
+    ]
+)
+_REPLIES = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.text(max_size=6),
+    lambda inner: (
+        st.lists(inner, max_size=3) | st.dictionaries(_REPLY_KEYS, inner, max_size=5)
+    ),
+    max_leaves=20,
+)
+
+
+class TestAnyProviderReply:
+    """A provider answers what it likes; these readers find a value or nothing."""
+
+    @settings(deadline=None)
+    @given(output=_REPLIES)
+    def test_download_links_are_text(self, output: Any) -> None:
+        payload = {"data": {"getDownloadLink": {"output": output}}}
+
+        links = resolvers.printables_links_from_output(payload)
+
+        assert all(isinstance(link, str) for link in links)
+
+    @settings(deadline=None)
+    @given(payload=_REPLIES)
+    def test_a_missing_pack_link_never_raises(self, payload: Any) -> None:
+        link = resolvers.printables_link_from_output(payload)
+
+        assert link is None or isinstance(link, str)
+
+    @settings(deadline=None)
+    @given(design=_REPLIES)
+    @example(design={"instances": 5})
+    def test_a_makerworld_design_never_raises(self, design: Any) -> None:
+        instance = resolvers.makerworld_instance_id(design)
+
+        assert instance is None or isinstance(instance, str)
+
+    @settings(deadline=None)
+    @given(page=_REPLIES)
+    def test_a_makerworld_collection_always_has_a_title(self, page: Any) -> None:
+        title = resolvers.makerworld_collection_title(
+            {"props": {"pageProps": page}}, "5"
+        )
+
+        assert isinstance(title, str)
+        assert title
 
 
 class TestHost:
@@ -159,6 +220,8 @@ class TestClassifyPage:
             ("https://printables.com/model/3161", "printables"),
             ("https://makerworld.com/en/models/1123776-benchy", "makerworld"),
             ("https://assets.makerworld.com/en/models/1123776-benchy", "makerworld"),
+            ("https://makerworld.com.cn/zh/models/1123776-benchy", "makerworld_cn"),
+            ("https://www.makerworld.com.cn/models/1123776", "makerworld_cn"),
             ("https://www.thingiverse.com/thing:763622/files", "thingiverse"),
             ("https://www.thingiverse.com/things/763622/files", "thingiverse"),
         ],
@@ -173,6 +236,8 @@ class TestClassifyPage:
         [
             "https://evilmakerworld.com/en/models/1123776",
             "https://makerworld.com.attacker.test/models/1123776",
+            "https://makerworld.com.cn.attacker.test/models/1123776",
+            "https://evilmakerworld.com.cn/models/1123776",
             "https://printables.com.attacker.test/model/3161",
             "https://notprintables.com/model/3161",
         ],
@@ -201,6 +266,7 @@ class TestClassifyCollection:
             ("https://printables.com/@u/collections/3525050", "printables"),
             ("https://makerworld.com/en/collections/5600774-slug", "makerworld"),
             ("https://x.makerworld.com/collections/5600774", "makerworld"),
+            ("https://makerworld.com.cn/zh/collections/5600774", "makerworld_cn"),
         ],
     )
     def test_recognizes_a_collection_on_a_supported_host(
@@ -343,6 +409,20 @@ class TestExtractNextData:
             is None
         )
 
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param("[" * 200_000 + "]" * 200_000, id="nested-past-the-stack"),
+            pytest.param("9" * 5_000, id="number-past-the-digit-limit"),
+        ],
+    )
+    def test_returns_nothing_when_the_payload_cannot_be_decoded(
+        self, payload: str
+    ) -> None:
+        html = f"<script id='__NEXT_DATA__'>{payload}</script>"
+
+        assert resolvers.extract_next_data(html) is None
+
 
 class TestPickPrintablesPack:
     def test_prefers_the_pack_holding_every_model_file(self) -> None:
@@ -404,6 +484,22 @@ class TestPrintablesLinkFromOutput:
 
     def test_returns_nothing_for_a_missing_response(self) -> None:
         assert resolvers.printables_link_from_output(None) is None
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"data": None, "errors": [{"message": "no"}]}, id="no-data"),
+            pytest.param({"data": {"getDownloadLink": None}}, id="no-download"),
+            pytest.param(
+                {"data": {"getDownloadLink": {"output": None}}}, id="no-output"
+            ),
+        ],
+    )
+    def test_returns_nothing_when_graphql_answers_with_an_error(
+        self, payload: dict[str, Any]
+    ) -> None:
+        assert resolvers.printables_link_from_output(payload) is None
+        assert resolvers.printables_links_from_output(payload) == []
 
 
 class TestPrintablesLinksFromOutput:
@@ -674,6 +770,11 @@ class TestMakerworldCollectionTitle:
         assert resolvers.makerworld_collection_title({"props": "bad"}, "5") == (
             "Collection 5"
         )
+
+    def test_falls_back_when_the_page_has_no_props(self) -> None:
+        assert resolvers.makerworld_collection_title(
+            {"props": {"pageProps": None}}, "5"
+        ) == ("Collection 5")
 
 
 class TestMakerworldCollectionMembers:

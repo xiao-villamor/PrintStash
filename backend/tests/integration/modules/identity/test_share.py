@@ -13,7 +13,7 @@ that points at another model's file or at a trashed one.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from sqlmodel import Session, select
@@ -22,7 +22,12 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc, utcnow
 from app.db.models import File, FileType, Model, ShareLink
 from app.modules.identity import share
-from tests.factories import build_file, build_model
+from tests.factories import (
+    build_design_version,
+    build_file,
+    build_model,
+    build_user,
+)
 
 
 def _model(db_session: Session, slug: str, **fields) -> Model:
@@ -76,7 +81,9 @@ class TestCreateShare:
         ("requested", "expected_days"),
         [
             pytest.param(0, 1, id="below-min-clamps-to-one-day"),
-            pytest.param(400, 365, id="above-max-clamps-to-a-year"),
+            pytest.param(1, 1, id="shortest-kept"),
+            pytest.param(365, 365, id="longest-kept"),
+            pytest.param(366, 365, id="above-max-clamps-to-a-year"),
             pytest.param(7, 7, id="in-range-kept"),
         ],
     )
@@ -84,13 +91,14 @@ class TestCreateShare:
         self, db_session: Session, requested: int, expected_days: int
     ) -> None:
         model = _model(db_session, f"lifetime{requested}")
+        before = utcnow()
 
         link, _ = _create(db_session, model, expires_in_days=requested)
 
-        assert link.expires_at is not None
+        lifetime = timedelta(days=expected_days)
         # SQLite hands the column back naive; compare on the same footing.
-        actual = (ensure_utc(link.expires_at) - utcnow()).days
-        assert actual in (expected_days - 1, expected_days)
+        expires_at = ensure_utc(link.expires_at)
+        assert before + lifetime <= expires_at <= utcnow() + lifetime
 
     def test_scopes_the_link_to_the_named_revisions(self, db_session: Session) -> None:
         model = _model(db_session, "scoped")
@@ -138,6 +146,40 @@ class TestCreateShare:
 
         assert raised.value.detail == "invalid_revision_file_id"
 
+    def test_keeps_the_terms_it_was_made_with(self, db_session: Session) -> None:
+        maker = build_user(db_session, "sharer")
+
+        link, _ = _create(
+            db_session,
+            _model(db_session, "attributed"),
+            created_by=maker.id,
+            allow_download=True,
+        )
+
+        assert (link.created_by, link.allow_download) == (maker.id, True)
+
+    def test_pins_the_named_design_version(self, db_session: Session) -> None:
+        model = _model(db_session, "pinned")
+        active = build_design_version(db_session, model)
+        draft = build_design_version(db_session, model, parents=(active,))
+
+        link, _ = _create(db_session, model, design_version_id=draft.id)
+
+        assert link.design_version_id == draft.id
+
+    def test_refuses_a_design_version_it_does_not_own(
+        self, db_session: Session
+    ) -> None:
+        model = _model(db_session, "version-owner")
+        foreign = build_design_version(db_session, _model(db_session, "stranger"))
+
+        for version_id in (foreign.id, foreign.id + 1000):
+            with pytest.raises(OperationError) as raised:
+                _create(db_session, model, design_version_id=version_id)
+
+            assert raised.value.kind is ErrorKind.NOT_FOUND
+            assert raised.value.detail == "design_version_not_found"
+
 
 class TestSelectedFileIds:
     def test_reports_no_scope_when_none_was_set(self, db_session: Session) -> None:
@@ -151,17 +193,30 @@ class TestSelectedFileIds:
         [
             pytest.param("not json at all", id="unparseable"),
             pytest.param('{"file": 1}', id="not-a-list"),
+            pytest.param("", id="empty-column"),
+            pytest.param("null", id="json-null"),
+            pytest.param("[]", id="empty-list"),
+            pytest.param("[true]", id="boolean"),
+            pytest.param('[1, "2"]', id="mixed"),
+            pytest.param("[1.0]", id="fraction"),
+            pytest.param("[0]", id="zero"),
+            pytest.param("[-1]", id="negative"),
         ],
     )
-    def test_treats_unreadable_stored_scope_as_no_scope(
+    def test_refuses_unreadable_stored_scope(
         self, db_session: Session, stored: str
     ) -> None:
         model = _model(db_session, f"corrupt{len(stored)}")
-        link, _ = _create(db_session, model)
+        link, token = _create(db_session, model)
         link.selected_file_ids_json = stored
+        db_session.add(link)
+        db_session.commit()
 
-        # A corrupt column must not crash the public view; it degrades to "all files".
-        assert share._selected_file_ids(link) is None
+        with pytest.raises(OperationError) as raised:
+            share.resolve_share(db_session, token)
+
+        assert raised.value.detail == "not_found"
+        assert raised.value.kind == ErrorKind.NOT_FOUND
 
 
 class TestResolveShare:
@@ -238,8 +293,121 @@ class TestShareFileOr404:
 
         assert raised.value.kind is ErrorKind.NOT_FOUND
 
+    @pytest.mark.parametrize("outside", ["selection", "version", "library"])
+    def test_refuses_a_revision_the_link_does_not_cover(
+        self, db_session: Session, outside: str
+    ) -> None:
+        model = _model(db_session, "narrow")
+        shared = build_design_version(db_session, model)
+        later = build_design_version(db_session, model, parents=(shared,))
+        chosen = build_file(
+            db_session, model, file_type=FileType.GCODE, design_version=shared
+        )
+        link, _ = _create(db_session, model, revision_file_ids=[chosen.id])
+        row = {
+            "selection": lambda: build_file(
+                db_session, model, file_type=FileType.GCODE, design_version=shared
+            ),
+            "version": lambda: build_file(
+                db_session, model, file_type=FileType.STL, design_version=later
+            ),
+            "library": lambda: build_file(
+                db_session,
+                model,
+                file_type=FileType.STL,
+                design_version=shared,
+                trashed=True,
+            ),
+        }[outside]()
+
+        with pytest.raises(OperationError) as raised:
+            share.share_file_or_404(db_session, link, row.id)
+
+        assert raised.value.kind is ErrorKind.NOT_FOUND
+        assert raised.value.detail == "not_found"
+
+    def test_a_selection_of_gcode_still_opens_the_mesh(
+        self, db_session: Session
+    ) -> None:
+        model = _model(db_session, "mesh-beside")
+        chosen = build_file(db_session, model, file_type=FileType.GCODE)
+        mesh = build_file(db_session, model, file_type=FileType.STL)
+        link, _ = _create(db_session, model, revision_file_ids=[chosen.id])
+
+        assert share.share_file_or_404(db_session, link, mesh.id).id == mesh.id
+
+
+class TestListShares:
+    def test_orders_simultaneous_links_by_descending_id(self, db_session: Session):
+        model = _model(db_session, "simultaneous-links")
+        first, _ = _create(db_session, model)
+        second, _ = _create(db_session, model)
+        older, _ = _create(db_session, model)
+        second.created_at = first.created_at
+        older.created_at = first.created_at - timedelta(seconds=1)
+        db_session.commit()
+
+        assert [row.id for row in share.list_shares(db_session, first.model_id)] == [
+            second.id,
+            first.id,
+            older.id,
+        ]
+
+    def test_continues_across_a_tie_after_a_new_insert(
+        self, db_session: Session, make_model, make_share_link
+    ) -> None:
+        model = make_model()
+        instant = datetime(2026, 1, 2)
+        tied = make_share_link(model, token="tied", created_at=instant)
+        pivot = make_share_link(model, token="pivot", created_at=instant)
+        older = make_share_link(model, token="older", created_at=datetime(2026, 1, 1))
+        make_share_link(
+            make_model(), token="foreign", created_at=datetime(2025, 12, 31)
+        )
+
+        first = share.list_shares(db_session, pivot.model_id, limit=1)
+        make_share_link(model, token="recent", created_at=datetime(2026, 1, 3))
+        rest = share.list_shares(
+            db_session, pivot.model_id, limit=3, before_id=first[-1].id
+        )
+
+        assert first == [pivot]
+        assert rest == [tied, older]
+
+    def test_continues_from_a_revoked_pivot(
+        self, db_session: Session, make_model, make_share_link
+    ) -> None:
+        model = make_model()
+        older = make_share_link(model, token="older")
+        make_share_link(model, token="hidden", revoked=True)
+        pivot = make_share_link(model, token="pivot")
+        share.revoke_share(db_session, pivot)
+
+        page = share.list_shares(
+            db_session, pivot.model_id, before_id=pivot.id, limit=1
+        )
+
+        assert page == [older]
+
 
 class TestRecordAccess:
+    def test_counts_overlapping_views(self, db_session: Session) -> None:
+        model = _model(db_session, "shared-by-two")
+        link, token = _create(db_session, model)
+        other, _ = _create(db_session, model)
+
+        with Session(db_session.get_bind()) as second:
+            first_view = share.resolve_share(db_session, token)
+            second_view = share.resolve_share(second, token)
+            assert first_view.access_count == second_view.access_count == 0
+            share.record_access(db_session, first_view)
+            share.record_access(second, second_view)
+
+        db_session.refresh(link)
+        db_session.refresh(other)
+        assert link.access_count == 2
+        assert other.access_count == 0
+
     def test_counts_each_view(self, db_session: Session) -> None:
         model = _model(db_session, "counted-service")
         link, _ = _create(db_session, model)

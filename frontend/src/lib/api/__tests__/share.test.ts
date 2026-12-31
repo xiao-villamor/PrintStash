@@ -54,6 +54,22 @@ describe("getSharedModel", () => {
     expect(lastCall().init).toMatchObject({ cache: "no-store", credentials: "omit" });
     expect(new Headers(lastCall().init.headers).has("Authorization")).toBe(false);
   });
+  it("hands back a file whose compact mesh is not derived yet", async () => {
+    // The backend omits `viewer_mesh_url` until the mesh exists; the page falls
+    // back to the STL route, so the absence must reach it unchanged.
+    respondWith({
+      name: "Public boat",
+      description: null,
+      has_thumbnail: false,
+      allow_download: false,
+      preview_look: "sky",
+      files: [{ id: 2, original_filename: "hull.stl", file_type: "stl", size_bytes: 10 }],
+    });
+
+    const result = await getSharedModel("abc");
+
+    expect(result.files[0]).not.toHaveProperty("viewer_mesh_url");
+  });
   it("cancels a public lookup when its caller leaves", async () => {
     let signal: AbortSignal | null | undefined;
     fetchMock.mockImplementation(
@@ -103,9 +119,20 @@ describe("listModelShares", () => {
 
 describe("revokeShare", () => {
   it("revokes one by id", async () => {
-    respondWith(null, 204);
+    const receipt = {
+      id: 9,
+      model_id: 4,
+      allow_download: false,
+      access_count: 2,
+      created_at: "2026-01-01T00:00:00Z",
+      expires_at: "2026-01-08T00:00:00Z",
+      revoked_at: "2026-01-02T00:00:00Z",
+      revision_file_ids: null,
+      is_active: false,
+    };
+    respondWith(receipt, 200);
 
-    await revokeShare(9);
+    expect(await revokeShare(9)).toEqual(receipt);
 
     expectRequest("/api/v1/shares/9", "DELETE");
   });

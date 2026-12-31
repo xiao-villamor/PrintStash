@@ -24,11 +24,16 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from printstash_core.mesh.preview_profile import PreviewLook
 from sqlmodel import Session, select
 
 from app.core.config import _overlay, settings
-from app.db.models import SystemConfig, User
+from app.core.telemetry_sampling import TelemetryInterval
+from app.db.models import Job, JobKind, JobState, SystemConfig, User
 from app.modules.administration import runtime_config
+from app.modules.analytics.configuration import configured_analytics
+from app.modules.analytics.telemetry_sampling import SamplingSource, current_sampling
+from app.modules.printing.failure_alerts.model import release as failure_model
 from tests.factories import build_user
 
 USERNAME = "admin"
@@ -67,6 +72,282 @@ def _payload(**overrides: Any) -> dict[str, Any]:
 
 def _complete(client: TestClient, **overrides: Any):
     return client.post("/api/v1/setup", json=_payload(**overrides))
+
+
+class TestSetupPreviewAppearance:
+    example = "/api/v1/setup/preview-example?look=sage&floor_grid=false"
+
+    def test_reports_current_preview_defaults(self, client: TestClient) -> None:
+        status = client.get("/api/v1/setup/status").json()
+
+        assert status["preview_appearance"] == {
+            "preview_look": "sky",
+            "preview_floor_grid": True,
+        }
+        assert status["preview_mode"] == "single"
+
+    def test_renders_the_example_for_a_prepared_browser(
+        self, client: TestClient
+    ) -> None:
+        client.headers.pop("X-PrintStash-Setup-CSRF")
+
+        response = client.get(self.example)
+
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "image/webp"
+        assert response.content[8:12] == b"WEBP"
+
+    @pytest.mark.parametrize("cookie", [None, "invalid-ticket"])
+    def test_requires_a_valid_setup_session(
+        self, client: TestClient, cookie: str | None
+    ) -> None:
+        client.cookies.clear()
+        if cookie is not None:
+            client.cookies.set("printstash_setup", cookie)
+
+        assert client.get(self.example).status_code == 403
+
+    def test_rejects_the_example_when_setup_is_closed(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        build_user(db_session, "existing-owner")
+
+        assert client.get(self.example).status_code == 409
+
+    def test_rejects_the_example_when_setup_is_disabled(
+        self, client: TestClient
+    ) -> None:
+        _overlay["setup_mode"] = "disabled"
+
+        assert client.get(self.example).status_code == 403
+
+    def test_rejects_the_example_for_an_untrusted_host(
+        self, client: TestClient
+    ) -> None:
+        assert (
+            client.get(self.example, headers={"Host": "public.example"}).status_code
+            == 403
+        )
+
+    def test_persists_the_selected_appearance(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        response = _complete(
+            client,
+            preview_appearance={"preview_look": "sage", "preview_floor_grid": False},
+        )
+
+        assert response.status_code == 201, response.text
+        db_session.expire_all()
+        config = db_session.get(SystemConfig, 1)
+        assert config is not None
+        assert config.preview_look.value == "sage"
+        assert config.preview_floor_grid is False
+
+    def test_omitting_appearance_retains_existing_preferences(
+        self, client: TestClient, db_session: Session, make_system_config
+    ) -> None:
+        make_system_config(
+            preview_look=PreviewLook.PLUM,
+            preview_floor_grid=False,
+            derivatives_previews_enabled=True,
+            derivatives_previews_include_poles=False,
+        )
+
+        status = client.get("/api/v1/setup/status").json()
+        assert status["preview_appearance"] == {
+            "preview_look": "plum",
+            "preview_floor_grid": False,
+        }
+        assert status["preview_mode"] == "oblique"
+        response = _complete(client)
+
+        assert response.status_code == 201, response.text
+        db_session.expire_all()
+        config = db_session.get(SystemConfig, 1)
+        assert config is not None
+        assert config.preview_look is PreviewLook.PLUM
+        assert config.preview_floor_grid is False
+        assert config.derivatives_previews_enabled is True
+        assert config.derivatives_previews_include_poles is False
+
+    @pytest.mark.parametrize(
+        ("preview_mode", "enabled", "include_poles"),
+        [
+            ("single", False, False),
+            ("oblique", True, False),
+            ("oblique-poles", True, True),
+        ],
+    )
+    def test_persists_the_selected_number_of_views(
+        self,
+        client: TestClient,
+        db_session: Session,
+        preview_mode: str,
+        enabled: bool,
+        include_poles: bool,
+    ) -> None:
+        response = _complete(client, preview_mode=preview_mode)
+
+        assert response.status_code == 201, response.text
+        db_session.expire_all()
+        config = db_session.get(SystemConfig, 1)
+        assert config is not None
+        assert config.derivatives_previews_enabled is enabled
+        assert config.derivatives_previews_include_poles is include_poles
+
+    def test_rejects_unsupported_number_of_views(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        assert _complete(client, preview_mode="unsupported").status_code == 422
+        assert db_session.exec(select(User)).first() is None
+
+    @pytest.mark.parametrize(
+        "appearance",
+        [
+            {"preview_look": "unknown", "preview_floor_grid": False},
+            {"preview_look": "sage", "preview_floor_grid": "no"},
+        ],
+    )
+    def test_rejects_invalid_appearance_before_creating_the_owner(
+        self, client: TestClient, db_session: Session, appearance: dict[str, object]
+    ) -> None:
+        assert _complete(client, preview_appearance=appearance).status_code == 422
+        assert db_session.exec(select(User)).first() is None
+
+
+class TestSetupTelemetrySampling:
+    def test_reports_the_effective_sampling_before_anyone_chooses(
+        self, client: TestClient
+    ) -> None:
+        status = client.get("/api/v1/setup/status").json()
+
+        assert status["telemetry_sampling"] == {
+            "enabled": False,
+            "interval": "30s",
+            "available": configured_analytics() is not None,
+        }
+
+    def test_reports_a_choice_already_stored(
+        self, client: TestClient, make_system_config
+    ) -> None:
+        make_system_config(
+            analytics_telemetry_enabled=True,
+            analytics_telemetry_interval=TelemetryInterval.SECONDS_5,
+        )
+
+        sampling = client.get("/api/v1/setup/status").json()["telemetry_sampling"]
+
+        assert (sampling["enabled"], sampling["interval"]) == (True, "5s")
+
+    @pytest.mark.parametrize(
+        ("enabled", "interval"),
+        [(True, "5s"), (True, "15s"), (False, "60s")],
+    )
+    def test_persists_the_selected_sampling(
+        self,
+        client: TestClient,
+        db_session: Session,
+        enabled: bool,
+        interval: str,
+    ) -> None:
+        response = _complete(
+            client, telemetry_sampling={"enabled": enabled, "interval": interval}
+        )
+
+        assert response.status_code == 201, response.text
+        db_session.expire_all()
+        config = db_session.get(SystemConfig, 1)
+        assert config is not None
+        assert config.analytics_telemetry_enabled is enabled
+        assert config.analytics_telemetry_interval == TelemetryInterval(interval)
+        assert current_sampling(db_session).source is SamplingSource.SETTINGS
+
+    def test_omitting_sampling_keeps_the_deployment_default(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        response = _complete(client)
+
+        assert response.status_code == 201, response.text
+        db_session.expire_all()
+        config = db_session.get(SystemConfig, 1)
+        assert config is not None
+        assert config.analytics_telemetry_enabled is None
+        assert config.analytics_telemetry_interval is None
+        assert current_sampling(db_session).source is SamplingSource.DEFAULT
+
+    @pytest.mark.parametrize(
+        "sampling",
+        [
+            {"enabled": True, "interval": "10s"},
+            {"enabled": "yes", "interval": "30s"},
+            {"enabled": True},
+            {"enabled": True, "interval": "30s", "retention": "7d"},
+        ],
+    )
+    def test_rejects_invalid_sampling_before_creating_the_owner(
+        self, client: TestClient, db_session: Session, sampling: dict[str, object]
+    ) -> None:
+        assert _complete(client, telemetry_sampling=sampling).status_code == 422
+        assert db_session.exec(select(User)).first() is None
+
+
+class TestSetupWatchPrints:
+    def test_says_what_would_be_downloaded(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(failure_model, "available", lambda: True)
+
+        status = client.get("/api/v1/setup/status").json()
+
+        assert status["failure_model"] == {
+            "size_bytes": 202_223_918,
+            "source_url": failure_model.RELEASE.page,
+        }
+
+    def test_does_not_offer_what_cannot_run(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(failure_model, "available", lambda: False)
+
+        assert "failure_model" not in client.get("/api/v1/setup/status").json()
+
+    @pytest.mark.parametrize(
+        ("choice", "queued"),
+        [({"watch_prints": True}, 1), ({"watch_prints": False}, 0), ({}, 0)],
+        ids=["on", "off", "not-asked"],
+    )
+    def test_the_download_waits_for_the_background(
+        self,
+        client: TestClient,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+        choice: dict[str, bool],
+        queued: int,
+    ) -> None:
+        monkeypatch.setattr(failure_model, "available", lambda: True)
+
+        response = _complete(client, **choice)
+
+        assert response.status_code == 201, response.text
+        jobs = db_session.exec(
+            select(Job).where(Job.kind == JobKind.PRINTING_FAILURE_MODEL)
+        ).all()
+        assert [job.state for job in jobs] == [JobState.QUEUED] * queued
+        assert all(job.owner_user_id == response.json()["user_id"] for job in jobs)
+
+    def test_an_impossible_choice_does_not_create_the_owner(
+        self,
+        client: TestClient,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(failure_model, "available", lambda: False)
+
+        response = _complete(client, watch_prints=True)
+
+        assert response.status_code == 409, response.text
+        assert db_session.exec(select(User)).first() is None
 
 
 @pytest.fixture
@@ -137,6 +418,21 @@ class TestSetupStatus:
         body = client.get("/api/v1/setup/status").json()
 
         assert body["current_data_dir"] == str(_overlay["data_dir"])
+
+    def test_an_unreadable_stored_provider_only_loses_the_prefill(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "s3"
+        config.storage_provider_config_json = '{"provider": "s3",'
+        db_session.add(config)
+        db_session.commit()
+
+        response = client.get("/api/v1/setup/status")
+
+        assert response.status_code == 200, response.text
+        assert response.json()["current_storage_provider"] == "s3"
+        assert "current_storage_provider_config" not in response.json()
 
     def test_closes_setup_for_existing_users(
         self, client: TestClient, db_session: Session
@@ -619,6 +915,21 @@ class TestCompleteSetup:
         user = db_session.exec(select(User)).one()
         assert user.username == USERNAME
         assert user.is_superuser is True
+
+    def test_token_identifies_the_persisted_setup_owner(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        setup = _complete(client).json()
+        client.cookies.clear()
+
+        profile = client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {setup['access_token']}"},
+        )
+
+        assert profile.status_code == 200, profile.text
+        owner = db_session.exec(select(User).where(User.username == USERNAME)).one()
+        assert profile.json()["id"] == setup["user_id"] == owner.id
 
     def test_returns_a_usable_admin_token(self, client: TestClient) -> None:
         token = _complete(client).json()["access_token"]

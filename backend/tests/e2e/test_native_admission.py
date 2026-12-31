@@ -24,6 +24,7 @@ from app.modules.media.native_process import native_capacity
 from app.runtime.native_admission import LocalResourcePool, Resources
 from app.runtime.native_runtime import admit
 from tests.factories import content
+from tests.factories.geometry import three_mf
 from tests.paths import BACKEND_DIR
 
 
@@ -152,6 +153,36 @@ class TestNativeAdmission:
             json.loads(second_output.splitlines()[-1])["geometry"]["triangle_count"]
             == 2
         )
+
+    @pytest.mark.parametrize("_linux", [True] if sys.platform == "linux" else [])
+    def test_geometry_gate_preserves_the_3mf_preflight(self, tmp_path, workers, _linux):
+        start, _queued = workers
+        source = tmp_path / "part.3mf"
+        source.write_bytes(three_mf())
+        release = tmp_path / "release-geometry"
+        release.touch()
+
+        worker = start(
+            selected_source=source,
+            ready=tmp_path / "ready.json",
+            release=release,
+            capacity_bytes=2 * 1024**3,
+        )
+        output, error = worker.communicate(timeout=30)
+
+        assert worker.returncode == 0, error
+        result = json.loads(output.splitlines()[-1])
+        assert result["geometry"]["triangle_count"] == 4
+        (load,) = (
+            stage
+            for stage in result["phase_stats"]["stages"]
+            if stage["phase"] == "load"
+        )
+        assert load["reader"] == {
+            "reader": "lib3mf",
+            "fallback": None,
+            "preflight": "admission",
+        }
 
     @pytest.mark.parametrize("_linux", [True] if sys.platform == "linux" else [])
     def test_mixed_stl_workers_share_weighted_capacity(self, tmp_path, workers, _linux):

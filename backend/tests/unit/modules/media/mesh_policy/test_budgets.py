@@ -6,18 +6,10 @@ refuses thumbnails the workstation would render in a second. So the effective
 ceiling is derived at runtime from the memory actually available, divided by how
 many renders may run at once (issue #29).
 
-That derivation has three parts, and each has a failure mode worth pinning:
-
-**Detecting the limit.** A container's real ceiling is its cgroup limit, not the
-host's `/proc/meminfo` — a 512 MB container on a 64 GB host would otherwise
-compute a budget 128x too large. cgroup v2, cgroup v1 and meminfo are all read,
-the smallest wins, and every one of them can be absent or unreadable. `None`
-means "no idea", which disables the RAM-aware cap rather than guessing.
-
-**Dividing by concurrency.** A bulk upload runs several renders as background
-tasks. Each one sized for the *whole* budget would collectively OOM the box, so
-the per-job cap divides by `max_render_jobs` and a semaphore holds the actual
-count to that number.
+The mesh policy uses the process memory limit even on hosts where the visible
+physical memory is larger. The cgroup and host detection cases live with
+`app.core.host_memory`. A render uses its admitted allowance, so adding an idle
+slot must not shrink a job's budget.
 
 **Failing closed on unknown cost.** `_exceeds_cap` permits an unknown triangle
 estimate only after a successful stat proves the source fits the byte budget.
@@ -49,124 +41,16 @@ from .._meshes import _write_binary_stl
 
 
 class TestDetectMemoryLimitBytes:
-    @pytest.mark.parametrize(
-        "membership",
-        ["1:cpu:/slice", "0::/", "0::/../outside", "0::/" + "/".join(["slice"] * 129)],
-    )
-    def test_ignores_unusable_cgroup_membership(self, monkeypatch, membership):
-        files = {
-            "/proc/self/cgroup": membership,
-            "/sys/fs/cgroup/memory.max": "max",
-            "/proc/meminfo": "MemTotal:       8388608 kB\n",
-        }
-
+    def test_reports_the_container_ceiling_to_mesh_callers(self, monkeypatch):
         def read(path, *args, **kwargs):
-            if str(path) in files:
-                return files[str(path)]
+            if str(path) == "/sys/fs/cgroup/memory.max":
+                return "536870912"
+            if str(path) == "/proc/meminfo":
+                return "MemTotal: 8388608 kB"
             raise OSError("absent")
 
         monkeypatch.setattr(Path, "read_text", read)
-
-        assert mesh_policy.detect_memory_limit_bytes() == 8 * 1024**3
-
-    @pytest.mark.parametrize(
-        "parent,child,expected",
-        [("max", "1073741824", 1073741824), ("536870912", "max", 536870912)],
-        ids=["service-limit", "parent-slice-limit"],
-    )
-    def test_detects_effective_nested_cgroup_limit(
-        self, monkeypatch, parent, child, expected
-    ):
-        files = {
-            "/proc/self/cgroup": "0::/test.slice/printstash.service\n",
-            "/sys/fs/cgroup/memory.max": "max",
-            "/sys/fs/cgroup/test.slice/memory.max": parent,
-            "/sys/fs/cgroup/test.slice/printstash.service/memory.max": child,
-            "/proc/meminfo": "MemTotal:       8388608 kB\n",
-        }
-
-        def read(path, *args, **kwargs):
-            try:
-                return files[str(path)]
-            except KeyError as exc:
-                raise OSError("absent") from exc
-
-        monkeypatch.setattr(Path, "read_text", read)
-
-        assert mesh_policy.detect_memory_limit_bytes() == expected
-
-    def test_detect_memory_limit_is_positive_on_linux(self) -> None:
-        limit = mesh_policy.detect_memory_limit_bytes()
-        # On Linux CI this reads /proc/meminfo or a cgroup; elsewhere it may be None.
-        assert limit is None or limit > 0
-
-    def test_detect_memory_limit_reads_cgroup_v2_value(self, monkeypatch) -> None:
-        from pathlib import Path as _Path
-
-        real_read_text = _Path.read_text
-
-        def fake_read_text(self, *a, **k):
-            if str(self) == "/sys/fs/cgroup/memory.max":
-                return "2147483648\n"  # 2 GB
-            return real_read_text(self, *a, **k)
-
-        monkeypatch.setattr(_Path, "read_text", fake_read_text)
-        limit = mesh_policy.detect_memory_limit_bytes()
-        assert limit is not None
-        assert limit <= 2147483648
-
-    def test_detect_memory_limit_reads_cgroup_v1_value(self, monkeypatch) -> None:
-        from pathlib import Path as _Path
-
-        real_read_text = _Path.read_text
-
-        def fake_read_text(self, *a, **k):
-            if str(self) == "/sys/fs/cgroup/memory.max":
-                raise OSError("cgroup v2 absent")
-            if str(self) == "/sys/fs/cgroup/memory/memory.limit_in_bytes":
-                return "1073741824\n"  # 1 GB
-            return real_read_text(self, *a, **k)
-
-        monkeypatch.setattr(_Path, "read_text", fake_read_text)
-        limit = mesh_policy.detect_memory_limit_bytes()
-        assert limit is not None
-        assert limit <= 1073741824
-
-    def test_detect_memory_limit_ignores_unlimited_cgroup_v2(self, monkeypatch) -> None:
-        from pathlib import Path as _Path
-
-        real_read_text = _Path.read_text
-
-        def fake_read_text(self, *a, **k):
-            if str(self) == "/sys/fs/cgroup/memory.max":
-                return "max\n"
-            if str(self) == "/sys/fs/cgroup/memory/memory.limit_in_bytes":
-                raise OSError("absent")
-            return real_read_text(self, *a, **k)
-
-        monkeypatch.setattr(_Path, "read_text", fake_read_text)
-        # Falls through to /proc/meminfo (real, host-dependent) or None.
-        limit = mesh_policy.detect_memory_limit_bytes()
-        assert limit is None or limit > 0
-
-    def test_detect_memory_limit_survives_unreadable_sources(self, monkeypatch) -> None:
-        from pathlib import Path as _Path
-
-        real_read_text = _Path.read_text
-        unreadable = {
-            "/proc/self/cgroup",
-            "/sys/fs/cgroup/memory.max",
-            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
-            "/proc/meminfo",
-        }
-
-        def fake_read_text(self, *a, **k):
-            if str(self) in unreadable:
-                raise OSError("no such file")
-            return real_read_text(self, *a, **k)
-
-        monkeypatch.setattr(_Path, "read_text", fake_read_text)
-        assert mesh_policy.detect_memory_limit_bytes() is None
+        assert mesh_policy.detect_memory_limit_bytes() == 512 * 1024**2
 
 
 class TestRamTriangleCap:

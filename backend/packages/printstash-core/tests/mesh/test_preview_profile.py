@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 import printstash_core.mesh.preview_profile as profile_module
-from printstash_core.mesh.preview_profile import PREVIEW_PROFILE
+from printstash_core.mesh.preview_profile import PREVIEW_PROFILE, ThumbnailSupersample
 
 
 class TestPreviewProfile:
@@ -45,6 +45,9 @@ class TestPreviewProfile:
             (142, 151, 166),
             (110, 115, 124),
             (205, 188, 168),
+            (137, 173, 149),
+            (203, 135, 112),
+            (165, 139, 191),
         ]
 
     @staticmethod
@@ -144,3 +147,102 @@ class TestPreviewProfile:
 
         with pytest.raises(ValueError, match="preview_profile_invalid"):
             profile_module._parse_studio_profile(encoded, manifest)
+
+
+class TestDecodeAppearance:
+    def test_decodes_a_named_look(self):
+        result = profile_module.decode_appearance({"look": "sand", "floor_grid": False})
+
+        assert result == profile_module.PreviewAppearance(
+            profile_module.PreviewLook.SAND, False
+        )
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"look": "sand"},
+            {"look": "sand", "floor_grid": 0},
+            {"look": "sand", "floor_grid": True, "extra": "unexpected"},
+            {"look": "invalid", "floor_grid": True},
+        ],
+    )
+    def test_rejects_an_invalid_appearance(self, payload):
+        with pytest.raises(ValueError):
+            profile_module.decode_appearance(payload)
+
+
+class TestPreviewRasterizerRecipe:
+    def test_studio_recipe_changes_with_appearance(self):
+        original = profile_module.preview_rasterizer_recipe(matte=False)
+        appearance = profile_module.PreviewAppearance(
+            profile_module.PreviewLook.SAND, False
+        )
+
+        with profile_module.appearance_scope(appearance):
+            changed = profile_module.preview_rasterizer_recipe(matte=False)
+
+        assert changed != original
+        assert changed.endswith("-sand-0")
+        assert profile_module.preview_rasterizer_recipe(matte=False) == original
+
+    def test_matte_recipe_is_independent_of_studio_appearance(self):
+        original = profile_module.preview_rasterizer_recipe(matte=True)
+        appearance = profile_module.PreviewAppearance(
+            profile_module.PreviewLook.SAND, False
+        )
+
+        with profile_module.appearance_scope(appearance):
+            assert profile_module.preview_rasterizer_recipe(matte=True) == original
+
+
+class TestThumbnailSupersample:
+    @staticmethod
+    @pytest.mark.parametrize(
+        ("supersample", "size"),
+        [
+            (ThumbnailSupersample.X1, (640, 480, 1)),
+            (ThumbnailSupersample.X1_5, (960, 720, 1.5)),
+            (ThumbnailSupersample.X2, (1280, 960, 2)),
+        ],
+        ids=lambda value: (
+            value.value if isinstance(value, ThumbnailSupersample) else ""
+        ),
+    )
+    def test_scales_the_standard_cover(
+        supersample: ThumbnailSupersample, size: tuple[int, int, float]
+    ) -> None:
+        assert PREVIEW_PROFILE.supersampled_size(640, 480, supersample) == size
+
+    @staticmethod
+    def test_scales_the_compact_cover_exactly() -> None:
+        assert PREVIEW_PROFILE.supersampled_size(
+            320, 240, ThumbnailSupersample.X1_5
+        ) == (480, 360, 1.5)
+
+    @staticmethod
+    def test_two_times_is_the_profile_default() -> None:
+        assert PREVIEW_PROFILE.supersampled_size(
+            640, 480, ThumbnailSupersample.X2
+        ) == PREVIEW_PROFILE.supersampled_size(640, 480)
+
+    @staticmethod
+    @pytest.mark.parametrize("supersample", list(ThumbnailSupersample))
+    def test_large_covers_keep_the_profile_factor(
+        supersample: ThumbnailSupersample,
+    ) -> None:
+        assert PREVIEW_PROFILE.supersampled_size(1280, 960, supersample) == (
+            1280,
+            960,
+            1,
+        )
+
+    @staticmethod
+    def test_rounds_a_custom_width_to_whole_pixels() -> None:
+        assert PREVIEW_PROFILE.supersampled_size(
+            513, 385, ThumbnailSupersample.X1_5
+        ) == (770, 578, 1.5)
+
+    @staticmethod
+    def test_rejects_an_unknown_factor() -> None:
+        with pytest.raises(ValueError):
+            ThumbnailSupersample("3x")

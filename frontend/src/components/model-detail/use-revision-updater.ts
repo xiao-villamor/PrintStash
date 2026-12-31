@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { getSessionVersion } from "@/lib/session-transport";
 
 import { deleteFileRevision, updateFileRevision } from "@/lib/api";
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
 import { useRequireAuth } from "@/lib/use-require-auth";
@@ -18,6 +20,7 @@ export function useRevisionUpdater(
   onModel: (model: ModelRead) => void | Promise<boolean>,
 ) {
   const auth = useRequireAuth();
+  const client = useQueryClient();
   const [saving, setSaving] = useState<number | null>(null);
 
   async function update(file: FileRead, patch: FileRevisionUpdate): Promise<boolean> {
@@ -28,7 +31,9 @@ export function useRevisionUpdater(
     const session = getSessionVersion();
     setSaving(file.id);
     try {
-      const result = await updateFileRevision(modelId, file.id, patch);
+      const result = await libraryWrite(client, savedEntry(client, "model"), () =>
+        updateFileRevision(modelId, file.id, patch),
+      );
       if (session !== getSessionVersion()) return false;
       const accepted = await onModel(result);
       if (session !== getSessionVersion() || accepted === false) return false;
@@ -50,7 +55,9 @@ export function useRevisionUpdater(
     const session = getSessionVersion();
     setSaving(file.id);
     try {
-      const result = await deleteFileRevision(modelId, file.id);
+      const result = await libraryWrite(client, savedEntry(client, "model"), () =>
+        deleteFileRevision(modelId, file.id),
+      );
       if (session !== getSessionVersion()) return false;
       const accepted = await onModel(result);
       if (session !== getSessionVersion() || accepted === false) return false;

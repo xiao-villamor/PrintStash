@@ -1,10 +1,11 @@
 /** The viewer renders persisted failure reasons before mounting native WebGL. */
-import { render as renderUi, screen, waitFor } from "@testing-library/react";
+import { render as renderUi, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/errors";
-import type { StlParserWorker, StlParseReply } from "@/lib/stl-parser";
+import type { StlParserWorker, StlParseReply, StlParseRequest } from "@/lib/stl-parser";
 import type { getDerivedBlob } from "@/lib/api/request";
 import { STLViewer, type STLPreviewFeedback } from "../stl-viewer";
 
@@ -138,6 +139,19 @@ describe("STLViewer", () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  it("restarts preview preparation after Retry", async () => {
+    const fetcher = vi
+      .fn<typeof getDerivedBlob>()
+      .mockRejectedValueOnce(new ApiError(500, "server_error", "server error"))
+      .mockResolvedValue({ ready: false });
+    render(<STLViewer url="/api/v1/files/1/stl" previewFetcher={fetcher} />);
+    const alert = await screen.findByRole("alert", { name: "Failed to load 3D preview" });
+
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("status", { name: "Preparing 3D preview…" })).toBeVisible();
+  });
+
   it("shows a memory refusal", async () => {
     const request = vi
       .fn<typeof fetch>()
@@ -190,5 +204,155 @@ describe("STLViewer", () => {
     );
 
     expect(await screen.findByText("Nothing is placed on this plate")).toBeVisible();
+  });
+
+  describe("with a compact mesh", () => {
+    /** Formats the worker was asked to read; a refused format replies failed. */
+    function recordingWorker(refuse?: StlParseRequest["format"]) {
+      const formats: StlParseRequest["format"][] = [];
+      class Recording implements StlParserWorker {
+        onmessage: ((event: MessageEvent<StlParseReply>) => void) | null = null;
+        onerror: ((event: ErrorEvent) => void) | null = null;
+        postMessage({ format }: StlParseRequest) {
+          formats.push(format);
+          // One triangle off plate 1, so a parsed mesh reads "nothing placed"
+          // without mounting WebGL.
+          const reply: StlParseReply =
+            format === refuse
+              ? { state: "failed", reason: "viewer_mesh_truncated" }
+              : {
+                  state: "parsed",
+                  positions: new Float32Array([400, 10, 0, 410, 10, 0, 400, 20, 0]),
+                  normals: new Float32Array(9),
+                };
+          this.onmessage?.(new MessageEvent("message", { data: reply }));
+        }
+        terminate() {}
+      }
+      vi.stubGlobal("Worker", Recording);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>().mockImplementation(async () => new Response(new Uint8Array([1]))),
+      );
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mesh");
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+      return formats;
+    }
+    const plate = { min_x: 0, min_y: 0, max_x: 256, max_y: 256 };
+
+    it("reads the compact mesh instead of preparing the STL", async () => {
+      const formats = recordingWorker();
+      const fetcher = vi
+        .fn<typeof getDerivedBlob>()
+        .mockResolvedValue({ ready: true, blob: new Blob(["mesh"]) });
+
+      render(
+        <STLViewer
+          url="/api/v1/files/7/stl"
+          meshUrl="/api/v1/files/7/viewer-mesh?v=compact"
+          previewFetcher={fetcher}
+          plate={plate}
+        />,
+      );
+
+      expect(await screen.findByText("Nothing is placed on this plate")).toBeVisible();
+      expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
+        "/api/v1/files/7/viewer-mesh?v=compact",
+      ]);
+      expect(formats).toEqual(["viewer-mesh"]);
+    });
+
+    it("lets a swipe pass the canvas before the preview has loaded", async () => {
+      recordingWorker();
+      const fetcher = vi
+        .fn<typeof getDerivedBlob>()
+        .mockResolvedValue({ ready: true, blob: new Blob(["mesh"]) });
+
+      const { container } = render(
+        <STLViewer
+          url="/api/v1/files/9/stl"
+          meshUrl="/api/v1/files/9/viewer-mesh?v=loading"
+          previewFetcher={fetcher}
+        />,
+      );
+
+      await waitFor(() =>
+        expect(container.querySelector('[data-slot="viewer-gesture-guard"]')).toHaveClass(
+          "pointer-events-auto",
+        ),
+      );
+      expect(screen.getByRole("status", { name: "Loading 3D preview" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Rotate preview" })).toBeNull();
+    });
+
+    it("keeps showing the STL when a mesh is derived meanwhile", async () => {
+      const formats = recordingWorker();
+      const fetcher = vi
+        .fn<typeof getDerivedBlob>()
+        .mockResolvedValue({ ready: true, blob: new Blob(["stl"]) });
+      const view = render(
+        <STLViewer url="/api/v1/files/6/stl" previewFetcher={fetcher} plate={plate} />,
+      );
+      expect(await screen.findByText("Nothing is placed on this plate")).toBeVisible();
+
+      view.rerender(
+        <STLViewer
+          url="/api/v1/files/6/stl"
+          meshUrl="/api/v1/files/6/viewer-mesh?v=late"
+          previewFetcher={fetcher}
+          plate={plate}
+        />,
+      );
+
+      expect(screen.getByText("Nothing is placed on this plate")).toBeVisible();
+      expect(fetcher.mock.calls.map(([path]) => path)).toEqual(["/api/v1/files/6/stl"]);
+      expect(formats).toEqual(["stl"]);
+    });
+
+    it("reads the STL when the compact mesh cannot be downloaded", async () => {
+      const formats = recordingWorker();
+      const fetcher = vi.fn<typeof getDerivedBlob>().mockImplementation(async (path) => {
+        if (path.includes("viewer-mesh")) throw new ApiError(404, "viewer_mesh_not_ready", "gone");
+        return { ready: true, blob: new Blob(["stl"]) };
+      });
+
+      render(
+        <STLViewer
+          url="/api/v1/files/8/stl"
+          meshUrl="/api/v1/files/8/viewer-mesh?v=gone"
+          previewFetcher={fetcher}
+          plate={plate}
+        />,
+      );
+
+      expect(await screen.findByText("Nothing is placed on this plate")).toBeVisible();
+      expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
+        "/api/v1/files/8/viewer-mesh?v=gone",
+        "/api/v1/files/8/stl",
+      ]);
+      expect(formats).toEqual(["stl"]);
+    });
+
+    it("reads the STL, reporting nothing, when the compact mesh does not decode", async () => {
+      const formats = recordingWorker("viewer-mesh");
+      const feedback = vi.fn<(value: STLPreviewFeedback) => void>();
+      const fetcher = vi
+        .fn<typeof getDerivedBlob>()
+        .mockResolvedValue({ ready: true, blob: new Blob(["bytes"]) });
+
+      render(
+        <STLViewer
+          url="/api/v1/files/9/stl"
+          meshUrl="/api/v1/files/9/viewer-mesh?v=broken"
+          previewFetcher={fetcher}
+          onFailureChange={feedback}
+          plate={plate}
+        />,
+      );
+
+      expect(await screen.findByText("Nothing is placed on this plate")).toBeVisible();
+      expect(formats).toEqual(["viewer-mesh", "stl"]);
+      expect(feedback.mock.calls.map(([value]) => value.reason)).not.toContain("invalid_source");
+    });
   });
 });

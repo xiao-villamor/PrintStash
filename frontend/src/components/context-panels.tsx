@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ListFilter, MoreHorizontal } from "lucide-react";
+import { ArrowRight, Inbox, ListFilter, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Link } from "@/lib/link";
@@ -35,13 +35,13 @@ export function PendingSidebar() {
   }
   return (
     <aside aria-label={t("inbox.title")} className="flex h-full w-full shrink-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-        <h2 className="font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-          {t("inbox.title")}
-        </h2>
+      <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 pl-4 pr-2">
+        <h2 className="text-xs font-medium text-muted-foreground">{t("inbox.title")}</h2>
         {pathname !== "/inbox" && (
-          <Button asChild size="xs" variant="outline">
-            <Link href="/inbox">{t("inbox.openInbox")}</Link>
+          <Button asChild size="icon-sm" variant="ghost" className="shrink-0">
+            <Link href="/inbox" aria-label={t("inbox.openInbox")} title={t("inbox.openInbox")}>
+              <ArrowRight className="size-4" aria-hidden />
+            </Link>
           </Button>
         )}
       </div>
@@ -60,24 +60,27 @@ export function PendingSidebar() {
           </div>
         )}
         {!query.isPending && !query.isError && pending.length === 0 && (
-          <p className="py-2 text-xs text-muted-foreground">{t("inbox.emptyQueueTitle")}</p>
+          <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-sm text-muted-foreground">
+            <Inbox className="size-6" aria-hidden />
+            <p>{t("inbox.emptyQueueTitle")}</p>
+          </div>
         )}
         {pending.map((item) => (
           <article key={item.id} className="border-b border-border py-3 first:pt-0">
-            <h3 className="truncate text-[13px] font-semibold">
+            <h3 className="truncate text-field font-semibold">
               {item.display_title ?? item.source_url ?? t("inbox.pendingImport")}
             </h3>
             <p className="mt-1 truncate text-xs text-muted-foreground">
               {item.source_hostname ?? t("inbox.source")} · {timeAgoShort(item.created_at)}
             </p>
             <div className="mt-2 flex gap-2">
-              <Button asChild size="xs" variant="outline" className="h-7 px-2.5">
+              <Button asChild size="xs" variant="outline" className="px-2.5">
                 <Link href={`/inbox/${item.id}`}>{t("inbox.review")}</Link>
               </Button>
               <Button
                 size="xs"
                 variant="outline"
-                className="h-7 px-2.5"
+                className="px-2.5"
                 disabled={commands.dismiss.isPending || item.state === "importing"}
                 onClick={() => setTarget(item)}
               >
@@ -112,16 +115,16 @@ export function SavedViewsSidebar() {
   return (
     <aside aria-label={uiText("Saved views")} className="flex h-full w-full shrink-0 flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
-        <h2 className="font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-          {uiText("Saved views")}
-        </h2>
+        <h2 className="text-xs font-medium text-muted-foreground">{uiText("Saved views")}</h2>
         <button
           type="button"
           aria-label={uiText("Manage saved views")}
+          aria-haspopup="dialog"
+          aria-expanded={shell.savedViewsMenu?.kind === "sidebar"}
           title={uiText("Manage saved views")}
           className="flex h-7 w-7 items-center justify-center text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={() => {
-            shell.requestSavedViews();
+          onClick={(event) => {
+            shell.requestSavedViews(event.currentTarget);
             if (pathname !== "/") router.push("/");
           }}
         >
@@ -142,16 +145,18 @@ export function SavedViewsSidebar() {
             </Button>
           </div>
         )}
-        {owner.query.isSuccess && owner.views.length === 0 && (
-          <p className="px-2.5 py-2 text-xs text-muted-foreground">
-            {uiText("No saved views yet")}
-          </p>
-        )}
+        {owner.query.isSuccess &&
+          owner.views.length === 0 &&
+          shell.savedViewsMenu?.kind !== "sidebar" && (
+            <p className="px-2.5 py-2 text-xs text-muted-foreground">
+              {uiText("No saved views yet")}
+            </p>
+          )}
         {owner.views.map((view) => (
           <button
             key={view.id}
             type="button"
-            className="flex h-[30px] w-full items-center gap-2 px-2.5 text-left text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex h-8 w-full items-center gap-2 px-2.5 text-left text-field hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             onClick={() => {
               if (pathname === "/")
                 window.dispatchEvent(
@@ -161,11 +166,7 @@ export function SavedViewsSidebar() {
                 router.push(`/?${writeLibraryFilters(view.filters, user?.is_superuser === true)}`);
             }}
           >
-            <ListFilter
-              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-              strokeWidth={1.6}
-              aria-hidden
-            />
+            <ListFilter className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             <span className="truncate">{view.name}</span>
           </button>
         ))}

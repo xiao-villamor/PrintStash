@@ -8,7 +8,7 @@ or a CPU readback.
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 from printstash_core.mesh.preview_profile import (
@@ -20,6 +20,12 @@ from printstash_core.mesh.preview_profile import (
 )
 
 from .gpu_render_layout import BOUND_BYTES, FRAME_BYTES, FRAME_STRIDE
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+    from wgpu import GPUBuffer, GPUCommandEncoder, GPUComputePipeline, GPUDevice
+
+    BufferBinding = dict[str, GPUBuffer | int]
 
 FRAME_STRUCT = """
 struct Frame {
@@ -203,7 +209,12 @@ def _auto_rotations() -> str:
 
 
 def frame_config(
-    rotation: Any, width: int, height: int, matte: bool, *, samples: int = 1
+    rotation: NDArray[np.float64] | None,
+    width: int,
+    height: int,
+    matte: bool,
+    *,
+    samples: int = 1,
 ) -> bytes:
     rows = np.zeros((FRAME_STRIDE // 16, 4), dtype="<f4")
     if rotation is not None:
@@ -230,7 +241,7 @@ def frame_config(
 
 
 class ViewPipeline:
-    def __init__(self, device: Any):
+    def __init__(self, device: GPUDevice) -> None:
         self.device = device
         self.model_bounds = self._pipeline(
             BOUNDS_COMMON
@@ -256,7 +267,7 @@ class ViewPipeline:
         )
         self.fit = self._pipeline(FIT_SHADER, "fit")
 
-    def _pipeline(self, code: str, entry_point: str) -> Any:
+    def _pipeline(self, code: str, entry_point: str) -> GPUComputePipeline:
         shader = self.device.create_shader_module(code=code)
         return self.device.create_compute_pipeline(
             layout="auto", compute={"module": shader, "entry_point": entry_point}
@@ -264,21 +275,21 @@ class ViewPipeline:
 
     def encode_bounds(
         self,
-        encoder: Any,
-        positions: Any,
+        encoder: GPUCommandEncoder,
+        positions: GPUBuffer,
         count: int,
-        target: Any,
-        scratch: list[Any],
+        target: GPUBuffer,
+        scratch: list[GPUBuffer],
         *,
-        frame: dict[str, Any] | None = None,
+        frame: BufferBinding | None = None,
     ) -> None:
         # The shared view scratch may be larger than this model. Bind only
         # each level's live records so the next pass never reads a stale tail.
-        source = {"buffer": positions}
+        source: BufferBinding = {"buffer": positions}
         first = self.model_bounds if frame is None else self.view_bounds
         for index, result in enumerate([*scratch, target]):
             count = (count + 63) // 64
-            destination = {"buffer": result, "size": count * BOUND_BYTES}
+            destination: BufferBinding = {"buffer": result, "size": count * BOUND_BYTES}
             if index == 0:
                 resources = [source, destination]
                 if frame is not None:
@@ -291,7 +302,11 @@ class ViewPipeline:
             source = destination
 
     def _dispatch(
-        self, encoder: Any, pipeline: Any, resources: list[dict[str, Any]], groups: int
+        self,
+        encoder: GPUCommandEncoder,
+        pipeline: GPUComputePipeline,
+        resources: list[BufferBinding],
+        groups: int,
     ) -> None:
         group = self.device.create_bind_group(
             layout=pipeline.get_bind_group_layout(0),
@@ -309,19 +324,23 @@ class ViewPipeline:
 
     def encode_camera(
         self,
-        encoder: Any,
-        model_bounds: Any,
-        positions: Any,
+        encoder: GPUCommandEncoder,
+        model_bounds: GPUBuffer,
+        positions: GPUBuffer,
         vertex_count: int,
-        view_bounds: Any,
-        scratch: list[Any],
-        configs: Any,
-        frames: Any,
+        view_bounds: GPUBuffer,
+        scratch: list[GPUBuffer],
+        configs: GPUBuffer,
+        frames: GPUBuffer,
         index: int,
     ) -> None:
         offset = index * FRAME_STRIDE
-        config = {"buffer": configs, "offset": offset, "size": FRAME_BYTES}
-        frame = {"buffer": frames, "offset": offset, "size": FRAME_BYTES}
+        config: BufferBinding = {
+            "buffer": configs,
+            "offset": offset,
+            "size": FRAME_BYTES,
+        }
+        frame: BufferBinding = {"buffer": frames, "offset": offset, "size": FRAME_BYTES}
         self._dispatch(
             encoder, self.select_rotation, [{"buffer": model_bounds}, config, frame], 1
         )

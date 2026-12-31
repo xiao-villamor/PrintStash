@@ -28,6 +28,7 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.stored_ids import stored_id
 from app.modules.media.fingerprints import ALGORITHM_VERSION
 from app.modules.similarity import pairs
 from app.modules.similarity.configuration import read_settings
@@ -61,10 +62,10 @@ def _evidence_predicate(candidate, algorithm_version: str):
     observation = SimilarityCandidateObservation
     return (
         select(observation.id)
-        .join(a, a.id == observation.fingerprint_a_id)
-        .join(b, b.id == observation.fingerprint_b_id)
-        .join(fa, fa.id == a.file_id)
-        .join(fb, fb.id == b.file_id)
+        .join(a, col(a.id) == observation.fingerprint_a_id)
+        .join(b, col(b.id) == observation.fingerprint_b_id)
+        .join(fa, col(fa.id) == a.file_id)
+        .join(fb, col(fb.id) == b.file_id)
         .where(
             observation.candidate_id == candidate.id,
             or_(
@@ -203,13 +204,13 @@ def project(
             .order_by(
                 case(
                     (
-                        SimilarityCandidateObservation.lineage_key
+                        col(SimilarityCandidateObservation.lineage_key)
                         == row.primary_lineage_key,
                         0,
                     ),
                     else_=1,
                 ),
-                SimilarityCandidateObservation.id,
+                col(SimilarityCandidateObservation.id),
             )
             .limit(101)
         ).all()
@@ -276,7 +277,7 @@ def list_visible(
             selection_predicate(config.minimum_confidence, config.class_overrides)
         )
     else:
-        query = query.where(SimilarityCandidate.confidence >= minimum_confidence)
+        query = query.where(col(SimilarityCandidate.confidence) >= minimum_confidence)
     if evidence_class:
         query = query.where(SimilarityCandidate.evidence_class == evidence_class)
     if review_state:
@@ -317,7 +318,7 @@ def list_visible(
     if file_type is not None or source is not None:
         matching_file = (
             select(File.id)
-            .join(Model, Model.id == File.model_id)
+            .join(Model, col(Model.id) == File.model_id)
             .where(
                 or_(
                     File.model_id == SimilarityCandidate.model_a_id,
@@ -336,7 +337,7 @@ def list_visible(
     if known_good is not None:
         good_revision = (
             select(File.id)
-            .join(Model, Model.id == File.model_id)
+            .join(Model, col(Model.id) == File.model_id)
             .where(
                 or_(
                     File.model_id == SimilarityCandidate.model_a_id,
@@ -366,8 +367,8 @@ def list_visible(
             or_(
                 SimilarityCandidate.confidence < score,
                 and_(
-                    SimilarityCandidate.confidence == score,
-                    SimilarityCandidate.id > row_id,
+                    col(SimilarityCandidate.confidence) == score,
+                    col(SimilarityCandidate.id) > row_id,
                 ),
             )
         )
@@ -434,9 +435,9 @@ def publish(
         raise ValueError("similarity_verification_requires_ordered_models")
     if first.algorithm_version != second.algorithm_version:
         return None
-    if not current_source(session, fa.id, first.source_sha256) or not current_source(
-        session, fb.id, second.source_sha256
-    ):
+    if not current_source(
+        session, stored_id(fa), first.source_sha256
+    ) or not current_source(session, stored_id(fb), second.source_sha256):
         return None
     if evidence.exact_equivalence and (
         first.state != "ready" or second.state != "ready"
@@ -471,6 +472,7 @@ def publish(
                 session.flush()
         except IntegrityError:
             row = session.exec(query).one()
+    candidate_id = stored_id(row)
     lineage = hashlib.sha256(
         encode_json(
             [
@@ -487,7 +489,7 @@ def publish(
     ).hexdigest()
     existing = session.exec(
         select(SimilarityCandidateObservation).where(
-            SimilarityCandidateObservation.candidate_id == row.id,
+            SimilarityCandidateObservation.candidate_id == candidate_id,
             SimilarityCandidateObservation.lineage_key == lineage,
         )
     ).first()
@@ -497,7 +499,7 @@ def publish(
     for fp in (first, second):
         source_checks.append(
             select(File.id)
-            .join(Model, Model.id == File.model_id)
+            .join(Model, col(Model.id) == File.model_id)
             .where(
                 File.id == fp.file_id,
                 File.sha256 == fp.source_sha256,
@@ -538,7 +540,7 @@ def publish(
         )
     changed = session.connection().execute(
         update(SimilarityCandidate)
-        .where(SimilarityCandidate.id == row.id, *source_checks, run_fence)
+        .where(col(SimilarityCandidate.id) == candidate_id, *source_checks, run_fence)
         .values(**values)
     )
     if changed.rowcount != 1:
@@ -547,7 +549,7 @@ def publish(
     if existing is None:
         session.add(
             SimilarityCandidateObservation(
-                candidate_id=row.id,
+                candidate_id=candidate_id,
                 fingerprint_a_id=first.id,
                 fingerprint_b_id=second.id,
                 lineage_key=lineage,
@@ -564,13 +566,13 @@ def publish(
         from app.modules.similarity.composition import summarize
 
         session.flush()
-        summary = summarize(session, row.id, fa, fb, first.algorithm_version)
+        summary = summarize(session, candidate_id, fa, fb, first.algorithm_version)
         if summary is not None and (
             row.confidence < summary["confidence"] or not is_current(session, row)
         ):
             session.connection().execute(
                 update(SimilarityCandidate)
-                .where(SimilarityCandidate.id == row.id)
+                .where(col(SimilarityCandidate.id) == candidate_id)
                 .values(
                     evidence_class=summary["evidence_class"],
                     confidence=summary["confidence"],
@@ -594,12 +596,12 @@ def selection_predicate(minimum_confidence: float, overrides: dict):
     return or_(
         and_(
             col(SimilarityCandidate.evidence_class).not_in(overrides),
-            SimilarityCandidate.confidence >= minimum_confidence,
+            col(SimilarityCandidate.confidence) >= minimum_confidence,
         ),
         *(
             and_(
-                SimilarityCandidate.evidence_class == key,
-                SimilarityCandidate.confidence >= value,
+                col(SimilarityCandidate.evidence_class) == key,
+                col(SimilarityCandidate.confidence) >= value,
             )
             for key, value in overrides.items()
         ),

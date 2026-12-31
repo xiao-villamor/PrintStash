@@ -3,6 +3,7 @@
  * examples exercise URL normalization and capability projection directly so
  * malformed bookmarks cannot invent constraints or leak printer-only state.
  */
+// @vitest-environment node
 import { afterEach, describe, expect, it } from "vitest";
 import {
   narrowsLibrary,
@@ -129,6 +130,44 @@ describe("Library filter projection", () => {
     expect(state.baseFilters.printer_presence).toBeUndefined();
     expect(state.params.has("printer_id")).toBe(false);
     expect(state.params.has("printer_presence")).toBe(false);
+  });
+
+  it.each([
+    ["ready=any", { printer_id: null, within_s: null }],
+    ["ready=4&ready_within=10800", { printer_id: 4, within_s: 10800 }],
+    ["ready=any&ready_within=59", { printer_id: null, within_s: null }],
+    ["ready=any&ready_within=soon", { printer_id: null, within_s: null }],
+  ])("reads the ready filter: %s", (query, ready) => {
+    expect(read(query, false).filters.ready).toEqual(ready);
+  });
+
+  it.each(["", "ready=", "ready=0", "ready=-1", "ready=yes", "ready_within=3600"])(
+    "leaves the ready filter off: %s",
+    (query) => {
+      const state = read(query);
+      expect(state.filters).not.toHaveProperty("ready");
+      expect(state.params.has("ready")).toBe(false);
+      expect(state.params.has("ready_within")).toBe(false);
+    },
+  );
+
+  it("keeps the ready filter out of the default Library read", () => {
+    expect(read("ready=any&ready_within=3600").baseFilters).toEqual(read("").baseFilters);
+  });
+
+  it("restores a saved ready filter with the filters beside it", () => {
+    const saved = view({ q: "clip", tag: ["desk"], ready: { printer_id: 4, within_s: 5400 } });
+    const params = writeLibraryFilters(saved, false);
+    expect(params.toString()).toBe(
+      "type=all&sort=date-desc&q=clip&tag=desk&ready=4&ready_within=5400",
+    );
+    expect(read(params.toString(), false).filters.ready).toEqual(saved.ready);
+  });
+
+  it("tells a saved ready filter from the same view without it", () => {
+    const ready = view({ ready: { printer_id: null, within_s: null } });
+    expect(sameLibraryFilters(ready, view({ ready: null }), true)).toBe(false);
+    expect(sameLibraryFilters(view(), view({ ready: null }), true)).toBe(true);
   });
 
   it("scopes folder requests without a search", () => {

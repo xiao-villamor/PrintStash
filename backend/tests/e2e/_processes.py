@@ -47,6 +47,14 @@ def vault_environment(tmp_path: Path, db_url: str) -> dict[str, str]:
     return environment
 
 
+def configure_recovery_queues(environment: dict[str, str]) -> None:
+    """Set persisted queue polling before the first launch, keeping leases intact."""
+    environment.update(
+        VAULT_JOBS_QUEUE_POLL_INTERVAL_SECONDS="0.15",
+        VAULT_JOBS_RELAXED_QUEUE_POLL_INTERVAL_SECONDS="0.5",
+    )
+
+
 def worker_roles(environment: dict[str, str]) -> list[str]:
     from sqlalchemy import create_engine, text
 

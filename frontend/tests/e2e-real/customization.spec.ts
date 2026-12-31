@@ -1,9 +1,8 @@
 /**
  * The display choices a user makes once and expects to keep.
  *
- * Metadata visibility and card metric slots are stored per user and read on every grid
- * render, so the failure mode is quiet: the setting appears to save, and comes back
- * wrong after a reload. Every case here therefore reloads the page before asserting.
+ * Metadata visibility and card metric slots are saved in this browser. Reload
+ * before checking each choice so React state cannot mask a failed write.
  */
 import { test, expect } from "./helpers";
 
@@ -12,19 +11,15 @@ test.describe("appearance customization", () => {
     await page.goto("/settings");
     await page.getByRole("button", { name: "Appearance" }).click();
 
-    const chip = page.getByRole("button", { name: "Supports", exact: true });
-    await expect(chip).toBeVisible();
-    const before = await chip.getAttribute("aria-pressed");
-    await chip.click();
-    const after = await chip.getAttribute("aria-pressed");
-    expect(after).not.toBe(before);
+    const preference = page.getByRole("checkbox", { name: "Supports", exact: true });
+    await expect(preference).toBeVisible();
+    const visible = await preference.isChecked();
+    await preference.setChecked(!visible);
+    await expect(preference).toBeChecked({ checked: !visible });
 
     await page.reload();
     await page.getByRole("button", { name: "Appearance" }).click();
-    await expect(page.getByRole("button", { name: "Supports", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      after!,
-    );
+    await expect(preference).toBeChecked({ checked: !visible });
   });
 
   test("model card metric slot selection persists, and reset restores defaults", async ({

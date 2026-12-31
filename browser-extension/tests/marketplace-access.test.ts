@@ -1,12 +1,14 @@
 /** One prompt must cover every host an import can contact, or a second prompt follows. */
 import { describe, expect, it } from "vitest";
+import { CREALITYCLOUD_DOWNLOAD_ORIGINS } from "../crealitycloud-capture.ts";
 import { CULTS_DOWNLOAD_ORIGINS } from "../cults-capture.ts";
-import { MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS } from "../makerworld-capture.ts";
+import { MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS, MAKERWORLD_CHINA } from "../makerworld-capture.ts";
 import { ALL_MARKETPLACE_ACCESS_ORIGINS, marketplaceAccessOrigins } from "../marketplace-access.ts";
 import { MYMINIFACTORY_DOWNLOAD_ORIGINS } from "../myminifactory-capture.ts";
 import { PRINTABLES_METADATA_PERMISSION_ORIGIN } from "../printables-capture.ts";
 import { SOURCE_IMAGE_HOSTS } from "../source-gallery.ts";
 import { MARKETPLACE_ORIGINS, SOURCE_PROVIDERS } from "../source-providers.ts";
+import { THANGS_DOWNLOAD_ORIGINS } from "../thangs-capture.ts";
 import { THINGIVERSE_PERMISSION_ORIGINS } from "../thingiverse-capture.ts";
 
 /** Chrome's match-pattern rule for an `https://host/*` or `https://*.host/*` grant. */
@@ -35,6 +37,7 @@ describe("marketplace access", () => {
   it("covers every download host the adapters accept", () => {
     const expected: Array<[Parameters<typeof marketplaceAccessOrigins>[0], string[]]> = [
       ["makerworld", MAKERWORLD_ALLOWED_DOWNLOAD_HOSTS.map((host) => `https://${host}/`)],
+      ["makerworld_cn", MAKERWORLD_CHINA.downloadHosts.map((host) => `https://${host}/`)],
       [
         "printables",
         [
@@ -47,7 +50,12 @@ describe("marketplace access", () => {
       ["cults", CULTS_DOWNLOAD_ORIGINS],
       ["myminifactory", MYMINIFACTORY_DOWNLOAD_ORIGINS],
       ["makeronline", ["https://acop-prod-private.s3-accelerate.amazonaws.com/"]],
+      // Asked for at the click: a prompt during the transfer closes the popup.
+      ["thangs", THANGS_DOWNLOAD_ORIGINS],
+      ["crealitycloud", CREALITYCLOUD_DOWNLOAD_ORIGINS],
     ];
+    expect(THANGS_DOWNLOAD_ORIGINS.length).toBeGreaterThan(0);
+    expect(CREALITYCLOUD_DOWNLOAD_ORIGINS.length).toBeGreaterThan(0);
     for (const [provider, urls] of expected)
       for (const url of urls)
         expect(covers(marketplaceAccessOrigins(provider), url.replace(/\*$/, "")), url).toBe(true);

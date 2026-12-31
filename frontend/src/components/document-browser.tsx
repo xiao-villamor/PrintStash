@@ -1,22 +1,22 @@
 "use client";
 
+import { EmptyState } from "@/components/ui/empty-state";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useId, useRef, useState } from "react";
 import { FileText, FileType2, Loader2 } from "lucide-react";
 
-import { MODEL_DOCUMENT_PAGE_SIZE } from "@/lib/api/documents";
-import { useDocuments, useDocumentMutations } from "@/lib/queries/documents";
+import { DocumentVisibilitySelect } from "@/components/document-visibility-select";
+import { DeleteDocumentModal } from "@/components/delete-document-modal";
+import { useDocuments } from "@/lib/queries/documents";
 import { Button } from "@/components/ui/button";
 import { userMessage } from "@/lib/errors";
 import { useRouter } from "@/lib/navigation";
 import { Link } from "@/lib/link";
-import { timeAgoShort } from "@/lib/format";
-import { getSessionVersion } from "@/lib/session-transport";
-import { toast } from "@/lib/toast";
-import type { DocumentKind, DocumentListItem } from "@/types";
-import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { parseApiInstant, timeAgoShort } from "@/lib/format";
+import { useDocumentUploads } from "@/lib/use-document-uploads";
+import type { DocumentKind, DocumentListItem, DocumentVisibility } from "@/types";
 
 function KindIcon({ kind }: { kind: DocumentKind }) {
   useUiLocale();
@@ -29,34 +29,71 @@ function canEditItem(doc: DocumentListItem): boolean {
   return doc.effective_role === "edit" || doc.effective_role === "admin";
 }
 
+function CollectionUpload({ collectionId }: { collectionId: number | null }) {
+  const router = useRouter();
+  const uploadLabel = uiText("Upload file");
+  const [visibility, setVisibility] = useState<DocumentVisibility>("direct");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const { uploadFiles, progress } = useDocumentUploads(
+    { collectionId, modelVisibility: collectionId == null ? undefined : visibility },
+    (document) => {
+      router.push(`/documents/${document.id}`);
+      return false;
+    },
+  );
+  const busy = progress !== null;
+
+  function onFilePicked(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
+    void uploadFiles(files);
+  }
+
+  return (
+    <>
+      {collectionId != null && (
+        <DocumentVisibilitySelect
+          label={uiText("documents.showUpload")}
+          value={visibility}
+          onChange={setVisibility}
+          disabled={busy}
+        />
+      )}
+      <Button
+        variant="outline"
+        size="xs"
+        onClick={() => fileRef.current?.click()}
+        disabled={busy}
+        loading={busy}
+      >
+        {uploadLabel}
+      </Button>
+      <input
+        ref={fileRef}
+        type="file"
+        aria-label={uploadLabel}
+        onChange={onFilePicked}
+        className="hidden"
+      />
+    </>
+  );
+}
+
 export function DocumentBrowser({
   collectionId,
   collectionPath,
   canCreate,
-  modelId,
-}: { canCreate: boolean } & (
-  | { modelId: number; collectionId?: never; collectionPath?: never }
-  | { modelId?: never; collectionId: number | null; collectionPath: string | null }
-)) {
+}: {
+  canCreate: boolean;
+  collectionId: number | null;
+  collectionPath: string | null;
+}) {
   useUiLocale();
   const router = useRouter();
   const headingId = useId();
-  const uploadLabel = modelId === undefined ? uiText("Upload file") : uiText("Attach file");
-  const [offset, setOffset] = useState(0);
-  const documents = useDocuments(
-    modelId === undefined
-      ? { kind: "collection", path: collectionPath }
-      : { kind: "model", id: modelId, offset },
-  );
-  const mutations = useDocumentMutations();
+  const documents = useDocuments({ kind: "collection", path: collectionPath });
   const [deleteTarget, setDeleteTarget] = useState<DocumentListItem | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const items = documents.data ?? [];
-  const hasNextPage = modelId !== undefined && items.length > MODEL_DOCUMENT_PAGE_SIZE;
-  const docs = hasNextPage ? items.slice(0, MODEL_DOCUMENT_PAGE_SIZE) : items;
-  const loading = documents.isPending;
-  const busy = mutations.upload.isPending;
-  const deleteBusy = mutations.remove.isPending;
+  const docs = documents.data ?? [];
 
   function newMarkdown() {
     // No DB row until the user saves — open the editor on the "new" route.
@@ -67,111 +104,33 @@ export function DocumentBrowser({
     router.push(`/documents/new${qs ? `?${qs}` : ""}`);
   }
 
-  async function onFilePicked(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    const session = getSessionVersion();
-    try {
-      const doc = await mutations.upload.mutateAsync({
-        file,
-        collectionId: collectionId ?? null,
-        modelId,
-        session,
-      });
-      if (getSessionVersion() !== session) return;
-      if (modelId === undefined) {
-        router.push(`/documents/${doc.id}`);
-      } else {
-        setOffset(0);
-      }
-    } catch (err) {
-      if (getSessionVersion() === session) toast.error(err);
-    }
-  }
-
-  function remove(doc: DocumentListItem) {
-    setDeleteTarget(doc);
-  }
-
-  async function confirmRemove() {
-    if (!deleteTarget) return;
-    const doc = deleteTarget;
-    const session = getSessionVersion();
-    try {
-      await mutations.remove.mutateAsync({ id: doc.id, session });
-      if (getSessionVersion() !== session) return;
-      setDeleteTarget(null);
-    } catch (err) {
-      if (getSessionVersion() === session) toast.error(err);
-    }
-  }
-
   return (
     <>
-      <ConfirmModal
-        open={!!deleteTarget}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={confirmRemove}
-        busy={deleteBusy}
-        title={uiText("Delete document?")}
-        description={
-          deleteTarget
-            ? uiText('"{value1}" will be moved to trash.', { value1: String(deleteTarget.name) })
-            : uiText("This document will be moved to trash.")
-        }
-      />
+      <DeleteDocumentModal document={deleteTarget} onClose={() => setDeleteTarget(null)} />
       <section
         aria-labelledby={headingId}
-        className={
-          modelId === undefined
-            ? "mx-4 my-5 overflow-hidden border border-border bg-card sm:mx-6"
-            : "overflow-hidden border border-border bg-card"
-        }
+        className="mx-4 my-5 shrink-0 overflow-hidden rounded-lg border border-border bg-card sm:mx-6"
       >
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border p-4 sm:px-5">
           <div className="flex min-w-0 items-start gap-3">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center bg-muted/70 text-muted-foreground">
-              <FileText className="h-4 w-4" aria-hidden />
-            </span>
             <div>
               <h2 id={headingId} className="text-sm font-semibold">
-                {modelId === undefined ? uiText("Documents") : uiText("Attachments")}
+                {uiText("Documents")}
               </h2>
               <p className="mt-1 text-xs text-muted-foreground">
-                {modelId === undefined
-                  ? uiText("Guides, notes and files in this collection.")
-                  : uiText("Guides, photos and videos for this Model.")}
+                {uiText("Guides, notes and files in this collection.")}
               </p>
             </div>
           </div>
           {canCreate && (
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="xs"
-                onClick={() => fileRef.current?.click()}
-                disabled={busy}
-                loading={busy}
-              >
-                {uploadLabel}
+              <CollectionUpload key={collectionId ?? "root"} collectionId={collectionId} />
+              <Button size="xs" onClick={newMarkdown}>
+                {uiText("New document")}
               </Button>
-              {modelId === undefined && (
-                <Button size="xs" onClick={newMarkdown}>
-                  {uiText("New document")}
-                </Button>
-              )}
-              <input
-                ref={fileRef}
-                type="file"
-                aria-label={uploadLabel}
-                onChange={onFilePicked}
-                className="hidden"
-              />
             </div>
           )}
         </div>
-
         {documents.isError ? (
           <div role="alert" className="p-5 text-sm text-destructive">
             <p>{userMessage(documents.error)}</p>
@@ -179,26 +138,22 @@ export function DocumentBrowser({
               {uiText("Retry")}
             </Button>
           </div>
-        ) : loading ? (
+        ) : documents.isPending ? (
           <div className="flex items-center justify-center py-16 text-muted-foreground">
             <Loader2 className="w-5 h-5 animate-spin" />
           </div>
         ) : docs.length === 0 ? (
-          <div className="flex flex-col items-start gap-1 px-5 py-6 text-muted-foreground">
-            <FileText className="w-8 h-8 mb-2 opacity-40" />
-            <p className="text-sm">
-              {modelId === undefined
-                ? uiText("No documents here yet.")
-                : uiText("No attachments yet.")}
-            </p>
-            {canCreate && modelId === undefined && (
-              <p className="text-xs mt-1">
-                {uiText(
-                  "Create a markdown doc or upload any file, including spreadsheets and resin slices.",
-                )}
-              </p>
-            )}
-          </div>
+          <EmptyState
+            icon={FileText}
+            title={uiText("No documents here yet.")}
+            description={
+              canCreate
+                ? uiText(
+                    "Create a markdown doc or upload any file, including spreadsheets and resin slices.",
+                  )
+                : undefined
+            }
+          />
         ) : (
           <div className="divide-y divide-border">
             {docs.map((doc) => (
@@ -207,17 +162,22 @@ export function DocumentBrowser({
                   href={`/documents/${doc.id}`}
                   className="flex min-w-0 flex-1 basis-48 items-center gap-3 hover:text-primary"
                 >
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center bg-muted/70">
+                  <span
+                    className="flex size-7 shrink-0 items-center justify-center bg-muted/70"
+                    aria-hidden="true"
+                  >
                     <KindIcon kind={doc.kind} />
                   </span>
                   <div className="min-w-0">
                     <div className="break-words text-sm font-medium text-foreground">
                       {doc.name}
                     </div>
-                    <div className="mt-0.5 break-words text-xs text-muted-foreground">
-                      {(modelId !== undefined && doc.filename) || doc.kind}
+                    <div className="mt-1 break-words text-xs text-muted-foreground">
+                      {doc.kind}
                       {" · "}
-                      {timeAgoShort(doc.updated_at)}
+                      {timeAgoShort(
+                        parseApiInstant(doc.updated_at)?.toISOString() ?? doc.updated_at,
+                      )}
                     </div>
                   </div>
                 </Link>
@@ -229,7 +189,7 @@ export function DocumentBrowser({
                     <Button
                       variant="outline"
                       size="xs"
-                      onClick={() => remove(doc)}
+                      onClick={() => setDeleteTarget(doc)}
                       title={uiText("Delete document")}
                       className="text-destructive"
                     >
@@ -239,26 +199,6 @@ export function DocumentBrowser({
                 </div>
               </div>
             ))}
-          </div>
-        )}
-        {modelId !== undefined && (offset > 0 || hasNextPage) && (
-          <div className="flex justify-end gap-2 border-t border-border p-4">
-            <Button
-              variant="outline"
-              size="xs"
-              disabled={offset === 0}
-              onClick={() => setOffset(offset - MODEL_DOCUMENT_PAGE_SIZE)}
-            >
-              {uiText("Previous")}
-            </Button>
-            <Button
-              variant="outline"
-              size="xs"
-              disabled={!hasNextPage}
-              onClick={() => setOffset(offset + MODEL_DOCUMENT_PAGE_SIZE)}
-            >
-              {uiText("Next")}
-            </Button>
           </div>
         )}
       </section>

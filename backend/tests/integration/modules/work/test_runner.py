@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import event
@@ -49,7 +50,8 @@ from app.modules.work.contracts import (
 )
 from app.modules.work.jobs import jobs
 from app.modules.work.runner import ExecutionContext, _begin, _settle, execute_job
-from app.modules.work.submission import submit
+from app.modules.work.sources import ScheduleSource, fixed
+from app.modules.work.submission import nudge, submit
 from app.runtime.engine.inline import InlineJobEngine, _Execution, _Runner
 
 # Probes borrow real kinds and a lane; this catalog holds only them.
@@ -259,6 +261,158 @@ def prioritized_source(engine: InlineJobEngine) -> None:
     engine.catalog.definitions[DISCOVERED] = replace(
         definition, source=_PrioritizedNothingPending()
     )
+
+
+@pytest.fixture
+def scheduled_source(engine, db_session, monkeypatch):
+    now = datetime(2026, 1, 1, 0, 0, 3, tzinfo=UTC)
+    monkeypatch.setattr("app.modules.work.runner.utcnow", lambda: now)
+    definition = engine.catalog.definition(DISCOVERED)
+    cadence = fixed("* * * * * */5")
+    engine.catalog.definitions[DISCOVERED] = replace(
+        definition,
+        source=ScheduleSource(DISCOVERED, cadence, settlement_cron=cadence),
+        completion_nudges=(READ_ONLY,),
+    )
+    db_session.add(
+        ReconcileCursor(
+            source=DISCOVERED, last_occurrence_at=now - timedelta(seconds=3)
+        )
+    )
+    db_session.commit()
+    return now
+
+
+class TestScheduledSettlement:
+    def test_unrelated_calendar_does_not_run_on_settlement(
+        self, engine, scheduled_source, make_job, db_session
+    ):
+        def discover(session):
+            pytest.fail("the discovery calendar ran under the settlement writer")
+
+        engine.catalog.definitions[DISCOVERED] = replace(
+            engine.catalog.definition(DISCOVERED),
+            source=ScheduleSource(DISCOVERED, discover),
+        )
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert _stamped(db_session) == _nudged(engine) == {READ_ONLY, DISCOVERED}
+
+    def test_schedule_probe_failure_preserves_completion(
+        self, engine, scheduled_source, make_job, db_session, monkeypatch
+    ):
+        def unavailable(*args, **kwargs):
+            raise OperationalError("read cadence", {}, OSError("read failed"))
+
+        monkeypatch.setattr(ScheduleSource, "covered_until", unavailable)
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert _stamped(db_session) == _nudged(engine) == {READ_ONLY, DISCOVERED}
+
+    @pytest.mark.parametrize("armed", [False, True])
+    def test_one_live_alarm_for_the_next_slot(
+        self, engine, scheduled_source, make_job, db_session, armed
+    ):
+        # Recovery can leave either a live alarm or just the recorded cursor.
+        if armed:
+            nudge(DISCOVERED, now=scheduled_source, delay=2)
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert _stamped(db_session) == {READ_ONLY}
+        assert _nudged(engine) == {READ_ONLY, DISCOVERED}
+        assert [
+            ex.submission.delay_seconds
+            for ex in engine.executions.values()
+            if isinstance(ex.submission, PassSubmission)
+            and ex.submission.source is DISCOVERED
+        ] == [2]
+
+    def test_overdue_occurrence_gets_an_immediate_pass(
+        self, engine, scheduled_source, make_job, db_session, monkeypatch
+    ):
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+        monkeypatch.setattr(
+            "app.modules.work.runner.utcnow",
+            lambda: scheduled_source + timedelta(seconds=2),
+        )
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert DISCOVERED in _stamped(db_session) & _nudged(engine)
+        assert all(
+            ex.status is not EngineStatus.DELAYED for ex in engine.executions.values()
+        )
+
+    def test_alarm_due_during_commit(
+        self, engine, scheduled_source, make_job, db_session, monkeypatch
+    ):
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+        clock = iter((scheduled_source, scheduled_source + timedelta(seconds=2)))
+        monkeypatch.setattr("app.modules.work.runner.utcnow", lambda: next(clock))
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert _stamped(db_session) == {READ_ONLY, DISCOVERED}
+        assert _nudged(engine) == {READ_ONLY, DISCOVERED}
+        assert all(
+            ex.status is not EngineStatus.DELAYED for ex in engine.executions.values()
+        )
+
+    @pytest.mark.parametrize(
+        "scenario", ["no_cursor", "no_time", "future", "disabled", "changed"]
+    )
+    def test_uncertain_schedule_retains_discovery(
+        self, engine, scheduled_source, make_job, db_session, scenario
+    ):
+        cursor = db_session.get(ReconcileCursor, DISCOVERED)
+        if scenario == "no_cursor":
+            db_session.delete(cursor)
+        elif scenario == "no_time":
+            cursor.last_occurrence_at = None
+        elif scenario == "future":
+            cursor.last_occurrence_at = scheduled_source + timedelta(seconds=60)
+        elif scenario in {"disabled", "changed"}:
+            cron = (
+                (lambda _: None) if scenario == "disabled" else fixed("* * * * * */2")
+            )
+            engine.catalog.definitions[DISCOVERED] = replace(
+                engine.catalog.definition(DISCOVERED),
+                source=ScheduleSource(DISCOVERED, cron, settlement_cron=cron),
+            )
+        db_session.commit()
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert DISCOVERED in _stamped(db_session) & _nudged(engine)
+        assert all(
+            ex.status is not EngineStatus.DELAYED for ex in engine.executions.values()
+        )
+
+    def test_repairs_a_waiting_sibling_before_the_alarm(
+        self, engine, scheduled_source, make_job, db_session
+    ):
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+        make_job(kind=DISCOVERED, state=JobState.INTERRUPTED)
+
+        _context(job).finish(JobOutcome.COMPLETED)
+
+        assert DISCOVERED in _stamped(db_session) & _nudged(engine)
+
+    def test_rechecks_after_a_failed_occurrence(
+        self, engine, scheduled_source, make_job, db_session
+    ):
+        job = make_job(kind=DISCOVERED, state=JobState.RUNNING, attempts=1)
+
+        _context(job).finish(JobOutcome.FAILED, error="provider_error")
+
+        assert DISCOVERED in _stamped(db_session) & _nudged(engine)
 
 
 class TestBegin:
@@ -1733,6 +1887,100 @@ class TestAdditionsRelease:
 
 class TestInteractiveRelease:
     """Starting the last waiting interactive Job releases work that yielded."""
+
+    @pytest.mark.parametrize("owed", [False, True], ids=["caught-up", "pending"])
+    def test_last_batched_claim_refills_only_outstanding_interactive_work(
+        self, yielding_engine, make_job, db_session: Session, owed: bool
+    ) -> None:
+        from .conftest import INTERACTIVE_WORK, YIELDING
+
+        class Batched(_PrioritizedNothingPending):
+            def owes_interactive(self, session, *, now):
+                return owed
+
+        definitions = yielding_engine.catalog.definitions
+        definitions[INTERACTIVE_WORK] = replace(
+            definitions[INTERACTIVE_WORK],
+            source=Batched(),
+            batch_interactive_discovery=True,
+        )
+        job = make_job(kind=INTERACTIVE_WORK)
+
+        assert _begin(job.id, 1, job.execution_epoch) is not None
+
+        expected = {INTERACTIVE_WORK} if owed else {YIELDING}
+        assert _nudged(yielding_engine) == expected
+        assert _stamped(db_session) == expected
+
+    @pytest.mark.parametrize("failed", [False, True], ids=["completed", "failed"])
+    def test_yielding_projection_waits_for_the_last_addition(
+        self, additions_engine, make_job, db_session: Session, failed: bool
+    ) -> None:
+        from .conftest import ADDING, EAGER, WAITING
+
+        definitions = additions_engine.catalog.definitions
+        definitions[WAITING] = replace(definitions[WAITING], yields_to=(EAGER,))
+        addition = make_job(kind=ADDING, state=JobState.RUNNING, attempts=1)
+        job = make_job(kind=EAGER, state=JobState.RUNNING, attempts=1)
+
+        if failed:
+            _context(job).finish(JobOutcome.FAILED, error="broken_mesh")
+        else:
+            _context(job).finish(JobOutcome.COMPLETED)
+        assert WAITING not in _stamped(db_session) | _nudged(additions_engine)
+        assert EAGER in _nudged(additions_engine)
+
+        _context(addition).finish(JobOutcome.COMPLETED)
+        assert WAITING in _nudged(additions_engine)
+
+    @pytest.mark.parametrize(
+        ("case", "should_refill"),
+        [
+            ("empty", False),
+            ("gap", True),
+            ("other_job", True),
+            ("failed", True),
+            ("no_addition", True),
+            ("backfill", True),
+            ("unbatched", True),
+        ],
+    )
+    def test_skips_only_a_proven_empty_refill(
+        self, additions_engine, db_session, make_job, case, should_refill
+    ):
+        from .conftest import ADDING, EAGER, WAITING
+
+        class Batched(_PrioritizedNothingPending):
+            def backlog_empty(self, session, *, now):
+                assert case in {"empty", "gap"}
+                return case == "empty"
+
+        definitions = additions_engine.catalog.definitions
+        definitions[EAGER] = replace(
+            definitions[EAGER],
+            source=Batched(),
+            completion_nudges=(WAITING,),
+            batch_interactive_discovery=case != "unbatched",
+        )
+        if case != "no_addition":
+            make_job(kind=ADDING, state=JobState.RUNNING, attempts=1)
+        if case == "other_job":
+            make_job(kind=EAGER, subject="unsubmitted")
+        job = make_job(
+            kind=EAGER,
+            state=JobState.RUNNING,
+            attempts=1,
+            priority=WorkPriority.BACKFILL
+            if case == "backfill"
+            else WorkPriority.INTERACTIVE,
+        )
+        if case == "failed":
+            _context(job).finish(JobOutcome.FAILED, error="subject_failed")
+        else:
+            _context(job).finish(JobOutcome.COMPLETED)
+        assert (EAGER in _nudged(additions_engine)) is should_refill
+        assert (EAGER in _stamped(db_session)) is should_refill
+        assert (WAITING in _nudged(additions_engine)) is (case == "no_addition")
 
     def test_claim_nudges_only_after_the_last_waiting_job_starts(
         self, yielding_engine, make_job, monkeypatch

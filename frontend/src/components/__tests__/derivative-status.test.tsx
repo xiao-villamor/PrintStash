@@ -7,7 +7,7 @@
  * editor may retry it, since a retry spends the server's render capacity. A
  * notice about this Artifact on the Model's channel refreshes the row.
  */
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +38,14 @@ function stubApi(derivatives: DerivativeRead[]) {
 
 function renderStatus(api: DerivativeStatusApi, canRetry = true) {
   return renderApp(<DerivativeStatus modelId={3} fileId={7} canRetry={canRetry} api={api} />);
+}
+
+/** Wait until the component has applied the derivatives it listed. */
+async function settled(api: ReturnType<typeof stubApi>) {
+  await waitFor(() => expect(api.list).toHaveBeenCalled());
+  await act(async () => {
+    await api.list.mock.results[0]?.value;
+  });
 }
 
 const FAILED = aDerivative({
@@ -118,6 +126,23 @@ describe("DerivativeStatus", () => {
     );
 
     expect(await screen.findByRole("status")).toHaveTextContent("Preparing Metadata, Preview…");
+  });
+
+  it("formats the pending derivative list in German", async () => {
+    const api = stubApi([
+      aDerivative({ kind: "metadata", state: "running" }),
+      aDerivative({ kind: "thumbnail", state: "pending" }),
+    ]);
+    renderApp(<DerivativeStatus modelId={3} fileId={7} canRetry api={api} />, { locale: "de" });
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Metadaten und Vorschau");
+  });
+
+  it("formats the failed derivative list in Chinese", async () => {
+    const api = stubApi([FAILED, { ...FAILED, kind: "metadata" }]);
+    renderApp(<DerivativeStatus modelId={3} fileId={7} canRetry api={api} />, { locale: "zh-CN" });
+
+    expect(await screen.findByText(/预览、元数据/)).toBeVisible();
   });
 
   it("renders nothing once every output is finished", async () => {
@@ -281,20 +306,41 @@ describe("DerivativeStatus", () => {
 });
 
 describe("disabled derivatives", () => {
-  it("shows disabled work without a spinner or retry", async () => {
-    const { container } = renderStatus(
-      stubApi([aDerivative({ state: "disabled", retryable: false })]),
+  it.each([
+    ["a disabled kind", [aDerivative({ state: "disabled", retryable: false })], false],
+    ["a disabled 3D preview", [aDerivative({ kind: "viewer_stl", state: "disabled" })], true],
+  ])("keeps %s off the file card", async (_, derivatives, showReady) => {
+    const api = stubApi(derivatives);
+    renderApp(<DerivativeStatus modelId={3} fileId={7} canRetry showReady={showReady} api={api} />);
+    await settled(api);
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Processing settings/ })).not.toBeInTheDocument();
+  });
+
+  it("still reports a failure beside a disabled kind", async () => {
+    renderStatus(
+      stubApi([
+        aDerivative({ kind: "viewer_stl", state: "disabled" }),
+        aDerivative({ kind: "thumbnail", state: "failed", failure_reason: "timeout" }),
+      ]),
     );
-    expect(await screen.findByRole("status")).toHaveTextContent("Processing disabled");
-    expect(container.querySelector(".animate-spin")).toBeNull();
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.queryByText(/failed/)).not.toBeInTheDocument();
+    expect(await screen.findByText("Preview failed")).toBeVisible();
+    expect(screen.queryByText(/disabled/)).not.toBeInTheDocument();
+  });
+
+  it("does not claim a ready preview while part of it is disabled", async () => {
+    const api = stubApi([
+      aDerivative({ kind: "viewer_stl", state: "disabled" }),
+      aDerivative({ kind: "plates", state: "ready" }),
+    ]);
+    renderApp(<DerivativeStatus modelId={3} fileId={7} canRetry showReady api={api} />);
+    await settled(api);
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
   });
 
   it.each(["derivative_policy", "resync"])("refreshes on %s", async (type) => {
     const api = stubApi([aDerivative({ state: "disabled" })]);
     renderStatus(api);
-    await screen.findByRole("status");
     await waitFor(() => expect(socket.onmessage).not.toBeNull());
     api.list.mockResolvedValue([aDerivative({ state: "pending" })]);
     socket.onmessage?.({ data: JSON.stringify({ type }) });

@@ -2,7 +2,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { Badge } from "@/components/ui/badge";
 import { SettingsCard, SettingsSwitch } from "@/components/settings-card";
 
 describe("SettingsSwitch", () => {
@@ -31,6 +30,28 @@ describe("SettingsSwitch", () => {
 });
 
 describe("SettingsCard", () => {
+  it("keeps a unique anchor when settings cards arrive or change language", () => {
+    const cards = (inserted: boolean) => [
+      ...(inserted ? [<SettingsCard key="backup" title="バックアップ" />] : []),
+      <SettingsCard key="storage" title={inserted ? "ストレージ" : "Storage"} />,
+      <SettingsCard key="providers" id="provider-settings" title="Providers" />,
+    ];
+    const { rerender } = render(cards(false));
+    const storageId = screen.getByRole("group", { name: "Storage" }).id;
+    expect(storageId).not.toBe("");
+
+    rerender(cards(true));
+
+    expect(screen.getByRole("group", { name: "ストレージ" })).toHaveAttribute("id", storageId);
+    const addedId = screen.getByRole("group", { name: "バックアップ" }).id;
+    expect(addedId).not.toBe("");
+    expect(addedId).not.toBe(storageId);
+    expect(screen.getByRole("group", { name: "Providers" })).toHaveAttribute(
+      "id",
+      "provider-settings",
+    );
+  });
+
   it("lays out the named settings group with a header action", () => {
     render(
       <SettingsCard
@@ -46,21 +67,5 @@ describe("SettingsCard", () => {
     expect(group).toContainElement(screen.getByRole("heading", { name: "Version" }));
     expect(group).toContainElement(screen.getByRole("button", { name: "GitHub" }));
     expect(screen.getByText("Installed release")).toBeVisible();
-  });
-});
-
-describe("Badge", () => {
-  it("exposes the description styling hooks", () => {
-    render(<Badge variant="warning">Auto-disabled</Badge>);
-
-    const badge = screen.getByText("Auto-disabled");
-    expect(badge).toHaveAttribute("data-slot", "badge");
-    expect(badge).toHaveAttribute("data-variant", "warning");
-  });
-
-  it("reports the default variant when none is given", () => {
-    render(<Badge>Ready</Badge>);
-
-    expect(screen.getByText("Ready")).toHaveAttribute("data-variant", "default");
   });
 });

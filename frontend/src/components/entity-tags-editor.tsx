@@ -11,6 +11,7 @@ import { ApiError } from "@/lib/errors";
 import { toast } from "@/lib/toast";
 import { getSessionVersion } from "@/lib/session-transport";
 import { onAuthChange } from "@/lib/auth-store";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 /** The owner binds these commands to the authorized snapshot the user reviews. */
 export interface TagsReview {
@@ -53,21 +54,20 @@ export function EntityTagsEditor({
   const [denied, setDenied] = useState(false);
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);
-  const mounted = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const request = useRef<AbortController | null>(null);
   const pending = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  useEffect(
+    () => () => {
       request.current?.abort();
-    };
-  }, []);
+    },
+    [],
+  );
   useEffect(() => {
     if (!open || currentSession !== session) request.current?.abort();
   }, [open, currentSession, session]);
   const isCurrent = (controller: AbortController) =>
-    mounted.current && !controller.signal.aborted && open && session === getSessionVersion();
+    lifecycle.isLive() && !controller.signal.aborted && open && session === getSessionVersion();
 
   function close() {
     if (pending.current) return;
@@ -241,7 +241,7 @@ export function EntityTagsEditor({
       <div className="space-y-5">
         <section className="space-y-3">
           <h3 className="text-sm font-semibold">{uiText("Tag ownership")}</h3>
-          <div className="grid grid-cols-[1fr_2fr] gap-4 bg-plate p-4 text-[13px]">
+          <div className="grid grid-cols-[1fr_2fr] gap-4 bg-plate p-4 text-field">
             <span className="text-muted-foreground">{uiText("Applies to")}</span>
             <span className="break-words">{entityLabel}</span>
           </div>
@@ -249,7 +249,7 @@ export function EntityTagsEditor({
         <p className="text-sm leading-relaxed text-on-surface-variant">{help}</p>
         <h3 className="border-t border-border pt-5 text-sm font-semibold">{uiText("Tags")}</h3>
         <div
-          className="flex min-h-10 flex-wrap items-center gap-2 border border-input p-2"
+          className="flex min-h-10 flex-wrap items-center gap-2 rounded-md border border-field-edge bg-field-surface p-2"
           aria-label={uiText("Tags")}
         >
           {selected.length === 0 ? (
@@ -267,7 +267,7 @@ export function EntityTagsEditor({
                     current.filter((value) => normalized(value) !== normalized(tag)),
                   )
                 }
-                className="inline-flex max-w-full items-center gap-1 bg-accent px-2 py-0.5 text-[13px] text-on-surface hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex max-w-full items-center gap-1 bg-accent px-2 py-0.5 text-field text-on-surface hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 title={uiText("Remove {value1}", { value1: String(tag) })}
               >
                 <span className="truncate">{tag}</span>
@@ -277,7 +277,7 @@ export function EntityTagsEditor({
           )}
         </div>
         <div className="space-y-2">
-          <label htmlFor="entity-tag-input" className="text-sm font-medium text-on-surface">
+          <label htmlFor="entity-tag-input" className="text-field font-medium text-on-surface">
             {uiText("Find or create tag")}
           </label>
           <Input
@@ -304,7 +304,9 @@ export function EntityTagsEditor({
                   <div>
                     <p className="text-sm font-semibold">{tag.name}</p>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      {tag.model_count} {uiText("Models")}
+                      {uiText("counts.models", {
+                        count: tag.model_count + (tag.multipart_model_count ?? 0),
+                      })}
                     </p>
                   </div>
                   <Button

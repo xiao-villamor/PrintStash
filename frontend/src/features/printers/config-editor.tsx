@@ -1,7 +1,7 @@
 "use client";
 
 import { useBlocker } from "@tanstack/react-router";
-import { FileCog, Folder, FolderOpen, LockKeyhole, RefreshCcw } from "lucide-react";
+import { FileCog, Folder, FolderOpen, LockKeyhole } from "lucide-react";
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -320,12 +320,8 @@ function ConfigFileWorkspace({
   return (
     <Card className="overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-        <div className="flex items-center gap-2">
-          <FileCog aria-hidden className="size-4 text-muted-foreground" />
-          <h2 className="text-sm font-semibold">{uiText("Configuration files")}</h2>
-        </div>
+        <h2 className="text-sm font-semibold">{uiText("Configuration files")}</h2>
         <Button variant="outline" size="sm" onClick={onRefresh}>
-          <RefreshCcw aria-hidden className="size-4" />
           {uiText("Refresh files")}
         </Button>
       </header>
@@ -374,7 +370,7 @@ function ConfigFileWorkspace({
                 </p>
               </div>
               <div
-                className="printer-config-editor border bg-background font-mono text-sm focus-within:ring-2 focus-within:ring-ring"
+                className="printer-config-editor rounded-lg border bg-card font-mono text-sm focus-within:ring-2 focus-within:ring-ring"
                 style={editorStyle}
               >
                 <div
@@ -422,9 +418,9 @@ function ConfigFileWorkspace({
                 </p>
               )}
               {reviewed && (
-                <section className="mt-3 space-y-2 rounded-md border p-3">
+                <section className="mt-3 space-y-2 rounded-lg border p-3">
                   <h3 className="text-sm font-semibold">{uiText("Current printer file")}</h3>
-                  <pre className="max-h-40 overflow-auto whitespace-pre border bg-muted/25 p-2 font-mono text-sm">
+                  <pre className="max-h-40 overflow-auto whitespace-pre rounded-md border bg-muted/25 p-2 font-mono text-sm">
                     {reviewed.content}
                   </pre>
                   <div className="flex flex-wrap gap-2">

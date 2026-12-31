@@ -37,4 +37,24 @@ describe("ConfirmModal", () => {
     expect(screen.getByRole("button", { name: "Eliminar definitivamente" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cerrar" })).toBeInTheDocument();
   });
+
+  it("localizes a dismissal that is no longer a cancellation", () => {
+    localStorage.setItem("printstash.locale", "es");
+
+    render(
+      <I18nProvider>
+        <ConfirmModal
+          open
+          onClose={vi.fn<ConfirmModalProps["onClose"]>()}
+          onConfirm={vi.fn<ConfirmModalProps["onConfirm"]>()}
+          title="Permanently delete?"
+          description="This cannot be undone."
+          cancelLabel="Close"
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getAllByRole("button", { name: "Cerrar" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Cancelar" })).not.toBeInTheDocument();
+  });
 });

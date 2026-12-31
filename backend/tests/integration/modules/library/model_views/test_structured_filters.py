@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
 from sqlmodel import Session
 
 import app.modules.library.model_views.facets as models_facets
@@ -44,11 +45,110 @@ from tests.factories import (
     build_model,
     build_print_job,
     build_printer,
+    build_tag,
     build_user,
+    tag_collection,
+    tag_file,
+    tag_model,
 )
 
 
 class TestListItems:
+    @pytest.mark.parametrize(
+        ("bounds", "expected"),
+        [
+            pytest.param(
+                {"min_mm": 25}, ["At the limit", "Above the limit"], id="minimum"
+            ),
+            pytest.param(
+                {"max_mm": 25}, ["Below the limit", "At the limit"], id="maximum"
+            ),
+            pytest.param({"min_mm": 25, "max_mm": 25}, ["At the limit"], id="exact"),
+        ],
+    )
+    def test_bounds_the_model_extent_using_its_latest_measured_mesh(
+        self, db_session, make_user, make_model, make_file, bounds, expected
+    ):
+        user = make_user(superuser=True)
+        for label, width in (
+            ("Below the limit", 20),
+            ("At the limit", 25),
+            ("Above the limit", 30),
+        ):
+            model = make_model(label)
+            make_file(
+                model,
+                file_type=FileType.STL,
+                metadata={"bbox_x_mm": 50, "bbox_y_mm": 10, "bbox_z_mm": 1},
+            )
+            make_file(
+                model,
+                file_type=FileType.STL,
+                metadata={"bbox_x_mm": width, "bbox_y_mm": 10, "bbox_z_mm": 1},
+            )
+        make_model("Unmeasured")
+
+        rows = models_listing.list_items(
+            db_session, user, filters=ModelFilters.model_validate({"extent_x": bounds})
+        )
+
+        assert {row.name for row in rows} == set(expected)
+
+    def test_excludes_models_with_effective_tags_from_untagged_search(
+        self, db_session, make_user, make_model, make_tag, tag_model
+    ):
+        user = make_user(superuser=True)
+        untagged = make_model("Untagged")
+        tag_model(make_model("Tagged"), make_tag("bracket"))
+
+        rows = models_listing.list_items(
+            db_session, user, filters=ModelFilters(untagged=True)
+        )
+
+        assert [row.id for row in rows] == [untagged.id]
+
+    @pytest.mark.parametrize("placed_on", ["artifact", "folder", "parent-folder"])
+    def test_a_tag_a_model_inherits_makes_it_tagged(self, db_session, placed_on):
+        user = build_user(db_session, superuser=True)
+        parent = build_collection(db_session, "Parent")
+        folder = build_collection(db_session, "Folder", parent=parent)
+        untagged = build_model(db_session, "Untagged")
+        artifact = build_file(
+            db_session, build_model(db_session, "Tagged", collection=folder)
+        )
+        tag = build_tag(db_session)
+        if placed_on == "artifact":
+            tag_file(db_session, artifact, tag)
+        else:
+            tag_collection(db_session, folder if placed_on == "folder" else parent, tag)
+
+        rows = models_listing.list_items(
+            db_session, user, filters=ModelFilters(untagged=True)
+        )
+
+        assert [row.id for row in rows] == [untagged.id]
+
+    @pytest.mark.parametrize("trashed", ["tag", "folder-tag", "artifact"])
+    def test_a_trashed_tag_source_leaves_a_model_untagged(self, db_session, trashed):
+        user = build_user(db_session, superuser=True)
+        folder = build_collection(db_session, "Folder")
+        model = build_model(db_session, collection=folder)
+        if trashed == "artifact":
+            artifact = build_file(db_session, model, trashed=True)
+            tag_file(db_session, artifact, build_tag(db_session))
+        else:
+            tag = build_tag(db_session, deleted_at=datetime(2026, 1, 1))
+            if trashed == "tag":
+                tag_model(db_session, model, tag)
+            else:
+                tag_collection(db_session, folder, tag)
+
+        rows = models_listing.list_items(
+            db_session, user, filters=ModelFilters(untagged=True)
+        )
+
+        assert [row.id for row in rows] == [model.id]
+
     def test_structured_filters_require_metadata_on_same_artifact(
         self,
         db_session: Session,
@@ -593,7 +693,9 @@ class TestPrintStatistics:
     def test_print_statistics_invalid_period_defaults_to_30d(
         self, db_session: Session
     ) -> None:
-        result = models_statistics.print_statistics(db_session, "not-a-real-period")
+        result = models_statistics.print_statistics(
+            db_session, models_statistics.stats_window("not-a-real-period")
+        )
         assert result.period == "30d"
 
 

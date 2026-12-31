@@ -72,19 +72,23 @@ describe("transfer progress", () => {
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(UploadRequest.instances).toHaveLength(0);
   });
-  it.each(["network", "timeout"])(
-    "provides recovery instructions after %s failure",
-    async (failure) => {
-      vi.stubGlobal("fetch", () => new Promise(() => {}));
-      const pending = captureTransferFetch(() => {})("https://vault.test/slot", {
-        method: "PUT",
-        body: new Blob(["bytes"]),
-      });
-      if (failure === "network") UploadRequest.instances[0].onerror?.();
-      else UploadRequest.instances[0].ontimeout?.();
-      await expect(pending).rejects.toThrow("recover confirmed files");
-    },
-  );
+  it("reports a connection failure as a retryable network error", async () => {
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    const pending = captureTransferFetch(() => {})("https://vault.test/slot", {
+      method: "PUT",
+      body: new Blob(["bytes"]),
+    });
+    UploadRequest.instances[0].onerror?.();
+    await expect(pending).rejects.toBeInstanceOf(TypeError);
+  });
+  it("sets no total timeout on a large upload", () => {
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    void captureTransferFetch(() => {})("https://vault.test/slot", {
+      method: "PUT",
+      body: new Blob(["bytes"]),
+    });
+    expect(UploadRequest.instances[0].timeout).toBe(0);
+  });
   it("keeps metadata requests on the existing transport", async () => {
     const response = Response.json({ id: 2 });
     const result = await captureTransferFetch(

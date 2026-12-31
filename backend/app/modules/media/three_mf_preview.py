@@ -15,12 +15,16 @@ import threading
 import unicodedata
 import zipfile
 import zlib
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path, PurePosixPath
+from typing import IO
 
 from app.core.native_settings import settings
+from app.core.time import utcnow
+from app.modules.media import three_mf_package
 from app.modules.storage.storage_backend.contracts import StorageBackend
 
 _PLATE_PATH = re.compile(r"^Metadata/plate_[0-9]+\.gcode$")
@@ -31,6 +35,7 @@ _ZIP64_EOCD = b"PK\x06\x06"
 _ZIP_EOCD_BYTES = 22
 _ZIP_EOCD_SCAN_BYTES = 65_557
 _STORAGE_CHUNK_BYTES = 1024 * 1024
+_GCODE_CHUNK_BYTES = 128 * 1024
 
 _capacity_lock = threading.Lock()
 _capacity_active = 0
@@ -232,6 +237,40 @@ def _open_archive(
         raise EmbeddedGcodeError("embedded_gcode_malformed") from exc
 
 
+@dataclass(frozen=True)
+class ProjectAbsence:
+    """A directory verdict tied to the bytes from the archive reader."""
+
+    sha256: str
+    observed_at: datetime
+    evidence: three_mf_package.NoProjectMetadata
+
+
+def inspect_project_directory(path: Path, *, sha256: str) -> ProjectAbsence | None:
+    """Recognize plain packages without expanding any inner member.
+
+    This optional check is limited to small directories. Leave larger, ambiguous
+    or unreadable packages to the independent layout and profile readers.
+    """
+    observed_at = utcnow()
+    try:
+        with _open_archive(
+            path,
+            archive_cap=three_mf_package.MAX_ARCHIVE_BYTES,
+            entry_cap=three_mf_package.MAX_ENTRIES,
+            central_cap=64 * 1024,
+        ) as archive:
+            entries = archive.infolist()
+            evidence = three_mf_package.missing_project_metadata(
+                {entry.filename: entry for entry in entries}, len(entries)
+            )
+    except EmbeddedGcodeError, FileNotFoundError, struct.error:
+        return None
+    if evidence is None:
+        return None
+    return ProjectAbsence(sha256, observed_at, evidence)
+
+
 def list_embedded_gcode_plates(archive_path: Path) -> tuple[int, ...]:
     """List actual sliced plates without decompressing toolpaths or requiring meshes.
 
@@ -264,24 +303,17 @@ def list_embedded_gcode_plates(archive_path: Path) -> tuple[int, ...]:
         return tuple(sorted(numbers))
 
 
-def extract_embedded_gcode(
+@contextmanager
+def _open_embedded_gcode(
     archive_path: Path,
     *,
-    plate_index: int | None = None,
+    plate_index: int | None,
     max_uncompressed_bytes: int | None = None,
     max_compression_ratio: float | None = None,
     max_archive_bytes: int | None = None,
     max_entries: int | None = None,
     max_central_directory_bytes: int | None = None,
-) -> EmbeddedGcode:
-    """Read one embedded toolpath from *archive_path* with bounded memory use.
-
-    A requested plate must have the exact ``Metadata/plate_<N>.gcode`` member.
-    Without a plate index, exactly one canonical plate member is required.
-    ``read(cap + 1)`` detects a stream that exceeds the configured cap without
-    ever materialising an unbounded archive member.
-    """
-
+) -> Generator[tuple[zipfile.ZipInfo, IO[bytes], int]]:
     if plate_index is not None and plate_index < 0:
         raise EmbeddedGcodeError("embedded_gcode_not_found")
     cap = (
@@ -334,17 +366,59 @@ def extract_embedded_gcode(
             raise EmbeddedGcodeError("embedded_gcode_bomb")
         try:
             with archive.open(member, "r") as source:
-                content = source.read(cap + 1)
-        except (
-            EOFError,
-            OSError,
-            RuntimeError,
-            NotImplementedError,
-            ValueError,
-            zlib.error,
-            zipfile.BadZipFile,
-        ) as exc:
+                yield member, source, cap
+        except FileNotFoundError as exc:
             raise EmbeddedGcodeError("embedded_gcode_malformed") from exc
+
+
+def iter_plate_gcode(archive_path: Path, plate_index: int) -> Generator[bytes]:
+    """Stream a selected plate under the preview limits until EOF or close."""
+    with (
+        preview_capacity(),
+        _open_embedded_gcode(archive_path, plate_index=plate_index) as (
+            member,
+            source,
+            cap,
+        ),
+    ):
+        total = 0
+        while chunk := source.read(min(_GCODE_CHUNK_BYTES, cap - total + 1)):
+            total += len(chunk)
+            if total > cap:
+                raise EmbeddedGcodeError("embedded_gcode_too_large")
+            yield chunk
+        if total != member.file_size:
+            raise EmbeddedGcodeError("embedded_gcode_malformed")
+
+
+def extract_embedded_gcode(
+    archive_path: Path,
+    *,
+    plate_index: int | None = None,
+    max_uncompressed_bytes: int | None = None,
+    max_compression_ratio: float | None = None,
+    max_archive_bytes: int | None = None,
+    max_entries: int | None = None,
+    max_central_directory_bytes: int | None = None,
+) -> EmbeddedGcode:
+    """Read one embedded toolpath from *archive_path* with bounded memory use.
+
+    A requested plate must have the exact ``Metadata/plate_<N>.gcode`` member.
+    Without a plate index, exactly one canonical plate member is required.
+    ``read(cap + 1)`` detects a stream that exceeds the configured cap without
+    ever materialising an unbounded archive member.
+    """
+
+    with _open_embedded_gcode(
+        archive_path,
+        plate_index=plate_index,
+        max_uncompressed_bytes=max_uncompressed_bytes,
+        max_compression_ratio=max_compression_ratio,
+        max_archive_bytes=max_archive_bytes,
+        max_entries=max_entries,
+        max_central_directory_bytes=max_central_directory_bytes,
+    ) as (member, source, cap):
+        content = source.read(cap + 1)
         if len(content) > cap:
             raise EmbeddedGcodeError("embedded_gcode_too_large")
         return EmbeddedGcode(

@@ -36,6 +36,7 @@ const previews = json({
   next_cursor: null,
   browse_revision: "r1",
   authorization_revision: "a1",
+  geometry_revision: null,
 });
 const mosaicReads = (requests: () => { url: string }[]) =>
   requests().filter((request) => request.url.startsWith("/api/v1/models/browse"));
@@ -57,6 +58,7 @@ describe("useCollectionOverview", () => {
         total: 1,
         browse_revision: "r1",
         authorization_revision: "a1",
+        geometry_revision: null,
       },
     };
     const app = renderApp(<Mosaic afterPrimary source={source} />);
@@ -189,6 +191,7 @@ describe("collection mosaic reuse", () => {
         total: 1,
         browse_revision: "r1",
         authorization_revision: "a1",
+        geometry_revision: null,
       },
     };
   }

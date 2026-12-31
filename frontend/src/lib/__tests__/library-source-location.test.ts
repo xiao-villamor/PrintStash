@@ -4,6 +4,7 @@
  * ("source://1/"), so a person is shown the connection, the bucket or host,
  * the connection's root and the source's own prefix instead.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { describeSourceLocation } from "../library-source-location";

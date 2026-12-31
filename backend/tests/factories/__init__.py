@@ -49,7 +49,7 @@ model came from), `capture` (the inbox pipeline), `ops` (everything operational)
 `scenarios` holds multi-row shapes promoted once three files needed them; read
 its docstring before adding one.
 
-Full guidance: `.agents/skills/printstash/references/tests/fixtures.md`.
+Full guidance: `.agents/skills/create-tests/references/tests/fixtures.md`.
 """
 
 from __future__ import annotations
@@ -69,10 +69,18 @@ from tests.factories.capture import (
     capture_source,
     manifest_for_source,
 )
+from tests.factories.failure_alerts import (
+    build_failure_alert,
+    build_failure_detector,
+    build_failure_settings,
+    build_failure_watch,
+)
 from tests.factories.identity import (
     PASSWORD,
     bearer,
+    build_api_key,
     build_user,
+    grant_camera_role,
     grant_collection_role,
     grant_printer_role,
     user_config,
@@ -83,6 +91,7 @@ from tests.factories.inference import (
 from tests.factories.ingestion_scratch import build_ingestion_scratch_window
 from tests.factories.library import (
     build_collection,
+    build_design_version,
     build_file,
     build_metadata,
     build_model,
@@ -90,6 +99,7 @@ from tests.factories.library import (
     build_multipart_model,
     build_multipart_model_star,
     build_tag,
+    design_version_id_for,
     detached_collection,
     detached_file,
     detached_model,
@@ -115,6 +125,7 @@ from tests.factories.ops import (
     build_backup_destination_result,
     build_backup_retry_attempt,
     build_backup_run,
+    build_collection_share_link,
     build_derivative,
     build_derivative_group_regeneration,
     build_derivative_regeneration,
@@ -131,20 +142,34 @@ from tests.factories.ops import (
     build_library_observation,
     build_mesh_continuation,
     build_notification_channel,
+    build_print_request,
+    build_print_request_job,
     build_printer_profile,
     build_restore_marker,
     build_share_link,
+    build_source_archive,
     build_storage_connection,
     build_system_config,
     build_work_executor,
     build_work_fence,
 )
+from tests.factories.print_photos import (
+    build_print_photo,
+    build_stored_print_photo,
+    jpeg_bytes,
+)
+from tests.factories.print_reviews import build_print_review
 from tests.factories.printers import (
+    build_discovered_printer,
+    build_history_sync,
     build_material_requirement,
     build_material_slot,
     build_notification_delivery,
+    build_octoprint_key_request,
     build_print_job,
     build_printer,
+    build_printer_bed_label,
+    build_printer_dispatch_grant,
     build_printer_file,
     build_printer_maintenance_log,
     build_printer_maintenance_window,
@@ -156,12 +181,16 @@ from tests.factories.provenance import (
     build_artifact_link,
     build_capture,
     build_cover,
+    build_cover_lease,
     build_provenance_source,
+    leave_unadopted_cover,
+    publish_source_cover,
 )
 from tests.factories.scenarios import (
     a_gcode_artifact,
     a_member_who_can_see_one_collection,
     a_printer_with_a_queue,
+    a_stored_gcode_artifact,
 )
 from tests.factories.search import build_search_dependency as build_search_dependency
 from tests.factories.search import build_search_expansion as build_search_expansion
@@ -206,12 +235,19 @@ from tests.factories.similarity import (
     surface_cloud_blob,
 )
 from tests.factories.storage import (
+    build_blocked_backup_deletion,
     build_owned_storage_object,
     build_storage_delete_intent,
     build_storage_publication_locator,
     build_stored_file,
     build_unowned_file,
     store_owned_bytes,
+)
+from tests.factories.telegram import (
+    build_telegram_bot,
+    build_telegram_button,
+    build_telegram_chat,
+    build_telegram_pairing,
 )
 from tests.factories.vault_migrations import (
     build_vault_generation,
@@ -220,6 +256,14 @@ from tests.factories.vault_migrations import (
 )
 
 __all__ = [
+    "build_failure_alert",
+    "build_failure_detector",
+    "build_failure_settings",
+    "build_failure_watch",
+    "build_telegram_bot",
+    "build_telegram_button",
+    "build_telegram_chat",
+    "build_telegram_pairing",
     "build_vault_generation",
     "build_vault_migration",
     "build_vault_migration_object",
@@ -232,6 +276,7 @@ __all__ = [
     "PASSWORD",
     "a_member_who_can_see_one_collection",
     "a_gcode_artifact",
+    "a_stored_gcode_artifact",
     "a_printer_with_a_queue",
     "bearer",
     "build_artifact_link",
@@ -253,12 +298,16 @@ __all__ = [
     "build_capture_slot",
     "build_collection",
     "build_cover",
+    "build_cover_lease",
     "build_document",
     "build_external_library",
+    "build_source_archive",
     "build_discovery_inventory",
     "build_discovery_directory",
     "build_discovery_entry",
     "build_library_observation",
+    "build_design_version",
+    "design_version_id_for",
     "build_file",
     "build_filament_profile",
     "build_printer_profile",
@@ -274,14 +323,26 @@ __all__ = [
     "build_owned_storage_object",
     "build_notification_channel",
     "build_restore_marker",
+    "build_history_sync",
     "build_print_job",
+    "build_discovered_printer",
+    "build_octoprint_key_request",
+    "build_printer_bed_label",
+    "build_print_photo",
+    "build_print_review",
+    "build_stored_print_photo",
+    "jpeg_bytes",
     "build_printer",
+    "build_printer_dispatch_grant",
     "build_printer_file",
     "build_printer_tool",
     "build_printer_maintenance_window",
     "build_printer_maintenance_log",
     "build_notification_delivery",
     "build_provenance_source",
+    "build_collection_share_link",
+    "build_print_request",
+    "build_print_request_job",
     "build_share_link",
     "build_system_config",
     "build_storage_connection",
@@ -289,16 +350,19 @@ __all__ = [
     "build_backup_destination_result",
     "build_backup_retry_attempt",
     "build_stored_file",
+    "build_blocked_backup_deletion",
     "build_storage_delete_intent",
     "build_storage_publication_locator",
     "build_tag",
     "build_unowned_file",
+    "build_api_key",
     "build_user",
     "detached_collection",
     "detached_file",
     "detached_model",
     "capture_source",
     "content",
+    "grant_camera_role",
     "grant_collection_role",
     "print_job_config",
     "printer_config",
@@ -315,6 +379,8 @@ __all__ = [
     "tag_collection",
     "tag_file",
     "unique_hash",
+    "leave_unadopted_cover",
+    "publish_source_cover",
 ]
 from tests.factories.capacity import (
     build_capacity_lock,

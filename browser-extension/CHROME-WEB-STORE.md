@@ -8,11 +8,11 @@ La interfaz y los textos de la ficha están en inglés.
 
 En GitHub, abre **Actions → CI**, elige una ejecución y descarga
 `printstash-browser-extension-<version>-chrome.zip` desde **Artifacts**.
-El job **Browser extension** lo publica cuando pasan sus comprobaciones y lo
-conserva durante 30 días. El archivo descargado es el ZIP de la extensión, listo
-para subir a Chrome Web Store. Para generarlo a demanda, usa **Run workflow**
-sobre `main`. También se genera en PRs, cambios en `main` y ejecuciones de CI
-nocturnas o de release.
+El job **Browser extension** instala el ZIP en Chrome y prueba el emparejamiento,
+las pestañas no compatibles, la carga manual desde Printables y la captura de
+MakerWorld con instalaciones limpias de PrintStash v0.15.1, v0.16.0, v0.17.0 y v0.17.1.
+Si todas las pruebas pasan, publica durante 30 días el mismo ZIP para subir a Chrome Web
+Store. Para generarlo a demanda, usa **Run workflow** sobre `main`.
 
 Para generarlo en tu equipo:
 
@@ -20,13 +20,18 @@ Para generarlo en tu equipo:
 cd browser-extension
 pnpm install --frozen-lockfile
 pnpm package:chrome
+pnpm test:store-capture
 ```
 
 El comando comprueba formato, lint, tipos, las pruebas de comportamiento y los
 builds de Chrome, Firefox y Edge. Después genera el ZIP de Chrome y comprueba
 su contenido real: manifiesto en la raíz, permisos, páginas, dependencias e iconos.
+`test:store-capture` requiere Docker, Chrome, una versión de ChromeDriver
+compatible, curl, jq y unzip. La prueba simula las respuestas de los sitios externos
+y usa servidores PrintStash reales para el emparejamiento, la transferencia y
+la comprobación del registro guardado en Pending Imports.
 
-Sube **`.output/printstash-browser-extension-0.14.0-chrome.zip`**. El nombre
+Sube **`.output/printstash-browser-extension-0.16.0-chrome.zip`**. El nombre
 incorpora la versión de `package.json`. No subas el repositorio, el directorio
 contenedor, un CRX ni el ZIP de código fuente. No se incluyen credenciales,
 dependencias de desarrollo, mapas de código ni imágenes promocionales.
@@ -57,7 +62,7 @@ The PrintStash browser extension connects your browser to your self-hosted
 PrintStash server. Send a supported model page or direct file link to Pending Imports,
 then review the files before adding them to your library.
 
-• Pair your browser with a one-time code from PrintStash Settings → Imports.
+• Pair your browser with a one-time code from PrintStash Settings → Browser extension.
 • Capture individual MakerWorld models using your signed-in browser session.
 • Capture Printables models and collections, with file selection when available.
 • Select files from Thingiverse model pages, with manual attachment as a fallback.
@@ -100,7 +105,7 @@ Justificaciones para los permisos declarados:
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | activeTab        | Identifies the current page when the user opens the importer and gives temporary access to that page for the requested capture. The extension does not monitor browsing in the background.                                                                                                                                                                                                                                                                                             |
 | scripting        | Runs bundled extraction functions on the active supported model page to obtain allowlisted source metadata and file choices during a user-requested capture. No remotely hosted code is loaded or evaluated.                                                                                                                                                                                                                                                                           |
-| storage          | Saves the configured PrintStash URL and browser device credential locally. The optional legacy setup saves a username and named API key. One-time pairing codes are not retained.                                                                                                                                                                                                                                                                                                      |
+| storage          | Saves the configured PrintStash URL and browser device credential locally. The optional legacy setup saves a username and named API key. One-time pairing codes are not retained. The titles of the last ten captures sent from this browser are kept for the History tab.                                                                                                                                                                                                             |
 | Host permissions | Loopback access connects to a PrintStash server on the user's own computer. Optional HTTP/HTTPS host access is needed because self-hosted PrintStash servers can use arbitrary hostnames, LAN addresses and ports. The extension requests the specific server host when pairing, together with the supported marketplace hosts when the user leaves **Allow supported marketplaces** on, or a marketplace's hosts at its first import; all-site access is not granted at installation. |
 
 **Remote code:** No. Los scripts ejecutados se incluyen en el ZIP. Las respuestas
@@ -150,7 +155,7 @@ account with the extension publisher. Installation instructions for the server
 are available in the linked PrintStash repository README.
 
 1. Start PrintStash locally and complete its initial account setup.
-2. In PrintStash Settings → Imports, create a browser pairing code.
+2. In PrintStash Settings → Browser extension, create a browser pairing code.
 3. Open the extension, enter the local server URL and code, and click Pair browser.
 4. Open a supported model page, reopen the extension, and select Send to Pending
    Imports. For MakerWorld, sign in on the source site first. Select files when

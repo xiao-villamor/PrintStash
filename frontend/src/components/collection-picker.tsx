@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { Check, Folder, Search } from "lucide-react";
+import { Check, Folder, Search, RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Localized } from "@/components/ui/localized";
@@ -78,7 +78,7 @@ export function CollectionPicker({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={uiText("Find destination...")}
             aria-label={uiText("Find destination")}
-            className="h-9 border-0 bg-transparent pl-8 text-field shadow-none focus-visible:ring-inset focus-visible:ring-offset-0"
+            className="h-9 border-0 pl-8 text-field shadow-none focus-visible:ring-inset focus-visible:ring-offset-0"
           />
         </div>
         <div
@@ -96,7 +96,7 @@ export function CollectionPicker({
             >
               <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0 flex-1 truncate">{noneLabel}</span>
-              {selectedPath === "" && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+              {selectedPath === "" && <Check className="h-4 w-4 shrink-0" aria-hidden />}
             </button>
           )}
           {options.map((collection) => (
@@ -123,7 +123,7 @@ export function CollectionPicker({
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 ({collection.model_count})
               </span>
-              <span className="h-3.5 w-3.5 shrink-0" aria-hidden>
+              <span className="h-4 w-4 shrink-0" aria-hidden>
                 {selectedPath === collection.path && <Check className="h-full w-full" />}
               </span>
             </button>
@@ -152,6 +152,7 @@ export function CollectionPicker({
                 size="xs"
                 onClick={() => void results.refetch()}
               >
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </Button>
             </div>

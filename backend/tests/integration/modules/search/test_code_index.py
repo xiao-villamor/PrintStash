@@ -14,6 +14,7 @@ from sqlmodel import select
 from app.db.derived_objects import managed_names
 from app.db.models import PassageVector
 from app.modules.search import code_index, vector_index, vector_store
+from app.modules.search.invalidation import invalidate_passage
 
 
 @pytest.fixture(params=["float32", "int8", "binary"], ids=["float", "int8", "binary"])
@@ -59,6 +60,36 @@ def compressed_generation(
 
 
 class TestPrepare:
+    def test_invalidation_follows_the_content_transaction(
+        self, db_session, compressed_generation
+    ):
+        generation, _, first, second = compressed_generation
+        first_id, second_id, passage_id = first.id, second.id, first.passage_id
+        table = code_index.table_name(generation.id)
+
+        def verify_vectors(expected):
+            assert (
+                db_session.exec(
+                    select(PassageVector.id).order_by(PassageVector.id)
+                ).all()
+                == expected
+            )
+            assert (
+                db_session.execute(text(f"SELECT id FROM {table} ORDER BY id"))
+                .scalars()
+                .all()
+                == expected
+            )
+
+        assert invalidate_passage(db_session, passage_id) == 1
+        verify_vectors([second_id])
+        db_session.rollback()
+        verify_vectors([first_id, second_id])
+
+        assert invalidate_passage(db_session, passage_id) == 1
+        db_session.commit()
+        verify_vectors([second_id])
+
     def test_identifies_only_registered_compressed_tables(
         self, db_session, compressed_generation
     ):

@@ -42,7 +42,7 @@ describe("useParsedStl", () => {
       workers.push(worker);
       return worker;
     };
-    const view = renderHook(({ url }) => useParsedStl(url, createWorker), {
+    const view = renderHook(({ url }) => useParsedStl({ url, format: "stl" }, createWorker), {
       initialProps: { url: "blob:first" },
     });
     await vi.waitFor(() => expect(workers).toHaveLength(1));
@@ -75,7 +75,9 @@ describe("useParsedStl", () => {
     );
     const worker = new ParserWorker();
     const createWorker = () => worker;
-    const view = renderHook(() => useParsedStl("blob:source", createWorker));
+    const view = renderHook(() =>
+      useParsedStl({ url: "blob:source", format: "stl" }, createWorker),
+    );
     await vi.waitFor(() => expect(worker.onmessage).not.toBeNull());
     await act(async () => worker.complete(1));
     const result = view.result.current;

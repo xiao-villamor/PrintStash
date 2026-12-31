@@ -37,6 +37,7 @@ test.describe("Global Library search and filters", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -101,7 +102,9 @@ test.describe("Global Library search and filters", () => {
     const rail = page.getByRole("navigation", { name: "Navigation", exact: true });
     await rail.getByRole("link", { name: "Search", exact: true }).click();
     expect(new URL(page.url()).pathname).toBe("/");
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     const search = page.locator("[data-shell-panel-search]");
     await search.fill("bracket");
     await expect(
@@ -113,7 +116,9 @@ test.describe("Global Library search and filters", () => {
     ).toBeVisible();
     await expect(search).toHaveValue("bracket");
     await expect(search).toBeVisible();
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     await expect(page.getByRole("complementary", { name: "Favorites", exact: true })).toHaveCount(
       0,
     );
@@ -131,8 +136,9 @@ test.describe("Global Library search and filters", () => {
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
-    const nav = page.getByRole("navigation", { name: "Navigation", exact: true });
-    await nav.getByRole("link", { name: "Search", exact: true }).click();
+    const search = page.locator("header").getByRole("button", { name: "Search", exact: true });
+    await expect(search).toBeInViewport({ ratio: 1 });
+    await search.click();
     const input = page.locator("[data-model-search]:visible");
     await expect(input).toBeFocused();
     await input.fill("bracket");
@@ -140,7 +146,9 @@ test.describe("Global Library search and filters", () => {
       page.getByRole("heading", { name: "Matching bracket", exact: true }),
     ).toBeVisible();
     expect(new URL(page.url()).pathname).toBe("/");
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
   });
 
   test("reduced motion keeps real cards opaque, including first load", async ({ page }) => {

@@ -20,6 +20,7 @@ from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     ExternalLibrary,
     ExternalLibraryScanStatus,
+    ExternalLibraryWatchMode,
     File,
     JobKind,
     WorkPriority,
@@ -77,11 +78,17 @@ class TestScanSource:
             WorkPriority.INTERACTIVE,
         )
 
-    def test_a_scheduled_scan_is_backfill(
+    def test_a_scheduled_scan_is_backfill_when_watching_is_off(
         self, tmp_path: Path, db_session: Session
     ) -> None:
         enable_feature(db_session)
-        build_external_library(db_session, tmp_path / "nas", name="nas", enabled=True)
+        build_external_library(
+            db_session,
+            tmp_path / "nas",
+            name="nas",
+            enabled=True,
+            watch_mode=ExternalLibraryWatchMode.OFF,
+        )
 
         (item,) = SOURCE.pending(db_session, now=utcnow(), limit=10)
 

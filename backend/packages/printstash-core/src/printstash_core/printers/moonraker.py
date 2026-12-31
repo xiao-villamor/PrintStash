@@ -6,35 +6,132 @@ import asyncio
 import json
 import logging
 import math
-from collections.abc import Awaitable, Callable, Mapping
+import re
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
 from typing import Any, AsyncContextManager, Protocol, cast
-from urllib.parse import quote
 from weakref import WeakValueDictionary
 
 import httpx
-import websockets
 from websockets.exceptions import WebSocketException
 
+from ..networking.http_address import require_http_address
 from .contracts import PrinterClient, SnapshotCallback
+from .dialing import http_client, printer_websocket
+from .history import HistoryPage, LastRun
+from .material_stations import STATION_STATUS_KEY, StationTracker, StationUnread
 from .models import (
+    CHAMBER_HEATER,
+    CHAMBER_SENSOR,
     Capability,
     MachineControlConflict,
     MachineControlError,
     MoonrakerConfig,
     MotionAxis,
     PrintArtifactFormat,
+    PrintCommandFailure,
     PrinterConfig,
+    PrinterControl,
     PrinterSnapshot,
+    PrintObjects,
     ProviderCapabilities,
     ProviderError,
     ProviderId,
+    StartRefusal,
     TuningControl,
+    telemetry_counter,
 )
+from .moonraker_errors import MoonrakerError
+from .moonraker_files import GCODE_FILES_PATH, gcode_path
+from .moonraker_history import ended_runs, is_open, is_same_job, listed_jobs
+from .moonraker_lanes import LANE_NAMESPACE, LanePace
+from .moonraker_objects import (
+    EXCLUDE_OBJECT_OBJECTS,
+    PRINT_OBJECTS_QUERY,
+    ObjectCounts,
+    print_objects,
+    run_start,
+)
+from .moonraker_restarts import PrintedFileTracker, had_printed_out
+from .moonraker_runs import (
+    AnnouncedRun,
+    IdleTracker,
+    RunTracker,
+    ShutdownTracker,
+    history_start,
+    may_still_print,
+)
+from .moonraker_skipping import skip_object
+from .moonraker_spoolman import (
+    InvalidSpoolmanResponse,
+    SpoolmanComponentAbsent,
+    SpoolmanComponentState,
+    SpoolmanObservation,
+    SpoolmanUnavailable,
+    SpoolmanUnavailableReason,
+    moonraker_instance_id,
+    native_spoolman_status,
+    spoolman_component,
+)
+from .moonraker_variants import VariantStatus, has_spoolman, start_may_have_begun
+from .qidi_box import QIDI_FILAMENTS_PATH, QidiFilaments, parse_qidi_filaments
 
 
-class MoonrakerError(RuntimeError):
-    """Raised when a Moonraker request fails."""
+class _InvalidResponse(MoonrakerError):
+    code = "provider_invalid_response"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, invalid_response=True)
+
+
+class _StartOutcomeUnknown(MoonrakerError):
+    code = "dispatch_outcome_unknown"
+
+    def __init__(self) -> None:
+        super().__init__(self.code)
+
+
+class _AlreadyPrinting(MoonrakerError):
+    """Klipper refused the start because a file from its SD card is printing."""
+
+    code = StartRefusal.BUSY.value
+
+
+class _CommandInProgress(MoonrakerError):
+    code = PrintCommandFailure.IN_PROGRESS.value
+
+    def __init__(self) -> None:
+        super().__init__(self.code)
+
+
+class _CommandUnconfirmed(MoonrakerError):
+    """The command left for the printer, which has not said what came of it."""
+
+    code = PrintCommandFailure.UNCONFIRMED.value
+
+    def __init__(self) -> None:
+        super().__init__(self.code)
+
+
+class _KlipperUnavailable(MoonrakerError):
+    """Moonraker still answers, but Klipper has not come back behind it."""
+
+
+_SD_BUSY = re.compile(r"""(["'])message\1:\s*(["'])SD busy\2""")
+
+_PRE_SEND_ERRORS = (
+    httpx.PoolTimeout,
+    httpx.ConnectTimeout,
+    httpx.ConnectError,
+    httpx.ProxyError,
+    httpx.UnsupportedProtocol,
+    httpx.LocalProtocolError,
+    httpx.InvalidURL,
+)
 
 
 SUBSCRIPTIONS: dict[str, list[str] | None] = {
@@ -49,6 +146,8 @@ SUBSCRIPTIONS: dict[str, list[str] | None] = {
     "virtual_sdcard": ["progress", "file_position", "file_size"],
     "heater_bed": ["temperature", "target"],
     "extruder": ["temperature", "target", "can_extrude"],
+    CHAMBER_SENSOR: ["temperature"],
+    CHAMBER_HEATER: ["temperature"],
     "toolhead": ["position", "homed_axes", "axis_minimum", "axis_maximum", "extruder"],
     "gcode_move": [
         "gcode_position",
@@ -60,6 +159,7 @@ SUBSCRIPTIONS: dict[str, list[str] | None] = {
     "fan": ["speed"],  # Optional Klipper object; absent hardware returns no speed.
     "idle_timeout": ["state"],
     "webhooks": ["state", "state_message"],
+    **EXCLUDE_OBJECT_OBJECTS,
 }
 
 _BED_MEASUREMENT_OBJECTS = {
@@ -72,8 +172,24 @@ _BED_MEASUREMENT_OBJECTS = {
 _MEASURE_BED_COMMAND = "BED_MESH_CALIBRATE"
 _BED_MEASUREMENT_TIMEOUT = 105.0  # Probe grids commonly outlast an ordinary request.
 _BED_MEASUREMENT_READ_TIMEOUT = 5.0
+_SPOOLMAN_READ_TIMEOUT = 5.0
+_LAST_RUN_TIMEOUT = 4.5
+_PRINT_COMMAND_TIMEOUT = 120.0
+_STATION_READ_TIMEOUT = 5.0
+_LANE_READ_TIMEOUT = 2.0
+_IDLE_PING_S = 60.0
+_IDLE_CONFIRMATION_S = 30.0
+_KLIPPER_RESTART_GRACE_S = 60.0
+_LAST_RUN_HISTORY_TIMEOUT = 2.0
+_UNSEEN_END_READS = 5
+_UNSEEN_END_RETRY_S = 0.3
+_UNSEEN_END_TIMEOUT = 5.0
+_OPEN_JOB_RECHECK_S = 1.0
+_KLIPPER_NOT_READY = frozenset({"startup", "shutdown", "error"})
+_NOT_READY = "not_ready"
 _IDLE_PRINT_STATES = frozenset({"standby", "complete", "cancelled"})
-_LIVE_PRINT_STATES = _IDLE_PRINT_STATES | {"printing", "paused"}
+_UNFINISHED_PRINT_STATES = frozenset({"printing", "paused"})
+_LIVE_PRINT_STATES = _IDLE_PRINT_STATES | _UNFINISHED_PRINT_STATES
 
 # API, dispatch and provider clients are separate objects. Serialize commands
 # for the same Moonraker controller within this process, without retaining
@@ -81,6 +197,9 @@ _LIVE_PRINT_STATES = _IDLE_PRINT_STATES | {"printing", "paused"}
 _COMMAND_LOCKS: WeakValueDictionary[
     tuple[asyncio.AbstractEventLoop, str], asyncio.Lock
 ] = WeakValueDictionary()
+
+_PRINT_COMMANDS_RUNNING: dict[str, float] = {}
+"""The monotonic time until which each printer can be running a print command."""
 
 
 def _coordinate(position: tuple[int | float, ...] | None, index: int) -> int | float:
@@ -97,7 +216,7 @@ def _gcode_decimal(value: float) -> str:
 MOONRAKER_CAPABILITIES = ProviderCapabilities(
     supported=frozenset(Capability),
     accepted_print_formats=frozenset({PrintArtifactFormat.GCODE_TEXT}),
-    support_level="stable",
+    controls=frozenset({PrinterControl.SKIP_OBJECT}),
 )
 
 
@@ -116,7 +235,7 @@ HttpClientFactory = Callable[[], httpx.AsyncClient]
 def _default_websocket_connector(
     url: str, **kwargs: Any
 ) -> AsyncContextManager[_WebSocket]:
-    return cast(AsyncContextManager[_WebSocket], websockets.connect(url, **kwargs))
+    return cast(AsyncContextManager[_WebSocket], printer_websocket(url, **kwargs))
 
 
 class MoonrakerClient:
@@ -132,12 +251,14 @@ class MoonrakerClient:
         http_client_factory: HttpClientFactory | None = None,
         websocket_connector: WebSocketConnector | None = None,
         logger: logging.Logger | None = None,
+        klipper_restart_grace: float = _KLIPPER_RESTART_GRACE_S,
     ) -> None:
         self.config = config
+        self.klipper_restart_grace = klipper_restart_grace
         self.base_url = config.base_url.rstrip("/")
         self.api_key = config.api_key
         self.timeout = timeout
-        self._http_client = (http_client_factory or httpx.AsyncClient)()
+        self._http_client = (http_client_factory or http_client)()
         self._websocket_connector = websocket_connector or _default_websocket_connector
         self._logger = logger or logging.getLogger(__name__)
 
@@ -154,12 +275,14 @@ class MoonrakerClient:
         method: str,
         path: str,
         *,
-        timeout: float | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        expected_status: int | None = None,
         require_gcode_receipt: bool = False,
         **kwargs: Any,
     ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         try:
+            require_http_address(url)
             response = await self._http_client.request(
                 method,
                 url,
@@ -167,12 +290,15 @@ class MoonrakerClient:
                 timeout=self.timeout if timeout is None else timeout,
                 **kwargs,
             )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             raise MoonrakerError(f"transport error: {exc}") from exc
         if not 200 <= response.status_code < 300:
             raise MoonrakerError(
-                f"moonraker {response.status_code}: {response.text[:200]}"
+                f"moonraker {response.status_code}: {response.text[:200]}",
+                status_code=response.status_code,
             )
+        if expected_status is not None and response.status_code != expected_status:
+            raise _InvalidResponse("unexpected Moonraker response status")
         try:
             payload: object = response.json()
         except ValueError:
@@ -180,7 +306,7 @@ class MoonrakerClient:
                 raise MoonrakerError("no G-code receipt") from None
             return {"raw": response.text}
         if not isinstance(payload, dict):
-            raise MoonrakerError("invalid Moonraker response: expected a JSON object")
+            raise _InvalidResponse("invalid Moonraker response: expected a JSON object")
         if require_gcode_receipt and (
             payload.get("result") != "ok" or "error" in payload
         ):
@@ -196,6 +322,76 @@ class MoonrakerClient:
     async def server_config(self) -> dict[str, Any]:
         return await self._request("GET", "/server/config")
 
+    async def inspect_spoolman(self) -> SpoolmanObservation:
+        """Read current tracking evidence for this controller within one deadline."""
+        try:
+            async with asyncio.timeout(min(self.timeout, _SPOOLMAN_READ_TIMEOUT)):
+                return await self._inspect_spoolman()
+        except TimeoutError:
+            reason = SpoolmanUnavailableReason.TIMEOUT
+        except (InvalidSpoolmanResponse, MoonrakerError) as error:
+            if isinstance(error, InvalidSpoolmanResponse) or error.invalid_response:
+                reason = SpoolmanUnavailableReason.INVALID_RESPONSE
+            elif error.status_code in (401, 403):
+                reason = SpoolmanUnavailableReason.ACCESS_DENIED
+            elif error.status_code is not None:
+                reason = SpoolmanUnavailableReason.HTTP_ERROR
+            elif isinstance(error.__cause__, httpx.TimeoutException):
+                reason = SpoolmanUnavailableReason.TIMEOUT
+            else:
+                reason = SpoolmanUnavailableReason.TRANSPORT_ERROR
+        return SpoolmanUnavailable(datetime.now(UTC), reason)
+
+    async def _inspect_spoolman(self) -> SpoolmanObservation:
+        inventory = await self._request("GET", "/server/info", follow_redirects=False)
+        component = spoolman_component(inventory)
+        if component is SpoolmanComponentState.FAILED:
+            return SpoolmanUnavailable(
+                datetime.now(UTC), SpoolmanUnavailableReason.COMPONENT_FAILED
+            )
+        if component is SpoolmanComponentState.INCONSISTENT:
+            return SpoolmanUnavailable(
+                datetime.now(UTC), SpoolmanUnavailableReason.INCONSISTENT_COMPONENT
+            )
+        listed = component is SpoolmanComponentState.LOADED
+        try:
+            status = await self._request(
+                "GET", "/server/spoolman/status", follow_redirects=False
+            )
+        except MoonrakerError as error:
+            if error.status_code != 404:
+                raise
+            if listed:
+                return SpoolmanUnavailable(
+                    datetime.now(UTC), SpoolmanUnavailableReason.INCONSISTENT_COMPONENT
+                )
+        else:
+            if not listed:
+                return SpoolmanUnavailable(
+                    datetime.now(UTC), SpoolmanUnavailableReason.INCONSISTENT_COMPONENT
+                )
+            # An empty queue can also mean Moonraker has started a delivery.
+            return native_spoolman_status(status, datetime.now(UTC))
+
+        # A missing status route only corroborates a validated component inventory.
+        try:
+            identity = await self._request(
+                "GET",
+                "/server/database/item",
+                params={"namespace": "moonraker", "key": "instance_id"},
+                follow_redirects=False,
+            )
+        except MoonrakerError as error:
+            if error.status_code != 404:
+                raise
+            return SpoolmanUnavailable(
+                datetime.now(UTC),
+                SpoolmanUnavailableReason.INSTANCE_IDENTITY_UNAVAILABLE,
+            )
+        return SpoolmanComponentAbsent(
+            datetime.now(UTC), moonraker_instance_id(identity)
+        )
+
     async def _query_objects(
         self, objects: dict[str, list[str] | None]
     ) -> dict[str, Any]:
@@ -205,32 +401,161 @@ class MoonrakerClient:
         )
         return await self._request("GET", f"/printer/objects/query?{params}")
 
-    async def query_status(self) -> dict[str, Any]:
-        status = await self._query_objects(SUBSCRIPTIONS)
+    async def _active_spool_id(self) -> object:
+        if not has_spoolman(self.config.variant):
+            return None
         try:
             spool = await self._request("GET", "/server/spoolman/spool_id")
         except MoonrakerError:
-            spool_id = None
-        else:
-            result = spool.get("result")
-            spool_id = result.get("spool_id") if isinstance(result, Mapping) else result
-        material_slots = self._spoolman_material_slots(spool_id)
+            return None
+        result = spool.get("result")
+        return result.get("spool_id") if isinstance(result, Mapping) else result
+
+    async def query_status(self) -> dict[str, Any]:
+        variant = VariantStatus(self.config.variant)
+        status = await self._query_objects(variant.objects(SUBSCRIPTIONS))
+        material_slots = self.spoolman_material_slots(await self._active_spool_id())
         status_result = status.get("result")
         if isinstance(status_result, dict) and isinstance(
             status_result.get("status"), dict
         ):
-            status_result["status"]["material_slots"] = material_slots
+            live_status = variant.normalize(
+                ObjectCounts().reduce(ShutdownTracker().read(status_result["status"]))
+            )
+            status_result["status"] = live_status
+            live_status["material_slots"] = material_slots
+            live_status[STATION_STATUS_KEY] = StationUnread()
+            tracker = RunTracker()
+            tracker.observe_status(live_status)
+            if tracker.has_file:
+                tracker.observe_history_job(await self.latest_history_job())
+            run = tracker.changed()
+            print_stats = live_status.get("print_stats")
+            if run is not None and isinstance(print_stats, dict):
+                print_stats.update(run)
         return status
 
+    async def _shown_print(self) -> tuple[str | None, str | None]:
+        """The state and file Klipper shows now, each None when it is missing.
+
+        ``print_stats`` keeps its last state while Klipper is not ready, and a
+        failed print shares the word "error" with a Klipper that did not start,
+        so the state is then a word of its own.
+        """
+        status = await self._query_objects(
+            {"print_stats": ["state", "filename"], "webhooks": ["state"]}
+        )
+        result = status.get("result")
+        objects = result.get("status") if isinstance(result, Mapping) else None
+        shown = objects if isinstance(objects, Mapping) else {}
+        stats = shown.get("print_stats")
+        stats = stats if isinstance(stats, Mapping) else {}
+        webhooks = shown.get("webhooks")
+        webhooks = webhooks if isinstance(webhooks, Mapping) else {}
+        state, filename = stats.get("state"), stats.get("filename")
+        if webhooks.get("state") in _KLIPPER_NOT_READY:
+            state = _NOT_READY
+        return (
+            state.lower() if isinstance(state, str) and state else None,
+            filename if isinstance(filename, str) and filename else None,
+        )
+
+    async def _prints_another_file(self, remote_filename: str) -> bool:
+        """Whether Klipper is certainly busy with a file that is not this one.
+
+        "SD busy" alone proves nothing: a user's macro around
+        ``SDCARD_PRINT_FILE`` can start this file and have its own ``M24``
+        refused. Klipper finds files whatever their case and leading slash.
+        """
+        try:
+            state, filename = await self._shown_print()
+        except MoonrakerError:
+            return False
+        if state not in _UNFINISHED_PRINT_STATES or filename is None:
+            return False
+        ours, shown = (
+            name.lstrip("/").casefold() for name in (remote_filename, filename)
+        )
+        return ours != shown
+
+    async def _may_print(self, filename: object) -> bool:
+        """Whether Klipper shows this file unfinished, or does not say."""
+        try:
+            state, shown = await self._shown_print()
+        except MoonrakerError:
+            return True
+        return state in _UNFINISHED_PRINT_STATES and shown in (None, filename)
+
+    async def last_run(self) -> LastRun:
+        """The newest history job, whatever Klipper's own status still shows.
+
+        Restarting Klipper empties ``print_stats``, so the status alone can
+        lose the previous run while the history keeps it. The state also
+        decides whether a start is allowed, so a slow history never costs it:
+        a print that refuses the start is answered without its history, and
+        otherwise the history gets only what is left of the whole answer.
+        """
+        answer_by = asyncio.get_running_loop().time() + _LAST_RUN_TIMEOUT
+        state, filename = await self._shown_print()
+        if state in _UNFINISHED_PRINT_STATES:
+            return LastRun(state=state, filename=filename)
+        now = asyncio.get_running_loop().time()
+        try:
+            async with asyncio.timeout_at(
+                min(now + _LAST_RUN_HISTORY_TIMEOUT, answer_by)
+            ):
+                data = await self._request(
+                    "GET",
+                    "/server/history/list",
+                    params={"limit": 1, "order": "desc"},
+                )
+        except MoonrakerError, TimeoutError:
+            data = {}
+        listing = data.get("result")
+        jobs = listing.get("jobs") if isinstance(listing, Mapping) else None
+        job = jobs[0] if isinstance(jobs, list) and jobs else None
+        job_id = job.get("job_id") if isinstance(job, Mapping) else None
+        return LastRun(
+            state=state,
+            filename=filename,
+            run_id=str(job_id) if job_id not in (None, "") else None,
+            started_at=history_start(job) if isinstance(job, Mapping) else None,
+            history_empty=isinstance(jobs, list) and not jobs,
+        )
+
+    async def latest_history_job(self) -> Mapping[str, Any] | None:
+        """The newest history job, or None when history is unavailable.
+
+        Moonraker's history component is optional; live status must not
+        depend on it.
+        """
+        try:
+            data = await self._request(
+                "GET",
+                "/server/history/list",
+                params={"limit": 1, "order": "desc"},
+            )
+        except MoonrakerError:
+            return None
+        result = data.get("result")
+        jobs = result.get("jobs") if isinstance(result, Mapping) else None
+        if isinstance(jobs, list) and jobs and isinstance(jobs[0], Mapping):
+            return jobs[0]
+        return None
+
     @staticmethod
-    def _spoolman_material_slots(spool_id: object) -> list[dict[str, Any]]:
-        if isinstance(spool_id, bool):
+    def spoolman_material_slots(spool_id: object) -> list[dict[str, Any]]:
+        if isinstance(spool_id, bool) or (
+            isinstance(spool_id, float) and not spool_id.is_integer()
+        ):
             spool_id = None
         try:
             normalized = (
                 int(spool_id) if isinstance(spool_id, (str, int, float)) else None
             )
         except TypeError, ValueError:
+            normalized = None
+        if normalized is not None and normalized <= 0:
             normalized = None
         return [
             {
@@ -243,7 +568,12 @@ class MoonrakerClient:
         ]
 
     async def query_snapshot(self) -> PrinterSnapshot:
-        return PrinterSnapshot.from_legacy_payload(await self.query_status())
+        report = await self.query_status()
+        result = report.get("result")
+        status = result.get("status") if isinstance(result, dict) else None
+        if isinstance(status, dict):
+            status.pop(STATION_STATUS_KEY, None)
+        return PrinterSnapshot.from_legacy_payload(report)
 
     async def query_configfile(self) -> dict[str, Any]:
         return await self._request("GET", "/printer/objects/query?configfile")
@@ -252,18 +582,30 @@ class MoonrakerClient:
         return await self.query_configfile()
 
     async def list_gcode_files(self) -> dict[str, Any]:
-        return await self._request("GET", "/server/files/list?root=gcodes")
+        return await self._request("GET", GCODE_FILES_PATH)
 
     async def list_files(self) -> list[Mapping[str, Any]]:
-        body = await self.list_gcode_files()
-        result = body.get("result", [])
-        return cast(list[Mapping[str, Any]], result) if isinstance(result, list) else []
+        body = await self._request("GET", GCODE_FILES_PATH, expected_status=200)
+        result = body.get("result")
+        if "error" in body or not isinstance(result, list):
+            raise _InvalidResponse("invalid Moonraker file listing")
+        for entry in result:
+            path = entry.get("path") if isinstance(entry, dict) else None
+            if not isinstance(path, str) or not path.strip().lstrip("/").strip():
+                raise _InvalidResponse("invalid Moonraker file entry")
+        return result
 
     async def delete_gcode_file(self, remote_filename: str) -> dict[str, Any]:
-        encoded = "/".join(quote(part, safe="") for part in remote_filename.split("/"))
-        return await self._request(
-            "DELETE",
-            "/server/files/gcodes/" + encoded.lstrip("/"),
+        return await self._request("DELETE", gcode_path(remote_filename))
+
+    async def had_printed_out(self, file: PrintedFileTracker) -> bool:
+        """Whether the print that Klipper left behind had nothing more to print."""
+        rest = file.rest()
+        return rest is not None and await had_printed_out(
+            rest,
+            self._http_client,
+            self.base_url + gcode_path(rest.filename),
+            self._headers(),
         )
 
     async def delete_file(self, remote_filename: str) -> dict[str, Any]:
@@ -281,6 +623,7 @@ class MoonrakerClient:
         with local_path.open("rb") as handle:
             files = {"file": (remote_filename, handle, "application/octet-stream")}
             try:
+                require_http_address(url)
                 response = await self._http_client.post(
                     url,
                     headers=self._headers(),
@@ -288,7 +631,7 @@ class MoonrakerClient:
                     files=files,
                     timeout=None,
                 )
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
                 raise MoonrakerError(f"upload transport error: {exc}") from exc
         if not 200 <= response.status_code < 300:
             raise MoonrakerError(
@@ -300,35 +643,94 @@ class MoonrakerClient:
         return await self.upload_gcode(local_path, remote_filename, start_print=False)
 
     async def start_print(self, remote_filename: str) -> dict[str, Any]:
+        if self._print_command_running():
+            raise _AlreadyPrinting(StartRefusal.BUSY.value)
         async with self._command_lock():
-            return await self._request(
-                "POST", "/printer/print/start", params={"filename": remote_filename}
-            )
+            try:
+                receipt = await self._request(
+                    "POST", "/printer/print/start", params={"filename": remote_filename}
+                )
+            except MoonrakerError as error:
+                if isinstance(error.__cause__, _PRE_SEND_ERRORS):
+                    raise
+                if start_may_have_begun(self.config.variant, error.status_code):
+                    raise _StartOutcomeUnknown() from error
+                if error.status_code == 400 and _SD_BUSY.search(str(error)):
+                    if await self._prints_another_file(remote_filename):
+                        raise _AlreadyPrinting(str(error), status_code=400) from error
+                    raise _StartOutcomeUnknown() from error
+                if error.status_code is not None and error.status_code < 500:
+                    raise
+                raise _StartOutcomeUnknown() from error
+            # An ambiguous reply can arrive after Klipper accepted the start.
+            if receipt.get("result") != "ok" or "error" in receipt:
+                raise _StartOutcomeUnknown()
+            return receipt
 
     async def start(self, remote_filename: str) -> dict[str, Any]:
         return await self.start_print(remote_filename)
 
     async def pause_print(self) -> dict[str, Any]:
-        return await self._request("POST", "/printer/print/pause")
+        return await self._print_command("/printer/print/pause")
 
     async def pause(self) -> dict[str, Any]:
         return await self.pause_print()
 
     async def resume_print(self) -> dict[str, Any]:
-        async with self._command_lock():
-            return await self._request("POST", "/printer/print/resume")
+        return await self._print_command("/printer/print/resume")
 
     async def resume(self) -> dict[str, Any]:
         return await self.resume_print()
 
     async def cancel_print(self) -> dict[str, Any]:
-        return await self._request("POST", "/printer/print/cancel")
+        return await self._print_command("/printer/print/cancel")
 
     async def cancel(self) -> dict[str, Any]:
         return await self.cancel_print()
 
-    async def run_gcode(self, script: str) -> dict[str, Any]:
+    async def _print_command(self, path: str) -> dict[str, Any]:
+        """Send one command that Moonraker answers when its macro has ended.
+
+        The macro goes on when the caller stops waiting for it, so the printer
+        stays taken for as long as an answer would have been awaited.
+        """
+        if self._print_command_running():
+            raise _CommandInProgress()
+        _PRINT_COMMANDS_RUNNING[self.base_url] = math.inf
+        answer_due = running_until = 0.0
+        try:
+            async with self._command_lock():
+                answer_due = time.monotonic() + _PRINT_COMMAND_TIMEOUT
+                return await self._request(
+                    "POST",
+                    path,
+                    timeout=httpx.Timeout(self.timeout, read=_PRINT_COMMAND_TIMEOUT),
+                )
+        except MoonrakerError as error:
+            if isinstance(error.__cause__, _PRE_SEND_ERRORS):
+                raise
+            if error.status_code is not None and error.status_code < 500:
+                raise
+            raise _CommandUnconfirmed() from error
+        except asyncio.CancelledError:
+            running_until = answer_due
+            raise
+        finally:
+            _PRINT_COMMANDS_RUNNING[self.base_url] = running_until
+
+    def _print_command_running(self) -> bool:
+        return time.monotonic() < _PRINT_COMMANDS_RUNNING.get(self.base_url, 0.0)
+
+    @asynccontextmanager
+    async def _control(self) -> AsyncGenerator[None]:
+        """Take this printer's turn, unless a print command would hold it up."""
+        if self._print_command_running():
+            raise _CommandInProgress()
         async with self._command_lock():
+            yield
+
+    async def run_gcode(self, script: str) -> dict[str, Any]:
+        async with self._control():
             return await self._send_gcode(script)
 
     async def _send_gcode(
@@ -350,9 +752,12 @@ class MoonrakerClient:
         return lock
 
     async def _machine_state(self, *, idle: bool) -> PrinterSnapshot:
-        return self._validate_machine_state(
-            await self._query_objects(SUBSCRIPTIONS), idle=idle
-        )
+        variant = VariantStatus(self.config.variant)
+        report = await self._query_objects(variant.objects(SUBSCRIPTIONS))
+        result = report.get("result")
+        if isinstance(result, dict) and isinstance(result.get("status"), dict):
+            result["status"] = variant.normalize(result["status"])
+        return self._validate_machine_state(report, idle=idle)
 
     @staticmethod
     def _validate_machine_state(
@@ -382,7 +787,7 @@ class MoonrakerClient:
             raise MachineControlError(MachineControlConflict.UNAVAILABLE)
 
     async def home(self, axes: tuple[MotionAxis, ...]) -> dict[str, Any]:
-        async with self._command_lock():
+        async with self._control():
             snapshot = await self._machine_state(idle=True)
             self._require_idle_motion(snapshot)
             script = " ".join(("G28", *(axis.value.upper() for axis in axes)))
@@ -393,7 +798,7 @@ class MoonrakerClient:
             raise ValueError(
                 "Jog distance must be between 0.1 and 10 mm in either direction"
             )
-        async with self._command_lock():
+        async with self._control():
             snapshot = await self._machine_state(idle=True)
             if snapshot.homed_axes is None:
                 raise MachineControlError(MachineControlConflict.UNAVAILABLE)
@@ -431,7 +836,7 @@ class MoonrakerClient:
             raise ValueError(
                 "Extrusion distance must be between 0.1 and 50 mm in either direction"
             )
-        async with self._command_lock():
+        async with self._control():
             snapshot = await self._machine_state(idle=True)
             extruder = snapshot.extruder
             if (
@@ -479,7 +884,7 @@ class MoonrakerClient:
                 raise ValueError("Fan percentage must be between 0 and 100")
         elif not 50 <= percent <= 150:
             raise ValueError("Print override percentage must be between 50 and 150")
-        async with self._command_lock():
+        async with self._control():
             snapshot = await self._machine_state(idle=False)
             if control is TuningControl.FAN:
                 if snapshot.fan_speed is None or not 0 <= snapshot.fan_speed <= 1:
@@ -495,15 +900,92 @@ class MoonrakerClient:
                 raise MachineControlError(MachineControlConflict.UNAVAILABLE)
             return await self._send_gcode(f"{command} S{_gcode_decimal(percent)}")
 
+    async def print_objects(self) -> PrintObjects:
+        """The objects of the current print, as Klipper shows them now."""
+        report = await self._query_objects(PRINT_OBJECTS_QUERY)
+        snapshot = self._validate_machine_state(report, idle=False)
+        if snapshot.state not in _UNFINISHED_PRINT_STATES:
+            raise MachineControlError(MachineControlConflict.NOT_PRINTING)
+        filename = snapshot.print.filename
+        if not filename:
+            raise MachineControlError(MachineControlConflict.UNAVAILABLE)
+        reading = report["result"]["status"].get("exclude_object")
+        return PrintObjects(
+            filename, print_objects(reading), run_start(snapshot.print.total_duration)
+        )
+
+    async def skip_object(
+        self, name: str, filename: str, started_at: datetime | None
+    ) -> dict[str, Any]:
+        """Leave out one object of one run of ``filename``, which is final."""
+        async with self._command_lock():
+            return await skip_object(
+                self.base_url,
+                name,
+                filename,
+                started_at,
+                read=self.print_objects,
+                send=self._send_gcode,
+                logger=self._logger,
+            )
+
     async def emergency_stop(self) -> dict[str, Any]:
         return await self._request("POST", "/printer/emergency_stop")
 
-    async def get_print_history(self, limit: int = 50) -> list[dict[str, Any]]:
-        data = await self._request(
-            "GET", "/server/history/list", params={"limit": limit}
+    async def print_history(self, *, since: datetime | None, limit: int) -> HistoryPage:
+        """Finished runs that started after ``since``, oldest first.
+
+        The newest job is left out while its print may still go on.
+        """
+        if limit <= 0:
+            raise ValueError("history limit must be positive")
+        params: dict[str, Any] = {"limit": limit, "order": "asc"}
+        if since is not None:
+            params["since"] = since.timestamp()
+        data = await self._request("GET", "/server/history/list", params=params)
+        jobs = listed_jobs(data)
+        complete = len(jobs) < limit
+        if jobs and await self._may_go_on(jobs[-1], newest=complete):
+            jobs = jobs[:-1]
+        return HistoryPage(
+            runs=ended_runs(jobs),
+            complete=complete,
+            total_runs=await self._total_jobs(),
         )
-        jobs = data.get("result", {}).get("jobs", [])
-        return cast(list[dict[str, Any]], jobs)
+
+    async def _may_go_on(self, job: Mapping[str, Any], *, newest: bool) -> bool:
+        """Whether the print of the last job on a page may not be over.
+
+        A print outlives a Moonraker that restarts, but its history job does not.
+        An open job is over once Klipper rests and Moonraker, which closes it a
+        moment later, has not done so.
+        """
+        if may_still_print(job):
+            return await self._may_print(job.get("filename"))
+        if not is_open(job):
+            return False
+        latest = await self.latest_history_job()
+        if latest is not None and not is_same_job(job, latest):
+            return newest
+        try:
+            state, _ = await self._shown_print()
+        except MoonrakerError:
+            return True
+        if state != "standby":
+            return True
+        await asyncio.sleep(_OPEN_JOB_RECHECK_S)
+        latest = await self.latest_history_job()
+        return latest is None or not (is_same_job(job, latest) and is_open(latest))
+
+    async def _total_jobs(self) -> int | None:
+        try:
+            data = await self._request("GET", "/server/history/totals")
+        except MoonrakerError:
+            return None
+        result = data.get("result")
+        totals = result.get("job_totals") if isinstance(result, Mapping) else None
+        total = totals.get("total_jobs") if isinstance(totals, Mapping) else None
+        return telemetry_counter(total) if isinstance(total, (int, float)) else None
 
     def _ws_url(self) -> str:
         if self.base_url.startswith("https://"):
@@ -521,9 +1003,13 @@ class MoonrakerClient:
     ) -> None:
         """Subscribe to flat status updates, preserving the legacy callback shape."""
 
+        try:
+            require_http_address(self.base_url)
+        except httpx.InvalidURL as exc:
+            raise MoonrakerError(f"transport error: {exc}") from exc
         url = self._ws_url()
         backoff = 1.0
-        request_id = 0
+        request_ids = count(1)
 
         while True:
             if stop_event is not None and stop_event.is_set():
@@ -534,7 +1020,7 @@ class MoonrakerClient:
                     url, max_size=8 * 1024 * 1024
                 ) as websocket:
                     if self.api_key:
-                        request_id += 1
+                        request_id = next(request_ids)
                         identify_payload = {
                             "jsonrpc": "2.0",
                             "method": "server.connection.identify",
@@ -548,12 +1034,8 @@ class MoonrakerClient:
                             "id": request_id,
                         }
                         await websocket.send(json.dumps(identify_payload))
-                        identify_raw = await asyncio.wait_for(
-                            websocket.recv(), timeout=self.timeout
-                        )
-                        identify_response = cast(
-                            dict[str, Any], json.loads(identify_raw)
-                        )
+                        async with asyncio.timeout(self.timeout):
+                            identify_response = await _next_reply(websocket)
                         if (
                             identify_response.get("id") != request_id
                             or "error" in identify_response
@@ -568,21 +1050,20 @@ class MoonrakerClient:
                                 f"moonraker websocket authentication failed: {detail}"
                             )
 
-                    request_id += 1
-                    subscribe_payload = {
-                        "jsonrpc": "2.0",
-                        "method": "printer.objects.subscribe",
-                        "params": {"objects": SUBSCRIPTIONS},
-                        "id": request_id,
-                    }
-                    await websocket.send(json.dumps(subscribe_payload))
+                    subscription = _StatusSubscription(
+                        self, websocket, on_status, request_ids
+                    )
+                    await subscription.request()
                     backoff = 1.0
 
                     while True:
                         if stop_event is not None and stop_event.is_set():
                             return
+                        patience = subscription.patience()
                         try:
-                            raw = await asyncio.wait_for(websocket.recv(), timeout=60.0)
+                            raw = await asyncio.wait_for(
+                                websocket.recv(), timeout=patience
+                            )
                         except asyncio.TimeoutError:
                             await websocket.ping()
                             # Python 3.12 reimplemented `asyncio.wait_for` to
@@ -598,42 +1079,11 @@ class MoonrakerClient:
                             message = cast(dict[str, Any], json.loads(raw))
                         except ValueError:
                             continue
-
-                        if message.get("id") == request_id and "result" in message:
-                            result = message["result"]
-                            status = (
-                                result.get("status", {})
-                                if isinstance(result, Mapping)
-                                else {}
-                            )
-                            if status:
-                                await on_status(dict(status))
-                            continue
-
-                        if message.get("method") == "notify_status_update":
-                            params = message.get("params") or []
-                            if isinstance(params, list) and params:
-                                status = params[0]
-                                if isinstance(status, Mapping):
-                                    await on_status(dict(status))
-                            continue
-                        if message.get("method") == "notify_active_spool_set":
-                            params = message.get("params") or []
-                            spool_id = (
-                                params[0]
-                                if isinstance(params, list) and params
-                                else None
-                            )
-                            await on_status(
-                                {
-                                    "material_slots": self._spoolman_material_slots(
-                                        spool_id
-                                    )
-                                }
-                            )
-                            continue
-            except (WebSocketException, OSError) as exc:
+                        await subscription.receive(message)
+            except (WebSocketException, OSError, _KlipperUnavailable) as exc:
                 if not reconnect:
+                    if isinstance(exc, _KlipperUnavailable):
+                        raise
                     raise MoonrakerError("moonraker websocket disconnected") from exc
                 self._logger.warning(
                     "moonraker ws error (%s); reconnect in %.1fs", exc, backoff
@@ -663,6 +1113,52 @@ class MoonrakerClient:
 
     async def printer_objects(self) -> dict[str, Any]:
         return await self._request("GET", "/printer/objects/list")
+
+    async def listed_objects(self) -> list[str] | None:
+        """The names of the printer's Klipper objects, or None when unavailable."""
+        try:
+            data = await self._request(
+                "GET", "/printer/objects/list", timeout=_STATION_READ_TIMEOUT
+            )
+        except MoonrakerError:
+            return None
+        result = data.get("result")
+        objects = result.get("objects") if isinstance(result, Mapping) else None
+        if not isinstance(objects, list):
+            return None
+        return [name for name in objects if isinstance(name, str)]
+
+    async def qidi_filaments(self) -> QidiFilaments | None:
+        """What the numbers saved for a QIDI Box slot stand for, if it says."""
+        try:
+            data = await self._request(
+                "GET", QIDI_FILAMENTS_PATH, timeout=_STATION_READ_TIMEOUT
+            )
+        except MoonrakerError:
+            return None
+        text = data.get("raw")
+        return parse_qidi_filaments(text) if isinstance(text, str) else None
+
+    async def lane_data(self) -> object | None:
+        """The ``lane_data`` namespace as written, or None when nobody wrote it.
+
+        A live subscription waits for this reading, so it gives up early.
+        """
+        try:
+            data = await self._request(
+                "GET",
+                "/server/database/item",
+                params={"namespace": LANE_NAMESPACE},
+                timeout=_LANE_READ_TIMEOUT,
+            )
+        except MoonrakerError as error:
+            if error.status_code != 404:
+                raise
+            return None
+        result = data.get("result")
+        if not isinstance(result, Mapping) or "value" not in result:
+            raise _InvalidResponse("invalid Moonraker database response")
+        return result["value"]
 
     async def temperature_store(self) -> dict[str, Any]:
         return await self._request("GET", "/server/temperature_store")
@@ -704,7 +1200,7 @@ class MoonrakerClient:
 
     async def measure_bed(self) -> dict[str, Any]:
         lock = self._command_lock()
-        if lock.locked():
+        if lock.locked() or self._print_command_running():
             raise MachineControlError(MachineControlConflict.BUSY)
         async with lock:
             try:
@@ -755,9 +1251,220 @@ class MoonrakerClient:
         stop_event: asyncio.Event | None = None,
     ) -> None:
         async def convert(status: dict[str, Any]) -> None:
+            status.pop(STATION_STATUS_KEY, None)
             await on_snapshot(PrinterSnapshot.from_legacy_payload(status))
 
         await self.subscribe(convert, stop_event=stop_event)
+
+
+async def _next_reply(websocket: _WebSocket) -> dict[str, Any]:
+    """The next message that answers a request, past the notifications before it."""
+    while True:
+        message = cast(dict[str, Any], json.loads(await websocket.recv()))
+        if "method" not in message:
+            return message
+
+
+class _StatusSubscription:
+    """One connection's status subscription, renewed when Klipper restarts.
+
+    Moonraker drops every subscription when Klipper disconnects but keeps the
+    WebSocket open, and announces when Klipper is ready to be asked again. The
+    run tracker outlives the restart so the next report retracts the old run.
+    """
+
+    def __init__(
+        self,
+        client: MoonrakerClient,
+        websocket: _WebSocket,
+        on_status: Callable[[dict[str, Any]], Awaitable[None]],
+        request_ids: Iterator[int],
+    ) -> None:
+        self._client = client
+        self._websocket = websocket
+        self._on_status = on_status
+        self._request_ids = request_ids
+        self._request_id = 0
+        self._runs = RunTracker()
+        self._variant = VariantStatus(client.config.variant)
+        self._objects = ObjectCounts()
+        self._shutdown = ShutdownTracker()
+        self._file = PrintedFileTracker()
+        self._idle = IdleTracker()
+        self._station = StationTracker()
+        self._lane_pace = LanePace()
+        self._outage: tuple[str, float] | None = None
+
+    async def request(self) -> None:
+        self._outage = None
+        self._variant = VariantStatus(self._client.config.variant)
+        self._objects = ObjectCounts()
+        self._shutdown = ShutdownTracker()
+        self._file = PrintedFileTracker()
+        self._idle = IdleTracker()
+        self._station.announce(await self._client.listed_objects())
+        if self._station.may_have_qidi_box:
+            self._station.qidi_filaments = await self._client.qidi_filaments()
+        self._lane_pace = LanePace()
+        if self._station.reads_lanes:
+            await self._read_lanes()
+        self._request_id = next(self._request_ids)
+        await self._websocket.send(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "printer.objects.subscribe",
+                    "params": {
+                        "objects": {
+                            **self._variant.objects(SUBSCRIPTIONS),
+                            **self._station.objects,
+                        }
+                    },
+                    "id": self._request_id,
+                }
+            )
+        )
+
+    def patience(self) -> float:
+        """How long to wait for a message; raises once Klipper stayed away too long."""
+        if self._outage is None:
+            return _IDLE_PING_S
+        reason, deadline = self._outage
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise _KlipperUnavailable(f"klipper unavailable: {reason}")
+        return min(remaining, _IDLE_PING_S)
+
+    async def receive(self, message: Mapping[str, Any]) -> None:
+        if message.get("id") == self._request_id:
+            await self._receive_reply(message)
+            return
+        params = message.get("params")
+        first = params[0] if isinstance(params, list) and params else None
+        match message.get("method"):
+            case "notify_status_update":
+                if isinstance(first, Mapping):
+                    status = self._shutdown.read(first)
+                    self._file.observe(status)
+                    await self._report_unseen_end(status)
+                    self._runs.observe_status(status)
+                    await self._report(status)
+            case "notify_history_changed":
+                if isinstance(first, Mapping):
+                    self._runs.observe_history_job(first.get("job"))
+                    run = self._runs.changed()
+                    if run is not None:
+                        await self._on_status({"print_stats": run})
+            case "notify_active_spool_set":
+                slots = self._client.spoolman_material_slots(first)
+                await self._on_status({"material_slots": slots})
+            case "notify_klippy_disconnected":
+                self._begin_outage("disconnected")
+                await self._report_printed_out()
+            case "notify_klippy_ready":
+                await self.request()
+            case _:
+                pass
+
+    async def _receive_reply(self, message: Mapping[str, Any]) -> None:
+        if "error" in message:
+            error = message["error"]
+            detail = error.get("message") if isinstance(error, Mapping) else None
+            self._begin_outage(str(detail or "subscription refused"))
+            return
+        result = message.get("result")
+        status = result.get("status") if isinstance(result, Mapping) else None
+        if not isinstance(status, Mapping) or not status:
+            return
+        status = self._shutdown.read(status)
+        self._file.observe(status)
+        self._runs.observe_status(status)
+        if self._runs.has_file:
+            self._runs.observe_history_job(await self._client.latest_history_job())
+        await self._report(status)
+
+    async def _report_printed_out(self) -> None:
+        """Say that a print ended when its own last lines restarted Klipper."""
+        if not await self._client.had_printed_out(self._file):
+            return
+        ended = {
+            "print_stats": {"state": "complete"},
+            "virtual_sdcard": {"progress": 1.0},
+        }
+        self._file.observe(ended)
+        self._runs.observe_status(ended)
+        await self._report(ended)
+
+    async def _report_unseen_end(self, status: Mapping[str, Any]) -> None:
+        """Say how a print ended when the macro that ended it also cleared it.
+
+        Klipper reports only its last state, so the end is in the history alone,
+        and Moonraker closes that job a moment after it sends this delta.
+        """
+        run = self._runs.lost_run(status)
+        if run is None:
+            return
+        try:
+            async with asyncio.timeout(_UNSEEN_END_TIMEOUT):
+                state = await self._ending_in_history(run)
+        except TimeoutError:
+            return
+        if state is not None:
+            await self._on_status({"print_stats": {"state": state}})
+
+    async def _ending_in_history(self, run: AnnouncedRun) -> str | None:
+        for attempt in range(_UNSEEN_END_READS):
+            if attempt:
+                await asyncio.sleep(_UNSEEN_END_RETRY_S)
+            job = await self._client.latest_history_job()
+            if job is None:
+                return None
+            if (state := run.ending_in(job)) is not None:
+                return state
+        return None
+
+    async def _read_lanes(self) -> None:
+        try:
+            reading = self._station.hear_lanes(await self._client.lane_data())
+        except MoonrakerError:
+            reading = self._station.lose_lanes()
+        self._lane_pace.read(asyncio.get_running_loop().time(), reading)
+
+    async def _report(self, status: Mapping[str, Any]) -> None:
+        now = asyncio.get_running_loop().time()
+        status = self._idle.confirm(status, now, every=_IDLE_CONFIRMATION_S)
+        shared = self._objects.reduce(status)
+        self._lane_pace.observe(status, now)
+        if self._station.reads_lanes and self._lane_pace.due(now):
+            await self._read_lanes()
+        await self._on_status(
+            _subscription_status(
+                self._station.absorb(shared), self._runs, self._variant
+            )
+        )
+
+    def _begin_outage(self, reason: str) -> None:
+        if self._outage is None:
+            deadline = (
+                asyncio.get_running_loop().time() + self._client.klipper_restart_grace
+            )
+            self._outage = (reason, deadline)
+
+
+def _subscription_status(
+    frame: Mapping[str, Any], runs: RunTracker, variant: VariantStatus
+) -> dict[str, Any]:
+    """Attach a changed run identity to the status delta it belongs to."""
+    status = variant.normalize(dict(frame))
+    run = runs.changed()
+    if run is None:
+        return status
+    print_stats = status.get("print_stats")
+    status["print_stats"] = {
+        **(dict(print_stats) if isinstance(print_stats, Mapping) else {}),
+        **run,
+    }
+    return status
 
 
 class MoonrakerFactory:

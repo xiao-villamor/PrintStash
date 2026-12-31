@@ -23,15 +23,19 @@ import app.bootstrap.work as work_bootstrap
 from app.core.config import ProcessRole, _overlay, settings
 from app.core.time import utcnow
 from app.db.models import (
+    FileType,
     Job,
     JobKind,
     JobState,
     LaneName,
+    PrinterStatus,
     ReconcileCursor,
     WorkExecutor,
     WorkLaneOverride,
     WorkPriority,
 )
+from app.db.stored_ids import stored_id
+from app.modules.printing import fleet
 from app.modules.work import catalog as catalog_module
 from app.modules.work import executors, fences
 from app.modules.work.catalog import WorkCatalog
@@ -43,6 +47,7 @@ from app.modules.work.contracts import (
     PassSubmission,
 )
 from app.modules.work.jobs import jobs
+from tests.factories import build_history_sync, build_printer
 
 POSTGRES = "postgresql://printstash:secret@db/printstash"
 # Every test binds the inline engine through this seam; these tests need the
@@ -105,6 +110,45 @@ class TestDefinitions:
         names = {definition.name for definition in work_bootstrap.definitions()}
 
         assert not any(name.startswith("similarity.") for name in names)
+
+    def test_discovery_statement_counts_are_independent_of_history(
+        self, db_session, make_model, make_file, make_job, sql_statements
+    ):
+        now = utcnow()
+        sources = {
+            d.name: d.source
+            for d in work_bootstrap.definitions()
+            if d.source is not None
+        }
+        counts = {}
+        for i in range(16):
+            model = make_model(f"Fixture {i}")
+            file_type = FileType.GCODE if i % 4 == 0 else FileType.STL
+            make_file(model, file_type=file_type, trashed=i % 8 == 7)
+        for i in range(128):
+            make_job(kind=JobKind.DERIVATIVES_MESH, state=JobState.COMPLETED)
+            if i not in (7, 127):
+                continue
+            for kind, source in sources.items():
+                # Discovery may advance its cursor. Each comparison starts from the same
+                # cursor and preserves the library seeded by the previous iteration.
+                with (
+                    Session(db_session.get_bind()) as session,
+                    sql_statements.recording(),
+                ):
+                    items = source.pending(session, now=now, limit=1)
+                    source.next_due(session, now=now)
+                    assert len(items) <= 1, kind
+                    current = (
+                        sql_statements.count,
+                        sql_statements.max_bound_parameters,
+                    )
+                if i == 7:
+                    counts[kind] = current
+                else:
+                    small_count, small_binds = counts[kind]
+                    assert current[0] <= small_count, kind
+                    assert current[1] <= small_binds, kind
 
 
 class TestBuildCatalog:
@@ -278,6 +322,47 @@ class TestStart:
         finally:
             work_bootstrap.stop()
 
+    def test_a_status_from_before_the_stop_starts_no_print(
+        self, work_engine, work_catalog, db_session: Session, monkeypatch
+    ) -> None:
+        """The printer may have printed since, and the engine works at launch."""
+        printer = build_printer(
+            db_session, status=PrinterStatus.READY, operator_release_required=True
+        )
+        build_history_sync(db_session, printer)
+        ready_at_launch: list[bool] = []
+        launch = work_engine.launch
+
+        def observed(*, listen_lanes):
+            db_session.expire_all()
+            ready_at_launch.append(
+                bool(fleet.printers_ready_for_work(db_session, [stored_id(printer)]))
+            )
+            launch(listen_lanes=listen_lanes)
+
+        monkeypatch.setattr(work_engine, "launch", observed)
+
+        work_bootstrap.start(engine=work_engine, catalog=work_catalog)
+        try:
+            assert ready_at_launch == [False]
+        finally:
+            work_bootstrap.stop()
+
+    def test_a_status_from_a_backup_starts_no_print(
+        self, started, work_engine, db_session: Session
+    ) -> None:
+        """The backup may be older than the part that is on the bed now."""
+        printer = build_printer(
+            db_session, status=PrinterStatus.READY, operator_release_required=True
+        )
+        build_history_sync(db_session, printer)
+        assert fleet.printers_ready_for_work(db_session, [stored_id(printer)])
+
+        work_bootstrap.after_restore()
+
+        db_session.expire_all()
+        assert not fleet.printers_ready_for_work(db_session, [stored_id(printer)])
+
     def test_reconciles_every_definition_with_work_to_find_once(
         self, started, work_engine
     ) -> None:
@@ -298,13 +383,14 @@ class TestStart:
     ) -> None:
         # The mark says "a pass is already waiting", but the process that
         # queued it died, so that pass never runs.
-        db_session.add(
-            ReconcileCursor(
-                source=JobKind.SOURCES_SCAN,
-                pass_queued_at=utcnow(),
-                pass_priority=WorkPriority.INTERACTIVE,
-            )
-        )
+        # Get or create: a late write from an earlier test can leave the row
+        # behind, and the shared in-memory database would reject a second one.
+        cursor = db_session.get(
+            ReconcileCursor, JobKind.SOURCES_SCAN
+        ) or ReconcileCursor(source=JobKind.SOURCES_SCAN)
+        cursor.pass_queued_at = utcnow()
+        cursor.pass_priority = WorkPriority.INTERACTIVE
+        db_session.add(cursor)
         db_session.commit()
 
         work_bootstrap.start(engine=work_engine, catalog=work_catalog)

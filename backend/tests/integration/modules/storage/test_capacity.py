@@ -7,6 +7,7 @@ costs the database two write transactions again.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 
 import pytest
@@ -14,6 +15,7 @@ from sqlalchemy import event
 from sqlmodel import SQLModel, create_engine, select
 
 from app.core.errors import OperationError
+from app.core.time import utcnow
 from app.db.models import CapacityAdmissionEvent, CapacityReservation
 from app.db.session import SQLiteSessionFactory, get_session_factory
 from app.modules.storage.capacity import CapacityManager, CapacityResource
@@ -57,6 +59,36 @@ class TestCapacityManager:
         assert event.decision == "deny"
         assert event.required_bytes == 100
         assert event.available_bytes == 100
+
+    def test_overflow_pruning_keeps_the_newest_ids_among_tied_events(self, db_session):
+        tied = utcnow() - timedelta(minutes=1)
+        seeded = [
+            CapacityAdmissionEvent(
+                operation_kind="upload",
+                decision="deny",
+                reason="storage_capacity_exceeded",
+                required_bytes=1,
+                available_bytes=0,
+                reserved_bytes=0,
+                headroom_bytes=0,
+                occurred_at=tied,
+            )
+            for _ in range(100)
+        ]
+        db_session.add_all(seeded)
+        db_session.commit()
+        oldest = min(event.id for event in seeded if event.id is not None)
+        manager = CapacityManager(get_session_factory(), headroom_bytes=0)
+
+        with pytest.raises(OperationError, match="storage_capacity_exceeded"):
+            manager.reserve(
+                "upload", [CapacityResource.for_quota("one", 101, 100, role="input")]
+            )
+
+        db_session.expire_all()
+        kept = {event.id for event in db_session.exec(select(CapacityAdmissionEvent))}
+        assert len(kept) == 100
+        assert oldest not in kept
 
     def test_redacts_invalid_operation_kind_from_denial_history(self, db_session):
         manager = CapacityManager(get_session_factory(), headroom_bytes=0)

@@ -1,4 +1,4 @@
-"""Unit coverage for app/modules/ingestion/inbox.py's internal orchestration —
+"""Unit coverage for app/modules/ingestion/inbox/'s internal orchestration —
 resolve/run_import/retry/dismiss/reconcile/prune — that the API-level tests
 in test_inbox_api.py don't reach."""
 
@@ -39,7 +39,25 @@ from app.db.models import (
     User,
 )
 from app.db.session import get_session_factory
-from app.modules.ingestion import import_resolvers, importer, inbox, staging_leases
+from app.modules.ingestion import import_resolvers, importer, staging_leases
+from app.modules.ingestion.inbox import (
+    capture_sessions,
+    capture_slots,
+    capture_sources,
+    completion,
+    disposal,
+    import_execution,
+    recovery,
+    resolution,
+    review,
+    stored_data,
+    views,
+)
+from app.modules.library import source_covers
+from app.modules.storage.storage_backend.runtime import (
+    StorageBackendNotBound,
+    get_backend,
+)
 from app.modules.work.contracts import JobOutcome
 from app.modules.work.jobs import jobs
 from app.modules.work.submission import nudge
@@ -119,7 +137,7 @@ class TestBeginImport:
             raise staging_leases.StagingLeaseError("injected")
 
         monkeypatch.setattr(staging_leases, "transfer_inbox_to_job", fail_transfer)
-        assert inbox.begin_import(db_session, item, []) is None
+        assert review.begin_import(db_session, item, []) is None
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, item.id)
@@ -172,7 +190,7 @@ class TestValidateImportSelection:
         )
 
         with pytest.raises(OperationError) as exc_info:
-            inbox.validate_import_selection(row, requested)
+            stored_data.validate_import_selection(row, requested)
 
         assert exc_info.value.kind is ErrorKind.UNPROCESSABLE
         assert exc_info.value.detail == "file_selection_invalid"
@@ -188,7 +206,7 @@ class TestValidateImportSelection:
             manifest_json=_TWO_FILE_MANIFEST,
         )
 
-        assert inbox.validate_import_selection(row, ["other"]) == ["other"]
+        assert stored_data.validate_import_selection(row, ["other"]) == ["other"]
 
     def test_defaults_an_empty_selection_to_every_selected_id(
         self, db_session: Session
@@ -201,7 +219,7 @@ class TestValidateImportSelection:
             manifest_json=_TWO_FILE_MANIFEST,
         )
 
-        assert inbox.validate_import_selection(row, []) == ["ok", "other"]
+        assert stored_data.validate_import_selection(row, []) == ["ok", "other"]
 
 
 # --------------------------------------------------------------------------- #
@@ -240,13 +258,45 @@ class TestValidateImportSelection:
 
 
 class TestReconcileInterruptedItems:
+    def test_defers_storage_reconciliation_until_storage_is_bound(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        owner = _make_user(db_session, "reconcile-unbound")
+        row = _make_item(db_session, owner, state=InboxItemState.RESOLVING)
+
+        def unbound():
+            raise StorageBackendNotBound("storage_backend_not_bound")
+
+        def unexpected(*_args):
+            raise AssertionError("storage reconciliation ran without a backend")
+
+        monkeypatch.setattr(recovery, "get_backend", unbound)
+        monkeypatch.setattr(recovery, "_reconcile_storage_publications", unexpected)
+
+        recovery.reconcile_interrupted_items()
+
+        with get_session_factory().scoped_session() as session:
+            fresh = session.get(InboxItem, row.id)
+            assert fresh.state == InboxItemState.CAPTURED
+
+    def test_propagates_a_storage_failure_other_than_an_unbound_backend(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def broken():
+            raise RuntimeError("storage adapter failed to open")
+
+        monkeypatch.setattr(recovery, "get_backend", broken)
+
+        with pytest.raises(RuntimeError, match="storage adapter failed to open"):
+            recovery.reconcile_interrupted_items()
+
     def test_returns_an_interrupted_resolve_to_the_resolve_source(
         self, db_session: Session
     ) -> None:
         owner = _make_user(db_session, "reconcile-resolving")
         row = _make_item(db_session, owner, state=InboxItemState.RESOLVING)
 
-        inbox.reconcile_interrupted_items()
+        recovery.reconcile_interrupted_items()
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -265,7 +315,7 @@ class TestReconcileInterruptedItems:
             db_session, owner, state=InboxItemState.IMPORTING, job_id=job_id
         )
 
-        inbox.reconcile_interrupted_items()
+        recovery.reconcile_interrupted_items()
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -287,7 +337,7 @@ class TestReconcileInterruptedItems:
             db_session, owner, state=InboxItemState.IMPORTING, job_id=job_id
         )
 
-        inbox.reconcile_interrupted_items()
+        recovery.reconcile_interrupted_items()
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -344,23 +394,25 @@ class TestReconcileInterruptedItems:
                 },
             }
         )
-        row, slots = inbox.create_capture_upload_slots(db_session, owner, payload)
+        row, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, payload
+        )
         slot_ids = {slot.id for slot in slots}
         file_slot = next(slot for slot in slots if slot.role == "file")
         cover_slot = next(slot for slot in slots if slot.role == "cover")
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             file_slot,
             stream=BytesIO(file_bytes),
             media_type=file_slot.media_type,
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             cover_slot,
             stream=BytesIO(cover_bytes),
             media_type=cover_slot.media_type,
         )
-        inbox.finalize_capture_upload(db_session, owner, row.id)
+        capture_sessions.finalize_capture_upload(db_session, owner, row.id)
 
         model = build_model(
             db_session, name="Widget", slug="reconcile-widget", hash="f" * 64
@@ -442,7 +494,7 @@ class TestReconcileInterruptedItems:
                 lease.capture_upload_slot_origin_id for lease in transferred
             } == slot_ids
 
-        inbox.reconcile_interrupted_items()
+        recovery.reconcile_interrupted_items()
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -478,7 +530,7 @@ class TestReconcileInterruptedItems:
             )
             intents = session.exec(select(StorageDeleteIntent)).all()
             assert {intent.resource_id for intent in intents} == slot_ids
-            cover = inbox.source_covers.get(session, source.id)
+            cover = source_covers.get(session, source.id)
             assert cover is not None
             assert cover.provenance_source_id == source.id
             assert cover.content_type == "image/webp"
@@ -527,9 +579,11 @@ class TestReconcileInterruptedItems:
                 ],
             }
         )
-        row, slots = inbox.create_capture_upload_slots(db_session, owner, payload)
+        row, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, payload
+        )
         slot = slots[0]
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session, slot, stream=BytesIO(file_bytes), media_type=slot.media_type
         )
         assert slot.storage_key is not None
@@ -619,17 +673,17 @@ class TestReconcileInterruptedItems:
             result.state,
         )
         monkeypatch.setattr(
-            inbox,
-            "_finish_import",
+            completion,
+            "finish_import",
             lambda *_args: pytest.fail("completed cleanup must not re-run ingestion"),
         )
         monkeypatch.setattr(
-            inbox,
+            completion,
             "_attach_capture_cover",
             lambda *_args: pytest.fail("completed cleanup must not re-attach cover"),
         )
 
-        inbox.reconcile_interrupted_items()
+        recovery.reconcile_interrupted_items()
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -682,7 +736,46 @@ class TestReconcileInterruptedItems:
                 preserved_result.provenance_source_id,
                 preserved_result.state,
             ) == result_snapshot
-        assert inbox.get_backend().exists(slot_key)
+        assert get_backend().exists(slot_key)
+
+    def test_cleanup_recovery_keeps_an_item_retryable_when_its_commit_fails(
+        self, db_session: Session, monkeypatch, caplog
+    ) -> None:
+        from sqlalchemy.exc import OperationalError
+
+        owner = _make_user(db_session, "cleanup-recovery-locked")
+        row = _make_item(
+            db_session,
+            owner,
+            state=InboxItemState.COMPLETED,
+            retryable=True,
+            error_code="capture_upload_cleanup_pending",
+        )
+        monkeypatch.setattr(
+            capture_slots, "cleanup_capture_slots", lambda *_a, **_k: True
+        )
+        real_commit = Session.commit
+
+        def locked(session: Session) -> None:
+            if any(
+                isinstance(obj, InboxItem) and obj.id == row.id for obj in session.dirty
+            ):
+                raise OperationalError("COMMIT", {}, Exception("database is locked"))
+            real_commit(session)
+
+        monkeypatch.setattr(Session, "commit", locked)
+
+        with caplog.at_level("WARNING", logger="app.modules.ingestion.inbox"):
+            recovered = recovery._recover_completed_capture_cleanups()  # noqa: SLF001
+
+        monkeypatch.setattr(Session, "commit", real_commit)
+        assert recovered == 0
+        assert "capture upload cleanup recovery could not commit" in caplog.text
+        db_session.expire_all()
+        fresh = db_session.get(InboxItem, row.id)
+        assert fresh is not None
+        assert fresh.retryable is True
+        assert fresh.error_code == "capture_upload_cleanup_pending"
 
     def test_reconcile_completed_v2_job_without_results_stays_retryable(
         self,
@@ -712,7 +805,7 @@ class TestReconcileInterruptedItems:
             ),
         )
 
-        inbox.reconcile_interrupted_items()
+        recovery.reconcile_interrupted_items()
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -728,7 +821,7 @@ class TestReconcileInterruptedItems:
         owner = _make_user(db_session, "reconcile-importing-fail")
         row = _make_item(db_session, owner, state=InboxItemState.IMPORTING, job_id=None)
 
-        inbox.reconcile_interrupted_items()
+        recovery.reconcile_interrupted_items()
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -739,28 +832,28 @@ class TestReconcileInterruptedItems:
 class TestSanitizeSourceUrl:
     def test_sanitize_source_url_rejects_non_http_scheme(self) -> None:
         with pytest.raises(ValueError, match="url_invalid"):
-            inbox.sanitize_source_url("ftp://example.com/model.stl")
+            capture_sources.sanitize_source_url("ftp://example.com/model.stl")
 
     def test_sanitize_source_url_rejects_missing_hostname(self) -> None:
         with pytest.raises(ValueError, match="url_invalid"):
-            inbox.sanitize_source_url("https:///model.stl")
+            capture_sources.sanitize_source_url("https:///model.stl")
 
     def test_sanitizes_a_source_url_down_to_its_safe_parts(self) -> None:
-        result = inbox.sanitize_source_url(
+        result = capture_sources.sanitize_source_url(
             "HTTPS://Example.com:8443/model?token=secret&view=files"
         )
         assert result == "https://example.com:8443/model?view=files"
 
     def test_sanitize_source_url_rejects_userinfo_before_redaction(self) -> None:
         with pytest.raises(ValueError, match="url_invalid"):
-            inbox.sanitize_source_url(
+            capture_sources.sanitize_source_url(
                 "HTTPS://alice:password@Example.com/model?view=files"
                 "&X-Amz-Credential=credential&x_amz.signature=signature"
                 "&X-Amz-Security-Token=session#private"
             )
 
     def test_sanitize_source_url_redacts_normalized_signed_query_keys(self) -> None:
-        result = inbox.sanitize_source_url(
+        result = capture_sources.sanitize_source_url(
             "HTTPS://Example.com/model?view=files"
             "&X-Amz-Credential=credential&x_amz.signature=signature"
             "&X-Amz-Security-Token=session#private"
@@ -776,7 +869,7 @@ class TestListVisible:
         _make_item(db_session, other)
         done = _make_item(db_session, owner, state=InboxItemState.COMPLETED)
 
-        rows = inbox.list_visible(db_session, owner)
+        rows = views.list_visible(db_session, owner)
 
         assert {row.id for row in rows} == {mine.id, done.id}
 
@@ -785,7 +878,7 @@ class TestListVisible:
         mine = _make_item(db_session, owner)
         _make_item(db_session, owner, state=InboxItemState.COMPLETED)
 
-        rows = inbox.list_visible(db_session, owner, include_completed=False)
+        rows = views.list_visible(db_session, owner, include_completed=False)
 
         assert {row.id for row in rows} == {mine.id}
 
@@ -795,9 +888,43 @@ class TestListVisible:
         mine = _make_item(db_session, owner)
         done = _make_item(db_session, owner, state=InboxItemState.COMPLETED)
 
-        rows = inbox.list_visible(db_session, admin)
+        rows = views.list_visible(db_session, admin)
 
         assert {row.id for row in rows} >= {mine.id, done.id}
+
+    @pytest.mark.parametrize("include_completed", [False, True])
+    def test_pending_import_results_keep_visibility_in_sql(
+        self,
+        db_session,
+        make_user,
+        make_inbox_item,
+        make_inbox_result,
+        sql_statements,
+        include_completed,
+    ):
+        owner, other = make_user(), make_user()
+        expected = []
+        bounds = []
+        for i in range(32):
+            visible = i % 4 != 3
+            state = InboxItemState.COMPLETED if i % 4 == 2 else InboxItemState.CAPTURED
+            row = make_inbox_item(owner if visible else other, state=state)
+            make_inbox_result(row)
+            if visible and (include_completed or state != InboxItemState.COMPLETED):
+                expected.append(row.id)
+            if i in (3, 31):
+                views.list_visible(
+                    db_session, owner, include_completed=include_completed
+                )
+                with sql_statements.recording():
+                    items = views.list_visible(
+                        db_session, owner, include_completed=include_completed
+                    )
+                assert [item.id for item in items] == expected[::-1]
+                bounds.append(
+                    (sql_statements.count, sql_statements.max_bound_parameters)
+                )
+        assert bounds[0] == bounds[1]
 
 
 class TestPruneHistory:
@@ -818,7 +945,7 @@ class TestPruneHistory:
             still_review.id,
         )
 
-        pruned = inbox.prune_history(retention_days=30)
+        pruned = disposal.prune_history(retention_days=30)
 
         assert pruned == 1
         with get_session_factory().scoped_session() as session:
@@ -849,7 +976,7 @@ class TestUpdate:
         original = row.manifest_json
 
         with pytest.raises(OperationError) as exc_info:
-            inbox.update(db_session, owner, row, InboxItemUpdate(selected_ids=["bad"]))
+            review.update(db_session, owner, row, InboxItemUpdate(selected_ids=["bad"]))
 
         assert exc_info.value.detail == "file_selection_invalid"
         assert row.manifest_json == original
@@ -895,7 +1022,9 @@ class TestUpdate:
             ),
         )
 
-        updated = inbox.update(db_session, owner, row, InboxItemUpdate(selected_ids=[]))
+        updated = review.update(
+            db_session, owner, row, InboxItemUpdate(selected_ids=[])
+        )
 
         manifest = json.loads(updated.manifest_json)
         assert manifest["selected_ids"] == ["first"]
@@ -906,7 +1035,7 @@ class TestUpdate:
         owner = _make_user(db_session, "update-owner")
         row = _make_item(db_session, owner, state=InboxItemState.IMPORTING)
         with pytest.raises(OperationError) as exc:
-            inbox.update(db_session, owner, row, InboxItemUpdate())
+            review.update(db_session, owner, row, InboxItemUpdate())
         assert exc.value.kind is ErrorKind.CONFLICT
 
     def test_update_root_collection_requires_superuser(
@@ -915,7 +1044,7 @@ class TestUpdate:
         owner = _make_user(db_session, "update-owner3", admin=False)
         row = _make_item(db_session, owner)
         with pytest.raises(OperationError) as exc:
-            inbox.update(db_session, owner, row, InboxItemUpdate(collection_id=None))
+            review.update(db_session, owner, row, InboxItemUpdate(collection_id=None))
         assert exc.value.kind is ErrorKind.FORBIDDEN
 
     def test_update_merges_selected_ids_into_manifest(
@@ -925,7 +1054,7 @@ class TestUpdate:
         row = _make_item(
             db_session, owner, manifest_json=json.dumps({"kind": "archive"})
         )
-        updated = inbox.update(
+        updated = review.update(
             db_session, owner, row, InboxItemUpdate(selected_ids=["a.stl", "b.stl"])
         )
         manifest = json.loads(updated.manifest_json)
@@ -940,7 +1069,7 @@ class TestResolve:
     ) -> None:
         owner = _make_user(db_session, "resolve-wrong-state")
         row = _make_item(db_session, owner, state=InboxItemState.REVIEW)
-        await inbox.resolve(row.id)
+        await resolution.resolve(row.id)
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
             assert fresh.state == InboxItemState.REVIEW
@@ -966,7 +1095,7 @@ class TestResolve:
         )
         db_session.commit()
 
-        inbox._finish_resolve(
+        resolution._finish_resolve(
             row.id,
             {"kind": "archive", "title": "must-not-publish"},
             managed,
@@ -993,7 +1122,7 @@ class TestResolve:
     ) -> None:
         owner = _make_user(db_session, "resolve-no-url")
         row = _make_item(db_session, owner, source_url=None)
-        await inbox.resolve(row.id)
+        await resolution.resolve(row.id)
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
             assert fresh.state == InboxItemState.FAILED
@@ -1020,7 +1149,7 @@ class TestResolve:
             import_resolvers, "resolve_collection_url", fake_resolve_collection_url
         )
 
-        await inbox.resolve(row.id)
+        await resolution.resolve(row.id)
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -1044,7 +1173,7 @@ class TestResolve:
 
         monkeypatch.setattr(import_resolvers, "resolve_collection_url", no_result)
 
-        await inbox.resolve(row.id)
+        await resolution.resolve(row.id)
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -1068,7 +1197,7 @@ class TestResolve:
 
         monkeypatch.setattr(import_resolvers, "list_model_files", fake_list_model_files)
 
-        await inbox.resolve(row.id)
+        await resolution.resolve(row.id)
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -1123,7 +1252,7 @@ class TestResolve:
             ],
         )
 
-        await inbox.resolve(row.id)
+        await resolution.resolve(row.id)
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -1160,7 +1289,7 @@ class TestResolve:
 
         monkeypatch.setattr(importer, "download_to_staging", fake_download)
 
-        await inbox.resolve(row.id)
+        await resolution.resolve(row.id)
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -1181,7 +1310,7 @@ class TestResolve:
 
         monkeypatch.setattr(import_resolvers, "classify_collection", boom)
 
-        await inbox.resolve(row.id)
+        await resolution.resolve(row.id)
 
         with get_session_factory().scoped_session() as session:
             fresh = session.get(InboxItem, row.id)
@@ -1195,7 +1324,7 @@ def _import_through_job(
     """Accept an import the way the route does, then run the Job it queued."""
     row = session.get(InboxItem, item_id)
     assert row is not None
-    job_id = inbox.begin_import(session, row, selected)
+    job_id = review.begin_import(session, row, selected)
     nudge(JobKind.INGESTION_INBOX_IMPORT)
     engine.drain()
     session.expire_all()
@@ -1214,7 +1343,7 @@ class TestBeginImportThroughJob:
             manifest_json=json.dumps({"kind": "direct"}),
         )
 
-        job_id = inbox.begin_import(db_session, row, [])
+        job_id = review.begin_import(db_session, row, [])
 
         status = jobs.get(job_id or "")
         assert status is not None
@@ -1231,7 +1360,7 @@ class TestBeginImportThroughJob:
             manifest_json=json.dumps({"kind": "direct"}),
         )
 
-        job_id = inbox.begin_import(db_session, row, [])
+        job_id = review.begin_import(db_session, row, [])
 
         db_session.refresh(row)
         assert (row.state, row.job_id) == (InboxItemState.IMPORTING, job_id)
@@ -1241,7 +1370,7 @@ class TestBeginImportThroughJob:
         row = _make_item(db_session, owner, state=InboxItemState.CAPTURED)
 
         with pytest.raises(OperationError) as exc:
-            inbox.begin_import(db_session, row, [])
+            review.begin_import(db_session, row, [])
 
         assert exc.value.kind is ErrorKind.CONFLICT
 
@@ -1258,9 +1387,81 @@ class TestBeginImportThroughJob:
         )
 
         with pytest.raises(OperationError) as exc:
-            inbox.begin_import(db_session, row, [])
+            review.begin_import(db_session, row, [])
 
         assert exc.value.kind is ErrorKind.FORBIDDEN
+
+
+class TestDamagedPendingImport:
+    def test_begin_import_refuses_without_overwriting_the_manifest(
+        self, db_session: Session
+    ) -> None:
+        owner = _make_user(db_session, "damaged-begin")
+        row = _make_item(
+            db_session, owner, state=InboxItemState.REVIEW, manifest_json="{damaged"
+        )
+
+        with pytest.raises(OperationError) as raised:
+            review.begin_import(db_session, row, [])
+
+        assert raised.value.code == "pending_import_data_unreadable"
+        db_session.refresh(row)
+        assert row.manifest_json == "{damaged"
+        assert row.state == InboxItemState.REVIEW
+
+    def test_import_job_fails_a_manifest_damaged_after_queueing(
+        self, db_session: Session, work_engine: InlineJobEngine
+    ) -> None:
+        owner = _make_user(db_session, "damaged-job")
+        row = _make_item(
+            db_session,
+            owner,
+            state=InboxItemState.REVIEW,
+            manifest_json=json.dumps({"kind": "direct"}),
+        )
+        job_id = review.begin_import(db_session, row, [])
+        row.manifest_json = "{damaged"
+        db_session.add(row)
+        db_session.commit()
+
+        import_execution.run_import_job(row.id, build_job_context(job_id or ""))
+
+        status = jobs.get(job_id or "")
+        assert status is not None and status.state == "failed"
+        assert status.error == "pending_import_data_unreadable"
+        db_session.refresh(row)
+        assert row.state == InboxItemState.FAILED
+        assert row.error_code == "pending_import_data_unreadable"
+        assert row.retryable is False
+
+    def test_import_job_refuses_an_item_that_lost_its_page(
+        self, db_session: Session, work_engine: InlineJobEngine
+    ) -> None:
+        owner = _make_user(db_session, "pageless-job")
+        row = _make_item(
+            db_session,
+            owner,
+            state=InboxItemState.REVIEW,
+            source_url=None,
+            manifest_json=json.dumps({"kind": "direct"}),
+        )
+        job_id = review.begin_import(db_session, row, [])
+
+        import_execution.run_import_job(row.id, build_job_context(job_id or ""))
+
+        status = jobs.get(job_id or "")
+        assert status is not None
+        assert (status.state, status.error) == (
+            "failed",
+            "pending_import_data_unreadable",
+        )
+        db_session.refresh(row)
+        assert (row.state, row.error_code, row.retryable) == (
+            InboxItemState.FAILED,
+            "pending_import_data_unreadable",
+            False,
+        )
+        assert row.resulting_model_id is None
 
 
 class TestRunImportJob:
@@ -1274,12 +1475,12 @@ class TestRunImportJob:
             state=InboxItemState.REVIEW,
             manifest_json=json.dumps({"kind": "direct"}),
         )
-        job_id = inbox.begin_import(db_session, row, [])
+        job_id = review.begin_import(db_session, row, [])
         row.state = InboxItemState.DISMISSED
         db_session.add(row)
         db_session.commit()
 
-        inbox.run_import_job(row.id, build_job_context(job_id or ""))
+        import_execution.run_import_job(row.id, build_job_context(job_id or ""))
 
         status = jobs.get(job_id or "")
         assert status is not None and status.state == "cancelled"
@@ -1637,11 +1838,13 @@ class TestRetry:
         )
         db_session.commit()
 
-        retried = inbox.retry(db_session, row)
+        retried = review.retry(db_session, row)
 
         assert retried.state == InboxItemState.REVIEW
         assert retried.completion is None
-        assert inbox._json_dict(retried.manifest_json)["selected_ids"] == ["bad"]
+        assert stored_data.stored_manifest(retried.manifest_json)["selected_ids"] == [
+            "bad"
+        ]
 
     def test_refuses_to_retry_an_item_that_did_not_fail(
         self, db_session: Session
@@ -1649,7 +1852,7 @@ class TestRetry:
         owner = _make_user(db_session, "retry-owner")
         row = _make_item(db_session, owner, state=InboxItemState.REVIEW)
         with pytest.raises(OperationError) as exc:
-            inbox.retry(db_session, row)
+            review.retry(db_session, row)
         assert exc.value.kind is ErrorKind.CONFLICT
 
     def test_retry_returns_to_review_when_manifest_present(
@@ -1663,7 +1866,7 @@ class TestRetry:
             retryable=True,
             manifest_json=json.dumps({"kind": "direct"}),
         )
-        updated = inbox.retry(db_session, row)
+        updated = review.retry(db_session, row)
         assert updated.state == InboxItemState.REVIEW
 
     def test_retry_returns_to_captured_without_manifest(
@@ -1671,7 +1874,7 @@ class TestRetry:
     ) -> None:
         owner = _make_user(db_session, "retry-owner3")
         row = _make_item(db_session, owner, state=InboxItemState.FAILED, retryable=True)
-        updated = inbox.retry(db_session, row)
+        updated = review.retry(db_session, row)
         assert updated.state == InboxItemState.CAPTURED
 
     def test_legacy_browser_file_failure_retry_then_success_returns_lease_to_review(
@@ -1741,7 +1944,7 @@ class TestRetry:
         assert {
             file.id: file.model_dump() for file in db_session.exec(select(File)).all()
         } == baseline
-        retried = inbox.retry(db_session, failed)
+        retried = review.retry(db_session, failed)
         assert retried.state == InboxItemState.REVIEW
         returned = db_session.exec(
             select(StagingLease).where(StagingLease.id == lease.id)
@@ -1782,7 +1985,7 @@ class TestDismiss:
         )
 
         with pytest.raises(OperationError, match="pending_import_busy"):
-            inbox.dismiss(db_session, row)
+            disposal.dismiss(db_session, row)
 
         db_session.rollback()
         fresh = db_session.get(InboxItem, row.id)
@@ -1797,7 +2000,7 @@ class TestDismiss:
         owner = _make_user(db_session, "dismiss-owner")
         row = _make_item(db_session, owner, state=InboxItemState.IMPORTING)
         with pytest.raises(OperationError) as exc:
-            inbox.dismiss(db_session, row)
+            disposal.dismiss(db_session, row)
         assert exc.value.kind is ErrorKind.CONFLICT
 
     def test_dismiss_cleans_up_staging_directory(
@@ -1813,7 +2016,7 @@ class TestDismiss:
             db_session, owner, state=InboxItemState.REVIEW, staging_key=str(staged_file)
         )
 
-        inbox.dismiss(db_session, row)
+        disposal.dismiss(db_session, row)
 
         assert row.state == InboxItemState.DISMISSED
         assert row.staging_key is None
@@ -1822,17 +2025,46 @@ class TestDismiss:
 
 
 class TestJsonDict:
-    def test_json_dict_returns_empty_on_bad_json(self) -> None:
-        assert inbox._json_dict("not json") == {}
-        assert inbox._json_dict("[]") == {}  # valid JSON but not a dict
-        assert inbox._json_dict("") == {}
+    def test_json_dict_reads_an_empty_column_as_an_empty_manifest(self) -> None:
+        assert stored_data.stored_manifest("") == {}
+
+    @pytest.mark.parametrize("raw", ["not json", "[]", "null"])
+    def test_json_dict_refuses_damaged_json(self, raw: str) -> None:
+        with pytest.raises(OperationError) as raised:
+            stored_data.stored_manifest(raw)
+
+        assert raised.value.code == "pending_import_data_unreadable"
+        assert raised.value.kind is ErrorKind.UNPROCESSABLE
 
 
 class TestRequestedTags:
-    def test_requested_tags_returns_empty_on_bad_json(self) -> None:
-        assert inbox.requested_tags("not json") == []
-        assert inbox.requested_tags("{}") == []  # valid JSON but not a list
-        assert inbox.requested_tags(json.dumps(["a", "b"])) == ["a", "b"]
+    def test_requested_tags_reads_stored_tags(self) -> None:
+        assert stored_data.requested_tags(json.dumps(["a", "b"])) == ["a", "b"]
+        assert stored_data.requested_tags("") == []
+
+    @pytest.mark.parametrize("raw", ["not json", "{}", "null"])
+    def test_requested_tags_refuses_damaged_json(self, raw: str) -> None:
+        with pytest.raises(OperationError) as raised:
+            stored_data.requested_tags(raw)
+
+        assert raised.value.code == "pending_import_data_unreadable"
+
+
+class TestCaptureProviderLabel:
+    def test_labels_metrics_with_the_manifest_provider(self) -> None:
+        item = InboxItem(
+            owner_user_id=1,
+            manifest_json=json.dumps({"source": {"provider": "printables"}}),
+        )
+
+        assert capture_slots._capture_provider_label(item) == "printables"
+
+    @pytest.mark.parametrize("raw", ["not json", "{}"])
+    def test_damaged_or_missing_source_is_unknown(self, raw: str) -> None:
+        # Runs after the upload committed, so it must not raise.
+        item = InboxItem(owner_user_id=1, manifest_json=raw)
+
+        assert capture_slots._capture_provider_label(item) == "unknown"
 
 
 class TestInboxRead:
@@ -1852,7 +2084,7 @@ class TestInboxRead:
     ) -> None:
         item = make_inbox_item(make_user(), manifest_json=raw)
 
-        result = inbox.read(item)
+        result = views.read(item)
 
         assert result.manifest.model_dump() == {
             "kind": "model_files",
@@ -1861,13 +2093,45 @@ class TestInboxRead:
             "schema_version": 1,
         }
 
+    @pytest.mark.parametrize(
+        ("raw", "unreadable"),
+        [
+            ("{}", False),
+            ('{"schema_version": 2}', False),
+            ("not json", True),
+            ("null", True),
+            (
+                '{"schema_version": 2, "kind": "model_files", "files": [], '
+                '"selected_ids": []}',
+                True,
+            ),
+        ],
+        ids=["unresolved", "missing-kind", "malformed", "null", "v2-missing-source"],
+    )
+    def test_read_marks_a_damaged_manifest_unreadable(
+        self, make_user, make_inbox_item, raw: str, unreadable: bool
+    ) -> None:
+        item = make_inbox_item(make_user(), manifest_json=raw)
+
+        assert views.read(item).data_unreadable is unreadable
+
+    def test_read_marks_damaged_requested_tags_unreadable(
+        self, make_user, make_inbox_item
+    ) -> None:
+        item = make_inbox_item(make_user(), requested_tags_json='["a",')
+
+        result = views.read(item)
+
+        assert result.data_unreadable is True
+        assert result.requested_tags == []
+
     def test_read_preserves_corrupt_persisted_manifest(
         self, db_session: Session, make_user, make_inbox_item
     ) -> None:
         raw = '{"schema_version": 2, "kind": "model_files", "files": [{"id": "recoverable"}]}'
         item = make_inbox_item(make_user(), manifest_json=raw)
 
-        inbox.read(item, db_session)
+        views.read(item, db_session)
         db_session.commit()
         db_session.refresh(item)
 
@@ -1887,7 +2151,7 @@ class TestInboxRead:
         }
         item = make_inbox_item(make_user(), manifest=manifest)
 
-        result = inbox.read(item)
+        result = views.read(item)
 
         assert result.manifest.model_dump() == manifest
 
@@ -1895,6 +2159,6 @@ class TestInboxRead:
         manifest = {"kind": "direct", "url": "https://example.com/part.stl"}
         item = make_inbox_item(make_user(), manifest=manifest)
 
-        result = inbox.read(item)
+        result = views.read(item)
 
         assert result.manifest.model_dump() == manifest

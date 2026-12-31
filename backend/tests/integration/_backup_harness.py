@@ -12,30 +12,40 @@ call.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import tarfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
 import pytest
 from sqlalchemy import event
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, create_engine, select
 
 import app.modules.backups.backup.restore as backup_restore
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.storage.storage_backend.local as storage_local
 import app.modules.storage.storage_backend.runtime as storage_runtime
 import app.runtime.maintenance as backup_maintenance
+from alembic import command
 from app.core.config import _overlay
+from app.db.migrate import _alembic_config
 from app.db.models import Document, DocumentKind, File, FileType, Model, User
 from app.db.session import (
     SQLiteSessionFactory,
     _set_sqlite_pragmas,
     override_session_factory,
 )
+from app.modules.backups.backup.contracts import BackupMeta
 from app.modules.identity.auth import create_access_token, hash_password
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_ownership import replace_owned_bytes
+from tests._vault_database import create_vault_database
 from tests.factories import store_owned_bytes as _store_owned_bytes
+from tests.factories.library import design_version_id_for
+from tests.integration._backup_damage import undeclared_database
 
 # Kept here as part of the file-based backup harness API used by router tests.
 store_owned_bytes = _store_owned_bytes
@@ -85,9 +95,9 @@ def build_backup_env(
         }
     )
 
+    create_vault_database(db_file)
     engine = create_engine(db_url, connect_args={"check_same_thread": False})
     event.listen(engine, "connect", _set_sqlite_pragmas)
-    SQLModel.metadata.create_all(engine)
     override_session_factory(SQLiteSessionFactory(engine))
 
     # The composition root binds storage after applying the overlay; this is the
@@ -131,6 +141,7 @@ def seed_model_with_blob(
         session.add(
             File(
                 model_id=model.id,
+                design_version_id=design_version_id_for(session, model),
                 path=key,
                 original_filename=f"{slug}.stl",
                 file_type=FileType.STL,
@@ -205,3 +216,47 @@ def user_headers_in_env(
         session.refresh(user)
         token = create_access_token(user.id, user.username, scope="write")
     return {"Authorization": f"Bearer {token}"}
+
+
+def archive_from_revision(env: BackupEnv, backup: BackupMeta, revision: str) -> None:
+    """Give the archive the database an older release would have written."""
+
+    def downgrade(database: Path) -> None:
+        config = _alembic_config(f"sqlite:///{database}")
+        command.stamp(config, "head")
+        command.downgrade(config, revision)
+
+    change_archived_database(env, backup, downgrade)
+
+
+def change_archived_database(
+    env: BackupEnv, backup: BackupMeta, change: Callable[[Path], None]
+) -> None:
+    """Edit the database inside an archive this installation owns."""
+    archive = Path(backup.path)
+    database = env.root / "archived.sqlite"
+    with tarfile.open(archive, mode="r:gz") as source:
+        members = [
+            (member, stream.read())
+            for member in source.getmembers()
+            if (stream := source.extractfile(member)) is not None
+        ]
+    database.write_bytes(
+        next(data for member, data in members if member.name == "db.sqlite3")
+    )
+    change(database)
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w:gz") as destination:
+        for member, data in members:
+            payload = database.read_bytes() if member.name == "db.sqlite3" else data
+            member.size = len(payload)
+            destination.addfile(member, io.BytesIO(payload))
+    with env.new_session() as session:
+        replace_owned_bytes(
+            session,
+            storage_local.LocalStorageBackend(),
+            str(archive),
+            undeclared_database(output.getvalue()),
+            object_kind="backup",
+        )
+        session.commit()

@@ -23,6 +23,7 @@ from sqlalchemy import (
     create_engine,
     text,
 )
+from sqlalchemy.dialects import sqlite
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlmodel import Session
 
@@ -87,6 +88,39 @@ class TestCheckConstraint:
             ODD = "it's"
 
         assert str(enum_check("colour", Quoted).sqltext) == "colour IN ('it''s')"
+
+
+class TestSeveralEnums:
+    """One column can hold values from closed sets that have different owners."""
+
+    class Finish(str, Enum):
+        MATTE = "matte"
+
+    def test_reads_back_each_enums_own_member(self) -> None:
+        column = EnumText((Colour, self.Finish))
+        dialect = sqlite.dialect()
+
+        stored = [
+            column.process_bind_param(member, dialect)
+            for member in (Colour.RED, self.Finish.MATTE)
+        ]
+
+        assert stored == ["red", "matte"]
+        assert [column.process_result_value(value, dialect) for value in stored] == [
+            Colour.RED,
+            self.Finish.MATTE,
+        ]
+
+    def test_refuses_a_value_outside_every_enum(self) -> None:
+        with pytest.raises(ValueError):
+            EnumText((Colour, self.Finish)).process_bind_param(
+                "gloss", sqlite.dialect()
+            )
+
+    def test_checks_the_values_of_every_enum(self) -> None:
+        check = enum_check("colour", (Colour, self.Finish))
+
+        assert str(check.sqltext) == "colour IN ('red', 'green', 'matte')"
 
 
 class TestAutogenerate:

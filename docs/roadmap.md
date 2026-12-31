@@ -8,16 +8,15 @@ Roadmap feedback belongs in
 [the public roadmap discussion](https://github.com/xiao-villamor/PrintStash/discussions/1).
 Issues are better for confirmed bugs or scoped implementation work.
 
-## Preparing 0.15.1
+## 0.18.0 on main
 
-The [0.15.1 changelog](../CHANGELOG.md#0151) records the scope being
-prepared for 0.15.1: multi-plate 3MF browsing, additional model and archive
-formats, library and multipart workflow improvements, and preview recovery on
-older NAS kernels. These changes are on `main` and await release publication.
+0.18.0 opens on Home and adds design history for Models, five more LAN printer
+integrations, printer cameras, filament reservations, and electricity and
+workshop costs. It also adds French and Japanese. The
+[0.18.0 changelog](../CHANGELOG.md#0180) tracks the detailed scope.
 
-Read the [0.15.1 upgrade notes](../UPGRADE.md#0151-notes) before updating.
-Download published builds from [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases).
-The 0.15.1 changelog is prepared; image publication is still pending.
+Check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for published images.
+Read the [0.18.0 upgrade notes](../UPGRADE.md#0180-notes) before updating.
 
 SQLite plus local filesystem storage remain the default path; PostgreSQL,
 remote storage, cloud backups, and provider adapters are optional.
@@ -50,8 +49,8 @@ Developed features in the current app:
 - Prometheus `/metrics` endpoint (request latency, ingestion counts, live printer status) and operational health output for database, storage, backup, background jobs, external-library scans, and printer provider readiness
 - Moonraker/Klipper provider with live status, upload/send, optional start, pause/resume/cancel, printer file inventory sync, remote-file start, and job history
 - Optional Spoolman integration (OFF by default): spool inventory display, per-print spool selection, consumption write-back on measured-print completion, and Moonraker-native-hook double-count detection
-- Bambu LAN beta provider with local status, upload/send with explicit opt-in start, and pause/resume/cancel controls; G-code and 3MF inventory under `/cache`
-- PrusaLink and OctoPrint beta providers (status, upload/send, file inventory, pause/resume/cancel), plus Elegoo Neptune 4-family and Centauri Carbon/Carbon 2 support; every provider declares its capabilities, and the UI disables what a printer cannot do
+- Bambu LAN provider with local status, upload/send with explicit opt-in start, and pause/resume/cancel controls; G-code and 3MF inventory under `/cache`
+- PrusaLink and OctoPrint providers (status, upload/send, file inventory, pause/resume/cancel), plus Elegoo Neptune 4-family and Centauri Carbon/Carbon 2 support; every provider declares its capabilities, and the UI disables what a printer cannot do
 - Responsive Vite/React UI with a light/dark theme toggle (system-preference aware) and a refreshed mobile layout: a five-slot bottom navigation with an overflow "More" sheet, on-canvas mobile search, slide-out filter drawers, and a floating action button across the library, model detail, upload, taxonomy, profiles, settings, setup, and printer workflows
 - Atomic bulk editing for tags, collections, trash, and revision labels across selected Models
 - Per-user saved views and favorite/starred Models, with canonical URL-restorable filters
@@ -144,10 +143,38 @@ Shipped in 0.8.0:
   `filament_used_g` (reuses the existing `print_results` + `mm_to_grams`
   pipeline). Moonraker-measured prints only — Bambu does not report live
   consumption
-- Double-count safety: at write time, skip our own decrement when Spoolman
-  reports an active spool that Moonraker's native hook is already counting (with
-  a manual "write back anyway" override), plus a UI warning — so a print is
-  never counted twice
+- The original integration checked a global active-spool setting. Current
+  builds use [per-printer tracking and consumption review](provider-support.md#spoolman-consumption).
+
+### Inventory ownership
+
+[Materials](provider-support.md#find-a-spool) reads physical spools from
+Spoolman. Registration, labels, shelf moves, weighing and retirement stay
+there. The saved printer feed describes where an operator loaded material.
+A filament profile describes a reusable preset. Neither owns a balance.
+Installations without Spoolman can keep using manual feeds and local profiles.
+
+[Queue reservations](provider-support.md#reserve-filament-for-the-queue)
+use the selected plate's estimated demand and a fresh inventory reading.
+PrintStash keeps the queue order, stock holds and accounting decisions.
+Only a separate, verified consumption action can change the balance in
+Spoolman.
+
+We are keeping one editable inventory. Before adding a standalone local
+inventory, we need evidence from operators who work without Spoolman that
+the shorter setup justifies maintaining a second implementation. A label
+can identify a spool without conveying what it weighs or which installation
+issued its number.
+
+Any future transfer would need an export with the source identity, stable
+spool references, net weight, tare, units, observation time and retirement
+state. An import preview should match previously transferred references,
+flag conflicts and missing measurements, and require review for ambiguous
+matches. Name, color or a reused number alone cannot establish identity.
+Switching sources would require pausing writes, reconciling pending
+consumption, comparing balances and retaining a recovery export before
+enabling the new writer. These transfer and switching controls are not
+available today.
 
 ## 0.9 — Provider Maturity (delivered in 0.9.0)
 
@@ -158,12 +185,12 @@ together, so it ships as one release.
 
 - Bambu LAN upload/send parity for plain-text Vault G-code, with idle-state
   guardrails and explicit opt-in start
-- PrusaLink local FDM beta with Digest/API-key authentication, status, G-code
+- PrusaLink local FDM support with Digest/API-key authentication, status, G-code
   upload/start, file inventory/deletion, and pause/resume/cancel
-- OctoPrint beta provider: status, upload/send, file inventory, and
+- OctoPrint provider: status, upload/send, file inventory, and
   pause/resume/cancel
 - Elegoo Neptune 4-family guided setup over the existing Moonraker transport
-- Elegoo Centauri Carbon and Carbon 2 beta local status/control integration
+- Elegoo Centauri Carbon and Carbon 2 local status/control integration
   with chunked HTTP upload; CC1 has a community upload-only PrintStash smoke,
   while CC2 hardware validation and remote file inventory remain outstanding
 - Exponential reconnect backoff and circuit-breaking for repeated job-sync DB
@@ -195,7 +222,7 @@ queue manager.
 
 - Queue visibility with a provider-normalized job model
 - Optional routing strategies: manual, default printer, least busy
-- Printer maintenance windows, soft-drain mode, and a simple maintenance log
+- Printer maintenance windows, a switch that stops new jobs, and a simple maintenance log
 
 ## 0.11.1 — Vault Confidence and Capture (delivered in 0.11.1)
 

@@ -8,14 +8,23 @@ from uuid import uuid4
 import pytest
 from printstash_core.inference import EmbeddingSpace as SpaceContract
 from sqlalchemy import create_engine, inspect, make_url, text
-from sqlmodel import Session, SQLModel
+from sqlmodel import Session, SQLModel, col, select
 
 from alembic import command
 from app.db.migrate import _alembic_config
+from app.db.models import AnalyticsChange, AnalyticsFactKind, File, PrintJobState
 from app.db.url import normalize_database_url
 from app.modules.administration.database_transfer import DatabaseTransferError, transfer
 from tests.containers import postgres_url
-from tests.factories import build_file, build_model, build_multipart_model, build_tag
+from tests.factories import (
+    build_collection,
+    build_file,
+    build_model,
+    build_multipart_model,
+    build_print_job,
+    build_tag,
+    tag_collection,
+)
 from tests.factories.migration_rows import seed_schema_row
 
 pytestmark = pytest.mark.postgres
@@ -95,6 +104,66 @@ def databases(tmp_path):
 
 
 class TestDatabaseTransfer:
+    def test_preserves_analytic_revisions_in_portable_copies(self, databases, tmp_path):
+        from app.modules.administration.database_transfer import snapshot_postgres
+
+        source, target, _blob, model_id, file_id = databases
+        with Session(source) as session:
+            job = build_print_job(session, session.get_one(File, file_id))
+            job.state = PrintJobState.COMPLETED
+            session.commit()
+            job_id = job.id
+        snapshot = create_engine(f"sqlite:///{tmp_path / 'snapshot.sqlite'}")
+
+        result = transfer(source, target, dry_run=False)
+        portable = snapshot_postgres(target, snapshot)
+
+        source_proof = next(
+            table for table in result.tables if table.name == "analytics_changes"
+        )
+        portable_proof = next(
+            table for table in portable.tables if table.name == "analytics_changes"
+        )
+        assert source_proof == portable_proof
+        with Session(snapshot) as session:
+            subjects = set(
+                session.exec(
+                    select(
+                        col(AnalyticsChange.fact_kind), col(AnalyticsChange.subject_id)
+                    )
+                )
+            )
+            assert subjects == {
+                (AnalyticsFactKind.MODEL, model_id),
+                (AnalyticsFactKind.ARTIFACT, file_id),
+                (AnalyticsFactKind.REVISION, file_id),
+                (AnalyticsFactKind.PRINT_JOB, job_id),
+            }
+        snapshot.dispose()
+
+    def test_postgres_captures_only_committed_revisions(self, databases):
+        from app.modules.analytics.outbox import pending_print_jobs
+
+        source, target, _blob, _model_id, file_id = databases
+        transfer(source, target, dry_run=False)
+        with Session(target) as session:
+            job = build_print_job(session, session.get_one(File, file_id))
+            params = {"job_id": job.id}
+            session.execute(
+                text("UPDATE print_jobs SET cost = 5 WHERE id = :job_id"), params
+            )
+            session.rollback()
+            [initial] = pending_print_jobs(session)
+            assert initial.revision == 1
+
+            session.execute(
+                text("UPDATE print_jobs SET cost = 7 WHERE id = :job_id"), params
+            )
+            session.commit()
+            [updated] = pending_print_jobs(session)
+            assert updated.subject_id == initial.subject_id
+            assert updated.revision == 2
+
     def test_refuses_unknown_tables_in_a_transfer_destination(self, databases):
         source, target, *_ = databases
         with target.begin() as connection:
@@ -296,7 +365,14 @@ class TestLibraryContractTransfer:
     def test_preserves_versioned_library_through_database_transfer(
         self, databases, provisioned
     ):
-        from app.db.models import Model, ModelTagLink, MultipartModel, MultipartPart
+        from app.db import library_browse_v4
+        from app.db.models import (
+            Collection,
+            Model,
+            ModelTagLink,
+            MultipartModel,
+            MultipartPart,
+        )
         from app.modules.administration.database_transfer import snapshot_postgres
         from app.modules.library.model_views.browse import revision
 
@@ -308,8 +384,12 @@ class TestLibraryContractTransfer:
             session.add(
                 MultipartPart(multipart_model_id=group.id, name="Body", name_key="body")
             )
+            folder = build_collection(session)
+            tag_collection(session, folder, tag)
             session.commit()
             source_authority = revision(session)
+            folder_id = folder.id
+            folder_version = session.get_one(Collection, folder_id).edit_version
             model_version = session.get_one(Model, model_id).edit_version
             editing_epoch = session.get_one(Model, model_id).edit_epoch
             assert session.get_one(MultipartModel, group.id).edit_epoch == editing_epoch
@@ -321,6 +401,7 @@ class TestLibraryContractTransfer:
             SQLModel.metadata.create_all(target)
         transfer(source, target, dry_run=False)
         with Session(target) as session:
+            assert library_browse_v4.installed(session.connection())
             # Normal transfer retains the copied incarnation. Search rematerialization
             # can legitimately advance browse counters after row-proof verification.
             assert (
@@ -333,12 +414,14 @@ class TestLibraryContractTransfer:
             assert (
                 session.get_one(MultipartModel, group_id).edit_version == group_version
             )
+            assert session.get_one(Collection, folder_id).edit_version == folder_version
             target_authority = revision(session)
 
         snapshot = create_engine(f"sqlite:///{source.url.database}.portable")
         try:
             snapshot_postgres(target, snapshot)
             with Session(snapshot) as session:
+                assert library_browse_v4.installed(session.connection())
                 assert revision(session) == target_authority
                 assert session.get_one(Model, model_id).edit_epoch == editing_epoch
                 assert (
@@ -349,6 +432,10 @@ class TestLibraryContractTransfer:
                 assert (
                     session.get_one(MultipartModel, group_id).edit_version
                     == group_version
+                )
+                assert (
+                    session.get_one(Collection, folder_id).edit_version
+                    == folder_version
                 )
                 before = revision(session)
                 session.execute(

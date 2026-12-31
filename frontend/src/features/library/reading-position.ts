@@ -15,6 +15,12 @@ export function libraryReadingSelector(key?: string): string {
   const escaped = CSS.escape(key);
   return `[data-library-entry="${escaped}"], [data-library-anchor="${escaped}"]`;
 }
+
+export function libraryEntryControl(card: HTMLElement): HTMLElement | null {
+  const entry = card.querySelector<HTMLElement>(libraryReadingSelector());
+  if (entry?.matches("a[href], [tabindex='0']")) return entry;
+  return entry?.querySelector<HTMLButtonElement>("button:not([disabled])") ?? null;
+}
 function readingKey(node: HTMLElement | undefined): string | undefined {
   return node?.dataset.libraryEntry ?? node?.dataset.libraryAnchor;
 }
@@ -329,15 +335,24 @@ export function useLibraryReadingPosition(
   async function refresh(replace: () => Promise<void>) {
     // A cursor can expire while reconstructing a paged view. Retry from the
     // original bookmark, not the shortened list that is currently mounted.
-    const saved =
-      recovery.entry === entry && recovery.layout === layout && recovery.status === "restoring"
-        ? recovery.saved
-        : capturePosition(true);
+    const bookmarked =
+      recovery.entry === entry && recovery.layout === layout && recovery.status === "restoring";
+    const saved = bookmarked ? recovery.saved : capturePosition(true);
     if (!saved || !entry || !current) return;
     const token = ++operation.current;
     renderAttempts.current = { entry, count: 0 };
     requested.current = { models: null, folders: null };
     setRecovery({ entry, layout, current, status: "refreshing", saved });
+    // The displayed pages stay mounted while they are replaced, so the reader
+    // may keep scrolling. Only their own input counts: an offset that moved
+    // because content shrank must still restore the place the refresh began.
+    const main = mainRef.current;
+    let readerMoved = false;
+    const moved = () => {
+      readerMoved = true;
+    };
+    const inputs = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+    for (const type of inputs) main?.addEventListener(type, moved, { passive: true });
     let failed = false;
     try {
       await replace();
@@ -345,11 +360,22 @@ export function useLibraryReadingPosition(
       failed = true;
       throw error;
     } finally {
-      if (operation.current === token && entry.session === getSessionVersion())
-        setRecovery({ entry, layout, current, status: "restoring", saved, failed });
+      for (const type of inputs) main?.removeEventListener(type, moved);
+      if (operation.current === token && entry.session === getSessionVersion()) {
+        const latest =
+          readerMoved && !bookmarked && !failed ? (capturePosition(true) ?? saved) : saved;
+        setRecovery({ entry, layout, current, status: "restoring", saved: latest, failed });
+      }
     }
   }
 
+  // The listeners read the latest capture (it records the loaded page counts)
+  // without re-subscribing on every appended page: each re-subscription's
+  // cleanup scanned every mounted card for an anchor, which belongs to leaving.
+  const latestCapture = useRef(capturePosition);
+  useLayoutEffect(() => {
+    latestCapture.current = capturePosition;
+  });
   useLayoutEffect(() => {
     const main = mainRef.current;
     if (
@@ -363,10 +389,13 @@ export function useLibraryReadingPosition(
     )
       return;
     const list = listRef.current;
+    const capturePosition: typeof latestCapture.current = (...args) =>
+      latestCapture.current(...args);
     const capture = (event: Event) => {
-      if (event.type === "click") preparedDeparture.current = null;
+      const captureAnchor = event.type !== "scroll";
+      if (captureAnchor) preparedDeparture.current = null;
       capturePosition(
-        event.type === "click",
+        captureAnchor,
         event.target instanceof Element
           ? (event.target.closest<HTMLElement>(libraryReadingSelector()) ??
               event.target
@@ -378,9 +407,12 @@ export function useLibraryReadingPosition(
     };
     main.addEventListener("scroll", capture, true);
     main.addEventListener("click", capture, true);
+    // The portaled card menu can remove the current entry without a click in main.
+    main.addEventListener("contextmenu", capture, true);
     return () => {
       main.removeEventListener("scroll", capture, true);
       main.removeEventListener("click", capture, true);
+      main.removeEventListener("contextmenu", capture, true);
       // History traversal has no entry click to capture an anchor. Record the
       // visible entry before leaving: a revision notice can change the raw
       // offset without changing where the reader is. Retain the containers
@@ -392,17 +424,7 @@ export function useLibraryReadingPosition(
       // A missing selected anchor must still reset on return, not adopt another row.
       capturePosition(!anchor || target !== null, target, { main, list });
     };
-  }, [
-    current,
-    entry,
-    layout,
-    recovery,
-    capturePosition,
-    mainRef,
-    listRef,
-    pagination.models.count,
-    pagination.folders.count,
-  ]);
+  }, [current, entry, layout, recovery, mainRef, listRef]);
   const rememberAnchor = useCallback(
     (key: string) => {
       if (
@@ -445,5 +467,10 @@ export function useLibraryReadingPosition(
   }, [router, current, entry, layout, recovery, mainRef, capturePosition]);
   const status =
     recovery?.entry === entry && recovery.layout === layout ? recovery.status : "ready";
-  return { status: status === "refreshing" ? "restoring" : status, refresh, rememberAnchor };
+  return {
+    status: status === "refreshing" ? "restoring" : status,
+    restoringKey: recovery.status === "restoring" ? recovery.saved.anchor?.key : undefined,
+    refresh,
+    rememberAnchor,
+  };
 }

@@ -1,40 +1,37 @@
 "use client";
 
-import { MarkdownView } from "@/components/markdown-view";
+import { Button } from "@/components/ui/button";
+import { SharedModelLayout } from "@/components/shared-page";
 import { translate } from "@/lib/locale";
-import { revisionStatusLabel } from "@/components/model-detail/presentation";
-import { currentLocale } from "@/lib/locale";
+import { revisionStatusLabel } from "@/lib/revision-status";
 import { uiText } from "@/lib/locale";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useParams } from "@tanstack/react-router";
-import { Box, Download, Layers, Loader2 } from "lucide-react";
+import { Box, Layers, Loader2 } from "lucide-react";
 
-import type { STLViewerControls, ViewerDisplayMode } from "@/components/stl-viewer";
-import { getAssetUrl } from "@/lib/api";
+import { SharedFileCard } from "@/components/shared-file-card";
+import { MeshDisplayControls, SharedMesh } from "@/components/shared-mesh";
+import { MESH_TYPES, previewButtonClass, useMeshDisplay } from "@/lib/mesh-display";
 import { sharedDownloadUrl, sharedGcodeUrl, sharedStlUrl } from "@/lib/api/share";
-import { formatBytes, formatDuration } from "@/lib/format";
-import { PublicFileRead } from "@/types";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { formatDuration } from "@/lib/format";
+import type { PublicFileRead, PublicModelRead } from "@/types";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { parseApiError } from "@/lib/errors";
 import { sharedModelOptions } from "@/lib/queries/share";
+import { useDocumentTitle } from "@/lib/use-document-title";
+import { usePageQueryClient } from "@/lib/use-page-query-client";
 import { PageFailure } from "@/components/page-failure";
-import { MeshPreviewGate } from "@/components/mesh-preview-gate";
+import { meshLoadPolicy } from "@/lib/mesh-load-policy";
+import { preloadMeshPreview } from "@/components/stl-viewer-preload";
 import { getPublicDerivedBlob, getPublicDerivedText } from "@/lib/api/request";
-
-const STLViewer = lazy(() =>
-  import("@/components/stl-viewer").then((m) => ({ default: m.STLViewer })),
-);
 
 const GcodeViewer = lazy(() =>
   import("@/components/gcode-viewer").then((m) => ({ default: m.GcodeViewer })),
 );
 
-const MESH_TYPES = new Set(["stl", "3mf", "obj", "glb", "gltf", "ply", "3dm", "fbx", "step"]);
-const DISPLAY_MODES: readonly ViewerDisplayMode[] = ["solid", "xray", "wireframe"];
 type ShareViewerMode = "model" | "gcode";
-
 function value(value: string | number | null | undefined, suffix = "") {
   if (value === null || value === undefined || value === "") return "—";
   return `${value}${suffix}`;
@@ -53,8 +50,7 @@ export default function SharePage() {
 }
 
 function ShareScope({ token }: { token: string }) {
-  const [client] = useState(() => new QueryClient());
-  useEffect(() => () => client.clear(), [client]);
+  const client = usePageQueryClient();
   return (
     <QueryClientProvider client={client}>
       <ShareContent token={token} />
@@ -67,16 +63,11 @@ function ShareContent({ token }: { token: string }) {
   const { t } = useI18n();
   const query = useQuery(sharedModelOptions(token));
   const model = query.isError ? undefined : query.data;
-  const [viewerMode, setViewerMode] = useState<ShareViewerMode>("model");
-  const [displayMode, setDisplayMode] = useState<ViewerDisplayMode>("solid");
-  const [showGrid, setShowGrid] = useState(true);
-  const viewerControls = useRef<STLViewerControls | null>(null);
-
-  useEffect(() => {
-    document.title = model
+  useDocumentTitle(
+    model
       ? translate(locale, "{value1} · Shared · PrintStash", { value1: String(model.name) })
-      : translate(locale, "Shared model · PrintStash");
-  }, [model, locale]);
+      : translate(locale, "Shared model · PrintStash"),
+  );
 
   const meshFile = useMemo(
     () => model?.files.find((f) => MESH_TYPES.has(f.file_type)) ?? null,
@@ -90,17 +81,6 @@ function ShareContent({ token }: { token: string }) {
     () => gcodeFiles.find((f) => f.is_recommended) ?? gcodeFiles[gcodeFiles.length - 1] ?? null,
     [gcodeFiles],
   );
-  const canShowModel = !!meshFile;
-  const canShowGcode = !!selectedGcode && model?.allow_download === true;
-  const activeViewerMode: ShareViewerMode | null =
-    viewerMode === "gcode" && canShowGcode
-      ? "gcode"
-      : canShowModel
-        ? "model"
-        : canShowGcode
-          ? "gcode"
-          : null;
-
   if (query.isPending) {
     return (
       <div
@@ -108,7 +88,7 @@ function ShareContent({ token }: { token: string }) {
         aria-label={t("Loading…")}
         className="min-h-screen flex items-center justify-center bg-surface"
       >
-        <Loader2 className="h-6 w-6 animate-spin text-on-surface-variant" />
+        <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />
       </div>
     );
   }
@@ -141,287 +121,238 @@ function ShareContent({ token }: { token: string }) {
   if (!model) throw new Error("A successful public share requires its model");
 
   return (
-    <div className="min-h-screen bg-surface text-on-surface">
-      <header className="border-b border-outline-variant bg-surface-container-lowest px-6 py-4">
-        <p className="font-mono text-3xs uppercase tracking-widest text-on-surface-variant">
-          {uiText("Shared model · PrintStash")}
+    <SharedModelLayout
+      name={model.name}
+      description={model.description}
+      mesh={meshFile}
+      metadata={
+        gcodeFiles.length > 0 && (
+          <p className="mt-1 text-pretty wrap-anywhere text-xs text-on-surface-variant">
+            {meshFile
+              ? uiText("{value1} source · ", { value1: String(meshFile.file_type.toUpperCase()) })
+              : ""}
+            {uiText("counts.revisions", { count: gcodeFiles.length })}
+            {selectedGcode ? ` · ${revisionTitle(selectedGcode)}` : ""}
+          </p>
+        )
+      }
+      preview={
+        <SharePreview
+          token={token}
+          model={model}
+          meshFile={meshFile}
+          selectedGcode={selectedGcode}
+        />
+      }
+    >
+      {selectedGcode && <SharedRevision selectedGcode={selectedGcode} />}
+      <h2 className="text-base font-semibold">
+        {uiText("Files ({value1})", { value1: String(model.files.length) })}
+      </h2>
+      {model.files.map((f) => (
+        <SharedFileCard
+          key={f.id}
+          primary={model.files.length === 1}
+          name={f.original_filename}
+          type={f.file_type}
+          sizeBytes={f.size_bytes}
+          triangles={f.triangle_count}
+          downloadUrl={model.allow_download ? sharedDownloadUrl(token, f.id) : null}
+        >
+          {f.file_type === "gcode" && (
+            <div className="mt-1 flex items-center gap-1 text-xs font-medium text-on-surface-variant">
+              <Layers className="h-3 w-3" />
+              {revisionTitle(f)}
+              {f.is_recommended ? uiText(" · Recommended") : ""}
+            </div>
+          )}
+        </SharedFileCard>
+      ))}
+      {!model.allow_download && (
+        <p className="text-xs text-on-surface-variant">
+          {uiText("Downloads are disabled for this link — view only.")}
         </p>
-        <div className="mt-0.5 flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-xl font-semibold leading-tight truncate">{model.name}</h1>
-            <p className="mt-1 font-mono text-2xs text-on-surface-variant">
-              {meshFile
-                ? uiText("{value1} source · ", { value1: String(meshFile.file_type.toUpperCase()) })
-                : ""}
-              {uiText("counts.revisions", { count: gcodeFiles.length })}
-              {selectedGcode ? ` · ${revisionTitle(selectedGcode)}` : ""}
-            </p>
-          </div>
-          <div className="flex rounded border border-outline-variant bg-surface-container-low overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setViewerMode("model")}
-              disabled={!canShowModel}
-              className={`h-9 px-3 inline-flex items-center gap-1.5 font-mono text-2xs uppercase tracking-wider transition-colors disabled:opacity-40 disabled:cursor-disabled ${
-                activeViewerMode === "model"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-on-surface-variant hover:bg-surface-container-high"
-              }`}
-              title={canShowModel ? uiText("3D model view") : uiText("No mesh in this share")}
-            >
-              <Box className="h-3.5 w-3.5" /> 3D
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewerMode("gcode")}
-              disabled={!canShowGcode}
-              className={`h-9 px-3 inline-flex items-center gap-1.5 font-mono text-2xs uppercase tracking-wider transition-colors disabled:opacity-40 disabled:cursor-disabled ${
-                activeViewerMode === "gcode"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-on-surface-variant hover:bg-surface-container-high"
-              }`}
-              title={
-                canShowGcode ? uiText("G-code toolpath preview") : uiText("No G-code in this share")
-              }
-            >
-              <Layers className="h-3.5 w-3.5" /> G-code
-            </button>
-          </div>
+      )}
+    </SharedModelLayout>
+  );
+}
+
+function SharePreview({
+  token,
+  model,
+  meshFile,
+  selectedGcode,
+}: {
+  token: string;
+  model: PublicModelRead;
+  meshFile: PublicFileRead | null;
+  selectedGcode: PublicFileRead | null;
+}) {
+  const [viewerMode, setViewerMode] = useState<ShareViewerMode>("model");
+  const display = useMeshDisplay();
+
+  const canShowModel = !!meshFile;
+  // Start the viewer's code and its compact mesh together, unless the gate will ask first.
+  const automaticMesh =
+    meshFile !== null && meshLoadPolicy(meshFile.size_bytes) === "automatic" ? meshFile : null;
+  const automaticMeshId = automaticMesh?.id ?? null;
+  const compactMesh = automaticMesh?.viewer_mesh_url ?? null;
+  useEffect(() => {
+    if (automaticMeshId !== null && viewerMode === "model")
+      preloadMeshPreview(compactMesh, getPublicDerivedBlob);
+  }, [automaticMeshId, compactMesh, viewerMode]);
+  const canShowGcode = !!selectedGcode && model.allow_download === true;
+  const activeViewerMode: ShareViewerMode | null =
+    viewerMode === "gcode" && canShowGcode
+      ? "gcode"
+      : canShowModel
+        ? "model"
+        : canShowGcode
+          ? "gcode"
+          : null;
+
+  const source = activeViewerMode === "gcode" ? selectedGcode : meshFile;
+  return (
+    <figure className="min-w-0 overflow-hidden rounded-lg border border-outline-variant bg-surface-container-low">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card p-2">
+        <div
+          role="group"
+          aria-label={uiText("Preview")}
+          className="flex rounded-md border border-border bg-muted p-0.5 max-sm:w-full"
+        >
+          <Button
+            variant="ghost"
+            type="button"
+            aria-pressed={activeViewerMode === "model"}
+            onClick={() => setViewerMode("model")}
+            disabled={!canShowModel}
+            className={previewButtonClass}
+            title={canShowModel ? uiText("3D model view") : uiText("No mesh in this share")}
+          >
+            <Box className="size-4" aria-hidden /> 3D
+          </Button>
+          <Button
+            variant="ghost"
+            type="button"
+            aria-pressed={activeViewerMode === "gcode"}
+            onClick={() => setViewerMode("gcode")}
+            disabled={!canShowGcode}
+            className={previewButtonClass}
+            title={
+              canShowGcode ? uiText("G-code toolpath preview") : uiText("No G-code in this share")
+            }
+          >
+            <Layers className="size-4" aria-hidden /> G-code
+          </Button>
         </div>
-        {model.description && (
-          <div className="text-sm text-on-surface-variant mt-1 max-w-2xl">
-            <MarkdownView source={model.description} />
+        {activeViewerMode === "model" && <MeshDisplayControls display={display} />}
+      </div>
+      <div
+        className={
+          activeViewerMode === "model"
+            ? "relative h-[clamp(20rem,50svh,48rem)] md:h-[clamp(20rem,68svh,48rem)]"
+            : "relative grid min-h-[clamp(20rem,50svh,48rem)] grid-cols-1"
+        }
+      >
+        {activeViewerMode === "gcode" && selectedGcode ? (
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center">
+                <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />
+              </div>
+            }
+          >
+            <GcodeViewer
+              url={sharedGcodeUrl(token, selectedGcode.id)}
+              toolpathFetcher={getPublicDerivedText}
+              privateEventsEnabled={false}
+              screenshotName={model.name}
+            />
+          </Suspense>
+        ) : activeViewerMode === "model" && meshFile ? (
+          <SharedMesh
+            key={meshFile.id}
+            display={display}
+            stlUrl={sharedStlUrl(token, meshFile.id)}
+            meshUrl={meshFile.viewer_mesh_url}
+            sizeBytes={meshFile.size_bytes}
+            look={model.preview_look}
+            name={model.name}
+          />
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-on-surface-variant">
+            <Box className="h-5 w-5" />
+            <p className="text-sm">{uiText("No previewable mesh or G-code in this share.")}</p>
           </div>
         )}
-      </header>
+      </div>
+      {source && (
+        <figcaption className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border bg-card px-3 py-2 text-xs">
+          <span className="text-muted-foreground">
+            {activeViewerMode === "gcode" ? uiText("G-code toolpath") : uiText("Source model")}
+          </span>
+          <span className="min-w-0 wrap-anywhere font-mono">{source.original_filename}</span>
+        </figcaption>
+      )}
+    </figure>
+  );
+}
 
-      <main className="p-4 md:p-6 grid gap-4 md:gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="relative rounded-md border border-outline-variant bg-surface-container-low overflow-hidden min-h-[62vh]">
-          {activeViewerMode === "gcode" && selectedGcode ? (
-            <Suspense
-              fallback={
-                <div className="h-full min-h-[62vh] flex items-center justify-center">
-                  <Loader2 className="h-6 w-6 animate-spin text-on-surface-variant" />
-                </div>
-              }
-            >
-              <GcodeViewer
-                url={sharedGcodeUrl(token, selectedGcode.id)}
-                toolpathFetcher={getPublicDerivedText}
-                privateEventsEnabled={false}
-                screenshotName={model.name}
-              />
-            </Suspense>
-          ) : activeViewerMode === "model" && meshFile ? (
-            <Suspense
-              fallback={
-                <div className="h-full min-h-[62vh] flex items-center justify-center">
-                  <Loader2 className="h-6 w-6 animate-spin text-on-surface-variant" />
-                </div>
-              }
-            >
-              <MeshPreviewGate
-                key={meshFile.id}
-                sizeBytes={meshFile.size_bytes}
-                posterUrl={null}
-                posterAlt={model.name}
-              >
-                <STLViewer
-                  url={getAssetUrl(sharedStlUrl(token, meshFile.id))}
-                  look={model.preview_look}
-                  previewFetcher={getPublicDerivedBlob}
-                  onControlsReady={(api) => {
-                    viewerControls.current = api;
-                  }}
-                  displayMode={displayMode}
-                  showGrid={showGrid}
-                  screenshotName={model.name}
-                />
-              </MeshPreviewGate>
-            </Suspense>
-          ) : (
-            <div className="h-full min-h-[60vh] flex flex-col items-center justify-center gap-2 text-on-surface-variant">
-              <Box className="h-8 w-8" />
-              <p className="font-mono text-xs">
-                {uiText("No previewable mesh or G-code in this share.")}
-              </p>
-            </div>
-          )}
-
-          {activeViewerMode === "model" && meshFile && (
-            <div className="absolute top-4 left-4 z-10 flex flex-wrap items-center gap-1.5">
-              <div className="flex rounded border border-outline-variant bg-surface-container-lowest/90 backdrop-blur overflow-hidden shadow-sm">
-                {DISPLAY_MODES.map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setDisplayMode(mode)}
-                    className={`h-9 px-2.5 font-mono text-2xs uppercase tracking-wider transition-colors ${
-                      displayMode === mode
-                        ? "bg-accent text-accent-foreground"
-                        : "text-on-surface-variant hover:bg-surface-container-high"
-                    }`}
-                  >
-                    {mode === "wireframe"
-                      ? uiText("Wire")
-                      : mode === "xray"
-                        ? uiText("X-Ray")
-                        : uiText("Solid")}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowGrid((current) => !current)}
-                className={`h-9 px-2.5 rounded border border-outline-variant bg-surface-container-lowest/90 backdrop-blur font-mono text-2xs uppercase tracking-wider shadow-sm transition-colors ${
-                  showGrid ? "text-primary" : "text-on-surface-variant"
-                }`}
-              >
-                {uiText("Grid")}
-              </button>
-              <button
-                type="button"
-                onClick={() => viewerControls.current?.fit()}
-                className="h-9 px-2.5 rounded border border-outline-variant bg-surface-container-lowest/90 backdrop-blur font-mono text-2xs uppercase tracking-wider text-on-surface-variant shadow-sm hover:bg-surface-container-high"
-              >
-                {uiText("Fit")}
-              </button>
-            </div>
-          )}
-
-          {(meshFile || selectedGcode) && (
-            <div className="absolute top-4 right-4 z-10 max-w-[min(70%,360px)]">
-              <div className="rounded border border-outline-variant bg-surface-container-lowest/90 backdrop-blur px-2.5 py-1.5 text-right shadow-sm">
-                <p className="font-mono text-2xs text-on-surface truncate">
-                  {activeViewerMode === "gcode"
-                    ? selectedGcode?.original_filename
-                    : meshFile?.original_filename}
-                </p>
-                <p className="font-mono text-3xs uppercase tracking-wider text-on-surface-variant">
-                  {activeViewerMode === "gcode"
-                    ? uiText("G-code toolpath")
-                    : uiText("Source model")}
-                </p>
-              </div>
-            </div>
-          )}
+function SharedRevision({ selectedGcode }: { selectedGcode: PublicFileRead }) {
+  return (
+    <div className="rounded-lg border border-outline-variant bg-surface-container-lowest p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xs font-medium text-on-surface-variant">{uiText("Shared revision")}</h2>
+        <span className="text-xs font-medium text-primary">{uiText("G-code preview")}</span>
+      </div>
+      <p className="mt-2 text-sm font-medium text-on-surface">{revisionTitle(selectedGcode)}</p>
+      {selectedGcode.revision_notes && (
+        <p className="mt-1 text-xs text-on-surface-variant">{selectedGcode.revision_notes}</p>
+      )}
+      <div className="mt-3 grid grid-cols-2 gap-2 text-field">
+        <div>
+          <span className="block text-xs font-medium text-on-surface-variant">
+            {uiText("Status")}
+          </span>
+          <span>{revisionStatusLabel(selectedGcode.revision_status)}</span>
         </div>
-
-        <aside className="space-y-3">
-          {selectedGcode && (
-            <div className="rounded border border-outline-variant bg-surface-container-lowest p-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-mono text-3xs uppercase tracking-widest text-on-surface-variant">
-                  {uiText("Shared revision")}
-                </h2>
-                <span className="font-mono text-3xs uppercase text-primary">
-                  {uiText("G-code preview")}
-                </span>
-              </div>
-              <p className="mt-2 text-sm font-medium text-on-surface">
-                {revisionTitle(selectedGcode)}
-              </p>
-              {selectedGcode.revision_notes && (
-                <p className="mt-1 text-xs text-on-surface-variant">
-                  {selectedGcode.revision_notes}
-                </p>
-              )}
-              <div className="mt-3 grid grid-cols-2 gap-2 text-2xs">
-                <div>
-                  <span className="block font-mono text-3xs uppercase text-on-surface-variant">
-                    {uiText("Status")}
-                  </span>
-                  <span>{revisionStatusLabel(selectedGcode.revision_status)}</span>
-                </div>
-                <div>
-                  <span className="block font-mono text-3xs uppercase text-on-surface-variant">
-                    {uiText("Print time")}
-                  </span>
-                  <span>{formatDuration(selectedGcode.estimated_time_s)}</span>
-                </div>
-                <div>
-                  <span className="block font-mono text-3xs uppercase text-on-surface-variant">
-                    {uiText("Layer")}
-                  </span>
-                  <span>{value(selectedGcode.layer_height_mm, " mm")}</span>
-                </div>
-                <div>
-                  <span className="block font-mono text-3xs uppercase text-on-surface-variant">
-                    {uiText("Nozzle")}
-                  </span>
-                  <span>{value(selectedGcode.nozzle_diameter_mm, " mm")}</span>
-                </div>
-                <div>
-                  <span className="block font-mono text-3xs uppercase text-on-surface-variant">
-                    {uiText("Material")}
-                  </span>
-                  <span>{selectedGcode.material_type ?? "—"}</span>
-                </div>
-                <div>
-                  <span className="block font-mono text-3xs uppercase text-on-surface-variant">
-                    {uiText("Filament")}
-                  </span>
-                  <span>{value(selectedGcode.filament_weight_g, " g")}</span>
-                </div>
-                <div className="col-span-2">
-                  <span className="block font-mono text-3xs uppercase text-on-surface-variant">
-                    {uiText("Printer")}
-                  </span>
-                  <span>{selectedGcode.printer_model ?? "—"}</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <h2 className="font-mono text-3xs uppercase tracking-widest text-on-surface-variant">
-            {uiText("Files ({value1})", { value1: String(model.files.length ?? "") })}
-          </h2>
-          {model.files.map((f) => (
-            <div
-              key={f.id}
-              className="rounded border border-outline-variant bg-surface-container-lowest p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs truncate">{f.original_filename}</span>
-                <span className="font-mono text-3xs uppercase text-on-surface-variant shrink-0">
-                  {f.file_type}
-                </span>
-              </div>
-              {f.file_type === "gcode" && (
-                <div className="mt-1 flex items-center gap-1 font-mono text-3xs uppercase tracking-wider text-on-surface-variant">
-                  <Layers className="h-3 w-3" />
-                  {revisionTitle(f)}
-                  {f.is_recommended ? uiText(" · Recommended") : ""}
-                </div>
-              )}
-              <div className="mt-1 flex items-center justify-between gap-2">
-                <span className="font-mono text-3xs text-on-surface-variant">
-                  {formatBytes(f.size_bytes)}
-                  {f.triangle_count
-                    ? uiText(" · {value1} tris", {
-                        value1: String(f.triangle_count.toLocaleString(currentLocale())),
-                      })
-                    : ""}
-                </span>
-                {model.allow_download && (
-                  <a
-                    href={getAssetUrl(sharedDownloadUrl(token, f.id))}
-                    className="inline-flex items-center gap-1 font-mono text-3xs uppercase tracking-wider text-primary hover:underline"
-                  >
-                    <Download className="h-3 w-3" />
-                    {uiText(" Download")}
-                  </a>
-                )}
-              </div>
-            </div>
-          ))}
-          {!model.allow_download && (
-            <p className="font-mono text-3xs text-on-surface-variant/70">
-              {uiText("Downloads are disabled for this link — view only.")}
-            </p>
-          )}
-        </aside>
-      </main>
+        <div>
+          <span className="block text-xs font-medium text-on-surface-variant">
+            {uiText("Print time")}
+          </span>
+          <span>{formatDuration(selectedGcode.estimated_time_s)}</span>
+        </div>
+        <div>
+          <span className="block text-xs font-medium text-on-surface-variant">
+            {uiText("Layer")}
+          </span>
+          <span>{value(selectedGcode.layer_height_mm, " mm")}</span>
+        </div>
+        <div>
+          <span className="block text-xs font-medium text-on-surface-variant">
+            {uiText("Nozzle")}
+          </span>
+          <span>{value(selectedGcode.nozzle_diameter_mm, " mm")}</span>
+        </div>
+        <div>
+          <span className="block text-xs font-medium text-on-surface-variant">
+            {uiText("Material")}
+          </span>
+          <span>{selectedGcode.material_type ?? "—"}</span>
+        </div>
+        <div>
+          <span className="block text-xs font-medium text-on-surface-variant">
+            {uiText("Filament")}
+          </span>
+          <span>{value(selectedGcode.filament_weight_g, " g")}</span>
+        </div>
+        <div className="col-span-2">
+          <span className="block text-xs font-medium text-on-surface-variant">
+            {uiText("Printer")}
+          </span>
+          <span>{selectedGcode.printer_model ?? "—"}</span>
+        </div>
+      </div>
     </div>
   );
 }

@@ -20,17 +20,23 @@ from printstash_core.mesh.measurements import (
 )
 from printstash_core.mesh.similarity import GeometryError
 from printstash_core.mesh.similarity.budgets import MAX_ANALYSIS_FACES
-from printstash_core.mesh.similarity.components import ExpandedScene
+from printstash_core.mesh.similarity.components import ExpandedScene, MeshResource
 
 from app.core.logging import get_logger
+from app.modules.media import native_render
 from app.modules.media.mesh_contracts import Geometry, MeshMeasurements
-from app.modules.media.mesh_measurements import signed_mesh_integral
+from app.modules.media.mesh_measurements import (
+    indexed_volume,
+    native_measurement_layout,
+    native_signed_integral,
+    positive_volume,
+    signed_mesh_integral,
+)
 from app.modules.media.mesh_resources import PreparedScene
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
-    from trimesh import Trimesh
 
 logger = get_logger(__name__)
 _POINT_CHUNK_SIZE = 64_000
@@ -96,7 +102,32 @@ class SceneMeasurements:
         return MeshMeasurements(self.geometry, self.volume)
 
 
-def _resource_integral(mesh: Trimesh) -> tuple[float, int] | VolumeUnavailable:
+def _source_integral(
+    vertices: NDArray[np.float64],
+    faces: NDArray[np.int64],
+) -> float | VolumeUnavailable | VolumeTopologyRequired:
+    integral = indexed_volume(vertices, faces)
+    if integral is not None:
+        if (
+            isinstance(integral, VolumeUnavailable)
+            and integral.cause is VolumeUnavailableCause.NOT_WATERTIGHT
+        ):
+            return VolumeTopologyRequired()
+        return integral
+
+    import trimesh
+
+    raw = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    if not raw.is_watertight:
+        return VolumeTopologyRequired()
+    if not raw.is_winding_consistent:
+        return VolumeUnavailable(VolumeUnavailableCause.INCONSISTENT_WINDING)
+    return signed_mesh_integral(raw)
+
+
+def _resource_integral(
+    mesh: MeshResource,
+) -> tuple[float, int] | VolumeUnavailable | VolumeTopologyRequired:
     """Keep ordinary signed integrals; rescale only lost numeric range.
 
     The integer records the source coordinate exponent. Scaling by powers of
@@ -104,9 +135,10 @@ def _resource_integral(mesh: Trimesh) -> tuple[float, int] | VolumeUnavailable:
     Only a unique resource gets a temporary coordinate buffer, never placements.
     """
     import numpy as np
-    import trimesh
 
-    integral = signed_mesh_integral(mesh)
+    integral = _source_integral(mesh.vertices, mesh.faces)
+    if isinstance(integral, VolumeTopologyRequired):
+        return integral
     if isinstance(integral, VolumeUnavailable):
         if integral.cause is not VolumeUnavailableCause.NONFINITE_INTEGRAL:
             return integral
@@ -116,13 +148,8 @@ def _resource_integral(mesh: Trimesh) -> tuple[float, int] | VolumeUnavailable:
     if magnitude == 0:
         return 0.0, 0
     _, exponent = math.frexp(magnitude)
-    normalized = trimesh.Trimesh(
-        vertices=np.ldexp(mesh.vertices, -exponent),
-        faces=mesh.faces,
-        process=False,
-    )
-    integral = signed_mesh_integral(normalized)
-    if isinstance(integral, VolumeUnavailable):
+    integral = _source_integral(np.ldexp(mesh.vertices, -exponent), mesh.faces)
+    if isinstance(integral, (VolumeUnavailable, VolumeTopologyRequired)):
         return integral
     return integral, exponent
 
@@ -162,7 +189,6 @@ def _placed_integral(
 def _scene_volume(scene: ExpandedScene) -> SceneVolume:
     """Keep volume faults independent from already-obtained dimensions/count."""
     import numpy as np
-    import trimesh
 
     raw_integrals: dict[str, tuple[float, int]] = {}
     unresolved = False
@@ -170,20 +196,16 @@ def _scene_volume(scene: ExpandedScene) -> SceneVolume:
     unavailable: VolumeUnavailable | None = None
     try:
         for resource in scene.resources:
-            raw = trimesh.Trimesh(
-                vertices=resource.vertices, faces=resource.faces, process=False
-            )
-            if not raw.is_watertight:
+            integral = _resource_integral(resource)
+            if isinstance(integral, VolumeTopologyRequired):
                 unresolved = True
-            elif not raw.is_winding_consistent:
-                inconsistent = True
-            else:
-                integral = _resource_integral(raw)
-                if isinstance(integral, VolumeUnavailable):
-                    unavailable = integral
+            elif isinstance(integral, VolumeUnavailable):
+                if integral.cause is VolumeUnavailableCause.INCONSISTENT_WINDING:
+                    inconsistent = True
                 else:
-                    raw_integrals[resource.resource_id] = integral
-            del raw
+                    unavailable = integral
+            else:
+                raw_integrals[resource.resource_id] = integral
         # Global welding may change closure/winding when any resource is open.
         if unresolved:
             return VolumeTopologyRequired()
@@ -216,15 +238,68 @@ def _scene_volume(scene: ExpandedScene) -> SceneVolume:
         return VolumeUnavailable(VolumeUnavailableCause.MEASUREMENT_FAILED)
 
 
-def measure_scene(scene: ExpandedScene) -> SceneMeasurements:
+def _translated_scene(scene: ExpandedScene) -> SceneMeasurements | None:
+    """One native call over a build that can reuse exact source extrema."""
+    import numpy as np
+
+    kernel = getattr(native_render.kernels(), "translated_scene", None)
+    if kernel is None or not all(
+        native_measurement_layout(mesh.vertices, mesh.faces) for mesh in scene.resources
+    ):
+        return None
+    if not all(
+        part.transform.dtype == np.float64
+        and part.transform.flags.c_contiguous
+        and part.transform.flags.aligned
+        for part in scene.instances
+    ):
+        return None
+    ids = {mesh.resource_id: i for i, mesh in enumerate(scene.resources)}
+    result = kernel(
+        [(mesh.vertices, mesh.faces) for mesh in scene.resources],
+        [(ids[part.resource_id], part.transform) for part in scene.instances],
+    )
+    if result is None:
+        return None
+    low, high, count, value = result
+    signed = native_signed_integral(value)
+    volume = (
+        VolumeTopologyRequired()
+        if isinstance(signed, VolumeUnavailable)
+        and signed.cause is VolumeUnavailableCause.NOT_WATERTIGHT
+        else positive_volume(signed)
+    )
+    return SceneMeasurements(
+        (low[0], low[1], low[2]), (high[0], high[1], high[2]), count, volume
+    )
+
+
+def measure_scene(scene: ExpandedScene | PreparedScene) -> SceneMeasurements:
     """Measure source precision without allocating whole placed geometry.
 
     Retained indices cost O(unique referenced vertices). Placed scratch is
     bounded to one 64k-point chunk; topology/integrals run once per resource.
     """
+    # The thumbnail worker just admitted this private source. Raw callers
+    # still pass through the same admission before any indexed access.
+    scene = (
+        scene.scene if isinstance(scene, PreparedScene) else PreparedScene(scene).scene
+    )
+    try:
+        measured = _translated_scene(scene)
+    except MemoryError, RuntimeError:
+        # As for the general volume kernel, retain useful dimensions even
+        # when volume work cannot complete. Do not retry a failing integral.
+        logger.warning("translated scene measurement failed", exc_info=True)
+        return _affine_scene(scene, volume_failed=True)
+    return measured if measured is not None else _affine_scene(scene)
+
+
+def _affine_scene(
+    scene: ExpandedScene, *, volume_failed: bool = False
+) -> SceneMeasurements:
     import numpy as np
 
-    scene = PreparedScene(scene).scene
     by_id = {resource.resource_id: resource for resource in scene.resources}
     referenced: dict[str, NDArray[np.int64]] = {}
     for resource in scene.resources:
@@ -260,5 +335,7 @@ def measure_scene(scene: ExpandedScene) -> SceneMeasurements:
         (float(minimum[0]), float(minimum[1]), float(minimum[2])),
         (float(maximum[0]), float(maximum[1]), float(maximum[2])),
         count,
-        _scene_volume(scene),
+        VolumeUnavailable(VolumeUnavailableCause.MEASUREMENT_FAILED)
+        if volume_failed
+        else _scene_volume(scene),
     )

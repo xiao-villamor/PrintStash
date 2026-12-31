@@ -1,4 +1,5 @@
 /** Editing through a browser textarea preserves the printer file’s original line endings and trailing content. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { applyConfigTextEdit, textareaConfigText } from "../config-text";

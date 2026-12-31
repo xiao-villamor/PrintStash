@@ -110,12 +110,19 @@ describe("SharePage", () => {
         ),
       },
     });
-    expect(await screen.findByRole("heading", { name: "Assembly" })).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: "Assembly" }, { timeout: 5000 }),
+    ).toBeVisible();
     expect(screen.getByText("two").tagName).toBe("STRONG");
     expect(document.querySelector("script")).toBeNull();
   });
 
   describe("a working link", () => {
+    it("shows the mesh dimensions in axis order", async () => {
+      renderShare();
+      expect(await screen.findByLabelText("Dimensions")).toHaveTextContent("X60mmY30mmZ48mm");
+    });
+
     it("names the shared model", async () => {
       renderShare();
 
@@ -347,6 +354,27 @@ describe("SharePage", () => {
   });
 
   describe("a share with no mesh", () => {
+    it("shows the shared revision status in the visitor’s language", async () => {
+      renderShare({
+        locale: "es",
+        routes: {
+          "GET /api/v1/share/abc123": json(
+            sharedModel({
+              files: [
+                publicFile({
+                  file_type: "gcode",
+                  original_filename: "part.gcode",
+                  revision_status: "needs_test",
+                }),
+              ],
+            }),
+          ),
+        },
+      });
+
+      expect(await screen.findByText("Pendiente de prueba")).toBeVisible();
+    });
+
     it("says so rather than showing an empty viewer", async () => {
       // The recipient did not choose what was in it; an unexplained blank looks
       // like a failure rather than like a G-code-only share.

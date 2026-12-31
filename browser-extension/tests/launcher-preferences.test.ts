@@ -13,6 +13,15 @@ describe("launcher preferences", () => {
       corner: "bottom-right",
       enabled: true,
       hiddenSites: new Set(),
+      theme: "system",
+    });
+  });
+
+  it("keeps the chosen theme", async () => {
+    await launcherPreferences(fakeBrowser.storage).setTheme("dark");
+
+    await expect(launcherPreferences(fakeBrowser.storage).read()).resolves.toMatchObject({
+      theme: "dark",
     });
   });
 
@@ -28,6 +37,7 @@ describe("launcher preferences", () => {
       corner: "top-left",
       enabled: false,
       hiddenSites: new Set([thingiverse]),
+      theme: "system",
     });
     expect(await fakeBrowser.storage.local.get()).toEqual({});
   });
@@ -71,12 +81,14 @@ describe("launcher preferences", () => {
       "launcher.corner": "center",
       "launcher.enabled": "true",
       "launcher.hidden:www.thingiverse.com": "yes",
+      "appearance.theme": "sepia",
     });
     await expect(launcherPreferences(fakeBrowser.storage).read()).resolves.toEqual({
       variant: "icon",
       corner: "bottom-right",
       enabled: true,
       hiddenSites: new Set(),
+      theme: "system",
     });
   });
 

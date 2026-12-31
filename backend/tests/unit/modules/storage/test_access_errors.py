@@ -12,6 +12,15 @@ from app.modules.storage.access_errors import (
 )
 
 
+def _drive_sign_in(outcome: str) -> str:
+    """What OpenDAL 0.48 reports when Google answers a token request."""
+    return (
+        "Unexpected (permanent) at list => signing http request\n\n"
+        "Context:\n   called: reqsign::Sign\n   service: gdrive\n   path: /\n\n"
+        f"Source:\n   OAuth token exchange {outcome}\n"
+    )
+
+
 class TestStorageAccessFailure:
     @pytest.mark.parametrize(
         ("failure", "expected"),
@@ -95,6 +104,16 @@ class TestStorageAccessFailure:
                 id="opendal-http403",
             ),
             pytest.param(
+                Unexpected(_drive_sign_in("rejected the source credential")),
+                "storage_authentication_failed",
+                id="drive-credential",
+            ),
+            pytest.param(
+                Unexpected(_drive_sign_in("was denied")),
+                "storage_access_denied",
+                id="drive-denied",
+            ),
+            pytest.param(
                 PermissionDenied("SECRET"),
                 "storage_access_denied",
                 id="native-denied",
@@ -114,6 +133,17 @@ class TestStorageAccessFailure:
             pytest.param(FileNotFoundError("ExpiredToken.stl"), id="local-missing"),
             pytest.param(NotFound("ExpiredToken.stl"), id="remote-missing"),
             pytest.param(Unexpected("Temporary network failure"), id="network"),
+            pytest.param(
+                Unexpected(_drive_sign_in("is temporarily unavailable")),
+                id="drive-unavailable",
+            ),
+            pytest.param(
+                Unexpected(
+                    "Unexpected\n\nContext:\n   path: "
+                    "OAuth token exchange rejected the source credential\n"
+                ),
+                id="drive-text-in-filename",
+            ),
             pytest.param(
                 Unexpected(
                     'Unexpected\n\nContext:\n   path: S3Error { code: "ExpiredToken", }'

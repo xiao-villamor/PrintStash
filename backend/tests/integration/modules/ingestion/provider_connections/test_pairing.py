@@ -25,6 +25,7 @@ import pytest
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlmodel import Session, select
 
+from app.core.opaque_tokens import credential_matches
 from app.core.time import ensure_utc, utcnow
 from app.db.models import BrowserDevice, BrowserPairingCode, User
 from app.modules.ingestion import provider_connections as service
@@ -60,12 +61,12 @@ class TestCredentialMatches:
     def test_accepts_the_value_the_hash_was_made_from(self) -> None:
         digest = hashlib.sha256(b"a-credential").hexdigest()
 
-        assert service.credential_matches("a-credential", digest) is True
+        assert credential_matches("a-credential", digest) is True
 
     def test_rejects_any_other_value(self) -> None:
         digest = hashlib.sha256(b"a-credential").hexdigest()
 
-        assert service.credential_matches("another-credential", digest) is False
+        assert credential_matches("another-credential", digest) is False
 
 
 class TestCreatePairingCode:
@@ -121,7 +122,7 @@ class TestClaimPairingCode:
         assert claimed is not None
         credential, device = claimed
         assert device.name == "Firefox"
-        assert service.credential_matches(credential, device.credential_hash)
+        assert credential_matches(credential, device.credential_hash)
 
     def test_reuses_a_revoked_devices_row(
         self, db_session: Session, user: User

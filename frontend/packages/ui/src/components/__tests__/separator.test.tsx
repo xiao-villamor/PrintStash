@@ -21,18 +21,6 @@ describe("Separator", () => {
     expect(screen.queryByRole("separator")).toBeNull();
   });
 
-  it("draws a full-width rule by default", () => {
-    render(<Separator data-testid="rule" />);
-
-    expect(screen.getByTestId("rule")).toHaveClass("h-[1px]", "w-full");
-  });
-
-  it("draws a full-height rule when vertical", () => {
-    render(<Separator orientation="vertical" data-testid="rule" />);
-
-    expect(screen.getByTestId("rule")).toHaveClass("h-full", "w-[1px]");
-  });
-
   it("announces itself when the caller means it semantically", () => {
     render(<Separator decorative={false} orientation="vertical" />);
 

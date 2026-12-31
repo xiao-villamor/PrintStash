@@ -8,6 +8,7 @@ import pytest
 
 from app.db.models import CollectionRole
 from app.modules.media.thumbnail_publication import point_at
+from tests.factories import publish_source_cover
 from tests.factories.content import png
 
 
@@ -353,25 +354,34 @@ class TestModelCover:
         assert covers[0].expected_size > 0
         assert len(covers[0].expected_sha256) == 64
 
-    def test_purge_removes_the_chosen_cover(self, db_session, model, upload):
+    def test_purge_removes_the_chosen_cover(
+        self, client, auth_headers, db_session, model, upload
+    ):
         from app.db.models import ModelCover
-        from app.modules.library.trash import hard_delete_model
         from app.modules.storage.storage_backend.runtime import get_backend
-        from app.modules.storage.storage_deletion import process_storage_delete_intents
 
-        assert upload().status_code == 200
-        db_session.refresh(model)
-        cover = db_session.get(ModelCover, model.id)
         model_id = model.id
+        uploaded = upload()
+        assert uploaded.status_code == 200, uploaded.text
+        cover = db_session.get(ModelCover, model_id)
+        assert cover is not None
         backend = get_backend()
-        key = backend.model_cover_key(model_id, cover.filename)
-        hard_delete_model(db_session, model)
-        db_session.commit()
-        process_storage_delete_intents()
-        db_session.expire_all()
+        blob = backend.direct_path(backend.model_cover_key(model_id, cover.filename))
+        assert blob is not None
+        assert blob.stat().st_size > 0
+        db_session.rollback()
+        url = f"/api/v1/models/{model_id}"
+        trashed = client.delete(url, headers=auth_headers)
+        assert trashed.status_code == 204, trashed.text
+        assert blob.is_file()
 
+        purged = client.delete(f"{url}/purge", headers=auth_headers)
+
+        assert purged.status_code == 200, purged.text
+        assert purged.json()["storage_completed"] == 1
+        assert not blob.exists(), blob
+        db_session.expire_all()
         assert db_session.get(ModelCover, model_id) is None
-        assert not backend.exists(key)
 
     def test_publication_failure_keeps_the_previous_cover(
         self, client, auth_headers, model, upload, monkeypatch
@@ -474,11 +484,10 @@ class TestGalleryChosenCover:
     def test_chosen_cover_survives_gallery_replacement(
         self, client, auth_headers, db_session, model, make_provenance_source
     ):
-        from app.modules.library import source_covers
         from app.modules.storage.storage_backend.runtime import get_backend
 
         source = make_provenance_source(model)
-        source_covers.put(
+        publish_source_cover(
             db_session,
             get_backend(),
             provenance_source_id=source.id,
@@ -496,7 +505,7 @@ class TestGalleryChosenCover:
         assert selected.status_code == 200, selected.text
         chosen = selected.json()["thumbnail_url"]
         before = client.get(chosen, headers=auth_headers).content
-        source_covers.put(
+        publish_source_cover(
             db_session,
             get_backend(),
             provenance_source_id=source.id,

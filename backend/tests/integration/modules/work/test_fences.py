@@ -12,12 +12,44 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import event
 from sqlmodel import Session
 
 from app.core.config import settings
 from app.core.time import ensure_utc, utcnow
 from app.db.models import WorkFence
 from app.modules.work import fences
+
+
+class TestRead:
+    def test_consumes_only_the_latest_read(self, db_session: Session) -> None:
+        initial = fences.begin_read(db_session, "first")
+        neighbor = fences.begin_read(db_session, "other")
+        db_session.commit()
+        newer = fences.begin_read(db_session, "first")
+        db_session.commit()
+
+        assert not fences.read_is_current(db_session, initial)
+        assert fences.read_is_current(db_session, newer)
+        assert not fences.consume_read(db_session, initial)
+        assert fences.consume_read(db_session, newer)
+        db_session.rollback()
+
+        assert fences.read_is_current(db_session, newer)
+        assert fences.consume_read(db_session, newer)
+        db_session.commit()
+        assert not fences.read_is_current(db_session, newer)
+        assert not fences.consume_read(db_session, newer)
+        assert fences.consume_read(db_session, neighbor)
+
+    def test_rejects_an_expired_read(self, db_session: Session, monkeypatch) -> None:
+        now = utcnow()
+        monkeypatch.setattr(fences, "utcnow", lambda: now)
+        holder = fences.begin_read(db_session, "first")
+        db_session.commit()
+        now += timedelta(seconds=settings.fence_ttl_seconds)
+        assert not fences.read_is_current(db_session, holder)
+        assert not fences.consume_read(db_session, holder)
 
 
 class TestAcquire:
@@ -32,6 +64,24 @@ class TestAcquire:
 
         with pytest.raises(fences.FenceHeld) as error:
             fences.acquire(fences.BACKUP, holder="me", reason="backup")
+
+        assert (error.value.name, error.value.holder) == (fences.BACKUP, "them")
+
+    def test_refuses_a_fence_its_holder_releases_while_refusing(self) -> None:
+        # Seen during a PostgreSQL drain: the holder released between this
+        # read and the refusal, and naming it reloaded a deleted row.
+        fences.acquire(fences.BACKUP, holder="them", reason="backup")
+
+        def release_concurrently(_session: Session) -> None:
+            fences.release(fences.BACKUP, holder="them")
+
+        event.listen(Session, "after_rollback", release_concurrently, once=True)
+        try:
+            with pytest.raises(fences.FenceHeld) as error:
+                fences.acquire(fences.BACKUP, holder="me", reason="backup")
+        finally:
+            if event.contains(Session, "after_rollback", release_concurrently):
+                event.remove(Session, "after_rollback", release_concurrently)
 
         assert (error.value.name, error.value.holder) == (fences.BACKUP, "them")
 

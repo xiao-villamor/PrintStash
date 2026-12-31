@@ -1,10 +1,10 @@
 /* eslint-disable react-refresh/only-export-components */
+import type { DndContextProps } from "@dnd-kit/core";
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import {
   currentLocale,
   localeDefinitions,
-  requestedLocale,
   setLocale,
   subscribeLocale,
   translate,
@@ -33,12 +33,6 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.documentElement.lang = locale;
     document.documentElement.dir = localeDefinitions[locale].direction;
-    try {
-      // A locale still loading is requested but not yet shown; do not overwrite it.
-      if (requestedLocale() === locale) localStorage.setItem("printstash.locale", locale);
-    } catch {
-      // The active selection still works when storage is unavailable.
-    }
   }, [locale]);
   const value = useMemo<I18nValue>(
     () => ({ locale, setLocale, t: (key, values) => translate(locale, key, values) }),
@@ -55,4 +49,23 @@ export function useI18n(): I18nValue {
 
 export function useOptionalI18n(): I18nValue | null {
   return useContext(I18nContext);
+}
+
+/** Both collection drag surfaces use a mouse sensor with the same drop semantics. */
+export function useCollectionDragAccessibility(): DndContextProps["accessibility"] {
+  const locale = useUiLocale();
+  return useMemo(
+    () => ({
+      screenReaderInstructions: { draggable: translate(locale, "drag.pointerInstructions") },
+      announcements: {
+        onDragStart: () => translate(locale, "drag.started"),
+        onDragOver: ({ over }) =>
+          translate(locale, over ? "drag.overCollection" : "drag.outsideCollection"),
+        onDragEnd: ({ over }) =>
+          translate(locale, over ? "drag.droppedOverCollection" : "drag.droppedOutsideCollection"),
+        onDragCancel: () => translate(locale, "drag.cancelled"),
+      },
+    }),
+    [locale],
+  );
 }

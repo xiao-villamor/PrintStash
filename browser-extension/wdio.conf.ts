@@ -40,6 +40,7 @@ const firefoxOptions = {
 
 export const config = {
   runner: "local",
+  autoXvfb: !headless,
   specs: ["./tests/e2e/**/*.e2e.ts"],
   maxInstances: 1,
   hostname: webdriverHost,

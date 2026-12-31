@@ -350,6 +350,19 @@ describe("ModelTagsDialog conflict recovery", () => {
     expect(screen.queryByRole("button", { name: "Save my draft against this version" })).toBeNull();
   });
 
+  it("explains a failed model review inside the tag dialog", async () => {
+    const user = userEvent.setup();
+    const result = renderDialog(json(conflict));
+    result.route({ "GET /api/v1/models/1": json({ detail: "model_not_found" }, 404) });
+    await user.click(screen.getByRole("button", { name: "Remove Workshop" }));
+    await user.click(screen.getByRole("button", { name: "Save tags" }));
+
+    await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This model no longer exists.");
+  });
+
   it("freezes selection while save is pending", async () => {
     const user = userEvent.setup();
     const pending = Promise.withResolvers<Response>();

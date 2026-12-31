@@ -58,7 +58,7 @@ def main() -> None:
                     return int(line.split()[1]) * 1024
             return None
 
-        def generate(engine, request, *, on_output=None):
+        def generate(engine, request, *, on_output=None, **options):
             entry_virtual_bytes = virtual_size()
             entry_peak_virtual_bytes = virtual_size("VmPeak:")
 
@@ -94,7 +94,7 @@ def main() -> None:
                             )
                         time.sleep(0.01)
 
-            result = original(engine, request, on_output=emit)
+            result = original(engine, request, on_output=emit, **options)
             completed = json.loads(args.ready.read_text())
             completed.update(
                 stage="completed",

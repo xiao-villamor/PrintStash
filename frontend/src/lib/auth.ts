@@ -1,6 +1,5 @@
 export {
   getToken as getStoredToken,
-  getUser as getStoredUser,
   isLoggedIn,
   storeLogin,
   clearLogin,

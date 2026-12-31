@@ -3,6 +3,9 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 /** The --duration-* scale from styles.css, in milliseconds. */
 export const DURATION = { press: 150, fast: 200, slow: 300 } as const;
 
+export const bottomSheetMotion =
+  "transition-transform duration-slow ease-settle data-[state=closed]:translate-y-full motion-reduce:transition-opacity motion-reduce:data-[state=closed]:translate-y-0 motion-reduce:data-[state=closed]:opacity-0";
+
 /**
  * Keeps an overlay mounted during its exit transition. `state` drives
  * data-state CSS; opening is deferred so the browser paints the closed styles.
@@ -115,8 +118,11 @@ export function useOverlayBehavior(
         restoreTo instanceof HTMLElement &&
         restoreTo.isConnected &&
         (!remaining || remaining.contains(restoreTo))
-      )
-        restoreTo.focus({ preventScroll: true });
+      ) {
+        // Rotation can move the trigger into a different scroll container.
+        // Let the browser reveal it when returning keyboard focus.
+        restoreTo.focus();
+      }
     };
   }, [open, panelRef]);
 }

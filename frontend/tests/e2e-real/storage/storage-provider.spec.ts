@@ -52,20 +52,22 @@ async function webdavRemoteHrefs(page: Page): Promise<string[]> {
 }
 
 async function previewExpiredTrashWithoutApproval(page: Page, modelName: string): Promise<void> {
+  const saved = await page.request.put("/api/v1/config", { data: { trash_retention_days: 0 } });
+  expect(saved.ok(), await saved.text()).toBe(true);
   await page.goto("/settings?section=trash");
   await expect(page.getByText(modelName)).toBeVisible();
-  await page.getByRole("spinbutton").fill("0");
-  await page.getByRole("button", { name: "Save retention" }).click();
   await page.getByRole("button", { name: "Review expired" }).click();
-  const dialog = page.getByRole("dialog", { name: "Create a safe GC preview?" });
-  await expect(dialog).toContainText("It does not delete catalog rows or storage bytes.");
+  const dialog = page.getByRole("dialog", { name: "Review expired items?" });
+  await expect(dialog).toContainText("Their expiry dates stay the same.");
   await dialog.getByRole("button", { name: "Create preview" }).click();
 
-  await expect(page.getByText(/GC plan #\d+ · preview/)).toBeVisible();
-  await expect(page.getByText(modelName)).toBeVisible();
+  await expect(page.getByText("Preview ready", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Deleted items" }).getByText(modelName),
+  ).toBeVisible();
   const digest = await page.getByText(/^[0-9a-f]{64}$/).textContent();
   expect(digest).not.toBeNull();
-  await page.getByLabel("Confirm GC plan digest").fill(digest!);
+  await page.getByLabel("Cleanup approval code").fill(digest!);
 
   const refused = page.waitForResponse(
     (response) =>
@@ -75,10 +77,12 @@ async function previewExpiredTrashWithoutApproval(page: Page, modelName: string)
   );
   await page.getByRole("button", { name: "Verify backup and quarantine" }).click();
   expect((await refused).status()).toBe(409);
-  await expect(page.getByText(modelName)).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Deleted items" }).getByText(modelName),
+  ).toBeVisible();
 
   await page.getByRole("button", { name: "Abort plan" }).click();
-  await expect(page.getByText(/GC plan #\d+ · aborted/)).toBeVisible();
+  await expect(page.getByText("Review dismissed", { exact: true })).toBeVisible();
 }
 
 test.describe("storage provider setup", () => {
@@ -99,7 +103,10 @@ test.describe("storage provider setup", () => {
     await page.getByLabel("Username").fill("webdav-user");
     await page.getByLabel("Password").fill("webdav-password");
     await page.getByLabel("Root").fill("vault-data");
-    await page.getByRole("button", { name: "Check storage" }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Customize previews" })).toBeVisible();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Save printer readings" })).toBeVisible();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/getting-started$/);
@@ -111,19 +118,19 @@ test.describe("storage provider setup", () => {
     await writeFile(restartTrigger, "restart\n", "utf8");
     await expect.poll(() => existsSync(restartTrigger)).toBe(false);
     await expect
-      .poll(async () => {
-        try {
-          const response = await page.request.get(`${apiBase}/api/v1/health`);
-          if (!response.ok()) return null;
-          const health = await response.json();
-          return {
-            provider: health.storage?.provider,
-            tier: health.storage?.tier,
-          };
-        } catch {
-          return null;
-        }
-      })
+      .poll(
+        async () => {
+          try {
+            const response = await page.request.get(`${apiBase}/api/v1/health`, { timeout: 2_000 });
+            if (!response.ok()) return { status: response.status() };
+            const health = await response.json();
+            return { provider: health.storage?.provider, tier: health.storage?.tier };
+          } catch {
+            return "API unavailable during restart";
+          }
+        },
+        { timeout: 45_000 },
+      )
       .toEqual({ provider: "webdav", tier: "guarded" });
 
     await page.goto("/settings?section=storage");
@@ -147,7 +154,7 @@ test.describe("storage provider setup", () => {
         (response) =>
           response.url().includes("/api/v1/config") && response.request().method() === "PUT",
       ),
-      page.getByRole("button", { name: "Save configuration" }).click(),
+      page.getByRole("button", { name: "Save", exact: true }).click(),
     ]);
     expect(conflict.status()).toBe(412);
     await expect(page.getByPlaceholder("Stored — leave blank to keep")).toHaveValue(
@@ -217,7 +224,7 @@ test.describe("storage provider setup", () => {
     await page.getByLabel("Username").fill(nextcloudUsername);
     await page.getByLabel("Password").fill(nextcloudPassword);
     await page.getByLabel("Root").fill("vault-data");
-    await page.getByRole("button", { name: "Save configuration" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
 
     await page.goto("about:blank");
     await writeFile(restartTrigger, "restart\n", "utf8");
@@ -288,7 +295,7 @@ test.describe("storage provider setup", () => {
     await page.getByLabel("Password").fill(sftpPassword);
     await page.getByLabel("Host key").fill(sftpHostKey!);
     await page.getByLabel("Root").fill("vault-data");
-    await page.getByRole("button", { name: "Save configuration" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
 
     await page.goto("about:blank");
     await writeFile(restartTrigger, "restart\n", "utf8");

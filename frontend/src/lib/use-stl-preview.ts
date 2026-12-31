@@ -1,9 +1,9 @@
 "use client";
 
 /** Wait for durable STL preparation before transferring bytes to the mesh parser. */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getDerivedBlob } from "@/lib/api/request";
-import { parseApiError } from "@/lib/errors";
+import { parseApiError, type ApiError } from "@/lib/errors";
 import {
   derivativeFailureCause,
   derivativeFailureMessage,
@@ -33,10 +33,14 @@ function failureCode(code: string): StlPreviewFailure {
   }
 }
 
-export type StlPreview =
+type StlPreviewSnapshot =
   | { state: "pending" }
   | { state: "ready"; url: string }
-  | { state: "failed"; reason: StlPreviewFailure };
+  | { state: "failed"; reason: StlPreviewFailure; error: ApiError };
+
+export type StlPreview =
+  | Exclude<StlPreviewSnapshot, { state: "failed" }>
+  | (Extract<StlPreviewSnapshot, { state: "failed" }> & { retry: () => void });
 
 export function stlPreviewMessage(reason: StlPreviewFailure): string {
   switch (reason) {
@@ -61,6 +65,7 @@ export function useStlPreview(
   previewFetcher: typeof getDerivedBlob = getDerivedBlob,
 ): StlPreview {
   const [revision, setRevision] = useState(0);
+  const retry = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
     if (modelId === undefined) return;
     return followModel(modelId, (notice) => {
@@ -69,14 +74,14 @@ export function useStlPreview(
         notice.type === "derivative_policy" ||
         (notice.type === "derivative" && notice.kind === "viewer_stl" && notice.state === "ready")
       )
-        setRevision((value) => value + 1);
+        retry();
     });
-  }, [modelId]);
+  }, [modelId, retry]);
   const [result, setResult] = useState<{
     source: string | null;
     revision: number;
     fetcher: typeof getDerivedBlob;
-    preview: StlPreview;
+    preview: StlPreviewSnapshot;
   }>({
     source: url,
     fetcher: previewFetcher,
@@ -111,14 +116,15 @@ export function useStlPreview(
           revision,
           preview: { state: "ready", url: blobUrl },
         });
-      } catch (error) {
-        if (!controller.signal.aborted)
-          setResult({
-            source: url,
-            fetcher: previewFetcher,
-            revision,
-            preview: { state: "failed", reason: failureCode(parseApiError(error).code) },
-          });
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        const error = parseApiError(cause);
+        setResult({
+          source: url,
+          fetcher: previewFetcher,
+          revision,
+          preview: { state: "failed", reason: failureCode(error.code), error },
+        });
       }
     }
     void load();
@@ -128,7 +134,7 @@ export function useStlPreview(
       if (blobUrl !== undefined) URL.revokeObjectURL(blobUrl);
     };
   }, [url, revision, previewFetcher]);
-  return result.source === url && result.revision === revision && result.fetcher === previewFetcher
-    ? result.preview
-    : { state: "pending" };
+  if (result.source !== url || result.revision !== revision || result.fetcher !== previewFetcher)
+    return { state: "pending" };
+  return result.preview.state === "failed" ? { ...result.preview, retry } : result.preview;
 }

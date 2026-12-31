@@ -11,9 +11,14 @@ from app.api import command_actor
 from app.core.time import utcnow
 from app.db.models import BrowserDevice
 from app.modules.identity import auth
+from tests.factories.identity import user_config
 
 
 class TestCommandActor:
+    def test_cannot_create_an_internal_actor_for_an_unpersisted_user(self):
+        with pytest.raises(ValueError, match="persisted command actor required"):
+            command_actor.CommandActor.from_user(user_config())
+
     @pytest.mark.parametrize("scope", ["write", "admin"])
     def test_writer_accepts_write_authority(self, make_user, headers_for, scope):
         owner = make_user()
@@ -90,24 +95,6 @@ class TestCommandActor:
         with pytest.raises(HTTPException) as error:
             with command_actor.command_session(actor):
                 pytest.fail("fractionally expired authority reached the command")
-
-        assert (error.value.status_code, error.value.detail) == (
-            401,
-            "not_authenticated",
-        )
-
-    def test_rejects_blocklisted_jwt_authority(
-        self, make_user, headers_for, monkeypatch
-    ):
-        owner = make_user()
-        token = headers_for(owner)["Authorization"].removeprefix("Bearer ")
-        payload = auth.verify_access_token(token)
-        actor = command_actor.require_command_user(payload=payload)
-        monkeypatch.setattr(auth, "ACCESS_BLOCKLIST", {payload["jti"]})
-
-        with pytest.raises(HTTPException) as error:
-            with command_actor.command_session(actor):
-                pytest.fail("blocked authority reached the command")
 
         assert (error.value.status_code, error.value.detail) == (
             401,

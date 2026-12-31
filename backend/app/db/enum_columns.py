@@ -38,34 +38,57 @@ _SUFFIX = "_values"
 _QUOTED = re.compile(r"'((?:[^']|'')*)'")
 
 
+EnumSet = type[Enum] | tuple[type[Enum], ...]
+
+
+def _member(enums: EnumSet, value: Any) -> Enum:
+    if not isinstance(enums, tuple):
+        return enums(value)
+    for enum in enums[:-1]:
+        try:
+            return enum(value)
+        except ValueError:
+            continue
+    return enums[-1](value)
+
+
+def _values_of(enums: EnumSet) -> list[str]:
+    listed = enums if isinstance(enums, tuple) else (enums,)
+    return [member.value for enum in listed for member in enum]
+
+
 class EnumText(TypeDecorator):
-    """TEXT that binds and loads members of ``enum`` and nothing else."""
+    """TEXT that binds and loads members of ``enum`` and nothing else.
+
+    A tuple stores several closed sets, with distinct values, in one column.
+    """
 
     impl = Text
     cache_ok = True
 
-    def __init__(self, enum: type[Enum]) -> None:
+    def __init__(self, enum: EnumSet) -> None:
         super().__init__()
         self.enum = enum
 
     def process_bind_param(self, value: Any, dialect: Any) -> str | None:
         if value is None:
             return None
-        return self.enum(value).value
+        return _member(self.enum, value).value
 
     def process_result_value(self, value: Any, dialect: Any) -> Enum | None:
         if value is None:
             return None
-        return self.enum(value)
+        return _member(self.enum, value)
 
 
-def enum_check(column: str, enum: type[Enum]) -> CheckConstraint:
+def enum_check(column: str, enum: EnumSet) -> CheckConstraint:
     """The CHECK constraint that limits ``column`` to ``enum``'s values."""
-    listed = ", ".join(_quote(member.value) for member in enum)
+    values = _values_of(enum)
+    listed = ", ".join(_quote(value) for value in values)
     return CheckConstraint(
         f"{column} IN ({listed})",
         name=f"{column}{_SUFFIX}",
-        info={"enum_values": frozenset(member.value for member in enum)},
+        info={"enum_values": frozenset(values)},
     )
 
 

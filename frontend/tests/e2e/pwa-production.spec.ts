@@ -9,7 +9,7 @@ let api: Server;
 
 // First installation claims the page without discarding the user's current view.
 async function openControlledApplication(page: Page): Promise<void> {
-  await page.goto("/");
+  await page.goto("/?type=all");
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
   await page.waitForLoadState("load");
 }
@@ -104,7 +104,7 @@ test.describe("production PWA cache contracts", () => {
     page.on("request", (request) => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents++;
     });
-    await page.goto("/");
+    await page.goto("/?type=all");
     await page.waitForFunction(
       () =>
         navigator.serviceWorker.controller?.scriptURL.endsWith("/sw.js") &&
@@ -112,7 +112,9 @@ test.describe("production PWA cache contracts", () => {
           .getEntriesByType("navigation")
           .some((entry) => entry instanceof PerformanceNavigationTiming && entry.type === "reload"),
     );
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     expect(documents).toBe(2);
   });
 
@@ -188,7 +190,9 @@ test.describe("production PWA cache contracts", () => {
 
   test("reuses an HTTP-cached bundle without Cache Storage", async ({ page, context }) => {
     await openControlledApplication(page);
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     const asset = await page.locator('script[type="module"][src^="/assets/"]').getAttribute("src");
     if (!asset) throw new Error("Missing production bundle");
     // Warm this exact request through the active worker before testing reuse.
@@ -231,6 +235,43 @@ test.describe("production PWA cache contracts", () => {
     ).toBeVisible();
   });
 
+  test("follows MCP authorization redirects under the worker", async ({ page }) => {
+    await openControlledApplication(page);
+
+    const response = await page.goto(
+      "/authorize?response_type=code&client_id=https%3A%2F%2Fclient.test",
+    );
+
+    const hops: string[] = [];
+    for (let request = response?.request() ?? null; request; request = request.redirectedFrom())
+      hops.unshift(new URL(request.url()).pathname);
+    expect(hops).toEqual(["/authorize", "/mcp/consent/pwa-consent", "/login"]);
+    expect(response?.url()).toBe(new URL("/login?mcp_request=pwa-consent", page.url()).href);
+  });
+
+  test("shows a server-rendered error page as sent", async ({ page }) => {
+    await openControlledApplication(page);
+
+    const response = await page.goto("/mcp/consent/expired");
+
+    expect(response?.status()).toBe(400);
+    await expect(page.getByRole("heading", { name: "Request expired", level: 1 })).toBeVisible();
+    expect(await cachedPaths(page)).not.toContain("/mcp/consent/expired");
+  });
+
+  test("falls back to the cached shell for an offline navigation", async ({ page, context }) => {
+    await openControlledApplication(page);
+    await context.setOffline(true);
+    try {
+      const response = await page.goto("/settings");
+
+      expect(response?.status()).toBe(200);
+      expect(await response?.text()).toContain('<div id="root">');
+    } finally {
+      await context.setOffline(false);
+    }
+  });
+
   test("delivers the production bootstrap offline", async ({ page, context }) => {
     await openControlledApplication(page);
     await expectNoPrivateCacheEntries(page);
@@ -251,8 +292,8 @@ test.describe("production PWA cache contracts", () => {
 
 test.describe("production locale delivery", () => {
   for (const { locale, other, heading } of [
-    { locale: "en", other: "es", heading: "All Models" },
-    { locale: "es", other: "en", heading: "Todos los modelos" },
+    { locale: "en", other: "es", heading: "Library" },
+    { locale: "es", other: "en", heading: "Biblioteca" },
   ] as const) {
     test(`fetches only the ${locale} catalog to start in ${locale}`, async ({ page }) => {
       const catalogs: string[] = [];
@@ -262,8 +303,10 @@ test.describe("production locale delivery", () => {
       });
       await page.addInitScript((value) => localStorage.setItem("printstash.locale", value), locale);
 
-      await page.goto("/");
-      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+      await page.goto("/?type=all");
+      await expect(
+        page.getByRole("heading", { name: heading, level: 1, exact: true }),
+      ).toBeVisible();
       await page.waitForLoadState("networkidle");
 
       expect(catalogs).toContain(locale);

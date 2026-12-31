@@ -1,41 +1,53 @@
 "use client";
 
+import { UserAvatar } from "@/components/user-avatar";
 import {
+  BarChart3,
   Bookmark,
   FolderClosed,
+  House,
   Inbox,
   Keyboard,
   LogIn,
-  Printer,
+  ClipboardList,
   Search,
-  Settings,
-  SlidersHorizontal,
+  FileSliders,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useState, useSyncExternalStore } from "react";
+import { Printer3D } from "@/components/ui/printer-3d";
+import { FilamentSpool } from "@/components/ui/filament-spool";
+import { useState } from "react";
 
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { BrandMark } from "@/components/brand-mark";
 import { WorkspaceMenu } from "@/components/workspace-menu";
 import { useAuth } from "@/lib/auth-context";
 import { useI18n, useUiLocale, type MessageKey } from "@/lib/i18n";
 import { useLibraryStartup } from "@/lib/library-startup-context";
-import { lastVaultHref } from "@/lib/last-collection";
+import {
+  useExplicitLibraryHref,
+  useWorkshopLibraryReturn,
+} from "@/features/workshop-home/library-navigation";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { useNavigationShell } from "@/lib/navigation-shell";
+import { useNavigationShell, useWorkspaceTrigger } from "@/lib/navigation-shell";
 import { useInboxCount } from "@/lib/queries/inbox";
+import { usePrintRequestSummary } from "@/lib/queries/print-request-summary";
 import { openKeyboardShortcuts } from "@/lib/keyboard-commands";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 
 type RailDestination =
+  | "home"
   | "library"
   | "search"
   | "inbox"
+  | "requests"
   | "printers"
+  | "statistics"
+  | "materials"
   | "profiles"
-  | "settings"
   | "trash";
 type NavItem = {
   id: RailDestination;
@@ -46,15 +58,36 @@ type NavItem = {
 };
 
 const mainItems: NavItem[] = [
-  { id: "library", href: "/", labelKey: "Collections", icon: FolderClosed },
+  { id: "home", href: "/home", labelKey: "workshop.home", icon: House },
+  { id: "library", href: "/", labelKey: "Library", icon: FolderClosed },
   { id: "search", href: "/search", labelKey: "Search", icon: Search },
   { id: "inbox", href: "/inbox", labelKey: "nav.inbox", icon: Inbox },
 ];
 
+const requestsItem: NavItem = {
+  id: "requests",
+  href: "/requests",
+  labelKey: "requests.title",
+  icon: ClipboardList,
+};
+
 const utilityItems: NavItem[] = [
-  { id: "printers", href: "/printers", labelKey: "nav.printers", icon: Printer, adminOnly: true },
-  { id: "profiles", href: "/profiles", labelKey: "nav.profiles", icon: SlidersHorizontal },
-  { id: "settings", href: "/settings", labelKey: "nav.settings", icon: Settings },
+  { id: "printers", href: "/printers", labelKey: "nav.printers", icon: Printer3D, adminOnly: true },
+  {
+    id: "statistics",
+    href: "/statistics",
+    labelKey: "nav.statistics",
+    icon: BarChart3,
+    adminOnly: true,
+  },
+  {
+    id: "materials",
+    href: "/materials",
+    labelKey: "nav.materials",
+    icon: FilamentSpool,
+    adminOnly: true,
+  },
+  { id: "profiles", href: "/profiles", labelKey: "nav.profiles", icon: FileSliders },
   {
     id: "trash",
     href: "/settings?section=trash",
@@ -64,35 +97,8 @@ const utilityItems: NavItem[] = [
   },
 ];
 
-function subscribeLastVaultHref(onStoreChange: () => void): () => void {
-  window.addEventListener("storage", onStoreChange);
-  return () => window.removeEventListener("storage", onStoreChange);
-}
-
-function RailMark() {
-  const clipId = useId();
-  return (
-    <span className="flex h-7.5 w-7.5 items-center justify-center rounded-brand bg-primary text-primary-foreground">
-      <svg viewBox="0 0 30 30" className="h-7.5 w-7.5" fill="none" aria-hidden>
-        <clipPath id={clipId}>
-          <path
-            d="M10 6h6.6a5.2 5.2 0 0 1 0 10.4h-3V24H10zM13.6 9.4V13h2.9a1.8 1.8 0 0 0 0-3.6z"
-            fillRule="evenodd"
-            clipRule="evenodd"
-          />
-        </clipPath>
-        <g clipPath={`url(#${clipId})`} fill="currentColor">
-          {[6, 9, 12, 15, 18, 21].map((y) => (
-            <rect key={y} x="8" y={y} width="16" height={y === 21 ? 3 : 2.2} />
-          ))}
-        </g>
-      </svg>
-    </span>
-  );
-}
-
 /** Compact desktop navigation; the mobile navigation owns the same destinations on phones. */
-export function SidebarNav() {
+export function SidebarNav({ canBrowsePrinters = false }: { canBrowsePrinters?: boolean } = {}) {
   useUiLocale();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -101,12 +107,23 @@ export function SidebarNav() {
   const { t } = useI18n();
   const startup = useLibraryStartup();
   const pane = useCollectionsPane();
-  const { requestSavedViews, savedViewsOpen, savedViewsAvailable, attachSavedViews } =
+  const { requestSavedViews, savedViewsMenu, savedViewsAvailable, attachSavedViews } =
     useNavigationShell();
-  const inbox = useInboxCount(user !== null && startup.canLoad("inbox"));
-  const pendingCount = user ? (inbox.data ?? 0) : 0;
-  const homeHref = useSyncExternalStore(subscribeLastVaultHref, lastVaultHref);
+  const savedViewsOpen = savedViewsMenu !== null;
+  const inbox = useInboxCount(pathname !== "/home" && user !== null && startup.canLoad("inbox"));
+  const pendingCount = user && pathname !== "/home" ? (inbox.data ?? 0) : 0;
+  const requests = usePrintRequestSummary(user !== null && startup.canLoad("inbox"));
+  const badges = new Map<RailDestination, number>([
+    ["inbox", pendingCount],
+    ["requests", user ? (requests.data?.open ?? 0) : 0],
+  ]);
+  const homeHref = useWorkshopLibraryReturn();
+  const libraryHref = useExplicitLibraryHref();
   const [accountOpen, setAccountOpen] = useState(false);
+  const { ref: accountTriggerRef, onOpenChange: onAccountChange } = useWorkspaceTrigger(
+    "rail",
+    setAccountOpen,
+  );
 
   async function handleLogout() {
     await logout();
@@ -116,6 +133,8 @@ export function SidebarNav() {
 
   function isActive(id: RailDestination) {
     switch (id) {
+      case "home":
+        return pathname === "/home";
       case "library":
         if (pane?.open) return pane.mode === "collections" && !savedViewsOpen;
         return (
@@ -128,39 +147,39 @@ export function SidebarNav() {
       case "inbox":
         if (pane?.open && pane.mode === "pending") return true;
         return pathname.startsWith("/inbox");
+      case "requests":
+        return pathname.startsWith("/requests");
       case "printers":
         return pathname.startsWith("/printers");
+      case "statistics":
+        return pathname.startsWith("/statistics");
+      case "materials":
+        return pathname === "/materials" || pathname === "/materials/";
       case "profiles":
         return pathname.startsWith("/profiles");
-      case "settings":
-        return (
-          pathname === "/settings" &&
-          (params.get("section") !== "trash" || params.get("view") === "settings")
-        );
       case "trash":
-        return (
-          pathname === "/settings" &&
-          params.get("section") === "trash" &&
-          params.get("view") !== "settings"
-        );
+        return pathname === "/settings" && params.get("section") === "trash";
     }
   }
 
   const railClass = (active: boolean) =>
-    `relative flex h-10 w-10 shrink-0 items-center justify-center transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+    `relative flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
       active
-        ? "bg-accent text-accent-foreground before:absolute before:-left-1.5 before:bottom-[9px] before:top-[9px] before:w-[3px] before:bg-primary"
-        : "text-muted-foreground hover:bg-muted hover:text-foreground"
+        ? "bg-accent text-accent-foreground"
+        : "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground"
     }`;
 
   function itemLink(item: NavItem) {
-    if (item.adminOnly && !user?.is_superuser) return null;
+    if (item.adminOnly && !user?.is_superuser && !(item.id === "printers" && canBrowsePrinters))
+      return null;
+    const href = item.id === "library" ? libraryHref : item.href;
     const label = t(item.labelKey);
     const active = isActive(item.id);
+    const count = badges.get(item.id) ?? 0;
     return (
       <a
         key={item.id}
-        href={item.href}
+        href={href}
         title={label}
         aria-current={
           item.id === "search"
@@ -196,8 +215,8 @@ export function SidebarNav() {
           )
             return;
           event.preventDefault();
-          if (item.id === "settings" && isActive("settings")) {
-            pane?.showSettings();
+          if (pathname === "/home") {
+            router.push(href);
             return;
           }
           if (item.id === "search") {
@@ -212,14 +231,14 @@ export function SidebarNav() {
             else pane.showPending();
             return;
           }
-          router.push(item.href);
+          router.push(href);
         }}
       >
-        <item.icon className="h-5 w-5" strokeWidth={1.6} aria-hidden />
+        <item.icon className="h-5 w-5" aria-hidden />
         <span className="sr-only">{label}</span>
-        {item.id === "inbox" && pendingCount > 0 && (
-          <span className="absolute right-[3px] top-[3px] min-w-[18px] rounded-full bg-secondary px-1 text-center font-mono text-2xs font-semibold leading-[18px] text-secondary-foreground">
-            {pendingCount}
+        {count > 0 && (
+          <span className="absolute right-[3px] top-[3px] min-w-[18px] rounded-full bg-secondary px-1 text-center font-mono text-xs font-semibold leading-[18px] text-secondary-foreground">
+            {count > 99 ? "99+" : count}
           </span>
         )}
       </a>
@@ -230,17 +249,18 @@ export function SidebarNav() {
     <>
       <nav
         aria-label={uiText("Navigation")}
-        className="hidden h-full w-rail shrink-0 flex-col items-center gap-1 border-r border-border bg-rail py-2.5 md:flex"
+        className="hidden h-full w-rail shrink-0 flex-col items-center gap-1 overflow-y-auto overscroll-contain border-r border-border bg-rail py-2.5 [scrollbar-width:none] md:flex"
       >
         <Link
           href={homeHref}
           aria-label="PrintStash"
           className="mb-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
-          <RailMark />
+          <BrandMark className="size-7.5" />
         </Link>
-        <div className="flex min-h-0 flex-1 flex-col items-center gap-1">
+        <div className="flex grow flex-col items-center gap-1">
           {mainItems.map(itemLink)}
+          {user && requests.data?.visible && itemLink(requestsItem)}
           <div ref={attachSavedViews}>
             {!savedViewsAvailable && (
               <button
@@ -263,7 +283,7 @@ export function SidebarNav() {
                   }
                 }}
               >
-                <Bookmark className="h-5 w-5" strokeWidth={1.6} aria-hidden />
+                <Bookmark className="h-5 w-5" aria-hidden />
               </button>
             )}
           </div>
@@ -274,39 +294,43 @@ export function SidebarNav() {
             type="button"
             title={uiText("Keyboard shortcuts")}
             aria-label={uiText("Keyboard shortcuts")}
-            className={railClass(false)}
+            className={`${railClass(false)} max-xl:hidden pointer-coarse:hidden`}
             onClick={openKeyboardShortcuts}
           >
-            <Keyboard className="h-5 w-5" strokeWidth={1.6} aria-hidden />
+            <Keyboard className="h-5 w-5" aria-hidden />
           </button>
           {user ? (
             <DropdownMenu
               open={accountOpen}
-              onOpenChange={setAccountOpen}
+              onOpenChange={onAccountChange}
               align="start"
               role="menu"
               portal
               contentClassName="desktop-workspace-popover"
               trigger={
                 <button
+                  ref={accountTriggerRef}
                   type="button"
                   data-menu-trigger
                   aria-label={t("nav.myWorkspace")}
                   aria-haspopup="menu"
                   aria-expanded={accountOpen}
                   onClick={() => setAccountOpen((open) => !open)}
-                  className="mt-1 flex h-10 w-10 items-center justify-center hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="mt-1 flex h-10 w-10 items-center justify-center rounded-md hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full border border-input bg-accent text-xs font-semibold text-accent-foreground">
-                    {user.username.charAt(0).toUpperCase()}
-                    <span className="sr-only">{user.username}</span>
-                  </span>
+                  <UserAvatar
+                    user={user}
+                    className="size-7 rounded-full border border-input bg-accent text-xs text-accent-foreground"
+                  />
+                  <span className="sr-only">{user.username}</span>
                 </button>
               }
             >
               <WorkspaceMenu
                 pathname={pathname}
                 username={user.username}
+                userId={user.id}
+                avatarVersion={user.avatar_version}
                 printersInQuickAccess
                 isAdmin={user.is_superuser}
                 onNavigate={() => setAccountOpen(false)}
@@ -320,7 +344,7 @@ export function SidebarNav() {
               aria-label={t("nav.signIn")}
               className={railClass(false)}
             >
-              <LogIn className="h-5 w-5" strokeWidth={1.6} aria-hidden />
+              <LogIn className="h-5 w-5" aria-hidden />
             </Link>
           )}
         </div>

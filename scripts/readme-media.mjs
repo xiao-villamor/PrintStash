@@ -216,7 +216,7 @@ async function main() {
   await shot(page, "10-settings.png");
 
   const settingsSections = [
-    ["Users & Access", "14-settings-access.png"],
+    ["Users", "14-settings-access.png"],
     ["Storage", "15-settings-storage.png"],
     ["Design", "16-settings-design.png"],
   ];

@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 
+import { startsOnItsScreen } from "@/features/printers/bambu/starts-on-its-screen";
 import {
   isSlicedRevision,
   printFormat,
@@ -144,6 +146,7 @@ export function PrinterLibraryUpload({
                   size="xs"
                   onClick={() => void plates.refetch()}
                 >
+                  <RefreshCw className="h-4 w-4" aria-hidden />
                   {uiText("Retry")}
                 </Button>
               </div>
@@ -158,7 +161,7 @@ export function PrinterLibraryUpload({
                 )}
               </p>
             ) : (
-              <label className="grid gap-1.5 text-sm">
+              <label className="field-label">
                 {uiText("Sliced plate")}
                 <select
                   className={inputClasses}
@@ -187,6 +190,9 @@ export function PrinterLibraryUpload({
               </label>
             ))}
         </fieldset>
+        {startsOnItsScreen(printer) && (
+          <p className="text-sm">{uiText("printers.startOnItsScreen")}</p>
+        )}
         {busy && (
           <p role="status" className="text-sm">
             {uiText("Uploading file to printer…")}

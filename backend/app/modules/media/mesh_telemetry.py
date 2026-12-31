@@ -108,12 +108,25 @@ class NativeFallback(StrEnum):
     UNSUPPORTED_OBJECT = "unsupported object kind"
 
 
+class NativePreflight(StrEnum):
+    """Who established that lib3mf reads a package with the XML reader's meaning."""
+
+    # The worker scanned the package before lib3mf read it.
+    WORKER = "worker"
+    # Admission's scan of the same unchanged package answered for the worker.
+    ADMISSION = "admission"
+
+
 @dataclass(frozen=True)
 class ReaderChoice:
-    """The 3MF reader used; the XML reader always has the reason lib3mf declined."""
+    """The 3MF reader used; the XML reader always has the reason lib3mf declined.
+
+    A lib3mf read also names who established its preflight; an XML read has none.
+    """
 
     reader: ThreeMFReader
     fallback: NativeFallback | None = None
+    preflight: NativePreflight | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.reader, ThreeMFReader):
@@ -122,6 +135,10 @@ class ReaderChoice:
             self.fallback, NativeFallback
         ):
             raise ValueError("an XML read has exactly one fallback reason")
+        if (self.reader is ThreeMFReader.LIB3MF) != isinstance(
+            self.preflight, NativePreflight
+        ):
+            raise ValueError("only a lib3mf read names its preflight")
 
 
 @dataclass(frozen=True)
@@ -134,10 +151,46 @@ class PhaseStats:
     outcome: PhaseOutcome
     # Only the load stage reads a 3MF package.
     reader: ReaderChoice | None = None
+    # Only the render stage routes the CPU rasteriser.
+    renderer: RendererStats | None = None
 
     def __post_init__(self) -> None:
         if self.reader is not None and self.phase is not MeshPhase.LOAD:
             raise ValueError("only the load stage records a 3MF reader")
+        if self.renderer is not None and self.phase is not MeshPhase.RENDER:
+            raise ValueError("only the render stage records a renderer")
+
+
+class NativeRenderState(StrEnum):
+    """Whether this process can use the optional native CPU render kernels."""
+
+    NATIVE = "native"
+    MISSING = "missing"
+    INCOMPATIBLE = "incompatible"
+
+
+@dataclass(frozen=True)
+class RendererStats:
+    """How the CPU rasteriser was routed during one render stage.
+
+    Counters are this stage's own work. ``prior_*`` are what the process had
+    already paid before the stage, including what a worker template paid
+    before forking it (inherited state is not repeated).
+    """
+
+    state: NativeRenderState
+    raster_native: int
+    raster_reference: int
+    grid_native: int
+    grid_reference: int
+    shade_native_blocks: int
+    shade_numpy_blocks: int
+    shader_checks: int
+    shader_check_ns: int
+    shader_cache_hits: int
+    inherited_shader_hits: int
+    prior_import_ns: int
+    prior_shader_check_ns: int
 
 
 @dataclass(frozen=True)
@@ -177,7 +230,7 @@ def _optional_counter(value: object) -> int | None:
 
 
 def encode_phase_stats(stats: tuple[PhaseStats, ...]) -> dict[str, object]:
-    payload = {"version": 2, "stages": [asdict(stat) for stat in stats]}
+    payload = {"version": 3, "stages": [asdict(stat) for stat in stats]}
     # The same strict boundary applies to locally generated frames.
     decode_phase_stats(payload)
     return payload
@@ -186,7 +239,7 @@ def encode_phase_stats(stats: tuple[PhaseStats, ...]) -> dict[str, object]:
 def decode_phase_stats(raw: object) -> tuple[PhaseStats, ...]:
     if not isinstance(raw, dict) or set(raw) != {"version", "stages"}:
         raise ValueError("invalid phase stats envelope")
-    if type(raw["version"]) is not int or raw["version"] != 2:
+    if type(raw["version"]) is not int or raw["version"] != 3:
         raise ValueError("unsupported phase stats version")
     stages = raw["stages"]
     if not isinstance(stages, list) or len(stages) > len(MeshPhase):
@@ -204,6 +257,7 @@ def decode_phase_stats(raw: object) -> tuple[PhaseStats, ...]:
             "triangle_count",
             "outcome",
             "reader",
+            "renderer",
         }:
             raise ValueError("invalid phase stats fields")
         phase = MeshPhase(stage["phase"])
@@ -219,20 +273,39 @@ def decode_phase_stats(raw: object) -> tuple[PhaseStats, ...]:
                 triangle_count=_optional_counter(stage["triangle_count"]),
                 outcome=PhaseOutcome(stage["outcome"]),
                 reader=_reader(stage["reader"]),
+                renderer=_renderer(stage["renderer"]),
             )
         )
     return tuple(result)
 
 
+_RENDERER_COUNTERS = tuple(
+    name for name in RendererStats.__dataclass_fields__ if name != "state"
+)
+
+
+def _renderer(raw: object) -> RendererStats | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != {"state", *_RENDERER_COUNTERS}:
+        raise ValueError("invalid renderer fields")
+    return RendererStats(
+        state=NativeRenderState(raw["state"]),
+        **{name: _counter(raw[name]) for name in _RENDERER_COUNTERS},
+    )
+
+
 def _reader(raw: object) -> ReaderChoice | None:
     if raw is None:
         return None
-    if not isinstance(raw, dict) or set(raw) != {"reader", "fallback"}:
+    if not isinstance(raw, dict) or set(raw) != {"reader", "fallback", "preflight"}:
         raise ValueError("invalid 3MF reader fields")
     fallback = raw["fallback"]
+    preflight = raw["preflight"]
     return ReaderChoice(
         ThreeMFReader(raw["reader"]),
         None if fallback is None else NativeFallback(fallback),
+        None if preflight is None else NativePreflight(preflight),
     )
 
 
@@ -255,6 +328,7 @@ class PhaseRecorder:
         triangle_count: int | None = None,
         outcome: PhaseOutcome = PhaseOutcome.COMPLETED,
         reader: ReaderChoice | None = None,
+        renderer: RendererStats | None = None,
     ) -> None:
         if self._active is None:
             raise RuntimeError("no active mesh stage")
@@ -268,6 +342,7 @@ class PhaseRecorder:
             triangle_count,
             outcome,
             reader,
+            renderer,
         )
         previous = self._stats.get(phase)
         if previous is not None:
@@ -287,6 +362,7 @@ class PhaseRecorder:
                 if PhaseOutcome.FAILED in (previous.outcome, outcome)
                 else outcome,
                 reader if reader is not None else previous.reader,
+                renderer if renderer is not None else previous.renderer,
             )
         self._stats[phase] = current
 

@@ -23,9 +23,6 @@ from __future__ import annotations
 
 import pytest
 from printstash_core.printers.elegoo_centauri import (
-    ElegooCentauriClient as CoreElegooCentauriClient,
-)
-from printstash_core.printers.elegoo_centauri import (
     ElegooCentauriError as CoreElegooCentauriError,
 )
 
@@ -41,11 +38,6 @@ ACCESS_CODE = "0000"
 
 
 class TestElegooCentauriClient:
-    def test_builds_a_core_client_from_the_legacy_arguments(self) -> None:
-        client = ElegooCentauriClient(HOST, model=CC1)
-
-        assert isinstance(client, CoreElegooCentauriClient)
-
     def test_keeps_the_caller_values_the_connection_code_reads(self) -> None:
         client = ElegooCentauriClient(
             HOST, model=CC2, access_code=ACCESS_CODE, mainboard_id="mb-1"

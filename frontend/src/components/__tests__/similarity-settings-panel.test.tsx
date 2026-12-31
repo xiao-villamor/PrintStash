@@ -8,7 +8,7 @@ import {
   type SimilaritySettingsView,
 } from "@/components/similarity-settings-panel";
 import { aSimilarityRun, similaritySettings, similarityStatus } from "@/test-support/similarity";
-import { aCollection, aModel, anExternalLibrary } from "@/test-support/factories";
+import { aCollection, aModel, anExternalLibrary, aVaultConfig } from "@/test-support/factories";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { listTasks, resetTasksForNewSetup, trackSimilarityRun } from "@/lib/task-center";
@@ -21,6 +21,7 @@ function renderSettings(options: RenderAppOptions & { view?: SimilaritySettingsV
       "GET /api/v1/similarity/status": json(similarityStatus()),
       "GET /api/v1/similarity/runs": json({ items: [], next_cursor: null }),
       ...collectionTreeRoutes([aCollection({ id: 5, name: "Parts", path: "parts" })]),
+      "GET /api/v1/config": json(aVaultConfig({ external_libraries_enabled: true })),
       "GET /api/v1/libraries": json([]),
       "POST /api/v1/similarity/selection-preview": json({ total: 0, by_class: {} }),
       "PATCH /api/v1/similarity/settings": json(similaritySettings({ enabled: false })),
@@ -29,6 +30,7 @@ function renderSettings(options: RenderAppOptions & { view?: SimilaritySettingsV
   });
 }
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   resetTasksForNewSetup();
 });
@@ -43,9 +45,7 @@ describe("SimilaritySettingsPanel", () => {
   });
   it("shows the enable control directly in analysis settings", async () => {
     renderSettings({ view: "settings" });
-    expect(
-      await screen.findByRole("checkbox", { name: "Enable similarity analysis" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("switch", { name: "Enable similarity analysis" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Start analysis" })).not.toBeInTheDocument();
   });
   it("explains disabled analysis beside its start control", async () => {
@@ -117,6 +117,21 @@ describe("SimilaritySettingsPanel", () => {
     expect(summary.querySelector("time")).toHaveAttribute("datetime", "2026-01-01T12:00:00Z");
     expect(screen.getByText("Completed", { exact: true })).toBeVisible();
   });
+  it("reads an analysis time without an offset as UTC", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    renderSettings({
+      view: "history",
+      routes: {
+        "GET /api/v1/similarity/runs": json({
+          items: [aSimilarityRun({ state: "completed", created_at: "2026-12-24T03:38:55" })],
+          next_cursor: null,
+        }),
+      },
+    });
+
+    expect(await screen.findByText("Dec 23, 2026, 7:38 PM")).toBeVisible();
+  });
+
   it("publishes acknowledged cancellation before a failed history refresh", async () => {
     let cancelled = false;
     renderSettings({
@@ -164,7 +179,21 @@ describe("SimilaritySettingsPanel", () => {
       app.requestsWithMethod("POST").filter((request) => request.url.endsWith("/runs")),
     ).toEqual([]);
   });
-  it("keeps library analysis available when external sources are disabled", async () => {
+  it("skips external sources when the Vault has them disabled", async () => {
+    const app = renderSettings({
+      routes: {
+        "GET /api/v1/config": json(aVaultConfig({ external_libraries_enabled: false })),
+      },
+    });
+
+    await waitFor(() => expect(app.client.getQueryState(["vault-config"])?.status).toBe("success"));
+
+    expect(app.requestsWithMethod("GET").map((request) => request.url)).not.toContain(
+      "/api/v1/libraries",
+    );
+  });
+
+  it("keeps library analysis available if sources are disabled after reading config", async () => {
     const app = renderSettings({
       routes: { "GET /api/v1/libraries": json({ detail: "feature_disabled" }, 404) },
     });
@@ -207,9 +236,7 @@ describe("SimilaritySettingsPanel", () => {
   });
   it("keeps a dirty budget through failed background reads", async () => {
     const app = renderSettings({ view: "settings" });
-    await userEvent.click(
-      await screen.findByText("Advanced settings", { selector: "form summary" }),
-    );
+    expect(await screen.findByText("Advanced settings", { selector: "form h4" })).toBeVisible();
     const budget = screen.getByRole("spinbutton", { name: "Triangle limit per mesh" });
     await userEvent.clear(budget);
     await userEvent.type(budget, "150000");
@@ -251,10 +278,8 @@ describe("SimilaritySettingsPanel", () => {
         "PATCH /api/v1/similarity/settings": json(similaritySettings({ triangle_cap: 123456 })),
       },
     });
-    await userEvent.click(
-      await screen.findByText("Advanced settings", { selector: "form summary" }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Advanced settings", { selector: "form h4" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(screen.getByRole("spinbutton", { name: "Triangle limit per mesh" })).toHaveValue(
         123456,
@@ -264,9 +289,7 @@ describe("SimilaritySettingsPanel", () => {
   });
   it("preserves a dirty budget during status refresh", async () => {
     const app = renderSettings({ view: "settings" });
-    await userEvent.click(
-      await screen.findByText("Advanced settings", { selector: "form summary" }),
-    );
+    expect(await screen.findByText("Advanced settings", { selector: "form h4" })).toBeVisible();
     const budget = screen.getByRole("spinbutton", { name: "Triangle limit per mesh" });
     await userEvent.clear(budget);
     await userEvent.type(budget, "150000");
@@ -274,7 +297,6 @@ describe("SimilaritySettingsPanel", () => {
       "GET /api/v1/similarity/status": json(
         similarityStatus({
           settings: similaritySettings({ triangle_cap: 180000 }),
-          capabilities: { multipart_resolution: true, step: false, local_embeddings: false },
         }),
       ),
     });
@@ -287,13 +309,13 @@ describe("SimilaritySettingsPanel", () => {
   it("saves a complete dense-mesh budget", async () => {
     const user = userEvent.setup();
     const rendered = renderSettings({ view: "settings" });
-    await user.click(await screen.findByText("Advanced settings", { selector: "form summary" }));
+    expect(await screen.findByText("Advanced settings", { selector: "form h4" })).toBeVisible();
     const input = screen.getByRole("spinbutton", { name: "Triangle limit per mesh" });
     await user.clear(input);
     await user.type(input, "2000000");
     expect(input).toBeValid();
 
-    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(rendered.requestsWithMethod("PATCH")).toHaveLength(1));
     expect(JSON.parse(rendered.requestsWithMethod("PATCH")[0].body)).toMatchObject({
@@ -304,8 +326,8 @@ describe("SimilaritySettingsPanel", () => {
   it("persists the operator opt-in", async () => {
     const user = userEvent.setup();
     const rendered = renderSettings({ view: "settings" });
-    await user.click(await screen.findByRole("checkbox", { name: "Enable similarity analysis" }));
-    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await user.click(await screen.findByRole("switch", { name: "Enable similarity analysis" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(rendered.requestsWithMethod("PATCH")).toHaveLength(1));
     expect(JSON.parse(rendered.requestsWithMethod("PATCH")[0].body)).toMatchObject({
       enabled: false,
@@ -345,7 +367,7 @@ describe("SimilaritySettingsPanel", () => {
       },
     });
     expect(await screen.findByText(/8 open candidates meet these thresholds/)).toBeVisible();
-    await user.click(screen.getByText("Advanced settings", { selector: "form summary" }));
+    expect(screen.getByText("Advanced settings", { selector: "form h4" })).toBeVisible();
     await user.click(screen.getByRole("checkbox", { name: "Set confidence per evidence class" }));
     const input = screen.getByRole("spinbutton", { name: /Identical geometry/ });
     await user.clear(input);
@@ -426,6 +448,7 @@ describe("Scoped analysis", () => {
     });
 
     await screen.findByText("An analysis for this scope is already running.");
+    await screen.findByRole("option", { name: /Workshop/ });
     await user.selectOptions(screen.getByRole("combobox", { name: "Analysis scope" }), "source:7");
 
     expect(screen.getByRole("button", { name: "Start analysis" })).toBeEnabled();
@@ -517,7 +540,7 @@ describe("Scoped analysis", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not update the candidate count",
     );
-    expect(screen.getByRole("button", { name: "Save settings" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 });
 

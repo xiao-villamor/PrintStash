@@ -33,6 +33,8 @@ from app.modules.backups.backup_destination import (
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_identity import StorageTargetIdentity
 from app.modules.storage.storage_ownership import provider_ref_for_backend
+from app.modules.storage.transports import transport as registered_transport
+from app.modules.storage.transports.base import TransportKind
 
 
 class RetryRefused(RuntimeError):
@@ -40,7 +42,7 @@ class RetryRefused(RuntimeError):
 
 
 if TYPE_CHECKING:
-    from app.modules.backups.backup.targets import _BackupS3Target
+    from app.modules.backups.backup.targets import BackupS3Target
 
 
 @dataclass(frozen=True)
@@ -53,7 +55,7 @@ class LocalBinding:
 @dataclass(frozen=True)
 class S3Binding:
     target: StorageTargetIdentity | None
-    destination: _BackupS3Target
+    destination: BackupS3Target
     kind: Literal["s3"] = "s3"
 
 
@@ -67,6 +69,15 @@ class RemoteBinding:
 Binding = LocalBinding | S3Binding | RemoteBinding
 
 
+def _secrets_select_account(transport: str) -> bool:
+    """Whether credentials, not configuration, choose this target's account."""
+    try:
+        kind = TransportKind(transport)
+    except ValueError:
+        return False
+    return registered_transport(kind).secrets_select_account
+
+
 def binding_for(result: BackupDestinationResult) -> Binding:
     """Resolve current credentials, then require the saved exact target/locator."""
 
@@ -78,7 +89,7 @@ def binding_for(result: BackupDestinationResult) -> Binding:
     ):
         raise RetryRefused("backup_retry_target_unverified")
     expected = StorageTargetIdentity.model_validate_json(result.target_identity_json)
-    if expected.transport == "gdrive" and not expected.account:
+    if not expected.account and _secrets_select_account(expected.transport):
         raise RetryRefused("backup_retry_target_unverified")
     if result.kind == "local":
         backend = LocalStorageBackend()
@@ -90,11 +101,11 @@ def binding_for(result: BackupDestinationResult) -> Binding:
         provider_ref = provider_ref_for_backend(backend, namespace=namespace)
         binding: Binding = LocalBinding(target, backend)
     elif result.kind == "s3":
-        destination = backup_targets._get_backup_s3_target()
+        destination = backup_targets.configured_s3_target()
         if destination is None:
             raise RetryRefused("backup_retry_target_unavailable")
         target = destination.storage_target
-        namespace = f"{destination.bucket}/{backup_contracts._BACKUP_S3_PREFIX}"
+        namespace = destination.namespace
         provider_ref = destination.provider_ref
         binding = S3Binding(target, destination)
     else:
@@ -164,11 +175,7 @@ def verified_survivor(result: BackupDestinationResult, run: BackupRun):
             fd = os.open(row.key, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
             with os.fdopen(fd, "rb") as reader:
                 before = os.fstat(reader.fileno())
-                if (before.st_dev, before.st_ino, before.st_size) != (
-                    row.device,
-                    row.inode,
-                    row.size_bytes,
-                ):
+                if (before.st_ino, before.st_size) != (row.inode, row.size_bytes):
                     raise RetryRefused("backup_retry_source_changed")
                 _copy_exact(reader, path, run)
                 after = os.fstat(reader.fileno())
@@ -188,14 +195,14 @@ def verified_survivor(result: BackupDestinationResult, run: BackupRun):
                 ):
                     raise RetryRefused("backup_retry_source_changed")
         elif binding.kind == "s3":
-            before = backup_targets._s3_head_owned(binding.destination, row)
-            response = backup_targets._s3_get_owned(binding.destination, row)
+            before = binding.destination.head_owned(row)
+            response = binding.destination.get_owned(row)
             body = response["Body"]
             try:
                 _copy_exact(body, path, run)
             finally:
                 body.close()
-            after = backup_targets._s3_head_owned(binding.destination, row)
+            after = binding.destination.head_owned(row)
             if any(
                 before.get(key) != after.get(key)
                 for key in ("ContentLength", "ETag", "VersionId")
@@ -313,8 +320,7 @@ def publish_retry(result: BackupDestinationResult, run: BackupRun, path: Path) -
                     IfNoneMatch="*",
                     Metadata={"printstash-create-token": token},
                 )
-                info = target.client.head_object(Bucket=target.bucket, Key=result.key)
-                backup_targets._require_remote_identity(info)
+                info = target.observe(result.key)
                 if (
                     info.get("Metadata", {}).get("printstash-create-token") != token
                     or info.get("ContentLength") != run.size_bytes

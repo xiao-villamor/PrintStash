@@ -18,7 +18,7 @@ lifecycle — refusal, timeout, malformed payload, clean shutdown — without a
 broker.
 
 The credentials are the documented Bambu LAN-mode constants (`bblp` and the
-printer's access code); `test-code` and `TEST-SERIAL` are obviously-fake stand-ins.
+printer's access code); `test-code` and the serial are obviously-fake stand-ins.
 """
 
 from __future__ import annotations
@@ -32,16 +32,23 @@ from printstash_core.printers.bambu import BambuClient
 from printstash_core.printers.models import BambuConfig
 
 HOST = "192.0.2.10"
-SERIAL = "TEST-SERIAL"
+SERIAL = "01P00A000000001"
 ACCESS_CODE = "test-code"
 REPORT_TOPIC = f"device/{SERIAL}/report"
 REQUEST_TOPIC = f"device/{SERIAL}/request"
 
 
-def make_client(**kwargs: Any) -> BambuClient:
+def make_client(*, serial: str = SERIAL, **kwargs: Any) -> BambuClient:
     """A client for the documentation printer, with every seam injectable."""
 
-    return BambuClient(BambuConfig(HOST, SERIAL, ACCESS_CODE), **kwargs)
+    return BambuClient(BambuConfig(HOST, serial, ACCESS_CODE), **kwargs)
+
+
+def collector(into: list[dict[str, Any]]) -> Any:
+    async def on_status(status: dict[str, Any]) -> None:
+        into.append(status)
+
+    return on_status
 
 
 class FakeMqttClient:
@@ -182,6 +189,9 @@ class FakeFtpsClient:
 
     def rename(self, source: str, destination: str) -> None:
         self.calls.append(("rename", source, destination))
+
+    def delete(self, remote_name: str) -> None:
+        self.calls.append(("delete", remote_name))
 
     def retrbinary(self, command: str, callback: Any) -> None:
         self.calls.append(("retrbinary", command))

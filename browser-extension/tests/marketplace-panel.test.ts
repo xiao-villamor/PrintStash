@@ -37,6 +37,300 @@ describe("marketplace panel", () => {
     expect(frame.isConnected).toBe(true);
     expect(root.activeElement).toBe(button);
   });
+  describe("when the pointer reaches the launcher", () => {
+    const frame = () => host().shadowRoot!.querySelector("iframe")!;
+    const launch = () => host().shadowRoot!.querySelector("button")!;
+    const reach = () => launch().dispatchEvent(new MouseEvent("pointerenter"));
+
+    it("starts loading the panel without opening it", () => {
+      mount();
+      expect(frame().hasAttribute("src")).toBe(false);
+
+      reach();
+
+      expect(frame().src).toBe(frameUrl);
+      expect(frame().hidden).toBe(true);
+      expect(launch().getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("opens the panel it loaded", () => {
+      mount();
+      reach();
+      const loaded = frame();
+
+      launch().click();
+
+      expect(frame()).toBe(loaded);
+      expect(frame().hidden).toBe(false);
+    });
+
+    it("leaves an open panel that was retired on screen", () => {
+      mount();
+      launch().click();
+      const shown = frame();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "printstash-panel-reset" },
+          origin: "chrome-extension://test",
+          source: shown.contentWindow,
+        }),
+      );
+
+      reach();
+
+      expect(frame()).toBe(shown);
+    });
+  });
+  describe("on a page that stops clicks before they arrive", () => {
+    const swallow = (event: Event) => event.stopPropagation();
+    beforeEach(() => window.addEventListener("click", swallow, true));
+    afterEach(() => window.removeEventListener("click", swallow, true));
+    const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    function press(button: HTMLButtonElement) {
+      const init = { bubbles: true, composed: true, button: 0 };
+      button.dispatchEvent(new MouseEvent("pointerdown", init));
+      button.dispatchEvent(new MouseEvent("pointerup", init));
+      button.dispatchEvent(new MouseEvent("click", init));
+    }
+
+    it("opens from a pointer press whose click never reaches the launcher", async () => {
+      mount();
+      const button = host().shadowRoot!.querySelector("button")!;
+      press(button);
+      await nextTask();
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      press(button);
+      await nextTask();
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("opens from Enter and Space whose clicks never reach the launcher", async () => {
+      mount();
+      const button = host().shadowRoot!.querySelector("button")!;
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await nextTask();
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      button.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }));
+      await nextTask();
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("ignores a press that ends after leaving the launcher", async () => {
+      mount();
+      const button = host().shadowRoot!.querySelector("button")!;
+      const init = { bubbles: true, composed: true, button: 0 };
+      button.dispatchEvent(new MouseEvent("pointerdown", init));
+      button.dispatchEvent(new MouseEvent("pointerleave", init));
+      button.dispatchEvent(new MouseEvent("pointerup", init));
+      await nextTask();
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+    });
+  });
+
+  it("draws the launcher in the chosen theme", async () => {
+    await preferences().setTheme("dark");
+    mount();
+
+    await vi.waitFor(() => expect(host().dataset.theme).toBe("dark"));
+  });
+
+  it("toggles once when a pointer press is followed by its click", async () => {
+    mount();
+    const button = host().shadowRoot!.querySelector("button")!;
+    const init = { bubbles: true, composed: true, button: 0 };
+    button.dispatchEvent(new MouseEvent("pointerdown", init));
+    button.dispatchEvent(new MouseEvent("pointerup", init));
+    button.dispatchEvent(new MouseEvent("click", init));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  describe("when the tab moves to another publication", () => {
+    const other = "https://www.thingiverse.com/thing:2";
+    let page = model;
+    const frame = () => host().shadowRoot!.querySelector("iframe")!;
+    const launch = () => host().shadowRoot!.querySelector("button")!;
+    const navigate = (url: string) => {
+      page = url;
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    };
+    const report = (busy: boolean) =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "printstash-panel-busy", busy },
+          origin: "chrome-extension://test",
+          source: frame().contentWindow,
+        }),
+      );
+    beforeEach(() => {
+      page = model;
+      mountMarketplacePanel(frameUrl, preferences(), () => page);
+      launch().click();
+    });
+
+    it("reopens a retired panel on the same publication", () => {
+      const first = frame();
+      launch().click();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "printstash-panel-reset" },
+          origin: "chrome-extension://test",
+          source: first.contentWindow,
+        }),
+      );
+      launch().click();
+      expect(first.isConnected).toBe(false);
+      expect(frame().src).toBe(frameUrl);
+      expect(frame().dataset.state).toBe("open");
+    });
+
+    it("ignores retirement from the page", () => {
+      const first = frame();
+      for (const sender of [
+        { origin: "chrome-extension://test", source: window },
+        { origin: new URL(model).origin, source: first.contentWindow },
+      ]) {
+        window.dispatchEvent(
+          new MessageEvent("message", { data: { type: "printstash-panel-reset" }, ...sender }),
+        );
+      }
+      launch().click();
+      launch().click();
+      expect(frame()).toBe(first);
+    });
+
+    it("closes the panel of the publication left behind", () => {
+      const first = frame();
+      navigate(other);
+      expect(first.isConnected).toBe(false);
+      expect(frame().hasAttribute("src")).toBe(false);
+      expect(launch().getAttribute("aria-expanded")).toBe("false");
+      launch().click();
+      expect(frame().src).toBe(frameUrl);
+    });
+
+    it("keeps the panel on another page of the same publication", () => {
+      const first = frame();
+      navigate(`${model}/files`);
+      expect(frame()).toBe(first);
+      expect(first.dataset.state).toBe("open");
+    });
+
+    it("retires a previous profile", () => {
+      const url = "https://makerworld.com/en/models/52226#profileId-";
+      navigate(url + "58047");
+      launch().click();
+      const first = frame();
+      navigate(url + "90123");
+      expect(first.isConnected).toBe(false);
+      expect(launch().getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("keeps unrelated fragment changes", () => {
+      const first = frame();
+      navigate(model + "#comments");
+      expect(frame()).toBe(first);
+    });
+
+    it("keeps a running import on screen", () => {
+      const first = frame();
+      report(true);
+      navigate(other);
+      expect(frame()).toBe(first);
+      expect(first.dataset.state).toBe("open");
+    });
+
+    it("starts fresh when a finished import's panel is reopened", () => {
+      const first = frame();
+      report(true);
+      navigate(other);
+      report(false);
+      launch().click();
+      launch().click();
+      expect(frame()).not.toBe(first);
+      expect(frame().dataset.state).toBe("open");
+    });
+
+    it("opens fresh after a move that announced no navigation", () => {
+      const first = frame();
+      launch().click();
+      page = other;
+      launch().click();
+      expect(frame()).not.toBe(first);
+      expect(frame().src).toBe(frameUrl);
+    });
+  });
+
+  describe("while its exit animates", () => {
+    function openPanel() {
+      mount();
+      const root = host().shadowRoot!;
+      const button = root.querySelector("button")!;
+      const frame = root.querySelector("iframe")!;
+      // jsdom applies no stylesheet timing; give the frame the panel's exit.
+      frame.style.transitionDuration = "200ms";
+      button.click();
+      return { button, frame };
+    }
+
+    it("stays visible but inert until the exit ends", () => {
+      const { button, frame } = openPanel();
+      expect(frame.dataset.state).toBe("open");
+      button.click();
+      expect(frame.dataset.state).toBe("closed");
+      expect(frame.inert).toBe(true);
+      expect(frame.hidden).toBe(false);
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      frame.dispatchEvent(new Event("transitionend"));
+      expect(frame.hidden).toBe(true);
+    });
+
+    it("hides after the exit time when no transitionend arrives", () => {
+      vi.useFakeTimers();
+      try {
+        const { button, frame } = openPanel();
+        button.click();
+        vi.advanceTimersByTime(199);
+        expect(frame.hidden).toBe(false);
+        vi.advanceTimersByTime(100);
+        expect(frame.hidden).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("reopens from the visible pose without hiding", () => {
+      vi.useFakeTimers();
+      try {
+        const { button, frame } = openPanel();
+        button.click();
+        button.click();
+        vi.advanceTimersByTime(1000);
+        frame.dispatchEvent(new Event("transitionend"));
+        expect(frame.hidden).toBe(false);
+        expect(frame.inert).toBe(false);
+        expect(frame.dataset.state).toBe("open");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("hides at once with reduced motion", () => {
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => ({ matches: query.includes("reduce") })),
+      );
+      try {
+        const { button, frame } = openPanel();
+        button.click();
+        expect(frame.hidden).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
+
   it("ignores dismissal from the marketplace window", () => {
     mount();
     const root = document.getElementById("printstash-capture-panel")!.shadowRoot!;
@@ -49,38 +343,6 @@ describe("marketplace panel", () => {
       }),
     );
     expect(root.querySelector("iframe")!.hidden).toBe(false);
-  });
-
-  it("accepts content height from its own extension iframe", () => {
-    mount();
-    const root = host().shadowRoot!;
-    root.querySelector("button")!.click();
-    const frame = root.querySelector("iframe")!;
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        origin: "chrome-extension://test",
-        source: frame.contentWindow,
-        data: { type: "printstash-panel-height", height: 350 },
-      }),
-    );
-
-    expect(frame.style.getPropertyValue("--panel-content-height")).toBe("352px");
-  });
-
-  it("ignores a size message from the marketplace itself", () => {
-    mount();
-    const root = host().shadowRoot!;
-    root.querySelector("button")!.click();
-    const frame = root.querySelector("iframe")!;
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        origin: "https://www.thingiverse.com",
-        source: window,
-        data: { type: "printstash-panel-height", height: 400 },
-      }),
-    );
-
-    expect(frame.style.getPropertyValue("--panel-content-height")).toBe("");
   });
 
   it("keeps the same extension iframe alive while hidden", () => {
@@ -133,7 +395,7 @@ describe("marketplace panel", () => {
 
     expect(shell.dataset.corner).toBe(corner);
     expect(shell.querySelector("iframe")!.hidden).toBe(false);
-    expect(shell.querySelector(".launcher-close")?.textContent).toBe("×");
+    expect(shell.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
     expect(shell.querySelector("button")?.getAttribute("aria-label")).toBe(
       "Close PrintStash panel",
     );

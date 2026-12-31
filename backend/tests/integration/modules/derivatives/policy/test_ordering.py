@@ -77,7 +77,7 @@ class TestPolicyOrdering:
         self, policy_vault
     ):
         factory, file_id = policy_vault
-        producers._begin(file_id, JobKind.DERIVATIVES_MESH)
+        producers.runs.begin(file_id, JobKind.DERIVATIVES_MESH)
         with factory.scoped_session() as session:
             policy.update(session, {policy.SettingName.MESH: False})
             rows = session.exec(select(ArtifactDerivative)).all()

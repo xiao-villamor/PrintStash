@@ -1,9 +1,11 @@
+import { useQueryClient } from "@tanstack/react-query";
 import type { EditingBase } from "@/types/editing";
 import type { MultipartModelListItem, TagRead } from "@/types";
 import type { TagsReview } from "@/components/entity-tags-editor";
 import { EntityTagsDialog } from "@/components/entity-tags-dialog";
 import { useMultipartPublication } from "@/features/library/multipart";
 import { getMultipartModel, replaceMultipartModelTags } from "@/lib/api";
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { useI18n } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 
@@ -24,13 +26,16 @@ export function MultipartModelTagsDialog({
   triggerMode?: "icon" | "none";
 }) {
   const { t } = useI18n();
+  const client = useQueryClient();
   const { publish, isCurrent, active } = useMultipartPublication(item.id);
   const canEdit =
     active && permitted && (item.effective_role === "edit" || item.effective_role === "admin");
 
   async function saveTags(nextTags: string[], signal: AbortSignal, version: EditingBase = item) {
     if (!isCurrent() || signal.aborted) throw new DOMException("Editor retired", "AbortError");
-    const saved = await replaceMultipartModelTags(item.id, nextTags, version);
+    const saved = await libraryWrite(client, savedEntry(client, "multipart"), () =>
+      replaceMultipartModelTags(item.id, nextTags, version),
+    );
     if (!(await publish(saved, signal)) || !isCurrent()) return;
     onDataChange?.();
     toast.success(t("multipart.tagsSaved"));

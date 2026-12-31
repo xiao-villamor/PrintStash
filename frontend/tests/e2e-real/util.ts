@@ -1,15 +1,19 @@
 import {
   expect,
   type APIResponse,
+  type Locator,
   type Page,
   type Response,
   type TestInfo,
 } from "@playwright/test";
 import { execFile } from "node:child_process";
+import { seedEnvironment } from "../../scripts/playwright-installation";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
+import type { JobAccepted } from "@/types";
 import { settleLibraryRead } from "../e2e/_library";
+import { ADMIN } from "./helpers";
 
 /** Default visual review state: the main navigation leaves room for the page. */
 export async function collapseNavigationSidebar(page: Page): Promise<void> {
@@ -18,6 +22,18 @@ export async function collapseNavigationSidebar(page: Page): Promise<void> {
   if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator("#collections-pane")).toHaveCSS("width", "0px");
+}
+
+/** Reveal a collection card that may be outside the initial strip. */
+export async function revealCollectionCard(page: Page, path: string): Promise<Locator> {
+  const shelf = page.getByRole("main").getByRole("region", { name: "Collections", exact: true });
+  await settleLibraryRead(page, shelf);
+  const card = shelf.locator(`[data-collection-path="${path}"]`);
+  const more = shelf.getByRole("button", { name: /^\d+ more$/ });
+  await expect(card.or(more).first()).toBeVisible();
+  if (!(await card.isVisible())) await more.click();
+  await expect(card).toBeVisible();
+  return card;
 }
 
 /** Read original embedded settings verbatim; never synthesize missing print metadata. */
@@ -227,6 +243,7 @@ export function detailReviewRecorder(page: Page, info: TestInfo) {
 /** The new backup, as the finished `backups.create` Job reports it. */
 export interface CreatedBackup {
   backup_id: string;
+  created_at: string;
   source_ref: string;
   location: string;
   outcome: string | null;
@@ -283,31 +300,25 @@ export async function createBackupViaApi(page: Page): Promise<CreatedBackup> {
   return backupFromAccepted(page, await page.request.post("/api/v1/backups"));
 }
 
+/** A restore signs everybody out: the app must offer the sign-in form, and it must work. */
+export async function signInAfterRestore(page: Page): Promise<void> {
+  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+  await expect(signIn).toBeVisible();
+  await page.getByLabel("Username").fill(ADMIN.username);
+  await page.getByLabel("Password", { exact: true }).fill(ADMIN.password);
+  await signIn.click();
+  await expect(signIn).toHaveCount(0);
+}
+
 /** Seed time-expired bytes in this suite's disposable database, never the live library. */
 export async function seedExpiredStaging(): Promise<{ itemId: number; path: string }> {
   const backend = resolve("../backend");
-  const root = resolve(process.env.PLAYWRIGHT_REAL_DATA_DIR ?? "tests/e2e-real/.data");
-  // The same single root the backend launcher uses, so the seed reaches its
-  // database and staging; per-directory overrides would point elsewhere.
-  const {
-    VAULT_DB_URL: _db,
-    VAULT_DATA_DIR: _files,
-    VAULT_THUMB_DIR: _thumbs,
-    VAULT_STAGING_DIR: _staging,
-    VAULT_BACKUP_DIR: _backups,
-    ...inherited
-  } = process.env;
   const { stdout } = await promisify(execFile)(
     resolve(backend, ".venv/bin/python"),
     ["-m", "tests.fakes.storage_cleanup_seed"],
-    { cwd: backend, env: { ...inherited, VAULT_DATA_ROOT: root } },
+    { cwd: backend, env: seedEnvironment(process.env) },
   );
   return JSON.parse(stdout);
-}
-
-/** Library commands are visible beside Filters at every viewport width. */
-export async function openLibraryTools(page: Page): Promise<void> {
-  await expect(page.getByRole("group", { name: "Library tools", exact: true })).toBeVisible();
 }
 
 /** Toolbar actions use native button semantics on every viewport. */
@@ -377,14 +388,19 @@ export function modelCard(page: Page, name: string) {
 
 /** Open the full Model page through the Library inspector's explicit link. */
 export async function openModelPage(page: Page, name: string): Promise<void> {
-  await modelCard(page, name).click();
-  await page.locator("#model-drawer").getByRole("link", { name: "Open page", exact: true }).click();
+  const openPage = page
+    .locator("#model-drawer")
+    .getByRole("link", { name: "Open page", exact: true });
+  // A Library read that lands with the click replaces the inspector's scope,
+  // so the drawer can stay closed. Choose the card again until it opens.
+  await expect(async () => {
+    if (!(await openPage.isVisible())) await modelCard(page, name).click();
+    await expect(openPage).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
+  await openPage.click();
   await expect(page).toHaveURL(/\/models\/\d+(?:\?|$)/);
 }
 
-// Share/Edit details/Delete model live behind the "Model actions" dropdown on
-// the model detail page. Opens it and returns the named menu item locator
-// (still closed/disabled-checkable — call .click() to also close the menu).
 export function modelActionItem(page: Page, name: "Share" | "Edit details" | "Delete model") {
   return page.getByRole("menuitem", { name, exact: true });
 }
@@ -393,7 +409,7 @@ export async function clickModelAction(
   page: Page,
   name: "Share" | "Edit details" | "Delete model",
 ): Promise<void> {
-  await page.getByRole("heading", { level: 1 }).click({ button: "right" });
+  await page.getByRole("button", { name: "More model actions", exact: true }).click();
   await modelActionItem(page, name).click();
 }
 
@@ -402,7 +418,7 @@ export async function createCollectionViaVault(
   name: string,
   parent?: string,
 ): Promise<void> {
-  await page.goto(parent ? `/?c=${encodeURIComponent(parent)}` : "/");
+  await page.goto(parent ? `/?c=${encodeURIComponent(parent)}` : "/?type=all");
   // The creation controls appear before the selected parent has resolved.
   // Its heading is published with the loaded collection snapshot.
   if (parent) {
@@ -414,11 +430,11 @@ export async function createCollectionViaVault(
       }),
     );
   }
-  await openLibraryTools(page);
   await libraryTool(page, "New collection").click();
   const input = page
     .getByRole("dialog", { name: "New collection", exact: true })
-    .getByRole("textbox", { name: "Name", exact: true });
+    .getByRole("textbox", { name: "Name", exact: true })
+    .or(page.getByRole("textbox", { name: "Collection name", exact: true }));
   await input.fill(name);
   await input.press("Enter");
   await expect(input).toBeHidden();
@@ -427,6 +443,135 @@ export async function createCollectionViaVault(
   } else {
     await expect(page.locator("aside").getByRole("treeitem", { name, exact: true })).toBeVisible();
   }
+}
+
+/** Open the page of a person, where everything they can use is chosen. */
+export async function openPersonAccess(page: Page, username: string): Promise<void> {
+  await page.goto("/settings?section=access");
+  await page.getByRole("button", { name: `Open ${username}`, exact: true }).click();
+  await expect(page.getByRole("heading", { name: username, exact: true })).toBeVisible();
+}
+
+/** The row of a collection that a person can open, by its full path. */
+export function collectionAccess(page: Page, path: string): Locator {
+  return page
+    .getByRole("list", { name: "Collections", exact: true })
+    .getByRole("listitem")
+    .filter({ has: page.getByText(path.replaceAll("/", " / "), { exact: true }) });
+}
+
+/** Give a person a role on a collection through Settings. */
+export async function grantCollection(
+  page: Page,
+  collection: string,
+  username: string,
+  role: "View" | "Edit",
+): Promise<void> {
+  await openPersonAccess(page, username);
+  await page.getByRole("button", { name: "Add collections", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: `Add collections for ${username}`, exact: true });
+  await dialog.getByRole("searchbox", { name: "Search collections" }).fill(collection);
+  await dialog.getByRole("checkbox", { name: collection, exact: true }).check();
+  if (role !== "View") {
+    await dialog.getByRole("button", { name: "Access: View", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: new RegExp(`^${role}`) }).click();
+  }
+  await dialog.getByRole("button", { name: "Add 1 collection", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    collectionAccess(page, collection).getByRole("button", {
+      name: `Access to ${collection}: ${role}`,
+    }),
+  ).toBeVisible();
+}
+
+/** Take a collection away from the person whose page is open. */
+export async function withdrawCollection(page: Page, collection: string): Promise<void> {
+  const row = collectionAccess(page, collection);
+  await row.getByRole("button", { name: /^Access to / }).click();
+  await page.getByRole("menuitem", { name: "Remove access", exact: true }).click();
+  await expect(row).toHaveCount(0);
+}
+
+/** The row of an account in the list of people. */
+export function personRow(page: Page, username: string): Locator {
+  return page
+    .getByRole("table", { name: "Users", exact: true })
+    .getByRole("row", { name: username, exact: true });
+}
+
+/** Create a person who is not an administrator through Settings, which then opens their page. */
+export async function createUser(
+  page: Page,
+  { username, password }: { username: string; password: string },
+): Promise<void> {
+  await page.goto("/settings?section=access");
+  await page.getByRole("button", { name: "Create user", exact: true }).click();
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Initial password").fill(password);
+  await page.getByLabel("Confirm password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("heading", { name: username, exact: true })).toBeVisible();
+}
+
+/** Create a key for the whole account through Settings and close the only view of its secret. */
+export async function createApiKey(page: Page, name: string): Promise<string> {
+  await page.goto("/settings?section=api");
+  await page.getByRole("button", { name: "Create key", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Create API key", exact: true });
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await dialog.getByRole("radio", { name: /^Full account/ }).check();
+  await dialog.getByRole("button", { name: "Create key", exact: true }).click();
+  const ready = page.getByRole("dialog", { name: `${name} is ready`, exact: true });
+  const secret = await ready.locator("code").filter({ hasText: /^psk_/ }).innerText();
+  await ready.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(ready).toHaveCount(0);
+  return secret.trim();
+}
+
+/** The row of an API key in Settings. */
+export function apiKeyRow(page: Page, name: string): Locator {
+  return page
+    .getByRole("table", { name: "API keys", exact: true })
+    .getByRole("row", { name, exact: true });
+}
+
+/** Revoke an API key from its row in Settings. */
+export async function revokeApiKey(page: Page, name: string): Promise<void> {
+  await apiKeyRow(page, name)
+    .getByRole("button", { name: `Revoke ${name}`, exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Revoke this API key?", exact: true })
+    .getByRole("button", { name: "Revoke API key", exact: true })
+    .click();
+  await expect(apiKeyRow(page, name)).toHaveCount(0);
+}
+
+/**
+ * The row of a backup in Settings. Rows are named by the minute of the backup and listed newest
+ * first, so of two from one minute this is the newer one.
+ */
+export function backupRow(page: Page, { created_at }: { created_at: string }): Locator {
+  const instant = new Date(
+    /(?:Z|[+-]\d{2}:\d{2})$/.test(created_at) ? created_at : `${created_at}Z`,
+  );
+  const name = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(
+    instant,
+  );
+  return page
+    .getByRole("table", { name: "Your backups", exact: true })
+    .getByRole("row", { name, exact: true })
+    .first();
+}
+
+/** Choose what to do with a backup from the menu of its row. */
+export async function chooseBackupAction(
+  row: Locator,
+  action: "Download" | "Details" | "Delete backup",
+): Promise<void> {
+  await row.getByRole("button", { name: /^More actions for / }).click();
+  await row.page().getByRole("menuitem", { name: action, exact: true }).click();
 }
 
 type FixtureUpload = { name: string; mimeType: string; buffer: Buffer };
@@ -439,11 +584,53 @@ type UploadOpts = {
   gcodeFile?: FixtureUpload;
 };
 
+type IngestFixtureMultipart = {
+  file: FixtureUpload;
+  model_name: string;
+  tags?: string;
+  collection?: string;
+};
+
+/** Prepare a single-file Model for tests whose browser flow begins after import. */
+export async function ingestModelFixture(
+  page: Page,
+  name: string,
+  artifact: "stl" | "gcode",
+  options: { tag?: string; collection?: string } = {},
+): Promise<JobAccepted> {
+  const isMesh = artifact === "stl";
+  const multipart: IngestFixtureMultipart = {
+    file: {
+      name: `${name}.${artifact}`,
+      mimeType: isMesh ? "model/stl" : "text/plain",
+      buffer: Buffer.from(isMesh ? stlFor(name) : gcodeFor(name)),
+    },
+    model_name: name,
+  };
+  if (options.tag !== undefined) multipart.tags = options.tag;
+  if (options.collection !== undefined) multipart.collection = options.collection;
+  const accepted = await page.request.post(`/api/v1/ingest/${isMesh ? "model" : "orca"}`, {
+    multipart,
+  });
+  await completedJob(page, accepted);
+  return accepted.json();
+}
+
+export async function selectUploadCollection(page: Page, dialog: Locator, collection: string) {
+  await dialog.getByRole("button", { name: "Collection", exact: true }).click();
+  // Search paginated results by leaf name, then select the full displayed path.
+  await page
+    .getByRole("textbox", { name: "Find destination", exact: true })
+    .fill(collection.slice(collection.lastIndexOf("/") + 1));
+  const path = collection.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await page.getByRole("option", { name: new RegExp(`^${path} \\(\\d+\\)$`) }).click();
+}
+
 // Upload a model through the real upload flow and wait for async ingestion to
 // surface it. With a collection it lands inside that collection, not at root.
 export async function uploadModel(page: Page, name: string, opts: UploadOpts = {}): Promise<void> {
   const { mesh = Boolean(opts.meshFile), gcode = true, collection, tag } = opts;
-  await page.goto("/");
+  await page.goto("/?type=all");
   await page.getByRole("button", { name: "Upload", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Upload model" });
   await expect(dialog).toBeVisible();
@@ -470,17 +657,7 @@ export async function uploadModel(page: Page, name: string, opts: UploadOpts = {
   }
   await dialog.getByLabel("Model name").fill(name);
 
-  if (collection) {
-    await dialog.getByRole("button", { name: "Collection" }).click();
-    // Destination results are paginated. Search by the leaf name before selecting
-    // the full displayed path, including when earlier flows created other folders.
-    await page
-      .getByRole("textbox", { name: "Find destination", exact: true })
-      .fill(collection.slice(collection.lastIndexOf("/") + 1));
-    // Anchor the path before its count so a parent's nested folders cannot
-    // match while the debounced search still shows the previous results.
-    await page.getByRole("option", { name: new RegExp(collection + " \\(\\d+\\)$") }).click();
-  }
+  if (collection) await selectUploadCollection(page, dialog, collection);
   if (tag) {
     const tagInput = dialog.getByPlaceholder("Add tags");
     await tagInput.fill(tag);
@@ -488,7 +665,7 @@ export async function uploadModel(page: Page, name: string, opts: UploadOpts = {
     await expect(dialog.getByRole("button", { name: `Remove ${tag}`, exact: true })).toBeVisible();
   }
 
-  await page.getByRole("button", { name: /upload to vault/i }).click();
+  await page.getByRole("button", { name: /upload to library/i }).click();
   await expect(dialog).toHaveCount(0);
 
   if (mesh || gcode) {
@@ -502,7 +679,7 @@ export async function uploadModel(page: Page, name: string, opts: UploadOpts = {
     await page.getByRole("button", { name: "Notifications" }).click();
   }
 
-  const view = collection ? `/?c=${encodeURIComponent(collection)}` : "/";
+  const view = collection ? `/?c=${encodeURIComponent(collection)}` : "/?type=all";
   await page.goto(view);
   await settleLibraryRead(page, modelCard(page, name));
   if (tag) {

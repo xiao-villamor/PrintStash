@@ -20,16 +20,33 @@ describe("capture preferences", () => {
       },
     });
     const vault = "https://vault.example";
-    const empty = { collection: null, tags: [] };
+    const empty = { collection: null, tags: [], grouped: true };
     expect(await preferences.reviewBeforeImporting()).toBe(false);
     expect(await preferences.defaults(vault, 7)).toEqual(empty);
-    const defaults = { collection: { id: 13, label: "Brackets" }, tags: ["repair"] };
+    const defaults = {
+      collection: { id: 13, label: "Brackets" },
+      tags: ["repair"],
+      grouped: false,
+    };
     await preferences.saveDefaults(vault, 7, defaults);
     await preferences.setReviewBeforeImporting(true);
     expect(await preferences.reviewBeforeImporting()).toBe(true);
     expect(await preferences.defaults(vault, 7)).toEqual(defaults);
     expect(await preferences.defaults(vault, 8)).toEqual(empty);
     expect(await preferences.defaults("https://other.example", 7)).toEqual(empty);
+  });
+
+  it("groups by default for choices saved before the option existed", async () => {
+    const preferences = capturePreferences({
+      get: async ([key]) => ({ [key]: { collection: null, tags: ["repair"] } }),
+      set: async () => {},
+    });
+
+    expect(await preferences.defaults("https://vault.example", 7)).toEqual({
+      collection: null,
+      tags: ["repair"],
+      grouped: true,
+    });
   });
 
   it("accepts only an explicitly selected bounded image", () => {

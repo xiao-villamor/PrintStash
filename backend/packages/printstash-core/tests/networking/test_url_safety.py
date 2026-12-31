@@ -32,10 +32,14 @@ from __future__ import annotations
 
 import socket
 from typing import Callable
+from urllib.parse import urlsplit
 
+import httpcore
 import httpx
 import pytest
 from httpcore import AnyIOBackend, SyncBackend
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from printstash_core.networking import (
     UnsafeUrlError,
@@ -46,6 +50,7 @@ from printstash_core.networking import (
     pinned_transport,
     resolve_public_target,
 )
+from printstash_core.networking.url_safety import resolve_http_target
 
 PUBLIC_IP = "93.184.216.34"
 LOOPBACK = "127.0.0.1"
@@ -73,6 +78,30 @@ def _multi_resolver(*answers: str) -> Callable[..., list[tuple]]:
         ]
 
     return resolve
+
+
+def _resolver_for(known: dict[tuple[str, int], str]) -> Callable[..., list[tuple]]:
+    """A `getaddrinfo` that knows only these endpoints; any other is loopback."""
+
+    def resolve(host: str, port: int, *args: object, **kwargs: object) -> list[tuple]:
+        answer = known.get((host, port), LOOPBACK)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (answer, port))]
+
+    return resolve
+
+
+_URLS = st.builds(
+    "{}://{}{}{}{}".format,
+    st.sampled_from(["http", "HTTP", "https", "file"]),
+    st.sampled_from(["", "a@", "a:b@", "@"]),
+    st.sampled_from(
+        ["example.com", "EXAMPLE.com.", "127.0.0.1", "[::1]", "ünï.de", "a..b", "["]
+    )
+    | st.text(max_size=10),
+    st.sampled_from(["", ":80", ":99999", ":x", ":"]),
+    st.sampled_from(["", "/a?b#c", "\\@evil.com", "/%00", "?x", "/../.."])
+    | st.text(max_size=8),
+)
 
 
 class TestIsPublicIp:
@@ -149,6 +178,11 @@ class TestNormalizeHttpUrl:
                 id="userinfo",
             ),
             pytest.param(
+                "http://user@example.com/x",
+                "url_credentials_not_allowed",
+                id="username-only",
+            ),
+            pytest.param(
                 "http://example.com:not-a-port/x", "url_invalid", id="unparseable-port"
             ),
             pytest.param(
@@ -174,6 +208,17 @@ class TestNormalizeHttpUrl:
         # must not travel with the exception.
         assert "hunter2" not in str(caught.value)
 
+    @settings(deadline=None)
+    @given(url=_URLS)
+    def test_a_normalized_url_needs_no_second_pass(self, url: str) -> None:
+        try:
+            normalized = normalize_http_url(url)
+        except UnsafeUrlError:
+            return
+
+        assert normalize_http_url(normalized) == normalized
+        assert urlsplit(normalized).username is None
+
 
 class TestResolvePublicTarget:
     def test_pins_the_resolved_address(self, monkeypatch) -> None:
@@ -187,6 +232,14 @@ class TestResolvePublicTarget:
             80,
             PUBLIC_IP,
         )
+
+    def test_judges_the_host_it_was_given(self, monkeypatch) -> None:
+        known = {("example.com", 8080): PUBLIC_IP}
+        monkeypatch.setattr(socket, "getaddrinfo", _resolver_for(known))
+
+        target = resolve_public_target("http://example.com:8080/hook")
+
+        assert target.ip == PUBLIC_IP
 
     def test_defaults_the_port_from_the_scheme(self, monkeypatch) -> None:
         monkeypatch.setattr(socket, "getaddrinfo", _resolver(PUBLIC_IP))
@@ -256,11 +309,63 @@ class TestResolvePublicTarget:
         assert target.ip == LOOPBACK
 
 
+class TestResolveHttpTarget:
+    """The event-loop resolver applies the same pinning as the blocking one."""
+
+    @pytest.mark.anyio
+    async def test_pins_the_resolved_address(self, monkeypatch) -> None:
+        monkeypatch.setattr(socket, "getaddrinfo", _resolver(PUBLIC_IP))
+
+        target = await resolve_http_target("https://example.com/hook")
+
+        assert (target.host, target.port, target.ip) == ("example.com", 443, PUBLIC_IP)
+
+    @pytest.mark.anyio
+    async def test_judges_the_host_it_was_given(self, monkeypatch) -> None:
+        known = {("example.com", 8080): PUBLIC_IP}
+        monkeypatch.setattr(socket, "getaddrinfo", _resolver_for(known))
+
+        target = await resolve_http_target("http://example.com:8080/hook")
+
+        assert target.ip == PUBLIC_IP
+
+    @pytest.mark.anyio
+    async def test_refuses_a_private_answer(self, monkeypatch) -> None:
+        monkeypatch.setattr(socket, "getaddrinfo", _resolver(LOOPBACK))
+
+        with pytest.raises(UnsafeUrlError, match="url_target_not_public"):
+            await resolve_http_target("http://example.com/hook")
+
+    @pytest.mark.anyio
+    async def test_reports_a_dns_failure_as_its_own_reason(self, monkeypatch) -> None:
+        def fail(*_args: object, **_kwargs: object):
+            raise socket.gaierror("no such host")
+
+        monkeypatch.setattr(socket, "getaddrinfo", fail)
+
+        with pytest.raises(UnsafeUrlError, match="url_dns_resolution_failed"):
+            await resolve_http_target("http://nonexistent.example/hook")
+
+    def test_refuses_port_zero_before_resolving(self, monkeypatch) -> None:
+        def fail(*_args: object, **_kwargs: object):
+            raise AssertionError("must not resolve a URL with port zero")
+
+        monkeypatch.setattr(socket, "getaddrinfo", fail)
+
+        with pytest.raises(UnsafeUrlError, match="url_invalid"):
+            resolve_public_target("http://example.com:0/hook")
+
+
 class TestIsPublicUrl:
     def test_is_true_for_a_public_target(self, monkeypatch) -> None:
         monkeypatch.setattr(socket, "getaddrinfo", _resolver(PUBLIC_IP))
 
         assert is_public_url("http://example.com/hook") is True
+
+    def test_applies_a_caller_supplied_validator(self, monkeypatch) -> None:
+        monkeypatch.setattr(socket, "getaddrinfo", _resolver(LOOPBACK))
+
+        assert is_public_url("http://localhost/hook", ip_validator=lambda _ip: True)
 
     @pytest.mark.parametrize(
         ("url", "answer"),
@@ -320,6 +425,49 @@ class TestPinnedTransport:
                 client.get(target.url)
 
         assert dialled == [(PUBLIC_IP, 80)]
+
+    @pytest.mark.anyio
+    async def test_async_transport_keeps_the_callers_connect_timeout(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(socket, "getaddrinfo", _resolver(PUBLIC_IP))
+        target = resolve_public_target("http://slow.example/hook")
+        timeouts: list[object] = []
+
+        async def connect(self, host: str, port: int, **kwargs: object):
+            timeouts.append(kwargs.get("timeout"))
+            raise httpcore.ConnectTimeout
+
+        monkeypatch.setattr(AnyIOBackend, "connect_tcp", connect)
+
+        async with httpx.AsyncClient(
+            transport=pinned_transport(target), timeout=3.0
+        ) as client:
+            with pytest.raises(httpx.ConnectTimeout):
+                await client.get(target.url)
+
+        assert timeouts == [3.0]
+
+    def test_sync_transport_keeps_the_callers_connect_timeout(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(socket, "getaddrinfo", _resolver(PUBLIC_IP))
+        target = resolve_public_target("http://slow.example/hook")
+        timeouts: list[object] = []
+
+        def connect(self, host: str, port: int, **kwargs: object):
+            timeouts.append(kwargs.get("timeout"))
+            raise httpcore.ConnectTimeout
+
+        monkeypatch.setattr(SyncBackend, "connect_tcp", connect)
+
+        with httpx.Client(
+            transport=pinned_sync_transport(target), timeout=3.0
+        ) as client:
+            with pytest.raises(httpx.ConnectTimeout):
+                client.get(target.url)
+
+        assert timeouts == [3.0]
 
     @pytest.mark.anyio
     async def test_async_transport_ignores_a_later_dns_answer(

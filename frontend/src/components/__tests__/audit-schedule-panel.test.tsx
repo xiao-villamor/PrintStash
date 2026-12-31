@@ -11,8 +11,63 @@ import { clearLogin } from "@/lib/auth-store";
 import { AuditSchedulePanel } from "@/components/audit-schedule-panel";
 import { anAuditPolicy } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
+import type { VaultAuditRun } from "@/types";
 
 describe("Audit schedules", () => {
+  it("shows schedule timestamps in the app locale", async () => {
+    const due = "2026-10-19T13:49:50Z";
+    const success = "2026-10-12T13:49:50Z";
+    renderApp(<AuditSchedulePanel />, {
+      locale: "de",
+      routes: {
+        "GET /api/v1/maintenance/audit-policies": json([
+          anAuditPolicy({ enabled: true, next_due_at: due, last_success_at: success }),
+        ]),
+        "GET /api/v1/maintenance/audits": json([]),
+      },
+    });
+    const dates = await screen.findByText(
+      (_, node) =>
+        node?.tagName === "P" &&
+        Boolean(node.textContent?.includes(new Date(due).toLocaleString("de"))),
+    );
+    expect(dates.textContent).toContain(new Date(success).toLocaleString("de"));
+  });
+
+  it("shows the audit history timestamp in the app locale", async () => {
+    const finished = "2026-10-19T13:49:50Z";
+    const run: VaultAuditRun = {
+      id: 1,
+      requested_by: 1,
+      mode: "quick",
+      state: "completed",
+      trigger: "manual",
+      finished_at: finished,
+      started_at: "2026-10-19T13:46:00Z",
+      created_at: "2026-10-19T13:45:00Z",
+      critical_count: 0,
+      warning_count: 0,
+      info_count: 0,
+      progress: 100,
+      current_phase: null,
+      error_code: null,
+      findings: [],
+    };
+    renderApp(<AuditSchedulePanel />, {
+      locale: "de",
+      routes: {
+        "GET /api/v1/maintenance/audit-policies": json([]),
+        "GET /api/v1/maintenance/audits": json([run]),
+      },
+    });
+    expect(
+      await screen.findByText(
+        (_, node) =>
+          node?.tagName === "P" &&
+          Boolean(node.textContent?.includes(new Date(finished).toLocaleString("de"))),
+      ),
+    ).toBeVisible();
+  });
   it("retires a schedule command on session change", async () => {
     const pending = Promise.withResolvers<Response>();
     let signal: AbortSignal | null | undefined;
@@ -182,7 +237,7 @@ describe("Audit schedules", () => {
     expect(within(form).queryByLabelText("Frequency")).not.toBeInTheDocument();
     expect(within(form).queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
 
-    await user.click(within(form).getByRole("checkbox", { name: "Run automatically" }));
+    await user.click(within(form).getByRole("switch", { name: "Quick check Run automatically" }));
     expect(within(form).getByLabelText("Frequency")).toBeVisible();
     expect(within(form).getByLabelText("Day of week")).toHaveValue("6");
     expect(within(form).getByRole("option", { name: "Sunday" })).toBeInTheDocument();
@@ -201,7 +256,7 @@ describe("Audit schedules", () => {
       },
     });
     const form = await screen.findByRole("form", { name: "Quick check schedule" });
-    await user.click(within(form).getByRole("checkbox", { name: "Run automatically" }));
+    await user.click(within(form).getByRole("switch", { name: "Quick check Run automatically" }));
     await user.click(within(form).getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(view.requestsWithMethod("PUT")[0]?.body).toContain('"enabled":true'),
@@ -220,15 +275,12 @@ describe("Audit schedules", () => {
       },
     });
     const form = await screen.findByRole("form", { name: "Quick check schedule" });
-    await user.click(within(form).getByRole("checkbox", { name: "Run automatically" }));
+    await user.click(within(form).getByRole("switch", { name: "Quick check Run automatically" }));
     await user.selectOptions(within(form).getByLabelText("Frequency"), "monthly");
     await user.click(within(form).getByText("Advanced settings"));
-    await user.selectOptions(
-      within(form).getByLabelText("Issue notification threshold"),
-      "critical",
-    );
-    await user.clear(within(form).getByLabelText("Overdue after (minutes)"));
-    await user.type(within(form).getByLabelText("Overdue after (minutes)"), "45");
+    await user.selectOptions(within(form).getByLabelText("Alert me about"), "critical");
+    await user.clear(within(form).getByLabelText("Call it overdue after (minutes)"));
+    await user.type(within(form).getByLabelText("Call it overdue after (minutes)"), "45");
     await user.click(within(form).getByRole("button", { name: "Save changes" }));
     await waitFor(() =>
       expect(view.requestsWithMethod("PUT")[0]?.body).toContain(
@@ -252,7 +304,7 @@ describe("Audit schedules", () => {
     });
     const form = await screen.findByRole("form", { name: "Quick check schedule" });
     await user.click(within(form).getByText("Advanced settings"));
-    await user.click(within(form).getByRole("checkbox", { name: "Paused" }));
+    await user.click(within(form).getByRole("switch", { name: "Paused" }));
     await user.click(within(form).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(view.requestsWithMethod("PUT")[0]?.body).toContain('"paused":true'));
   });
@@ -272,7 +324,7 @@ describe("Audit schedules", () => {
 
   it("shows a recoverable loading failure", async () => {
     renderApp(<AuditSchedulePanel />);
-    expect(await screen.findByText("Could not load audit schedules.")).toBeVisible();
+    expect(await screen.findByText("Automatic checks could not be loaded.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
@@ -284,7 +336,7 @@ describe("Audit schedules", () => {
       },
     });
     expect(await screen.findByRole("form", { name: "Quick check schedule" })).toBeVisible();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Check history could not be loaded");
+    expect(screen.queryByRole("heading", { name: "Recent checks" })).not.toBeInTheDocument();
   });
 
   it("shows the full-check cost acknowledgement without opening advanced settings", async () => {
@@ -297,7 +349,7 @@ describe("Audit schedules", () => {
       },
     });
     const form = await screen.findByRole("form", { name: "Full check schedule" });
-    expect(within(form).getByText(/Full audits read all owned data/)).toBeVisible();
+    expect(within(form).getByText(/a full check reads every file and backup/)).toBeVisible();
   });
 
   it("keeps an unsuccessful save editable", async () => {
@@ -310,9 +362,11 @@ describe("Audit schedules", () => {
       },
     });
     const form = await screen.findByRole("form", { name: "Quick check schedule" });
-    await user.click(within(form).getByRole("checkbox", { name: "Run automatically" }));
+    await user.click(within(form).getByRole("switch", { name: "Quick check Run automatically" }));
     await user.click(within(form).getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save audit schedule");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not save the automatic checks",
+    );
     expect(within(form).getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 });

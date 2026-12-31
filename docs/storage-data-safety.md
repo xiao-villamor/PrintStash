@@ -35,6 +35,36 @@ through its existing manual action. Storage capability checks and the ownership
 ledger still apply, and a provider that cannot prove the object may retain bytes
 and report cleanup as blocked.
 
+Manual Trash purges process a bounded batch and report completed, pending, and
+blocked cleanup for the selected resources. The hourly storage cleanup retries
+remaining authorized deletions even when Trash expiry is disabled.
+
+### Collections In Trash
+
+A deleted collection keeps its name and path until it is purged, so Trash lists
+it for the users who administer it: superusers, and members with the admin role
+on the collection or on a live parent. A deleted subfolder is listed under the
+deleted collection above it, not as a separate item. Restoring brings back the
+subfolders deleted in the same action and is refused while the parent folder is
+in Trash or a live folder beside it has the same name.
+
+Deleting a collection never leaves a live document inside it. A plain delete is
+refused while a live document is filed in the collection or under it. Deleting
+a folder with its contents moves its Models and documents to Trash, detached
+from the folder, so each one restores separately to the library root. A Model or
+document already in Trash when its folder was deleted also restores to the root,
+unless the folder was restored first. An earlier version could restore one into
+the deleted folder. If that folder cannot be purged, a superuser can move the
+item to Trash and restore it again.
+
+A purge removes the collection and its deleted subfolders, deepest first. It
+clears the destination of finished or dismissed Pending Imports and moves
+deleted Models, multipart sets and documents filed in it to the library root.
+It is refused, before anything changes, while a live Model, multipart set or
+document, an active import, an External Library or a live subfolder still uses
+the collection. Expiry skips such a collection, logs the reason and keeps it in
+Trash. A cleanup plan only includes a collection after all of its subfolders.
+
 Deleting a Multipart Model or removing/replacing its uploaded cover retires the
 cover reference. On Guarded storage, PrintStash first checks the committed
 ownership record, size and content hash. For local storage (including FUSE),
@@ -43,6 +73,24 @@ quarantine, verifies its identity and hash again, then removes that exact object
 This also reclaims owned model files and thumbnails after a confirmed purge.
 Changed bytes are retained; I/O failures remain retryable. Remote adapters that
 cannot perform safe conditional reclamation retain the bytes as blocked cleanup.
+
+Browser captures follow the same rule. Deleting, cancelling or expiring a
+Pending Import, and finishing its import, retires the files the extension
+uploaded. Where storage keeps file identity, the cleanup removes the exact
+objects recorded at upload. Where it cannot (FUSE, virtiofs, NFS or SMB), each
+file is removed only while its size and the SHA-256 checked at upload still
+match, through the same quarantine. A remote adapter without that quarantine
+retains the uploaded files as blocked cleanup. A refused cleanup keeps the
+Pending Import, returns `staging_cleanup_failed`, and logs its reason.
+
+The staging quarantine, scratch folders for downloads and archives, and the
+compute runtime folder under `/data` are private to the PrintStash user (mode
+`0700`). Some datasets give new folders group access through an inherited
+ACL, such as a TrueNAS SCALE dataset with an NFSv4 ACL. PrintStash sets these
+folders back to `0700` itself. A dataset with `aclmode=restricted` refuses
+that change. Then the cleanup or import stops and the log names the folder and
+its mode. Set the dataset's ACL mode to `passthrough`, or remove the
+inheritable `group@` entry from the staging folder.
 
 Older guarded intents blocked solely because physical deletion was unsupported
 are retried on the next cleanup or storage verification with the same recorded
@@ -82,12 +130,17 @@ Only one active plan can hold the database lease. A preview contains at most:
 
 - 25 resources, further capped to 1 percent of the Model count per plan
 - 100 explicitly derived storage keys
-- 1 GiB of primary Artifact bytes
+- 1 GiB of primary Artifact bytes, including the camera photos of its prints
 
 The digest binds the retention cutoff, provider identity, restore generation,
 resource ids, Trash timestamps, key counts and byte counts. The approval API
 accepts only that exact 64-character digest. A restored, edited or concurrently
 purged candidate invalidates the plan.
+
+Camera photos of a print belong to its print record. They are backed up,
+audited and moved with the Vault, and a purge that removes the print record
+retires them. They count towards the plan's bytes, not its 100 keys: a Model
+printed hundreds of times would otherwise never fit a plan.
 
 Expired printers participate in the same preview, backup, approval and quarantine
 protocol. Finalization removes their tools, material slots, permissions,
@@ -143,8 +196,8 @@ generic object sweep.
 ## Operator Workflow
 
 1. Create and verify an independent S3 backup.
-2. Open **Settings > Trash** and select **Review expired**.
-3. Inspect the count, key estimate, bytes, cutoff, provider and every item.
+2. Open **Trash** from the app navigation and select **Review expired**, then **Create preview**. The preview records the eligible batch and leaves the items and their expiry dates intact.
+3. Review the item list and estimated size. Dismiss the review if it has no candidates.
 4. Copy the displayed digest into the approval field. Do not approve if any
    candidate is unexpected.
 5. Confirm the plan enters `QUARANTINED` and record its deadline.

@@ -41,6 +41,7 @@ from app.db.models import (
     User,
 )
 from app.db.session import get_session_factory
+from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write
 from app.modules.administration import audit
 from app.modules.inference.configuration import load as load_endpoint
@@ -60,9 +61,9 @@ READER_SECONDS = 180  # Greater than the hard 120-second inference deadline.
 
 def owned(generation_id: int, token: str):
     return (
-        IndexGeneration.id == generation_id,
-        IndexGeneration.lease_token == token,
-        IndexGeneration.lease_expires_at > utcnow(),
+        col(IndexGeneration.id) == generation_id,
+        col(IndexGeneration.lease_token) == token,
+        col(IndexGeneration.lease_expires_at) > utcnow(),
         col(IndexGeneration.cancel_requested).is_(False),
         col(IndexGeneration.state).in_(("active", "building")),
     )
@@ -99,12 +100,12 @@ def current_vectors(session: Session, generation_id: int, space: Space):
         return visual_sources.current_vectors(session, generation_id, space)
     return (
         select(PassageVector.id)
-        .join(SearchPassage, SearchPassage.id == PassageVector.passage_id)
+        .join(SearchPassage, col(SearchPassage.id) == PassageVector.passage_id)
         .where(
             PassageVector.generation_id == generation_id,
             PassageVector.unit_kind == "passage",
             PassageVector.input_hash == SearchPassage.content_hash,
-            SearchPassage.id.in_(eligible(session, space)),
+            col(SearchPassage.id).in_(eligible(session, space)),
             PassageVector.native_dimension == space.dimension,
         )
     )
@@ -129,22 +130,23 @@ def missing(session: Session, generation_id: int, space: Space):
 
 def counts(session: Session, generation: IndexGeneration) -> tuple[int, int, int]:
     space = contract(session, generation)
+    generation_id = stored_id(generation)
     if space.profile in visual_sources.PROFILES:
-        return visual_sources.counts(session, generation.id, space)
+        return visual_sources.counts(session, generation_id, space)
     total = session.exec(
         select(func.count()).select_from(eligible(session, space).subquery())
     ).one()
     indexed = session.exec(
         select(func.count()).select_from(
-            current_vectors(session, generation.id, space).subquery()
+            current_vectors(session, generation_id, space).subquery()
         )
     ).one()
     quarantine = session.exec(
         select(func.count())
         .select_from(SearchIndexFailure)
-        .join(SearchPassage, SearchPassage.id == SearchIndexFailure.passage_id)
+        .join(SearchPassage, col(SearchPassage.id) == SearchIndexFailure.passage_id)
         .where(
-            SearchIndexFailure.generation_id == generation.id,
+            col(SearchIndexFailure.generation_id) == generation_id,
             SearchIndexFailure.state == "quarantined",
             SearchIndexFailure.input_hash == SearchPassage.content_hash,
         )
@@ -156,7 +158,7 @@ def read(session: Session, generation: IndexGeneration) -> GenerationRead:
     space = contract(session, generation)
     total, indexed, quarantined = counts(session, generation)
     return GenerationRead(
-        id=generation.id,
+        id=stored_id(generation),
         state=generation.state,
         phase=generation.phase,
         version_token=generation.version_token,
@@ -199,8 +201,8 @@ def read(session: Session, generation: IndexGeneration) -> GenerationRead:
 def list_generations(session: Session) -> list[GenerationRead]:
     rows = session.exec(
         select(IndexGeneration)
-        .where(IndexGeneration.version_token.is_not(None))
-        .order_by(IndexGeneration.id.desc())
+        .where(col(IndexGeneration.version_token).is_not(None))
+        .order_by(col(IndexGeneration.id).desc())
         .limit(100)
     ).all()
     return [read(session, row) for row in rows]
@@ -219,7 +221,9 @@ def work_seconds(
         statement = statement.where(PassageVector.created_at <= generation.activated_at)
     timestamps = list(
         reversed(
-            session.exec(statement.order_by(PassageVector.id.desc()).limit(32)).all()
+            session.exec(
+                statement.order_by(col(PassageVector.id).desc()).limit(32)
+            ).all()
         )
     )
     if len(timestamps) < 4:
@@ -272,12 +276,12 @@ def estimate(session: Session, proposal: GenerationProposal) -> GenerationEstima
     budget = configuration.settings(session).max_index_bytes
     prior = session.exec(
         select(IndexGeneration)
-        .join(EmbeddingSpace, EmbeddingSpace.id == IndexGeneration.space_id)
+        .join(EmbeddingSpace, col(EmbeddingSpace.id) == IndexGeneration.space_id)
         .where(
             EmbeddingSpace.config_hash == space.config_hash,
             IndexGeneration.processed > 0,
         )
-        .order_by(IndexGeneration.id.desc())
+        .order_by(col(IndexGeneration.id).desc())
         .limit(1)
     ).first()
     return GenerationEstimate(
@@ -308,7 +312,7 @@ def _locked_require(
     # A concurrent activation must finish before cancellation/retry is admitted.
     session.exec(
         update(IndexGeneration)
-        .where(IndexGeneration.id == generation_id)
+        .where(col(IndexGeneration.id) == generation_id)
         .values(last_activity_at=IndexGeneration.last_activity_at)
     )
     return require(session, generation_id, version_token)
@@ -325,7 +329,7 @@ def resources(
             "search-index", estimated_bytes, available, role="search index generations"
         )
     ]
-    url = session.get_bind().url
+    url = session.get_bind().engine.url
     if url.get_backend_name() == "sqlite" and url.database not in {
         None,
         "",
@@ -342,8 +346,12 @@ def resources(
 def prepare(
     session: Session, actor: User, proposal: GenerationProposal
 ) -> GenerationRead:
-    actor = session.get(User, actor.id, populate_existing=True)
-    if actor is None or not actor.is_active or not actor.is_superuser:
+    current_actor = session.get(User, actor.id, populate_existing=True)
+    if (
+        current_actor is None
+        or not current_actor.is_active
+        or not current_actor.is_superuser
+    ):
         raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
     if not configuration.settings(session).enabled:
         raise OperationError("search_ai_disabled", kind=ErrorKind.CONFLICT)
@@ -360,7 +368,9 @@ def prepare(
             space.profile == "point_cloud"
             and session.exec(
                 select(IndexGeneration.id)
-                .join(EmbeddingSpace, EmbeddingSpace.id == IndexGeneration.space_id)
+                .join(
+                    EmbeddingSpace, col(EmbeddingSpace.id) == IndexGeneration.space_id
+                )
                 .where(
                     col(EmbeddingSpace.profile).in_(("thumbnail", "multiview")),
                     IndexGeneration.state == "active",
@@ -372,12 +382,14 @@ def prepare(
             raise OperationError(
                 "search_visual_fallback_required", kind=ErrorKind.CONFLICT
             )
-        result = _prepare_space(session, actor, proposal, space)
+        result = _prepare_space(session, current_actor, proposal, space)
         if (
             space.profile == "multiview"
             and session.exec(
                 select(IndexGeneration.id)
-                .join(EmbeddingSpace, EmbeddingSpace.id == IndexGeneration.space_id)
+                .join(
+                    EmbeddingSpace, col(EmbeddingSpace.id) == IndexGeneration.space_id
+                )
                 .where(
                     EmbeddingSpace.profile == "thumbnail",
                     col(IndexGeneration.state).in_(("active", "building")),
@@ -388,13 +400,13 @@ def prepare(
         ):
             # A multiview proposal also prepares a real serving fallback. Both
             # builds retain independent leases, states and atomic activation.
-            reservation_id = session.get(IndexGeneration, result.id).reservation_id
+            reservation_id = session.get_one(IndexGeneration, result.id).reservation_id
             try:
                 fallback = proposal.model_copy(
                     update={"profile": "thumbnail", "aggregation": "mean"}
                 )
                 _prepare_space(
-                    session, actor, fallback, proposal_space(session, fallback)
+                    session, current_actor, fallback, proposal_space(session, fallback)
                 )
             except Exception:
                 session.rollback()
@@ -470,6 +482,8 @@ def proposal_space(session: Session, proposal: GenerationProposal) -> Space:
         endpoint.model_repo, endpoint.revision, endpoint_row.native_dimension
     )
     recipe = TextRecipe(passage_version, endpoint.max_input_characters)
+    if endpoint_row.native_dimension is None:
+        raise EmbeddingError("embedding_space_invalid")
     space = Space(
         model_key=endpoint.model,
         model_revision=endpoint.revision,
@@ -547,7 +561,7 @@ def _prepare_space(
     try:
         stored_space = vector_store.register_space(session, space)
         generation = IndexGeneration(
-            space_id=stored_space.id,
+            space_id=stored_id(stored_space),
             state="building",
             phase="reconcile",
             building_profile_key=key,
@@ -597,7 +611,7 @@ def _lock_cutover(session: Session, generation_id: int) -> None:
     # takes its ordinary write transaction. No inference happens under this lock.
     begin_write(session)
     if session.get_bind().dialect.name == "postgresql":
-        session.exec(
+        session.connection().execute(
             text(
                 "LOCK TABLE models, files, search_passages, passage_vectors IN SHARE MODE"
             )
@@ -608,7 +622,7 @@ def _lock_cutover(session: Session, generation_id: int) -> None:
         # connection commits in WAL mode. This stages no metadata change.
         session.exec(
             update(IndexGeneration)
-            .where(IndexGeneration.id == generation_id)
+            .where(col(IndexGeneration.id) == generation_id)
             .values(last_activity_at=IndexGeneration.last_activity_at)
         )
 
@@ -630,7 +644,7 @@ def activate(
     session.exec(
         select(IndexGeneration)
         .where(col(IndexGeneration.id).in_(locked_ids))
-        .order_by(IndexGeneration.id)
+        .order_by(col(IndexGeneration.id))
         .with_for_update()
         .execution_options(populate_existing=True)
     ).all()
@@ -719,7 +733,9 @@ def retry_quarantine(
     if row.state not in {"active", "building"}:
         raise OperationError("search_generation_unavailable", kind=ErrorKind.CONFLICT)
     session.exec(
-        delete(SearchIndexFailure).where(SearchIndexFailure.generation_id == row.id)
+        delete(SearchIndexFailure).where(
+            col(SearchIndexFailure.generation_id) == row.id
+        )
     )
     row.phase = "backfill"
     row.error_code = None
@@ -754,7 +770,7 @@ def ensure_build_job(session: Session, generation: IndexGeneration) -> None:
     generation.job_id = work_service.request(
         session,
         definition=JobKind.SEARCH_GENERATION,
-        subject_key=generation_subject(generation.id),  # type: ignore[arg-type]
+        subject_key=generation_subject(stored_id(generation)),
         owner_user_id=generation.actor_id,
     )
     session.add(generation)
@@ -767,7 +783,10 @@ def pin(session: Session, generation_id: int) -> str:
     # race a reader admitted to the old active generation.
     result = session.connection().execute(
         update(IndexGeneration)
-        .where(IndexGeneration.id == generation_id, IndexGeneration.state == "active")
+        .where(
+            col(IndexGeneration.id) == generation_id,
+            col(IndexGeneration.state) == "active",
+        )
         .values(last_activity_at=IndexGeneration.last_activity_at)
     )
     if result.rowcount != 1:
@@ -785,7 +804,7 @@ def pin(session: Session, generation_id: int) -> str:
 
 def unpin(session: Session, token: str) -> None:
     session.exec(
-        delete(SearchGenerationLease).where(SearchGenerationLease.token == token)
+        delete(SearchGenerationLease).where(col(SearchGenerationLease.token) == token)
     )
     session.commit()
 
@@ -793,14 +812,16 @@ def unpin(session: Session, token: str) -> None:
 def prune_one(session: Session) -> bool:
     now = utcnow()
     session.exec(
-        delete(SearchGenerationLease).where(SearchGenerationLease.expires_at <= now)
+        delete(SearchGenerationLease).where(
+            col(SearchGenerationLease.expires_at) <= now
+        )
     )
     row = session.exec(
         select(IndexGeneration)
         .where(
             col(IndexGeneration.state).in_(("retired", "cancelled", "failed")),
-            IndexGeneration.version_token.is_not(None),
-            IndexGeneration.retain_until <= now,
+            col(IndexGeneration.version_token).is_not(None),
+            col(IndexGeneration.retain_until) <= now,
             ~select(SearchGenerationLease.token)
             .where(
                 SearchGenerationLease.generation_id == IndexGeneration.id,
@@ -808,7 +829,7 @@ def prune_one(session: Session) -> bool:
             )
             .exists(),
         )
-        .order_by(IndexGeneration.id)
+        .order_by(col(IndexGeneration.id))
         .limit(1)
         .with_for_update()
     ).first()
@@ -819,7 +840,7 @@ def prune_one(session: Session) -> bool:
     ids = session.exec(
         select(PassageVector.id)
         .where(PassageVector.generation_id == row.id)
-        .order_by(PassageVector.id)
+        .order_by(col(PassageVector.id))
         .limit(128)
     ).all()
     if ids:
@@ -829,7 +850,9 @@ def prune_one(session: Session) -> bool:
         row.phase = "pruned"
         row.retain_until = None
         session.exec(
-            delete(SearchIndexFailure).where(SearchIndexFailure.generation_id == row.id)
+            delete(SearchIndexFailure).where(
+                col(SearchIndexFailure.generation_id) == row.id
+            )
         )
         session.exec(
             delete(SearchReconciliationState).where(
@@ -865,8 +888,8 @@ def ensure_caption_recipe(session: Session) -> bool:
     if (
         session.exec(
             generations.where(
-                (IndexGeneration.state == "building")
-                | EmbeddingSpace.recipe_json.contains('"passage_version":2')
+                (col(IndexGeneration.state) == "building")
+                | col(EmbeddingSpace.recipe_json).contains('"passage_version":2')
             ).limit(1)
         ).first()
         is not None
@@ -882,7 +905,6 @@ def ensure_caption_recipe(session: Session) -> bool:
     if actor is None or not actor.is_active or not actor.is_superuser:
         return False
     space = contract(session, active)
-    provider = {}
     if space.provider == "onnx_cpu":
         if not configuration.settings(session).local_models_enabled:
             return False
@@ -902,7 +924,7 @@ def ensure_caption_recipe(session: Session) -> bool:
         )
         if model is None:
             return False
-        provider["local_model_id"] = model.id
+        provider = {"local_model_id": model.id}
     else:
         endpoint = session.exec(
             select(InferenceEndpoint).where(
@@ -911,15 +933,17 @@ def ensure_caption_recipe(session: Session) -> bool:
         ).first()
         if endpoint is None:
             return False
-        provider["endpoint_id"] = endpoint.id
-    proposal = GenerationProposal(
-        **provider,
-        passage_recipe_version=2,
-        query_prefix=space.query_prefix,
-        document_prefix=space.document_prefix,
-        index_backend=active.index_backend,
-        index_dimension=active.index_dimension,
-        quantization=active.quantization,
+        provider = {"endpoint_id": stored_id(endpoint)}
+    proposal = GenerationProposal.model_validate(
+        {
+            **provider,
+            "passage_recipe_version": 2,
+            "query_prefix": space.query_prefix,
+            "document_prefix": space.document_prefix,
+            "index_backend": active.index_backend,
+            "index_dimension": active.index_dimension,
+            "quantization": active.quantization,
+        }
     )
     prepare(session, actor, proposal)
     return True

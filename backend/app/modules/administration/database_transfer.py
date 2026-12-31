@@ -19,7 +19,17 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, MetaData, Table, inspect, select, text
 from sqlmodel import Session, SQLModel
 
-from app.db import library_authorization_v2, library_browse_v2, library_contracts_v1
+from app.db import (
+    analytics_failure_capture_v1,
+    analytics_statistics_capture_v2,
+    collection_edit_contracts_v1,
+    library_authorization_v2,
+    library_browse_v2,
+    library_browse_v4,
+    library_browse_v5,
+    library_browse_v6,
+    library_contracts_v1,
+)
 from app.db.derived_objects import managed_names
 from app.db.models import IndexGeneration
 from app.modules.search import lexical_index, vector_index
@@ -132,18 +142,30 @@ def _copying_library_rows(connection):
 
     The caller owns an atomic PostgreSQL destination transaction (all tables
     locked for restore), or an unpublished private SQLite snapshot. Only this
-    versioned contract's triggers are suspended. Failed copies roll back their
+    versioned contracts' triggers are suspended. Failed copies roll back their
     removal; successful copies reinstall them before publication. The snapshot
     contains the source epoch; admitted restore renews it before this copy.
     """
+    analytics_failure_capture_v1.uninstall(connection)
+    analytics_statistics_capture_v2.uninstall(connection)
+    library_browse_v6.uninstall(connection)
+    library_browse_v5.uninstall(connection)
+    library_browse_v4.uninstall(connection)
     library_browse_v2.uninstall(connection)
     library_authorization_v2.uninstall(connection)
+    collection_edit_contracts_v1.uninstall(connection)
     library_contracts_v1.uninstall(connection)
     connection.execute(text("DELETE FROM library_revision"))
     yield
     library_contracts_v1.install(connection)
+    collection_edit_contracts_v1.install(connection)
     library_authorization_v2.install(connection)
     library_browse_v2.install(connection)
+    library_browse_v4.install(connection)
+    library_browse_v5.install(connection)
+    library_browse_v6.install(connection)
+    analytics_statistics_capture_v2.install(connection)
+    analytics_failure_capture_v1.install(connection)
 
 
 def _defer_foreign_keys(

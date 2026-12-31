@@ -7,14 +7,19 @@ import {
   getDocument,
   listDocuments,
   listModelDocuments,
+  listSharedDocuments,
   updateDocument,
   uploadDocument,
+  type DocumentCreate,
 } from "@/lib/api/documents";
+import { libraryChanged, libraryWrite } from "@/lib/library-changes";
+import { queryKeys } from "@/lib/query-client";
 import { requireSessionVersion } from "@/lib/session-transport";
-import type { DocumentListItem, DocumentRead } from "@/types";
+import type { DocumentListItem, DocumentRead, DocumentVisibility } from "@/types";
 
 export const documentKeys = {
-  all: ["documents"] as const,
+  all: queryKeys.documents,
+  shared: ["documents", "shared"] as const,
   lists: ["documents", "list"] as const,
   list: (collection: string | null) => ["documents", "list", "collection", collection] as const,
   modelList: (id: number, offset: number) => ["documents", "list", "model", id, offset] as const,
@@ -35,6 +40,15 @@ export function useDocuments(scope: DocumentScope) {
       scope.kind === "model"
         ? listModelDocuments(scope.id, scope.offset, { signal })
         : listDocuments(scope.path, { signal }),
+  });
+}
+
+export function useSharedDocuments(modelId: number, collectionId: number, offset: number) {
+  return useQuery({
+    queryKey: [...documentKeys.shared, modelId, collectionId, offset],
+    queryFn: ({ signal }) => listSharedDocuments(modelId, offset, signal),
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 
@@ -106,28 +120,29 @@ export function useDocumentMutations() {
       );
     }
   };
-  const refreshCollections = (version: number | undefined) => {
+  const publishChange = (version: number | undefined) => {
     assertSession(version);
-    void client.invalidateQueries({ queryKey: ["collections"] });
-    assertSession(version);
-    void client.resetQueries({ queryKey: ["outliner"] });
+    void client.invalidateQueries({ queryKey: documentKeys.shared });
+    void libraryChanged(client, { kind: "documents" }, version);
   };
   const refreshLists = (version: number | undefined) => {
     assertSession(version);
     void client.invalidateQueries({ queryKey: documentKeys.lists });
-    refreshCollections(version);
+    publishChange(version);
   };
   return {
     create: useMutation({
       mutationFn: ({
         payload,
+        key,
         session,
       }: {
-        payload: Parameters<typeof createDocument>[0];
+        payload: DocumentCreate;
+        key: string;
         session: number;
       }) => {
         requireSessionVersion(session);
-        return createDocument(payload);
+        return libraryWrite(client, "published", () => createDocument(payload, key));
       },
       onMutate: prepare,
       onSuccess: async (document, _, version) => {
@@ -136,24 +151,23 @@ export function useDocumentMutations() {
       },
     }),
     upload: useMutation({
-      mutationFn: ({
-        file,
-        collectionId,
-        modelId,
-        session,
-      }: {
-        file: File;
-        collectionId: number | null;
-        modelId?: number;
-        session: number;
-      }) => {
-        requireSessionVersion(session);
-        return uploadDocument(
-          file,
-          collectionId,
-          undefined,
-          modelId === undefined ? undefined : { modelId },
-        );
+      mutationFn: (
+        input: { file: File; session: number } & (
+          | { modelId: number }
+          | { collectionId: number | null; modelVisibility?: DocumentVisibility }
+        ),
+      ) => {
+        requireSessionVersion(input.session);
+        return libraryWrite(client, "published", () => {
+          if ("modelId" in input)
+            return uploadDocument(input.file, null, undefined, { modelId: input.modelId });
+          return uploadDocument(
+            input.file,
+            input.collectionId,
+            undefined,
+            input.modelVisibility ? { modelVisibility: input.modelVisibility } : undefined,
+          );
+        });
       },
       onMutate: prepare,
       onSuccess: async (document, _, version) => {
@@ -174,7 +188,7 @@ export function useDocumentMutations() {
         payload: Parameters<typeof updateDocument>[1];
       }) => {
         requireSessionVersion(session);
-        return updateDocument(id, payload, editVersion);
+        return libraryWrite(client, "published", () => updateDocument(id, payload, editVersion));
       },
       onMutate: async (input) => {
         const observedEpoch =
@@ -191,7 +205,7 @@ export function useDocumentMutations() {
     remove: useMutation({
       mutationFn: ({ id, session }: { id: number; session: number }) => {
         requireSessionVersion(session);
-        return deleteDocument(id);
+        return libraryWrite(client, "published", () => deleteDocument(id));
       },
       onMutate: prepare,
       onSuccess: async (_, { id }, version) => {
@@ -204,7 +218,7 @@ export function useDocumentMutations() {
           assertSession(version);
           return items?.filter((item) => item.id !== id);
         });
-        refreshCollections(version);
+        publishChange(version);
       },
     }),
   };

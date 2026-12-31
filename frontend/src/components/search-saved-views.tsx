@@ -48,6 +48,13 @@ export function SearchSavedViews({
   return (
     <>
       <SavedViewSelector
+        readState={
+          views.isError
+            ? { status: "error", retry: () => void views.refetch() }
+            : views.isPending
+              ? { status: "loading" }
+              : { status: "ready" }
+        }
         views={views.data ?? []}
         activeId={null}
         onSelect={(view) => onSelect(view.filters)}
@@ -67,7 +74,7 @@ export function SearchSavedViews({
             save.mutate();
           }}
         >
-          <label className="block space-y-1 text-sm">
+          <label className="field-label">
             {t("aiSearch.viewName")}
             <Input
               value={name}

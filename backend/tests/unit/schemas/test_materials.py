@@ -15,7 +15,11 @@ from __future__ import annotations
 
 import pytest
 
-from app.schemas.materials import MaterialSlotWrite
+from app.schemas.materials import (
+    ManualMaterialStateUpdate,
+    MaterialNozzleWrite,
+    MaterialSlotWrite,
+)
 
 
 def _slot(**overrides: object) -> MaterialSlotWrite:
@@ -35,3 +39,32 @@ class TestMaterialSlotWrite:
     def test_refuses_a_colour_that_is_not_a_colour(self) -> None:
         with pytest.raises(ValueError, match="material_color_invalid"):
             _slot(color_hex="not-a-color")
+
+
+class TestManualNozzleWrite:
+    @pytest.mark.parametrize(
+        ("mode", "tool"),
+        [
+            ("replace", {"tool_key": "tool0", "nozzle_diameter_mm": 0.6}),
+            ("merge", {"tool_key": "tool0"}),
+            ("merge", {"tool_key": "tool1", "nozzle_diameter_mm": 0.6}),
+            ("merge", {"tool_key": "tool0", "nozzle_diameter_mm": 0}),
+            ("merge", {"tool_key": "tool0", "nozzle_diameter_mm": 5.1}),
+            ("merge", {"tool_key": "tool0", "label": None, "nozzle_diameter_mm": 0.6}),
+        ],
+    )
+    def test_refuses_invalid_diameter_only_edits(self, mode, tool) -> None:
+        with pytest.raises(ValueError):
+            ManualMaterialStateUpdate.model_validate({"mode": mode, "tools": [tool]})
+
+    @pytest.mark.parametrize("value", [None, 0.6, 5])
+    def test_accepts_an_explicit_diameter_or_clear(self, value) -> None:
+        payload = ManualMaterialStateUpdate.model_validate(
+            {
+                "mode": "merge",
+                "tools": [{"tool_key": "tool0", "nozzle_diameter_mm": value}],
+            }
+        )
+        assert payload.tools == [
+            MaterialNozzleWrite(tool_key="tool0", nozzle_diameter_mm=value)
+        ]

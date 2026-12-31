@@ -18,6 +18,7 @@ import errno
 import io
 import json
 import os
+import time
 import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -32,6 +33,7 @@ from app.api.v1 import ingest as ingest_module
 from app.core.config import _overlay, settings
 from app.core.url_safety import PinnedTarget
 from app.db.models import (
+    CollectionRole,
     ExternalLibrary,
     File,
     IngestRequestKind,
@@ -41,6 +43,7 @@ from app.db.models import (
 )
 from app.db.session import get_session_factory
 from app.modules.administration import runtime_config
+from app.modules.identity import mcp_upload
 from app.modules.identity.auth import create_access_token
 from app.modules.ingestion import import_resolvers, importer
 from app.modules.ingestion.importer import ImportError_
@@ -238,6 +241,92 @@ class TestStageUpload:
 
         assert exc_info.value.status_code == 413
         assert exc_info.value.detail == "upload_too_large"
+
+
+class TestIngestTarget:
+    @pytest.mark.parametrize(
+        ("route", "filename"), [("model", "cube.stl"), ("orca", "part.gcode")]
+    )
+    @pytest.mark.parametrize(
+        ("role", "status", "detail"),
+        [
+            (CollectionRole.VIEW, 403, "collection_permission_denied"),
+            (CollectionRole.EDIT, 400, "library_not_found"),
+        ],
+    )
+    def test_direct_upload_checks_library_after_collection(
+        self,
+        client,
+        tmp_path,
+        db_session,
+        make_user,
+        make_collection,
+        grant_role,
+        headers_for,
+        route,
+        filename,
+        role,
+        status,
+        detail,
+    ):
+        use_local_storage(tmp_path)
+        runtime_config.set_external_libraries_enabled(db_session, True)
+        user = make_user()
+        collection = make_collection()
+        grant_role(user, collection, role)
+
+        response = client.post(
+            f"/api/v1/ingest/{route}",
+            headers=headers_for(user),
+            files={"file": (filename, b"fixture")},
+            data={"collection": collection.path, "target_library_id": "999"},
+        )
+
+        assert (response.status_code, response.json()["detail"]) == (status, detail)
+        assert not list(settings.incoming_dir.iterdir())
+
+    @pytest.mark.parametrize(
+        ("destination", "detail"),
+        [
+            ({}, "collection_required"),
+            ({"collection": "other"}, "collection_permission_denied"),
+            ({"collection": "unknown"}, "collection_permission_denied"),
+            ({"target_library_id": "999"}, "mcp_upload_target_denied"),
+            ({"collection": "bound"}, None),
+        ],
+    )
+    def test_ticket_limits_model_destination(
+        self,
+        client,
+        tmp_path,
+        monkeypatch,
+        make_user,
+        make_collection,
+        destination,
+        detail,
+    ):
+        use_local_storage(tmp_path)
+        resource = "https://example.test/mcp"
+        monkeypatch.setitem(_overlay, "mcp_public_url", resource)
+        user = make_user(superuser=True)
+        bound = make_collection("Bound")
+        make_collection("Other")
+        ticket = mcp_upload.issue_upload_ticket(
+            user.id, user.auth_version, bound.id, int(time.time()) + 120, resource
+        )
+
+        response = client.post(
+            "/api/v1/ingest/model",
+            headers={mcp_upload.UPLOAD_TICKET_HEADER: ticket},
+            files={"file": ("cube.stl", _cube_stl_bytes())},
+            data=destination,
+        )
+
+        if detail is None:
+            assert response.status_code == 202, response.text
+        else:
+            assert (response.status_code, response.json()["detail"]) == (403, detail)
+            assert not list(settings.incoming_dir.iterdir())
 
 
 class TestIngestModel:

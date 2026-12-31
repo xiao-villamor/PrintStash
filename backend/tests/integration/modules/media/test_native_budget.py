@@ -800,6 +800,7 @@ class TestCallerProfiles:
             work,
             on_chunk=None,
             amount=None,
+            stl_cover=False,
         ):
             # Other formats keep the estimate: no claim is imposed on it.
             assert amount is None
@@ -1268,3 +1269,284 @@ class TestPlanSources:
         )
 
         assert result.image is not None
+
+
+def _binary_cover(tmp_path: Path, count: int, *, truncated: bool = False):
+    source = tmp_path / "counted.stl"
+    with source.open("wb") as stream:
+        stream.write(bytes(80) + count.to_bytes(4, "little"))
+        stream.truncate(84 + 50 * count - int(truncated))
+    return (native_budget.MeshSource(source, "stl"),)
+
+
+class TestBinaryCoverBudget:
+    def test_two_counted_stl_covers_share_the_pool_without_changing_worker_limits(
+        self, tmp_path
+    ):
+        sources = _binary_cover(tmp_path, 400_000)
+        capacity = Resources(2, 2 * 1024**3)
+        ceiling = native_budget.estimate_sources(capacity, sources, work=THUMBNAIL_WORK)
+        plan = native_budget.plan_sources(
+            capacity, sources, work=THUMBNAIL_WORK, stl_cover=True
+        )
+        assert 2 * plan.admission.bytes <= capacity.bytes < 2 * ceiling.bytes
+        pool = LocalResourcePool(tmp_path / "ledger")
+        polls = 0
+
+        def bounded_wait():
+            nonlocal polls
+            polls += 1
+            if polls > 50:
+                raise AssertionError("second binary cover waited for the first")
+
+        def reserve():
+            return pool.reserve(
+                plan.admission,
+                capacity,
+                checkpoint=bounded_wait,
+                hard_bytes=plan.hard_bytes,
+            )
+
+        with reserve() as first, reserve() as second:
+            assert first.hard_bytes == second.hard_bytes == ceiling.bytes
+
+    @pytest.mark.parametrize(
+        "count,credits",
+        [
+            (200_000, native_budget.MIN_WEBP_MEMORY),
+            (600_000, 1_600_000_000),
+            (900_000, 2 * 1024**3),
+        ],
+    )
+    def test_bounds_resident_credits_from_the_uncapped_geometry_weight(
+        self, tmp_path, count, credits
+    ):
+        capacity = Resources(2, 2 * 1024**3)
+        sources = _binary_cover(tmp_path, count)
+        plan = native_budget.plan_sources(
+            capacity, sources, work=THUMBNAIL_WORK, stl_cover=True
+        )
+
+        assert plan.admission == Resources(1, credits)
+        assert plan.hard_bytes == min(
+            count * native_budget.WEBP_FACE_BYTES, capacity.bytes
+        )
+
+    @pytest.mark.parametrize("reason", ["truncated", "changed", "wide", "other"])
+    def test_keeps_full_credits_when_the_binary_cover_is_not_qualified(
+        self, tmp_path, monkeypatch, reason
+    ):
+        sources = _binary_cover(tmp_path, 400_000, truncated=reason == "truncated")
+        if reason == "changed":
+            monkeypatch.setattr(
+                native_budget, "_source_triangle_count", lambda *a, **kw: 399_999
+            )
+        work = (
+            native_budget.RasterWork(641, 480, 1, native_budget.RasterCodec.WEBP)
+            if reason == "wide"
+            else THUMBNAIL_WORK
+        )
+        capacity = Resources(2, 2 * 1024**3)
+        expected = native_budget.estimate_sources(capacity, sources, work=work)
+
+        plan = native_budget.plan_sources(
+            capacity, sources, work=work, stl_cover=reason != "other"
+        )
+
+        assert plan == native_budget.NativeBudget.full(expected)
+
+
+class TestStreamingCoverBudget:
+    @pytest.mark.parametrize(
+        "count,size_delta,work,stl_cover,pool_mib,expected_mib",
+        [
+            pytest.param(2_000_001, 0, THUMBNAIL_WORK, True, 2048, 640, id="streaming"),
+            pytest.param(2_000_000, 0, THUMBNAIL_WORK, True, 2048, 2048, id="at-cap"),
+            pytest.param(
+                2_000_001, -1, THUMBNAIL_WORK, True, 2048, 2048, id="truncated"
+            ),
+            pytest.param(
+                2_000_001, 0, THUMBNAIL_WORK, False, 2048, 2048, id="other-consumer"
+            ),
+            pytest.param(2_000_001, 0, THUMBNAIL_WORK, True, 512, 512, id="small-pool"),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.GeometryWork(),
+                True,
+                2048,
+                2048,
+                id="geometry",
+            ),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.AnalysisWork(THUMBNAIL_WORK),
+                True,
+                2048,
+                2048,
+                id="analysis",
+            ),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.RasterWork(641, 480, 1, native_budget.RasterCodec.WEBP),
+                True,
+                2048,
+                2048,
+                id="wide",
+            ),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.RasterWork(640, 481, 1, native_budget.RasterCodec.WEBP),
+                True,
+                2048,
+                2048,
+                id="tall",
+            ),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.RasterWork(640, 480, 2, native_budget.RasterCodec.WEBP),
+                True,
+                2048,
+                2048,
+                id="multiple-frames",
+            ),
+            pytest.param(
+                2_000_001,
+                0,
+                native_budget.RasterWork(640, 480, 1, native_budget.RasterCodec.PNG),
+                True,
+                2048,
+                2048,
+                id="png",
+            ),
+        ],
+    )
+    def test_limits_reduced_admission_to_qualified_streaming_covers(
+        self,
+        tmp_path,
+        monkeypatch,
+        count,
+        size_delta,
+        work,
+        stl_cover,
+        pool_mib,
+        expected_mib,
+    ):
+        from app.core.config import _overlay
+
+        monkeypatch.setitem(_overlay, "mesh_max_render_triangles", 2_000_000)
+        source = tmp_path / "large.stl"
+        with source.open("wb") as stream:
+            stream.write(bytes(80) + count.to_bytes(4, "little"))
+            stream.truncate(84 + 50 * count + size_delta)
+        pool = Resources(2, pool_mib * 1024**2)
+
+        budget = native_budget.plan_sources(
+            pool,
+            (native_budget.MeshSource(source, "stl"),),
+            work=work,
+            stl_cover=stl_cover,
+        )
+
+        assert budget == native_budget.NativeBudget(
+            Resources(1, expected_mib * 1024**2), pool.bytes
+        )
+
+    def test_publishes_streaming_cover_with_reduced_admission(
+        self, monkeypatch, caplog
+    ):
+        from app.core.config import _overlay
+        from app.modules.media import mesh_isolation, native_process
+        from app.modules.media.mesh_contracts import ThumbnailRequest, ThumbnailStrategy
+
+        source = Path(__file__).resolve().parents[5] / "testdata/benchy/3dbenchy.stl"
+        pool = Resources(2, 2 * 1024**3)
+        monkeypatch.setattr(native_process, "native_capacity", lambda: pool)
+        monkeypatch.setitem(_overlay, "compute_mode", "cpu")
+        monkeypatch.setitem(_overlay, "mesh_max_render_triangles", 100_000)
+
+        with caplog.at_level(logging.INFO):
+            result = mesh_isolation.generate(
+                ThumbnailRequest(source, width=640, height=480, output_format="WEBP")
+            )
+
+        assert [row["requested_bytes"] for row in _estimates(caplog)] == [640 * 1024**2]
+        assert result.image is not None
+        assert result.strategy is ThumbnailStrategy.STREAMING
+
+
+class TestAdmittedThreeMFPreflight:
+    """Admission hands its 3MF preflight answer on only from its own scan."""
+
+    def test_carries_the_answer_admission_just_proved(self, tmp_path):
+        source = tmp_path / "part.3mf"
+        source.write_bytes(three_mf())
+        sources = (native_budget.MeshSource(source, ".3MF"),)
+        native_budget.plan_sources(
+            Resources(4, 4 * 1024**3), sources, work=THUMBNAIL_WORK
+        )
+
+        admitted = native_budget.admitted_three_mf_preflight(sources)
+
+        assert admitted is not None
+        assert admitted.answer.unit == b"millimeter"
+        assert admitted.answer.printable == (True,)
+
+    def test_never_scans_a_package_admission_did_not(self, tmp_path, monkeypatch):
+        source = tmp_path / "part.3mf"
+        source.write_bytes(three_mf())
+
+        def scanned(*_args, **_kwargs):
+            raise AssertionError("the lookup scanned the package")
+
+        monkeypatch.setattr(three_mf_bounds, "_bounds", scanned)
+
+        assert (
+            native_budget.admitted_three_mf_preflight(
+                (native_budget.MeshSource(source, "3mf"),)
+            )
+            is None
+        )
+
+    def test_carries_nothing_for_a_package_changed_since_admission(self, tmp_path):
+        source = tmp_path / "part.3mf"
+        source.write_bytes(three_mf())
+        sources = (native_budget.MeshSource(source, "3mf"),)
+        native_budget.plan_sources(
+            Resources(4, 4 * 1024**3), sources, work=THUMBNAIL_WORK
+        )
+        source.write_bytes(three_mf(unit="inch"))
+
+        assert native_budget.admitted_three_mf_preflight(sources) is None
+
+    def test_carries_nothing_for_a_package_admission_could_not_bound(self, tmp_path):
+        source = tmp_path / "broken.3mf"
+        source.write_bytes(b"PK not an archive")
+        sources = (native_budget.MeshSource(source, "3mf"),)
+        native_budget.plan_sources(
+            Resources(4, 4 * 1024**3), sources, work=THUMBNAIL_WORK
+        )
+
+        assert native_budget.admitted_three_mf_preflight(sources) is None
+
+    def test_carries_nothing_for_other_sources(self, tmp_path):
+        package = tmp_path / "part.3mf"
+        package.write_bytes(three_mf())
+        mesh = tmp_path / "part.stl"
+        mesh.write_bytes(binary_stl())
+        three = native_budget.MeshSource(package, "3mf")
+        native_budget.plan_sources(
+            Resources(4, 4 * 1024**3), (three,), work=THUMBNAIL_WORK
+        )
+
+        assert (
+            native_budget.admitted_three_mf_preflight(
+                (native_budget.MeshSource(mesh, "stl"),)
+            )
+            is None
+        )
+        assert native_budget.admitted_three_mf_preflight((three, three)) is None

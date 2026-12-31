@@ -154,12 +154,13 @@ describe("listBackups", () => {
 
 describe("listBackupSources", () => {
   it("reads every exact source without collapsing collisions", async () => {
-    respondWith([
+    const sources = [
       { backup_id: "same-id", source_ref: "local-source", canonical: true },
       { backup_id: "same-id", source_ref: "remote-source", canonical: false },
-    ]);
+    ];
+    respondWith(sources);
 
-    await listBackupSources();
+    expect(await listBackupSources()).toEqual(sources);
 
     expectRequest("/api/v1/backups/sources");
   });
@@ -233,7 +234,7 @@ describe("adoptRemoteBackup", () => {
 
 describe("restoreBackup", () => {
   it("restores one by id", async () => {
-    respondWith({ backup_id: "b1", restored_files: 3 });
+    respondWith({ backup_id: "b1", restored_files: 3, lost_credentials: [] });
 
     await restoreBackup("2026-01-01T00:00:00Z");
 
@@ -242,7 +243,7 @@ describe("restoreBackup", () => {
   });
 
   it("forwards the exact source reference", async () => {
-    respondWith({ backup_id: "b1", restored_files: 3 });
+    respondWith({ backup_id: "b1", restored_files: 3, lost_credentials: [] });
 
     await restoreBackup("same-id", "s3/source");
 

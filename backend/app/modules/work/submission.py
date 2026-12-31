@@ -10,11 +10,14 @@ nothing is lost with it.
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import batched
 
 from sqlalchemy import ColumnElement, and_, event, or_, update
+from sqlalchemy import select as sa_select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, col, select
@@ -35,8 +38,10 @@ from app.db.session import get_session_factory
 
 from . import catalog as catalog_module
 from .contracts import (
+    ActiveExecution,
     Deduplicated,
     DuringAdditions,
+    EngineStatus,
     ExecutionKind,
     JobSubmission,
     Partitioned,
@@ -44,6 +49,7 @@ from .contracts import (
     SubmitOutcome,
 )
 from .jobs import TERMINAL_STATES, jobs
+from .sources import ScheduleSource
 
 logger = get_logger(__name__)
 
@@ -149,8 +155,16 @@ def hand_over(
     attempt = submission.attempt
     outcome = engine.submit(submission)
     if pending_epoch and outcome is SubmitOutcome.DEDUPLICATED:
-        _cancel_superseded(submission)
+        awaiting_ack = _cancel_superseded(submission, now=now)
         outcome = engine.submit(submission)
+        if awaiting_ack and outcome is SubmitOutcome.DEDUPLICATED:
+            # The predecessor may have sent its last nudge before releasing
+            # the key. Give this Job a pass soon, even on a quiet installation.
+            nudge(
+                submission.definition,
+                priority=submission.priority,
+                delay=settings.jobs_paced_discovery_seconds,
+            )
     if outcome is SubmitOutcome.DEDUPLICATED:
         # An older attempt of this subject is still active in the engine. The
         # reconciler cancels or settles it; this attempt is not recorded.
@@ -179,8 +193,8 @@ def hand_over(
     return outcome
 
 
-def _cancel_superseded(submission: JobSubmission) -> None:
-    """Free subject dedupe after a retry or a replaced terminal Job.
+def _cancel_superseded(submission: JobSubmission, *, now: datetime) -> bool:
+    """Free retired executions and report a predecessor still acknowledging.
 
     The engine contract only exposes an active catalogue, not subject lookup.
     Read it only when an epoch's first submission is deduplicated; successful
@@ -189,31 +203,48 @@ def _cancel_superseded(submission: JobSubmission) -> None:
     engine = catalog_module.get_engine()
     # Observe executions first: a later DB snapshot can prove these exact IDs
     # obsolete, but cannot accidentally authorize cancellation of a future epoch.
-    active = engine.active()
-    with get_session_factory().scoped_session() as session:
-        related = session.exec(
-            select(Job).where(
-                Job.kind == submission.definition,
-                Job.subject_key == submission.subject_key,
-            )
-        ).all()
-        epochs = {
-            row.id: row.execution_epoch
-            for row in related
-            if row.id == submission.job_id or row.state in TERMINAL_STATES
-        }
-    for execution in active:
-        if execution.kind is not ExecutionKind.JOB:
-            continue
-        for job_id, epoch in epochs.items():
-            if not execution.execution_id.startswith(f"{job_id}:"):
+    active = (item for item in engine.active() if item.kind is ExecutionKind.JOB)
+    recent = ensure_utc(now) - timedelta(seconds=settings.jobs_paced_discovery_seconds)
+    awaiting_ack = False
+    for batch in batched(active, 500, strict=False):
+        by_job: dict[str, list[ActiveExecution]] = defaultdict(list)
+        for item in batch:
+            by_job[item.execution_id.rsplit(":", 2)[0]].append(item)
+        # Use the primary keys alone. With a kind predicate SQLite can choose
+        # to scan the entire retained history of a frequently recurring drain.
+        with get_session_factory().scoped_session() as session:
+            rows = session.execute(
+                sa_select(
+                    col(Job.id),
+                    col(Job.kind),
+                    col(Job.subject_key),
+                    col(Job.state),
+                    col(Job.execution_epoch),
+                    col(Job.attempts),
+                    col(Job.updated_at),
+                ).where(col(Job.id).in_(by_job.keys()))
+            ).all()
+        for job_id, kind, subject, state, epoch, attempt, updated in rows:
+            if kind != submission.definition or subject != submission.subject_key:
                 continue
-            current = job_id == submission.job_id and execution.execution_id.startswith(
-                f"{job_id}:{epoch}:"
-            )
-            if not current:
-                engine.cancel(execution.execution_id)
-            break
+            current = job_id == submission.job_id
+            if not current and state not in TERMINAL_STATES:
+                continue
+            for item in by_job[job_id]:
+                if current and item.execution_id.startswith(f"{job_id}:{epoch}:"):
+                    continue
+                if (
+                    state in (JobState.COMPLETED, JobState.FAILED)
+                    and item.status is EngineStatus.RUNNING
+                    and item.execution_id == execution_id(job_id, attempt, epoch)
+                ):
+                    # The Job commits before the engine records success. A
+                    # delayed pass must not schedule itself in a loop. The
+                    # terminal sweep rechecks lost or stale executors.
+                    awaiting_ack |= ensure_utc(updated) > recent
+                    continue
+                engine.cancel(item.execution_id)
+    return awaiting_ack
 
 
 def _covered(
@@ -306,6 +337,7 @@ def queue_pass(
     *,
     priority: WorkPriority = WorkPriority.INTERACTIVE,
     delay: float | None = None,
+    routing: Deduplicated | None = None,
 ) -> None:
     """Queue one reconcile pass over ``source`` in the engine."""
     catalog_module.get_engine().submit(
@@ -314,6 +346,7 @@ def queue_pass(
             source=source,
             priority=priority,
             delay_seconds=delay,
+            routing=routing,
         )
     )
 
@@ -344,7 +377,8 @@ def nudge(
     now = now or utcnow()
     try:
         catalog = catalog_module.get_catalog()
-        catalog.definition(source)
+        definition = catalog.definition(source)
+        routing = None
         if delay is None:
             with get_session_factory().scoped_session() as session:
                 if _held_for_additions(session, source) or (
@@ -356,7 +390,15 @@ def nudge(
                 session.commit()
             if not needed:
                 return
-        queue_pass(source, priority=priority, delay=delay)
+        elif delay > 0 and isinstance(definition.source, ScheduleSource):
+            # Discovery and the Job's settlement can schedule the same alarm.
+            # Only the live timer for this exact instant can cover a second one.
+            # Immediate nudges still mark the cursor and get an independent pass.
+            due = ensure_utc(now) + timedelta(seconds=delay)
+            routing = Deduplicated(
+                f"reconcile:{source.value}:{priority.value}:{due.isoformat()}"
+            )
+        queue_pass(source, priority=priority, delay=delay, routing=routing)
     except Exception:  # noqa: BLE001 - the tick recovers a lost nudge
         logger.exception("reconciler nudge failed", extra={"source": source.value})
 

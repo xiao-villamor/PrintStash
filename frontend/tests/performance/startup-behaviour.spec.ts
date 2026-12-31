@@ -32,6 +32,8 @@ test.describe("production library startup", () => {
       ]);
     await page.addInitScript((user) => {
       localStorage.setItem("printstash.user", user);
+      const { id }: { id: number } = JSON.parse(user);
+      localStorage.setItem(`printstash.startup-page.${id}`, "/");
       localStorage.setItem("printstash.locale", "en");
     }, user);
   });
@@ -53,6 +55,31 @@ test.describe("production library startup", () => {
     expect(worker.headers()["cache-control"]).toBe("no-store");
     const document = await request.get("/");
     expect(document.headers()["cache-control"]).toBe("no-store");
+  });
+
+  test("requests the opened URL's code and language catalog before the shell arrives", async ({
+    page,
+  }) => {
+    const requested: string[] = [];
+    page.on("request", (request) => requested.push(new URL(request.url()).pathname));
+    let release: () => void = () => {};
+    const shell = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Until the shell has run, the app itself cannot ask for anything.
+    await page.route("**/assets/shell-*.js", async (route) => {
+      await shell;
+      await route.continue();
+    });
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      const early = (prefix: string) => requested.some((path) => path.startsWith(prefix));
+      await expect.poll(() => early("/assets/en-") && early("/assets/_app.index-")).toBe(true);
+      release();
+      await ready(page);
+    } finally {
+      release();
+    }
   });
 
   test("allows early filter interaction without prematurely loading other secondary reads", async ({

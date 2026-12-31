@@ -36,13 +36,17 @@ from app.db.models import (
     Job,
     JobKind,
     JobState,
+    PrinterPermission,
+    PrinterRole,
     StagingLease,
     User,
 )
+from app.db.session import get_session_factory
 from app.modules.identity import ws_tickets
 from app.modules.identity.auth import create_access_token
 from app.modules.work.catalog import get_engine
 from app.runtime.realtime import InProcessBus
+from tests._statements import StatementLog
 from tests.factories import (
     build_collection,
     build_derivative,
@@ -215,6 +219,58 @@ class TestListJobs:
     def test_requires_authentication(self, client: TestClient) -> None:
         assert client.get("/api/v1/jobs").status_code == 401
 
+    @pytest.mark.parametrize(
+        ("kind", "items"),
+        [
+            (
+                "archive_manifest",
+                ("entries", "expanded_archives", "skipped_archives"),
+            ),
+            ("model_files_manifest", ("files",)),
+            ("collection_manifest", ("members",)),
+        ],
+    )
+    def test_a_review_manifest_is_listed_without_its_items(
+        self, client: TestClient, owner: User, make_job, kind: str, items: tuple
+    ) -> None:
+        # An open Tasks panel re-reads the list for hours; a tracked archive's
+        # 400-entry manifest made every snapshot over 100 KB. The review reads
+        # the items from the Job itself.
+        result = {
+            "kind": kind,
+            "archive_id": "a-1",
+            **{key: [{}] * 400 for key in items},
+        }
+        job = make_job(
+            owner=owner,
+            state=JobState.COMPLETED,
+            status_json=json.dumps({"result": result}),
+        )
+
+        (listed,) = client.get(
+            "/api/v1/jobs", headers=_headers(owner), params={"tracked_job_id": job.id}
+        ).json()
+
+        assert listed["result"] == {"kind": kind, "archive_id": "a-1"}
+
+    def test_other_results_are_listed_whole(
+        self, client: TestClient, owner: User, make_job
+    ) -> None:
+        result = {
+            "kind": "collection_import",
+            "documents": [{"name": "notes.pdf", "document_id": 3}],
+            "multipart_model_id": 7,
+        }
+        make_job(
+            owner=owner,
+            state=JobState.RUNNING,
+            status_json=json.dumps({"result": result}),
+        )
+
+        (listed,) = client.get("/api/v1/jobs", headers=_headers(owner)).json()
+
+        assert listed["result"] == result
+
 
 class TestGetJob:
     def test_returns_the_callers_job(
@@ -237,6 +293,20 @@ class TestGetJob:
             40.0,
         )
         assert response.headers["cache-control"] == "no-store"
+
+    def test_returns_a_review_manifest_whole(
+        self, client: TestClient, owner: User, make_job
+    ) -> None:
+        result = {"kind": "archive_manifest", "archive_id": "a-1", "entries": [{}] * 3}
+        job = make_job(
+            owner=owner,
+            state=JobState.COMPLETED,
+            status_json=json.dumps({"result": result}),
+        )
+
+        body = client.get(f"/api/v1/jobs/{job.id}", headers=_headers(owner)).json()
+
+        assert body["result"] == result
 
     def test_another_users_job_is_not_found(
         self, client: TestClient, owner: User, stranger: User, make_job
@@ -589,6 +659,23 @@ class TestEventsSocket:
 
             assert ws.receive_json() == notice
 
+    def test_signed_in_readers_can_follow_insights(
+        self, client: TestClient, app, owner: User
+    ) -> None:
+        with client.websocket_connect(
+            f"/api/v1/events/ws?ticket={_ticket(client, owner)}"
+        ) as ws:
+            assert ws.receive_json() == {"type": "resync"}
+            ws.send_json({"subscribe": "analytics:insights"})
+            _wait_subscribed(app.state.event_bus, "analytics:insights")
+            assert ws.receive_json() == {
+                "type": "subscribed",
+                "channel": "analytics:insights",
+            }
+            notice = {"type": "analytics_insights_changed"}
+            ws.portal.call(app.state.event_bus.publish, "analytics:insights", notice)
+            assert ws.receive_json() == notice
+
     def test_follows_a_model_the_user_may_view(
         self, client: TestClient, app, db_session: Session, owner: User, make_model
     ) -> None:
@@ -619,6 +706,23 @@ class TestEventsSocket:
             while bus._subscribers.get(f"model:{model.id}"):
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
+
+    def test_refuses_another_users_jobs_on_an_open_socket(
+        self, client: TestClient, app, owner: User, stranger: User
+    ) -> None:
+        foreign = f"jobs:{stranger.id}"
+        with client.websocket_connect(
+            f"/api/v1/events/ws?ticket={_ticket(client, owner)}"
+        ) as ws:
+            assert ws.receive_json() == {"type": "resync"}
+            ws.send_json({"subscribe": foreign})
+            ws.send_json({"subscribe": "analytics:insights"})
+
+            assert ws.receive_json() == {
+                "type": "subscribed",
+                "channel": "analytics:insights",
+            }
+            assert not app.state.event_bus._subscribers.get(foreign)
 
     def test_a_refused_subscription_is_not_acknowledged(
         self, client: TestClient, app, db_session: Session, owner: User, make_model
@@ -752,7 +856,9 @@ class TestEventsSocket:
                 "app": SimpleNamespace(state=SimpleNamespace(event_bus=bus)),
             }
             stream = asyncio.create_task(events_ws(WebSocket(scope, inbound.get, send)))
+            deadline = time.monotonic() + 5
             while not bus._subscribers.get(channel):
+                assert time.monotonic() < deadline, f"never subscribed to {channel}"
                 await asyncio.sleep(0.01)
             await bus.publish(channel, {"type": "job", "job_id": "j1"})
             inbound.put_nowait({"type": "websocket.receive", "text": "{}"})
@@ -762,6 +868,25 @@ class TestEventsSocket:
         asyncio.run(scenario())
 
         assert not bus._subscribers.get(channel)
+
+    def test_expired_ticket_is_refused(self, client, owner, monkeypatch):
+        ticket = _ticket(client, owner)
+        expired = ws_tickets.utcnow() + timedelta(seconds=ws_tickets.TTL_SECONDS + 1)
+        monkeypatch.setattr(ws_tickets, "utcnow", lambda: expired)
+        assert ws_tickets.consume(ticket, ws_tickets.EVENTS_SCOPE) is None
+
+    def test_wrong_scope_burns_ticket(self, client, owner):
+        ticket = _ticket(client, owner)
+        assert ws_tickets.consume(ticket, ws_tickets.printer_scope(1)) is None
+        assert ws_tickets.consume(ticket, ws_tickets.EVENTS_SCOPE) is None
+
+    def test_logout_invalidates_an_unused_ticket(self, client, owner):
+        ticket = _ticket(client, owner)
+        assert client.post("/api/v1/auth/logout", headers=_headers(owner)).is_success
+        with pytest.raises(WebSocketDisconnect) as closed:
+            with client.websocket_connect(f"/api/v1/events/ws?ticket={ticket}"):
+                pass
+        assert closed.value.code == 1008
 
     def test_a_replayed_ticket_is_refused(
         self, client: TestClient, owner: User
@@ -826,7 +951,7 @@ class TestEventsSocket:
         monkeypatch.setattr(
             jobs_routes,
             "_subscription_allowed",
-            lambda _user, channel: checks.append(channel) or False,
+            lambda _identity, channel: checks.append(channel) or False,
         )
         with pytest.raises(WebSocketDisconnect) as closed:
             with client.websocket_connect(
@@ -867,6 +992,30 @@ class TestChannelAuthorization:
         assert _may_subscribe(db_session, owner, "work:admin") is False
         assert _may_subscribe(db_session, admin, "work:admin") is True
 
+    def test_only_administrators_can_follow_global_analytics(
+        self, db_session: Session, owner: User, admin: User
+    ) -> None:
+        assert _may_subscribe(db_session, owner, "analytics:changed") is False
+        assert _may_subscribe(db_session, admin, "analytics:changed") is True
+
+    def test_printer_telemetry_requires_view_access(
+        self, db_session: Session, owner: User, admin: User, make_printer
+    ) -> None:
+        printer = make_printer()
+        channel = f"telemetry:printer:{printer.id}"
+        assert _may_subscribe(db_session, admin, channel) is True
+        assert _may_subscribe(db_session, owner, channel) is False
+        db_session.add(
+            PrinterPermission(
+                user_id=owner.id, printer_id=printer.id, role=PrinterRole.VIEW
+            )
+        )
+        db_session.commit()
+        assert _may_subscribe(db_session, owner, channel) is True
+        printer.deleted_at = utcnow()
+        db_session.commit()
+        assert _may_subscribe(db_session, admin, channel) is False
+
     def test_a_user_may_not_follow_a_model_they_cannot_view(
         self, db_session: Session, owner: User, make_model
     ) -> None:
@@ -880,6 +1029,26 @@ class TestChannelAuthorization:
         model = make_model()
 
         assert _may_subscribe(db_session, admin, f"model:{model.id}") is True
+
+    def test_authorizes_a_tagged_model_channel_in_one_read(
+        self, admin, make_model, make_tag, make_collection
+    ) -> None:
+        model = make_model(collection=make_collection(), tags=[make_tag("bracket")])
+        channel = f"model:{model.id}"
+        with get_session_factory().scoped_session() as session:
+            viewer = session.get_one(User, admin.id)
+            with StatementLog().recording() as log:
+                allowed = _may_subscribe(session, viewer, channel)
+
+        assert allowed
+        assert (log.count, log.max_bound_parameters) == (1, 1)
+
+    def test_a_model_without_a_collection_remains_private(
+        self, db_session, owner, make_model
+    ) -> None:
+        model = make_model()
+
+        assert not _may_subscribe(db_session, owner, f"model:{model.id}")
 
     def test_a_trashed_model_cannot_be_followed(
         self, db_session: Session, admin: User, make_model

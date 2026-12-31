@@ -1,13 +1,10 @@
+import { backendShutdown, realInstallation } from "./scripts/playwright-installation";
 import { defineConfig } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
-import { fileURLToPath } from "node:url";
 
 const port = Number(process.env.PLAYWRIGHT_MIGRATION_PORT ?? 3324);
 const apiPort = Number(process.env.PLAYWRIGHT_MIGRATION_API_PORT ?? 8424);
-const dataRoot = fileURLToPath(new URL("./tests/e2e-real/.data/migration-suite", import.meta.url));
-// The shared authenticated-page fixture reads this same real-backend locator.
-process.env.PLAYWRIGHT_REAL_API_PORT = String(apiPort);
-process.env.PLAYWRIGHT_REAL_DATA_DIR = dataRoot;
+const installation = realInstallation(apiPort, port);
 
 export default defineConfig({
   testDir: "./tests/e2e-real/migration",
@@ -26,13 +23,13 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: "bash tests/e2e-real/scripts/start-backend.sh",
+      command: "exec bash tests/e2e-real/scripts/start-backend.sh",
+      gracefulShutdown: backendShutdown,
       url: `http://127.0.0.1:${apiPort}/api/v1/health`,
       reuseExistingServer: false,
       timeout: 240_000,
       env: {
-        PLAYWRIGHT_REAL_API_PORT: String(apiPort),
-        PLAYWRIGHT_REAL_DATA_DIR: dataRoot,
+        ...installation,
         VAULT_SETUP_MODE: "trusted_network",
       },
     },

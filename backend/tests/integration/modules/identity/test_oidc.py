@@ -40,6 +40,7 @@ from app.core.config import _overlay
 from app.db.models import RefreshToken, User
 from app.modules.identity import oidc
 from tests.factories import (
+    bearer,
     build_user,
 )
 
@@ -390,6 +391,129 @@ class TestDiscovery:
         assert asyncio.run(oidc._discovery())["token_endpoint"].startswith("http://")
 
 
+class TestCheckProvider:
+    ISSUER = "https://new.example.test/application/o/printstash"
+
+    def _check(self, client: TestClient, headers: dict[str, str], **body):
+        return client.post(
+            "/api/v1/config/oidc/check",
+            headers=headers,
+            json={"issuer_url": self.ISSUER, "allow_insecure_http": False} | body,
+        )
+
+    def _publish(self, monkeypatch, **overrides) -> list[str]:
+        requested: list[str] = []
+
+        async def get_json(url: str) -> dict:
+            requested.append(url)
+            return {
+                "issuer": self.ISSUER,
+                "authorization_endpoint": "https://new.example.test/authorize",
+                "token_endpoint": "https://new.example.test/token",
+                "jwks_uri": "https://new.example.test/jwks",
+            } | overrides
+
+        monkeypatch.setattr(oidc, "_get_json", get_json)
+        return requested
+
+    def test_reads_the_address_being_typed_rather_than_the_saved_one(
+        self, client: TestClient, auth_headers: dict[str, str], monkeypatch
+    ) -> None:
+        _enable_oidc()
+        requested = self._publish(monkeypatch)
+
+        response = self._check(client, auth_headers)
+
+        assert response.status_code == 200
+        assert response.json() == {"outcome": "ready"}
+        assert requested == [f"{self.ISSUER}/.well-known/openid-configuration"]
+
+    def test_leaves_the_saved_provider_alone(
+        self, client: TestClient, auth_headers: dict[str, str], monkeypatch
+    ) -> None:
+        self._publish(monkeypatch)
+
+        self._check(client, auth_headers)
+
+        config = client.get("/api/v1/config", headers=auth_headers).json()
+        assert config["oidc_issuer_url"] == ""
+
+    @pytest.mark.parametrize(
+        ("published", "outcome"),
+        [
+            pytest.param(
+                {"issuer": "https://other.example.test"},
+                "issuer_mismatch",
+                id="another-issuer",
+            ),
+            pytest.param({"issuer": None}, "issuer_mismatch", id="no-issuer"),
+            pytest.param(
+                {"token_endpoint": None}, "invalid_configuration", id="no-token"
+            ),
+            pytest.param(
+                {"jwks_uri": "http://new.example.test/jwks"},
+                "invalid_configuration",
+                id="insecure-endpoint",
+            ),
+        ],
+    )
+    def test_names_why_a_published_configuration_is_unusable(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        monkeypatch,
+        published: dict,
+        outcome: str,
+    ) -> None:
+        self._publish(monkeypatch, **published)
+
+        assert self._check(client, auth_headers).json() == {"outcome": outcome}
+
+    def test_reports_a_provider_that_does_not_answer(
+        self, client: TestClient, auth_headers: dict[str, str], monkeypatch
+    ) -> None:
+        async def get_json(_url: str) -> dict:
+            raise ConnectionError("dns lookup failed")
+
+        monkeypatch.setattr(oidc, "_get_json", get_json)
+
+        assert self._check(client, auth_headers).json() == {"outcome": "unreachable"}
+
+    @pytest.mark.parametrize(
+        "issuer_url",
+        ["http://new.example.test", "new.example.test", "https://[broken", "   "],
+        ids=["insecure", "no-scheme", "malformed", "blank"],
+    )
+    def test_requests_nothing_for_an_address_it_would_refuse(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        monkeypatch,
+        issuer_url: str,
+    ) -> None:
+        requested = self._publish(monkeypatch)
+
+        response = self._check(client, auth_headers, issuer_url=issuer_url)
+
+        assert response.json() == {"outcome": "invalid_issuer"}
+        assert requested == []
+
+    def test_refuses_a_member(
+        self, client: TestClient, db_session: Session, monkeypatch
+    ) -> None:
+        requested = self._publish(monkeypatch)
+        member = build_user(db_session, "member")
+
+        assert self._check(client, bearer(member)).status_code == 403
+        assert requested == []
+
+    def test_requires_a_session(self, client: TestClient, monkeypatch) -> None:
+        requested = self._publish(monkeypatch)
+
+        assert self._check(client, {}).status_code == 401
+        assert requested == []
+
+
 class TestBeginLogin:
     def test_begin_login_builds_a_pkce_authorization_url(self, monkeypatch) -> None:
         _enable_oidc()
@@ -471,6 +595,29 @@ class TestSigningKey:
 
         key = oidc._signing_key({"keys": [broken_jwk, public_jwk]}, token)  # noqa: SLF001
         assert key is not None
+
+    def test_signing_key_propagates_a_failure_unrelated_to_the_key(
+        self, monkeypatch
+    ) -> None:
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public_jwk = json.loads(
+            jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key())
+        )
+        public_jwk["kid"] = "matching-kid"
+        token = jwt.encode(
+            {"sub": "x"},
+            private_key,
+            algorithm="RS256",
+            headers={"kid": "matching-kid"},
+        )
+
+        def unavailable(*_args, **_kwargs):
+            raise RuntimeError("crypto backend unavailable")
+
+        monkeypatch.setattr(jwt.PyJWK, "from_dict", unavailable)
+
+        with pytest.raises(RuntimeError, match="crypto backend unavailable"):
+            oidc._signing_key({"keys": [public_jwk]}, token)  # noqa: SLF001
 
 
 class TestExchangeCode:

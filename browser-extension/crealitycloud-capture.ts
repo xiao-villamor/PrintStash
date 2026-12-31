@@ -6,6 +6,8 @@ import {
 } from "./capture-adapter.ts";
 import { validateCaptureProfile, type CaptureProfile } from "./print-profile.ts";
 import { downloadMarketplaceFile, MarketplaceDownloadError } from "./marketplace-download.ts";
+import type { ProviderAdapter, ProviderPage, VisiblePage } from "./provider-adapter.ts";
+import { resolveEach } from "./provider-adapter.ts";
 
 export type CrealityCloudPageResult =
   | {
@@ -53,25 +55,30 @@ export async function requestCrealityCloudInMainWorld(args: {
         ? values[index]
         : undefined;
     };
-    const models = values
-      .map(record)
-      .filter(
-        (r): r is Record<string, unknown> =>
-          r !== null && value(r, "urlAlias") === args.publicationId && text(value(r, "groupName")),
-      );
+    const records = values.map(record);
+    const models = records.filter(
+      (r): r is Record<string, unknown> =>
+        r !== null && value(r, "urlAlias") === args.publicationId && text(value(r, "groupName")),
+    );
     if (models.length !== 1) return invalid;
-    const model = models[0],
-      groupId = value(model, "id"),
-      title = value(model, "groupName"),
-      list = value(model, "model3mfList");
-    if (
-      !text(groupId, 128) ||
-      !text(title) ||
-      !Array.isArray(list) ||
-      list.length === 0 ||
-      list.length > 256
-    )
-      return invalid;
+    const model = models[0];
+    const groupId = value(model, "id");
+    const title = value(model, "groupName");
+    if (!text(groupId, 128) || !text(title)) return invalid;
+
+    // model3mfList can be just the two featured settings. Prefer the print
+    // settings list keyed by this group, then check every entry against it.
+    const settingsKey = `3mf-list_${groupId}`;
+    // Nuxt also records a null error value under the same key.
+    const settings = records
+      .filter((entry) => entry && Object.hasOwn(entry, settingsKey))
+      .map((entry) => value(entry, settingsKey))
+      .filter((result) => result !== null);
+    if (settings.length > 1) return invalid;
+    const list = settings.length
+      ? value(record(settings[0]), "list")
+      : value(model, "model3mfList");
+    if (!Array.isArray(list) || list.length === 0 || list.length > 256) return invalid;
     const creator = record(value(model, "userInfo"));
     const profiles: Array<{ id: string; filename: string; size: number; profile: CaptureProfile }> =
       [];
@@ -88,12 +95,15 @@ export async function requestCrealityCloudInMainWorld(args: {
       const id = value(item, "id"),
         name = value(item, "name"),
         size = value(item, "size");
+      if (!text(name, 240)) return invalid;
+      // Some designers reuse the publication title as a package label.
+      // Treat only its spaced title separators as punctuation, never a path.
+      const filename = name === title ? name.replaceAll(" / ", " - ") : name;
       if (
         typeof id !== "string" ||
         !/^[a-f0-9]{24}$/.test(id) ||
-        !text(name, 240) ||
-        /[\\/]/.test(name) ||
-        name.startsWith(".") ||
+        /[\\/]/.test(filename) ||
+        filename.startsWith(".") ||
         typeof size !== "number" ||
         !Number.isSafeInteger(size) ||
         size <= 0 ||
@@ -135,7 +145,12 @@ export async function requestCrealityCloudInMainWorld(args: {
         )
           profile[field] = n;
       }
-      profiles.push({ id, filename: /\.3mf$/i.test(name) ? name : `${name}.3mf`, size, profile });
+      profiles.push({
+        id,
+        filename: /\.3mf$/i.test(filename) ? filename : `${filename}.3mf`,
+        size,
+        profile,
+      });
     }
     if (new Set(profiles.map((p) => p.id)).size !== profiles.length) return invalid;
     if (args.operation === "metadata") {
@@ -232,6 +247,19 @@ export function crealityCloudCaptureFromPage(
     })),
   };
 }
+/** The package URL Creality Cloud issued for one profile, or why it cannot be downloaded. */
+export function crealityCloudDownloadUrl(result: CrealityCloudPageResult): string {
+  if (result.ok && result.kind === "download") return result.url;
+  if (!result.ok && result.code === "sign_in_required")
+    throw new MarketplaceDownloadError(
+      "Sign in to Creality Cloud in this tab, then retry.",
+      "sign_in",
+    );
+  throw new MarketplaceDownloadError(
+    "Creality Cloud did not authorize the selected profile. Refresh the selection and check access on the site.",
+  );
+}
+
 export async function downloadCrealityCloudCandidate(options: {
   candidate: BrowserCaptureMessage["candidates"][number];
   result: CrealityCloudPageResult;
@@ -239,16 +267,58 @@ export async function downloadCrealityCloudCandidate(options: {
   signal?: AbortSignal;
   progress?: ByteProgress;
 }) {
-  if (!options.result.ok || options.result.kind !== "download")
-    throw new MarketplaceDownloadError(
-      !options.result.ok && options.result.code === "sign_in_required"
-        ? "Sign in to Creality Cloud in this tab, then retry."
-        : "Creality Cloud did not authorize the selected profile. Refresh the selection and check access on the site.",
-    );
   return downloadMarketplaceFile({
     ...options,
-    url: options.result.url,
+    url: crealityCloudDownloadUrl(options.result),
     provider: "Creality Cloud",
     allowedHosts: ["internal-creality-usa.oss-us-east-1.aliyuncs.com"],
   });
+}
+
+export const CREALITYCLOUD_DOWNLOAD_ORIGINS = [
+  "https://internal-creality-usa.oss-us-east-1.aliyuncs.com/*",
+];
+
+/** Creality Cloud requests one print-profile package per selection inside the page. */
+export function crealityCloudProvider(): ProviderAdapter<CrealityCloudPageResult> {
+  return {
+    label: "Creality Cloud",
+    async discover(page: ProviderPage, visible: VisiblePage) {
+      const capture = buildBrowserCaptureMessage({
+        provider: "Creality Cloud",
+        pageUrl: page.url,
+        pageTitle: visible.pageTitle,
+        jsonLd: visible.jsonLd,
+      });
+      const publicationId = capture.source.source_item_id;
+      if (!publicationId) return capture;
+      const result = await page.inPage(requestCrealityCloudInMainWorld, [
+        { publicationId, operation: "metadata" },
+      ]);
+      return result ? crealityCloudCaptureFromPage(page.url, result) : capture;
+    },
+    resolve(page, draft, selected) {
+      const publicationId = draft.source.source_item_id;
+      if (!publicationId)
+        throw new MarketplaceDownloadError("Reopen the Creality Cloud model page to continue.");
+      return resolveEach(selected, async (candidate) => {
+        const result = await page.inPage(requestCrealityCloudInMainWorld, [
+          { publicationId, operation: "download", profileId: candidate.id },
+        ]);
+        if (!result)
+          throw new MarketplaceDownloadError("Creality Cloud did not return a download response.");
+        crealityCloudDownloadUrl(result);
+        await page.requireOrigins(CREALITYCLOUD_DOWNLOAD_ORIGINS);
+        return result;
+      });
+    },
+    download: (page, candidate, result, transfer) =>
+      downloadCrealityCloudCandidate({
+        candidate,
+        result,
+        ensureOriginPermission: (origin) => page.requireOrigins([origin]),
+        signal: transfer.signal,
+        progress: transfer.progress,
+      }),
+  };
 }

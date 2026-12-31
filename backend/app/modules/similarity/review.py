@@ -19,6 +19,7 @@ from app.db.models import (
     SimilarityReviewDecision,
     User,
 )
+from app.modules.identity import rbac
 from app.modules.similarity import candidates
 from app.modules.similarity.fingerprints import encode_json
 from app.schemas.multipart_models import MultipartPartWrite
@@ -86,8 +87,8 @@ def decide(
         raise OperationError("similarity_resolution_payload_invalid")
     snapshot = candidates.project(session, row, detail=True)
     conditions = [
-        SimilarityCandidate.id == row.id,
-        SimilarityCandidate.version == request.version,
+        col(SimilarityCandidate.id) == row.id,
+        col(SimilarityCandidate.version) == request.version,
     ]
     # Apply the visibility predicate in the writing statement, not only the
     # preceding read; changes to permissions/source must fence confirmation.
@@ -202,7 +203,7 @@ def _resolve_multipart(
         else:
             if request.name is not None or request.collection_id is not None:
                 raise OperationError("similarity_resolution_payload_invalid")
-            aggregate = multipart_models.require(
+            aggregate = rbac.require_multipart_model(
                 session, actor, request.target_id, CollectionRole.EDIT
             )
             aggregate = multipart_models.append_composition_in_transaction(

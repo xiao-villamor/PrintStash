@@ -18,13 +18,18 @@ export interface StoredUser {
   username: string;
   email: string | null;
   is_superuser: boolean;
+  avatar_version?: string | null;
 }
 
 function isBrowser(): boolean {
   return "window" in globalThis;
 }
 
+let expiryHolds = 0;
+let heldExpiry = false;
+
 function emit() {
+  heldExpiry = false;
   if (isBrowser()) window.dispatchEvent(new Event(AUTH_EVENT));
 }
 
@@ -44,12 +49,17 @@ function parseStoredUser(raw: string): StoredUser | null {
   }
   const id = Number(candidate.id);
   if (!Number.isInteger(id)) return null;
-  return {
+  const user: StoredUser = {
     id,
     username: String(candidate.username),
     email: "email" in candidate && candidate.email !== null ? String(candidate.email) : null,
     is_superuser: "is_superuser" in candidate && candidate.is_superuser === true,
   };
+  if ("avatar_version" in candidate) {
+    const version = String(candidate.avatar_version);
+    if (/^[a-f0-9]{32}$/.test(version)) user.avatar_version = version;
+  }
+  return user;
 }
 
 export function getUser(): StoredUser | null {
@@ -106,7 +116,7 @@ export function retirePrivateSessionScope(): void {
   emit();
 }
 
-export function onAuthChange(cb: () => void): () => void {
+export function onAuthChange(cb: (source: "local" | "storage") => void): () => void {
   if (!isBrowser()) return () => {};
   const handler = (event: Event) => {
     if (
@@ -116,7 +126,7 @@ export function onAuthChange(cb: () => void): () => void {
       event.key !== LEGACY_USER_KEY
     )
       return;
-    cb();
+    cb(event instanceof StorageEvent ? "storage" : "local");
   };
   window.addEventListener(AUTH_EVENT, handler);
   window.addEventListener("storage", handler);
@@ -131,6 +141,10 @@ export function emitUnauthorized(): void {
   // Login failures also return 401. Only expire an established session, and
   // clear it before broadcasting so concurrent failed requests become no-ops.
   if (!isLoggedIn()) return;
+  if (expiryHolds > 0) {
+    heldExpiry = true;
+    return;
+  }
   try {
     sessionStorage.setItem(SESSION_EXPIRED_KEY, "1");
   } catch {
@@ -138,6 +152,23 @@ export function emitUnauthorized(): void {
   }
   clearLogin();
   window.dispatchEvent(new Event(UNAUTH_EVENT));
+}
+
+/**
+ * Keep a rejected session on screen until the returned release runs.
+ *
+ * Restoring a backup ends every session while its own request is still open.
+ * Ending it here at once would abort that request and hide its outcome.
+ */
+export function holdSessionExpiry(): () => void {
+  let holding = true;
+  expiryHolds += 1;
+  return () => {
+    if (!holding) return;
+    holding = false;
+    expiryHolds -= 1;
+    if (expiryHolds === 0 && heldExpiry) emitUnauthorized();
+  };
 }
 
 export function consumeSessionExpired(): boolean {

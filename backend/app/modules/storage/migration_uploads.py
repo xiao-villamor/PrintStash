@@ -8,14 +8,20 @@ handle and provider solely for owner-scoped abort/expiry cleanup.
 
 import json
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
-from app.db.models import ArtifactUploadSession, VaultMigrationObject, VaultMigrationRun
-from app.modules.ingestion.artifact_uploads.native_parts import (
-    NativeMultipartUploadAdapter,
+from app.db.models import (
+    ArtifactUploadSession,
+    ArtifactUploadState,
+    VaultMigrationObject,
+    VaultMigrationRun,
 )
 from app.modules.storage.migration_identity import namespace_ref
+from app.modules.storage.native_upload_receipts import (
+    completion_receipt,
+    relocate_completion,
+)
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageBackend,
@@ -39,16 +45,16 @@ def activate_uploads(
             namespace_ref(source),
         }:
             continue
-        receipt = NativeMultipartUploadAdapter.completion_receipt(upload)
+        receipt = completion_receipt(upload)
         obj = moved.get(receipt.key) if receipt else None
         if obj and obj.destination_receipt:
-            NativeMultipartUploadAdapter.relocate_completion(
+            relocate_completion(
                 upload, CreationReceipt(**json.loads(obj.destination_receipt))
             )
             upload.destination_ref = namespace_ref(destination)
         elif upload.state not in {"completed", "aborted", "expired", "failed"}:
             upload.destination_ref = namespace_ref(source)
-            upload.state = "failed"
+            upload.state = ArtifactUploadState.FAILED
             upload.error_code = "artifact_upload_vault_generation_changed"
             upload.retryable = False
         else:
@@ -63,9 +69,9 @@ def retained_upload_backend(session: Session, destination_ref: str) -> StorageBa
     runs = session.exec(
         select(VaultMigrationRun)
         .where(
-            VaultMigrationRun.activated_at.is_not(None),
+            col(VaultMigrationRun.activated_at).is_not(None),
         )
-        .order_by(VaultMigrationRun.activated_at.desc())
+        .order_by(col(VaultMigrationRun.activated_at).desc())
     ).all()
     for run in runs:
         if run.source_config == "{}":

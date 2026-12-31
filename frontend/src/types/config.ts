@@ -1,4 +1,10 @@
 import type { EditingBase } from "./editing";
+import type { PricingRates } from "./production-costing";
+
+/** Supersampling of generated studio covers; `2x` is the profile default. */
+export type ThumbnailSupersample = "1x" | "1.5x" | "2x";
+
+export type PreviewMode = "single" | "oblique" | "oblique-poles";
 
 export interface SetupStatus {
   configured: boolean;
@@ -33,13 +39,37 @@ export interface SetupStatus {
   current_backup_s3_bucket?: string;
   current_backup_s3_endpoint_url?: string;
   current_backup_s3_region?: string;
+  preview_appearance?: PreviewAppearance;
+  preview_mode?: PreviewMode;
+  telemetry_sampling?: SetupTelemetryStatus;
+  failure_model?: SetupFailureModel;
   configured_at?: string | null;
+}
+
+export interface SetupFailureModel {
+  size_bytes: number;
+  source_url: string;
+}
+
+/** Whether and how often printer telemetry is sampled, chosen in the wizard. */
+export interface SetupTelemetrySampling {
+  enabled: boolean;
+  interval: "5s" | "15s" | "30s" | "60s";
+}
+
+/** The wizard's starting telemetry choice, and whether this deployment can sample. */
+export interface SetupTelemetryStatus extends SetupTelemetrySampling {
+  available: boolean;
 }
 
 export interface SetupRequest {
   username: string;
   password: string;
   email?: string;
+  preview_appearance?: PreviewAppearance;
+  preview_mode?: PreviewMode;
+  telemetry_sampling?: SetupTelemetrySampling;
+  watch_prints?: boolean;
   storage_backend?: string;
   storage_provider?: string;
   storage_provider_config?: StorageProviderConfigValues;
@@ -58,7 +88,16 @@ export interface SetupRequest {
   backup_s3_secret_key?: string;
 }
 
-export type SetupStorageRequest = Omit<SetupRequest, "username" | "password" | "email">;
+export type SetupStorageRequest = Omit<
+  SetupRequest,
+  | "username"
+  | "password"
+  | "email"
+  | "preview_appearance"
+  | "preview_mode"
+  | "telemetry_sampling"
+  | "watch_prints"
+>;
 
 export interface SetupStorageCheck {
   ready: boolean;
@@ -79,7 +118,15 @@ export interface SetupResponse {
   token_type: string;
 }
 
-export type PreviewLook = "sky" | "printstash_blue" | "slate" | "graphite" | "sand";
+export type PreviewLook =
+  | "sky"
+  | "printstash_blue"
+  | "slate"
+  | "graphite"
+  | "sand"
+  | "sage"
+  | "clay"
+  | "plum";
 
 export interface PreviewAppearance {
   preview_look: PreviewLook;
@@ -97,6 +144,8 @@ export interface VaultConfigRead extends EditingBase, PreviewAppearance {
   storage_backend: string;
   storage_provider: string;
   storage_provider_config: StorageProviderConfigValues;
+  /** The stored provider row is damaged; storage stays offline until it is repaired. */
+  storage_provider_unreadable: boolean;
   storage_tier: StorageTier;
   storage_operations?: StorageOperations;
   storage_warnings: string[];
@@ -128,7 +177,9 @@ export interface VaultConfigRead extends EditingBase, PreviewAppearance {
   auto_mark_known_good: boolean;
   external_libraries_enabled: boolean;
   currency: string;
+  pricing_defaults: PricingRates;
   model_thumbnail_width: number;
+  model_thumbnail_supersample: ThumbnailSupersample;
   oidc_enabled: boolean;
   oidc_issuer_url: string;
   oidc_client_id: string;
@@ -174,7 +225,9 @@ export interface VaultConfigUpdate extends Partial<PreviewAppearance> {
   auto_mark_known_good?: boolean;
   external_libraries_enabled?: boolean;
   currency?: string;
+  pricing_defaults?: PricingRates;
   model_thumbnail_width?: 320 | 640 | 1280;
+  model_thumbnail_supersample?: ThumbnailSupersample;
   oidc_enabled?: boolean;
   oidc_issuer_url?: string;
   oidc_client_id?: string;
@@ -190,8 +243,12 @@ export interface VaultConfigUpdate extends Partial<PreviewAppearance> {
 
 export type StorageTier = "verified" | "guarded" | "unguarded";
 
+/** Whether new files are accepted, and what has to happen if not; mirrors `StorageWriteState`. */
+export type StorageWriteState = "ready" | "roots_unconfirmed" | "restart_pending" | "blocked";
+
 export interface StorageHealthRead {
   ok: boolean;
+  write_state?: StorageWriteState;
   backend?: string | null;
   provider?: string | null;
   data_dir?: string | null;
@@ -310,6 +367,9 @@ export interface StorageUseAvailability {
 
 export type ExternalLibraryCollectionMode = "mirror" | "single";
 
+/** ignore: archive files are left out; list: each is shown in its folder for download. */
+export type ExternalLibraryArchiveMode = "ignore" | "list" | "index";
+
 // auto: watch only on local filesystems; events: always watch; off: never watch.
 export type ExternalLibraryWatchMode = "auto" | "events" | "off";
 export type LibrarySourceKind = "mounted" | "s3" | "webdav" | "sftp" | "gdrive";
@@ -347,9 +407,21 @@ export interface ExternalLibraryScanSummary {
   updated: number;
   removed: number;
   skipped: number;
+  /** Indexed files found at a new path (same bytes) and followed, not re-added. */
+  moved?: number;
+  /** Archive files the scan listed; absent from summaries of older scans. */
+  archives?: number;
+  /** Parts of indexed archives the scan could not open, counted by reason. */
+  archive_skips?: Record<string, number>;
+  /** Up to 20 sorted "archive/path: reason" lines from those skipped parts. */
+  archive_skip_sample?: string[];
   errors: string[];
   error: string | null;
   aborted: boolean;
+  /** Removals the absence guard refused; set when error is "mass_removal_blocked". */
+  pending_removals?: number | null;
+  /** Up to 20 sorted keys of the files the blocked scan found missing. */
+  missing_sample?: string[];
   /** A finished remote scan that saw no model file at all (empty or wrong folder). */
   no_files_found?: boolean;
 }
@@ -361,7 +433,8 @@ export interface ExternalLibrary extends EditingBase {
   source_kind?: LibrarySourceKind;
   connection_id?: number | null;
   source_prefix?: string;
-  writeback_enabled?: boolean;
+  /** Read-only unless switched on: new revisions of its Models go to the vault. */
+  writeback_enabled: boolean;
   enabled: boolean;
   scan_interval_minutes: number;
   scan_schedule: string;
@@ -371,8 +444,13 @@ export interface ExternalLibrary extends EditingBase {
   binding_state: ExternalLibraryBindingState;
   binding_reason: string | null;
   root_enrollable: boolean;
+  /** Missing files a blocked full scan proposes to remove; null when nothing awaits approval. */
+  pending_removal_count: number | null;
+  /** Removals approved for the next full scan; null when none. */
+  approved_removal_count: number | null;
   collection_mode: ExternalLibraryCollectionMode;
   target_collection_id: number | null;
+  archive_mode: ExternalLibraryArchiveMode;
   last_scanned_at: string | null;
   // "partial" = scan completed but one or more files failed to index (terminal,
   // like "ok"); the backend uses it so a green status never hides a per-file error.
@@ -395,6 +473,7 @@ export interface ExternalLibraryCreate {
   watch_mode?: ExternalLibraryWatchMode;
   collection_mode?: ExternalLibraryCollectionMode;
   target_collection_id?: number | null;
+  archive_mode?: ExternalLibraryArchiveMode;
 }
 
 export interface ExternalLibraryUpdate {
@@ -402,8 +481,50 @@ export interface ExternalLibraryUpdate {
   root_path?: string;
   source_prefix?: string;
   enabled?: boolean;
+  writeback_enabled?: boolean;
   scan_schedule?: string;
   watch_mode?: ExternalLibraryWatchMode;
   collection_mode?: ExternalLibraryCollectionMode;
   target_collection_id?: number | null;
+  archive_mode?: ExternalLibraryArchiveMode;
+}
+
+/** The format an archive file's name says it is. */
+export type SourceArchiveFormat = "zip" | "tar" | "7z" | "rar";
+
+/** An archive file a Library source holds, listed in its folder for download. */
+export interface SourceArchive {
+  id: number;
+  name: string;
+  format: SourceArchiveFormat;
+  size_bytes: number;
+  /** When the source last changed it; null when the source does not say. */
+  modified_at: string | null;
+  /** The folder's collection; null at the library root. */
+  collection_id: number | null;
+  library_id: number;
+  library_name: string;
+}
+
+export interface SourceArchivePage {
+  items: SourceArchive[];
+  /** Archives in the folder, across every page. */
+  total: number;
+}
+
+export interface OidcCheckRequest {
+  issuer_url: string;
+  allow_insecure_http: boolean;
+}
+
+/** What PrintStash found at a sign-in provider's public configuration. */
+export type OidcCheckOutcome =
+  | "ready"
+  | "invalid_issuer"
+  | "unreachable"
+  | "issuer_mismatch"
+  | "invalid_configuration";
+
+export interface OidcCheckRead {
+  outcome: OidcCheckOutcome;
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
+import { libraryWrite } from "@/lib/library-changes";
 import { captureEditingBase, requireEditingReceipt } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 
@@ -16,10 +18,12 @@ import { Modal } from "@/components/ui/modal";
 import { getSessionVersion } from "@/lib/session-transport";
 import { batchTagModels, getModel } from "@/lib/api/models";
 import { onAuthChange } from "@/lib/auth-store";
-import { ApiError } from "@/lib/errors";
+import { ApiError, isUnknownOutcome } from "@/lib/errors";
+import { ReadFailure } from "@/components/read-failure";
 import { toast } from "@/lib/toast";
 import { useComboboxNav } from "@/lib/use-combobox-nav";
 import type { ModelRead, TagRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 interface TaggedModel extends EditingBase {
   id: number;
@@ -45,13 +49,14 @@ export function ModelTagsDialog({
   onSaved: (tags: string[], base: EditingBase) => void;
 }) {
   useUiLocale();
+  const client = useQueryClient();
   const [base, setBase] = useState(model);
   const [selected, setSelected] = useState<string[]>(() => [...model.tags]);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);
-  const mounted = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const pending = useRef(false);
   const intent = useRef(0);
   const reviewRequest = useRef<AbortController | null>(null);
@@ -59,15 +64,14 @@ export function ModelTagsDialog({
   const [reviewed, setReviewed] = useState<ModelRead | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [editDenied, setEditDenied] = useState(false);
-  const [readDenied, setReadDenied] = useState(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  const [readError, setReadError] = useState<Error | null>(null);
+  useEffect(
+    () => () => {
       intent.current += 1;
       reviewRequest.current?.abort();
-    };
-  }, []);
+    },
+    [],
+  );
   useEffect(() => {
     if (!open || session !== currentSession) {
       intent.current += 1;
@@ -75,7 +79,7 @@ export function ModelTagsDialog({
     }
   }, [open, session, currentSession]);
   const isCurrent = (generation: number) =>
-    mounted.current && open && generation === intent.current && session === getSessionVersion();
+    lifecycle.isLive() && open && generation === intent.current && session === getSessionVersion();
   const needle = normalized(query);
   const selectedNames = useMemo(() => new Set(selected.map(normalized)), [selected]);
   const originalNames = useMemo(() => new Set(base.tags.map(normalized)), [base.tags]);
@@ -105,7 +109,7 @@ export function ModelTagsDialog({
     setProblem(null);
     setReviewed(null);
     setEditDenied(false);
-    setReadDenied(false);
+    setReadError(null);
     setReviewing(false);
   }
 
@@ -145,9 +149,11 @@ export function ModelTagsDialog({
     pending.current = true;
     setBusy(true);
     try {
-      const result = await batchTagModels([capturedBase.id], add, remove, {
-        [capturedBase.id]: captureEditingBase(capturedBase),
-      });
+      const result = await libraryWrite(client, { kind: "selection" }, () =>
+        batchTagModels([capturedBase.id], add, remove, {
+          [capturedBase.id]: captureEditingBase(capturedBase),
+        }),
+      );
       if (!isCurrent(generation)) return;
       if (
         result.failed.some(
@@ -174,12 +180,7 @@ export function ModelTagsDialog({
       if (error instanceof ApiError && error.status === 412) {
         setProblem("conflict");
         setReviewed(null);
-      } else if (
-        !(error instanceof ApiError) ||
-        error.status === 0 ||
-        error.status === 408 ||
-        error.status >= 500
-      ) {
+      } else if (isUnknownOutcome(error)) {
         setProblem("unconfirmed");
         setReviewed(null);
       } else toast.error(error);
@@ -199,13 +200,16 @@ export function ModelTagsDialog({
     try {
       const latest = await getModel(model.id, { signal: controller.signal });
       if (!isCurrent(generation) || controller.signal.aborted) return;
-      setReadDenied(false);
+      setReadError(null);
       setReviewed(latest);
       setEditDenied(latest.effective_role !== "edit" && latest.effective_role !== "admin");
     } catch (error) {
       if (!isCurrent(generation) || controller.signal.aborted) return;
-      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
-        setReadDenied(true);
+      if (
+        error instanceof Error &&
+        (readError || (error instanceof ApiError && [401, 403, 404].includes(error.status)))
+      ) {
+        setReadError(error);
         setReviewed(null);
       } else toast.error(error);
     } finally {
@@ -223,15 +227,15 @@ export function ModelTagsDialog({
   }
 
   if (session !== currentSession) return null;
-  if (readDenied)
+  if (readError)
     return (
       <Modal open={open} onClose={close} title={uiText("Edit Model tags")} className="max-w-md">
-        <div role="alert" className="space-y-3">
-          <p>{uiText("Couldn’t load this model")}</p>
-          <Button variant="outline" loading={reviewing} onClick={() => void reviewLatest()}>
-            {uiText("Retry")}
-          </Button>
-        </div>
+        <ReadFailure
+          title={uiText("Couldn’t load this model")}
+          error={readError}
+          onRetry={() => void reviewLatest()}
+          retrying={reviewing}
+        />
       </Modal>
     );
 
@@ -302,7 +306,7 @@ export function ModelTagsDialog({
           <div>
             <label
               htmlFor={`model-tags-${model.id}`}
-              className="mb-1.5 block text-[13px] font-medium text-foreground"
+              className="mb-1.5 block text-field font-medium text-foreground"
             >
               {uiText("Find or create tag")}
             </label>
@@ -324,7 +328,7 @@ export function ModelTagsDialog({
                 <div
                   id={nav.listboxId}
                   role="listbox"
-                  className="mt-1 max-h-40 divide-y divide-border overflow-y-auto border border-border"
+                  className="mt-1 max-h-40 divide-y divide-border overflow-y-auto rounded-md border border-border"
                 >
                   {matching.map((tag, index) => (
                     <button
@@ -338,7 +342,9 @@ export function ModelTagsDialog({
                     >
                       <span className="truncate">{tag.name}</span>
                       <span className="text-muted-foreground">
-                        {tag.model_count} {uiText("Models")}
+                        {uiText("counts.models", {
+                          count: tag.model_count + (tag.multipart_model_count ?? 0),
+                        })}
                       </span>
                     </button>
                   ))}
@@ -351,7 +357,7 @@ export function ModelTagsDialog({
                       onClick={() => commit(query)}
                       className={`flex w-full items-center gap-2 px-2 py-2 text-left text-sm text-primary hover:bg-popover-hover ${matching.length === nav.activeIndex ? "bg-popover-hover" : ""}`}
                     >
-                      <Plus className="size-3.5 shrink-0" aria-hidden="true" />
+                      <Plus className="size-4 shrink-0" aria-hidden="true" />
                       <span className="min-w-0 wrap-anywhere">
                         {uiText(' Create tag "')}
                         {query.trim()}
@@ -384,7 +390,7 @@ export function ModelTagsDialog({
                     }
                     aria-label={uiText("Remove {value1}", { value1: name })}
                   >
-                    <X className="size-3.5" aria-hidden="true" />
+                    <X className="size-4" aria-hidden="true" />
                   </Button>
                 </span>
               ))}

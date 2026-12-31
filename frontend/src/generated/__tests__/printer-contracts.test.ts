@@ -10,6 +10,7 @@
  * card shows is derived from declared capabilities, so a capability lost in
  * regeneration hides pause or cancel on a machine that supports them.
  */
+// @vitest-environment node
 
 import { describe, expect, it } from "vitest";
 
@@ -26,6 +27,11 @@ const PROVIDER_IDS = [
   "prusalink",
   "elegoo_centauri",
   "octoprint",
+  "flashforge",
+  "creality_lan",
+  "duet",
+  "ultimaker",
+  "raise3d",
 ] as const;
 
 describe("PRINTER_CONTRACTS", () => {
@@ -49,6 +55,17 @@ describe("PRINTER_CONTRACTS", () => {
     expect(Object.keys(SHARED_PRINTER_CONTRACT.providers)).toEqual(PROVIDER_IDS);
   });
 
+  it.each(["flashforge", "duet", "raise3d"] as const)(
+    "limits %s to live status",
+    (provider) => {
+      expect(SHARED_PRINTER_CONTRACT.providers[provider].capabilities).toEqual(["live_status"]);
+    },
+  );
+
+  it.each(["creality_lan", "ultimaker"] as const)("offers %s job history without device controls", (provider) => {
+    expect(SHARED_PRINTER_CONTRACT.providers[provider].capabilities).toEqual(["live_status", "print_history"]);
+  });
+
   it("drives action visibility from declared capabilities", () => {
     const supports = (provider: SharedPrinterProviderId, capability: SharedPrinterCapability) => {
       // Each provider declares its own narrower tuple of capabilities; read it back
@@ -61,7 +78,7 @@ describe("PRINTER_CONTRACTS", () => {
     expect(supports("moonraker", "send_gcode")).toBe(true);
     expect(supports("bambu_lan", "upload")).toBe(true);
     expect(supports("bambu_lan", "list_files")).toBe(true);
-    expect(supports("bambu_lan", "delete_file")).toBe(false);
+    expect(supports("bambu_lan", "delete_file")).toBe(true);
     expect(supports("prusalink", "delete_file")).toBe(true);
     expect(supports("octoprint", "send_gcode")).toBe(false);
     expect(supports("elegoo_centauri", "upload")).toBe(true);

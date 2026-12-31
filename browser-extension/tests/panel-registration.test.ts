@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   marketplacePanelActivation,
   registerMarketplacePanel,
+  requestPanelsOnGrant,
   restoreMarketplacePanels,
   type PanelRegistrationApi,
 } from "../panel-registration.ts";
@@ -67,6 +68,29 @@ describe("restoreMarketplacePanels", () => {
 });
 
 describe("marketplacePanelActivation", () => {
+  it("installs only the unexpired site request when the grant wakes the worker", async () => {
+    fakeBrowser.reset();
+    const origin = "https://www.crealitycloud.com/*";
+    const expired = "https://makerworld.com/*";
+    const session = fakeBrowser.storage.session;
+    await requestPanelsOnGrant(session, [origin]);
+    await requestPanelsOnGrant(session, [expired], 0);
+
+    // The popup has closed. No activation message reached this worker.
+    const granted = [origin, expired, "https://thangs.com/*"];
+    const { api, scripts } = registrationFixture(granted);
+    const injected: string[] = [];
+    const worker = marketplacePanelActivation(api, session, async (site) => {
+      injected.push(site);
+    });
+    await worker.permissionAdded(granted);
+    await worker.permissionAdded(granted);
+
+    expect(injected).toEqual([origin]);
+    expect([...scripts.values()].map((script) => script.matches)).toEqual([[origin]]);
+    expect(await session.get(null)).toEqual({});
+  });
+
   it("activates the current site after permission arrives without the toolbar popup", async () => {
     fakeBrowser.reset();
     const origin = "https://www.thingiverse.com/*";

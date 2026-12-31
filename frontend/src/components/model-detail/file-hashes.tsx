@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
+import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import type { FileRead } from "@/types";
 
@@ -18,7 +19,7 @@ export function HashValue({
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
-      await navigator.clipboard.writeText(sha);
+      await copyText(sha);
       setCopied(true);
     } catch {
       setCopied(false);
@@ -30,7 +31,7 @@ export function HashValue({
       <Button
         variant="outline"
         size="sm"
-        className="h-7 gap-2 px-2 font-mono text-xs"
+        className="gap-2 px-2 font-mono text-xs"
         title={sha}
         aria-label={t("modelHashes.copy", { kind: label, filename })}
         onClick={() => void copy()}
@@ -39,9 +40,9 @@ export function HashValue({
       >
         {sha.slice(0, 7)}
         {copied ? (
-          <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+          <Check className="h-4 w-4 text-success" aria-hidden="true" />
         ) : (
-          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+          <Copy className="h-4 w-4" aria-hidden="true" />
         )}
       </Button>
       <span role="status" className="sr-only">

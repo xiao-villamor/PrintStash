@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlalchemy import and_, or_, union
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
@@ -47,22 +47,23 @@ def reconcile_partition(
         session.add(state)
         session.flush()
     table = SUBJECT_MODELS[kind]
-    timestamp = table.created_at if table is Collection else table.updated_at
+    subject_id = col(table.id)
+    timestamp = col(table.created_at if table is Collection else table.updated_at)
     changed = session.exec(
         select(table.id, timestamp)
         .where(
             or_(
                 timestamp > state.watermark_at,
-                and_(timestamp == state.watermark_at, table.id > state.watermark_id),
+                and_(timestamp == state.watermark_at, subject_id > state.watermark_id),
             )
         )
-        .order_by(timestamp, table.id)
+        .order_by(timestamp, subject_id)
         .limit(limit)
     ).all()
     partition = session.exec(
         select(table.id)
-        .where(table.id > state.partition_after_id)
-        .order_by(table.id)
+        .where(subject_id > state.partition_after_id)
+        .order_by(subject_id)
         .limit(limit)
     ).all()
     indexed_subjects = union(

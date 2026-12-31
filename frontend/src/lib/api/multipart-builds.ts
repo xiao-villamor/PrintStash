@@ -44,7 +44,7 @@ export function queueBuildPart(
     units_per_job: number;
     job_count: number;
     confirm_excess: boolean;
-    routing: Omit<BatchCreate, "file_id" | "quantity">;
+    routing: Omit<BatchCreate, "file_id" | "quantity" | "start">;
   },
 ): Promise<MultipartBuild> {
   return requestApi(`${base}/${id}/parts/${partId}/queue`, {

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field
 
 from app.db.models import CollectionRole
 from app.schemas.documents import DocumentListItem
 from app.schemas.editing import EditingBase
+from app.schemas.instants import UtcInstant
 from app.schemas.models import TrashPurgeRead
 
 
@@ -33,7 +33,14 @@ class MultipartModelListItem(EditingBase):
     tags: list[str] = Field(default_factory=list)
     starred: bool = False
     effective_role: Optional[CollectionRole] = None
-    updated_at: datetime
+    updated_at: UtcInstant
+
+
+class MultipartGuideCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=255)
+    body: str = Field(min_length=1, max_length=1_000_000)
 
 
 class MultipartModelCreate(BaseModel):
@@ -43,6 +50,7 @@ class MultipartModelCreate(BaseModel):
     description: Optional[str] = Field(default=None, max_length=1_000_000)
     collection_id: Optional[int] = None
     parts: list[MultipartPartWrite] = Field(default_factory=list, max_length=100)
+    guide: MultipartGuideCreate | None = None
 
 
 class MultipartModelUpdate(BaseModel):
@@ -51,6 +59,8 @@ class MultipartModelUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=255)
     description: Optional[str] = Field(default=None, max_length=1_000_000)
     cover_image_url: Optional[AnyHttpUrl] = None
+    # Present moves the set (null is the Vault); absent leaves it where it is.
+    collection_id: Optional[int] = None
 
 
 class MultipartMemberRead(BaseModel):
@@ -77,7 +87,7 @@ class MultipartPartRead(BaseModel):
 
 
 class MultipartModelRead(MultipartModelListItem):
-    created_at: datetime
+    created_at: UtcInstant
     parts: list[MultipartPartRead] = Field(default_factory=list)
     guides: list[DocumentListItem] = Field(default_factory=list)
 
@@ -93,7 +103,9 @@ class MultipartPartWrite(BaseModel):
     # Kept as a read/write compatibility bridge for API clients from the first
     # 0.13 preview. New clients must send ``choices`` so an existing choice's
     # identity can be retained when it is not currently readable.
-    model_ids: list[int] | None = Field(default=None, min_length=1, max_length=100)
+    model_ids: list[Annotated[int, Field(gt=0)]] | None = Field(
+        default=None, min_length=1, max_length=100
+    )
 
 
 class MultipartChoiceWrite(BaseModel):
@@ -112,7 +124,6 @@ class MultipartPartsReplace(BaseModel):
 class MultipartModelSave(MultipartModelUpdate):
     """Atomic metadata and composition replacement."""
 
-    collection_id: Optional[int] = None
     parts: list[MultipartPartWrite] = Field(default_factory=list, max_length=100)
     cover_model_id: Optional[int] = Field(default=None, gt=0)
 
@@ -128,8 +139,8 @@ class TrashedMultipartModelRead(BaseModel):
     slug: str
     collection: str | None
     part_count: int
-    deleted_at: datetime
-    expires_at: datetime | None
+    deleted_at: UtcInstant
+    expires_at: UtcInstant | None
 
 
 class MultipartTrashPurgeRead(TrashPurgeRead):

@@ -22,10 +22,9 @@ The fences are:
   checking for the other, so of two racing processes at least one sees the
   other and backs off.
 
-Storage-configuration activation and database-connection fencing stay
-process-local: they only ever run inside the API process that serves the
-configuration and restore routes, and they are covered by the restore fence
-for every other process.
+Each process drains its own database connections. Shared HTTP deployments
+also hold a volume lease through response streaming so that a storage
+activation or database replacement cannot overlap another process's reads.
 """
 
 from __future__ import annotations
@@ -58,7 +57,7 @@ _restore_gate = threading.Event()
 _mutation_condition = threading.Condition()
 _active_mutations = 0
 _active_foreground_mutations = 0
-_mutation_observer: Callable[[], None] | None = None
+_mutation_observer: Callable[[bool], None] | None = None
 
 backup_operation_lock = threading.RLock()
 _backup_depth = threading.local()
@@ -94,8 +93,8 @@ def _backend_name(url: str) -> str:
 _BACKENDS: dict[str, str] = {}
 
 
-def observe_mutations(observer: Callable[[], None] | None) -> None:
-    """Composition hook for a durable activation owner's first-write marker."""
+def observe_mutations(observer: Callable[[bool], None] | None) -> None:
+    """Pass whether HTTP admission has already refreshed this vault."""
     global _mutation_observer
     _mutation_observer = observer
 
@@ -144,7 +143,7 @@ def begin_mutating_operation(*, foreground: bool = False) -> bool:
         return False
     try:
         if _mutation_observer is not None:
-            _mutation_observer()
+            _mutation_observer(foreground)
     except Exception:
         end_mutating_operation(foreground=foreground)
         raise
@@ -186,7 +185,11 @@ def _others_drained(acquired_at) -> bool:
 
 
 def begin_restore_maintenance() -> None:
-    """Block new mutations everywhere and wait for admitted ones to drain."""
+    """Block new mutations everywhere and wait for admitted ones to drain.
+
+    A drain that times out reopens only what this call closed: maintenance
+    already held for unresolved recovery evidence stays held.
+    """
     from app.core.time import utcnow
     from app.modules.work import fences
 
@@ -198,6 +201,7 @@ def begin_restore_maintenance() -> None:
             raise RestoreConflictError("restore_in_progress") from exc
         acquired_at = fence.acquired_at
     with _mutation_condition:
+        already_held = _restore_gate.is_set()
         _restore_gate.set()
     deadline = time.monotonic() + _RESTORE_DRAIN_TIMEOUT_S
     try:
@@ -214,7 +218,8 @@ def begin_restore_maintenance() -> None:
             with _mutation_condition:
                 _mutation_condition.wait(timeout=_DRAIN_POLL_S)
     except BaseException:
-        end_restore_maintenance()
+        if not already_held:
+            end_restore_maintenance()
         raise
 
 
@@ -230,6 +235,16 @@ def end_restore_maintenance() -> None:
         fences.release(fences.RESTORE, holder=_holder())
     except Exception:  # noqa: BLE001 - an unreleased fence expires on its own
         logger.warning("restore fence release failed; it will expire")
+
+
+def inspect_migration_recovery() -> bool:
+    """Hold startup writes when the vault journal requires recovery."""
+    from app.runtime.migration_journal import retains_source
+
+    if not retains_source():
+        return False
+    hold_restore_maintenance()
+    return True
 
 
 def hold_restore_maintenance() -> None:
@@ -344,10 +359,11 @@ def begin_destructive_operation(*, _backend: object | None = None) -> bool:
     """Admit a delete, move or replacement when no capture is pinned anywhere."""
     global _active_destructive
     from app.modules.work import fences
+    from app.runtime.migration_journal import retains_source
 
     isolated = _backend is not None and _retained_destination.get() is _backend
     with _retention_condition:
-        if _storage_retentions and not isolated:
+        if not isolated and (_storage_retentions or retains_source()):
             return False
         _active_destructive += 1
     if isolated or not _shared_database():
@@ -358,7 +374,10 @@ def begin_destructive_operation(*, _backend: object | None = None) -> bool:
     name = fences.acquire_shared(
         fences.DESTRUCTIVE_PREFIX, holder=_holder(), reason="storage_mutation"
     )
-    if fences.any_held(fences.RETENTION_PREFIX, except_holder=_holder()):
+    if (
+        fences.any_held(fences.RETENTION_PREFIX, except_holder=_holder())
+        or retains_source()
+    ):
         fences.release(name, holder=_holder())
         with _retention_condition:
             _active_destructive -= 1
@@ -497,6 +516,7 @@ __all__ = [
     "guarded_storage_configuration",
     "guarded_storage_destruction",
     "hold_restore_maintenance",
+    "inspect_migration_recovery",
     "observe_mutations",
     "release_database_connections",
     "require_database_connection_admission",

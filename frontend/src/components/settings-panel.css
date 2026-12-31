@@ -1,71 +1,272 @@
-.settings-grouped {
+/* ── Settings language ─────────────────────────────────────────────────────
+   Every section is a stack of groups. A group is a heading with its actions
+   above a light bordered box that holds only rows (Linear and Cursor settings),
+   so the box carries no header rule and no icon tile. */
+
+.settings-grouped,
+.settings-inline-groups,
+.settings-maintenance,
+.settings-notifications,
+.settings-storage-pane:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.settings-card-box {
   border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
   background: var(--card);
+  padding: 4px 20px;
 }
 
-.settings-imports {
-  border: 1px solid var(--border);
+.settings-card-box:has(> [hidden]:only-child) {
+  display: none;
+}
+
+.settings-card-box[data-tone="danger"] {
+  border-color: color-mix(in oklab, var(--destructive) 45%, var(--border));
+}
+
+.settings-card-box
+  > :is(.settings-preference-row, .settings-list-row, .settings-readonly-row, .settings-card-foot),
+.settings-card-box > .settings-list > .settings-list-row {
+  margin-inline: -20px;
+  padding-inline: 20px;
+}
+
+.settings-list > .settings-list-item {
+  margin-inline: -20px;
+  padding-inline: 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-list > .settings-list-item:last-child,
+.settings-list-item > .settings-list-row {
+  border-bottom: 0;
+}
+
+.settings-list-item > .settings-list-row ~ * {
+  padding-bottom: 14px;
+}
+
+.settings-card-box:has(> .settings-table) {
+  padding-block: 0;
+  overflow: clip;
+}
+
+.settings-table {
+  margin-inline: -20px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.settings-table-head,
+.settings-table-row {
+  display: grid;
+  grid-template-columns: var(--settings-table-columns);
+  align-items: center;
+  column-gap: 24px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-table-head {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.settings-table-row:last-child {
+  border-bottom: 0;
+}
+
+.settings-table-row > * {
+  min-width: 0;
+}
+
+.settings-card-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-inline: -20px;
+  padding: 4px 14px 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-card-box:has(> .settings-card-tabs) {
+  padding-block: 0;
+}
+
+.settings-table-link {
+  position: relative;
+}
+
+.settings-table-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.settings-table-open:focus-visible {
+  outline: none;
+}
+
+.settings-table-link:has(> * .settings-table-open:focus-visible) {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+
+.settings-table-link [data-menu-trigger] {
+  position: relative;
+  z-index: 1;
+}
+
+@media (hover: hover) {
+  .settings-table-link:hover {
+    background: var(--popover-hover);
+  }
+}
+
+@container (max-width: 48rem) {
+  .settings-table-head {
+    display: none;
+  }
+
+  .settings-table-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 16px;
+  }
+
+  .settings-table-row > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.settings-step {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 78px;
+  margin-inline: -20px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-step:last-child {
+  border-bottom: 0;
+}
+
+.settings-step-marker {
+  display: flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--input);
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-step[data-state="later"] {
+  color: var(--muted-foreground);
+}
+
+.settings-step-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+
+@container (max-width: 40rem) {
+  .settings-step {
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+  }
+
+  .settings-step-action {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}
+
+.settings-supported {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: -4px -20px;
+  background: var(--border);
+}
+
+.settings-supported > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
   background: var(--card);
+  font-size: 14px;
+  line-height: 20px;
 }
 
-.settings-maintenance {
-  border: 1px solid var(--border);
-  background: var(--card);
+@container (min-width: 42rem) {
+  .settings-supported {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
-.settings-notifications {
-  border: 1px solid var(--border);
-  background: var(--card);
+.settings-card-box:has(> .settings-supported) {
+  overflow: clip;
 }
 
-.settings-maintenance > .bg-card {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+.settings-save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 10px 10px 16px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-popover);
+  background: var(--popover);
+  box-shadow: 0 10px 30px var(--dialog-shadow);
+  font-size: 14px;
+  line-height: 20px;
 }
 
-.settings-maintenance > .bg-card + .bg-card {
+.settings-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0;
   border-top: 1px solid var(--border);
 }
 
-.settings-imports > .bg-card,
-.settings-imports fieldset > section {
-  border-right: 0;
-  border-left: 0;
-  border-radius: 0;
-}
-
-.settings-imports > .bg-card {
+.settings-preference-row + .settings-card-foot {
   border-top: 0;
 }
 
-.settings-imports fieldset {
-  margin-top: 0;
+/* A translated action can be wider than a phone-width card. It wraps inside the
+   card instead of overflowing past its start, and keeps one-line height otherwise. */
+.settings-card-foot > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
-.settings-grouped > .settings-card,
-.settings-inline-groups > .settings-card {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.settings-grouped > .settings-card + .settings-card,
-.settings-inline-groups > .settings-card + .settings-card {
-  border-top: 1px solid var(--border);
-}
-
-.settings-grouped > .settings-card > .settings-card-head,
-.settings-inline-groups > .settings-card > .settings-card-head {
-  border: 0;
-  padding-bottom: 12px;
-}
-
-.settings-grouped > .settings-card > :not(.settings-card-head),
-.settings-inline-groups > .settings-card > :not(.settings-card-head) {
-  margin-left: 64px;
-  padding-top: 0;
-  padding-left: 0;
+.settings-card-foot button {
+  max-width: 100%;
+  height: auto;
+  min-height: 2rem;
+  /* A one-line label plus padding and border fits the 2rem control height. */
+  padding-block: 0.25rem;
+  white-space: normal;
+  text-wrap: balance;
 }
 
 .settings-grouped > [role="alert"],
@@ -73,58 +274,18 @@
   padding: 16px 20px;
 }
 
-.settings-card-foot {
-  display: flex;
-  justify-content: flex-end;
-  padding: 4px 20px 16px;
-}
-
-.settings-grouped > .settings-card > .settings-card-foot,
-.settings-inline-groups > .settings-card > .settings-card-foot {
-  padding-left: 0;
-}
-
 .settings-preference-fields {
-  padding-right: 20px;
-  padding-bottom: 12px;
-}
-
-.settings-safety-rows {
-  padding-right: 20px;
-  padding-bottom: 4px;
-  font-size: 13px;
-}
-
-.settings-safety-rows > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.settings-safety-rows > div:last-child {
-  border-bottom: 0;
-}
-
-.settings-safety-rows dt {
-  font-weight: 500;
-}
-
-.settings-safety-rows dd {
-  text-align: right;
-  font-family: var(--font-mono);
-  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .settings-preference-row {
   display: grid;
-  grid-template-columns: 240px minmax(0, 440px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(50%, 22rem));
   gap: 24px;
   align-items: center;
   padding: 14px 0;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
 }
 
@@ -132,100 +293,35 @@
   border-bottom: 0;
 }
 
-.settings-access-fields .settings-access-submit {
-  display: flex;
-  width: fit-content;
-  margin: 12px 0 0 auto;
-}
-
-.settings-storage-pane > .bg-card,
-.settings-storage-pane > [data-slot="card"] {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.settings-storage-pane > * + * {
-  border-top: 1px solid var(--border);
-}
-
-.settings-storage-summary > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 16px;
-  align-items: center;
-  padding: 13px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.settings-storage-summary > div:last-child {
-  border-bottom: 0;
-}
-
-.settings-storage-summary dt {
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.settings-storage-summary dd {
-  max-width: 44ch;
-  overflow-wrap: anywhere;
-  text-align: right;
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.settings-storage-migration > .settings-card-head {
-  border-bottom: 0;
-}
-
-@media (max-width: 767px) {
-  .settings-grouped > .settings-card > :not(.settings-card-head),
-  .settings-inline-groups > .settings-card > :not(.settings-card-head) {
-    margin-left: 16px;
-    padding-right: 16px;
-  }
-
-  .settings-preference-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-  }
-}
-
-/* ── Settings language (Zed-like) ──────────────────────────────────────────
-   One layer for every section: compact square controls, label + hint on the
-   left with the control on the right, text-only statuses and text-only
-   buttons. Section components keep their markup; this layer owns the look. */
-
-.settings-main select,
-.settings-main
+:where(.settings-main, .settings-dialog) select,
+:where(.settings-main, .settings-dialog)
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
-  height: 34px;
-  min-height: 34px;
-  padding: 7px 10px;
-  border-radius: 0;
-  font-size: 13px;
+  height: 36px;
+  min-height: 36px;
+  border-radius: var(--radius);
+  font-size: 14px;
   font-weight: 400;
-  line-height: 18px;
+  line-height: 20px;
 }
 
-.settings-main select {
-  padding-right: 28px;
+:where(.settings-main, .settings-dialog) select,
+:where(.settings-main, .settings-dialog)
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(
+    [type="search"]
+  ) {
+  padding: 7px 12px;
 }
 
-.settings-main textarea {
-  border-radius: 0;
-  font-size: 13px;
+/* Localized option names can wrap in a base-select trigger. */
+:where(.settings-main, .settings-dialog) select {
+  height: auto;
+  overflow-wrap: anywhere;
+}
+
+:where(.settings-main, .settings-dialog) textarea {
+  border-radius: var(--radius);
+  font-size: 14px;
   font-weight: 400;
-}
-
-/* Text buttons carry no leading icon; spinners and icon-only buttons stay. */
-.settings-main
-  :is(button, a, label)[class*="inline-flex"]:not([aria-label]):not([title]):not(
-    :has(.sr-only)
-  ):not([class*="w-8"]):not([class*="w-9"]):not([class*="w-10"])
-  > svg:not(.animate-spin) {
-  display: none;
 }
 
 .settings-main [role="switch"] {
@@ -241,15 +337,15 @@
   background: var(--card);
 }
 
-/* Statuses are aligned mono text, never pills. */
+/* Badges are neutral pills; only a failure is red. */
 .settings-main [data-slot="badge"] {
-  height: auto;
-  padding: 0;
+  height: 20px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--muted-foreground);
-  font: 500 12px/1.4 var(--font-mono);
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+  color: color-mix(in oklab, var(--foreground) 82%, transparent);
+  font: 500 12px/1 var(--font-sans);
   gap: 6px;
 }
 
@@ -266,41 +362,80 @@
   background: var(--warning);
 }
 
+/* Where a setting applies: this browser or the whole Vault. */
+.settings-scope {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
 .settings-status {
   display: inline-flex;
+  vertical-align: top;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  color: var(--muted-foreground);
-  font: 500 12px/1.4 var(--font-mono);
+  color: var(--foreground);
+  font: 400 14px/1.4 var(--font-sans);
 }
 
 .settings-status[data-tone="danger"] {
   color: var(--destructive);
 }
 
-.settings-status[data-tone="warning"]::before {
+.settings-status::before {
   content: "";
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  flex: none;
+  background: var(--muted-foreground);
+}
+
+.settings-status[data-tone="success"]::before {
+  background: var(--success);
+}
+
+.settings-status[data-tone="waiting"]::before {
+  background: var(--primary);
+}
+
+.settings-status[data-tone="warning"]::before {
   background: var(--warning);
 }
 
-/* Group heads: 32px icon tile, title, description wrapped at reading width. */
+.settings-status[data-tone="danger"]::before {
+  background: var(--destructive);
+}
+
+/* Group heads: title and description at reading width above the box. */
 .settings-main .settings-card-head p {
   max-width: 72ch;
   line-height: 1.5;
 }
 
-.settings-main .settings-preview-look .settings-card-head p {
-  max-width: none;
+/* Let long choice groups take more room without squeezing out the label. */
+.settings-preference-row:has(> :is(.settings-segmented, .preview-palette)) {
+  grid-template-columns: minmax(0, 1fr) fit-content(70%);
 }
 
-/* Rows: label and hint on the left, control on the right. */
-.settings-preference-row {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
-  align-items: center;
+.settings-preference-row:has(> .settings-row-switch) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.settings-preference-row.settings-preference-row--wide {
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(60%, 32rem));
+}
+
+.settings-preference-row.settings-preference-row--stack {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
 
 .settings-preference-row > :first-child {
@@ -310,7 +445,7 @@
 }
 
 .settings-preference-row > :not(:first-child) {
-  justify-self: stretch;
+  min-width: 0;
 }
 
 .settings-preference-row > .settings-row-switch {
@@ -318,23 +453,11 @@
 }
 
 .settings-row-hint {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   line-height: 1.4;
   color: var(--muted-foreground);
   max-width: 60ch;
-}
-
-.settings-safety-rows dt {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.settings-safety-rows dd.is-text,
-.settings-storage-summary dd.is-text {
-  font-family: var(--font-sans);
-  color: var(--foreground);
 }
 
 /* Read-only rows outside the dl helpers. */
@@ -345,7 +468,7 @@
   align-items: center;
   padding: 12px 0;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .settings-readonly-row:last-child {
@@ -375,11 +498,13 @@
 
 .settings-list-row > :first-child {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.settings-list-row > :last-child {
+.settings-list-row > :last-child:not(:first-child) {
   display: flex;
   flex-shrink: 0;
+  max-width: 60%;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
@@ -387,14 +512,14 @@
 }
 
 .settings-list-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--foreground);
 }
 
 .settings-list-meta {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.4;
   color: var(--muted-foreground);
 }
@@ -406,13 +531,14 @@
   color: var(--muted-foreground);
 }
 
-@media (max-width: 767px) {
+@container (max-width: 32rem) {
   .settings-list-row {
     flex-direction: column;
     align-items: stretch;
   }
 
-  .settings-list-row > :last-child {
+  .settings-list-row > :last-child:not(:first-child) {
+    max-width: 100%;
     justify-content: flex-start;
   }
 
@@ -427,13 +553,13 @@
 
 .settings-preference-row > :first-child,
 .settings-preference-row > :first-child > p:first-child {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--foreground);
 }
 
 .settings-preference-row > :first-child > p + p {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   color: var(--muted-foreground);
 }
@@ -443,67 +569,191 @@
   justify-self: end;
 }
 
-.settings-main .settings-preference-row [data-menu-trigger] {
-  height: 34px;
-  padding: 7px 10px;
-  border-radius: 0;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 18px;
-}
-
-/* Settings body copy is 13px throughout, like the rows around it. */
-.settings-main .text-sm {
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-/* Body of a group inside panels that do not use the grouped indent rule. */
 .settings-section-body {
-  padding: 0 20px 16px 64px;
-}
-
-@media (max-width: 767px) {
-  .settings-section-body {
-    padding: 0 16px 16px;
-  }
-}
-
-.settings-grouped > .settings-card > .settings-section-body {
-  padding-left: 0;
+  padding-bottom: 12px;
 }
 
 .settings-main [role="alert"],
 .settings-main [role="status"] {
-  font-size: 13px;
+  font-size: 14px;
 }
 
-.settings-storage-summary dt {
+/* The route frame stays still while the options and current panel scroll. */
+div:has(> .settings-page) {
+  overflow: clip;
+  scrollbar-gutter: auto;
+}
+
+.settings-page,
+.settings-frame {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.settings-layout {
+  min-height: 0;
+}
+
+.settings-page {
+  height: 100%;
+}
+
+.settings-frame,
+.settings-layout,
+.settings-main {
+  flex: 1;
+}
+
+.settings-frame {
+  width: 100%;
+  gap: 24px;
+}
+
+.settings-frame > :not(.settings-layout) {
+  flex: none;
+}
+
+.settings-nav-options {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+
+.settings-main {
+  position: relative;
+  min-height: 0;
+  overflow-y: auto;
+  padding-inline-end: 8px;
+  scrollbar-gutter: stable;
+  container-type: size;
+  transform-origin: center top;
+}
+
+/* The Trash page scrolls inside the same reserved gutter as every other page, so its
+   header ends where the other headers end. */
+div:has(> .settings-page .settings-layout-single) {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+/* The single-column Trash page has no nav rail: its cards end where the header ends. */
+.settings-layout-single > .settings-main {
+  /* Its own scrollbar sits in the frame's reserved gutter, not over the cards. */
+  margin-inline-end: -8px;
+  padding-inline-end: 0;
+}
+
+.settings-main:has(> .settings-ai-subpage) {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  overflow: clip;
+  padding-inline-end: 0;
+  scrollbar-gutter: auto;
 }
 
-/* Phones stack each row: label and hint above a full-width control. Declared
-   last so it wins over the two-column row rule above. */
-@media (max-width: 767px) {
-  .settings-preference-row {
+.settings-ai-subpage,
+.settings-ai-subpage > .settings-card {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.settings-ai-subpage > :not(.settings-card),
+.settings-ai-subpage .settings-card-head {
+  flex: none;
+}
+
+.settings-ai-subpage > .settings-card > .settings-card-box {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  container-type: size;
+}
+
+/* Keep one scroll position across phone rotations. A fixed heading plus
+   two nested scrolling panels can leave only the border of an AI card. */
+@container page (width < 56rem) {
+  .settings-frame {
+    gap: 16px;
+    overflow-y: auto;
+    scroll-padding-top: 4.5rem;
+  }
+
+  .settings-frame > .settings-layout {
+    flex: none;
+  }
+
+  /* The frame now scrolls. A second gutter would push Trash beyond it. */
+  .settings-layout-single > .settings-main {
+    margin-inline-end: 0;
+  }
+
+  .settings-main {
+    padding-inline-end: 0;
+  }
+
+  .settings-section-picker {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--background);
+  }
+
+  .settings-main,
+  .settings-main:has(> .settings-ai-subpage),
+  .settings-ai-subpage > .settings-card > .settings-card-box {
+    container-type: inline-size;
+    overflow: visible;
+    overscroll-behavior: auto;
+    scrollbar-gutter: auto;
+  }
+}
+
+@media (forced-colors: none) {
+  @supports selector(::-webkit-scrollbar) {
+    :is(.settings-main, .settings-ai-subpage > .settings-card > .settings-card-box) {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+
+      &::-webkit-scrollbar {
+        width: 8px;
+      }
+
+      &::-webkit-scrollbar-button {
+        display: none;
+      }
+
+      &::-webkit-scrollbar-track {
+        margin-block: max(8px, calc((100cqh - 144px) / 2));
+      }
+
+      &::-webkit-scrollbar-thumb {
+        border-inline: 2px solid transparent;
+        background-clip: padding-box;
+      }
+    }
+  }
+}
+
+.settings-preference-row > .settings-segmented {
+  justify-self: end;
+}
+
+@container (max-width: 32rem) {
+  .settings-preference-row,
+  .settings-preference-row.settings-preference-row--wide,
+  .settings-preference-row:has(> :is(.settings-segmented, .preview-palette)) {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
   }
 
-  .settings-preference-row > :not(:first-child):has([role="switch"]),
-  .settings-preference-row > [role="switch"] {
+  .settings-preference-row > .settings-segmented {
     justify-self: start;
   }
-}
-
-/* A group head outside a SettingsCard: no rule under it, like grouped cards. */
-.settings-card-head.settings-card-head--flush {
-  border-bottom: 0;
-  padding-bottom: 12px;
-}
-
-.settings-main {
-  transform-origin: center top;
 }

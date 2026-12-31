@@ -1,8 +1,9 @@
 """Exact backup receipt reclamation after durable storage retirement.
 
-Credentials/connection availability remain with backup owners. The shared
-outbox supplies immutable evidence; this owner never changes a receipt's
-provider binding or falls back to a path-only delete.
+Credentials/connection availability remain with backup owners, who hand
+``reclaim_receipt`` to every drain of the shared outbox they run. The outbox
+supplies immutable evidence; this owner never changes a receipt's provider
+binding or falls back to a path-only delete.
 """
 
 from __future__ import annotations
@@ -18,9 +19,43 @@ from app.modules.storage.storage_backend.contracts import CreationReceipt
 from app.modules.storage.storage_publication import ReceiptReclaimResult
 
 
+def _destination(
+    receipt: CreationReceipt,
+) -> backup_destination.RemoteBackupDestination | None:
+    """Locate the exact saved destination, from the binding fields only."""
+    return backup_destination.destination_for_ownership(
+        OwnedStorageObject(
+            backend=receipt.backend,
+            namespace=receipt.namespace,
+            key=receipt.key,
+            provider_ref=receipt.provider_ref,
+            object_kind="backup",
+            state=StorageObjectState.RETIRING,
+        )
+    )
+
+
+def can_reclaim_receipt(receipt: CreationReceipt) -> bool:
+    """Whether the configured destination is the receipt's, without calling it.
+
+    Provider, bucket, prefix and immutable version must all match the settings
+    in force now. ``reclaim_receipt`` checks the binding again as it deletes.
+    """
+    if receipt.backend != "backup-s3":
+        destination = _destination(receipt)
+        return destination is not None and destination.can_delete_receipt(receipt)
+    target = targets.configured_s3_target()
+    return (
+        target is not None
+        and receipt.namespace == target.namespace_for(receipt.key)
+        and receipt.provider_ref == target.provider_ref
+        and receipt.version_id not in (None, "", "null")
+    )
+
+
 def reclaim_receipt(receipt: CreationReceipt) -> ReceiptReclaimResult:
     if receipt.backend == "backup-s3":
-        target = targets._get_backup_s3_target()
+        target = targets.configured_s3_target()
         if target is None:
             raise RuntimeError("backup_delete_provider_unavailable")
         bucket = receipt.namespace.split("/", 1)[0]
@@ -43,16 +78,7 @@ def reclaim_receipt(receipt: CreationReceipt) -> ReceiptReclaimResult:
             raise
         return ReceiptReclaimResult.REMOVED
     if receipt.backend.startswith("backup-opendal-"):
-        # Only binding fields are used to locate the exact saved destination.
-        binding = OwnedStorageObject(
-            backend=receipt.backend,
-            namespace=receipt.namespace,
-            key=receipt.key,
-            provider_ref=receipt.provider_ref,
-            object_kind="backup",
-            state=StorageObjectState.RETIRING,
-        )
-        destination = backup_destination.destination_for_ownership(binding)
+        destination = _destination(receipt)
         if destination is None:
             raise RuntimeError("backup_delete_provider_unavailable")
         if not destination.can_delete_receipt(receipt):

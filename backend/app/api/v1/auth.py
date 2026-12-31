@@ -8,29 +8,28 @@ from __future__ import annotations
 
 import asyncio
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlmodel import Session
 
-from app.api.session_cookie import clear_session_cookie, set_session_cookie
+from app.api.admission import RequestLimit
 from app.core.config import settings
-from app.core.ratelimit import rate_limit
-from app.core.security import oauth2_scheme, require_user
+from app.core.security import require_user
+from app.core.session_cookie import clear_session_cookie, set_session_cookie
 from app.db.models import User
 from app.db.session import get_session, get_session_factory
 from app.modules.identity import oidc
 from app.modules.identity.auth import (
-    authenticate_api_key,
+    authenticate_account_api_key,
     authenticate_user,
     create_access_token,
     create_api_key,
     create_refresh_token,
     invalidate_user_sessions,
     list_active_api_keys,
-    revoke_access_token,
     revoke_api_key,
     rotate_refresh_token,
 )
@@ -50,15 +49,12 @@ from app.schemas.auth import (
     UserRead,
 )
 
-# Drops this origin's HTTP cache (immutable thumbnails) at sign-in and sign-out.
-CLEAR_BROWSER_CACHE = '"cache"'
-
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 # Separate limiters: a login flood must not lock out clients that only need
 # to refresh an existing session.
-_login_rate_limit = rate_limit(10, 60.0)
-_refresh_rate_limit = rate_limit(10, 60.0)
+_login_rate_limit = RequestLimit("login", 10)
+_refresh_rate_limit = RequestLimit("refresh", 10)
 
 _OIDC_COOKIE_PATH = "/api/v1/auth/oidc"
 _OIDC_STATE_COOKIE = "printstash_oidc_state"
@@ -106,7 +102,12 @@ def auth_providers() -> AuthProvidersRead:
     )
 
 
-@router.get("/oidc/login", dependencies=[Depends(_login_rate_limit)])
+@router.get(
+    "/oidc/login",
+    status_code=status.HTTP_302_FOUND,
+    response_class=RedirectResponse,
+    dependencies=[Depends(_login_rate_limit)],
+)
 async def oidc_login(request: Request) -> RedirectResponse:
     redirect_uri = oidc.callback_uri(str(request.url_for("oidc_callback")))
     try:
@@ -123,7 +124,12 @@ async def oidc_login(request: Request) -> RedirectResponse:
     return response
 
 
-@router.get("/oidc/callback", name="oidc_callback")
+@router.get(
+    "/oidc/callback",
+    name="oidc_callback",
+    status_code=status.HTTP_302_FOUND,
+    response_class=RedirectResponse,
+)
 async def oidc_callback(
     request: Request,
     code: str | None = None,
@@ -155,6 +161,7 @@ async def oidc_callback(
                 raise oidc.OIDCError("restore_in_progress")
             try:
                 user = await asyncio.to_thread(_provision_oidc_user, claims)
+                assert user.id is not None
                 scope = "admin" if user.is_superuser else "write"
                 access_token = create_access_token(
                     user.id,
@@ -204,30 +211,39 @@ def login(
             detail="provide_password_or_api_key",
         )
     recovery_login = bool(getattr(request.state, "restore_recovery_login", False))
-    user = (
-        authenticate_user(
+    key_expiry = None
+    if body.password is not None:
+        user = authenticate_user(
             session,
             body.username,
             body.password,
             persist_password_upgrade=not recovery_login,
         )
-        if body.password
-        else authenticate_api_key(
-            session,
-            body.username,
-            body.api_key or "",
-            persist_usage=not recovery_login,
+    else:
+        assert body.api_key is not None
+        authenticated = authenticate_account_api_key(
+            session, body.username, body.api_key, persist_usage=not recovery_login
         )
-    )
+        user = None
+        if authenticated is not None:
+            user, key = authenticated
+            key_expiry = key.expires_at
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid_credentials",
         )
+    assert user.id is not None
     scope = "admin" if user.is_superuser else "write"
     expires_delta = (
         timedelta(days=settings.remember_me_days) if body.remember_me else None
     )
+    if key_expiry is not None:
+        remaining = key_expiry.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)
+        normal_expiry = expires_delta or timedelta(
+            minutes=settings.access_token_expire_minutes
+        )
+        expires_delta = min(remaining, normal_expiry)
     access_token = create_access_token(
         user.id,
         user.username,
@@ -236,17 +252,18 @@ def login(
         auth_version=user.auth_version,
     )
     refresh_token = (
-        None if recovery_login else create_refresh_token(session, user_id=user.id)
+        None
+        if recovery_login or key_expiry is not None
+        else create_refresh_token(session, user_id=user.id)
     )
     max_age = (
         int(timedelta(days=settings.remember_me_days).total_seconds())
         if body.remember_me
         else None
     )
+    # No Clear-Site-Data: Chrome on Android holds the response until the cache
+    # is cleared, about a minute (#802). Cached thumbnails are account-scoped.
     set_session_cookie(response, access_token, max_age=max_age)
-    # Versioned thumbnails are cached as immutable; a new sign-in on a shared
-    # browser must not see the previous account's cached pictures.
-    response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
     return TokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -280,6 +297,7 @@ def refresh(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid_refresh_token",
         )
+    assert user.id is not None
     scope = "admin" if user.is_superuser else "write"
     access_token = create_access_token(
         user.id, user.username, scope=scope, auth_version=user.auth_version
@@ -300,15 +318,11 @@ def logout(
     body: LogoutRequest | None = None,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
-    token: str | None = Depends(oauth2_scheme),
 ) -> dict:
-    """Invalidate access token and optionally revoke refresh token."""
-    if token:
-        revoke_access_token(token)
+    """Sign out of all sessions for this account."""
     invalidate_user_sessions(session, current_user)
     session.commit()
     clear_session_cookie(response)
-    response.headers["Clear-Site-Data"] = CLEAR_BROWSER_CACHE
     return {"ok": True}
 
 
@@ -323,6 +337,7 @@ def get_api_keys(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> list[ApiKeyRead]:
+    assert current_user.id is not None
     return [
         ApiKeyRead.model_validate(key)
         for key in list_active_api_keys(session, current_user.id)
@@ -335,13 +350,23 @@ def post_api_key(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> ApiKeyCreateResponse:
-    record, raw_key = create_api_key(session, current_user.id, body.name)
+    assert current_user.id is not None
+    record, raw_key = create_api_key(
+        session,
+        current_user.id,
+        body.name,
+        access=body.access,
+        expires_at=body.expires_at,
+    )
+    assert record.id is not None
     return ApiKeyCreateResponse(
         id=record.id,
         name=record.name,
         prefix=record.prefix,
         created_at=record.created_at,
         last_used_at=record.last_used_at,
+        access=record.access,
+        expires_at=record.expires_at,
         api_key=raw_key,
     )
 
@@ -352,6 +377,7 @@ def delete_api_key(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> None:
+    assert current_user.id is not None
     if not revoke_api_key(session, current_user.id, key_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

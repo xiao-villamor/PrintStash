@@ -15,11 +15,21 @@ from .geometry import Surface
 from .time_budget import check_deadline
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Protocol
+
     import numpy as np
     from numpy.typing import NDArray
 
     Array = NDArray[np.float64]
     Indices = NDArray[np.int64]
+
+    class Index(Protocol):
+        def closest(
+            self, points: Array, max_work: int, deadline: float | None
+        ) -> tuple[Array, Array]: ...
+
+    IndexFactory = Callable[[Array, float | None], Index]
 
 
 @dataclass(frozen=True)
@@ -62,25 +72,20 @@ def _prepare_triangles(triangles: Array) -> _TriangleGeometry:
 
 
 class SurfaceProximity:
-    def __init__(self, surface: Surface, *, deadline: float | None = None):
-        import numpy as np
+    """One validated query contract for the portable and native hierarchies."""
 
+    def __init__(
+        self,
+        surface: Surface,
+        *,
+        deadline: float | None = None,
+        index_factory: IndexFactory | None = None,
+    ):
         check_deadline(deadline)
         triangles = surface.vertices[surface.faces]
-        low, high = triangles.min(axis=1), triangles.max(axis=1)
-        centers = (low + high) / 2
-
-        def build(indices: Indices) -> _Node:
-            check_deadline(deadline)
-            lo, hi = low[indices].min(axis=0), high[indices].max(axis=0)
-            if len(indices) <= 32:
-                return _Node(lo, hi, _prepare_triangles(triangles[indices]))
-            axis = int(np.argmax(np.ptp(centers[indices], axis=0)))
-            order = indices[np.argsort(centers[indices, axis], kind="stable")]
-            middle = len(order) // 2
-            return _Node(lo, hi, None, build(order[:middle]), build(order[middle:]))
-
-        self.root = build(np.arange(len(triangles)))
+        build = index_factory if index_factory is not None else _NumpyIndex
+        self._index = build(triangles, deadline)
+        check_deadline(deadline)
 
     def closest(
         self,
@@ -101,6 +106,50 @@ class SurfaceProximity:
         if type(max_work) is not int or not 1 <= max_work <= 32_000_000:
             raise GeometryError("invalid_proximity_budget")
         check_deadline(deadline)
+        result = self._index.closest(points, max_work, deadline)
+        check_deadline(deadline)
+        return result
+
+
+@dataclass(frozen=True)
+class _HierarchyBuilder:
+    # Keep construction buffers out of the tree. A recursive function defined
+    # inside __init__ would retain them in a cycle until the next collection.
+    triangles: Array
+    low: Array
+    high: Array
+    centers: Array
+    deadline: float | None
+
+    def build(self, indices: Indices) -> _Node:
+        import numpy as np
+
+        check_deadline(self.deadline)
+        lo = self.low[indices].min(axis=0)
+        hi = self.high[indices].max(axis=0)
+        if len(indices) <= 32:
+            return _Node(lo, hi, _prepare_triangles(self.triangles[indices]))
+        axis = int(np.argmax(np.ptp(self.centers[indices], axis=0)))
+        order = indices[np.argsort(self.centers[indices, axis], kind="stable")]
+        middle = len(order) // 2
+        return _Node(
+            lo, hi, None, self.build(order[:middle]), self.build(order[middle:])
+        )
+
+
+class _NumpyIndex:
+    def __init__(self, triangles: Array, deadline: float | None):
+        import numpy as np
+
+        low, high = triangles.min(axis=1), triangles.max(axis=1)
+        builder = _HierarchyBuilder(triangles, low, high, (low + high) / 2, deadline)
+        self.root = builder.build(np.arange(len(triangles)))
+
+    def closest(
+        self, points: Array, max_work: int, deadline: float | None
+    ) -> tuple[Array, Array]:
+        import numpy as np
+
         best = np.full(len(points), np.inf)
         nearest = np.empty_like(points, dtype=np.float64)
         ids = np.arange(len(points))

@@ -30,6 +30,15 @@ def docker(*args: str) -> str:
     return subprocess.check_output(["docker", *args], text=True, timeout=60).strip()
 
 
+def mesh_cancelled(rows: list[dict[str, str]]) -> bool:
+    """The worker can publish metadata before cancellation stops rendering."""
+    states = {row["kind"]: row["state"] for row in rows}
+    return (
+        states.get("metadata") in ("cancelled", "ready")
+        and states.get("thumbnail") == "cancelled"
+    )
+
+
 class Gate:
     def __init__(self, image: str, memory: int, report: Path):
         self.image, self.memory, self.report_path = image, memory, report
@@ -204,11 +213,7 @@ print(json.dumps({'rss':rss,'workers':workers,'oom_kill':int(events['oom_kill'])
         )
         assert time.monotonic() - started < 15
         states = self.request(f"/api/v1/files/{file_id}/derivatives")
-        assert all(
-            row["state"] == "cancelled"
-            for row in states
-            if row["kind"] in ("metadata", "thumbnail")
-        ), states
+        assert mesh_cancelled(states), states
         downloaded = self.request(f"/api/v1/files/{file_id}/download")
         assert hashlib.sha256(downloaded).digest() == hashlib.sha256(data).digest()
         self.report["cancellation"] = {

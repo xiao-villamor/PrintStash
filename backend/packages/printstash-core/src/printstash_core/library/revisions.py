@@ -1,4 +1,4 @@
-"""Delete a live G-code Revision without losing its Model's recommendation.
+"""Delete a live G-code Revision without losing its Design Version's recommendation.
 
 The adapter authorizes and locks the Model before supplying its live Artifacts.
 The operation owns the transaction; storage cleanup is deliberately not part of
@@ -26,12 +26,44 @@ class RevisionSnapshot:
     version: int
     file_type: str
     is_recommended: bool
+    design_version_id: int
 
 
 @dataclass(frozen=True)
 class RevisionState:
     thumbnail_file_id: int | None
     files: tuple[RevisionSnapshot, ...]
+
+    def promotion_after(self, file_id: int, design_version_id: int) -> int | None:
+        """The Revision that takes the version's recommendation once *file_id* goes.
+
+        Only G-code of the same Design Version is considered.
+        """
+        newest: RevisionSnapshot | None = None
+        for file in self.files:
+            if (
+                file.id == file_id
+                or file.file_type != "gcode"
+                or file.design_version_id != design_version_id
+            ):
+                continue
+            if file.is_recommended:
+                return None
+            if newest is None or file.version > newest.version:
+                newest = file
+        return newest.id if newest is not None else None
+
+    def deletion(self, file_id: int) -> RevisionDeletion:
+        target = next((file for file in self.files if file.id == file_id), None)
+        if target is None:
+            raise RevisionError("file_not_found")
+        if target.file_type != "gcode":
+            raise RevisionError("revision_not_supported")
+        return RevisionDeletion(
+            file_id=file_id,
+            promote_file_id=self.promotion_after(file_id, target.design_version_id),
+            clear_thumbnail=self.thumbnail_file_id == file_id,
+        )
 
 
 @dataclass(frozen=True)
@@ -67,33 +99,13 @@ class RevisionUnitOfWork(Protocol):
 def delete_revision(
     model_id: int, file_id: int, *, uow: RevisionUnitOfWork
 ) -> RevisionDeletion:
-    """Soft-delete one Revision and promote the newest surviving G-code if needed."""
-    with uow:
-        state = uow.load(model_id)
-        target = next((file for file in state.files if file.id == file_id), None)
-        if target is None:
-            raise RevisionError("file_not_found")
-        if target.file_type != "gcode":
-            raise RevisionError("revision_not_supported")
+    """Soft-delete one Revision and promote the newest surviving G-code if needed.
 
-        replacement = (
-            max(
-                (
-                    file
-                    for file in state.files
-                    if file.id != file_id and file.file_type == "gcode"
-                ),
-                key=lambda file: file.version,
-                default=None,
-            )
-            if target.is_recommended
-            else None
-        )
-        deletion = RevisionDeletion(
-            file_id=file_id,
-            promote_file_id=replacement.id if replacement is not None else None,
-            clear_thumbnail=state.thumbnail_file_id == file_id,
-        )
+    The successor comes from the deleted Revision's own Design Version: each
+    version keeps exactly one recommended Revision while it has live G-code.
+    """
+    with uow:
+        deletion = uow.load(model_id).deletion(file_id)
         uow.apply(deletion)
         uow.commit()
         return deletion

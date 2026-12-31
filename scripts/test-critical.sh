@@ -10,7 +10,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
   uv run pytest \
     tests/repo/test_critical_capabilities.py::TestCriticalCapabilityManifest::test_every_required_capability_names_a_marked_test \
     -q -p no:randomly
-  ./scripts/test.sh critical "$@"
+  ./scripts/test.sh critical-release "$@"
 )
 
 (

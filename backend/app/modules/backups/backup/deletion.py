@@ -6,14 +6,16 @@ import hashlib
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-import app.modules.backups.backup.catalogue as _catalogue_module
-import app.modules.backups.backup.contracts as _contracts_module
-import app.modules.backups.backup.downloads as _downloads_module
-import app.modules.backups.backup.targets as _targets_module
-import app.modules.backups.backup_destination as _backup_destination_module
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.session import get_session_factory
+from app.modules.backups import backup_destination
+from app.modules.backups.backup import catalogue, downloads, targets
+from app.modules.backups.backup.contracts import (
+    BackupDeleteUnsupportedError,
+    BackupOwnershipError,
+)
+from app.modules.backups.backup.receipt_cleanup import reclaim_receipt
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_deletion import (
     PreparedOwnedDeletion,
@@ -56,7 +58,10 @@ def _retire_backup_receipt(session, owned) -> bool:
     assert intent.id is not None
     identifier = intent.id
     session.commit()
-    return process_storage_delete_intents(intent_ids=(identifier,)).completed == 1
+    result = process_storage_delete_intents(
+        intent_ids=(identifier,), reclaim_backup=reclaim_receipt
+    )
+    return result.completed == 1
 
 
 def delete_backup(
@@ -65,7 +70,7 @@ def delete_backup(
     source_ref: str | None = None,
 ) -> bool:
     """Delete exactly the source authorized by ``source_ref``."""
-    meta = _catalogue_module.get_backup(backup_id, source_ref=source_ref)
+    meta = catalogue.get_backup(backup_id, source_ref=source_ref)
     if meta is None:
         return False
 
@@ -77,38 +82,34 @@ def delete_backup(
                 local_backend.verify_destructive_access([meta.path])
                 require_owned_key(session, local_backend, meta.path)
             except Exception as exc:
-                raise _contracts_module.BackupOwnershipError(
+                raise BackupOwnershipError(
                     "backup_storage_ownership_unverified"
                 ) from exc
             deleted = delete_owned_key(session, local_backend, meta.path)
         elif meta.location.startswith("opendal:"):
-            owned = _downloads_module._require_backup_archive_owned(meta)
-            destination = _backup_destination_module.destination_for_ownership(owned)
+            owned = downloads.require_backup_archive_owned(meta)
+            destination = backup_destination.destination_for_ownership(owned)
             if destination is None:
-                raise _contracts_module.BackupOwnershipError(
-                    "backup_storage_ownership_unverified"
-                )
+                raise BackupOwnershipError("backup_storage_ownership_unverified")
             if not destination.can_delete_receipt(owned_receipt(owned)):
-                raise _contracts_module.BackupDeleteUnsupportedError()
+                raise BackupDeleteUnsupportedError()
             deleted = _retire_backup_receipt(session, owned)
         else:
-            target = _targets_module._get_backup_s3_target()
+            target = targets.configured_s3_target()
             if target is None:
-                raise _contracts_module.BackupOwnershipError(
-                    "backup_storage_ownership_unverified"
-                )
-            owned = _downloads_module._require_backup_archive_owned(meta, target=target)
+                raise BackupOwnershipError("backup_storage_ownership_unverified")
+            owned = downloads.require_backup_archive_owned(meta, target=target)
             if not target.bucket:
                 target = replace(target, bucket=owned.namespace.split("/", 1)[0])
             if not owned.version_id or owned.version_id == "null":
-                raise _contracts_module.BackupDeleteUnsupportedError()
+                raise BackupDeleteUnsupportedError()
             deleted = _retire_backup_receipt(session, owned)
             if deleted:
                 # A cloud download is a rebuildable derivative.  Remove only
                 # the cache derived from this exact source locator and only
                 # when its own local receipt still proves the bytes; sibling
                 # source caches and canonical local backups are untouched.
-                cache_ref = meta.source_ref or _targets_module.source_reference(
+                cache_ref = meta.source_ref or targets.source_reference(
                     location="s3",
                     namespace=owned.namespace,
                     path=owned.key,
@@ -140,21 +141,20 @@ def delete_backup(
 
 def purge_old_backups(retain_days: int | None = None) -> int:
     """Remove backups older than the retention period (local + S3)."""
-    if retain_days is None:
-        retain_days = settings.backup_retention_days
-    if retain_days <= 0:
+    days: int = settings.backup_retention_days if retain_days is None else retain_days
+    if days <= 0:
         return 0
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=max(retain_days, 1))
+    cutoff = datetime.now(timezone.utc) - timedelta(days=max(days, 1))
     removed = 0
 
-    for meta in _catalogue_module.list_backup_sources():
+    for meta in catalogue.list_backup_sources():
         try:
             created = datetime.fromisoformat(meta.created_at)
             if created < cutoff:
                 if delete_backup(meta.id, source_ref=meta.source_ref):
                     removed += 1
-        except _contracts_module.BackupDeleteUnsupportedError:
+        except BackupDeleteUnsupportedError:
             # Unsupported retention is a stable capability result shown with
             # the source. It is not a recurring provider failure.
             continue

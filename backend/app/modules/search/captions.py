@@ -8,7 +8,7 @@ import secrets
 
 from printstash_core.search.passages import SearchSubject, SubjectType
 from sqlalchemy import update
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
@@ -68,11 +68,7 @@ def require(session: Session, actor: User, subject: SearchSubject, *, edit=False
         .where(OWNERS[subject.subject_type].id == subject.subject_id)
         .with_for_update()
     ).one()
-    collection_id = (
-        owner.id
-        if subject.subject_type == SubjectType.COLLECTION
-        else owner.collection_id
-    )
+    collection_id = owner.id if isinstance(owner, Collection) else owner.collection_id
     if edit:
         require_collection_role(session, actor, collection_id, CollectionRole.EDIT)
     return owner, collection_id
@@ -102,7 +98,18 @@ def new(subject: SearchSubject):
         subject_type=subject.subject_type.value,
         subject_id=subject.subject_id,
         version_token=secrets.token_hex(16),
-        **{f"{subject.subject_type.value}_id": subject.subject_id},
+        model_id=subject.subject_id
+        if subject.subject_type == SubjectType.MODEL
+        else None,
+        collection_id=subject.subject_id
+        if subject.subject_type == SubjectType.COLLECTION
+        else None,
+        multipart_model_id=subject.subject_id
+        if subject.subject_type == SubjectType.MULTIPART_MODEL
+        else None,
+        document_id=subject.subject_id
+        if subject.subject_type == SubjectType.DOCUMENT
+        else None,
     )
 
 
@@ -184,8 +191,8 @@ def patch(
         claimed = session.exec(
             update(SubjectCaption)
             .where(
-                SubjectCaption.id == row.id,
-                SubjectCaption.version_token == row.version_token,
+                col(SubjectCaption.id) == row.id,
+                col(SubjectCaption.version_token) == row.version_token,
             )
             .values(updated_at=utcnow())
         )
@@ -216,7 +223,7 @@ def patch(
         queue(session, row, file, provider, actor_id=actor.id)
     else:
         row.state = "edited" if value.action == "edit" else "dismissed"
-        row.text = value.text.strip() if value.action == "edit" else ""
+        row.text = value.text.strip() if value.text is not None else ""
         row.phase, row.error_code = "ready", None
         row.edited_by, row.updated_at = actor.id, utcnow()
         row.lease_token, row.lease_expires_at = None, None

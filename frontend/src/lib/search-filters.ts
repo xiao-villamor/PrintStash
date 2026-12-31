@@ -1,3 +1,4 @@
+import { libraryViewMode } from "@/features/library/url";
 import type { ModelSort, SavedViewFilters } from "@/types";
 
 export const historyKeys = [
@@ -37,7 +38,7 @@ function values<T extends string>(
 export function readSearchFilters(params: URLSearchParams): SavedViewFilters {
   return {
     ...historyFilters(params),
-    library_view: params.get("library_view") === "multipart" ? "multipart" : "all",
+    library_view: libraryViewMode(params.get("library_view")),
     collection: params.get("c") || undefined,
     direct: params.get("direct") === "true",
     tag: params.getAll("tag"),

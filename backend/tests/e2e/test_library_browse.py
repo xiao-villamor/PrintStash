@@ -1,13 +1,17 @@
-"""Mixed Library continuation requires controlled refresh after a conditional edit."""
+"""Mixed Library continuation keeps scrolling across a conditional edit.
+
+The continuation reads after the last card shown, and its page reports the
+advanced revision so the client refreshes the rows above its position.
+"""
 
 import pytest
 
-from tests.factories import build_model, build_multipart_model
+from tests.factories import build_file, build_model, build_multipart_model
 
 
 class TestLibraryBrowse:
     @pytest.mark.asyncio
-    async def test_refreshes_library_after_conditional_edit(
+    async def test_continues_library_across_conditional_edit(
         self, api, e2e_db, superuser_headers
     ):
         model = build_model(e2e_db, "A member")
@@ -36,7 +40,7 @@ class TestLibraryBrowse:
         )
         assert edited.status_code == 200, edited.text
 
-        stale = await api.get(
+        continued = await api.get(
             "/api/v1/models/browse",
             headers=superuser_headers,
             params={
@@ -46,13 +50,51 @@ class TestLibraryBrowse:
             },
         )
 
-        assert stale.status_code == 409, stale.text
-        assert stale.json()["detail"] == "browse_refresh_required"
+        assert continued.status_code == 200, continued.text
+        assert [
+            (row["kind"], row[row["kind"]]["id"]) for row in continued.json()["items"]
+        ] == [("multipart", group.id)]
+        assert continued.json()["browse_revision"] != first.json()["browse_revision"]
         refreshed = await api.get("/api/v1/models/browse", headers=superuser_headers)
         assert refreshed.status_code == 200, refreshed.text
         assert {
             (row["kind"], row[row["kind"]]["id"]) for row in refreshed.json()["items"]
         } == {("model", model.id), ("multipart", group.id)}
+
+    @pytest.mark.asyncio
+    async def test_reads_a_finished_print_for_the_displayed_cards(
+        self, api, e2e_db, superuser_headers
+    ):
+        model = build_model(e2e_db, "Displayed")
+        file = build_file(e2e_db, model, filename="a.gcode", recommended=True)
+        displayed = await api.get("/api/v1/models/browse", headers=superuser_headers)
+
+        recorded = await api.post(
+            f"/api/v1/models/{model.id}/print-jobs",
+            headers=superuser_headers,
+            json={
+                "file_id": file.id,
+                "printer_name": "Workshop",
+                "state": "completed",
+            },
+        )
+        assert recorded.is_success, recorded.text
+
+        revision = await api.get(
+            "/api/v1/models/browse/revision", headers=superuser_headers
+        )
+        assert revision.json()["browse_revision"] != displayed.json()["browse_revision"]
+        cards = await api.get(
+            "/api/v1/models/browse/card-revisions",
+            headers=superuser_headers,
+            params={"model_id": model.id},
+        )
+        assert cards.status_code == 200, cards.text
+        [card] = cards.json()["items"]
+        assert card["file_id"] == file.id
+        assert card["outcomes"] == [
+            {"state": "completed", "printer_name": "Workshop", "count": 1}
+        ]
 
     @pytest.mark.asyncio
     async def test_reads_thumbnail_arrival_without_rebuilding_displayed_cards(
@@ -85,6 +127,8 @@ class TestLibraryBrowse:
                         "source_images": [],
                         "cover_image_kind": "render",
                     },
+                    # Never measured: no mesh File.
+                    "bounding_box": None,
                 }
             ],
             "authorization_revision": displayed["authorization_revision"],

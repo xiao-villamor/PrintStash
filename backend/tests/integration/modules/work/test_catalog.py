@@ -37,6 +37,12 @@ def _definition(
     )
 
 
+def _definitions() -> dict[JobKind, JobDefinition]:
+    from app.bootstrap.work import definitions
+
+    return {definition.name: definition for definition in definitions()}
+
+
 class TestDefaultLanes:
     def test_defines_every_lane(self) -> None:
         assert set(default_lanes()) == set(LaneName)
@@ -86,6 +92,52 @@ class TestDefaultLanes:
         _overlay["jobs_similarity_concurrency"] = 5
 
         assert default_lanes()[LaneName.SIMILARITY].concurrency == 5
+
+    def test_short_upkeep_has_its_own_global_lane_of_one(self) -> None:
+        lane = default_lanes()[LaneName.PERIODIC]
+
+        assert (lane.scope, lane.concurrency) == ("global", 1)
+
+    def test_short_upkeep_concurrency_follows_its_setting(self) -> None:
+        _overlay["jobs_periodic_concurrency"] = 3
+
+        assert default_lanes()[LaneName.PERIODIC].concurrency == 3
+
+
+class TestLaneAssignment:
+    """Short scheduled upkeep never waits behind a long maintenance Job.
+
+    A library scan or backup holds the maintenance lane's one slot for as long
+    as it runs; telemetry samples and Job housekeeping queued behind it were
+    cancelled or skipped for the whole scan.
+    """
+
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            JobKind.ANALYTICS_TELEMETRY,
+            JobKind.ANALYTICS_TELEMETRY_SUMMARY,
+            JobKind.WORK_HOUSEKEEPING,
+        ],
+        ids=str,
+    )
+    def test_short_scheduled_upkeep_runs_on_the_periodic_lane(
+        self, kind: JobKind
+    ) -> None:
+        assert _definitions()[kind].lane is LaneName.PERIODIC
+
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            JobKind.SOURCES_SCAN,
+            JobKind.BACKUPS_CREATE,
+            JobKind.ANALYTICS_PROJECT,
+            JobKind.ADMINISTRATION_AUDIT,
+        ],
+        ids=str,
+    )
+    def test_long_maintenance_stays_off_the_periodic_lane(self, kind: JobKind) -> None:
+        assert _definitions()[kind].lane is LaneName.MAINTENANCE
 
 
 class TestWorkCatalog:

@@ -6,6 +6,7 @@
  * The policy draws one line at a byte budget, and the budget itself belongs to
  * the automatic side — a mesh exactly at the limit is one the limit allows.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { MESH_AUTO_LOAD_BYTES, meshLoadPolicy } from "@/lib/mesh-load-policy";

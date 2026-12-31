@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -16,16 +16,25 @@ from .gpu_normals import canonical
 from .gpu_render_layout import bounds_scratch_sizes, geometry_sizes
 from .gpu_views import ViewPipeline
 
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+    from printstash_core.mesh.render_geometry import RenderPositions
+    from wgpu import GPUBuffer, GPUCommandEncoder, GPUDevice
+
+    from .gpu_normals import RenderInput
+
+    UploadArray = RenderPositions | NDArray[np.uint32]
+
 
 @dataclass
 class Geometry:
-    positions: Any
-    faces: Any
-    corner_normals: Any
-    bounds: Any
+    positions: GPUBuffer
+    faces: GPUBuffer
+    corner_normals: GPUBuffer
+    bounds: GPUBuffer
     has_surface: bool
 
-    def destroy(self):
+    def destroy(self) -> None:
         for buffer in (
             self.positions,
             self.faces,
@@ -40,28 +49,30 @@ class Pending:
     key: str
     geometry_key: str
     vertex_count: int
-    owned: list[Any] = field(default_factory=list)
-    bounds: list[Any] = field(default_factory=list)
+    owned: list[GPUBuffer] = field(default_factory=list)
+    bounds: list[GPUBuffer] = field(default_factory=list)
 
 
 class CompactGeometry:
     """A batch's inputs stay pinned until its shared final map or failure fence."""
 
-    def __init__(self, device: Any, memory: Residency, views: ViewPipeline):
+    def __init__(
+        self, device: GPUDevice, memory: Residency, views: ViewPipeline
+    ) -> None:
         self.device, self.memory, self.views = device, memory, views
         self.geometry: dict[str, Geometry] = {}
         self.pending: list[Pending] = []
-        self.upload_parts: list[tuple[Any, int, Any]] = []
+        self.upload_parts: list[tuple[GPUBuffer, int, UploadArray]] = []
         self.fence = CompletionFence(device, memory)
         self.staging_key: str | None = None
-        self.staging = None
+        self.staging: list[GPUBuffer] | None = None
         self.normal_seconds = self.transfer_seconds = 0.0
         self.transferred_bytes = self.upload_calls = 0
         # upload_calls counts host copies into staging, not GPU submissions.
         # transfer_seconds is host upload latency; it is not kernel GPU time.
         self.bounds_vertices = 0
 
-    def _buffer(self, size: int):
+    def _buffer(self, size: int) -> GPUBuffer:
         import wgpu
 
         if size > self.device.limits["max-storage-buffer-binding-size"]:
@@ -73,16 +84,16 @@ class CompactGeometry:
             | wgpu.BufferUsage.COPY_SRC,
         )
 
-    def acquire(self, prepared: Any, key: str) -> Geometry:
+    def acquire(self, prepared: RenderInput, key: str) -> Geometry:
         if key in self.geometry:
             return self.geometry[key]
         started = time.monotonic()
         prepared = canonical(prepared)
         self.normal_seconds += time.monotonic() - started
         sizes = geometry_sizes(len(prepared.vertices), prepared.face_count)
-        buffers: list[Any] = []
+        buffers: list[GPUBuffer] = []
 
-        def release():
+        def release() -> None:
             self.geometry.pop(key, None)
             for buffer in buffers:
                 buffer.destroy()
@@ -129,12 +140,14 @@ class CompactGeometry:
             raise
 
     @staticmethod
-    def _destroy(buffers: list[Any]):
+    def _destroy(buffers: list[GPUBuffer]) -> None:
         for buffer in buffers:
             buffer.destroy()
         buffers.clear()
 
-    def encode(self, encoder: Any, configs: Any, config_data: bytes):
+    def encode(
+        self, encoder: GPUCommandEncoder, configs: GPUBuffer, config_data: bytes
+    ) -> None:
         import wgpu
 
         parts = [*self.upload_parts, (configs, 0, config_data)]
@@ -204,12 +217,12 @@ class CompactGeometry:
             )
             self.bounds_vertices += item.vertex_count
 
-    def _destroy_staging(self):
+    def _destroy_staging(self) -> None:
         if self.staging is not None:
             self._destroy(self.staging)
             self.staging = None
 
-    def release_completed(self, *, fence_complete: bool):
+    def release_completed(self, *, fence_complete: bool) -> None:
         if not fence_complete and (self.pending or self.staging_key is not None):
             self.fence.wait()
         self.upload_parts.clear()
@@ -224,6 +237,6 @@ class CompactGeometry:
             self.memory.unpin(item.geometry_key)
         self.pending.clear()
 
-    def close(self):
+    def close(self) -> None:
         self.release_completed(fence_complete=False)
         self.fence.close()

@@ -29,13 +29,13 @@ export function CollectionBreadcrumbs({
       <button
         type="button"
         onClick={() => onNavigate(null)}
-        aria-label={uiText("All Models")}
-        title={uiText("All Models")}
+        aria-label={uiText("Library")}
+        title={uiText("Library")}
         aria-current={!current ? "page" : undefined}
-        className={`shrink-0 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${current ? "text-muted-foreground hover:text-foreground" : "font-medium text-foreground"}`}
+        className={`inline-flex min-h-6 shrink-0 items-center py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${current ? "text-muted-foreground hover:text-foreground" : "font-medium text-foreground"}`}
       >
         <Folder className="h-4 w-4 @sm/trail:hidden" aria-hidden />
-        <span className="hidden @sm/trail:inline">{uiText("All Models")}</span>
+        <span className="hidden @sm/trail:inline">{uiText("Library")}</span>
       </button>
       {ancestors.length > 0 && (
         <span
@@ -52,7 +52,7 @@ export function CollectionBreadcrumbs({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="h-7 w-7 text-muted-foreground"
+                className="w-7 text-muted-foreground"
                 aria-label={uiText("library.breadcrumb.ancestors")}
                 aria-haspopup="menu"
                 aria-expanded={open}
@@ -73,7 +73,7 @@ export function CollectionBreadcrumbs({
                   setOpen(false);
                   onNavigate(item.path, item.id);
                 }}
-                className="flex w-full items-start gap-2 px-3 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                className="flex w-full items-start gap-2 px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-accent focus-visible:outline-none"
               >
                 <Folder className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                 <span className="min-w-0">
@@ -96,7 +96,7 @@ export function CollectionBreadcrumbs({
             type="button"
             title={parent.display_path}
             onClick={() => onNavigate(parent.path, parent.id)}
-            className="max-w-48 truncate py-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-h-6 max-w-48 items-center truncate py-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {parent.name}
           </button>

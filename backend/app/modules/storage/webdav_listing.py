@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
-from typing import Iterator
+from typing import Generator, Iterator
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -69,7 +69,7 @@ def _entry(response, root_path: str) -> RemoteEntry | None:
 @contextmanager
 def iter_webdav_directory(
     url: str, *, root_url: str, username: str, password: str
-) -> Iterator[Iterator[RemoteEntry]]:
+) -> Generator[Iterator[RemoteEntry]]:
     """Own the HTTP body until the caller closes or exhausts the iterator."""
     timeout = operation_timeout()
     with httpx.stream(

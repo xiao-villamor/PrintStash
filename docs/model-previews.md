@@ -78,7 +78,7 @@ roles, IDs, ordering, recipe, source SHA-256 and image digests are recorded.
 
 Generated views use 1280 × 960 images for the expanded gallery. Older sets stay
 available while background work rebuilds them. The gallery centres each image at
-its intrinsic size when the stage has room. Model image quality still controls
+its intrinsic size when the stage has room. Image quality still controls
 the automatic card cover. Each generated view includes a separate 320 × 240
 thumbnail for the gallery strip and the card's carousel. Four orbit views are
 rendered, plus Top and Bottom when enabled. A saved planar cover keeps its camera.
@@ -103,7 +103,7 @@ replacement, cancellation, and retry.
 
 ## Scheduling and reuse
 
-Views have their own control, **Multi-angle Model card views** in Settings →
+Views have their own control, **Extra angles on Model cards** in Settings →
 Background work (`VAULT_DERIVATIVES_PREVIEWS_ENABLED`). They follow covers, so
 they also need mesh processing enabled.
 
@@ -152,11 +152,21 @@ candidates with rear or underside differences, and has not been run.
 
 ## Generation preferences and progress
 
-Administrators can turn **Multi-angle previews** on or off in **Settings →
-Previews → Model preview images**. This is the same vault-wide control as
-Background work. Turning it off saves extra rendering work; ordinary cover
+Administrators choose how many **Angles** each Model gets in **Settings →
+Previews**: One, Four or Six. This is the same vault-wide control as
+Background work. One saves extra rendering work; ordinary cover
 images continue, existing views remain available, and an in-flight job may
-finish. Turning it on fills missing or outdated view sets in the background.
+finish. Four or Six fills missing or outdated view sets in the background.
+
+**Smooth edges** sets how many samples each generated image renders per output
+pixel before it is reduced to its final size: Off (1×), Some (1.5×) or Full (2×,
+the default). Lower factors render faster with slightly harder edges; they apply to Compact
+and Standard images, while High (1280 × 960) always renders at 1×. The image
+size does not change. Like Image quality, a new factor applies to images
+generated afterwards; use **Recreate all images** to update existing Models.
+The deployment default is `VAULT_MODEL_THUMBNAIL_SUPERSAMPLE` (`1x`, `1.5x` or
+`2x`). GPU-accelerated rendering reproduces only the 2× default, so other
+factors render on the CPU.
 
 The **Preparing previews** task shows total, done, remaining, skipped and failed
 counts for enabled image producers across the live library, including work not

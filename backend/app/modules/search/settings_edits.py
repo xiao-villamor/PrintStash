@@ -4,17 +4,15 @@ The caller owns the complete operation's commit/rollback. A claim is not a save,
 and no process-local runtime settings are published by this database operation.
 """
 
-import re
 
 from sqlalchemy import update
 from sqlmodel import Session, col, select
 
+from app.core.conditional_edits import parse_if_match
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import LibraryRevision, SystemConfig, User
-from app.schemas.editing import EditContract, EditingBase, EditPrecondition
+from app.schemas.editing import EditingBase, EditPrecondition
 from app.schemas.inference import SearchSettings
-
-_MAX_EDIT_VERSION = str(2**63 - 1)
 
 
 def claim(
@@ -69,29 +67,7 @@ def etag(base: EditingBase) -> str:
 
 
 def expected_base(precondition: EditPrecondition) -> EditingBase | None:
-    if (
-        precondition.contract is not None
-        and precondition.contract != EditContract.CONDITIONAL_V1.value
-    ):
-        raise OperationError("edit_contract_invalid")
-    if precondition.if_match is None:
-        if precondition.contract is not None:
-            raise OperationError(
-                "edit_precondition_required", kind=ErrorKind.PRECONDITION_REQUIRED
-            )
-        return None
-    matched = re.fullmatch(
-        r'"search-settings-e([0-9a-f]{32})-v([1-9][0-9]*)"', precondition.if_match
-    )
-    if (
-        matched is None
-        or len(matched[2]) > len(_MAX_EDIT_VERSION)
-        or (
-            len(matched[2]) == len(_MAX_EDIT_VERSION) and matched[2] > _MAX_EDIT_VERSION
-        )
-    ):
-        raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
-    return EditingBase(edit_epoch=matched[1], edit_version=int(matched[2]))
+    return parse_if_match("search-settings", precondition)
 
 
 def read(session: Session) -> tuple[EditingBase, SearchSettings]:

@@ -5,7 +5,7 @@ group below. A **refresh token is single-use**: presenting it returns a new one 
 burns the old, so a stolen copy is worth one race at most. A **logout survives a
 restart**: the process-local deny list disappears, so revocation has to live in
 persisted state or a stolen access token comes back to life with the container. An
-**API key is not a bearer token** — it buys a session through `/auth/login` and is
+**full-account API key is not a bearer token** — it buys a session through `/auth/login` and is
 refused in an `Authorization` header, so a key leaked into a log cannot be replayed
 directly. And **failed logins are rate-limited**, per limiter, so exhausting one does
 not lock out the other.
@@ -26,7 +26,7 @@ from sqlmodel import Session, select
 import app.runtime.maintenance as backup_maintenance
 from app.db.models import ApiKey, RefreshToken, User
 from app.modules.identity import oidc
-from app.modules.identity.auth import ACCESS_BLOCKLIST, create_api_key
+from app.modules.identity.auth import create_api_key
 from tests.factories import build_user
 
 PASSWORD = "Password123"
@@ -446,13 +446,12 @@ class TestLogout:
 
         assert client.get("/api/v1/auth/me").status_code == 401
 
-    def test_survives_a_restart(self, client: TestClient, account, sign_in) -> None:
+    def test_refuses_a_logged_out_bearer(
+        self, client: TestClient, account, sign_in
+    ) -> None:
         account("durable-logout")
         login = sign_in("durable-logout")
         client.post("/api/v1/auth/logout", headers=_bearer(login["access_token"]))
-
-        # A process-local deny list disappears on restart; revocation must not.
-        ACCESS_BLOCKLIST.clear()
 
         me = client.get("/api/v1/auth/me", headers=_bearer(login["access_token"]))
         assert me.status_code == 401
@@ -577,10 +576,13 @@ class TestRateLimits:
 
 
 class TestBrowserCacheBoundary:
-    """Immutable thumbnails stay in the browser cache; an account boundary on a
-    shared browser clears it so nobody sees the previous account's pictures."""
+    """Sign-in and sign-out never wait on the browser: no Clear-Site-Data.
 
-    def test_sign_in_clears_the_browser_cache(
+    Chrome on Android holds a Clear-Site-Data response for about a minute while
+    it clears the cache (#802). Thumbnail URLs are scoped to the account instead.
+    """
+
+    def test_sign_in_does_not_clear_site_data(
         self, client: TestClient, account
     ) -> None:
         account("cache-boundary-in")
@@ -591,9 +593,9 @@ class TestBrowserCacheBoundary:
         )
 
         assert response.status_code == 200, response.text
-        assert response.headers["clear-site-data"] == '"cache"'
+        assert "clear-site-data" not in response.headers
 
-    def test_sign_out_clears_the_browser_cache(
+    def test_sign_out_does_not_clear_site_data(
         self, client: TestClient, account, sign_in
     ) -> None:
         account("cache-boundary-out")
@@ -602,4 +604,44 @@ class TestBrowserCacheBoundary:
         response = client.post("/api/v1/auth/logout", headers=_bearer(token))
 
         assert response.status_code == 200, response.text
-        assert response.headers["clear-site-data"] == '"cache"'
+        assert "clear-site-data" not in response.headers
+
+
+class TestAdmission:
+    def test_refresh_limit_survives_losing_process_memory(self, client):
+        from fastapi import HTTPException, Request
+
+        from app.api.admission import RequestLimit
+
+        for _ in range(10):
+            assert (
+                client.post(
+                    "/api/v1/auth/refresh", json={"refresh_token": "unknown"}
+                ).status_code
+                == 401
+            )
+        request = Request({"type": "http", "client": ("testclient", 42)})
+        with pytest.raises(HTTPException) as error:
+            RequestLimit("refresh", 10)(request)
+        assert error.value.status_code == 429
+
+    def test_recovery_limit_survives_recreating_the_dependency(
+        self, tmp_path, monkeypatch
+    ):
+        from fastapi import HTTPException, Request
+
+        from app.api.admission import RequestLimit
+        from app.core.config import _overlay
+
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        request = Request(
+            {
+                "type": "http",
+                "client": ("192.0.2.1", 42),
+                "state": {"restore_recovery_login": True},
+            }
+        )
+        RequestLimit("login", 1)(request)
+        with pytest.raises(HTTPException) as error:
+            RequestLimit("login", 1)(request)
+        assert error.value.status_code == 429

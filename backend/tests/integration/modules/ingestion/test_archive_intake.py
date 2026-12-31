@@ -76,6 +76,8 @@ def intake_case(db_session, make_user, make_ingest_request):
             archive=source,
             archive_name="bundle.zip",
             names=["base.stl", "lid.stl"],
+            layers=1,
+            archive_folders=frozenset(),
             collection=None,
             tags=None,
             source_url=None,

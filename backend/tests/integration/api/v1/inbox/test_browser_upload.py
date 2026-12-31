@@ -95,6 +95,22 @@ class TestCaptureBrowserUpload:
         assert manifest["schema_version"] == 2
         assert manifest["source"] == capture_source()
 
+    def test_stages_a_design_from_makerworld_china(
+        self, client: TestClient, user_headers, staging
+    ) -> None:
+        url = "https://makerworld.com.cn/zh/models/1234-widget"
+        source = capture_source(provider="makerworld_cn", canonical_url=url)
+
+        response = client.post(
+            "/api/v1/inbox/browser-upload",
+            headers=user_headers("browser-china"),
+            data={"source_url": url, "capture_source": json.dumps(source)},
+            files=FILE,
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["manifest"]["source"] == source
+
     def test_records_the_uploaded_file_in_the_manifest(
         self, client: TestClient, user_headers, staging
     ) -> None:
@@ -199,12 +215,13 @@ class TestCaptureBrowserUpload:
     def test_reports_a_file_past_the_upload_cap(
         self, client: TestClient, user_headers, staging, monkeypatch
     ) -> None:
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion.inbox import intake
+        from app.modules.storage import storage
 
         def too_large(*_args: object, **_kwargs: object):
-            raise inbox.storage.UploadTooLarge("upload_too_large")
+            raise storage.UploadTooLarge("upload_too_large")
 
-        monkeypatch.setattr(inbox, "create_browser_upload", too_large)
+        monkeypatch.setattr(intake, "create_browser_upload", too_large)
 
         response = client.post(
             "/api/v1/inbox/browser-upload",
@@ -219,12 +236,13 @@ class TestCaptureBrowserUpload:
     def test_reports_staging_that_has_no_room_left(
         self, client: TestClient, user_headers, staging, monkeypatch
     ) -> None:
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion import staging_leases
+        from app.modules.ingestion.inbox import intake
 
         def full(*_args: object, **_kwargs: object):
-            raise inbox.staging_leases.StagingCapacityExceeded("staging_full")
+            raise staging_leases.StagingCapacityExceeded("staging_full")
 
-        monkeypatch.setattr(inbox, "create_browser_upload", full)
+        monkeypatch.setattr(intake, "create_browser_upload", full)
 
         response = client.post(
             "/api/v1/inbox/browser-upload",

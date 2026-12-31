@@ -57,6 +57,28 @@ def state(session: Session) -> SearchLexicalState:
     ).one()
 
 
+def _record_length(session: Session, old: int, new: int) -> str:
+    """Apply a passage's delta and read the native phase under the same lock."""
+    if old == new:
+        return state(session).native_phase
+    change = (
+        update(SearchLexicalState)
+        .where(col(SearchLexicalState.id) == 1)
+        .values(
+            document_count=SearchLexicalState.document_count
+            + (int(new > 0) - int(old > 0)),
+            total_length=SearchLexicalState.total_length + (new - old),
+        )
+        .returning(col(SearchLexicalState.native_phase))
+    )
+    phase = session.exec(change).scalar_one_or_none()
+    if phase is None:
+        # The first document races with other writers to create the singleton.
+        state(session)
+        phase = session.exec(change).scalar_one()
+    return phase
+
+
 def _mark_broken(session: Session) -> None:
     current = state(session)
     current.native_phase = "broken"
@@ -67,10 +89,12 @@ def _mark_broken(session: Session) -> None:
 
 def _fts_exists(session: Session) -> bool:
     return (
-        session.execute(
+        session.connection()
+        .execute(
             text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:name"),
             {"name": FTS_NAME},
-        ).first()
+        )
+        .first()
         is not None
     )
 
@@ -78,21 +102,25 @@ def _fts_exists(session: Session) -> bool:
 def _fts_replace(
     session: Session, id: int, old: LexicalFields | None, new: LexicalFields | None
 ) -> None:
+    connection = session.connection()
     # docsize is an exact shadow belonging to our registered FTS table. It
     # distinguishes indexed rows from rows only present in external content
     # while the bounded initial build is still in progress.
-    present = session.execute(
-        text("SELECT 1 FROM search_passages_fts_docsize WHERE id=:id"), {"id": id}
-    ).first()
-    if present is not None and old is not None:
-        session.execute(
+    if (
+        old is not None
+        and connection.execute(
+            text("SELECT 1 FROM search_passages_fts_docsize WHERE id=:id"), {"id": id}
+        ).first()
+        is not None
+    ):
+        connection.execute(
             text(
                 "INSERT INTO search_passages_fts(search_passages_fts,rowid,title,tags_text,text) VALUES ('delete',:id,:title,:tags,:text)"
             ),
             {"id": id, "title": old.title, "tags": old.tags, "text": old.text},
         )
     if new is not None:
-        session.execute(
+        connection.execute(
             text(
                 "INSERT INTO search_passages_fts(rowid,title,tags_text,text) VALUES (:id,:title,:tags,:text)"
             ),
@@ -108,19 +136,27 @@ def replace(
     deleted: bool = False,
 ) -> None:
     """Stage lexical changes; an optional native failure never rolls back content."""
-    assert row.id is not None
     length, terms = (
         (0, {}) if deleted else frequencies(row.title, row.tags_text, row.text)
     )
-    previous = dict(
-        session.exec(
-            select(SearchLexicalPosting.term, SearchLexicalPosting.frequency).where(
-                SearchLexicalPosting.passage_id == row.id
-            )
-        ).all()
-    )
-    current = state(session)
+    # A new passage has no postings. Give it its final length on the INSERT
+    # that allocates its id, before writing the dependent rows.
+    new_passage = row.id is None
+    row.token_count = length
+    session.add(row)
+    session.flush()
+    assert row.id is not None
+    previous: dict[str, float] = {}
+    if not new_passage:
+        previous = dict(
+            session.exec(
+                select(SearchLexicalPosting.term, SearchLexicalPosting.frequency).where(
+                    SearchLexicalPosting.passage_id == row.id
+                )
+            ).all()
+        )
     old_length = old.token_count if old is not None else 0
+    phase = _record_length(session, old_length, length)
     added = terms.keys() - previous.keys()
     removed = previous.keys() - terms.keys()
     changed = [
@@ -172,21 +208,7 @@ def replace(
             ),
             changed,
         )
-    if length != old_length:
-        session.exec(
-            update(SearchLexicalState)
-            .where(SearchLexicalState.id == 1)
-            .values(
-                document_count=SearchLexicalState.document_count
-                + int(length > 0)
-                - int(old_length > 0),
-                total_length=SearchLexicalState.total_length + length - old_length,
-            )
-        )
-    row.token_count = length
-    session.add(row)
-    session.flush()
-    if dialect != "sqlite" or current.native_phase not in {
+    if dialect != "sqlite" or phase not in {
         "building",
         "ready",
     }:
@@ -211,8 +233,9 @@ def rebuild_partition(session: Session, *, limit: int = 64) -> int:
     try:
         with session.begin_nested():
             if current.native_phase in {"absent", "broken"} or not _fts_exists(session):
-                session.execute(text("DROP TABLE IF EXISTS search_passages_fts"))
-                session.execute(
+                connection = session.connection()
+                connection.execute(text("DROP TABLE IF EXISTS search_passages_fts"))
+                connection.execute(
                     text(
                         "CREATE VIRTUAL TABLE search_passages_fts USING fts5(title,tags_text,text,content='search_passages',content_rowid='id',tokenize='unicode61 remove_diacritics 0')"
                     )
@@ -224,8 +247,10 @@ def rebuild_partition(session: Session, *, limit: int = 64) -> int:
                 return 0
             rows = session.exec(
                 select(SearchPassage)
-                .where(SearchPassage.id > current.native_after_id, canonical_passage())
-                .order_by(SearchPassage.id)
+                .where(
+                    col(SearchPassage.id) > current.native_after_id, canonical_passage()
+                )
+                .order_by(col(SearchPassage.id))
                 .limit(limit)
             ).all()
             for row in rows:
@@ -233,7 +258,9 @@ def rebuild_partition(session: Session, *, limit: int = 64) -> int:
                 fields = snapshot(row)
                 _fts_replace(session, row.id, fields, fields)
             if rows:
-                current.native_after_id = int(rows[-1].id)
+                last_id = rows[-1].id
+                assert last_id is not None
+                current.native_after_id = last_id
             if len(rows) < limit:
                 current.native_phase = "ready"
             session.add(current)
@@ -255,7 +282,9 @@ def capability(session: Session) -> str:
     # savepoint keeps an optional adapter failure out of the caller transaction.
     try:
         with session.begin_nested():
-            session.execute(text("SELECT rowid FROM search_passages_fts LIMIT 0"))
+            session.connection().execute(
+                text("SELECT rowid FROM search_passages_fts LIMIT 0")
+            )
     except DBAPIError:
         return "ranked_like"
     return "fts5"
@@ -274,7 +303,7 @@ def canonical_passage():
             newer.subject_type == SearchPassage.subject_type,
             newer.subject_id == SearchPassage.subject_id,
             newer.visibility_segment_key == SearchPassage.visibility_segment_key,
-            newer.recipe_version.in_((1, 2)),
+            col(newer.recipe_version).in_((1, 2)),
             newer.recipe_version > SearchPassage.recipe_version,
         )
         .correlate(SearchPassage)

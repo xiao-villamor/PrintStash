@@ -20,6 +20,7 @@ from app.db.models import (
 )
 from app.db.session import SQLiteSessionFactory, _set_sqlite_pragmas
 from app.db.url import normalize_database_url
+from app.modules.backups.backup.receipt_cleanup import reclaim_receipt
 from app.modules.storage import storage_deletion, storage_ownership
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
@@ -256,9 +257,10 @@ class TestPublicationTransactions:
             setup.refresh(file)
             setup.expunge(file)
         factory = SQLiteSessionFactory(engine)
-        monkeypatch.setattr(producers, "get_session_factory", lambda: factory)
+        for module in (producers.covers, producers.runs):
+            monkeypatch.setattr(module, "get_session_factory", lambda: factory)
         backend = get_backend()
-        monkeypatch.setattr(producers, "get_backend", lambda: backend)
+        monkeypatch.setattr(producers.covers, "get_backend", lambda: backend)
         at_domain_claim = Event()
         keys = []
         original = records.mark_ready
@@ -274,7 +276,7 @@ class TestPublicationTransactions:
             authority.exec(select(Job).where(Job.id == job_id).with_for_update()).one()
 
             def publish():
-                return producers._publish_thumbnail(
+                return producers.covers.publish_thumbnail(
                     file,
                     content.png(),
                     attempt=attempt,
@@ -438,7 +440,7 @@ class TestVersionedBackupRetirement:
         store = Store()
         monkeypatch.setattr(
             targets,
-            "_get_backup_s3_target",
+            "configured_s3_target",
             lambda: SimpleNamespace(
                 client=store, bucket="bucket", provider_ref="profile"
             ),
@@ -482,7 +484,10 @@ class TestVersionedBackupRetirement:
             with pytest.raises(RuntimeError, match="revoked"):
                 record_creation(session, old, object_kind="backup")
             session.rollback()
-        assert process_storage_delete_intents().completed == 1
+        assert (
+            process_storage_delete_intents(reclaim_backup=reclaim_receipt).completed
+            == 1
+        )
         assert store.versions == {"new": b"same"}
         with Session(storage_publication_engine) as session:
             assert (
@@ -505,7 +510,7 @@ class TestVersionedBackupRetirement:
 
         monkeypatch.setattr(
             targets,
-            "_get_backup_s3_target",
+            "configured_s3_target",
             lambda: SimpleNamespace(
                 client=Store(), bucket="bucket", provider_ref="profile"
             ),
@@ -524,8 +529,12 @@ class TestVersionedBackupRetirement:
                 session, receipt, object_kind="backup", sha256=None
             )
             session.commit()
-        assert process_storage_delete_intents().blocked == 1
-        assert process_storage_delete_intents().blocked == 0
+        assert (
+            process_storage_delete_intents(reclaim_backup=reclaim_receipt).blocked == 1
+        )
+        assert (
+            process_storage_delete_intents(reclaim_backup=reclaim_receipt).blocked == 0
+        )
         with Session(storage_publication_engine) as session:
             intent = session.exec(select(StorageDeleteIntent)).one()
             assert intent.status == "blocked"
@@ -642,7 +651,7 @@ class TestSourceCoverTransactions:
 
         from app.db.models import ModelSourceCover, StagingLease
         from app.modules.library import source_covers
-        from tests.factories import build_provenance_source
+        from tests.factories import build_provenance_source, leave_unadopted_cover
 
         engine = storage_publication_engine
         backend = get_backend()
@@ -651,23 +660,21 @@ class TestSourceCoverTransactions:
         with Session(engine) as preparation:
             source = build_provenance_source(preparation, build_model(preparation))
             source_id = source.id
-            prepared = source_covers.prepare_put(
-                preparation,
-                backend,
-                provenance_source_id=source_id,
-                actor_id=None,
-                data=image.getvalue(),
-                content_type="image/png",
+            publication = leave_unadopted_cover(
+                preparation, backend, source, data=image.getvalue()
             )
-            preparation.rollback()
-        published = backend.read_bytes(prepared.publication.receipt.key)
+        published = backend.read_bytes(publication.receipt.key)
+
+        def not_there_yet(*_args, **_kwargs):
+            raise FileNotFoundError(publication.receipt.key)
 
         def adoption_wins(_key):
             with Session(engine) as adopter:
-                adopt_publication(adopter, prepared.publication)
+                adopt_publication(adopter, publication)
                 adopter.commit()
             return None
 
+        monkeypatch.setattr(backend, "adopt_existing", not_there_yet)
         monkeypatch.setattr(backend, "object_info", adoption_wins)
         with Session(engine) as collector:
             cover = collector.exec(
@@ -680,23 +687,19 @@ class TestSourceCoverTransactions:
                     StagingLease.model_source_cover_id == cover.id
                 )
             ).one()
-            assert not source_covers._discard_cover_if_absent(
-                collector, backend, cover=cover, lease=lease
-            )
+            assert not source_covers.expire_pending(collector, backend, lease=lease)
             collector.commit()
         with Session(engine) as reader:
             assert (
                 reader.exec(select(ModelSourceCover.storage_key)).one()
-                == prepared.publication.receipt.key
+                == publication.receipt.key
             )
             assert (
-                reader.get(
-                    OwnedStorageObject, prepared.publication.reservation.id
-                ).state
+                reader.get(OwnedStorageObject, publication.reservation.id).state
                 is StorageObjectState.COMMITTED
             )
             assert reader.exec(select(StorageDeleteIntent)).all() == []
-        assert backend.read_bytes(prepared.publication.receipt.key) == published
+        assert backend.read_bytes(publication.receipt.key) == published
 
 
 class TestPublicationReservation:

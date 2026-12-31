@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { CaptureFailure } from "../capture-failure.ts";
 import {
+  downloadPrintablesCandidate,
   PRINTABLES_LINK_MUTATION,
   PRINTABLES_METADATA_FIXTURE_VERSION,
   PRINTABLES_METADATA_QUERY,
   parsePrintablesMetadataResponse,
+  printablesLinksFromPage,
   readBoundedPrintablesResponse,
-  requestPrintablesLinksInExtensionContext,
   requestPrintablesMetadataInExtensionContext,
   requestPrintablesLinksInMainWorld,
   requestPrintablesMetadataInMainWorld,
@@ -124,7 +126,7 @@ describe("Printables metadata contract", () => {
 
   it("keeps the metadata operation aligned with the verified Printables schema", () => {
     expect(PRINTABLES_METADATA_QUERY.replace(/\s+/g, " ").trim()).toBe(
-      "query ($id: ID!) { print(id: $id) { id name description summary datePublished modified user { id publicUsername handle } tags { name } license { name } stls { id name fileSize } gcodes { id name fileSize } slas { id name fileSize } otherFiles { id name fileSize } } }",
+      "query ($id: ID!) { print(id: $id) { id name description summary datePublished modified user { id publicUsername handle } tags { name } license { name } stls { id name fileSize } gcodes { id name fileSize } slas { id name fileSize } otherFiles { id name fileSize } downloadPacks { id fileType fileSize } } }",
     );
   });
 
@@ -149,7 +151,7 @@ describe("Printables metadata contract", () => {
     });
   });
 
-  it("sends the exact confirmation mutation variables without auth material", async () => {
+  it("sends the exact confirmation mutation variables with the tab's session", async () => {
     expect(PRINTABLES_LINK_MUTATION).not.toContain("fileId");
     const fetchImpl = vi.fn(async (_input: URL | RequestInfo, _init?: RequestInit) =>
       response({
@@ -166,18 +168,20 @@ describe("Printables metadata contract", () => {
         },
       }),
     );
+    vi.stubGlobal("fetch", fetchImpl);
     await expect(
-      requestPrintablesLinksInExtensionContext({
-        fetchImpl,
+      requestPrintablesLinksInMainWorld({
         endpoint: "https://api.printables.com/graphql/",
         query: PRINTABLES_LINK_MUTATION,
         sourceItemId,
-        selected,
+        groups: selectedGroups(selected),
         maxResponseBytes: 512 * 1024,
       }),
     ).resolves.toMatchObject({ ok: true });
-    const request = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
-    expect(request).toEqual({
+    const init = fetchImpl.mock.calls[0]?.[1];
+    // Printables checks the session for automatic downloads (#767).
+    expect(init?.credentials).toBe("include");
+    expect(JSON.parse(String(init?.body))).toEqual({
       query: PRINTABLES_LINK_MUTATION,
       variables: {
         printId: sourceItemId,
@@ -185,7 +189,7 @@ describe("Printables metadata contract", () => {
         files: selectedGroups(selected),
       },
     });
-    expect(JSON.stringify(fetchImpl.mock.calls[0]?.[1])).not.toContain("secret");
+    expect(JSON.stringify(init?.headers)).not.toMatch(/authorization|cookie/i);
   });
 
   it("maps verified creator, tags, dates, and sanitized description without page JSON-LD", () => {
@@ -272,7 +276,7 @@ describe("Printables metadata contract", () => {
     ).toBe("First paragraph\nSecond paragraph");
   });
 
-  it("fails closed for changed, oversized, deep, duplicate, and invalid-size responses", () => {
+  it("rejects invalid Printables responses at each metadata bound", () => {
     expect(() => parsePrintablesMetadataResponse({ data: {} }, sourceItemId)).toThrow();
     expect(() =>
       parsePrintablesMetadataResponse(
@@ -280,7 +284,7 @@ describe("Printables metadata contract", () => {
           data: {
             print: {
               id: sourceItemId,
-              stls: Array.from({ length: 257 }, (_, index) => ({
+              stls: Array.from({ length: 5001 }, (_, index) => ({
                 id: String(index),
                 name: `${index}.stl`,
               })),
@@ -321,6 +325,169 @@ describe("Printables metadata contract", () => {
         sourceItemId,
       ),
     ).toThrow();
+  });
+
+  /** A set the size of "1300 Miniature People": too many files to send one by one. */
+  const largeModel = (stls: number, downloadPacks: unknown[] = []) => ({
+    data: {
+      print: {
+        id: sourceItemId,
+        name: "Miniature people",
+        stls: Array.from({ length: stls }, (_, index) => ({
+          id: String(index + 1),
+          name: `${index}.stl`,
+          fileSize: 10,
+        })),
+        downloadPacks,
+      },
+    },
+  });
+  const packs = [
+    { id: "802", fileType: "OTHER_FILES", fileSize: 4096 },
+    { id: "801", fileType: "MODEL_FILES", fileSize: 94_029_306 },
+  ];
+  const modelPack = {
+    id: "pack:801",
+    filename: "Model files.zip",
+    fileType: "pack",
+    listedBytes: 94_029_306,
+  };
+
+  it("offers individually searchable files beside large model archives", () => {
+    const { files } = parsePrintablesMetadataResponse(largeModel(1286, packs), sourceItemId);
+
+    expect(files.slice(0, 2)).toEqual([
+      modelPack,
+      { id: "pack:802", filename: "Other files.zip", fileType: "pack", listedBytes: 4096 },
+    ]);
+    expect(files).toHaveLength(1288);
+    expect(files.at(-1)?.filename).toBe("1285.stl");
+  });
+
+  it("leaves out a ZIP larger than the extension can transfer", () => {
+    const { files } = parsePrintablesMetadataResponse(
+      largeModel(1286, [{ id: "802", fileType: "OTHER_FILES", fileSize: 686_125_558 }, packs[1]]),
+      sourceItemId,
+    );
+
+    expect(files.filter((file) => file.fileType === "pack")).toEqual([modelPack]);
+  });
+
+  it("offers the ZIPs beside the files once one import cannot take them all", () => {
+    const { files } = parsePrintablesMetadataResponse(largeModel(65, packs), sourceItemId);
+
+    expect(files).toHaveLength(67);
+    expect(files[0]).toEqual(modelPack);
+  });
+
+  it("lists only the files when one import can take them all", () => {
+    const { files } = parsePrintablesMetadataResponse(largeModel(64, packs), sourceItemId);
+
+    expect(files.map((file) => file.fileType)).toEqual(Array(64).fill("stl"));
+  });
+
+  it("lists large models without packs", async () => {
+    const result = await requestPrintablesMetadataInExtensionContext({
+      fetchImpl: async () => response(largeModel(1286)),
+      endpoint: "https://api.printables.com/graphql/",
+      query: PRINTABLES_METADATA_QUERY,
+      sourceItemId,
+      fixtureVersion: PRINTABLES_METADATA_FIXTURE_VERSION,
+      maxResponseBytes: 512 * 1024,
+    });
+
+    expect(result.ok && result.metadata?.files).toHaveLength(1286);
+  });
+
+  it("accepts a bounded 4588-part Printables collection", () => {
+    const metadata = parsePrintablesMetadataResponse(largeModel(4588, packs), sourceItemId);
+    const files = validatePrintablesMetadataDto(metadata, sourceItemId).files;
+    expect(files).toHaveLength(4590);
+    expect(files.at(-1)?.filename).toBe("4587.stl");
+  });
+
+  it("bounds unrelated arrays independent of published file counts", () => {
+    const { print } = largeModel(1).data;
+    expect(() =>
+      parsePrintablesMetadataResponse(
+        { data: { print: { ...print, tags: Array(4097).fill({ name: "tag" }) } } },
+        sourceItemId,
+      ),
+    ).toThrow("too deep");
+  });
+
+  it("enforces the file total across Printables buckets", () => {
+    const { print } = largeModel(5000).data;
+    expect(() =>
+      parsePrintablesMetadataResponse(
+        { data: { print: { ...print, gcodes: [{ id: "g1", name: "one.gcode" }] } } },
+        sourceItemId,
+      ),
+    ).toThrow("too many Printables files");
+  });
+
+  it("asks Printables for a ZIP by its pack id and takes the answered link", async () => {
+    const fetchImpl = vi.fn(async (_input: URL | RequestInfo, _init?: RequestInit) =>
+      response({
+        data: {
+          getDownloadLink: {
+            ok: true,
+            output: { link: "https://files.printables.com/pack.zip?signature=secret", files: null },
+          },
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchImpl);
+    const page = await requestPrintablesLinksInMainWorld({
+      endpoint: "https://api.printables.com/graphql/",
+      query: PRINTABLES_LINK_MUTATION,
+      sourceItemId,
+      packId: "801",
+      maxResponseBytes: 512 * 1024,
+    });
+
+    const links = printablesLinksFromPage(
+      [{ id: "pack:801", filename: "Model files.zip", fileType: "pack" }],
+      page,
+    );
+
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)).variables).toEqual({
+      printId: sourceItemId,
+      source: "model_detail",
+      fileType: "pack",
+      id: "801",
+    });
+    expect(links).toEqual([
+      { id: "pack:801", url: "https://files.printables.com/pack.zip?signature=secret" },
+    ]);
+  });
+
+  it("refuses a ZIP link outside Printables", () => {
+    expect(() =>
+      printablesLinksFromPage([{ id: "pack:801", filename: "Model files.zip", fileType: "pack" }], {
+        ok: true,
+        payload: {
+          data: {
+            getDownloadLink: { ok: true, output: { link: "https://attacker.example/a.zip" } },
+          },
+        },
+      }),
+    ).toThrow(CaptureFailure);
+  });
+
+  it("downloads a ZIP whose listed size is only a guide", async () => {
+    const file = await downloadPrintablesCandidate(
+      { ...modelPack, fileType: "pack" },
+      "https://files.printables.com/pack.zip",
+      { signal: new AbortController().signal, progress: () => {} },
+      async () => new Response(new Uint8Array(7)),
+    );
+
+    expect([file.filename, file.mediaType, file.file.size]).toEqual([
+      "Model files.zip",
+      "application/zip",
+      7,
+    ]);
   });
 
   it("groups confirmation IDs by provider file type in first-selection order", () => {
@@ -407,7 +574,6 @@ describe("Printables MAIN-world request seams", () => {
   });
 
   it("resolves grouped links only through the confirmation mutation seam", async () => {
-    document.title = "3DBenchy";
     const fetchImpl = vi.fn(async (_input: RequestInfo, _init?: RequestInit) =>
       response({
         data: {
@@ -425,38 +591,36 @@ describe("Printables MAIN-world request seams", () => {
       }),
     );
     vi.stubGlobal("fetch", fetchImpl);
-    const result = await requestPrintablesLinksInMainWorld({
+    const page = await requestPrintablesLinksInMainWorld({
       endpoint: "https://api.printables.com/graphql/",
       query: PRINTABLES_LINK_MUTATION,
       sourceItemId,
       groups: selectedGroups(selected),
       maxResponseBytes: 512 * 1024,
     });
-    expect(result).toMatchObject({
-      ok: true,
-      links: [{ id: "stl-1" }, { id: "mesh-3mf" }, { id: "gcode-1" }],
-    });
+    expect(printablesLinksFromPage(selected, page).map((link) => link.id)).toEqual([
+      "stl-1",
+      "mesh-3mf",
+      "gcode-1",
+    ]);
     const request = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
     expect(request.variables.files).toEqual(selectedGroups(selected));
     expect(JSON.stringify(request)).not.toContain("signature");
   });
 
   it("executes the signed-link seam without module closures", async () => {
+    const payload = {
+      data: {
+        getDownloadLink: {
+          output: {
+            files: [{ id: "stl-1", link: "https://media.printables.com/stl-1?signature=secret" }],
+          },
+        },
+      },
+    };
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        response({
-          data: {
-            getDownloadLink: {
-              output: {
-                files: [
-                  { id: "stl-1", link: "https://media.printables.com/stl-1?signature=secret" },
-                ],
-              },
-            },
-          },
-        }),
-      ),
+      vi.fn(async () => response(payload)),
     );
     const isolated = new Function(
       `return (${requestPrintablesLinksInMainWorld.toString()})`,
@@ -468,7 +632,27 @@ describe("Printables MAIN-world request seams", () => {
       groups: [{ fileType: "stl", ids: ["stl-1"] }],
       maxResponseBytes: 512 * 1024,
     });
-    expect(result).toMatchObject({ ok: true, links: [{ id: "stl-1" }] });
+    expect(result).toEqual({ ok: true, payload });
+  });
+
+  it.each([
+    [401, "auth_required"],
+    [403, "auth_required"],
+    [500, "request_failed"],
+  ] as const)("reports HTTP %i from the link request as %s", async (status, code) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response({}, status)),
+    );
+    await expect(
+      requestPrintablesLinksInMainWorld({
+        endpoint: "https://api.printables.com/graphql/",
+        query: PRINTABLES_LINK_MUTATION,
+        sourceItemId,
+        groups: [{ fileType: "stl", ids: ["stl-1"] }],
+        maxResponseBytes: 512 * 1024,
+      }),
+    ).resolves.toEqual({ ok: false, code });
   });
 
   it("caps streamed downloads with or without Content-Length", async () => {
@@ -490,5 +674,77 @@ describe("Printables MAIN-world request seams", () => {
       }),
     );
     await expect(readBoundedPrintablesResponse(oversized)).rejects.toThrow(/too large/);
+  });
+});
+
+describe("Printables links from the page", () => {
+  const stl = selected.slice(0, 1);
+
+  function failureOf(result: unknown): CaptureFailure {
+    try {
+      printablesLinksFromPage(stl, result);
+    } catch (error) {
+      if (error instanceof CaptureFailure) return error;
+      throw error;
+    }
+    throw new Error("Expected a capture failure");
+  }
+
+  it("asks the user to sign in when Printables refuses the links", () => {
+    // Signed out, Printables answers 200 with ok:false instead of an error (#767).
+    const failure = failureOf({
+      ok: true,
+      payload: { data: { getDownloadLink: { ok: false, errors: [], output: null } } },
+    });
+    expect(failure).toMatchObject({ providerCode: "auth_required", recovery: "sign_in" });
+    expect(failure.message).toBe(
+      "Use Download on the Printables Files tab, then choose the file here. Or sign in to Printables and check again.",
+    );
+    expect(failure.message).not.toMatch(/changed its file response/);
+  });
+
+  it.each(["auth_required", "cors_failure", "response_too_large", "request_failed"] as const)(
+    "keeps the page's %s category",
+    (code) => {
+      expect(failureOf({ ok: false, code }).providerCode).toBe(code);
+    },
+  );
+
+  it.each([
+    ["an unknown page category", { ok: false, code: "<script>" }, "request_failed"],
+    ["a non-object result", "links", "contract_changed"],
+    ["a payload of another shape", { ok: true, payload: { data: {} } }, "contract_changed"],
+  ])("treats %s as untrusted", (_label, result, code) => {
+    expect(failureOf(result).providerCode).toBe(code);
+  });
+
+  it("refuses a link to a host outside Printables", () => {
+    const failure = failureOf({
+      ok: true,
+      payload: {
+        data: {
+          getDownloadLink: {
+            ok: true,
+            output: { files: [{ id: "stl-1", link: "https://attacker.example/stl-1" }] },
+          },
+        },
+      },
+    });
+    expect(failure).toMatchObject({ providerCode: "contract_changed", recovery: "attach_file" });
+  });
+
+  it("refuses a link for a file that was not selected", () => {
+    const failure = failureOf({
+      ok: true,
+      payload: {
+        data: {
+          getDownloadLink: {
+            ok: true,
+            output: { files: [{ id: "other", link: "https://media.printables.com/other" }] },
+          },
+        },
+      },
+    });
+    expect(failure.providerCode).toBe("contract_changed");
   });
 });

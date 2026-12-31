@@ -6,7 +6,7 @@
  *     --base http://localhost:3474 --path "/?c=<folder>&cid=<id>" --child <child-slug>
  *
  * Steps: open a child folder from its card, return through the tree, open it
- * again (warm), browser back, All Models. For each step it reports the API
+ * again (warm), browser back, Library. For each step it reports the API
  * requests by endpoint, exact duplicates, whether the document reloaded, the
  * time until the destination's cards are on screen, and long animation frames.
  * The HTTP cache is disabled (a cold visit), like the motion audit.
@@ -131,10 +131,10 @@ const results = [
     childCard().click(),
   ),
   await step("browser back", args.parent, () => page.goBack()),
-  await step("All Models (breadcrumb)", "All Models", () =>
+  await step("Library (breadcrumb)", "Library", () =>
     page
       .locator(".shell-topbar")
-      .getByRole("button", { name: "All Models", exact: true })
+      .getByRole("button", { name: "Library", exact: true })
       .first()
       .click(),
   ),

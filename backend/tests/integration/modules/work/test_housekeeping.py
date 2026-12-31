@@ -30,7 +30,7 @@ class TestHousekeeping:
     def test_runs_on_a_fixed_quarter_hour_schedule(self) -> None:
         definition = housekeeping.definition()
 
-        assert definition.lane == LaneName.MAINTENANCE
+        assert definition.lane == LaneName.PERIODIC
         assert definition.source is not None
         assert definition.source.cron(None) == "*/15 * * * *"  # type: ignore[attr-defined]
 

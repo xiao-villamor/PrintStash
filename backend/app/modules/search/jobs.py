@@ -47,6 +47,7 @@ from app.db.models import (
     WorkPriority,
 )
 from app.db.session import get_session_factory
+from app.db.stored_ids import stored_id
 from app.modules.search.subjects import (
     caption_of,
     caption_subject,
@@ -209,11 +210,11 @@ def _generation_work(session: Session):
     """Generations whose index is not settled: building, or active but behind."""
     return (
         select(IndexGeneration.id)
-        .join(EmbeddingSpace, EmbeddingSpace.id == IndexGeneration.space_id)
+        .join(EmbeddingSpace, col(EmbeddingSpace.id) == col(IndexGeneration.space_id))
         .where(
             col(IndexGeneration.state).in_(("active", "building")),
             col(EmbeddingSpace.profile).in_(_INDEXED_PROFILES),
-            IndexGeneration.version_token.is_not(None),
+            col(IndexGeneration.version_token).is_not(None),
             col(IndexGeneration.cancel_requested).is_(False),
         )
     )
@@ -237,7 +238,7 @@ class IndexSource:
                 IndexGeneration.state == "active",
                 col(IndexGeneration.phase).notin_(("ready", "verify_failed")),
             )
-            .order_by(IndexGeneration.id)
+            .order_by(col(IndexGeneration.id))
             .limit(8)
         ).all()
         from app.modules.search import generations, visual_sources
@@ -262,8 +263,8 @@ class IndexSource:
             select(IndexGeneration.id)
             .where(
                 col(IndexGeneration.state).in_(("retired", "cancelled", "failed")),
-                IndexGeneration.version_token.is_not(None),
-                IndexGeneration.retain_until <= now,
+                col(IndexGeneration.version_token).is_not(None),
+                col(IndexGeneration.retain_until) <= now,
             )
             .limit(1)
         ).first()
@@ -286,9 +287,9 @@ class IndexSource:
             select(IndexGeneration).where(
                 col(IndexGeneration.id).in_(_generation_work(session)),
                 IndexGeneration.phase == "ready",
-                (IndexGeneration.state == "active")
+                (col(IndexGeneration.state) == "active")
                 | (
-                    (IndexGeneration.state == "building")
+                    (col(IndexGeneration.state) == "building")
                     & col(IndexGeneration.auto_activate).is_(False)
                 ),
             )
@@ -298,7 +299,7 @@ class IndexSource:
             if space.profile in visual_sources.PROFILES:
                 # Views index files, not passages: owed while one lacks its vector.
                 owed = session.exec(
-                    generations.missing(session, generation.id, space).limit(1)
+                    generations.missing(session, stored_id(generation), space).limit(1)
                 ).first()
             else:
                 owed = owed_inputs(session, generation)
@@ -310,22 +311,25 @@ class IndexSource:
         retention = session.exec(
             select(func.min(IndexGeneration.retain_until)).where(
                 col(IndexGeneration.state).in_(("retired", "cancelled", "failed")),
-                IndexGeneration.version_token.is_not(None),
-                IndexGeneration.retain_until > now,
+                col(IndexGeneration.version_token).is_not(None),
+                col(IndexGeneration.retain_until) > now,
             )
         ).first()
         retry = session.exec(
             select(func.min(SearchIndexFailure.retry_after))
             .join(
                 IndexGeneration,
-                IndexGeneration.id == SearchIndexFailure.generation_id,
+                col(IndexGeneration.id) == col(SearchIndexFailure.generation_id),
             )
-            .join(SearchPassage, SearchPassage.id == SearchIndexFailure.passage_id)
+            .join(
+                SearchPassage,
+                col(SearchPassage.id) == col(SearchIndexFailure.passage_id),
+            )
             .where(
                 IndexGeneration.state == "active",
                 IndexGeneration.phase == "backfill",
                 SearchIndexFailure.state == "retry",
-                SearchIndexFailure.retry_after > now,
+                col(SearchIndexFailure.retry_after) > now,
                 SearchIndexFailure.input_hash == SearchPassage.content_hash,
             )
         ).first()
@@ -446,7 +450,7 @@ def _cancel_generation(session: Session, subject: str) -> None:
     if row is None or row.state != "building" or row.version_token is None:
         return
     try:
-        generations.cancel(session, row.id, row.version_token)  # type: ignore[arg-type]
+        generations.cancel(session, stored_id(row), row.version_token)
     except OperationError:
         session.rollback()
 
@@ -516,16 +520,16 @@ def _caption_due(now: datetime):
     from sqlalchemy import or_
 
     return (
-        (SubjectCaption.state == "generated")
-        & (SubjectCaption.attempts < 3)
+        (col(SubjectCaption.state) == "generated")
+        & (col(SubjectCaption.attempts) < 3)
         & or_(
-            SubjectCaption.phase == "pending",
-            (SubjectCaption.phase == "running")
-            & (SubjectCaption.lease_expires_at < now),
+            col(SubjectCaption.phase) == "pending",
+            (col(SubjectCaption.phase) == "running")
+            & (col(SubjectCaption.lease_expires_at) < now),
         )
         & or_(
-            SubjectCaption.retry_after.is_(None),
-            SubjectCaption.retry_after <= now,
+            col(SubjectCaption.retry_after).is_(None),
+            col(SubjectCaption.retry_after) <= now,
         )
     )
 
@@ -555,7 +559,7 @@ class CaptionSource:
             select(func.min(SubjectCaption.retry_after)).where(
                 SubjectCaption.state == "generated",
                 SubjectCaption.attempts < 3,
-                SubjectCaption.retry_after > now,
+                col(SubjectCaption.retry_after) > now,
             )
         ).first()
         return ensure_utc(later) if later is not None else None

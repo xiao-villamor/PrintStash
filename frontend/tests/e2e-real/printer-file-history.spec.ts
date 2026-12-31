@@ -1,11 +1,160 @@
 /** Printer inventory and history through the real backend and a loopback Moonraker emulator. */
-import type { PrinterRead, PrintJobRead } from "@/types";
+import { once } from "node:events";
+import { createServer, request as httpRequest } from "node:http";
+import { connect, type Socket } from "node:net";
+import type { PrinterFileRead, PrinterRead, PrintJobRead } from "@/types";
 import { expect, test } from "./helpers";
 import { collapseNavigationSidebar, gcodeFor } from "./util";
 
 const emulator = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? "7530"}`;
 
 test.describe("printer Files and Jobs", () => {
+  test("protects the confirmed file selection", { tag: "@pr-smoke" }, async ({ page }) => {
+    let inventory = [{ path: "confirmed.gcode", size: 15 }];
+    const deletes: string[] = [];
+    const printer = createServer((request, response) => {
+      if (request.method === "DELETE") {
+        deletes.push(request.url ?? "");
+        response.writeHead(404).end();
+        return;
+      }
+      if (request.url !== "/server/files/list?root=gcodes") {
+        const { method, headers } = request;
+        const answer = httpRequest(new URL(request.url ?? "/", emulator), { method, headers });
+        answer.on("response", (reply) => {
+          response.writeHead(reply.statusCode ?? 502, reply.headers);
+          reply.pipe(response);
+        });
+        answer.on("error", () => response.destroy());
+        request.pipe(answer);
+        return;
+      }
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify({ result: inventory }));
+    });
+    const emulatorStatus = new Set<Socket>();
+    printer.on("upgrade", (request, socket: Socket, head) => {
+      const { hostname, port } = new URL(emulator);
+      const upstream = connect(Number(port), hostname);
+      const sent = request.rawHeaders.flatMap((name, index, all) =>
+        index % 2 === 0 ? [`${name}: ${all[index + 1]}`] : [],
+      );
+      upstream.write([`GET ${request.url} HTTP/1.1`, ...sent, "", ""].join("\r\n"));
+      upstream.write(head);
+      for (const end of [socket, upstream]) {
+        emulatorStatus.add(end);
+        end.on("error", () => end.destroy());
+      }
+      socket.pipe(upstream).pipe(socket);
+    });
+    printer.listen(0, "127.0.0.1");
+    await once(printer, "listening");
+    let api: string | undefined;
+    try {
+      const address = printer.address();
+      if (!(address instanceof Object)) throw new Error("Missing printer port");
+      const registered = await page.request.post("/api/v1/printers", {
+        data: {
+          name: `Inventory ${Date.now()}`,
+          provider: "moonraker",
+          moonraker_url: `http://127.0.0.1:${address.port}`,
+        },
+      });
+      expect(registered.status()).toBe(201);
+      const { id }: PrinterRead = await registered.json();
+      api = `/api/v1/printers/${id}`;
+      const syncPath = `${api}/files/sync`;
+      const initial = await page.request.post(syncPath);
+      expect(initial.status()).toBe(200);
+      const [confirmed] = await initial.json();
+
+      function readInventory() {
+        return page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === `${api}/files` &&
+            response.request().method() === "GET",
+        );
+      }
+
+      const [opened] = await Promise.all([readInventory(), page.goto(`/printers/${id}?tab=files`)]);
+      expect(opened.status()).toBe(200);
+      expect(await opened.json()).toEqual([confirmed]);
+      await collapseNavigationSidebar(page);
+      const files = page.getByRole("table", { name: "Printer files" });
+      const previous = files.getByRole("row", { name: /confirmed\.gcode/ });
+      const replacement = files.getByRole("row", { name: /replacement\.gcode/ });
+      await expect(previous).toBeVisible();
+
+      async function sync() {
+        const receipt = page.waitForResponse(
+          (response) => response.url().endsWith(syncPath) && response.request().method() === "POST",
+        );
+        await page.getByRole("button", { name: "Sync printer files" }).click();
+        return receipt;
+      }
+      inventory = [
+        { path: "replacement.gcode", size: 21 },
+        { path: "/replacement.gcode", size: 42 },
+      ];
+      const rejected = await sync();
+      expect(rejected.status()).toBe(502);
+      expect((await rejected.json()).detail).toBe("provider_invalid_response");
+      await expect(
+        page.getByText("The provider sent an invalid response.", { exact: false }),
+      ).toBeVisible();
+      await expect(previous).toBeVisible();
+      await expect(replacement).toHaveCount(0);
+      const [reloaded] = await Promise.all([readInventory(), page.reload()]);
+      expect(reloaded.status()).toBe(200);
+      expect(await reloaded.json()).toEqual([confirmed]);
+      await expect(previous).toBeVisible();
+      await expect(replacement).toHaveCount(0);
+      const stored = await page.request.get(`${api}/files`);
+      expect(stored.status()).toBe(200);
+      expect((await stored.json()).map((file: PrinterFileRead) => file.id)).toEqual([confirmed.id]);
+
+      await expect(previous.getByRole("button", { name: "confirmed.gcode" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      const inspector = page.getByRole("complementary", { name: "Selected file" });
+      await inspector.getByRole("button", { name: "Delete", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Delete printer file?" });
+      await expect(dialog.getByText("confirmed.gcode", { exact: false })).toBeVisible();
+
+      inventory = [];
+      expect((await page.request.post(syncPath)).status()).toBe(200);
+      inventory = [{ path: "replacement.gcode", size: 42 }];
+      const refreshed = await page.request.post(syncPath);
+      expect(refreshed.status()).toBe(200);
+      const [current] = await refreshed.json();
+      expect(current.delete_etag).not.toBe(confirmed.delete_etag);
+      const deletion = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`${api}/files/${confirmed.id}`) &&
+          response.request().method() === "DELETE",
+      );
+      await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+      const refused = await deletion;
+      expect(refused.request().headers()["if-match"]).toBe(confirmed.delete_etag);
+      expect(refused.status()).toBe(current.id === confirmed.id ? 412 : 404);
+      expect(deletes).toEqual([]);
+      expect(await (await page.request.get(`${api}/files`)).json()).toEqual([current]);
+
+      expect((await sync()).status()).toBe(200);
+      await expect(replacement).toBeVisible();
+      await expect(previous).toHaveCount(0);
+    } finally {
+      try {
+        if (api) await page.request.delete(api);
+      } finally {
+        printer.closeAllConnections();
+        for (const socket of emulatorStatus) socket.destroy();
+        await new Promise<void>((resolve) => printer.close(() => resolve()));
+      }
+    }
+  });
+
   test("follows a file from its printer folder into print history", async ({
     page,
     request,
@@ -67,7 +216,7 @@ test.describe("printer Files and Jobs", () => {
           },
         });
         expect(sent.ok()).toBe(true);
-        expect((await sent.json()).result.item.path).toBe(path);
+        expect((await sent.json()).item.path).toBe(path);
       }
 
       // ── Browse deeper folders, search, then remove an actual remote file ──
@@ -97,6 +246,23 @@ test.describe("printer Files and Jobs", () => {
         "href",
         `/models/${modelId}`,
       );
+      const explorer = page.getByRole("region", { name: "Printer files" });
+      const unusedWidth = await explorer.evaluate((element) => {
+        const container = element.parentElement;
+        if (!container) throw new Error("The explorer must have a container");
+        return container.clientWidth - element.getBoundingClientRect().width;
+      });
+      expect(unusedWidth).toBeLessThanOrEqual(1);
+      const originalFilename = fileInspector.getByText("Original filename", { exact: true });
+      await expect(originalFilename).toBeVisible();
+      const [label, value] = await fileInspector
+        .locator("dl > div")
+        .first()
+        .locator("dt, dd")
+        .all();
+      const [labelBox, valueBox] = await Promise.all([label.boundingBox(), value.boundingBox()]);
+      if (!labelBox || !valueBox) throw new Error("File facts must be visible");
+      expect(valueBox.x - labelBox.x - labelBox.width).toBeLessThanOrEqual(16);
       const syncReceipt = page.waitForResponse(
         (response) =>
           response.url().endsWith(`${api}/files/sync`) && response.request().method() === "POST",

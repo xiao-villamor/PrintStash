@@ -1,4 +1,5 @@
 /** Static locale authoring stays deterministic, complete, and safe to rerun. */
+// @vitest-environment node
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,6 +64,19 @@ describe("locale authoring", () => {
     expect(readFileSync(join(root, "src/locales/registry.ts"), "utf8")).toContain(
       'fr: { name: "Français", direction: "rtl" },',
     );
+  });
+
+  it("drafts the messages a feature loads on demand", () => {
+    const root = fixture();
+    const messages = join(root, "src/features/printers/observed/messages");
+    mkdirSync(messages, { recursive: true });
+    writeFileSync(join(messages, "en.json"), JSON.stringify({ finish: "Finishes {when}" }));
+
+    scaffoldLocale({ rootDir: root, locale: "fr", name: "Français", direction: "ltr" });
+
+    expect(JSON.parse(readFileSync(join(messages, "fr.json"), "utf8"))).toEqual({
+      finish: "TODO(fr): Finishes {when}",
+    });
   });
 
   it("canonicalizes a BCP 47 language tag", () => {

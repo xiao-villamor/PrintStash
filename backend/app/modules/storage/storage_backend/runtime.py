@@ -14,6 +14,11 @@ from .s3 import S3StorageBackend
 
 logger = get_logger(__name__)
 
+
+class StorageBackendNotBound(RuntimeError):
+    """Storage was requested before the composition root bound an adapter."""
+
+
 # ---------------------------------------------------------------------------
 # Module-level backend singleton
 # ---------------------------------------------------------------------------
@@ -48,7 +53,7 @@ def get_bound_backend() -> StorageBackend:
     validate, and bind an adapter before any consumer accesses storage.
     """
     if _backend is None:
-        raise RuntimeError(
+        raise StorageBackendNotBound(
             "storage_backend_not_bound: bind a configured backend before use"
         )
     return _backend

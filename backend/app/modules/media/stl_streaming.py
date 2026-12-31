@@ -15,6 +15,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from app.core.cancellation import checkpoint
 from app.core.logging import get_logger
@@ -28,7 +29,7 @@ logger = get_logger(__name__)
 _WORKER_VERSION = 1
 _MAX_RENDER_DIMENSION = 2048
 _MAX_MANIFEST_BYTES = 16 * 1024
-_MAX_PNG_BYTES = 8 * 1024 * 1024
+_MAX_IMAGE_BYTES = 8 * 1024 * 1024
 _DEFAULT_MAX_TRIANGLES = 20_000_000
 _DEFAULT_MAX_SOURCE_BYTES = 1 << 30
 _DEFAULT_MAX_CANDIDATES = 20_000_000
@@ -84,7 +85,7 @@ class STLStreamingLimits:
 class STLStreamingResult:
     """A complete preview and exact metadata from the streamed source."""
 
-    png: bytes
+    image: bytes
     bounds_min: tuple[float, float, float]
     bounds_max: tuple[float, float, float]
     triangle_count: int
@@ -185,6 +186,7 @@ def _decode_result(
     width: int,
     height: int,
     limits: STLStreamingLimits,
+    output_format: Literal["PNG", "WEBP"] = "PNG",
 ) -> STLStreamingResult | None:
     try:
         with manifest_path.open("rb") as manifest_file:
@@ -201,17 +203,30 @@ def _decode_result(
         if manifest["raster_candidates"] > limits.max_candidates:
             return None
         with output.open("rb") as output_file:
-            data = output_file.read(_MAX_PNG_BYTES + 1)
-        if len(data) > _MAX_PNG_BYTES:
+            data = output_file.read(_MAX_IMAGE_BYTES + 1)
+        if len(data) > _MAX_IMAGE_BYTES:
             return None
-        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        if output_format == "WEBP":
+            # Pillow accepts some trailing bytes after the RIFF payload.
+            if (
+                data[:4] != b"RIFF"
+                or data[8:12] != b"WEBP"
+                or int.from_bytes(data[4:8], "little") + 8 != len(data)
+            ):
+                return None
+        elif output_format != "PNG" or not data.startswith(b"\x89PNG\r\n\x1a\n"):
             return None
         from PIL import Image
 
-        with Image.open(io.BytesIO(data)) as image:
-            if image.format != "PNG" or image.size != (width, height):
+        with Image.open(io.BytesIO(data), formats=[output_format]) as image:
+            if image.format != output_format or image.size != (width, height):
                 return None
-            image.verify()
+            if output_format == "WEBP":
+                if getattr(image, "n_frames", 1) != 1:
+                    return None
+                image.load()
+            else:
+                image.verify()
         # `_valid_manifest` ran first and returned early unless both bounds are
         # three-element lists of finite, non-bool numbers, so re-checking the type
         # here could only ever add a branch nothing reaches.
@@ -228,7 +243,7 @@ def _decode_result(
             float(upper_values[2]),
         )
         return STLStreamingResult(
-            png=data,
+            image=data,
             bounds_min=lower,
             bounds_max=upper,
             triangle_count=int(manifest["triangle_count"]),
@@ -249,12 +264,15 @@ def render_stl_preview_isolated(
     height: int = 480,
     limits: STLStreamingLimits | None = None,
     measurements: STLMeasurements | None = None,
+    output_format: Literal["PNG", "WEBP"] = "PNG",
 ) -> STLStreamingResult | None:
     """Render *path* in a disposable worker with bounded memory and CPU.
 
     An outer native worker may reuse its exact scan for the render pass. That
     hint remains in-process; standalone callers retain the original two passes.
     """
+    if output_format not in ("PNG", "WEBP"):
+        raise ValueError("invalid_thumbnail_format")
     in_worker = os.environ.get(WORKER_MARKER) == str(os.getpid())
     if measurements is not None and not in_worker:
         raise ValueError("measurements require an owned worker")
@@ -310,7 +328,9 @@ def render_stl_preview_isolated(
         else estimate_sources(
             capacity,
             (MeshSource(path, "stl"),),
-            work=RasterWork(int(width), int(height), 1, RasterCodec.PNG),
+            work=RasterWork(
+                int(width), int(height), 1, RasterCodec(output_format.lower())
+            ),
         )
     )
     with (
@@ -318,7 +338,7 @@ def render_stl_preview_isolated(
         tempfile.TemporaryDirectory(prefix="printstash-mesh-") as temporary,
     ):
         root = Path(temporary)
-        output = root / "preview.png.part"
+        output = root / "preview.part"
         manifest = root / "result.json"
         arguments = [
             str(path.absolute()),
@@ -327,6 +347,8 @@ def render_stl_preview_isolated(
             str(int(width)),
             str(int(height)),
             *worker_limits.as_worker_args(expected_parent_pid=os.getpid()),
+            "--output-format",
+            output_format,
             "--preview-look",
             appearance.look.value,
             "--floor-grid" if appearance.floor_grid else "--no-floor-grid",
@@ -345,6 +367,7 @@ def render_stl_preview_isolated(
                 width=int(width),
                 height=int(height),
                 limits=worker_limits,
+                output_format=output_format,
             )
         try:
             supervised = supervise_result(
@@ -370,6 +393,7 @@ def render_stl_preview_isolated(
             width=int(width),
             height=int(height),
             limits=worker_limits,
+            output_format=output_format,
         )
         if result is None:
             logger.warning(

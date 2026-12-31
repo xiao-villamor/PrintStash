@@ -1,6 +1,7 @@
 /** A Library history entry owns its nested reading offsets for one session. */
 import "@testing-library/jest-dom/vitest";
 import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useLocation } from "@tanstack/react-router";
 import { Link } from "@/lib/link";
 import { useRouter } from "@/lib/navigation";
@@ -14,7 +15,7 @@ import {
   type LibraryLayout,
 } from "../navigation-state";
 import { getSessionVersion } from "@/lib/session-transport";
-import { useLibraryReadingPosition } from "../reading-position";
+import { libraryReadingSelector, useLibraryReadingPosition } from "../reading-position";
 import { useCollectionChildren } from "@/lib/queries";
 import { queryKeys } from "@/lib/query-client";
 import { aCollectionNode } from "@/test-support/factories";
@@ -34,6 +35,26 @@ function Library({ layout }: { layout: LibraryLayout }) {
         <Link href="/detail">Open Model</Link>
       </div>
     </main>
+  );
+}
+function PagedLibrary() {
+  const entry = useLibraryEntry("/?type=all", true);
+  const main = useRef<HTMLElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [pages, setPages] = useState(1);
+  useLibraryReadingPosition(entry, "grid", main, list, true, {
+    ready: true,
+    models: { count: pages, more: true, pending: false, failed: false, next: () => {} },
+    folders: { count: 1, more: false, pending: false, failed: false, next: () => {} },
+  });
+  return (
+    <>
+      {/* Outside main: a click inside it is an anchor capture of its own. */}
+      <button onClick={() => setPages((count) => count + 1)}>Load more</button>
+      <main ref={main} aria-label="Library">
+        <div ref={list} role="region" aria-label="Rows" />
+      </main>
+    </>
   );
 }
 function Detail() {
@@ -83,6 +104,20 @@ describe("Library reading position", () => {
       expect(screen.getByRole("region", { name: "Rows" }).scrollTop).toBe(510);
     },
   );
+
+  it("does not scan for an anchor when a page is appended", () => {
+    renderApp(<PagedLibrary />);
+    const main = screen.getByRole("main");
+    main.scrollTop = 240;
+    fireEvent.scroll(main);
+    const scan = vi.spyOn(main, "querySelectorAll");
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+
+    expect(scan).not.toHaveBeenCalledWith(libraryReadingSelector());
+    scan.mockRestore();
+  });
 
   it("rejects late scroll writes from a retired private view", () => {
     renderApp(<Browser />);
@@ -259,6 +294,22 @@ describe("Explicit Library refresh", () => {
     expect(screen.getByLabelText("Loaded pages")).toHaveTextContent("1");
   });
 
+  it("keeps the place a reader scrolled to while the pages were replaced", async () => {
+    const response = Promise.withResolvers<void>();
+    renderApp(<RefreshLibrary replace={() => response.promise} />);
+    const main = screen.getByRole("main");
+    main.scrollTop = 240;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+    // The displayed pages stay mounted during the re-read; the reader moves on.
+    fireEvent.wheel(main, { deltaY: 400 });
+    main.scrollTop = 640;
+    await act(async () => response.resolve());
+
+    expect(screen.getByLabelText("Reading status")).toHaveTextContent("ready");
+    expect(main.scrollTop).toBe(640);
+  });
+
   it("resets reading position when refresh replacement rejects", async () => {
     const response = Promise.withResolvers<void>();
     renderApp(<RefreshLibrary replace={() => response.promise} />);
@@ -276,10 +327,12 @@ function FavoriteRemoval({
   confirmed,
   displayed,
   duplicateLink = false,
+  portaled = false,
 }: {
   confirmed: Promise<void>;
   displayed: Promise<void>;
   duplicateLink?: boolean;
+  portaled?: boolean;
 }) {
   const entry = useLibraryEntry("/?favorites=true", true);
   const main = useRef<HTMLElement>(null);
@@ -299,6 +352,7 @@ function FavoriteRemoval({
     await displayed;
     setRemoved(true);
   }
+  const unstar = <button onClick={() => void remove()}>Unstar</button>;
   return (
     <main ref={main}>
       <output>{phase}</output>
@@ -317,7 +371,7 @@ function FavoriteRemoval({
               Open removed
             </a>
           )}
-          <button onClick={() => void remove()}>Unstar</button>
+          {portaled ? createPortal(unstar, document.body) : unstar}
         </article>
       )}
       <article>
@@ -333,6 +387,14 @@ describe("Confirmed favorite reading position", () => {
   afterEach(() => vi.restoreAllMocks());
   it.each([
     { label: "active", retire: false, queuedScroll: false, duplicateLink: false, expected: 0 },
+    {
+      label: "card with a portaled context menu",
+      retire: false,
+      queuedScroll: false,
+      duplicateLink: false,
+      portaled: true,
+      expected: 0,
+    },
     {
       label: "card with a second Open link",
       retire: false,
@@ -350,7 +412,7 @@ describe("Confirmed favorite reading position", () => {
     { label: "retired", retire: true, queuedScroll: false, duplicateLink: false, expected: 100 },
   ])(
     "applies the promoted anchor only for the $label session after DOM removal",
-    async ({ retire, queuedScroll, duplicateLink, expected }) => {
+    async ({ retire, queuedScroll, duplicateLink, portaled, expected }) => {
       const confirmed = Promise.withResolvers<void>();
       const displayed = Promise.withResolvers<void>();
       renderApp(
@@ -358,6 +420,7 @@ describe("Confirmed favorite reading position", () => {
           confirmed={confirmed.promise}
           displayed={displayed.promise}
           duplicateLink={duplicateLink}
+          portaled={portaled}
         />,
       );
       const main = screen.getByRole("main");
@@ -376,6 +439,7 @@ describe("Confirmed favorite reading position", () => {
       );
       main.scrollTop = 100;
       fireEvent.scroll(main);
+      if (portaled) fireEvent.contextMenu(removed);
       fireEvent.click(screen.getByRole("button", { name: "Unstar" }));
       if (retire) act(() => clearLogin());
       await act(async () => confirmed.resolve());

@@ -28,7 +28,8 @@ from app.db.models import (
 )
 from app.modules.derivatives import jobs as derivative_jobs
 from app.modules.derivatives import kinds, producers
-from app.modules.derivatives.source import DerivativeSource, subject_key
+from app.modules.derivatives.kinds import subject_key
+from app.modules.derivatives.source import DerivativeSource
 from app.modules.work.contracts import PassSubmission
 from tests.factories import content
 from tests.integration.api.v1._ingest_assertions import drain_work
@@ -169,7 +170,7 @@ class TestDerivation:
         def crash(*_args, **_kwargs):
             raise RuntimeError("renderer segfaulted")
 
-        monkeypatch.setattr(producers.mesh_isolation, "generate", crash)
+        monkeypatch.setattr(producers.mesh.mesh_isolation, "generate", crash)
 
         work.nudge(JobKind.DERIVATIVES_MESH)
         drain_work()
@@ -504,13 +505,23 @@ class TestRetry:
 class TestProducerAdmission:
     @pytest.mark.parametrize("definition", list(DEFINITIONS))
     def test_a_disable_after_step_admission_settles_orphaned_attempts(
-        self, db_session, make_model, make_file, make_derivative, make_job, definition
+        self,
+        request,
+        db_session,
+        make_model,
+        make_file,
+        make_derivative,
+        make_job,
+        definition,
     ):
         from app.db.models import WorkPriority
         from app.modules.derivatives import policy
         from app.modules.derivatives.kinds import group
         from app.modules.work.runner import ExecutionContext
 
+        if definition is JobKind.DERIVATIVES_VIEWER_MESH:
+            # The group owes viewer meshes only where the encoder is installed.
+            request.getfixturevalue("native_viewer_mesh")
         artifact = make_file(
             make_model(),
             filename={
@@ -519,12 +530,16 @@ class TestProducerAdmission:
                 JobKind.DERIVATIVES_GCODE: "part.bgcode",
                 JobKind.DERIVATIVES_TOOLPATH: "part.bgcode",
                 JobKind.DERIVATIVES_VIEWER_STL: "part.3mf",
+                JobKind.DERIVATIVES_VIEWER_MESH: "part.stl",
                 JobKind.DERIVATIVES_PLATES: "part.3mf",
                 JobKind.DERIVATIVES_PROJECT_PROFILE: "part.3mf",
+                JobKind.DERIVATIVES_CANONICAL_3MF: "part.stl",
+                JobKind.DERIVATIVES_PROJECT_CONVERSION: "part.3mf",
             }[definition],
-            viewer_requested_at=utcnow()
-            if definition is JobKind.DERIVATIVES_VIEWER_STL
-            else None,
+            # An on-demand group derives only for a requested Artifact.
+            **(
+                {group(definition).demand: utcnow()} if group(definition).demand else {}
+            ),
         )
         derivative_group = group(definition)
         rows = [

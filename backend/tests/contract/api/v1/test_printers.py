@@ -184,9 +184,9 @@ class TestDiagnostics:
             assert resp.status_code == 200
             body = resp.json()
             assert body["ok"] is True
-            assert body["support_level"] == "stable"
             assert [check["name"] for check in body["checks"]] == [
                 "configuration",
+                "address",
                 "provider_info",
                 "live_status",
             ]

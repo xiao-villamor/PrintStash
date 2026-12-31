@@ -37,11 +37,18 @@ describe("PreviewAppearanceSettings", () => {
     expect(view.requestsWithMethod("PUT")).toHaveLength(0);
   });
 
+  it.each(["Sage", "Clay", "Plum"])("offers a %s preview swatch", (colour) => {
+    renderSettings();
+    const swatch = screen.getByRole("radio", { name: colour });
+    fireEvent.click(swatch);
+    expect(swatch).toBeChecked();
+  });
+
   it("saves the look once, when applied", async () => {
     const view = renderSettings();
     fireEvent.click(screen.getByRole("radio", { name: "Sand" }));
     fireEvent.click(screen.getByRole("radio", { name: "Graphite" }));
-    fireEvent.click(screen.getByRole("button", { name: "Apply look" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(view.requestsWithMethod("PUT")).toHaveLength(1));
     expect(JSON.parse(view.requestsWithMethod("PUT")[0]!.body)).toEqual({
@@ -57,6 +64,6 @@ describe("PreviewAppearanceSettings", () => {
 
     expect(screen.getByRole("radio", { name: "Sky" })).toBeChecked();
     expect(screen.queryByText(/Not applied yet/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Apply look" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 });

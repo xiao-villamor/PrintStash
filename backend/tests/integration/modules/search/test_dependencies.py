@@ -9,12 +9,13 @@ restoring them changes the path again, and a corrupt parent cycle ends.
 
 from __future__ import annotations
 
-from printstash_core.search.passages import SearchSubject, SubjectType
+from printstash_core.search.passages import MAX_FIELD_ITEMS, SearchSubject, SubjectType
 from sqlalchemy import event
 from sqlmodel import Session
 
 from app.db.projections import ContentSource
 from app.modules.search.dependencies import extraction_dependencies
+from tests.factories.manufacturing import build_multipart_model_choice
 
 
 def _collections(sources: set[ContentSource]) -> set[int]:
@@ -91,3 +92,48 @@ class TestCollectionAncestors:
             return len(seen)
 
         assert reads(5) == reads(1)
+
+    def test_successive_subjects_walk_their_own_ancestors(
+        self, db_session: Session, make_collection, make_model
+    ) -> None:
+        workshop = make_collection("Workshop")
+        tools = make_collection("Tools", parent=workshop)
+        toys = make_collection("Toys")
+        tool = make_model("Clamp", collection=tools)
+        toy = make_model("Dragon", collection=toys)
+
+        walked = [
+            _collections(
+                extraction_dependencies(
+                    db_session, SearchSubject(SubjectType.MODEL, model.id)
+                )
+            )
+            for model in (tool, toy)
+        ]
+
+        assert walked == [{workshop.id, tools.id}, {toys.id}]
+
+
+class TestExtractionDependencies:
+    def test_limits_members_in_part_choice_order(
+        self, db_session, make_multipart_model, make_multipart_part, make_model
+    ):
+        assembly = make_multipart_model()
+        first = make_multipart_part(assembly, "Base")
+        second = make_multipart_part(assembly, "Lid", sort_order=1)
+        base = make_model("Base")
+        included = make_model("First lid")
+        excluded = make_model("Second lid")
+        build_multipart_model_choice(db_session, second, excluded, sort_order=1)
+        build_multipart_model_choice(db_session, second, included, sort_order=0)
+        for index in range(MAX_FIELD_ITEMS):
+            build_multipart_model_choice(db_session, first, base, sort_order=index)
+
+        sources = extraction_dependencies(
+            db_session, SearchSubject(SubjectType.MULTIPART_MODEL, assembly.id)
+        )
+
+        assert {source.id for source in sources if source.kind == "model"} == {
+            base.id,
+            included.id,
+        }

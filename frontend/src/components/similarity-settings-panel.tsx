@@ -1,14 +1,16 @@
+import { CircleAlert } from "lucide-react";
+import { SettingsSwitch } from "@/components/settings-card";
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { History, ScanSearch, SlidersHorizontal } from "lucide-react";
 
 import { CollectionPicker } from "@/components/collection-picker";
+import { formatDateTime } from "@/components/settings/settings-format";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
-import { currentLocale, uiText } from "@/lib/locale";
+import { Input, inputClasses } from "@/components/ui/input";
+import { uiText } from "@/lib/locale";
 import {
   similarityHistoryOptions,
   similarityModelChoicesOptions,
@@ -18,6 +20,7 @@ import {
   useSimilarityCommands,
 } from "@/lib/queries/similarity";
 import { getSessionVersion } from "@/lib/session-transport";
+import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { useI18n } from "@/lib/i18n";
 import { evidenceLabel, isSimilarityRunActive } from "@/lib/similarity";
 import { listTasks, trackSimilarityRun } from "@/lib/task-center";
@@ -49,7 +52,7 @@ function SettingsForm({ initial, readOnly }: { initial: SimilaritySettings; read
   return (
     <form
       aria-label={t("similarity.title")}
-      className="space-y-4 p-4 sm:p-5"
+      className="@container/analysis space-y-4 p-4 sm:p-5"
       onSubmit={(event) => {
         event.preventDefault();
         const session = getSessionVersion();
@@ -73,34 +76,36 @@ function SettingsForm({ initial, readOnly }: { initial: SimilaritySettings; read
       }}
     >
       <fieldset disabled={save.isPending || readOnly} className="space-y-4">
-        <div className="grid gap-4 lg:grid-cols-2 lg:gap-8">
+        <div className="grid gap-4 @min-[40rem]/analysis:grid-cols-2 @min-[40rem]/analysis:gap-8">
           <div className="space-y-3">
-            <label className="flex items-center gap-2 text-sm font-medium">
-              <Checkbox
-                ariaLabel={t("similarity.enable")}
+            <div className="flex items-center justify-between gap-3 text-sm font-medium">
+              <span>{t("similarity.enable")}</span>
+              <SettingsSwitch
+                label={t("similarity.enable")}
                 checked={draft.enabled}
                 onChange={(enabled) => setDraft({ ...draft, enabled })}
               />
-              {t("similarity.enable")}
-            </label>
+            </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
               {t("similarity.localHelp")}
             </p>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                ariaLabel={t("similarity.onIngest")}
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span>{t("similarity.onIngest")}</span>
+              <SettingsSwitch
+                label={t("similarity.onIngest")}
                 checked={draft.fingerprint_on_ingest}
                 onChange={(fingerprint_on_ingest) => setDraft({ ...draft, fingerprint_on_ingest })}
               />
-              {t("similarity.onIngest")}
-            </label>
+            </div>
           </div>
           <div className="space-y-2">
-            <label className="block space-y-2 text-sm">
-              {t("similarity.threshold")}{" "}
-              <output className="font-mono tabular-nums">
-                {Math.round(draft.minimum_confidence * 100)}%
-              </output>
+            <label className="field-label">
+              <span>
+                {t("similarity.threshold")}{" "}
+                <output className="font-mono tabular-nums">
+                  {Math.round(draft.minimum_confidence * 100)}%
+                </output>
+              </span>
               <input
                 aria-label={t("similarity.threshold")}
                 type="range"
@@ -123,7 +128,7 @@ function SettingsForm({ initial, readOnly }: { initial: SimilaritySettings; read
                 {t("similarity.previewError")}
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
                   onClick={() => void preview.refetch()}
                 >
@@ -133,11 +138,9 @@ function SettingsForm({ initial, readOnly }: { initial: SimilaritySettings; read
             )}
           </div>
         </div>
-        <details className="border-t border-border pt-3">
-          <summary className="cursor-action text-sm font-medium">
-            {t("similarity.advanced")}
-          </summary>
-          <div className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+        <section className="border-t border-border pt-3">
+          <h4 className="text-sm font-medium text-foreground">{t("similarity.advanced")}</h4>
+          <div className="mt-3 grid gap-x-6 gap-y-3 @min-[40rem]/analysis:grid-cols-2">
             <label className="flex items-center justify-between gap-3 text-sm">
               {t("similarity.triangleCap")}
               <Input
@@ -196,7 +199,7 @@ function SettingsForm({ initial, readOnly }: { initial: SimilaritySettings; read
             {t("similarity.classOverrides")}
           </label>
           {overrides && (
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div className="mt-3 grid gap-3 @min-[40rem]/analysis:grid-cols-2">
               {EVIDENCE_CLASSES.map((key) => (
                 <label key={key} className="flex items-center justify-between gap-3 text-sm">
                   <span>
@@ -237,11 +240,13 @@ function SettingsForm({ initial, readOnly }: { initial: SimilaritySettings; read
             />
             {t("similarity.embeddings")}
           </label>
-        </details>
+        </section>
       </fieldset>
-      <Button size="sm" type="submit" loading={save.isPending} disabled={readOnly}>
-        {t("similarity.save")}
-      </Button>
+      <div className="settings-card-foot">
+        <Button size="sm" type="submit" loading={save.isPending} disabled={readOnly}>
+          {t("Save")}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -280,8 +285,14 @@ export function SimilaritySettingsPanel({
   const modelChoices = useQuery(
     similarityModelChoicesOptions(debouncedQuery, modelOffset, scope.kind === "models"),
   );
-  const sources = useQuery(similaritySourcesOptions());
-  const availableSources = sources.data?.kind === "enabled" ? sources.data.items : [];
+  const config = useQuery({ ...vaultConfigOptions(), enabled: view === "scan" });
+  const sourcesEnabled = config.data?.external_libraries_enabled === true && !config.isError;
+  const sources = useQuery({
+    ...similaritySourcesOptions(),
+    enabled: view === "scan" && sourcesEnabled,
+  });
+  const availableSources =
+    sourcesEnabled && sources.data?.kind === "enabled" ? sources.data.items : [];
   const command: { scope: SimilarityRun["scope"]; ids: number[] } | null =
     scope.kind === "chooseCollection"
       ? null
@@ -328,7 +339,6 @@ export function SimilaritySettingsPanel({
     <>
       <Card hidden={view !== "scan"} className="overflow-hidden">
         <div className="flex items-start gap-3 border-b px-4 py-3 sm:px-5">
-          <ScanSearch className="h-8 w-8 shrink-0 rounded-md bg-muted p-1.5" aria-hidden />
           <div>
             <h2 className="text-sm font-semibold">{t("similarity.runTitle")}</h2>
             <p className="mt-1 text-xs text-muted-foreground">{t("similarity.runHelp")}</p>
@@ -337,9 +347,10 @@ export function SimilaritySettingsPanel({
 
         {view === "scan" && status.isError && (
           <EmptyState
+            icon={CircleAlert}
             title={t("similarity.loadError")}
             action={
-              <Button size="sm" onClick={() => void status.refetch()}>
+              <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
                 {t("similarity.retry")}
               </Button>
             }
@@ -352,7 +363,9 @@ export function SimilaritySettingsPanel({
         )}
         {status.data && !status.data.enabled && (
           <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2 text-xs">
-            <p className="min-w-0 flex-1 text-muted-foreground">{t("similarity.disabledHelp")}</p>
+            <p className="min-w-0 grow basis-48 text-muted-foreground">
+              {t("similarity.disabledHelp")}
+            </p>
             {onOpenSettings && (
               <Button type="button" size="sm" variant="outline" onClick={onOpenSettings}>
                 {t("similarity.openSettings")}
@@ -364,7 +377,7 @@ export function SimilaritySettingsPanel({
           <div className="min-w-0 basis-full space-y-1 text-xs sm:basis-72">
             {t("similarity.scope")}
             <select
-              className="block w-full rounded-md border border-input bg-background p-2 text-sm"
+              className={inputClasses}
               value={scopeValue}
               onChange={(event) => {
                 const value = event.target.value;
@@ -416,7 +429,6 @@ export function SimilaritySettingsPanel({
             )}
           </div>
           <Button
-            size="sm"
             loading={start.isPending}
             disabled={
               status.isError ||
@@ -451,17 +463,17 @@ export function SimilaritySettingsPanel({
             </p>
           )}
         </div>
-        {sources.isError && (
+        {sourcesEnabled && sources.isError && (
           <div role="alert" className="p-3 text-sm text-destructive">
             {t("similarity.loadError")}{" "}
-            <Button variant="ghost" size="sm" onClick={() => void sources.refetch()}>
+            <Button variant="outline" size="sm" onClick={() => void sources.refetch()}>
               {t("similarity.retry")}
             </Button>
           </div>
         )}
         {scope.kind === "models" && (
           <div className="space-y-3 border-b p-4">
-            <label className="block space-y-1 text-sm">
+            <label className="field-label">
               {t("similarity.selectModels")}
               <Input value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} />
             </label>
@@ -476,7 +488,7 @@ export function SimilaritySettingsPanel({
             {modelChoices.isError && (
               <p role="alert" className="text-xs text-destructive">
                 {t("similarity.loadError")}
-                <Button variant="ghost" size="sm" onClick={() => void modelChoices.refetch()}>
+                <Button variant="outline" size="sm" onClick={() => void modelChoices.refetch()}>
                   {t("similarity.retry")}
                 </Button>
               </p>
@@ -484,7 +496,7 @@ export function SimilaritySettingsPanel({
             {modelChoices.data?.length === 0 && (
               <p className="text-xs text-muted-foreground">{t("similarity.noModelMatches")}</p>
             )}
-            <ul className="grid gap-2 sm:grid-cols-2">
+            <ul className="grid gap-2 @min-[40rem]/page:grid-cols-2">
               {modelChoices.data?.map((model) => (
                 <li key={model.id}>
                   <label className="flex items-center gap-2 text-sm">
@@ -536,14 +548,14 @@ export function SimilaritySettingsPanel({
       </Card>
       <Card hidden={view !== "settings"} className="overflow-hidden">
         <div className="flex items-center gap-3 border-b px-4 py-3 sm:px-5">
-          <SlidersHorizontal className="h-8 w-8 shrink-0 rounded-md bg-muted p-1.5" aria-hidden />
           <h2 className="text-sm font-semibold">{t("similarity.settingsTab")}</h2>
         </div>
         {view === "settings" && status.isError && (
           <EmptyState
+            icon={CircleAlert}
             title={t("similarity.loadError")}
             action={
-              <Button size="sm" onClick={() => void status.refetch()}>
+              <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
                 {t("similarity.retry")}
               </Button>
             }
@@ -579,14 +591,13 @@ export function SimilaritySettingsPanel({
       </Card>
       <Card hidden={view !== "history"} className="overflow-hidden">
         <div className="flex items-center gap-3 border-b px-4 py-3 sm:px-5">
-          <History className="h-8 w-8 shrink-0 rounded-md bg-muted p-1.5" aria-hidden />
           <h2 className="text-sm font-semibold">{t("similarity.history")}</h2>
         </div>
         {history.isError && (
           <p role="alert" className="px-4 pb-4 text-sm text-destructive">
             {t("similarity.loadError")}
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
               onClick={() =>
                 void (history.isFetchNextPageError ? history.fetchNextPage() : history.refetch())
@@ -623,9 +634,7 @@ export function SimilaritySettingsPanel({
                           ? t("similarity.runCollections", { count: run.scope_ids.length })
                           : t("similarity.runSources", { count: run.scope_ids.length })}
                     {" · "}
-                    <time dateTime={run.created_at}>
-                      {new Date(run.created_at).toLocaleString(currentLocale())}
-                    </time>
+                    <time dateTime={run.created_at}>{formatDateTime(run.created_at)}</time>
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {t("similarity.progress", {
@@ -651,7 +660,7 @@ export function SimilaritySettingsPanel({
                       {t("similarity.embeddingProgress", { count: run.counters.embedded })}
                     </p>
                   )}
-                  {run.checkpoint?.embedding_failure_code && (
+                  {run.checkpoint.embedding_failure_code && (
                     <p className="text-xs text-warning">{t("similarity.embeddingSkipped")}</p>
                   )}
                   {run.state === "failed" && (

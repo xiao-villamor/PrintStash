@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from sqlalchemy import and_, case, func, or_, update
+from sqlalchemy import and_, case, func, literal_column, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
@@ -53,6 +53,7 @@ from . import catalog as catalog_module
 from . import executors, fences
 from .contracts import (
     ActiveExecution,
+    Deduplicated,
     DiscoveryBudget,
     DuringAdditions,
     EngineEvidence,
@@ -69,6 +70,7 @@ from .contracts import (
     WorkPriority,
 )
 from .jobs import TERMINAL_STATES, ActiveJobExists, active_job_predicate, jobs
+from .sources import ScheduleSource
 from .submission import (
     execution_id,
     hand_over,
@@ -82,6 +84,9 @@ logger = get_logger(__name__)
 _TERMINAL_RECOVERY_BATCH = 500
 
 _MAX_LOOPS = 20
+_LANE_WAIT_LIMIT_S = 30
+_SQLITE_RECENT_FINISH_LIMIT = 64
+_DISCOVERY_PREFIX = "discovery:"
 
 
 class Verdict(StrEnum):
@@ -178,6 +183,15 @@ def decide(
 
 @dataclass
 class PassResult:
+    """What one look over a definition did, and whether it has to look again.
+
+    ``paced`` looks again after a pause. So does ``waiting_for_lane``, when other
+    definitions' Jobs fill the lane, but behind the passes already queued: one of
+    them may be what frees it (``_look_after_lane_wait``). ``adopted`` looks again
+    at once: the engine held an attempt its Job had not recorded, and its executor
+    may have died.
+    """
+
     submitted: int = 0
     deferred: int = 0
     interrupted: int = 0
@@ -185,8 +199,10 @@ class PassResult:
     completed: int = 0
     skipped: int = 0
     full: bool = False
-    # Discovery ran while an addition was active: look again after a pause.
+    # Discovery needs to look again after a pause.
     paced: bool = False
+    waiting_for_lane: bool = False
+    adopted: bool = False
     # The earliest moment a subject held back by the resubmit cooldown is due.
     cooling_until: datetime | None = None
     outcomes: dict[str, int] = field(default_factory=dict)
@@ -258,9 +274,10 @@ def _repair(definition: JobDefinition, *, now: datetime, result: PassResult) -> 
             [
                 case((col(Job.state) != JobState.RUNNING, 0), else_=1),
                 col(Job.updated_at),
+                col(Job.id),
             ]
             if refused is not None
-            else [col(Job.updated_at)]
+            else [col(Job.updated_at), col(Job.id)]
         )
         rows = list(
             session.exec(
@@ -581,9 +598,7 @@ def submit_job(
             )
         if reserve:
             if lease is None:
-                candidate = _DiscoveryLease(
-                    name=f"discovery:{definition.lane.value}", holder=uuid.uuid4().hex
-                )
+                candidate = _new_discovery_lease(definition)
                 fences.acquire(
                     candidate.name,
                     holder=candidate.holder,
@@ -615,6 +630,7 @@ def submit_job(
         result.deferred += 1
     else:
         result.submitted += 1
+        result.adopted |= outcome is SubmitOutcome.EXISTING
 
 
 def _headroom(definition: JobDefinition) -> int:
@@ -712,6 +728,11 @@ def _discover(definition: JobDefinition, *, now: datetime, result: PassResult) -
             limit = min(settings.jobs_reconcile_batch, _headroom(definition))
             if limit <= 0:
                 result.count(PassNote.LANE_FULL)
+                # A Job of this definition wakes it on completion. Other
+                # definitions' Jobs wake only themselves, so a lane they fill
+                # would leave this source to the tick, minutes later.
+                if not jobs.any_active(session, (definition.name,)):
+                    result.waiting_for_lane = True
                 return
             items = source.pending(session, now=now, limit=limit)
         finished = (
@@ -726,13 +747,14 @@ def _discover(definition: JobDefinition, *, now: datetime, result: PassResult) -
         )
     lease: _DiscoveryLease | None = None
     if isinstance(source, PrioritizedWorkSource) and items:
-        lease = _DiscoveryLease(
-            name=f"discovery:{definition.lane.value}", holder=uuid.uuid4().hex
-        )
+        lease = _new_discovery_lease(definition)
         try:
             fences.acquire(lease.name, holder=lease.holder, reason="priority discovery")
         except fences.FenceHeld:
             result.count(PassNote.CLAIMED_ELSEWHERE)
+            # The other holder discovers its own source. Its release does not
+            # wake this source, whose pending items still need a Job.
+            result.paced = True
             return
     try:
         cooldown = timedelta(seconds=settings.jobs_resubmit_cooldown_seconds)
@@ -772,13 +794,23 @@ def _recently_finished(
     if not subject_keys or window <= 0:
         return {}
     since = now - timedelta(seconds=window)
+    in_window = col(Job.finished_at) > since
+    if session.get_bind().dialect.name == "sqlite":
+        overflow = session.exec(
+            select(Job.finished_at)
+            .where(in_window)
+            .offset(_SQLITE_RECENT_FINISH_LIMIT)
+            .limit(1)
+        ).first()
+        if overflow is None:
+            in_window = func.likelihood(in_window, literal_column("0.000001"))
     rows = session.exec(
         select(Job.subject_key, func.max(Job.finished_at), func.count(col(Job.id)))
         .where(
             col(Job.kind) == definition,
             col(Job.subject_key).in_(subject_keys),
             col(Job.state).in_(TERMINAL_STATES),
-            col(Job.finished_at) > since,
+            in_window,
             ~col(Job.status_json).contains(SkipReason.DERIVATIVE_GROUP_DISABLED.value),
         )
         .group_by(col(Job.subject_key))
@@ -795,6 +827,19 @@ def _recently_finished(
 class _DiscoveryLease:
     name: str
     holder: str
+
+
+def _lease_owner(executor_id: str) -> str:
+    """An executor as a lease names it; the column also has to fit the pass."""
+    return executor_id[:95]
+
+
+def _new_discovery_lease(definition: JobDefinition) -> _DiscoveryLease:
+    """One pass's claim on its lane, naming the process that would release it."""
+    return _DiscoveryLease(
+        name=f"{_DISCOVERY_PREFIX}{definition.lane.value}",
+        holder=f"{_lease_owner(executors.executor_id())}:{uuid.uuid4().hex}",
+    )
 
 
 def _renew_discovery_lease(session: Session, lease: _DiscoveryLease) -> bool:
@@ -905,7 +950,9 @@ def _record_occurrence(session: Session, source: JobKind, occurrence: datetime) 
     session.add(cursor)
 
 
-def _claim(source: JobKind, holder: str, *, now: datetime) -> bool:
+def _claim(
+    source: JobKind, holder: str, *, now: datetime, scheduled: bool = False
+) -> bool:
     ttl = timedelta(seconds=max(settings.fence_ttl_seconds, 60))
     with get_session_factory().scoped_session() as session:
         if session.get(ReconcileCursor, source) is None:
@@ -930,9 +977,24 @@ def _claim(source: JobKind, holder: str, *, now: datetime) -> bool:
             ),
         )
         if not claimed:
+            if scheduled:
+                # Delayed alarms carry no dirty stamp until they fire. The
+                # owner may already have looked just before this occurrence
+                # became due. Make its release repeat discovery in that case.
+                session.execute(
+                    update(ReconcileCursor)
+                    .where(
+                        col(ReconcileCursor.source) == source,
+                        or_(
+                            col(ReconcileCursor.nudged_at).is_(None),
+                            col(ReconcileCursor.nudged_at) < now,
+                        ),
+                    )
+                    .values(nudged_at=now)
+                )
             # This queued execution has reached the owner and lost single-flight.
             # Its marker must stop covering later nudges once it returns. Keep
-            # newer queued stamps, the live holder and the dirty nudge unchanged.
+            # newer queued stamps and the live holder unchanged.
             session.execute(
                 update(ReconcileCursor)
                 .where(
@@ -1006,7 +1068,9 @@ def run_pass(source: JobKind, *, holder: str | None = None) -> PassResult:
     total = PassResult()
     started_clock = time.monotonic()
     now = utcnow()
-    if not _claim(source, holder, now=now):
+    if not _claim(
+        source, holder, now=now, scheduled=isinstance(definition.source, ScheduleSource)
+    ):
         total.count(PassNote.CLAIMED_ELSEWHERE)
         return total
     try:
@@ -1016,7 +1080,7 @@ def run_pass(source: JobKind, *, holder: str | None = None) -> PassResult:
             _repair(definition, now=now, result=result)
             _discover(definition, now=now, result=result)
             _merge(total, result)
-            if result.full:
+            if result.full or result.adopted:
                 now = utcnow()
                 continue
             if _release(source, holder, started=started, result=result):
@@ -1031,6 +1095,8 @@ def run_pass(source: JobKind, *, holder: str | None = None) -> PassResult:
     _schedule_next(definition, also=total.cooling_until)
     if total.paced:
         queue_pass(source, delay=settings.jobs_paced_discovery_seconds)
+    elif total.waiting_for_lane:
+        _look_after_lane_wait(source, now=utcnow())
     record_reconcile_pass(
         source,
         time.monotonic() - started_clock,
@@ -1046,6 +1112,35 @@ def run_pass(source: JobKind, *, holder: str | None = None) -> PassResult:
     return total
 
 
+def _look_after_lane_wait(source: JobKind, *, now: datetime) -> None:
+    """Look again soon behind every queued pass, and within a bound ahead of them.
+
+    The soon look waits its turn, because a queued pass may be what frees the
+    lane. On its own it could wait for ever: passes that keep arriving are all
+    interactive. So one interactive look is due within ``_LANE_WAIT_LIMIT_S``.
+
+    Every look asks for both again, so each is one execution per slot of time:
+    however often a source is asked, its looks neither multiply nor go ahead of
+    the others more than once per half limit. A slot is never the one a running
+    look was asked in, which would make the engine refuse its successor.
+    """
+    pace = settings.jobs_paced_discovery_seconds
+    instant = now.timestamp()
+    queue_pass(
+        source,
+        delay=pace,
+        priority=WorkPriority.BACKFILL,
+        routing=Deduplicated(f"reconcile:{source.value}:lane-look:{instant // pace}"),
+    )
+    slot = _LANE_WAIT_LIMIT_S // 2
+    due = (int(instant) // slot + 2) * slot
+    queue_pass(
+        source,
+        delay=due - instant,
+        routing=Deduplicated(f"reconcile:{source.value}:lane-wait:{due}"),
+    )
+
+
 def _merge(total: PassResult, result: PassResult) -> None:
     total.submitted += result.submitted
     total.deferred += result.deferred
@@ -1055,6 +1150,7 @@ def _merge(total: PassResult, result: PassResult) -> None:
     total.skipped += result.skipped
     total.full = result.full
     total.paced = total.paced or result.paced
+    total.waiting_for_lane = total.waiting_for_lane or result.waiting_for_lane
     if result.cooling_until is not None and (
         total.cooling_until is None or result.cooling_until < total.cooling_until
     ):
@@ -1080,7 +1176,11 @@ def _schedule_next(definition: JobDefinition, *, also: datetime | None = None) -
         return
     delay = (ensure_utc(due) - now).total_seconds()
     if 0 < delay <= settings.jobs_reconcile_interval_seconds:
-        nudge(definition.name, delay=delay)
+        # The source can wait for storage while it looks up the alarm.
+        # Enqueue a relative delay only for the time that is still left.
+        now = utcnow()
+        remaining = (ensure_utc(due) - now).total_seconds()
+        nudge(definition.name, now=now, delay=remaining if remaining > 0 else None)
 
 
 def execute_pass(source: JobKind, runner: StepRunner) -> None:
@@ -1125,6 +1225,31 @@ def sweep_lost_passes(
                 "lost pass cancel failed", extra={"id": execution.execution_id}
             )
     return cancelled
+
+
+def release_lost_claims(*, live: frozenset[str]) -> int:
+    """Free the sources and lanes whose pass died with its executor.
+
+    Only its holder releases a claim. Left to expire, a dead one turns away the
+    startup pass that would rerun the interrupted work, and nothing asks again
+    until a later tick. Returns how many sources were freed.
+    """
+    fences.release_lost(
+        _DISCOVERY_PREFIX,
+        owners={_lease_owner(owner) for owner in live | {executors.executor_id()}},
+    )
+    with get_session_factory().scoped_session() as session:
+        released = affected(
+            session,
+            update(ReconcileCursor)
+            .where(
+                col(ReconcileCursor.holder).is_not(None),
+                col(ReconcileCursor.holder).not_in(live | {executors.executor_id()}),
+            )
+            .values(holder=None, holder_expires_at=None),
+        )
+        session.commit()
+    return released
 
 
 def sweep_lost_terminal_attempts(
@@ -1212,12 +1337,13 @@ def sweep_lost_terminal_attempts(
 
 
 def sweep_lost_work(*, now: datetime | None = None) -> tuple[int, int]:
-    """Both lost-work sweeps over one read of the engine and the executors.
+    """Every lost-work sweep over one read of the engine and the executors.
 
     Returns how many passes and how many settled Jobs' executions were
     cancelled.
     """
     snapshot = engine_snapshot(now=now)
+    release_lost_claims(live=snapshot.live)
     passes = sweep_lost_passes(now=now, snapshot=snapshot)
     if passes:
         logger.warning("cancelled %d reconcile pass(es) of a lost executor", passes)
@@ -1258,6 +1384,7 @@ __all__ = [
     "Verdict",
     "decide",
     "execute_pass",
+    "release_lost_claims",
     "run_pass",
     "sweep_foreign_versions",
     "sweep_lost_passes",

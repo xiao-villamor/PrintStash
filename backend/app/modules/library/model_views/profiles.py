@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from printstash_core.imports import CaptureProfile
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.db.models import (
@@ -30,8 +31,8 @@ def related_profiles(
         ModelProvenanceSource.model_id == model_id,
         col(ModelProvenanceSource.model_id).in_(visible),
     )
-    rows = session.exec(
-        select(
+    rows = session.execute(
+        sa_select(
             ArtifactProvenanceLink,
             File,
             Model,
@@ -53,10 +54,10 @@ def related_profiles(
             col(Model.id).in_(visible),
             live(File),
             col(ModelProvenanceSource.identity_key).in_(identities),
-            ModelProvenanceSource.model_id == Model.id,
-            ProvenanceCapture.provenance_source_id == ModelProvenanceSource.id,
+            col(ModelProvenanceSource.model_id) == Model.id,
+            col(ProvenanceCapture.provenance_source_id) == ModelProvenanceSource.id,
         )
-        .order_by(Model.id, File.id, ArtifactProvenanceLink.id)
+        .order_by(col(Model.id), col(File.id), col(ArtifactProvenanceLink.id))
         .limit(501)
     ).all()
     items = []

@@ -1,6 +1,15 @@
 import { downloadProgress, type ByteProgress } from "./transfer-progress.ts";
 import { buildBrowserCaptureMessage, type BrowserCaptureMessage } from "./capture-adapter.ts";
 import type { BrowserCaptureFile } from "./capture-transport.ts";
+import { CaptureFailure, isAbort, providerFailure } from "./capture-failure.ts";
+import type { ProviderAdapter, ProviderPage, VisiblePage } from "./provider-adapter.ts";
+
+function thingiverseFileFailure(message: string): CaptureFailure {
+  return new CaptureFailure("capture_download_failed", message, "attach_file", {
+    provider: "Thingiverse",
+    providerCode: "invalid_file_data",
+  });
+}
 
 export const THINGIVERSE_MAX_FILE_SIZE_BYTES = 512 * 1024 * 1024;
 export const THINGIVERSE_MAX_METADATA_RESPONSE_BYTES = 1024 * 1024;
@@ -30,7 +39,7 @@ export interface ThingiversePageFile {
 export interface ThingiverseFilesPageResult {
   ok: boolean;
   files?: ThingiversePageFile[];
-  code?: "challenge" | "contract_changed" | "request_failed" | "response_too_large";
+  code?: "challenge" | "contract_changed" | "request_failed" | "response_too_large" | "timeout";
   reason?: "files_missing" | "invalid_file_data";
 }
 
@@ -41,17 +50,19 @@ export type ThingiverseFailureCode =
 export function thingiverseFailureMessage(code?: ThingiverseFailureCode): string {
   switch (code) {
     case "challenge":
-      return "user_file_required: Thingiverse blocked access to its file list. Refresh this page and try again. If the files remain visible but PrintStash still cannot list them, download one and attach it in Pending Imports.";
+      return "Thingiverse blocked access to its file list. Refresh this page and try again. If the files remain visible but PrintStash still cannot list them, download one and attach it here.";
     case "files_missing":
-      return "user_file_required: Thingiverse did not expose its file list. Refresh the Files page, then try again. If it still fails, download one file and attach it in Pending Imports.";
+      return "Thingiverse did not expose its file list. Refresh the Files page, then try again. If it still fails, download one file and attach it here.";
     case "invalid_file_data":
-      return "user_file_required: Thingiverse returned file entries without a safe download link. Refresh the Files page and try again, or attach a downloaded file in Pending Imports.";
+      return "Thingiverse returned file entries without a safe download link. Refresh the Files page and try again, or attach a downloaded file here.";
     case "response_too_large":
-      return "user_file_required: Thingiverse returned a file list that was too large to inspect safely. Download one file and attach it in Pending Imports.";
+      return "Thingiverse returned a file list that was too large to inspect safely. Download one file and attach it here.";
+    case "timeout":
+      return "Thingiverse took too long to show its file list. Wait for the page to finish loading, then import again, or download one file and attach it here.";
     case "request_failed":
-      return "user_file_required: Thingiverse's file service did not respond. Try again, or download one file and attach it in Pending Imports.";
+      return "Thingiverse's file service did not respond. Try again, or download one file and attach it here.";
     default:
-      return "user_file_required: Thingiverse returned file information PrintStash could not safely use. Refresh the Files page and try again, or attach a downloaded file in Pending Imports.";
+      return "Thingiverse returned file information PrintStash could not safely use. Refresh the Files page and try again, or attach a downloaded file here.";
   }
 }
 
@@ -113,6 +124,8 @@ export async function requestThingiverseFilesInMainWorld(args: {
   endpoint: string;
   maxResponseBytes: number;
 }): Promise<ThingiverseFilesPageResult> {
+  // The Files view fallback gets whatever remains of the caller's 30s page deadline.
+  const filesViewDeadline = Date.now() + 25_000;
   const supportedFilename =
     /([^\n<>:"/\\|?*]{1,240}\.(?:stl|3mf|obj|gcode|gco|bgcode|ctb|photon|pwmo|step|stp|scad|dxf|svg|amf|ply|zip|rar|7z|pdf|txt))/i;
   const safeFilename = (value: string | null | undefined): string | undefined => {
@@ -274,6 +287,7 @@ export async function requestThingiverseFilesInMainWorld(args: {
           if (thing && String(thing.id) === args.sourceItemId && Array.isArray(thing.files)) {
             if (thing.files.length > 256) return { ok: false, code: "contract_changed" };
             const native: ThingiversePageFile[] = [];
+            const nativeIds = new Set<number>();
             for (const file of thing.files) {
               if (
                 !file ||
@@ -281,10 +295,18 @@ export async function requestThingiverseFilesInMainWorld(args: {
                 !Number.isSafeInteger(file.id) ||
                 file.id <= 0 ||
                 typeof file.name !== "string" ||
-                safeFilename(file.name) !== file.name ||
-                file.name.startsWith(".")
+                nativeIds.has(file.id) ||
+                !file.name ||
+                file.name.length > 255 ||
+                file.name !== file.name.trim() ||
+                file.name.startsWith(".") ||
+                /[\\/<>:"|?*\p{Cc}]/u.test(file.name)
               )
                 return { ok: false, code: "contract_changed" };
+              // A designer may include the Blender project alongside an STL.
+              // Validate the entire listing before trusting any supported subset.
+              nativeIds.add(file.id);
+              if (safeFilename(file.name) !== file.name) continue;
               native.push({
                 id: String(file.id),
                 filename: file.name,
@@ -292,9 +314,7 @@ export async function requestThingiverseFilesInMainWorld(args: {
                 url: `https://www.thingiverse.com/download:${file.id}`,
               });
             }
-            if (new Set(native.map((file) => file.id)).size !== native.length)
-              return { ok: false, code: "contract_changed" };
-            if (native.length) return { ok: true, files: native };
+            if (thing.files.length) return { ok: true, files: native };
           }
           if (!fiber.return) break;
           fiber = fiber.return;
@@ -308,6 +328,8 @@ export async function requestThingiverseFilesInMainWorld(args: {
   if (visible) return visible;
 
   async function readFilesView(): Promise<ThingiverseFilesPageResult | undefined> {
+    // Returns undefined when this tab cannot host the Files view, and a timeout when
+    // the view did not render its list in time (a slow page, not a blocked one).
     const listing = new RegExp(`^/(?:thing:|things/)${args.sourceItemId}/?$`);
     if (current.origin !== new URL(args.endpoint).origin || !listing.test(current.pathname)) {
       return undefined;
@@ -319,9 +341,9 @@ export async function requestThingiverseFilesInMainWorld(args: {
     frame.src = url.href;
     document.body.append(frame);
     try {
-      // The Files view renders its file list after its page bundle loads.
-      const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline) {
+      // The Files view renders its file list after its page bundle and ads load,
+      // which takes seconds on a busy page.
+      while (Date.now() < filesViewDeadline) {
         try {
           const doc = frame.contentDocument;
           const page = doc ? new URL(doc.URL) : null;
@@ -335,7 +357,7 @@ export async function requestThingiverseFilesInMainWorld(args: {
         }
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
-      return undefined;
+      return { ok: false, code: "timeout" };
     } finally {
       frame.remove();
     }
@@ -638,7 +660,7 @@ export function thingiverseCaptureFromPage({
       ? {}
       : {
           message:
-            "user_file_required: Thingiverse file links could not be read. Download the files normally, then attach one in Pending Imports.",
+            "Thingiverse file links could not be read. Download the files normally, then attach one here.",
           manual_file: { mapping: "user_selected_file" as const, source_item_id: sourceItemId },
         }),
   };
@@ -657,14 +679,14 @@ async function readBoundedFile(
       contentLength < 0 ||
       contentLength > THINGIVERSE_MAX_FILE_SIZE_BYTES
     ) {
-      throw new Error(
-        "user_file_required: The selected Thingiverse file is too large. Download it normally, then attach it in Pending Imports.",
+      throw thingiverseFileFailure(
+        "The selected Thingiverse file is too large. Download it normally, then attach it here.",
       );
     }
   }
   if (!response.body) {
-    throw new Error(
-      "user_file_required: Thingiverse did not provide a file stream. Download it normally, then attach it in Pending Imports.",
+    throw thingiverseFileFailure(
+      "Thingiverse did not provide a file stream. Download it normally, then attach it here.",
     );
   }
   const report = downloadProgress(response, progress);
@@ -684,8 +706,8 @@ async function readBoundedFile(
       total += next.value.byteLength;
       if (total > THINGIVERSE_MAX_FILE_SIZE_BYTES) {
         await reader.cancel();
-        throw new Error(
-          "user_file_required: The selected Thingiverse file is too large. Download it normally, then attach it in Pending Imports.",
+        throw thingiverseFileFailure(
+          "The selected Thingiverse file is too large. Download it normally, then attach it here.",
         );
       }
       const copy = new ArrayBuffer(next.value.byteLength);
@@ -719,35 +741,46 @@ export async function downloadThingiverseCandidate({
 }): Promise<BrowserCaptureFile> {
   const fileId = candidate.id.match(/:file:(\d{1,20})$/)?.[1];
   if (!fileId || !validFilename(candidate.filename) || !validDownloadUrl(link, fileId)) {
-    throw new Error(
-      "user_file_required: Thingiverse file mapping changed. Download the file normally, then attach it in Pending Imports.",
+    throw thingiverseFileFailure(
+      "Thingiverse file mapping changed. Download the file normally, then attach it here.",
     );
   }
   await ensureOriginPermissions(THINGIVERSE_PERMISSION_ORIGINS);
-  const response = await fetchImpl(link, {
-    credentials: "include",
-    cache: "no-store",
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetchImpl(link, {
+      credentials: "include",
+      cache: "no-store",
+      signal,
+    });
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    throw new CaptureFailure(
+      "capture_download_failed",
+      "Thingiverse could not be reached. Import again, or download the file and attach it.",
+      "retry",
+      { provider: "Thingiverse", providerCode: "request_failed", cause: error },
+    );
+  }
   if (response.status === 401 || response.status === 403 || response.status === 429) {
-    throw new Error(
-      "user_file_required: Thingiverse requires a browser check. Complete it in this tab, then try again, or attach the file in Pending Imports.",
+    throw thingiverseFileFailure(
+      "Thingiverse requires a browser check. Complete it in this tab, then try again, or attach the file here.",
     );
   }
   if (!response.ok) {
-    throw new Error(
-      "user_file_required: Thingiverse could not provide the selected file. Download it normally, then attach it in Pending Imports.",
+    throw thingiverseFileFailure(
+      "Thingiverse could not provide the selected file. Download it normally, then attach it here.",
     );
   }
   if (response.url && !isSafeThingiverseUrl(response.url)) {
-    throw new Error(
-      "user_file_required: Thingiverse redirected the file to an unsafe host. Attach it manually in Pending Imports.",
+    throw thingiverseFileFailure(
+      "Thingiverse redirected the file to an unsafe host. Download it normally, then attach it here.",
     );
   }
   const contentType = (response.headers.get("Content-Type") || "").toLowerCase();
   if (contentType.includes("text/html")) {
-    throw new Error(
-      "user_file_required: Thingiverse requires a browser check. Complete it in this tab, then try again, or attach the file in Pending Imports.",
+    throw thingiverseFileFailure(
+      "Thingiverse requires a browser check. Complete it in this tab, then try again, or attach the file here.",
     );
   }
   return {
@@ -760,5 +793,106 @@ export async function downloadThingiverseCandidate({
         : candidate.fileType === "gcode"
           ? "text/plain"
           : contentType || "application/octet-stream",
+  };
+}
+
+async function listThingiverseFiles(
+  page: ProviderPage,
+  sourceItemId: string,
+  jsonLd: readonly string[],
+): Promise<ThingiversePageFile[]> {
+  const result = await page.inPage(
+    requestThingiverseFilesInMainWorld,
+    [
+      {
+        sourceItemId,
+        endpoint: `${new URL(page.url).origin}/api/v2/things/${encodeURIComponent(sourceItemId)}/complete`,
+        maxResponseBytes: THINGIVERSE_MAX_METADATA_RESPONSE_BYTES,
+      },
+    ],
+    { diagnosticCode: "thingiverse_links_failed" },
+  );
+  if (!result?.ok) {
+    const code = result?.reason || result?.code || "request_failed";
+    throw providerFailure(
+      "Thingiverse",
+      "thingiverse_links_failed",
+      code,
+      thingiverseFailureMessage(code),
+      { jsonLd },
+    );
+  }
+  try {
+    return validateThingiverseFiles(result);
+  } catch (error) {
+    throw providerFailure(
+      "Thingiverse",
+      "thingiverse_links_failed",
+      "contract_changed",
+      thingiverseFailureMessage("contract_changed"),
+      { jsonLd, cause: error },
+    );
+  }
+}
+
+/**
+ * Thingiverse lists files with their links at discovery. Those links serve the
+ * first resolution; a later one (after a failed download) lists them again.
+ */
+export function thingiverseProvider(
+  fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+): ProviderAdapter<string> {
+  let discovered = new Map<string, string>();
+  const linksById = (sourceItemId: string, files: readonly ThingiversePageFile[]) =>
+    new Map(files.map((file) => [candidateId(sourceItemId, file.id), file.url]));
+  return {
+    label: "Thingiverse",
+    async discover(page: ProviderPage, visible: VisiblePage) {
+      discovered = new Map();
+      const draft = { pageUrl: page.url, pageTitle: visible.pageTitle, jsonLd: visible.jsonLd };
+      if (visible.challengeDetected) return thingiverseCaptureFromPage({ ...draft, files: [] });
+      const sourceItemId = buildBrowserCaptureMessage({
+        provider: "Thingiverse",
+        pageUrl: page.url,
+        pageTitle: visible.pageTitle,
+        jsonLd: visible.jsonLd,
+      }).source.source_item_id;
+      if (!sourceItemId) return thingiverseCaptureFromPage({ ...draft, files: [] });
+      const files = await listThingiverseFiles(page, sourceItemId, visible.jsonLd);
+      discovered = linksById(sourceItemId, files);
+      return thingiverseCaptureFromPage({ ...draft, files });
+    },
+    async resolve(page, draft, selected) {
+      const sourceItemId = draft.source.source_item_id;
+      if (!sourceItemId) {
+        throw providerFailure(
+          "Thingiverse",
+          "thingiverse_links_failed",
+          "contract_changed",
+          thingiverseFailureMessage("contract_changed"),
+        );
+      }
+      let links = discovered;
+      discovered = new Map();
+      if (!selected.every((candidate) => links.has(candidate.id))) {
+        links = linksById(sourceItemId, await listThingiverseFiles(page, sourceItemId, []));
+      }
+      const resolved = new Map<string, string>();
+      for (const candidate of selected) {
+        const link = links.get(candidate.id);
+        if (!link) throw thingiverseFileFailure(thingiverseFailureMessage("files_missing"));
+        resolved.set(candidate.id, link);
+      }
+      await page.requireOrigins(THINGIVERSE_PERMISSION_ORIGINS);
+      return resolved;
+    },
+    download: (_page, candidate, link, transfer) =>
+      downloadThingiverseCandidate({
+        fetchImpl,
+        candidate,
+        link,
+        signal: transfer.signal,
+        progress: transfer.progress,
+      }),
   };
 }

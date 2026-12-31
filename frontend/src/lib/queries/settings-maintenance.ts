@@ -1,8 +1,7 @@
 /** Shared audit observations and entry-scoped operational commands. */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import * as api from "@/lib/api/maintenance";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiError } from "@/lib/errors";
 import {
   getSessionVersion,
@@ -15,6 +14,7 @@ import type {
   VaultAuditFinding,
   VaultAuditMode,
 } from "@/types/maintenance";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export const maintenanceKeys = {
   audits: ["maintenance", "audits"] as const,
@@ -40,6 +40,17 @@ export function auditHistoryOptions() {
           : false,
   });
 }
+export function auditDetailsOptions(runId: number | null) {
+  return queryOptions({
+    queryKey: [...maintenanceKeys.audits, runId],
+    enabled: runId !== null,
+    queryFn: ({ signal }) => {
+      if (runId === null) throw new Error("An audit run is required");
+      return api.getVaultAudit(runId, { signal });
+    },
+    retry: false,
+  });
+}
 export function auditPoliciesOptions() {
   return queryOptions({
     queryKey: maintenanceKeys.policies,
@@ -52,30 +63,20 @@ export function useMaintenanceCommands() {
   const [session] = useState(getSessionVersion);
   const [retired, setRetired] = useState(false);
   const [busy, setBusy] = useState(false);
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    live.current = true;
-    const dispose = onAuthChange(() => {
-      active.current?.abort();
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setRetired(true);
-    });
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      dispose();
-    };
-  }, []);
-  const current = () => live.current && session === getSessionVersion();
+    },
+  });
+  const current = () => lifecycle.isCurrent(session);
   async function execute<T>(
     key: readonly string[],
     operation: (request: SessionRequest) => Promise<T>,
     publish: (receipt: T) => void,
   ) {
     if (!current()) throw new DOMException("Maintenance entry retired", "AbortError");
-    if (active.current) throw new Error("A maintenance command is pending");
-    const controller = new AbortController();
-    active.current = controller;
+    if (lifecycle.isBusy()) throw new Error("A maintenance command is pending");
+    const controller = lifecycle.begin();
     setBusy(true);
     try {
       return await withSessionRequest(async (request) => {
@@ -89,7 +90,7 @@ export function useMaintenanceCommands() {
         return receipt;
       }, controller.signal);
     } finally {
-      if (active.current === controller) active.current = null;
+      lifecycle.end(controller);
       if (current()) setBusy(false);
     }
   }

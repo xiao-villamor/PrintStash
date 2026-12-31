@@ -33,7 +33,7 @@ from starlette.requests import ClientDisconnect, Request
 
 from app.api.command_actor import CommandActor
 from app.api.v1 import inbox as inbox_api
-from app.core.config import _overlay
+from app.core.config import _overlay, settings
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import utcnow
 from app.db.models import (
@@ -52,16 +52,35 @@ from app.db.models import (
 )
 from app.db.session import get_session_factory
 from app.modules.identity.auth import create_access_token
-from app.modules.ingestion import inbox, staging_leases
+from app.modules.ingestion import importer, staging_leases
+from app.modules.ingestion.inbox import (
+    access,
+    batch_import,
+    capture_sessions,
+    capture_slots,
+    completion,
+    disposal,
+    resolution,
+    review,
+    stored_data,
+    views,
+)
+from app.modules.ingestion.inbox import jobs as inbox_jobs
+from app.modules.library import source_covers
 from app.modules.storage.storage_backend.contracts import (
     StorageBackend,
 )
-from app.modules.storage.storage_deletion import process_storage_delete_intents
+from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_deletion import (
+    enqueue_prevalidated_receipt,
+    process_storage_delete_intents,
+)
 from app.modules.storage.storage_ownership import provider_ref_for_backend
 from app.modules.work.jobs import jobs
+from app.modules.work.jobs import jobs as registry
 from app.runtime.engine.inline import InlineJobEngine
 from app.schemas.inbox import CaptureUploadSlotsCreate, InboxImportRequest
-from tests.factories import build_job, build_model, build_user
+from tests.factories import build_job, build_model, build_user, publish_source_cover
 
 
 @pytest.fixture(autouse=True)
@@ -123,7 +142,7 @@ def _upload(session, slot, data: bytes = b"slot-owned"):
     identical, one not — and each needs a baseline upload that is byte-for-byte
     what the replay will be compared against.
     """
-    return inbox.upload_capture_slot(
+    return capture_slots.upload_capture_slot(
         session,
         slot,
         stream=BytesIO(data),
@@ -136,11 +155,11 @@ class TestUploadCaptureSlot:
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         owner = build_user(db_session, "slot-provider-switch", superuser=True)
-        _row, slots = inbox.create_capture_upload_slots(
+        _row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         slot = slots[0]
-        backend = inbox.get_backend()
+        backend = get_backend()
         switched = MagicMock(spec=StorageBackend)
         switched.backend_name = "s3"
         switched.provider_id = "s3"
@@ -172,7 +191,7 @@ class TestUploadCaptureSlot:
         self, db_session: Session
     ) -> None:
         owner = build_user(db_session, "slot-remote-legacy", superuser=True)
-        _row, slots = inbox.create_capture_upload_slots(
+        _row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         slot = slots[0]
@@ -206,7 +225,7 @@ class TestUploadCaptureSlot:
         self, db_session: Session
     ) -> None:
         owner = build_user(db_session, "slot-foreign-provider", superuser=True)
-        _row, slots = inbox.create_capture_upload_slots(
+        _row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         slot = slots[0]
@@ -242,7 +261,7 @@ class TestUploadCaptureSlot:
     ) -> None:
         owner = build_user(db_session, "slot-owner", superuser=True)
         other = build_user(db_session, "slot-other")
-        _row, slots = inbox.create_capture_upload_slots(
+        _row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
 
@@ -250,18 +269,18 @@ class TestUploadCaptureSlot:
         # the slot exists, and they are a superuser here to prove the scope is by
         # ownership rather than by privilege.
         with pytest.raises(OperationError, match="not_found"):
-            inbox.require_capture_slot(db_session, other, slots[0].id)
+            access.require_capture_slot(db_session, other, slots[0].id)
 
     def test_finalize_refuses_while_a_slot_is_still_empty(
         self, db_session: Session
     ) -> None:
         owner = build_user(db_session, "slot-owner", superuser=True)
-        row, _slots = inbox.create_capture_upload_slots(
+        row, _slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
 
         with pytest.raises(OperationError, match="incomplete"):
-            inbox.finalize_capture_upload(db_session, owner, row.id)
+            capture_sessions.finalize_capture_upload(db_session, owner, row.id)
 
     def test_re_uploading_the_same_bytes_reuses_the_slot(
         self, db_session: Session
@@ -269,7 +288,7 @@ class TestUploadCaptureSlot:
         # A browser retrying after a dropped connection. A second row here would
         # leave the first one's bytes owned by nothing.
         owner = build_user(db_session, "slot-owner", superuser=True)
-        _row, slots = inbox.create_capture_upload_slots(
+        _row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         first = _upload(db_session, slots[0])
@@ -280,7 +299,7 @@ class TestUploadCaptureSlot:
 
     def test_re_uploading_different_bytes_is_refused(self, db_session: Session) -> None:
         owner = build_user(db_session, "slot-owner", superuser=True)
-        _row, slots = inbox.create_capture_upload_slots(
+        _row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         uploaded = _upload(db_session, slots[0])
@@ -292,12 +311,12 @@ class TestUploadCaptureSlot:
         self, db_session: Session
     ) -> None:
         owner = build_user(db_session, "slot-owner", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         _upload(db_session, slots[0])
 
-        finalized = inbox.finalize_capture_upload(db_session, owner, row.id)
+        finalized = capture_sessions.finalize_capture_upload(db_session, owner, row.id)
 
         assert finalized.state == InboxItemState.REVIEW
 
@@ -305,11 +324,11 @@ class TestUploadCaptureSlot:
         self, db_session: Session
     ) -> None:
         owner = build_user(db_session, "slot-owner", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         uploaded = _upload(db_session, slots[0])
-        inbox.finalize_capture_upload(db_session, owner, row.id)
+        capture_sessions.finalize_capture_upload(db_session, owner, row.id)
 
         with pytest.raises(ValueError, match="not_uploadable"):
             _upload(db_session, uploaded)
@@ -319,11 +338,13 @@ class TestUploadCaptureSlot:
         self, db_session: Session, db_factory, tmp_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
-        incoming_dir = inbox.settings.incoming_dir
+        incoming_dir = settings.incoming_dir
         incoming_dir.mkdir(parents=True)
         owner = build_user(db_session, "slot-disconnect", superuser=True)
         payload = _slot_payload(data=b"disconnect-me")
-        _, slots = inbox.create_capture_upload_slots(db_session, owner, payload)
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, payload
+        )
         slot = slots[0]
         state = iter(
             [
@@ -383,10 +404,8 @@ class TestUploadCaptureSlot:
         raw["capture_source"]["canonical_url"] = (
             "https://makerworld.com/en/models/9999-other"
         )
-        with pytest.raises(
-            inbox.importer.ImportError_, match="capture_source_url_mismatch"
-        ):
-            inbox.create_capture_upload_slots(
+        with pytest.raises(importer.ImportError_, match="capture_source_url_mismatch"):
+            capture_sessions.create_capture_upload_slots(
                 db_session, owner, CaptureUploadSlotsCreate.model_validate(raw)
             )
         assert db_session.exec(select(InboxItem)).all() == []
@@ -402,10 +421,8 @@ class TestUploadCaptureSlot:
         # A URL that does not belong to the declared provider at all is refused when
         # the source is parsed: provider and URL are bound, so there is no canonical
         # form of a Printables URL under `makerworld`.
-        with pytest.raises(
-            inbox.importer.ImportError_, match="capture_source_url_mismatch"
-        ):
-            inbox.create_capture_upload_slots(
+        with pytest.raises(importer.ImportError_, match="capture_source_url_mismatch"):
+            capture_sessions.create_capture_upload_slots(
                 db_session, owner, CaptureUploadSlotsCreate.model_validate(raw)
             )
         assert db_session.exec(select(InboxItem)).all() == []
@@ -422,10 +439,8 @@ class TestUploadCaptureSlot:
 
         # Item id 1234 with model 9999's page: the canonical URL is bound to the
         # item, so this never reaches the URL comparison.
-        with pytest.raises(
-            inbox.importer.ImportError_, match="capture_source_url_mismatch"
-        ):
-            inbox.create_capture_upload_slots(
+        with pytest.raises(importer.ImportError_, match="capture_source_url_mismatch"):
+            capture_sessions.create_capture_upload_slots(
                 db_session, owner, CaptureUploadSlotsCreate.model_validate(raw)
             )
         assert db_session.exec(select(InboxItem)).all() == []
@@ -446,16 +461,16 @@ class TestUploadCaptureSlot:
                 "sha256": hashlib.sha256(b"two").hexdigest(),
             }
         )
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, CaptureUploadSlotsCreate.model_validate(raw)
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
             media_type="application/octet-stream",
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             slots[1],
             stream=BytesIO(b"two"),
@@ -465,7 +480,7 @@ class TestUploadCaptureSlot:
         replay_slot = db_session.get(type(slots[0]), slots[0].id)
         assert replay_slot is not None
         assert (
-            inbox.upload_capture_slot(
+            capture_slots.upload_capture_slot(
                 db_session,
                 replay_slot,
                 stream=BytesIO(b"slot-owned"),
@@ -475,10 +490,10 @@ class TestUploadCaptureSlot:
         )
         first = build_job(db_session, kind=JobKind.INGESTION_INBOX_IMPORT, owner=owner)
         second = build_job(db_session, kind=JobKind.INGESTION_INBOX_IMPORT, owner=owner)
-        inbox.staging_leases.transfer_capture_slots_to_job(
+        staging_leases.transfer_capture_slots_to_job(
             db_session, inbox_item_id=row.id, job_id=first.id
         )
-        inbox.staging_leases.transfer_capture_slots_to_job(
+        staging_leases.transfer_capture_slots_to_job(
             db_session, inbox_item_id=row.id, job_id=second.id
         )
         leases = db_session.exec(
@@ -494,11 +509,11 @@ class TestUploadCaptureSlot:
         db_session: Session,
     ) -> None:
         owner = build_user(db_session, "slot-crash-restart", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         slot = slots[0]
-        backend = inbox.get_backend()
+        backend = get_backend()
         assert slot.storage_key is not None
 
         # Simulate create-only success followed by process death before slot and
@@ -508,14 +523,14 @@ class TestUploadCaptureSlot:
         recovered_slot = db_session.get(CaptureUploadSlot, slot.id)
         assert recovered_slot is not None
         assert recovered_slot.receipt_json is None
-        assert inbox.staging_leases.reconcile_capture_slot(
+        assert staging_leases.reconcile_capture_slot(
             db_session, backend, recovered_slot
         )
         db_session.commit()
 
         assert recovered_slot.state == CaptureUploadSlotState.UPLOADED
         assert recovered_slot.receipt_json is not None
-        inbox.dismiss(db_session, row)
+        disposal.dismiss(db_session, row)
         assert backend.exists(slot.storage_key)
         process_storage_delete_intents()
         assert not backend.exists(slot.storage_key)
@@ -537,17 +552,17 @@ class TestUploadCaptureSlot:
             "size_bytes": len(cover_bytes),
             "sha256": hashlib.sha256(cover_bytes).hexdigest(),
         }
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, CaptureUploadSlotsCreate.model_validate(raw)
         )
         file_slot, cover_slot = slots
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             file_slot,
             stream=BytesIO(b"slot-owned"),
             media_type="application/octet-stream",
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session, cover_slot, stream=BytesIO(cover_bytes), media_type="image/png"
         )
         model = build_model(
@@ -572,24 +587,24 @@ class TestUploadCaptureSlot:
         db_session.add(row)
         db_session.commit()
         monkeypatch.setattr(
-            inbox.source_covers,
+            source_covers,
             "prepare_candidate",
             lambda *args, **kwargs: (_ for _ in ()).throw(
                 RuntimeError("cover publish failed")
             ),
         )
         with pytest.raises(RuntimeError, match="cover publish failed"):
-            inbox._attach_capture_cover(db_session, row)
+            completion._attach_capture_cover(db_session, row)
         assert db_session.get(type(cover_slot), cover_slot.id) is not None
         attached: list[int] = []
         monkeypatch.setattr(
-            inbox.source_covers,
+            source_covers,
             "prepare_candidate",
             lambda _s, _b, **kwargs: attached.append(kwargs["provenance_source_id"]),
         )
-        assert inbox._attach_capture_cover(db_session, row)
+        assert completion._attach_capture_cover(db_session, row)
         assert attached == [source.id]
-        assert inbox._cleanup_capture_slots(db_session, row)
+        assert capture_slots.cleanup_capture_slots(db_session, row)
         db_session.commit()
         assert db_session.get(type(cover_slot), cover_slot.id) is None
 
@@ -605,7 +620,7 @@ class TestUploadCaptureSlot:
         from PIL import Image
 
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
-        incoming_dir = inbox.settings.incoming_dir
+        incoming_dir = settings.incoming_dir
         incoming_dir.mkdir(parents=True)
         if failure == "invalid_image":
             cover_bytes = b"not-an-image"
@@ -617,7 +632,9 @@ class TestUploadCaptureSlot:
             def fail_postprocess(*_args: object, **_kwargs: object) -> object:
                 raise RuntimeError("injected cover postprocess failure")
 
-            monkeypatch.setattr(inbox, "process_source_cover_upload", fail_postprocess)
+            monkeypatch.setattr(
+                capture_slots, "process_source_cover_upload", fail_postprocess
+            )
 
         raw = _slot_payload().model_dump(mode="json")
         raw["cover"] = {
@@ -628,14 +645,14 @@ class TestUploadCaptureSlot:
             "sha256": hashlib.sha256(cover_bytes).hexdigest(),
         }
         owner = build_user(db_session, f"cover-service-{failure}", superuser=True)
-        _, slots = inbox.create_capture_upload_slots(
+        _, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, CaptureUploadSlotsCreate.model_validate(raw)
         )
         cover_slot = next(slot for slot in slots if slot.role == "cover")
 
         expected_error = ValueError if failure == "invalid_image" else RuntimeError
         with pytest.raises(expected_error):
-            inbox.upload_capture_slot(
+            capture_slots.upload_capture_slot(
                 db_session,
                 cover_slot,
                 stream=BytesIO(cover_bytes),
@@ -657,6 +674,48 @@ class TestUploadCaptureSlot:
         )
 
 
+class TestCaptureSlotStagingCleanup:
+    """Spool cleanup is best effort: a failure is logged, never raised over the outcome."""
+
+    @staticmethod
+    def _fail_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+        def fail(*_args: object, **_kwargs: object) -> bool:
+            raise OSError("staging volume unavailable")
+
+        monkeypatch.setattr(staging_leases, "remove_capture_slot_staging", fail)
+
+    def test_logs_a_failed_cleanup_without_masking_the_upload_error(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        owner = build_user(db_session, "cleanup-log-owner", superuser=True)
+        _, (slot,) = capture_sessions.create_capture_upload_slots(
+            db_session, owner, _slot_payload()
+        )
+        self._fail_cleanup(monkeypatch)
+
+        with (
+            caplog.at_level("WARNING", logger="app.modules.ingestion.inbox"),
+            pytest.raises(ValueError, match="capture_upload_sha256_mismatch"),
+        ):
+            # Same size, different bytes: the upload itself fails.
+            _upload(db_session, slot, b"slot-ownez")
+
+        assert f"capture slot staging cleanup failed slot_id={slot.id}" in caplog.text
+
+    def test_route_cleanup_logs_a_failure_instead_of_raising(
+        self, monkeypatch: pytest.MonkeyPatch, caplog
+    ) -> None:
+        self._fail_cleanup(monkeypatch)
+
+        with caplog.at_level("WARNING", logger="app.api.v1.inbox"):
+            inbox_api._cleanup_capture_slot_staging("slot-cleanup-log")
+
+        assert (
+            "capture slot staging cleanup failed slot_id=slot-cleanup-log"
+            in caplog.text
+        )
+
+
 class TestCleanupCaptureSlots:
     def test_capture_slot_cleanup_later_failure_preserves_all_slot_ownership(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
@@ -673,22 +732,22 @@ class TestCleanupCaptureSlots:
             }
         )
         owner = build_user(db_session, "slot-cleanup-atomic", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, CaptureUploadSlotsCreate.model_validate(raw)
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
             media_type="application/octet-stream",
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             slots[1],
             stream=BytesIO(b"two"),
             media_type="application/octet-stream",
         )
-        original_enqueue = inbox.enqueue_prevalidated_receipt
+        original_enqueue = enqueue_prevalidated_receipt
         calls = 0
 
         def fail_second(*args: object, **kwargs: object) -> object:
@@ -698,9 +757,9 @@ class TestCleanupCaptureSlots:
                 raise OSError("intent store unavailable")
             return original_enqueue(*args, **kwargs)
 
-        monkeypatch.setattr(inbox, "enqueue_prevalidated_receipt", fail_second)
+        monkeypatch.setattr(capture_slots, "enqueue_prevalidated_receipt", fail_second)
 
-        assert not inbox._cleanup_capture_slots(db_session, row)
+        assert not capture_slots.cleanup_capture_slots(db_session, row)
         db_session.commit()
         db_session.expire_all()
 
@@ -717,19 +776,19 @@ class TestCleanupCaptureSlots:
         from app.modules.storage import storage_deletion
 
         owner = build_user(db_session, "slot-retry-owner", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
-        slot = inbox.upload_capture_slot(
+        slot = capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
             media_type="application/octet-stream",
         )
         assert slot.storage_key is not None
-        assert inbox._cleanup_capture_slots(db_session, row)
+        assert capture_slots.cleanup_capture_slots(db_session, row)
         db_session.commit()
-        backend = inbox.get_backend()
+        backend = get_backend()
         monkeypatch.setattr(
             backend,
             "rollback_create",
@@ -762,20 +821,20 @@ class TestCleanupCaptureSlots:
         from app.modules.storage.storage_deletion import process_storage_delete_intents
 
         owner = build_user(db_session, "slot-outbox-owner", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
-        slot = inbox.upload_capture_slot(
+        slot = capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
             media_type="application/octet-stream",
         )
         assert slot.storage_key is not None
-        backend = inbox.get_backend()
+        backend = get_backend()
         assert backend.exists(slot.storage_key)
 
-        assert inbox._cleanup_capture_slots(db_session, row)
+        assert capture_slots.cleanup_capture_slots(db_session, row)
         assert backend.exists(slot.storage_key)
         assert (
             db_session.exec(select(StorageDeleteIntent)).one().key == slot.storage_key
@@ -820,7 +879,7 @@ class TestCleanupCaptureSlots:
         original_key = original_bytes = None
         db_session.commit()
         if not created:
-            original = inbox.source_covers.put(
+            original = publish_source_cover(
                 db_session,
                 backend,
                 provenance_source_id=source.id,
@@ -829,7 +888,7 @@ class TestCleanupCaptureSlots:
                 content_type="image/png",
             )
             db_session.commit()
-            original_key = original.cover.storage_key
+            original_key = original.storage_key
             original_bytes = backend.read_bytes(original_key)
         row = InboxItem(
             owner_user_id=owner.id,
@@ -848,7 +907,7 @@ class TestCleanupCaptureSlots:
         execution = JobExecution(
             stored_job.id, stored_job.attempts, stored_job.execution_epoch
         )
-        candidate = inbox.source_covers.prepare_candidate(
+        candidate = source_covers.prepare_candidate(
             db_session,
             backend,
             provenance_source_id=source.id,
@@ -873,11 +932,15 @@ class TestCleanupCaptureSlots:
             (),
             {"state": "completed", "model_id": model.id, "result": None, "failed": 0},
         )()
-        monkeypatch.setattr(inbox.registry, "get", lambda _job_id: job)
-        monkeypatch.setattr(inbox, "_record_v2_results", lambda *_args: (True, 1, 0))
-        monkeypatch.setattr(inbox, "_attach_capture_cover", lambda *_args: candidate)
+        monkeypatch.setattr(registry, "get", lambda _job_id: job)
         monkeypatch.setattr(
-            inbox, "_cleanup_capture_slots", lambda *_args, **_kwargs: True
+            completion, "record_v2_results", lambda *_args: (True, 1, 0)
+        )
+        monkeypatch.setattr(
+            completion, "_attach_capture_cover", lambda *_args: candidate
+        )
+        monkeypatch.setattr(
+            capture_slots, "cleanup_capture_slots", lambda *_args, **_kwargs: True
         )
         with monkeypatch.context() as failure:
             failure.setattr(
@@ -886,9 +949,9 @@ class TestCleanupCaptureSlots:
                 lambda: (_ for _ in ()).throw(RuntimeError("commit failed")),
             )
             with pytest.raises(RuntimeError, match="commit failed"):
-                inbox._finish_import(row.id, execution, _Factory())
+                completion.finish_import(row.id, execution, _Factory())
         db_session.expire_all()
-        visible = inbox.source_covers.get(db_session, source.id)
+        visible = source_covers.get(db_session, source.id)
         assert (visible.storage_key if visible else None) == original_key
         if original_key is not None:
             assert backend.read_bytes(original_key) == original_bytes
@@ -905,10 +968,10 @@ class TestCleanupCaptureSlots:
         from app.db.models import StorageDeleteIntent
 
         owner = build_user(db_session, "slot-rollback-owner", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
-        slot = inbox.upload_capture_slot(
+        slot = capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -917,7 +980,7 @@ class TestCleanupCaptureSlots:
         assert slot.storage_key is not None
         slot_id = slot.id
         slot_key = slot.storage_key
-        assert inbox._cleanup_capture_slots(db_session, row)
+        assert capture_slots.cleanup_capture_slots(db_session, row)
         db_session.rollback()
         db_session.expire_all()
 
@@ -925,7 +988,7 @@ class TestCleanupCaptureSlots:
         assert db_session.exec(
             select(StagingLease).where(StagingLease.capture_upload_slot_id == slot_id)
         ).one()
-        assert inbox.get_backend().exists(slot_key)
+        assert get_backend().exists(slot_key)
         assert db_session.exec(select(StorageDeleteIntent)).all() == []
 
 
@@ -993,10 +1056,10 @@ class TestRetry:
     ) -> None:
         """A failed durable capture can be retried after its import job owned slots."""
         owner = build_user(db_session, "slot-retry-after-transfer", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
-        inbox.upload_capture_slot(
+        capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -1006,12 +1069,12 @@ class TestRetry:
         row.retryable = True
         job = build_job(db_session, kind=JobKind.INGESTION_INBOX_IMPORT, owner=owner)
         row.job_id = job.id
-        inbox.staging_leases.transfer_capture_slots_to_job(
+        staging_leases.transfer_capture_slots_to_job(
             db_session, inbox_item_id=row.id, job_id=job.id
         )
         db_session.commit()
 
-        retried = inbox.retry(db_session, row)
+        retried = review.retry(db_session, row)
 
         assert retried.state == InboxItemState.REVIEW
         lease = db_session.exec(
@@ -1058,7 +1121,7 @@ class TestRetry:
         status = jobs.get(retried.job_id)
         assert (
             status.state if status else None,
-            inbox.selected_ids(retried.manifest_json),
+            stored_data.selected_ids(retried.manifest_json),
         ) == (
             "queued",
             ["bad"],
@@ -1129,7 +1192,7 @@ class TestRetry:
                 session.add(item)
                 session.commit()
 
-        monkeypatch.setattr(inbox, "resolve", fake_resolve)
+        monkeypatch.setattr(resolution, "resolve", fake_resolve)
 
         response = client.post(f"/api/v1/inbox/{row.id}/retry", headers=headers)
         work_engine.drain()
@@ -1144,11 +1207,11 @@ class TestDismiss:
     ) -> None:
         """Dismiss finds the lease through the same capture-slot identity that created it."""
         owner = build_user(db_session, "slot-dismiss-owner", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
 
-        inbox.dismiss(db_session, row)
+        disposal.dismiss(db_session, row)
 
         dismissed = db_session.get(InboxItem, row.id)
         assert dismissed is not None
@@ -1167,10 +1230,10 @@ class TestDismiss:
         db_session: Session,
     ) -> None:
         owner = build_user(db_session, "slot-dismiss-uploaded", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
-        slot = inbox.upload_capture_slot(
+        slot = capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -1178,7 +1241,7 @@ class TestDismiss:
         )
         assert slot.storage_key is not None
 
-        inbox.dismiss(db_session, row)
+        disposal.dismiss(db_session, row)
 
         assert db_session.get(CaptureUploadSlot, slot.id) is None
         assert (
@@ -1200,17 +1263,17 @@ class TestDismiss:
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         owner = build_user(db_session, "slot-dismiss-retry", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
-        slot = inbox.upload_capture_slot(
+        slot = capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
             media_type="application/octet-stream",
         )
         monkeypatch.setattr(
-            inbox,
+            capture_slots,
             "enqueue_prevalidated_receipt",
             lambda *_args, **_kwargs: (_ for _ in ()).throw(
                 OSError("intent unavailable")
@@ -1218,7 +1281,7 @@ class TestDismiss:
         )
 
         with pytest.raises(OperationError, match="staging_cleanup_failed"):
-            inbox.dismiss(db_session, row)
+            disposal.dismiss(db_session, row)
         db_session.commit()
         db_session.expire_all()
 
@@ -1235,18 +1298,40 @@ class TestDismiss:
         db_session: Session,
     ) -> None:
         owner = build_user(db_session, "slot-collision-preserved", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         slot = slots[0]
         assert slot.storage_key is not None
-        backend = inbox.get_backend()
+        backend = get_backend()
         backend.create_bytes(b"foreign-bytes", slot.storage_key)
 
         with pytest.raises(OperationError, match="staging_cleanup_failed"):
-            inbox.dismiss(db_session, row)
+            disposal.dismiss(db_session, row)
         assert backend.read_bytes(slot.storage_key) == b"foreign-bytes"
         assert db_session.get(CaptureUploadSlot, slot.id) is not None
+
+    def test_dismiss_keeps_the_uploaded_files_of_another_capture(
+        self, db_session: Session
+    ) -> None:
+        owner = build_user(db_session, "slot-dismiss-one", superuser=True)
+        dismissed, _ = capture_sessions.create_capture_upload_slots(
+            db_session,
+            owner,
+            _slot_payload(),
+        )
+        _, kept = capture_sessions.create_capture_upload_slots(
+            db_session,
+            owner,
+            _slot_payload(),
+        )
+        kept_id = _upload(db_session, kept[0]).id
+
+        disposal.dismiss(db_session, dismissed)
+
+        db_session.expire_all()
+        assert db_session.get(CaptureUploadSlot, kept_id) is not None
+        assert db_session.exec(select(StorageDeleteIntent)).all() == []
 
 
 class TestPruneExpiredBrowserLeases:
@@ -1255,10 +1340,10 @@ class TestPruneExpiredBrowserLeases:
         db_session: Session,
     ) -> None:
         owner = build_user(db_session, "slot-expiry-owner", superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
-        slot = inbox.upload_capture_slot(
+        slot = capture_slots.upload_capture_slot(
             db_session,
             slots[0],
             stream=BytesIO(b"slot-owned"),
@@ -1270,7 +1355,7 @@ class TestPruneExpiredBrowserLeases:
         lease.expires_at = utcnow() - timedelta(seconds=1)
         db_session.commit()
 
-        assert inbox.prune_expired_browser_leases() == 1
+        assert disposal.prune_expired_browser_leases() == 1
         db_session.expire_all()
         expired_item = db_session.get(InboxItem, row.id)
         assert expired_item is not None
@@ -1283,12 +1368,12 @@ class TestTerminalCaptureCleanup:
         self, db_session, monkeypatch
     ):
         owner = build_user(db_session, "terminal-receipt-owner", superuser=True)
-        item, slots = inbox.create_capture_upload_slots(
+        item, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         slot = _upload(db_session, slots[0])
         key = slot.storage_key
-        backend = inbox.get_backend()
+        backend = get_backend()
 
         def forbidden(*args, **kwargs):
             raise AssertionError("terminal cleanup performed external I/O")
@@ -1296,7 +1381,7 @@ class TestTerminalCaptureCleanup:
         monkeypatch.setattr(backend, "creation_matches", forbidden)
         monkeypatch.setattr(backend, "object_info", forbidden)
         monkeypatch.setattr(staging_leases, "remove_capture_slot_staging", forbidden)
-        assert inbox._cleanup_capture_slots(db_session, item, durable_only=True)
+        assert capture_slots.cleanup_capture_slots(db_session, item, durable_only=True)
         db_session.commit()
         assert db_session.exec(select(CaptureUploadSlot)).all() == []
         assert db_session.exec(select(StagingLease)).all() == []
@@ -1312,7 +1397,7 @@ class TestTerminalCaptureCleanup:
         owner = build_user(
             db_session, f"terminal-deferred-{incomplete}", superuser=True
         )
-        item, slots = inbox.create_capture_upload_slots(
+        item, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         slot = slots[0]
@@ -1334,7 +1419,7 @@ class TestTerminalCaptureCleanup:
             select(StagingLease).where(StagingLease.capture_upload_slot_id == slot.id)
         ).one()
         lease_id = lease.id
-        backend = inbox.get_backend()
+        backend = get_backend()
 
         def forbidden(*args, **kwargs):
             raise AssertionError("deferred cleanup performed external I/O")
@@ -1342,7 +1427,9 @@ class TestTerminalCaptureCleanup:
         monkeypatch.setattr(backend, "object_info", forbidden)
         monkeypatch.setattr(backend, "creation_matches", forbidden)
         monkeypatch.setattr(staging_leases, "remove_capture_slot_staging", forbidden)
-        assert not inbox._cleanup_capture_slots(db_session, item, durable_only=True)
+        assert not capture_slots.cleanup_capture_slots(
+            db_session, item, durable_only=True
+        )
         db_session.commit()
         assert db_session.get(CaptureUploadSlot, slot.id) is not None
         assert db_session.get(StagingLease, lease_id) is not None
@@ -1375,17 +1462,17 @@ class TestPublishedSlotInputCustody:
 
         owner = make_user(superuser=True)
         body = three_mf()
-        item, slots = inbox.create_capture_upload_slots(
+        item, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload(body)
         )
         slot = _upload(db_session, slots[0], body)
         assert slot.storage_key is not None
         slot_id, item_id, key = slot.id, item.id, slot.storage_key
-        inbox.finalize_capture_upload(db_session, owner, item_id)
+        capture_sessions.finalize_capture_upload(db_session, owner, item_id)
         db_session.expire_all()
         item = db_session.get(InboxItem, item_id)
         assert item is not None
-        job_id = inbox.begin_import(db_session, item, ["widget.3mf"])
+        job_id = review.begin_import(db_session, item, ["widget.3mf"])
         assert job_id is not None
         lease_id = db_session.exec(
             select(StagingLease.id).where(
@@ -1394,12 +1481,12 @@ class TestPublishedSlotInputCustody:
         ).one()
         context = build_job_context(job_id)
         definition = {
-            definition.name: definition for definition in inbox.definitions()
+            definition.name: definition for definition in inbox_jobs.definitions()
         }[JobKind.INGESTION_INBOX_IMPORT]
         factory = get_session_factory()
         backend = get_backend()
         entered, resume = Event(), Event()
-        copy = inbox._copy_import_source
+        copy = batch_import._copy_import_source
 
         def pause_source(source, target, **kwargs):
             with source.open("rb") as opened:
@@ -1418,14 +1505,14 @@ class TestPublishedSlotInputCustody:
 
         def attempt_dismiss(row):
             try:
-                inbox.dismiss(db_session, row)
+                disposal.dismiss(db_session, row)
             except OperationError as exc:
                 db_session.rollback()
                 return exc.code
             return "dismissed"
 
         if materialization == "local":
-            monkeypatch.setattr(inbox, "_copy_import_source", pause_source)
+            monkeypatch.setattr(batch_import, "_copy_import_source", pause_source)
         else:
             stream = backend.stream_chunks
 
@@ -1478,7 +1565,7 @@ class TestPublishedSlotInputCustody:
         db_session.expire_all()
         terminal = db_session.get(InboxItem, item_id)
         assert terminal is not None
-        inbox.dismiss(db_session, terminal)
+        disposal.dismiss(db_session, terminal)
         process_storage_delete_intents()
         assert not backend.exists(key)
         with factory.scoped_session() as session:
@@ -1503,17 +1590,17 @@ class TestPublishedSlotInputCustody:
 
         owner = make_user(superuser=True)
         body = three_mf()
-        item, slots = inbox.create_capture_upload_slots(
+        item, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload(body)
         )
         slot = _upload(db_session, slots[0], body)
         assert slot.storage_key is not None
         slot_id, item_id, key = slot.id, item.id, slot.storage_key
-        inbox.finalize_capture_upload(db_session, owner, item_id)
+        capture_sessions.finalize_capture_upload(db_session, owner, item_id)
         db_session.expire_all()
         item = db_session.get(InboxItem, item_id)
         assert item is not None
-        job_id = inbox.begin_import(db_session, item, ["widget.3mf"])
+        job_id = review.begin_import(db_session, item, ["widget.3mf"])
         assert job_id is not None
         lease_id = db_session.exec(
             select(StagingLease.id).where(
@@ -1522,7 +1609,7 @@ class TestPublishedSlotInputCustody:
         ).one()
         context = build_job_context(job_id)
         definition = {
-            definition.name: definition for definition in inbox.definitions()
+            definition.name: definition for definition in inbox_jobs.definitions()
         }[JobKind.INGESTION_INBOX_IMPORT]
         factory = get_session_factory()
         backend = get_backend()
@@ -1565,7 +1652,7 @@ class TestPublishedSlotInputCustody:
                 db_session.expire_all()
                 terminal = db_session.get(InboxItem, item_id)
                 assert terminal is not None
-                inbox.dismiss(db_session, terminal)
+                disposal.dismiss(db_session, terminal)
                 process_storage_delete_intents()
                 assert not backend.exists(key)
             finally:
@@ -1583,9 +1670,11 @@ class TestCaptureRecovery:
     def test_replayed_request_keeps_uploaded_slots(self, db_session, make_user):
         owner = make_user(superuser=True)
         payload = _slot_payload().model_copy(update={"request_key": "same-request"})
-        first, slots = inbox.create_capture_upload_slots(db_session, owner, payload)
+        first, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, payload
+        )
         _upload(db_session, slots[0])
-        replay, recovered = inbox.create_capture_upload_slots(
+        replay, recovered = capture_sessions.create_capture_upload_slots(
             db_session, owner, payload
         )
         assert replay.id == first.id
@@ -1594,10 +1683,10 @@ class TestCaptureRecovery:
 
     def test_request_key_is_owner_scoped(self, db_session, make_user):
         payload = _slot_payload().model_copy(update={"request_key": "same-request"})
-        first, _ = inbox.create_capture_upload_slots(
+        first, _ = capture_sessions.create_capture_upload_slots(
             db_session, make_user(superuser=True), payload
         )
-        second, _ = inbox.create_capture_upload_slots(
+        second, _ = capture_sessions.create_capture_upload_slots(
             db_session, make_user(superuser=True), payload
         )
         assert first.id != second.id
@@ -1605,21 +1694,21 @@ class TestCaptureRecovery:
     def test_reusing_key_with_changed_files_is_a_conflict(self, db_session, make_user):
         owner = make_user(superuser=True)
         payload = _slot_payload().model_copy(update={"request_key": "same-request"})
-        inbox.create_capture_upload_slots(db_session, owner, payload)
+        capture_sessions.create_capture_upload_slots(db_session, owner, payload)
         changed = _slot_payload(b"different").model_copy(
             update={"request_key": "same-request"}
         )
         with pytest.raises(OperationError, match="capture_request_conflict"):
-            inbox.create_capture_upload_slots(db_session, owner, changed)
+            capture_sessions.create_capture_upload_slots(db_session, owner, changed)
 
     def test_lost_finalize_response_can_be_retried(self, db_session, make_user):
         owner = make_user(superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         _upload(db_session, slots[0])
-        first = inbox.finalize_capture_upload(db_session, owner, row.id)
-        second = inbox.finalize_capture_upload(db_session, owner, row.id)
+        first = capture_sessions.finalize_capture_upload(db_session, owner, row.id)
+        second = capture_sessions.finalize_capture_upload(db_session, owner, row.id)
         assert first.id == second.id
         assert second.state == InboxItemState.REVIEW
 
@@ -1651,28 +1740,35 @@ class TestCaptureRecovery:
                 ],
             }
         )
-        row = inbox.start_capture_session(db_session, owner, payload)
-        assert inbox.capture_recovery(db_session, owner, row.id).recoverable
-        slot = inbox.declare_capture_file(db_session, owner, row.id, declaration)
+        row = capture_sessions.start_capture_session(db_session, owner, payload)
+        assert views.capture_recovery(db_session, owner, row.id).recoverable
+        slot = capture_sessions.declare_capture_file(
+            db_session, owner, row.id, declaration
+        )
         _upload(db_session, slot)
-        assert inbox.start_capture_session(db_session, owner, payload).id == row.id
-        recovery = inbox.capture_recovery(db_session, owner, row.id)
+        assert (
+            capture_sessions.start_capture_session(db_session, owner, payload).id
+            == row.id
+        )
+        recovery = views.capture_recovery(db_session, owner, row.id)
         assert recovery.slots[0].state == "uploaded"
         assert recovery.expires_at is not None
         with pytest.raises(OperationError, match="capture_upload_slots_incomplete"):
-            inbox.finalize_capture_upload(db_session, owner, row.id)
+            capture_sessions.finalize_capture_upload(db_session, owner, row.id)
 
     def test_recovery_does_not_reveal_another_owners_capture(
         self, db_session, make_user
     ):
         owner = make_user(superuser=True)
         stranger = make_user(superuser=True)
-        row, _ = inbox.create_capture_upload_slots(db_session, owner, _slot_payload())
+        row, _ = capture_sessions.create_capture_upload_slots(
+            db_session, owner, _slot_payload()
+        )
         with pytest.raises(OperationError, match="pending_import_not_found"):
-            inbox.capture_recovery(db_session, stranger, row.id)
-        assert inbox.capture_source_status(db_session, stranger, row.source_url) == []
+            views.capture_recovery(db_session, stranger, row.id)
+        assert views.capture_source_status(db_session, stranger, row.source_url) == []
         assert (
-            inbox.capture_source_status(db_session, owner, row.source_url)[0].id
+            views.capture_source_status(db_session, owner, row.source_url)[0].id
             == row.id
         )
 
@@ -1692,14 +1788,14 @@ class TestCaptureRecovery:
                 ],
             }
         )
-        row = inbox.start_capture_session(db_session, owner, payload)
-        pending = inbox.ResolveSource().pending(db_session, now=utcnow(), limit=20)
+        row = capture_sessions.start_capture_session(db_session, owner, payload)
+        pending = inbox_jobs.ResolveSource().pending(db_session, now=utcnow(), limit=20)
         assert f"inbox_item/{row.id}" not in [work.subject_key for work in pending]
-        assert inbox._begin_resolve(row.id) == (False, None, None)
+        assert resolution._begin_resolve(row.id) == (False, None, None)
 
     def test_expired_uploaded_slots_cannot_be_finalized(self, db_session, make_user):
         owner = make_user(superuser=True)
-        row, slots = inbox.create_capture_upload_slots(
+        row, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, _slot_payload()
         )
         _upload(db_session, slots[0])
@@ -1712,7 +1808,7 @@ class TestCaptureRecovery:
         db_session.add(lease)
         db_session.commit()
         with pytest.raises(OperationError, match="staging_expired"):
-            inbox.finalize_capture_upload(db_session, owner, row.id)
+            capture_sessions.finalize_capture_upload(db_session, owner, row.id)
         db_session.refresh(row)
         assert row.state == InboxItemState.CAPTURED
 
@@ -1735,7 +1831,9 @@ class TestCaptureRecovery:
             }
         )
         with pytest.raises(ValueError, match="invalid_capture_filename"):
-            inbox.start_capture_session(db_session, make_user(superuser=True), payload)
+            capture_sessions.start_capture_session(
+                db_session, make_user(superuser=True), payload
+            )
         assert (
             db_session.exec(
                 select(InboxItem).where(InboxItem.capture_request_key == "unsafe-name")
@@ -1756,13 +1854,13 @@ class TestCaptureRecovery:
                 ],
             }
         )
-        row = inbox.start_capture_session(
+        row = capture_sessions.start_capture_session(
             db_session, make_user(superuser=True), payload
         )
         row.created_at = utcnow() - timedelta(days=365)
         db_session.add(row)
         db_session.commit()
-        inbox.prune_expired_browser_leases()
+        disposal.prune_expired_browser_leases()
         db_session.refresh(row)
         assert (row.state, row.error_code, row.retryable) == (
             InboxItemState.FAILED,
@@ -1774,15 +1872,17 @@ class TestCaptureRecovery:
         self, db_session, make_user
     ):
         owner = make_user(superuser=True)
-        row, _ = inbox.create_capture_upload_slots(db_session, owner, _slot_payload())
-        matches = inbox.capture_source_status(
+        row, _ = capture_sessions.create_capture_upload_slots(
+            db_session, owner, _slot_payload()
+        )
+        matches = views.capture_source_status(
             db_session,
             owner,
             "https://makerworld.com/es/models/1234-renamed?from=recommend#profileId-1",
         )
         assert [match.id for match in matches] == [row.id]
         assert (
-            inbox.capture_source_status(
+            views.capture_source_status(
                 db_session, owner, "https://makerworld.com/es/models/12345-other"
             )
             == []
@@ -1818,12 +1918,12 @@ class TestCaptureSessionMetadata:
                 }
             },
         }
-        first = inbox.start_capture_session(
+        first = capture_sessions.start_capture_session(
             db_session, owner, CaptureSessionCreate.model_validate(raw)
         )
         raw["profiles"]["profile"]["estimated_seconds"] = 600
         raw["title"] = "Provider changed the page title"
-        replay = inbox.start_capture_session(
+        replay = capture_sessions.start_capture_session(
             db_session, owner, CaptureSessionCreate.model_validate(raw)
         )
         assert replay.id == first.id
@@ -1855,9 +1955,9 @@ class TestCaptureSessionMetadata:
                 ],
             }
         )
-        row = inbox.start_capture_session(db_session, owner, payload)
+        row = capture_sessions.start_capture_session(db_session, owner, payload)
         with pytest.raises(ValueError, match="file_too_large"):
-            inbox.declare_capture_file(
+            capture_sessions.declare_capture_file(
                 db_session,
                 owner,
                 row.id,
@@ -1865,7 +1965,7 @@ class TestCaptureSessionMetadata:
                     update={"size_bytes": settings.max_upload_bytes + 1}
                 ),
             )
-        assert inbox.capture_recovery(db_session, owner, row.id).slots == []
+        assert views.capture_recovery(db_session, owner, row.id).slots == []
 
 
 class TestIncrementalCaptureOptions:
@@ -1889,7 +1989,7 @@ class TestIncrementalCaptureOptions:
                 ],
             }
         )
-        item = inbox.start_capture_session(db_session, user, payload)
+        item = capture_sessions.start_capture_session(db_session, user, payload)
         assert item.target_collection_id == collection.id
         assert json.loads(item.requested_tags_json) == ["assembly", "desk"]
 
@@ -1913,7 +2013,7 @@ class TestIncrementalCaptureOptions:
             }
         )
         with pytest.raises(OperationError):
-            inbox.start_capture_session(db_session, user, payload)
+            capture_sessions.start_capture_session(db_session, user, payload)
         assert (
             db_session.exec(
                 select(InboxItem).where(
@@ -1943,8 +2043,8 @@ class TestIncrementalCaptureOptions:
                 ],
             }
         )
-        first = inbox.start_capture_session(db_session, user, payload)
-        replay = inbox.start_capture_session(
+        first = capture_sessions.start_capture_session(db_session, user, payload)
+        replay = capture_sessions.start_capture_session(
             db_session,
             user,
             payload.model_copy(update={"collection_id": second_collection.id}),
@@ -1978,14 +2078,14 @@ class TestIncrementalCaptureCover:
                 },
             }
         )
-        first = inbox.start_capture_session(db_session, owner, payload)
-        first_slots = inbox.capture_recovery(db_session, owner, first.id).slots
-        replay = inbox.start_capture_session(
+        first = capture_sessions.start_capture_session(db_session, owner, payload)
+        first_slots = views.capture_recovery(db_session, owner, first.id).slots
+        replay = capture_sessions.start_capture_session(
             db_session,
             owner,
             payload if replay_cover else payload.model_copy(update={"cover": None}),
         )
-        slots = inbox.capture_recovery(db_session, owner, replay.id).slots
+        slots = views.capture_recovery(db_session, owner, replay.id).slots
         assert first.id == replay.id
         assert len(slots) == 1
         assert slots[0].id == first_slots[0].id
@@ -2024,7 +2124,7 @@ class TestIncrementalCaptureCover:
                 },
             }
         )
-        item = inbox.start_capture_session(db_session, owner, payload)
+        item = capture_sessions.start_capture_session(db_session, owner, payload)
         changed = payload.model_copy(
             update={
                 "cover": payload.cover.model_copy(
@@ -2033,8 +2133,8 @@ class TestIncrementalCaptureCover:
             }
         )
         with pytest.raises(OperationError, match="capture_request_conflict"):
-            inbox.start_capture_session(db_session, owner, changed)
-        assert len(inbox.capture_recovery(db_session, owner, item.id).slots) == 1
+            capture_sessions.start_capture_session(db_session, owner, changed)
+        assert len(views.capture_recovery(db_session, owner, item.id).slots) == 1
 
     @pytest.mark.parametrize(
         "field,value",
@@ -2065,7 +2165,7 @@ class TestIncrementalCaptureCover:
             }
         )
         with pytest.raises(ValueError, match="invalid_cover_image"):
-            inbox.start_capture_session(db_session, owner, payload)
+            capture_sessions.start_capture_session(db_session, owner, payload)
         assert (
             db_session.exec(
                 select(InboxItem).where(
@@ -2097,7 +2197,7 @@ def incremental_capture(db_session, make_user):
             ],
         }
     )
-    row = inbox.start_capture_session(db_session, owner, payload)
+    row = capture_sessions.start_capture_session(db_session, owner, payload)
     return owner, row, declaration
 
 
@@ -2106,13 +2206,17 @@ class TestDeclareCaptureFile:
         self, db_session, incremental_capture
     ):
         owner, row, declaration = incremental_capture
-        original = inbox.declare_capture_file(db_session, owner, row.id, declaration)
+        original = capture_sessions.declare_capture_file(
+            db_session, owner, row.id, declaration
+        )
 
-        replay = inbox.declare_capture_file(db_session, owner, row.id, declaration)
+        replay = capture_sessions.declare_capture_file(
+            db_session, owner, row.id, declaration
+        )
 
         assert replay.id == original.id
         assert [
-            slot.id for slot in inbox.capture_recovery(db_session, owner, row.id).slots
+            slot.id for slot in views.capture_recovery(db_session, owner, row.id).slots
         ] == [original.id]
 
     @pytest.mark.parametrize(
@@ -2127,10 +2231,12 @@ class TestDeclareCaptureFile:
         self, db_session, incremental_capture, change
     ):
         owner, row, declaration = incremental_capture
-        original = inbox.declare_capture_file(db_session, owner, row.id, declaration)
+        original = capture_sessions.declare_capture_file(
+            db_session, owner, row.id, declaration
+        )
 
         with pytest.raises(OperationError, match="capture_request_conflict"):
-            inbox.declare_capture_file(
+            capture_sessions.declare_capture_file(
                 db_session, owner, row.id, declaration.model_copy(update=change)
             )
 
@@ -2151,7 +2257,7 @@ class TestDeclareCaptureFile:
         owner, row, declaration = incremental_capture
 
         with pytest.raises(OperationError, match="capture_request_conflict"):
-            inbox.declare_capture_file(
+            capture_sessions.declare_capture_file(
                 db_session, owner, row.id, declaration.model_copy(update=change)
             )
 
@@ -2166,7 +2272,9 @@ class TestDeclareCaptureFile:
         db_session.commit()
 
         with pytest.raises(OperationError, match="capture_upload_not_finalizable"):
-            inbox.declare_capture_file(db_session, owner, row.id, declaration)
+            capture_sessions.declare_capture_file(
+                db_session, owner, row.id, declaration
+            )
 
         assert db_session.exec(select(CaptureUploadSlot)).all() == []
 
@@ -2181,7 +2289,9 @@ class TestDeclareCaptureFile:
         db_session.commit()
 
         with pytest.raises(OperationError, match="staging_expired"):
-            inbox.declare_capture_file(db_session, owner, row.id, declaration)
+            capture_sessions.declare_capture_file(
+                db_session, owner, row.id, declaration
+            )
 
         assert db_session.exec(select(CaptureUploadSlot)).all() == []
 
@@ -2192,14 +2302,16 @@ class TestDeclareCaptureFile:
         outsider = make_user(superuser=True)
 
         with pytest.raises(OperationError, match="pending_import_not_found"):
-            inbox.declare_capture_file(db_session, outsider, row.id, declaration)
+            capture_sessions.declare_capture_file(
+                db_session, outsider, row.id, declaration
+            )
 
         assert db_session.exec(select(CaptureUploadSlot)).all() == []
 
 
 class TestGalleryCaptureRecovery:
     def test_recovers_gallery_capture(self, db_session, make_user):
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion.inbox import capture_sessions, views
         from app.schemas.inbox import CaptureSessionCreate, CaptureUploadFileDeclaration
         from tests.factories.capture import DEFAULT_SOURCE_URL, capture_source
 
@@ -2215,10 +2327,10 @@ class TestGalleryCaptureRecovery:
                 ],
             }
         )
-        first = inbox.start_capture_session(db_session, owner, payload)
-        replay = inbox.start_capture_session(db_session, owner, payload)
+        first = capture_sessions.start_capture_session(db_session, owner, payload)
+        replay = capture_sessions.start_capture_session(db_session, owner, payload)
         for index, image in enumerate(payload.gallery):
-            inbox.declare_capture_image(
+            capture_sessions.declare_capture_image(
                 db_session,
                 owner,
                 first.id,
@@ -2231,7 +2343,7 @@ class TestGalleryCaptureRecovery:
                     sha256=str(index) * 64,
                 ),
             )
-        receipt = inbox.capture_recovery(db_session, owner, first.id)
+        receipt = views.capture_recovery(db_session, owner, first.id)
         assert replay.id == first.id
         assert sorted(slot.image_position for slot in receipt.slots) == [0, 1, 2]
         assert {slot.filename for slot in receipt.slots} == {
@@ -2242,7 +2354,7 @@ class TestGalleryCaptureRecovery:
         import pytest
 
         from app.core.errors import OperationError
-        from app.modules.ingestion import inbox
+        from app.modules.ingestion.inbox import capture_sessions
         from app.schemas.inbox import CaptureSessionCreate
         from tests.factories.capture import DEFAULT_SOURCE_URL, capture_source
 
@@ -2254,12 +2366,12 @@ class TestGalleryCaptureRecovery:
             "files": [{"id": "part", "name": "part.stl", "file_type": "stl"}],
             "gallery": [{"id": "a" * 64, "name": "photo.png"}],
         }
-        first = inbox.start_capture_session(
+        first = capture_sessions.start_capture_session(
             db_session, owner, CaptureSessionCreate.model_validate(raw)
         )
         raw["gallery"][0]["id"] = "b" * 64
         with pytest.raises(OperationError, match="capture_request_conflict"):
-            inbox.start_capture_session(
+            capture_sessions.start_capture_session(
                 db_session, owner, CaptureSessionCreate.model_validate(raw)
             )
         assert first.gallery_json == '[{"id": "' + "a" * 64 + '", "name": "photo.png"}]'

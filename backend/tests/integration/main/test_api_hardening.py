@@ -2,12 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
 
 from app.core import config
 from app.core.config import _overlay
+
+
+@pytest.fixture
+def failing_client(app: FastAPI) -> Iterator[TestClient]:
+    """The shared application with a route that fails, for this test only."""
+
+    def boom() -> None:
+        raise RuntimeError("secret traceback details")
+
+    app.add_api_route("/__test__/boom", boom, include_in_schema=False)
+    route = app.router.routes[-1]
+    try:
+        yield TestClient(app, raise_server_exceptions=False)
+    finally:
+        app.router.routes.remove(route)
 
 
 class TestOpenApiContract:
@@ -104,22 +122,42 @@ class TestSchemaStrictness:
         assert response.status_code == 422
         assert response.json()["detail"] == "request_validation_failed"
 
-    def test_unhandled_errors_return_stable_json(self, app: FastAPI) -> None:
-        if not any(
-            getattr(route, "path", None) == "/__test__/boom" for route in app.routes
-        ):
-
-            @app.get("/__test__/boom")
-            def boom() -> None:
-                raise RuntimeError("secret traceback details")
-
-        client = TestClient(app, raise_server_exceptions=False)
-
-        response = client.get("/__test__/boom")
+    def test_unhandled_errors_return_stable_json(
+        self, failing_client: TestClient
+    ) -> None:
+        response = failing_client.get("/__test__/boom")
 
         assert response.status_code == 500
-        assert response.json() == {"detail": "internal_server_error"}
+        assert response.json()["detail"] == "internal_server_error"
         assert "secret traceback details" not in response.text
+
+    def test_unhandled_errors_give_the_caller_a_reference(
+        self, failing_client: TestClient
+    ) -> None:
+        response = failing_client.get("/__test__/boom")
+
+        reference = response.json()["request_id"]
+        assert reference
+        assert response.headers["X-Request-ID"] == reference
+
+    def test_unhandled_errors_log_the_traceback_under_that_reference(
+        self,
+        failing_client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog,
+    ) -> None:
+        # Production runs at INFO; the log, not the response, carries the cause.
+        monkeypatch.setitem(_overlay, "log_level", "INFO")
+
+        with caplog.at_level("ERROR", logger="app.main"):
+            response = failing_client.get("/__test__/boom")
+
+        (record,) = [
+            r for r in caplog.records if "unhandled request error" in r.message
+        ]
+        assert response.json()["request_id"] in record.getMessage()
+        assert record.exc_info is not None
+        assert "secret traceback details" in caplog.text
 
     def test_malformed_json_returns_stable_validation_contract(
         self, client: TestClient
@@ -134,3 +172,84 @@ class TestSchemaStrictness:
         body = response.json()
         assert body["detail"] == "request_validation_failed"
         assert isinstance(body["errors"], list)
+
+    def test_an_identifier_past_the_integer_column_is_refused(
+        self, app: FastAPI, auth_headers: dict[str, str]
+    ) -> None:
+        response = TestClient(app, raise_server_exceptions=False).get(
+            f"/api/v1/models/{2**63}", headers=auth_headers
+        )
+
+        assert response.status_code == 422, response.text
+
+
+class TestPublishedValidation:
+    @pytest.mark.parametrize(
+        "method,path,target",
+        [
+            ("post", "/api/v1/auth/login", "/api/v1/auth/login"),
+            ("get", "/api/v1/models/{model_id}", f"/api/v1/models/{2**63}"),
+        ],
+    )
+    def test_describes_request_refusals(
+        self, app, client, auth_headers, method, path, target
+    ):
+        response = client.request(
+            method,
+            target,
+            headers=auth_headers,
+            content=b'{"username":' if method == "post" else None,
+        )
+
+        assert response.status_code == 422
+        schema = self._schema(app, path, method)
+        schema.validate(response.json())
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {},
+            {"detail": []},
+            {"detail": ""},
+            {"detail": "request_validation_failed"},
+            {"detail": "request_validation_failed", "errors": []},
+            {"detail": "request_validation_failed", "errors": [{}]},
+            {
+                "detail": "request_validation_failed",
+                "errors": [{"loc": ["body"], "type": "missing"}],
+            },
+        ],
+    )
+    def test_rejects_broken_validation_bodies(self, app, body):
+        assert not self._schema(app, "/api/v1/documents", "post").is_valid(body)
+
+    def test_limits_missing_printer_to_manual_logging(self, app):
+        refusal = {"detail": {"code": "printer_required"}}
+        manual = self._schema(app, "/api/v1/models/{model_id}/print-jobs", "post")
+        assert manual.is_valid(refusal)
+        assert not manual.is_valid({"detail": {"code": "something_else"}})
+        assert not self._schema(app, "/api/v1/documents", "post").is_valid(refusal)
+
+    def test_requires_redacted_validation(self, app, client, auth_headers):
+        path = "/api/v1/config/ai-search"
+        response = client.put(path, headers=auth_headers, json={"unknown": "private"})
+        assert response.status_code == 422
+        assert "private" not in response.text
+        schema = self._schema(app, path, "put")
+        schema.validate(response.json())
+        issue = {"loc": ["body"], "type": "missing"}
+        body = {"detail": "request_validation_failed", "errors": [issue]}
+        assert schema.is_valid(body)
+        for key in ["input", "msg", "ctx"]:
+            assert not schema.is_valid({**body, "errors": [{**issue, key: "private"}]})
+
+    @staticmethod
+    def _schema(app, path, method):
+        schema = app.openapi()
+        response = schema["paths"][path][method]["responses"]["422"]
+        return Draft202012Validator(
+            {
+                **response["content"]["application/json"]["schema"],
+                "components": schema["components"],
+            }
+        )

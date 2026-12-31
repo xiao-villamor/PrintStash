@@ -10,8 +10,8 @@ import pytest
 from sqlmodel import Session
 
 from app.core.config import DEFAULT_JWT_SECRET, _overlay, settings
+from app.db.setup_state import external_libraries_enabled, spoolman_enabled
 from app.modules.administration import runtime_config
-from tests.factories import build_user
 
 
 @pytest.fixture(autouse=True)
@@ -44,38 +44,6 @@ class TestGetOrCreate:
         config = runtime_config.get_config(db_session)
 
         assert config.id == 1
-
-
-class TestIsConfigured:
-    def test_is_configured_false_without_configured_at_or_users(
-        self, db_session: Session
-    ) -> None:
-        assert runtime_config.is_configured(db_session) is False
-
-    def test_is_configured_false_when_configured_but_no_users(
-        self, db_session: Session
-    ) -> None:
-        from app.core.time import utcnow
-
-        config = runtime_config.get_or_create(db_session)
-        config.configured_at = utcnow()
-        db_session.add(config)
-        db_session.commit()
-
-        assert runtime_config.is_configured(db_session) is False
-
-    def test_reports_configured_when_setup_finished_with_a_user_present(
-        self, db_session: Session
-    ) -> None:
-        from app.core.time import utcnow
-
-        config = runtime_config.get_or_create(db_session)
-        config.configured_at = utcnow()
-        db_session.add(config)
-        build_user(db_session, "setup-admin", superuser=True)
-        db_session.commit()
-
-        assert runtime_config.is_configured(db_session) is True
 
 
 class TestEnsureJwtSecret:
@@ -202,9 +170,6 @@ class TestGetEffectiveConfig:
 
 _BOOLEAN_TOGGLES = [
     ("auto_mark_known_good_enabled", "set_auto_mark_known_good", True),
-    ("external_libraries_enabled", "set_external_libraries_enabled", False),
-    ("notifications_enabled", "set_notifications_enabled", False),
-    ("spoolman_enabled", "set_spoolman_enabled", False),
     ("spoolman_write_enabled", "set_spoolman_write_enabled", False),
     ("spoolman_write_force", "set_spoolman_write_force", False),
 ]
@@ -212,6 +177,22 @@ _TOGGLE_IDS = [getter for getter, _setter, _default in _BOOLEAN_TOGGLES]
 
 
 class TestBooleanToggles:
+    def test_external_libraries_require_explicit_opt_in(self, db_session: Session):
+        from app.db.models import SystemConfig
+
+        assert not external_libraries_enabled(db_session)
+        assert db_session.get(SystemConfig, 1) is None
+        runtime_config.set_external_libraries_enabled(db_session, True)
+        assert external_libraries_enabled(db_session)
+        runtime_config.set_external_libraries_enabled(db_session, False)
+        assert not external_libraries_enabled(db_session)
+
+    def test_spoolman_toggle_round_trips(self, db_session: Session) -> None:
+        runtime_config.set_spoolman_enabled(db_session, True)
+        assert spoolman_enabled(db_session) is True
+        runtime_config.set_spoolman_enabled(db_session, False)
+        assert spoolman_enabled(db_session) is False
+
     @pytest.mark.parametrize(
         ("getter", "setter", "default"), _BOOLEAN_TOGGLES, ids=_TOGGLE_IDS
     )

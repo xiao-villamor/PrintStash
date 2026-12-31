@@ -21,6 +21,7 @@ credential.
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import uuid
 
@@ -41,7 +42,6 @@ from app.modules.identity.auth import (
     hash_password,
     invalidate_user_sessions,
     prune_expired_refresh_tokens,
-    revoke_access_token,
     revoke_all_refresh_tokens,
     revoke_refresh_token,
     rotate_refresh_token,
@@ -145,6 +145,7 @@ class TestPasswordsAndSessions:
     ) -> None:
         user = build_user(db_session, "api-key-user")
         record, raw_key = create_api_key(db_session, user.id, "Orca uploader")
+        assert record.key_hash == hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
         assert record.last_used_at is None
 
         authenticated = authenticate_api_key(db_session, user.username, raw_key)
@@ -259,18 +260,8 @@ class TestTokenRevocation:
         assert rotate_refresh_token(db_session, first) is None
         assert rotate_refresh_token(db_session, second) is None
 
-    def test_blocks_an_access_token_it_was_given(self, db_session: Session) -> None:
-        user = build_user(db_session, f"auth-{uuid.uuid4().hex[:8]}")
-        token = create_access_token(user.id, user.username, scope="write")
-
-        revoke_access_token(token)
-
-        assert verify_access_token(token) is None
-
-    def test_ignores_an_access_token_it_cannot_read(self) -> None:
-        # A malformed token is already refused by verification; adding it to the
-        # blocklist would grow it without bound from unauthenticated input.
-        revoke_access_token("not.a.jwt")
+    def test_rejects_an_access_token_it_cannot_read(self) -> None:
+        assert verify_access_token("not.a.jwt") is None
 
 
 class TestInvalidateUserSessions:
@@ -357,23 +348,23 @@ class TestAuthenticateUser:
 
 class TestFileDownloadToken:
     def test_authorises_the_file_it_was_issued_for(self, db_session: Session) -> None:
-        token = create_file_download_token(7)
+        token = create_file_download_token(db_session, 7)
 
-        assert verify_file_download_token(token, 7) is True
+        assert verify_file_download_token(db_session, token, 7) is True
 
     def test_refuses_another_file(self, db_session: Session) -> None:
-        token = create_file_download_token(7)
+        token = create_file_download_token(db_session, 7)
 
         # These land in a URL a slicer can fetch without a login, so one must
         # never work for a different file.
-        assert verify_file_download_token(token, 8) is False
+        assert verify_file_download_token(db_session, token, 8) is False
 
     def test_refuses_an_ordinary_access_token(self, db_session: Session) -> None:
         user = build_user(db_session, f"auth-{uuid.uuid4().hex[:8]}")
         token = create_access_token(user.id, user.username, scope="write")
 
         # A login token in a URL would be a login token in a proxy log.
-        assert verify_file_download_token(token, 7) is False
+        assert verify_file_download_token(db_session, token, 7) is False
 
-    def test_refuses_a_token_it_cannot_read(self) -> None:
-        assert verify_file_download_token("not.a.jwt", 7) is False
+    def test_refuses_a_token_it_cannot_read(self, db_session: Session) -> None:
+        assert verify_file_download_token(db_session, "not.a.jwt", 7) is False

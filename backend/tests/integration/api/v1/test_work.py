@@ -73,6 +73,7 @@ class TestGetPreviewActivity:
             "remaining": 1,
             "skipped": 0,
             "failed": 0,
+            "latest_failure": None,
         }
 
     def test_rejects_non_administrators(self, client, member):
@@ -141,6 +142,38 @@ class TestOverview:
 
         assert [job["job_id"] for job in body["failed_jobs"]] == [failed.id]
         assert "owner_user_id" not in body["failed_jobs"][0]
+
+    def test_resolves_artifact_context_for_a_legacy_failure(
+        self, client: TestClient, admin: User, make_model, make_file, make_job
+    ) -> None:
+        model = make_model(name="Prototype holder")
+        artifact = make_file(model, filename="holder.stl")
+        failed = make_job(
+            kind=JobKind.DERIVATIVES_MESH,
+            subject=f"file/{artifact.id}",
+            state=JobState.FAILED,
+        )
+
+        body = client.get("/api/v1/admin/work", headers=_headers(admin)).json()
+
+        assert body["failed_jobs"][0]["job_id"] == failed.id
+        assert body["failed_jobs"][0]["artifact"] == {
+            "model_id": model.id,
+            "model_name": "Prototype holder",
+            "filename": "holder.stl",
+        }
+
+    def test_retains_a_failure_when_its_artifact_no_longer_exists(
+        self, client: TestClient, admin: User, make_job
+    ) -> None:
+        failed = make_job(
+            kind=JobKind.DERIVATIVES_MESH, subject="file/99999", state=JobState.FAILED
+        )
+
+        body = client.get("/api/v1/admin/work", headers=_headers(admin)).json()
+
+        assert body["failed_jobs"][0]["job_id"] == failed.id
+        assert body["failed_jobs"][0]["artifact"] is None
 
     def test_counts_failed_derivatives(
         self, client: TestClient, admin: User, make_model, make_file, make_derivative
@@ -380,3 +413,35 @@ class TestRegenerateDerivatives:
         )
 
         assert response.status_code == 403, response.text
+
+    def test_rejects_a_read_only_admin_token(
+        self, client: TestClient, admin: User, db_session: Session, work_engine
+    ) -> None:
+        response = client.post(
+            f"/api/v1/admin/work/derivatives/{DerivativeKind.THUMBNAIL}/regenerate",
+            headers=_headers(admin, scope="read"),
+            json={"mode": "all"},
+        )
+
+        assert response.status_code == 401, response.text
+        assert response.json()["detail"] == "insufficient_scope"
+        assert db_session.exec(select(DerivativeGroupRegeneration)).all() == []
+        assert not _nudged(work_engine)
+
+    @pytest.mark.parametrize("mode", ["missing", "all"])
+    def test_reports_disabled_producers_as_a_conflict(
+        self, client: TestClient, admin: User, make_system_config, work_engine, mode
+    ) -> None:
+        make_system_config(
+            derivatives_mesh_enabled=False, derivatives_gcode_enabled=False
+        )
+
+        response = client.post(
+            f"/api/v1/admin/work/derivatives/{DerivativeKind.THUMBNAIL}/regenerate",
+            headers=_headers(admin),
+            json={"mode": mode},
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "derivative_group_disabled"
+        assert not _nudged(work_engine)

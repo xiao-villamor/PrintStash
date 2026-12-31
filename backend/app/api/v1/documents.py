@@ -7,13 +7,17 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, List, Optional
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
     Depends,
     Form,
+    Header,
     HTTPException,
     Query,
     Response,
@@ -23,6 +27,10 @@ from fastapi import (
 from fastapi import (
     File as FileParam,
 )
+from sqlalchemy import Row, Select, SQLColumnExpression, func
+from sqlalchemy.orm import Session as SASession
+from sqlalchemy.orm import class_mapper, defer
+from sqlalchemy.orm.interfaces import LoaderOption
 from sqlmodel import Session, col, or_, select
 
 from app.api.artifact_responses import serve_stored_file
@@ -32,12 +40,13 @@ from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
 from app.core.http import get_or_404
 from app.core.security import require_auth, require_superuser, require_user
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     Collection,
     CollectionRole,
     Document,
     DocumentKind,
+    DocumentVisibility,
     Model,
     MultipartModel,
     User,
@@ -45,11 +54,18 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live, trashed
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
+from app.db.text_search import contains_text
 from app.modules.identity import rbac
-from app.modules.library import document_access, document_uploads, multipart_models
+from app.modules.library import (
+    document_access,
+    document_creation,
+    document_uploads,
+)
 from app.modules.library.edit_preconditions import EditKind, etag
 from app.modules.library.edit_preconditions import claim as claim_edit
 from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.modules.library.restore_destination import restore_destination
 from app.modules.library.trash import (
     StorageRiskConfirmationRequired,
     hard_delete_document,
@@ -71,6 +87,7 @@ from app.schemas.documents import (
     DocumentListItem,
     DocumentRead,
     DocumentUpdate,
+    SharedDocument,
 )
 from app.schemas.editing import EditPrecondition
 
@@ -105,7 +122,7 @@ def _item_for_scope(
     return DocumentListItem(
         edit_epoch=doc.edit_epoch,
         edit_version=doc.edit_version,
-        id=doc.id,
+        id=stored_id(doc),
         name=doc.name,
         kind=doc.kind,
         collection=collection_path,
@@ -114,7 +131,7 @@ def _item_for_scope(
         model_id=doc.model_id,
         filename=doc.filename,
         effective_role=role,
-        updated_at=doc.updated_at,
+        updated_at=ensure_utc(doc.updated_at),
     )
 
 
@@ -135,9 +152,57 @@ def _item(session: Session, user: User, doc: Document) -> DocumentListItem:
     )
 
 
+def _defer_body() -> LoaderOption:
+    return defer(class_mapper(Document).get_property("body").class_attribute)
+
+
+def _scoped_rows(
+    session: SASession, stmt: Select[Document], scope: SQLColumnExpression[int | None]
+) -> Sequence[Row[Document, int | None, str | None, datetime | None]]:
+    return session.execute(
+        stmt.add_columns(scope, col(Collection.path), col(Collection.deleted_at))
+        .outerjoin(Collection, col(Collection.id) == scope)
+        .options(_defer_body())
+    ).all()
+
+
+def _list_items(
+    session: Session,
+    user: User,
+    stmt: Select[Document],
+    scope: SQLColumnExpression[int | None],
+) -> list[DocumentListItem]:
+    rows = _scoped_rows(session, stmt, scope)
+    paths = {
+        cid: path
+        for _, cid, path, deleted_at in rows
+        if cid is not None and path is not None and deleted_at is None
+    }
+    roles = (
+        rbac.effective_roles_for_paths(session, user, paths.items()) if paths else {}
+    )
+    return [
+        _item_for_scope(
+            doc,
+            cid,
+            path,
+            CollectionRole.ADMIN if user.is_superuser else roles.get(cid),
+        )
+        for doc, cid, path, _ in rows
+    ]
+
+
 def _read(session: Session, user: User, doc: Document) -> DocumentRead:
     item = _item(session, user, doc)
-    return DocumentRead(**item.model_dump(), body=doc.body)
+    return DocumentRead(
+        **item.model_dump(),
+        body=doc.body,
+        model_visibility=(
+            doc.model_visibility
+            if doc.collection_id is not None and doc.multipart_model_id is None
+            else None
+        ),
+    )
 
 
 def _require_doc(
@@ -158,7 +223,11 @@ def _require_collection_edit(
     session: Session, user: User, collection_id: Optional[int]
 ) -> None:
     if collection_id is not None:
-        get_or_404(session, Collection, collection_id, "collection_not_found")
+        collection = get_or_404(
+            session, Collection, collection_id, "collection_not_found"
+        )
+        if collection.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="collection_not_found")
     rbac.require_collection_role(session, user, collection_id, CollectionRole.EDIT)
 
 
@@ -171,7 +240,7 @@ def _guide_collection(
     if multipart_model_id is None:
         _require_collection_edit(session, user, collection_id)
         return collection_id, None
-    aggregate = multipart_models.require(
+    aggregate = rbac.require_multipart_model(
         session, user, multipart_model_id, CollectionRole.EDIT
     )
     if collection_id is not None and collection_id != aggregate.collection_id:
@@ -194,7 +263,7 @@ def list_documents(
 ) -> List[DocumentListItem]:
     stmt = select(Document).where(live(Document))
     if q:
-        stmt = stmt.where(col(Document.name).ilike(f"%{q}%"))
+        stmt = stmt.where(contains_text(col(Document.name), q))
     stmt = stmt.order_by(col(Document.updated_at).desc(), col(Document.id).desc())
     if model_id is not None:
         if collection is not None or direct:
@@ -205,7 +274,10 @@ def list_documents(
         )
         collection_path = _collection_path(session, model.collection_id)
         docs = session.exec(
-            stmt.where(Document.model_id == model_id).offset(offset).limit(limit)
+            stmt.where(Document.model_id == model_id)
+            .options(_defer_body())
+            .offset(offset)
+            .limit(limit)
         ).all()
         return [
             _item_for_scope(doc, model.collection_id, collection_path, role)
@@ -222,18 +294,22 @@ def list_documents(
             cat_ids = select(Collection.id).where(
                 (Collection.path == path) | (Collection.path.startswith(path + "/"))
             )
-        stmt = stmt.where(Document.collection_id.in_(cat_ids))  # type: ignore[union-attr]
+        stmt = stmt.where(col(Document.collection_id).in_(cat_ids))
     elif direct:
-        stmt = stmt.where(Document.collection_id.is_(None))  # type: ignore[union-attr]
+        stmt = stmt.where(col(Document.collection_id).is_(None))
 
     if not current_user.is_superuser:
         stmt = stmt.where(
-            Document.collection_id.in_(  # type: ignore[union-attr]
+            col(Document.collection_id).in_(
                 rbac.accessible_collection_ids_stmt(session, current_user)
             )
         )
-    docs = session.exec(stmt.offset(offset).limit(limit)).all()
-    return [_item(session, current_user, d) for d in docs]
+    return _list_items(
+        session,
+        current_user,
+        stmt.offset(offset).limit(limit),
+        col(Document.collection_id),
+    )
 
 
 @router.post(
@@ -248,27 +324,45 @@ def create_document(
     current_user: User = Depends(require_user),
     _: None = Depends(require_auth),
     session: Session = Depends(get_session),
+    request_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
 ) -> DocumentRead:
-    collection_id, _aggregate = _guide_collection(
+    collection_id = None
+    if payload.model_id is not None:
+        if payload.collection_id is not None or payload.multipart_model_id is not None:
+            raise HTTPException(status_code=400, detail="document_scope_conflict")
+        model = _live_model(session, payload.model_id)
+        rbac.require_model_collection_role(
+            session, current_user, model.collection_id, CollectionRole.EDIT
+        )
+    else:
+        collection_id, _aggregate = _guide_collection(
+            session, current_user, payload.multipart_model_id, payload.collection_id
+        )
+    doc = document_creation.create_markdown(
         session,
         current_user,
-        payload.multipart_model_id,
-        payload.collection_id,
-    )
-    doc = Document(
-        name=payload.name.strip(),
-        kind=DocumentKind.MARKDOWN,
+        payload,
         collection_id=collection_id,
-        multipart_model_id=payload.multipart_model_id,
-        body=payload.body or "",
-        created_by=current_user.id,
-        updated_by=current_user.id,
+        request_id=request_id,
     )
-    session.add(doc)
-    content_changed(session, "document", (row.id for row in (doc,)))
-    session.commit()
-    session.refresh(doc)
     return _read(session, current_user, doc)
+
+
+@router.get("/shared", summary="List Collection Documents shared with a Model")
+def shared_documents(
+    model_id: Annotated[int, Query(gt=0)],
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> list[SharedDocument]:
+    model = _live_model(session, model_id)
+    rbac.require_model_collection_role(
+        session, current_user, model.collection_id, CollectionRole.VIEW
+    )
+    return document_access.shared_documents(
+        session, current_user, model, offset=offset, limit=limit
+    )
 
 
 @router.get(
@@ -292,8 +386,15 @@ def list_document_trash(
             ),
         ),
     )
-    documents = session.exec(stmt.order_by(Document.deleted_at.desc())).all()  # type: ignore[union-attr]
-    return [_item(session, current_user, document) for document in documents]
+    stmt = stmt.outerjoin(Model, col(Model.id) == col(Document.model_id)).order_by(
+        col(Document.deleted_at).desc()
+    )
+    return _list_items(
+        session,
+        current_user,
+        stmt,
+        func.coalesce(Model.collection_id, Document.collection_id),
+    )
 
 
 @router.post("/{document_id}/restore", response_model=DocumentRead)
@@ -311,7 +412,9 @@ def restore_trashed_document(
     rbac.require_collection_role(
         session,
         current_user,
-        document_access.collection_id(session, document),
+        restore_destination(session, document)
+        if document.model_id is None
+        else document_access.collection_id(session, document),
         CollectionRole.EDIT,
     )
     restore_document(session, document)
@@ -371,6 +474,7 @@ def upload_document(
     collection_id: Optional[int] = Form(None),
     multipart_model_id: Optional[int] = Form(None),
     model_id: Annotated[int | None, Form(gt=0)] = None,
+    model_visibility: Annotated[DocumentVisibility | None, Form()] = None,
     actor: CommandActor = Depends(require_command_writer),
 ) -> DocumentRead:
     with command_session(actor) as (session, current_user):
@@ -395,6 +499,7 @@ def upload_document(
             collection_id=collection_id,
             aggregate=aggregate,
             model=model,
+            model_visibility=model_visibility,
         )
         return _read(session, current_user, doc)
 
@@ -431,6 +536,7 @@ def update_document(
 ) -> DocumentRead:
     doc = _require_doc(session, current_user, document_id, CollectionRole.EDIT)
     claim_edit(session, current_user, doc, precondition)
+    document_access.set_visibility(doc, payload.model_visibility)
     if payload.name is not None:
         doc.name = payload.name.strip()
     if payload.body is not None:
@@ -483,7 +589,7 @@ def get_document_file(
         raise HTTPException(status_code=404, detail="no_file")
     ext = "." + doc.filename.rsplit(".", 1)[-1].lower()
     backend = get_backend()
-    key = backend.document_file_key(doc.id, doc.filename)
+    key = backend.document_file_key(document_id, doc.filename)
     if not backend.exists(key):
         raise HTTPException(status_code=404, detail="file_blob_missing")
     return serve_stored_file(
@@ -507,7 +613,7 @@ def upload_document_image(
     actor: CommandActor = Depends(require_command_writer),
 ) -> DocumentImageUpload:
     with command_session(actor) as (session, current_user):
-        doc = _require_doc(session, current_user, document_id, CollectionRole.EDIT)
+        _require_doc(session, current_user, document_id, CollectionRole.EDIT)
         raw = file.filename or ""
         ext = ("." + raw.rsplit(".", 1)[-1].lower()) if "." in raw else ""
         if ext not in _IMAGE_TYPES:
@@ -524,7 +630,7 @@ def upload_document_image(
 
         name = f"{hashlib.sha256(data).hexdigest()}{'.jpg' if ext == '.jpeg' else ext}"
         backend = get_backend()
-        key = backend.document_image_key(doc.id, name)
+        key = backend.document_image_key(document_id, name)
         candidate = None
         try:
             candidate = prepare_bytes(
@@ -548,7 +654,7 @@ def upload_document_image(
             if candidate is not None and abandon_publication(session, candidate):
                 backend.rollback_create(candidate.receipt)
             raise
-        return DocumentImageUpload(url=f"/api/v1/documents/{doc.id}/images/{name}")
+        return DocumentImageUpload(url=f"/api/v1/documents/{document_id}/images/{name}")
 
 
 @router.get(
@@ -564,7 +670,7 @@ def get_document_image(
         raise HTTPException(status_code=404, detail="image_not_found")
     doc = _require_doc(session, current_user, document_id, CollectionRole.VIEW)
     backend = get_backend()
-    key = backend.document_image_key(doc.id, name)
+    key = backend.document_image_key(document_id, name)
     if not backend.exists(key):
         raise HTTPException(status_code=404, detail="image_not_found")
     media_type = _IMAGE_TYPES[f".{name.rsplit('.', 1)[-1]}"]

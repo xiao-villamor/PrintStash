@@ -41,7 +41,12 @@ class TestGcodePlates:
         )
 
         assert response.status_code == 200, response.text
-        assert response.json() == {"plates": [2, 10], "plate_metadata": [], "identities": []}
+        assert response.json() == {
+            "plates": [2, 10],
+            "plate_metadata": [],
+            "identities": [],
+            "filaments_by_plate": {},
+        }
 
     def test_serves_persisted_per_plate_estimates_after_enrichment(
         self, client, auth_headers, make_model, make_file

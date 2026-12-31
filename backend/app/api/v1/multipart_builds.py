@@ -1,15 +1,20 @@
 """Manufacturing history and explicit physical results for multipart compositions."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlmodel import Session, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlmodel import Session, col, select
 
-from app.core.security import require_auth, require_user
+from app.core.security import (
+    get_token_payload,
+    is_library_credential,
+    require_auth,
+    require_user,
+)
 from app.db.models import CollectionRole, MultipartBuild, User
 from app.db.session import get_session
 from app.modules.identity import rbac
 from app.modules.printing import fleet
 from app.modules.printing import multipart_builds as builds
-from app.modules.printing.jobs import wake_dispatch
+from app.modules.printing.dispatch_wake import wake_dispatch
 from app.schemas.multipart_builds import (
     BuildArchive,
     BuildConfirm,
@@ -33,20 +38,22 @@ def list_builds(
     session: Session = Depends(get_session),
 ):
     query = select(MultipartBuild).where(
-        MultipartBuild.archived_at.is_not(None)
+        col(MultipartBuild.archived_at).is_not(None)
         if archived
-        else MultipartBuild.archived_at.is_(None)
+        else col(MultipartBuild.archived_at).is_(None)
     )
     if multipart_model_id is not None:
         query = query.where(MultipartBuild.multipart_model_id == multipart_model_id)
     if not user.is_superuser:
         query = query.where(
-            MultipartBuild.collection_id.in_(
+            col(MultipartBuild.collection_id).in_(
                 rbac.accessible_collection_ids_stmt(session, user)
             )
         )
     rows = session.exec(
-        query.order_by(MultipartBuild.created_at.desc(), MultipartBuild.id.desc())
+        query.order_by(
+            col(MultipartBuild.created_at).desc(), col(MultipartBuild.id).desc()
+        )
         .offset(offset)
         .limit(limit)
     ).all()
@@ -98,15 +105,44 @@ def select_revision(
     dependencies=[Depends(require_auth)],
 )
 async def enqueue_part(
+    request: Request,
     build_id: int,
     part_id: int,
     payload: BuildQueue,
     user: User = Depends(require_user),
     session: Session = Depends(get_session),
+    authorization: dict | None = Depends(get_token_payload),
 ):
     build = builds.require(session, user, build_id, CollectionRole.EDIT)
+    if payload.routing.spool_selection_target is not None and is_library_credential(
+        authorization
+    ):
+        payload = payload.model_copy(
+            update={
+                "routing": payload.routing.model_copy(
+                    update={"spool_selection_target": None}
+                )
+            }
+        )
     try:
-        jobs = builds.enqueue(session, user, build, part_id, payload)
+        stock = await builds.observe_enqueue_stock(
+            session, user, build, part_id, payload
+        )
+        plate = (
+            await builds.read_enqueue_plate(session, user, build, part_id, payload)
+            if stock is None
+            else None
+        )
+        jobs = builds.enqueue(
+            session,
+            user,
+            build,
+            part_id,
+            payload,
+            stock=stock,
+            capabilities=request.app.state.printer_provider_registry.capabilities,
+            plate=plate,
+        )
     except fleet.FleetError as exc:
         raise HTTPException(
             409 if exc.code == "material_mismatch_confirmation_required" else 400,

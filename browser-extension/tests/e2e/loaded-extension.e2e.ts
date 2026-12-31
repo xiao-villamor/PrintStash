@@ -35,6 +35,7 @@ interface LoadedExtensionElement {
 
 interface LoadedExtensionBrowser {
   $(selector: string): LoadedExtensionElement;
+  addInitScript(script: () => void): Promise<{ remove(): Promise<void> }>;
   keys(value: string): Promise<void>;
   webExtensionInstall(parameters: {
     extensionData: { type: "path"; path: string };
@@ -71,6 +72,118 @@ declare const chrome: {
 
 const EXTENSION_NAME = "PrintStash";
 const FIREFOX_ADDON_ID = "printstash-model-importer@printstash.local";
+
+interface CaptureWrite {
+  files: { name: string }[];
+  gallery: { name: string }[];
+  grouping?: string;
+}
+
+async function startCaptureVault() {
+  const writes: CaptureWrite[] = [];
+  const server = createServer(async (request, response) => {
+    const path = request.url?.split("?")[0];
+    response.setHeader("Content-Type", "application/json");
+    if (path === "/api/v1/health") {
+      response.end(
+        JSON.stringify({ status: "ok", name: "PrintStash", capture_import_intent: true }),
+      );
+    } else if (path?.endsWith("/capture-capabilities")) {
+      response.end(
+        JSON.stringify({
+          owner_user_id: 9,
+          import_intent: true,
+          resumable_slots: true,
+          resumable_gallery: true,
+          grouping: true,
+        }),
+      );
+    } else if (path?.endsWith("/capture-source-status")) {
+      response.end(
+        JSON.stringify(
+          writes.length
+            ? [{ id: 90, state: "completed", completion: "complete", resulting_model_id: 91 }]
+            : [],
+        ),
+      );
+    } else if (path?.endsWith("/capture-sessions")) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      writes.push(JSON.parse(Buffer.concat(chunks).toString()));
+      response.end(
+        JSON.stringify({ item: { id: 90, state: "completed" }, slots: [], recoverable: false }),
+      );
+    } else if (path?.endsWith("/capture-status")) {
+      response.end(
+        JSON.stringify({ state: "completed", completion: "complete", resulting_model_id: 91 }),
+      );
+    } else {
+      response.writeHead(404).end("{}");
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const vault = `http://127.0.0.1:${address.port}`;
+  const close = async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  };
+  return { vault, writes, close };
+}
+
+async function chooseThemeInFrame(frameWidth: number, frameHeight: number, query: string) {
+  const frame = document.createElement("iframe");
+  frame.style.cssText = `position:fixed;width:${frameWidth}px;height:${frameHeight}px;border:0`;
+  frame.src = new URL(`popup.html${query}`, location.href).href;
+  const loaded = new Promise<void>((resolve) =>
+    frame.addEventListener("load", () => resolve(), { once: true }),
+  );
+  document.body.append(frame);
+  try {
+    await loaded;
+    const doc = frame.contentDocument!;
+    const page = doc.scrollingElement!;
+    const status = doc.querySelector("#connection-status")!;
+    if (status.getAttribute("data-state") === "checking") {
+      await new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (status.getAttribute("data-state") === "checking") return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(status, { attributeFilter: ["data-state"] });
+      });
+    }
+    doc.querySelector<HTMLElement>("#tab-settings")!.click();
+    const settings = doc.querySelector<HTMLElement>("#view-settings")!;
+    settings.scrollTop = settings.scrollHeight;
+    doc.querySelector<HTMLElement>('[name="theme"][value="light"]')!.focus();
+    return {
+      settingsScroll: settings.scrollTop > 0,
+      focused: (doc.activeElement as HTMLInputElement).value,
+      pageScroll: page.scrollTop,
+      pageOverflow: page.scrollHeight - page.clientHeight,
+      headerTop: doc.querySelector("header")!.getBoundingClientRect().top,
+    };
+  } finally {
+    frame.contentDocument?.querySelector<HTMLElement>("#tab-capture")?.click();
+    frame.remove();
+  }
+}
+
+async function assertThemeKeepsPageInPlace(width: number, height: number, search: string) {
+  const layout = await browser.execute(chooseThemeInFrame, width, height, search);
+  assert.deepEqual(layout, {
+    settingsScroll: true,
+    focused: "light",
+    pageScroll: 0,
+    pageOverflow: 0,
+    headerTop: 0,
+  });
+}
 
 describe("loaded extension", () => {
   it("installs the manifest and opens a popup extension context", async () => {
@@ -143,6 +256,9 @@ describe("loaded extension", () => {
           .borderBottomWidth,
         panelBorder: getComputedStyle(document.querySelector("#connection-panel") as HTMLElement)
           .borderTopWidth,
+        dividerBelowHiddenRow: getComputedStyle(
+          document.querySelector("#file-summary[hidden] + #image-summary") as HTMLElement,
+        ).borderTopWidth,
         hasDisclosure: Boolean(document.querySelector("details, summary")),
       };
       frame.remove();
@@ -157,8 +273,35 @@ describe("loaded extension", () => {
       titleLines: "2",
       headerDivider: "1px",
       panelBorder: "0px",
+      dividerBelowHiddenRow: "0px",
       hasDisclosure: false,
     });
+  });
+
+  it("centers a detached capture within a large file window", async () => {
+    const layout = await browser.execute(async () => {
+      const frame = document.createElement("iframe");
+      frame.style.cssText = "position:fixed;width:900px;height:830px;border:0";
+      frame.src = new URL("?tab=42", location.href).href;
+      const loaded = new Promise<void>((resolve) =>
+        frame.addEventListener("load", () => resolve(), { once: true }),
+      );
+      document.body.append(frame);
+      try {
+        await loaded;
+        const doc = frame.contentDocument!;
+        const box = doc.body.getBoundingClientRect();
+        return {
+          horizontal: box.left + box.right === doc.documentElement.clientWidth,
+          vertical: box.top + box.bottom === doc.documentElement.clientHeight,
+          width: box.width,
+          height: box.height,
+        };
+      } finally {
+        frame.remove();
+      }
+    });
+    assert.deepEqual(layout, { horizontal: true, vertical: true, width: 440, height: 760 });
   });
 
   it("keeps capture status and Import visible with a tall picker", async () => {
@@ -217,6 +360,76 @@ describe("loaded extension", () => {
     }
   });
 
+  it("keeps the toolbar popup in place when a theme is chosen", () =>
+    assertThemeKeepsPageInPlace(360, 576, ""));
+
+  it("keeps the page panel in place when a theme is chosen", () =>
+    assertThemeKeepsPageInPlace(300, 400, "?panel=1"));
+
+  it("shows the whole focus ring around Import", async () => {
+    const room = await browser.execute(() => {
+      const capture = document.querySelector<HTMLElement>("#capture")!;
+      const wasHidden = capture.hidden;
+      capture.hidden = false;
+      const view = document.querySelector<HTMLElement>("#view-capture")!.getBoundingClientRect();
+      const button = capture.getBoundingClientRect();
+      capture.hidden = wasHidden;
+      return {
+        left: button.left - view.left,
+        right: view.right - button.right,
+        bottom: view.bottom - button.bottom,
+      };
+    });
+    for (const [side, pixels] of Object.entries(room)) {
+      assert.ok(pixels >= 4, `${side}: the ring needs 4px and has ${pixels}`);
+    }
+  });
+
+  it("shows setup in the embedded panel's import view", async () => {
+    const views = await browser.execute(async () => {
+      const frame = document.createElement("iframe");
+      frame.src = new URL("?panel=1", location.href).href;
+      const loaded = new Promise<void>((resolve) =>
+        frame.addEventListener("load", () => resolve(), { once: true }),
+      );
+      document.body.append(frame);
+      try {
+        await loaded;
+        const panel = frame.contentDocument!;
+        const status = panel.querySelector("#connection-status")!;
+        if (status.getAttribute("data-state") === "checking") {
+          await new Promise<void>((resolve) => {
+            const observer = new MutationObserver(() => {
+              if (status.getAttribute("data-state") === "checking") return;
+              observer.disconnect();
+              resolve();
+            });
+            observer.observe(status, { attributeFilter: ["data-state"] });
+          });
+        }
+        return {
+          toolbar: Array.from(document.querySelectorAll('[role="tab"]'), (tab) =>
+            tab.textContent?.trim(),
+          ),
+          panelTabs: panel.querySelectorAll('[role="tab"]').length,
+          panelViews: Array.from(
+            panel.querySelectorAll(".popup-view:not([hidden])"),
+            (view) => view.id,
+          ),
+          setupVisible: panel.querySelector("#connection-panel")?.checkVisibility(),
+        };
+      } finally {
+        frame.remove();
+      }
+    });
+    assert.deepEqual(views, {
+      toolbar: ["Capture", "History", "Settings"],
+      panelTabs: 3,
+      panelViews: ["view-capture"],
+      setupVisible: true,
+    });
+  });
+
   it("switches credential fields using the keyboard", async () => {
     await browser.waitUntil(
       async () => (await browser.$("#connection-title").getText()) === "Not connected",
@@ -271,6 +484,40 @@ describe("loaded extension", () => {
     await browser.$("#tab-capture").click();
   });
 
+  it("renders only the configured launcher label", async () => {
+    await browser.$("#tab-settings").click();
+    for (const [variant, label] of [
+      ["icon", ""],
+      ["icon-and-label", "Import"],
+      ["edge-tab", ""],
+    ]) {
+      await browser.$(`label:has([name="launcher-variant"][value="${variant}"])`).click();
+      const preview = `#launcher-preview[data-variant="${variant}"] .launcher`;
+      await browser.$(preview).waitForExist();
+      const state = await browser.execute((selector) => {
+        const button = document.querySelector(selector)!;
+        return {
+          hasHoverLabel: button.textContent?.includes("Import to PrintStash"),
+          visibleText: Array.from(button.children)
+            .filter((child) =>
+              child.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+            )
+            .map((child) => child.textContent)
+            .join(""),
+          tooltip: button.getAttribute("title"),
+          accessibleName: button.getAttribute("aria-label"),
+        };
+      }, preview);
+      assert.deepEqual(state, {
+        hasHoverLabel: false,
+        visibleText: label,
+        tooltip: null,
+        accessibleName: "Import to PrintStash",
+      });
+    }
+    await browser.$("#tab-capture").click();
+  });
+
   it("opens packaged help from the installed popup", async () => {
     const previousHandles = await browser.getWindowHandles();
 
@@ -286,6 +533,22 @@ describe("loaded extension", () => {
 
     assert.match(await browser.getUrl(), /^(?:chrome|moz)-extension:\/\/[^/]+\/help\.html$/);
     assert.equal(await browser.$("h1").getText(), "PrintStash");
+    const setup = await browser.$('section[aria-labelledby="setup"]').getText();
+    assert.match(setup, /Review files and images/);
+    assert.match(setup, /Use downloaded file/);
+    const sources = await browser.$('section[aria-labelledby="sources"]').getText();
+    for (const site of [
+      "Printables",
+      "MakerWorld",
+      "Thingiverse",
+      "MyMiniFactory",
+      "Creality Cloud",
+      "MakerOnline",
+      "Cults",
+      "Thangs",
+    ]) {
+      assert.ok(sources.includes(site), `Missing guidance for ${site}`);
+    }
     assert.equal(await browser.$("#privacy").getText(), "Privacy policy");
     assert.match(
       await browser.$("body").getText(),
@@ -294,6 +557,207 @@ describe("loaded extension", () => {
   });
 
   if (process.env.PRINTSTASH_EXTENSION_BROWSER_NAME !== "firefox") {
+    it("submits the reviewed selection from a later file page", async () => {
+      const { vault, writes, close } = await startCaptureVault();
+      const popupUrl = await browser.execute(async (base) => {
+        await chrome.storage.local.set({ vault: base, deviceCredential: "gallery-test-device" });
+        return new URL("popup.html", location.href).href;
+      }, vault);
+      // Only the marketplace responses are synthetic. The installed popup
+      // makes the real capture HTTP request and reloads the stored receipt.
+      const fixture = await browser.addInitScript(() => {
+        if (location.protocol !== "chrome-extension:" || location.pathname !== "/popup.html")
+          return;
+        const tab = {
+          id: 42,
+          title: "Adjustable enclosure",
+          url: "https://www.thingiverse.com/thing:12345/files",
+        };
+        Object.assign(chrome.tabs, { query: async () => [tab] });
+        Object.assign(chrome.permissions!, { contains: async () => true });
+        Object.assign(chrome.scripting!, {
+          executeScript: async ({ args = [] }: { args?: unknown[] }) => {
+            const [params] = args;
+            if (params === "thingiverse") {
+              return [
+                {
+                  result: [1, 2, 3].map(
+                    (index) => `https://cdn.thingiverse.com/image-${index}.png`,
+                  ),
+                },
+              ];
+            }
+            if (params && typeof params === "object" && "sourceItemId" in params) {
+              return [
+                {
+                  result: {
+                    ok: true,
+                    files: Array.from({ length: 104 }, (_, index) => ({
+                      id: String(index + 1),
+                      filename: `enclosure-${index + 1}.stl`,
+                      fileType: "stl",
+                      url: `https://www.thingiverse.com/download:${index + 1}`,
+                    })),
+                  },
+                },
+              ];
+            }
+            return [{ result: { pageTitle: tab.title, jsonLd: [] } }];
+          },
+        });
+      });
+      try {
+        await browser.url(popupUrl);
+        await browser.waitUntil(
+          async () => (await browser.$("#capture").getText()) === "Review files and images",
+        );
+        await browser.$("#capture").click();
+        await browser.waitUntil(
+          async () => (await browser.$("#files-range").getText()) === "1–100 of 104",
+        );
+        await browser.$("#files-next").click();
+        assert.equal(await browser.$("#files-range").getText(), "101–104 of 104");
+        await browser.$("#candidate-list input").click();
+        await browser.$("#candidate-list > :nth-child(2) input").click();
+        await browser.$("#files-previous").click();
+        await browser.$("#page-done").click();
+        assert.equal(await browser.$("#file-count").getText(), "2 of 104");
+        assert.equal(await browser.$("#grouping-hint").getText(), "Each file becomes a part.");
+        const spacing = await browser.execute(() => {
+          const box = (id: string) => document.querySelector(id)!.getBoundingClientRect();
+          return {
+            collection: box("#capture-content").bottom - box("#capture-collection").bottom,
+            action: box("#capture-action-bar").top - box("#capture-content").bottom,
+          };
+        });
+        assert.ok(spacing.collection >= 0, `Collection is cut by ${-spacing.collection}px`);
+        assert.ok(spacing.action >= 12, `Import is ${spacing.action}px from the form`);
+        await browser.$("#change-images").click();
+        const secondImage = browser.$(".gallery-option:nth-child(2) input");
+        await secondImage.waitForExist();
+        assert.equal(writes.length, 0);
+        await secondImage.click();
+        await browser.$(".gallery-option:last-child .gallery-set-cover").click();
+        await browser.$("#page-done").click();
+        await browser.$("#capture").click();
+        await browser.waitUntil(
+          async () => (await browser.$("#open-inbox").getText()) === "Open in PrintStash",
+        );
+        assert.deepEqual(
+          writes.map(({ files }) => files.map(({ name }) => name)),
+          [["enclosure-101.stl", "enclosure-102.stl"]],
+        );
+        assert.deepEqual(
+          writes.map((write) => write.grouping),
+          ["multipart"],
+        );
+        assert.deepEqual(
+          writes.map(({ gallery }) => gallery.map(({ name }) => name)),
+          [["source-image-3", "source-image-1"]],
+        );
+        await browser.url(popupUrl);
+        await browser.waitUntil(
+          async () => (await browser.$("#receipt-outcome").getText()) === "Already in PrintStash",
+        );
+      } finally {
+        await fixture.remove();
+        await close();
+      }
+    });
+
+    it("sends the print profiles of a design as different pieces", async () => {
+      const { vault, writes, close } = await startCaptureVault();
+      const popupUrl = await browser.execute(async (base) => {
+        await chrome.storage.local.set({ vault: base, deviceCredential: "pieces-test-device" });
+        return new URL("popup.html", location.href).href;
+      }, vault);
+      const fixture = await browser.addInitScript(() => {
+        if (location.protocol !== "chrome-extension:" || location.pathname !== "/popup.html")
+          return;
+        const tab = {
+          id: 42,
+          title: "Clicker toy",
+          url: "https://makerworld.com/en/models/2917888-clicker-toy",
+        };
+        const files = ["Keycaps", "Clicker base"].map((name, index) => ({
+          id: `profile-${index}`,
+          filename: `${name}.3mf`,
+          fileType: "other",
+          profile: { id: `profile-${index}`, name, origin: "provider" },
+        }));
+        Object.assign(chrome.tabs, { query: async () => [tab] });
+        Object.assign(chrome.permissions!, { contains: async () => true });
+        Object.assign(chrome.scripting!, {
+          executeScript: async ({ args = [] }: { args?: unknown[] }) => {
+            const [request] = args;
+            if (typeof request !== "object" || request === null || "maxScripts" in request)
+              return [{ result: { pageTitle: tab.title, jsonLd: [] } }];
+            if ("selectedIds" in request && Array.isArray(request.selectedIds)) {
+              const links = request.selectedIds.map((id: string) => ({
+                id,
+                url: `https://makerworld.bblmw.com/${id}.3mf`,
+              }));
+              return [{ result: { ok: true, links } }];
+            }
+            return [
+              {
+                result: {
+                  ok: true,
+                  metadata: {
+                    fixtureVersion: "makerworld-design-service-v1",
+                    sourceItemId: "2917888",
+                    source: { title: tab.title },
+                    files,
+                  },
+                },
+              },
+            ];
+          },
+        });
+      });
+      try {
+        await browser.url(popupUrl);
+        await browser.waitUntil(async () =>
+          (await browser.$("#capture").getText()).startsWith("Review"),
+        );
+        await browser.$("#capture").click();
+        await browser.$("#candidate-list > :nth-child(2) input").waitForExist();
+        await browser.execute(() =>
+          document
+            .querySelectorAll<HTMLInputElement>("#candidate-list input")
+            .forEach((input) => input.checked || input.click()),
+        );
+        await browser.$("#page-done").click();
+        await browser.waitUntil(
+          async () => (await browser.$("#file-count").getText()) === "2 of 2",
+        );
+        const layout = await browser.execute(() => {
+          const box = (selector: string) =>
+            document.querySelector(selector)!.getBoundingClientRect();
+          return {
+            below: box("#pieces-field").top - box("#grouping-hint").bottom,
+            indent: box("#profile-pieces").left - box("#group-parts").left,
+            overflow: document.body.scrollWidth - document.body.clientWidth,
+          };
+        });
+        assert.ok(layout.below >= 0, `The question starts ${-layout.below}px too high`);
+        assert.ok(layout.indent > 0, "The question belongs under the grouping checkbox");
+        assert.equal(layout.overflow, 0);
+        await browser.$("#profile-pieces").click();
+        await browser.$("#capture").click();
+        await browser.waitUntil(
+          async () => (await browser.$("#open-inbox").getText()) === "Open in PrintStash",
+        );
+        assert.deepEqual(
+          writes.map((write) => [write.grouping, write.files.map(({ name }) => name)]),
+          [["parts", ["Keycaps.3mf", "Clicker base.3mf"]]],
+        );
+      } finally {
+        await fixture.remove();
+        await close();
+      }
+    });
+
     it("cancels native connection verification before publication", async () => {
       let heldResponse: ServerResponse | undefined;
       let requestClosed = false;
@@ -455,7 +919,7 @@ describe("loaded extension", () => {
         assert.equal(state.inboxHidden, true);
         await browser.$("#capture").click();
         await browser.waitUntil(
-          async () => (await browser.$("#status-title").getText()) === "Sent to Pending Imports",
+          async () => (await browser.$("#receipt-outcome").getText()) === "Sent to Pending Imports",
         );
         assert.equal(await browser.$("#open-inbox").getText(), "Review in PrintStash");
         assert.equal(

@@ -47,12 +47,10 @@ class TestSearchCheckpointsMigration:
         finally:
             engine.dispose()
 
-    def test_downgrades_projection_checkpoints_with_content(self, tmp_path):
-        url = f"sqlite:///{tmp_path / 'checkpoints.sqlite'}"
+    def test_downgrades_projection_checkpoints_with_content(self, sqlite_at_head):
         config = Config(str(ALEMBIC_INI))
-        config.set_main_option("sqlalchemy.url", url)
-        command.upgrade(config, "head")
-        engine = create_engine(url)
+        config.set_main_option("sqlalchemy.url", sqlite_at_head)
+        engine = create_engine(sqlite_at_head)
         try:
             with Session(engine) as session:
                 model = build_model(session, "Existing bracket")

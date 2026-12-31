@@ -16,6 +16,7 @@ from sqlmodel import Session
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import Job, JobKind, LaneName, User
 from app.db.session import get_session_factory
+from app.modules.inference.search_settings import settings
 from app.modules.work.contracts import JobContext, JobDefinition, JobOutcome, Step
 
 # Every download shares one subject, so the active-subject index makes "one at
@@ -26,7 +27,6 @@ _RUNTIME_MODULES = ("onnxruntime", "onnx", "tokenizers")
 
 
 def _allowed(session: Session, actor_id: int | None) -> bool:
-    from app.modules.search.configuration import settings
 
     flags = settings(session)
     actor = session.get(User, actor_id) if actor_id is not None else None
@@ -46,7 +46,6 @@ def request(session: Session, actor: User, key: str) -> str:
     The caller commits and nudges. Refused while another download is active.
     """
     from app.modules.inference.model_registry import require
-    from app.modules.search.configuration import settings
     from app.modules.work import service as work_service
     from app.modules.work.jobs import ActiveJobExists
 

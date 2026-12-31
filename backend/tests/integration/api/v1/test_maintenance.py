@@ -14,6 +14,7 @@ The audit engine's own behaviour lives in `integration/modules/administration/te
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -21,10 +22,12 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.db.models import (
+    FileType,
     User,
     VaultAuditFinding,
     VaultAuditFindingState,
     VaultAuditMode,
+    VaultAuditPolicy,
     VaultAuditRun,
     VaultAuditRunState,
     VaultAuditSeverity,
@@ -106,12 +109,15 @@ class TestStartAudit:
         client: TestClient,
         auth_headers: dict[str, str],
         db_session: Session,
+        superuser: User,
     ) -> None:
         run_id = client.post(
             "/api/v1/maintenance/audits", headers=auth_headers, json={"mode": "quick"}
         ).json()["id"]
 
-        assert db_session.get(VaultAuditRun, run_id) is not None
+        run = db_session.get(VaultAuditRun, run_id)
+        assert run is not None
+        assert run.requested_by == superuser.id
 
     def test_joins_the_active_run_instead_of_starting_a_second(
         self,
@@ -323,6 +329,76 @@ class TestCancelAudit:
 
 
 class TestRepairFinding:
+    def test_keeps_the_revision_chosen_since_the_audit(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_run,
+        make_finding,
+        make_model,
+        make_file,
+    ) -> None:
+        model = make_model()
+        chosen = make_file(model, file_type=FileType.GCODE)
+        newer = make_file(model, file_type=FileType.GCODE)
+        finding = make_finding(
+            make_run().id,
+            code="recommended_revision_missing",
+            resource_type="model",
+            resource_identifier=model.name,
+            repair_action="restore_recommended_revision",
+            details_json=json.dumps({"model_id": model.id}),
+        )
+        path = f"/api/v1/models/{model.id}"
+        edit = client.patch(
+            f"{path}/files/{chosen.id}/revision",
+            headers=auth_headers,
+            json={"is_recommended": True},
+        )
+        assert edit.status_code == 200, edit.text
+
+        repair = client.post(
+            f"/api/v1/maintenance/findings/{finding.id}/repair", headers=auth_headers
+        )
+
+        assert repair.status_code == 200, repair.text
+        assert repair.json()["state"] == "resolved"
+        refreshed = client.get(path, headers=auth_headers)
+        assert refreshed.status_code == 200, refreshed.text
+        assert {
+            file["id"]: file["is_recommended"] for file in refreshed.json()["files"]
+        } == {
+            chosen.id: True,
+            newer.id: False,
+        }
+
+    def test_records_who_repaired_the_finding(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        superuser: User,
+        make_run,
+        make_finding,
+        make_model,
+        make_file,
+    ) -> None:
+        model = make_model()
+        make_file(model, file_type=FileType.GCODE)
+        finding = make_finding(
+            make_run().id,
+            repair_action="restore_recommended_revision",
+            details_json=json.dumps({"model_id": model.id}),
+        )
+
+        response = client.post(
+            f"/api/v1/maintenance/findings/{finding.id}/repair", headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        db_session.refresh(finding)
+        assert finding.resolved_by == superuser.id
+
     def test_reports_an_already_resolved_finding_as_resolved(
         self, client: TestClient, auth_headers: dict[str, str], make_run, make_finding
     ) -> None:
@@ -369,6 +445,31 @@ class TestRepairFinding:
             db_session.get(VaultAuditFinding, finding.id).state
             != VaultAuditFindingState.RESOLVED
         ), "a refused repair must not claim the damage is gone"
+
+    def test_refuses_a_finding_with_damaged_details(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        make_run,
+        make_finding,
+    ) -> None:
+        run = make_run()
+        finding = make_finding(
+            run.id, repair_action="reparse_metadata", details_json="{not json"
+        )
+
+        response = client.post(
+            f"/api/v1/maintenance/findings/{finding.id}/repair", headers=auth_headers
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "audit_finding_details_unreadable"
+        db_session.expire_all()
+        assert (
+            db_session.get(VaultAuditFinding, finding.id).state
+            == VaultAuditFindingState.OPEN
+        )
 
     def test_reports_an_unknown_finding_as_not_found(
         self, client: TestClient, auth_headers: dict[str, str]
@@ -451,3 +552,36 @@ class TestAuthorisation:
         response = getattr(client, method)(path, headers=headers, **kwargs)
 
         assert response.status_code == 403, response.text
+
+
+class TestAuditSchedule:
+    def test_records_who_saved_the_policy(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        superuser: User,
+    ) -> None:
+        response = client.put(
+            "/api/v1/maintenance/audit-policies/quick",
+            json={"enabled": True},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        policy = db_session.get(VaultAuditPolicy, "quick")
+        assert policy is not None
+        assert policy.requested_by == superuser.id
+
+    def test_skipping_an_enabled_policy_advances_its_next_slot(
+        self, client, auth_headers
+    ):
+        url = "/api/v1/maintenance/audit-policies"
+        saved = client.put(url + "/quick", json={"enabled": True}, headers=auth_headers)
+        assert saved.status_code == 200, saved.text
+        response = client.post(url + "/quick/skip", headers=auth_headers)
+        assert response.status_code == 200, response.text
+        policies = client.get(url, headers=auth_headers).json()
+        quick = next(row for row in policies if row["mode"] == "quick")
+        assert quick["next_due_at"] == response.json()["next_due_at"]
+        assert quick["next_due_at"] > saved.json()["next_due_at"]

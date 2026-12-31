@@ -13,7 +13,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
-import { collectPageProblems, useMockApi } from "./_setup";
+import { captureFixtureForReview, collectPageProblems, useMockApi } from "./_setup";
 
 useMockApi();
 
@@ -86,14 +86,7 @@ test.describe("pending imports", () => {
   test("pending import defaults its collection to the captured title", async ({ page }) => {
     const problems = await collectPageProblems(page);
 
-    await page.goto("/");
-    await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL" }).click();
-    await page
-      .getByPlaceholder("Model page, collection, or direct .stl/.zip link")
-      .fill("https://www.printables.com/model/41-capture-bracket");
-    await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page).toHaveURL(/\/inbox\/\d+$/);
+    await captureFixtureForReview(page);
     // Move off the notification so its hover pause cannot cover the next action.
     await page.mouse.move(0, 0);
     await expect(
@@ -113,14 +106,7 @@ test.describe("pending imports", () => {
   });
 
   test("pending import can be deleted with its staged capture", async ({ page }) => {
-    await page.goto("/");
-    await page.getByRole("button", { name: "Upload", exact: true }).click();
-    await page.getByRole("tab", { name: "From URL" }).click();
-    await page
-      .getByPlaceholder("Model page, collection, or direct .stl/.zip link")
-      .fill("https://www.printables.com/model/41-capture-bracket");
-    await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page).toHaveURL(/\/inbox\/\d+$/);
+    await captureFixtureForReview(page);
     // Move off the notification so its hover pause cannot cover the next action.
     await page.mouse.move(0, 0);
     await expect(

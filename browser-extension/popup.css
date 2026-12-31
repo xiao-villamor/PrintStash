@@ -14,6 +14,17 @@ body {
   min-width: var(--popup-width);
 }
 
+@media (max-width: 400px) {
+  html,
+  body {
+    width: max(100vw, var(--popup-width));
+  }
+}
+
+html:not([data-detached]) {
+  scrollbar-width: none;
+}
+
 html[data-panel],
 html[data-panel] body {
   width: 100%;
@@ -33,34 +44,94 @@ body {
   line-height: 1.4;
 }
 
-.popup:has(#view-capture:not([hidden])) {
+/* One height for every tab and state, so switching never resizes the window. */
+body.popup {
   display: flex;
   flex-direction: column;
-  max-height: 600px;
+  height: var(--popup-height);
 }
 
-html[data-panel] .popup:has(#view-capture:not([hidden])) {
-  max-height: 100dvh;
+html[data-panel] body.popup {
+  height: 100dvh;
 }
 
-.popup:has(#view-capture:not([hidden])) main,
+/* A window manager can maximize the file window or shrink its requested size. */
+html[data-detached] {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 100dvh;
+  background: var(--background);
+}
+
+html[data-detached] body.popup {
+  width: min(100vw, 440px);
+  min-width: 0;
+  height: min(100dvh, 760px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.popup main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 #view-capture {
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 
 #capture-content {
+  position: relative;
+  overflow-x: hidden;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-12);
   min-height: 0;
+  margin: calc(-1 * var(--space-4));
+  margin-bottom: 0;
+  padding: var(--space-4);
   overflow-y: auto;
+}
+
+@property --scroll-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-fade {
+  from,
+  90% {
+    --scroll-fade: var(--space-16);
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  #capture-content {
+    mask-image: linear-gradient(#000 calc(100% - var(--scroll-fade)), transparent);
+    animation: scroll-fade linear;
+    animation-timeline: scroll(self);
+  }
 }
 
 .popup-tabs,
 .capture-action-bar,
 .popup-footer {
   flex-shrink: 0;
+}
+
+.capture-action-bar {
+  margin-top: auto;
+}
+
+.capture-action-bar:has(#capture:not([hidden])) #cancel-import {
+  order: -1;
 }
 
 .capture-row {
@@ -70,44 +141,52 @@ html[data-panel] .popup:has(#view-capture:not([hidden])) {
   gap: var(--space-8);
 }
 
-.gallery-strip {
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--gallery-thumbnail-width), 1fr));
+  gap: var(--space-8);
+  margin-block: var(--space-4) var(--space-8);
+}
+
+.gallery-option {
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.gallery-option:has(input:checked) {
+  border-color: var(--ring);
+}
+
+.gallery-option:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.gallery-option img {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 1;
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+  background: var(--muted);
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--duration-slow) var(--ease-out);
+}
+
+.gallery-option img[data-loaded] {
+  opacity: 1;
+}
+
+.gallery-caption {
   display: flex;
+  align-items: center;
   gap: var(--space-4);
-  overflow-x: auto;
   padding: var(--space-4);
 }
 
-.gallery-strip button {
-  flex: 0 0 var(--gallery-thumbnail-size);
-  block-size: var(--gallery-thumbnail-size);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--muted);
-  padding: 1px;
-  cursor: pointer;
-}
-
-.gallery-strip button[aria-pressed="true"] {
-  outline: 2px solid var(--ring);
-}
-
-.gallery-strip img {
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
-  border-radius: calc(var(--radius) - 2px);
-  object-fit: cover;
-}
-
-.gallery-toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  min-height: var(--control-height);
-  cursor: pointer;
-}
-
-.gallery-toggle input {
+.gallery-caption input {
   min-height: 0;
   inline-size: auto;
   flex: none;
@@ -137,7 +216,7 @@ a {
   text-underline-offset: var(--space-4);
 }
 
-:where(a, button, input):focus-visible {
+:where(a, button, input, select):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
@@ -160,6 +239,9 @@ input:not([type="radio"], [type="checkbox"]):focus-visible {
   display: flex;
   align-items: center;
   gap: var(--space-8);
+  flex-shrink: 0;
+  /* Holds its height when the Edit button comes and goes between tabs. */
+  min-height: calc(var(--control-height) + 2 * var(--space-12));
   padding: var(--space-12) var(--space-16);
   border-bottom: 1px solid var(--border);
 }
@@ -178,10 +260,7 @@ input:not([type="radio"], [type="checkbox"]):focus-visible {
   font-weight: var(--popup-strong);
 }
 
-.connection-host,
-.candidate-filename,
-.candidate-facts,
-.file-picker-name {
+.connection-host {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -372,6 +451,37 @@ small {
   gap: var(--space-8);
 }
 
+.check-field {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-8);
+}
+
+.check-field[hidden] {
+  display: none;
+}
+
+.check-field input {
+  width: 16px;
+  min-height: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--primary);
+}
+
+.check-field label {
+  padding-block: var(--space-4);
+  cursor: pointer;
+}
+
+.check-field p,
+.check-field .check-field {
+  grid-column: 2;
+  margin: 0;
+}
+
 .collection-field {
   display: grid;
   gap: var(--space-4);
@@ -421,6 +531,7 @@ label {
 
 input,
 button,
+select,
 label.file-picker-button {
   min-height: var(--control-height);
   border: 1px solid var(--border);
@@ -474,32 +585,44 @@ input::placeholder {
 .cover-picker .file-picker-name {
   min-width: 0;
   flex: 1;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 label.file-picker-button.text-action,
-button.text-button.text-action {
-  padding-inline: 0;
-  border-color: transparent;
-  background: transparent;
-  color: var(--ring);
+/* Secondary actions are small buttons, never bare links floating in the view. */
+button.text-button.text-action,
+label.file-picker-button.text-action {
+  justify-self: start;
+  width: auto;
+  min-height: 28px;
+  border-color: var(--border);
+  padding: var(--space-4) var(--space-12);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--popup-secondary);
 }
 
-.text-action:hover:not(:disabled),
-.cover-picker input:enabled + .text-action:hover {
-  text-decoration: underline;
-  text-underline-offset: var(--space-4);
-  background: transparent;
+button.text-button.text-action:hover:not(:disabled),
+.cover-picker input:enabled + label.text-action:hover {
+  background: var(--muted);
 }
 
 .file-picker-name {
   color: var(--muted-foreground);
   font-size: var(--popup-secondary);
+  overflow-wrap: anywhere;
+}
+
+.file-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card);
+  padding-block: var(--space-4);
 }
 
 .candidate-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .candidate-option {
@@ -674,21 +797,31 @@ button:disabled,
 }
 
 .popup-view,
-.connection-overview,
-.launcher-settings {
+.connection-overview {
   display: grid;
+  align-content: start;
   min-width: 0;
   gap: var(--space-12);
 }
 
-#view-settings,
-.launcher-settings {
+/* Each view scrolls inside the fixed popup; the margin leaves room for focus rings. */
+.popup-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: calc(-1 * var(--space-4));
+  padding: var(--space-4);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+#view-settings {
   gap: var(--space-8);
 }
 
+/* Same top padding and gap as the other views, so the tabs never move. */
 main:has(#view-settings:not([hidden])) {
-  gap: var(--space-8);
-  padding-top: var(--space-12);
   padding-bottom: var(--space-8);
 }
 
@@ -696,32 +829,121 @@ main:has(#view-settings:not([hidden])) {
   display: none;
 }
 
+/* One grouped list, like the review rows: the whole row opens the capture. */
 .history-list {
-  display: grid;
-  gap: 0;
   margin: 0;
   padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   list-style: none;
 }
 
-.history-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
-  padding: var(--space-4) 0;
+.history-list li + li {
   border-top: 1px solid var(--border);
 }
 
-.history-list li > div {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-8);
+.history-list .history-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-12);
+  align-items: center;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-8) var(--space-12);
+  background: transparent;
+  color: var(--foreground);
+  text-align: left;
+}
+
+.history-list .history-open:hover {
+  background: var(--muted);
+}
+
+.history-list .history-open:active:not(:disabled) {
+  transform: none;
+}
+
+.history-list .history-open:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Leaves the popup for PrintStash. */
+.history-open::after {
+  content: "\2197";
+  grid-area: 1 / 2 / span 2;
+  color: var(--muted-foreground);
+}
+
+.history-list strong {
+  overflow: hidden;
+  font-weight: var(--popup-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .history-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
   color: var(--muted-foreground);
   font-size: var(--popup-secondary);
+  font-weight: var(--popup-regular);
+}
+
+.history-state::before {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: currentcolor;
+  content: "";
+}
+
+.history-state[data-tone="done"]::before {
+  background: var(--success);
+}
+
+.history-state[data-tone="running"]::before {
+  background: var(--primary);
+}
+
+.history-state[data-tone="attention"] {
+  color: var(--error);
+}
+
+/* The browser draws no edge of its own that survives a page of the same colour.
+   Drawn over the view, because the popup sizes itself without a root border. */
+html:not([data-panel], [data-detached])::after {
+  position: fixed;
+  inset: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  content: "";
+  pointer-events: none;
+}
+
+.settings-group.theme-settings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.theme-settings .segments {
+  width: 210px;
+}
+
+.theme-settings .segments span {
+  min-height: 24px;
+  padding-block: 0;
+  font-size: var(--popup-secondary);
+}
+
+.theme-settings label:has(input:focus-visible) span {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 .connection-facts {
@@ -746,15 +968,59 @@ main:has(#view-settings:not([hidden])) {
   text-align: right;
 }
 
-.launcher-settings {
-  padding-top: var(--space-16);
+.settings-group {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-8);
+}
+
+.settings-group h2 {
+  margin: 0;
+  font-size: var(--popup-text);
+  font-weight: var(--popup-strong);
+}
+
+.settings-group .section-heading {
+  min-height: 24px;
+}
+
+/* Separates the preference groups from the connection details above them. */
+#settings-connection + .settings-group {
+  padding-top: var(--space-12);
   border-top: 1px solid var(--border);
 }
 
-.launcher-settings h2 {
-  margin: 0;
-  font-size: var(--popup-heading);
-  font-weight: var(--popup-strong);
+/* Rows only, as in the app's Settings: no header rule, hairlines between rows. */
+.settings-box {
+  min-width: 0;
+  padding-inline: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
+
+.settings-row {
+  /* Tight rows keep Settings and its footer inside the 600px toolbar popup. */
+  padding-block: var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-box > :last-child,
+.settings-box > :last-child .settings-row {
+  border-bottom: 0;
+}
+
+.row-text {
+  display: grid;
+  gap: 2px;
+  font-size: var(--popup-text);
+  font-weight: var(--popup-regular);
+}
+
+.row-hint {
+  color: var(--muted-foreground);
+  font-size: var(--popup-secondary);
+  font-weight: var(--popup-regular);
 }
 
 .launcher-switch {
@@ -766,21 +1032,46 @@ main:has(#view-settings:not([hidden])) {
   cursor: pointer;
 }
 
+/* The app's Switch: a pill track with a white thumb, its state written beside it. */
 .switch-track {
-  display: grid;
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  justify-items: start;
-  width: var(--control-height);
-  height: 20px;
-  padding-inline: var(--space-4);
-  border: 1px solid var(--muted-foreground);
-  border-radius: var(--radius);
-  background: var(--card);
+  width: 40px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: var(--input);
+  transition: background-color var(--duration-press) var(--ease-out);
+}
+
+.switch-track::before {
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.2);
+  content: "";
+  transition: transform var(--duration-press) var(--ease-out);
+}
+
+.launcher-switch input:checked + .switch-track {
+  background: var(--primary);
+}
+
+.launcher-switch input:checked + .switch-track::before {
+  transform: translateX(16px);
+}
+
+.launcher-switch input:disabled ~ * {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .switch-state {
   min-width: 3ch;
-  color: var(--muted-foreground);
+  color: var(--foreground);
+  font-size: var(--popup-secondary);
   font-weight: var(--popup-regular);
 }
 
@@ -789,122 +1080,197 @@ main:has(#view-settings:not([hidden])) {
   display: none;
 }
 
-.switch-track::before {
-  width: var(--space-8);
-  height: var(--space-8);
-  border: 1px solid var(--muted-foreground);
-  border-radius: 2px;
-  content: "";
-}
-
-.launcher-switch input:checked + .switch-track {
-  justify-items: end;
-  border-color: var(--primary);
-  background: var(--primary);
-}
-
-.launcher-switch input:checked + .switch-track::before {
-  border-color: var(--primary-foreground);
-  background: var(--primary-foreground);
+@media (prefers-reduced-motion: reduce) {
+  .switch-track,
+  .switch-track::before {
+    transition: none;
+  }
 }
 
 .launcher-variants label,
-.launcher-map label {
+.launcher-corners label {
   position: relative;
 }
 
 .launcher-variants input:focus-visible + span,
-.launcher-map input:focus-visible + span,
+.launcher-corners input:focus-visible + span,
 .launcher-switch input:focus-visible + .switch-track {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
-.launcher-position {
+.launcher-options:disabled {
+  opacity: 0.5;
+}
+
+.launcher-options:disabled label,
+.launcher-options:disabled span {
+  cursor: not-allowed;
+}
+
+.launcher-look {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(112px, 2fr);
-  gap: var(--space-12);
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--space-8);
 }
 
-.launcher-map,
-.launcher-preview {
-  min-height: 88px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--background);
-}
-
-.launcher-map {
+.launcher-choices {
   display: grid;
-  grid-template-columns: repeat(2, auto);
-  place-content: space-between;
-  padding: var(--space-8);
+  align-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
 }
 
-.launcher-map label {
-  z-index: 1;
+.launcher-variants span {
+  min-height: 28px;
+  padding-inline: 2px;
+  font-size: var(--popup-secondary);
+  white-space: nowrap;
+}
+
+.launcher-corner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.launcher-corners {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.launcher-corners label {
   cursor: pointer;
 }
 
-.launcher-map label span {
+.launcher-corners label span {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 28px;
+  width: 30px;
   height: 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--card);
 }
 
-.launcher-map label span::before {
-  width: var(--space-8);
-  height: var(--space-8);
+/* A page outline with the button's corner filled in. */
+.launcher-corners label span::before {
+  width: 18px;
+  height: 14px;
   border: 1px solid var(--muted-foreground);
-  border-radius: 50%;
+  border-radius: 2px;
   content: "";
 }
 
-.launcher-map input:checked + span {
+.launcher-corners label span::after {
+  position: absolute;
+  width: 6px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--muted-foreground);
+  content: "";
+}
+
+.launcher-corners [value^="top"] + span::after {
+  top: 9px;
+}
+
+.launcher-corners [value^="bottom"] + span::after {
+  bottom: 9px;
+}
+
+.launcher-corners [value$="left"] + span::after {
+  left: 9px;
+}
+
+.launcher-corners [value$="right"] + span::after {
+  right: 9px;
+}
+
+.launcher-corners input:checked + span {
   border-color: var(--ring);
   background: var(--accent);
 }
 
-.launcher-map input:checked + span::before {
+.launcher-corners input:checked + span::before {
   border-color: var(--primary);
+}
+
+.launcher-corners input:checked + span::after {
   background: var(--primary);
 }
 
-.launcher-preview-field {
-  display: grid;
-  gap: var(--space-4);
-  font-size: var(--popup-secondary);
+.launcher-corners label:hover input:not(:checked) + span {
+  border-color: var(--muted-foreground);
 }
 
+/* A scaled-down page with the button where it will appear. */
 .launcher-preview {
-  display: grid;
-  place-items: center;
+  position: relative;
   overflow: clip;
-  --launcher-size: 40px;
+  min-height: 72px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--background);
 }
 
-.launcher-preview .launcher .launcher-hint {
-  display: none;
+/* The browser toolbar above the page. */
+.launcher-preview::before {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--muted);
+  content: "";
 }
 
-.launcher-preview[data-variant="edge-tab"] .launcher {
-  justify-self: end;
-  margin-inline-end: -1px;
+.launcher-preview .launcher {
+  position: absolute;
+  scale: 0.5;
+  animation: none;
+}
+
+.launcher-preview[data-corner^="top"] .launcher {
+  top: 18px;
+}
+
+.launcher-preview[data-corner^="bottom"] .launcher {
+  bottom: var(--space-8);
+}
+
+.launcher-preview[data-corner$="left"] .launcher {
+  left: var(--space-8);
+}
+
+.launcher-preview[data-corner$="right"] .launcher {
+  right: var(--space-8);
+}
+
+.launcher-preview[data-corner="top-left"] .launcher {
+  transform-origin: top left;
+}
+
+.launcher-preview[data-corner="top-right"] .launcher {
+  transform-origin: top right;
+}
+
+.launcher-preview[data-corner="bottom-left"] .launcher {
+  transform-origin: bottom left;
+}
+
+.launcher-preview[data-corner="bottom-right"] .launcher {
+  transform-origin: bottom right;
 }
 
 .launcher-preview[data-variant="edge-tab"][data-corner$="left"] .launcher {
-  justify-self: start;
-  margin-inline-start: -1px;
-  margin-inline-end: 0;
+  left: -1px;
 }
 
-.launcher-preview .launcher-mark {
-  width: 22px;
-  height: 22px;
+.launcher-preview[data-variant="edge-tab"][data-corner$="right"] .launcher {
+  right: -1px;
 }
 
 #launcher-site {
@@ -912,8 +1278,653 @@ main:has(#view-settings:not([hidden])) {
   padding-block: var(--space-4);
 }
 
-@media (max-width: 280px) {
-  html[data-panel] .launcher-position {
+@media (max-width: 300px) {
+  html[data-panel] .launcher-look {
     grid-template-columns: 1fr;
+  }
+}
+
+/* One bar for the whole selection; the step above names the file in flight. */
+.transfer-progress {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.transfer-bar {
+  overflow: hidden;
+  height: var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+}
+
+.transfer-fill {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transform: scaleX(var(--transfer-fraction, 0));
+  transform-origin: left center;
+  transition: transform var(--duration-fast) linear;
+}
+
+.transfer-bytes {
+  color: var(--muted-foreground);
+  font-size: var(--popup-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.transfer-bytes {
+  min-height: 1lh;
+}
+
+/* Press and hover feedback, as in the app (DESIGN.md → Motion). */
+button,
+label.file-picker-button,
+.candidate-option,
+.segments span,
+#collection-options li,
+.gallery-option {
+  transition-property: background-color, border-color, color, transform;
+  transition-duration: var(--duration-press);
+  transition-timing-function: var(--ease-out);
+}
+
+button:active:not(:disabled),
+.file-picker input:enabled + label.file-picker-button:active {
+  transform: scale(0.98);
+}
+
+.gallery-option:active {
+  transform: scale(0.99);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  label.file-picker-button,
+  .candidate-option,
+  .segments span,
+  #collection-options li,
+  .gallery-option,
+  .gallery-option img,
+  .transfer-fill {
+    transition: none;
+  }
+
+  button:active:not(:disabled),
+  .file-picker input:enabled + label.file-picker-button:active,
+  .gallery-option:active {
+    transform: none;
+  }
+}
+
+/* A running import replaces the form: only the publication and its progress stay. */
+#import-panel[data-importing] > :not(#import-progress, #import-hint) {
+  display: none;
+}
+
+/* The progress heading and hint already say it; the status stays for screen readers. */
+#view-capture:has(#import-panel[data-importing="confirming"]) #status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.import-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.import-progress h2 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--popup-strong);
+}
+
+.spinner {
+  box-sizing: border-box;
+  flex: none;
+  width: var(--space-16);
+  height: var(--space-16);
+  border: 2px solid var(--border);
+  border-top-color: var(--ring);
+  border-radius: 50%;
+  animation: import-spin calc(var(--duration-slow) * 3) linear infinite;
+}
+
+@keyframes import-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+#capture-content,
+#candidate-list,
+main {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* Motion: DESIGN.md tokens only, nothing past --duration-slow. */
+
+button,
+label.file-picker-button {
+  transition:
+    background-color var(--duration-press) var(--ease-out),
+    transform var(--duration-press) var(--ease-out);
+}
+
+button:active:not(:disabled),
+label.file-picker-button:active {
+  transform: scale(var(--scale-content-enter));
+}
+
+/* The receipt's check is drawn, not placed. */
+.receipt[data-entering] svg path {
+  stroke-dasharray: 20;
+  animation: check-draw var(--duration-slow) var(--ease-out) both;
+}
+
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 20;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popup-tabs::after,
+  button,
+  label.file-picker-button {
+    transition: none;
+  }
+
+  button:active:not(:disabled),
+  label.file-picker-button:active {
+    transform: none;
+  }
+
+  .receipt[data-entering] svg path {
+    animation: none;
+  }
+}
+
+/* One header line: the server's name is the connection's status. */
+.connection-status {
+  padding: 0;
+  background: transparent;
+}
+
+.connection-status[data-state="connected"] {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.connection-status[data-state="connected"] .connection-indicator {
+  background: var(--success);
+}
+
+.connection-status[data-state="connected"] #connection-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.connection-status .connection-host {
+  max-width: 150px;
+}
+
+/* Tabs: an underline that slides to the selected one. */
+.popup-tabs {
+  position: relative;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  --tab: 0;
+}
+
+.popup-tabs:has(#tab-history[aria-selected="true"]) {
+  --tab: 1;
+}
+
+.popup-tabs:has(#tab-settings[aria-selected="true"]) {
+  --tab: 2;
+}
+
+.popup-tabs button,
+.popup-tabs button[aria-selected="true"] {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.popup-tabs::after {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: calc(100% / 3);
+  height: 2px;
+  background: var(--ring);
+  content: "";
+  transform: translateX(calc(var(--tab) * 100%));
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+/* The Model: its cover, its name, where it comes from. */
+.page-context {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.page-thumb {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+  object-fit: cover;
+}
+
+.page-facts {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.source,
+.source[data-supported="true"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+/* What goes with it: one group of rows, each opening its own page. */
+.row-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+}
+
+.summary-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 40px;
+  padding: 0 var(--space-12);
+}
+
+.summary-row:not([hidden]) ~ .summary-row {
+  border-top: 1px solid var(--border);
+}
+
+.row-value {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+
+.summary-row::after,
+.page-back::before {
+  width: 7px;
+  height: 7px;
+  border-top: 2px solid var(--input);
+  border-right: 2px solid var(--input);
+  content: "";
+  transform: rotate(45deg);
+}
+
+/* The whole row is the button. */
+button.row-open {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+
+button.row-open:focus-visible {
+  outline-offset: -2px;
+}
+
+button.row-open:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+
+button.row-open:active:not(:disabled) {
+  transform: none;
+}
+
+#grouping-field,
+.cover-picker {
+  order: -1;
+}
+
+.cover-picker:has(#attach-download:not([hidden])) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-8);
+}
+
+.cover-picker #remove-cover {
+  justify-self: end;
+}
+
+.cover-picker button#attach-download,
+.cover-picker label.file-picker-button.text-action {
+  justify-self: stretch;
+  justify-content: flex-start;
+  text-align: start;
+  width: 100%;
+  min-height: 36px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  padding: 0 var(--space-12);
+  background: var(--muted);
+  font-size: var(--popup-text);
+  font-weight: var(--popup-regular);
+}
+
+.cover-picker button#attach-download:hover:not(:disabled),
+.cover-picker label.file-picker-button.text-action:hover {
+  background: color-mix(in srgb, var(--foreground) 6%, var(--muted));
+}
+
+legend:not(.visually-hidden) {
+  font-size: var(--popup-secondary);
+}
+
+#capture-preferences > legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A page replaces the summary; Back or Done return to it. */
+#import-panel[data-page="files"] > :not(#candidate-panel, #selection-message),
+#import-panel[data-page="images"] > :not(.publication-gallery),
+#import-panel:not([data-page="images"]) > .publication-gallery,
+#view-capture:has(#import-panel[data-page]) #status {
+  display: none;
+}
+
+.popup:has(#view-capture:not([hidden]) #import-panel[data-page]) .popup-tabs {
+  display: none;
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-8);
+}
+
+.page-name {
+  margin-inline-end: auto;
+  font-weight: var(--popup-strong);
+}
+
+button.page-back {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  min-height: 28px;
+  border-color: transparent;
+  padding: 0;
+  background: transparent;
+}
+
+.page-back::before {
+  border-color: var(--foreground);
+  transform: translateX(2px) rotate(-135deg);
+}
+
+.candidate-option {
+  min-height: 40px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.candidate-copy {
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.candidate-filename,
+.candidate-facts {
+  overflow-wrap: anywhere;
+}
+
+.candidate-size {
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: var(--popup-secondary);
+}
+
+.gallery-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-8);
+}
+
+.gallery-caption {
+  justify-content: space-between;
+}
+
+button.gallery-set-cover {
+  min-height: 24px;
+  border-color: transparent;
+  padding: 0 var(--space-8);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--popup-secondary);
+}
+
+button.gallery-set-cover[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* The one thing to do stays put under the view. */
+.capture-action-bar:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+/* The error already says why the automatic download stopped. */
+#view-capture:has(#status[data-kind="error"]) #import-hint {
+  display: none;
+}
+
+#manual-file-panel:not([hidden]) {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-8) var(--space-12) var(--space-12);
+}
+
+#view-capture:has(#offline:not([hidden])) #capture-content {
+  flex: 1;
+  align-content: center;
+}
+
+#view-capture:has(#open-inbox:not([hidden]), #import-panel[data-importing]) .page-context {
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 0;
+}
+
+#view-capture:has(#open-inbox:not([hidden]), #import-panel[data-importing]):has(
+    #page-thumb:not([hidden])
+  )
+  #capture-content {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+#view-capture:has(#open-inbox:not([hidden]), #import-panel[data-importing]) .page-thumb {
+  flex: 1 1 0;
+  width: 100%;
+  height: auto;
+  min-height: 96px;
+}
+
+.capture-action-bar:has(#import-again:not([hidden]), #open-pending:not([hidden])) {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.capture-action-bar:has(#import-again:not([hidden]), #open-pending:not([hidden]))
+  > :is(.status, .transfer-progress) {
+  grid-column: 1 / -1;
+}
+
+#view-capture:has(#import-panel[data-importing="sending"]) #status:not([data-kind]) {
+  padding: 0;
+  background: transparent;
+}
+
+#cancel-import {
+  order: 1;
+}
+
+#open-pending {
+  order: 2;
+}
+
+#import-again {
+  order: -1;
+}
+
+.capture-loading:has(.capture-loading-model[hidden]) {
+  order: 1;
+}
+
+.receipt-outcome {
+  font-weight: var(--popup-strong);
+}
+
+.receipt-outcome svg {
+  flex: none;
+  color: var(--success);
+}
+
+.receipt .summary-row {
+  min-height: 40px;
+}
+
+.receipt .summary-row::after {
+  display: none;
+}
+
+.receipt .row-value {
+  overflow: hidden;
+  min-width: 0;
+  font-weight: var(--popup-regular);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.receipt .summary-row > span:first-child {
+  flex: none;
+}
+
+#view-capture:has(#receipt:not([hidden])) #status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+button#import-again {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+button#import-again:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.offline {
+  display: grid;
+  justify-items: stretch;
+  gap: var(--space-8);
+  padding-block: var(--space-16);
+  text-align: center;
+}
+
+.offline .section-description {
+  margin: 0 0 var(--space-8);
+}
+
+.offline .text-button.text-action {
+  justify-self: center;
+}
+
+.capture-loading .section-description {
+  margin: 0;
+}
+
+/* The view's shape while the server is asked, so nothing jumps when it answers. */
+.connection-status[data-state="checking"] .connection-host {
+  display: none;
+}
+
+.capture-loading {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.capture-loading-model {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.skeleton {
+  display: block;
+  height: 44px;
+  border-radius: var(--radius-lg);
+  background: var(--muted);
+  animation: skeleton-breathe calc(var(--duration-slow) * 3) var(--ease-out) infinite alternate;
+}
+
+.capture-loading-model .skeleton:first-child {
+  width: 64px;
+  height: 64px;
+  flex: none;
+}
+
+.capture-loading-model .skeleton:last-child {
+  height: var(--space-16);
+  flex: 1;
+}
+
+@keyframes skeleton-breathe {
+  to {
+    opacity: var(--opacity-content-enter);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
   }
 }

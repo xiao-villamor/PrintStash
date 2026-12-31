@@ -6,16 +6,19 @@ import hashlib
 import json
 import os
 import tempfile
-from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
 
 from printstash_core.files import publish_staged_file
 
-from app.core.secrets import decrypt_secret, encrypt_secret
 from app.db.models import ArtifactUploadPart, ArtifactUploadSession
+from app.modules.storage.native_upload_receipts import (
+    NativeMultipartError,
+    NativeUploadIdentity,
+    completion_receipt,
+    protect_handle,
+)
 from app.modules.storage.storage_backend.contracts import (
-    CreationReceipt,
     NativeMultipartHandle,
     NativeMultipartPart,
     StagedRemoteObject,
@@ -23,10 +26,6 @@ from app.modules.storage.storage_backend.contracts import (
 )
 
 from .contracts import VerifiedStagedArtifact
-
-
-class NativeMultipartError(ValueError):
-    pass
 
 
 class NativeMultipartUploadAdapter:
@@ -46,51 +45,19 @@ class NativeMultipartUploadAdapter:
             filename=upload.filename,
             media_type=upload.media_type,
         )
-        protected = encrypt_secret(json.dumps(asdict(handle), separators=(",", ":")))
-        if protected is None:
-            raise NativeMultipartError("native_upload_protection_failed")
-        return protected
-
-    @staticmethod
-    def _decode(upload: ArtifactUploadSession) -> dict[str, object]:
-        try:
-            value = decrypt_secret(upload.protected_native_id)
-            payload = json.loads(value or "")
-        except (TypeError, ValueError) as exc:
-            raise NativeMultipartError("native_upload_identity_invalid") from exc
-        if not isinstance(payload, dict):
-            raise NativeMultipartError("native_upload_identity_invalid")
-        return payload
+        return protect_handle(handle)
 
     def handle(self, upload: ArtifactUploadSession) -> NativeMultipartHandle:
-        payload = self._decode(upload)
-        try:
-            return NativeMultipartHandle(
-                key=str(payload["key"]),
-                upload_id=str(payload["upload_id"]),
-                ownership_token=str(payload["ownership_token"]),
-            )
-        except KeyError as exc:
-            raise NativeMultipartError("native_upload_identity_invalid") from exc
+        return NativeUploadIdentity(upload).handle()
 
-    @classmethod
-    def completion_receipt(
-        cls, upload: ArtifactUploadSession
-    ) -> CreationReceipt | None:
-        """Read the protected, positively acknowledged native object identity."""
-        if not upload.protected_native_id:
-            return None
-        completion = cls._decode(upload).get("completion_receipt")
-        return CreationReceipt(**completion) if isinstance(completion, dict) else None
-
-    @classmethod
-    def staged_origin(cls, upload: ArtifactUploadSession) -> StagedRemoteObject | None:
+    @staticmethod
+    def staged_origin(upload: ArtifactUploadSession) -> StagedRemoteObject | None:
         """The completed upload where it sits in the store, pinned by identity.
 
         Publication hands this to the backend so it can copy the object into
         place server-side instead of uploading the downloaded copy again.
         """
-        receipt = cls.completion_receipt(upload)
+        receipt = completion_receipt(upload)
         if receipt is None:
             return None
         return StagedRemoteObject(
@@ -100,17 +67,6 @@ class NativeMultipartUploadAdapter:
             provider_ref=receipt.provider_ref,
             etag=receipt.etag,
             version_id=receipt.version_id,
-        )
-
-    @classmethod
-    def relocate_completion(
-        cls, upload: ArtifactUploadSession, receipt: CreationReceipt
-    ) -> None:
-        """Move an already completed staging object in an atomic Vault activation."""
-        protected = cls._decode(upload)
-        protected["completion_receipt"] = asdict(receipt)
-        upload.protected_native_id = encrypt_secret(
-            json.dumps(protected, separators=(",", ":"))
         )
 
     def sign_part(
@@ -173,12 +129,10 @@ class NativeMultipartUploadAdapter:
         *,
         persist_completion: Callable[[str], None],
     ) -> VerifiedStagedArtifact:
-        protected = self._decode(upload)
-        completion = protected.get("completion_receipt")
-        if isinstance(completion, dict):
-            receipt = CreationReceipt(**completion)
-        else:
-            handle = self.handle(upload)
+        identity = NativeUploadIdentity(upload)
+        receipt = identity.completion_receipt()
+        if receipt is None:
+            handle = identity.handle()
             durable = [
                 NativeMultipartPart(
                     part_number=part.part_number,
@@ -206,8 +160,7 @@ class NativeMultipartUploadAdapter:
                 if recovered is None:
                     raise
                 receipt = recovered
-            protected["completion_receipt"] = asdict(receipt)
-            encoded = encrypt_secret(json.dumps(protected, separators=(",", ":")))
+            encoded = identity.with_completion(receipt)
             if encoded is None:
                 raise NativeMultipartError("native_upload_protection_failed")
             persist_completion(encoded)
@@ -257,10 +210,9 @@ class NativeMultipartUploadAdapter:
             temporary.unlink(missing_ok=True)
 
     def abort_owned(self, upload: ArtifactUploadSession) -> None:
-        payload = self._decode(upload)
-        completion = payload.get("completion_receipt")
-        if isinstance(completion, dict):
-            receipt = CreationReceipt(**completion)
+        identity = NativeUploadIdentity(upload)
+        receipt = identity.completion_receipt()
+        if receipt is not None:
             reclaimed = self.backend.rollback_create(receipt)
             if not reclaimed:
                 reclaimed = self.backend.reclaim_unverified(
@@ -273,7 +225,7 @@ class NativeMultipartUploadAdapter:
             if not reclaimed:
                 raise OSError("native_upload_cleanup_unproven")
         else:
-            self.backend.abort_native_multipart(self.handle(upload))
+            self.backend.abort_native_multipart(identity.handle())
         directory = self.local_root / upload.id
         if directory.is_dir():
             (directory / "assembled.upload").unlink(missing_ok=True)

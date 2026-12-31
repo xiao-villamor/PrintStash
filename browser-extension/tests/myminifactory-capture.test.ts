@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
   readMyMiniFactoryInMainWorld,
   myMiniFactoryCaptureFromPage,
+  myMiniFactoryDownloadUrl,
   downloadMyMiniFactoryCandidate,
 } from "../myminifactory-capture.ts";
 const PAGE = "https://www.myminifactory.com/object/3d-print-cube-100";
@@ -22,6 +23,36 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 describe("readMyMiniFactoryInMainWorld", () => {
+  it("keeps printable files alongside a source project", () => {
+    publication();
+    document
+      .querySelector("form")!
+      .insertAdjacentHTML(
+        "beforeend",
+        '<button name="downloadfile" data-file="201" value="generator.scad"></button>',
+      );
+    const result = readMyMiniFactoryInMainWorld({ publicationId: "3d-print-cube-100" });
+    expect(myMiniFactoryCaptureFromPage(PAGE, result).candidates).toEqual([
+      { id: "200", filename: "cube.stl", fileType: "stl" },
+    ]);
+  });
+  it.each([
+    ["201", "../generator.scad", "100"],
+    ["200", "generator.scad", "100"],
+    ["201", "generator.scad", "101"],
+  ])("rejects an invalid extra attachment %s %s on %s", (id, name, group) => {
+    publication();
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<form method="get" action="https://www.myminifactory.com/download/${group}">
+         <button name="downloadfile" data-file="${id}" value="${name}"></button>
+       </form>`,
+    );
+    expect(readMyMiniFactoryInMainWorld({ publicationId: "3d-print-cube-100" })).toEqual({
+      ok: false,
+      code: "contract_changed",
+    });
+  });
   it("selects only native publication files", () => {
     publication();
     const result = readMyMiniFactoryInMainWorld({ publicationId: "3d-print-cube-100" });
@@ -71,6 +102,73 @@ describe("readMyMiniFactoryInMainWorld", () => {
   });
 });
 describe("downloadMyMiniFactoryCandidate", () => {
+  function guestDownload(label = "Download", attributes = "") {
+    publication();
+    document.querySelector("script")!.textContent = JSON.stringify({
+      download_url: "/download/100",
+      isLoggedIn: false,
+      buttonText: label,
+    });
+    document.querySelector("button")!.outerHTML =
+      `<button type="submit" class="download-file" name="downloadfile" value="cube.stl" data-file="200" ${attributes}></button>`;
+    const result = readMyMiniFactoryInMainWorld({ publicationId: "3d-print-cube-100" });
+    return {
+      result,
+      candidate: myMiniFactoryCaptureFromPage(PAGE, result).candidates[0],
+      ensureOriginPermissions: async () => {},
+    };
+  }
+
+  it("downloads a free MyMiniFactory part offered to guests", async () => {
+    const file = await downloadMyMiniFactoryCandidate({
+      ...guestDownload(),
+      fetchImpl: async (url, init) => {
+        expect(String(url)).toBe(
+          "https://www.myminifactory.com/download/100?downloadfile=cube.stl",
+        );
+        expect(init?.credentials).toBe("omit");
+        const response = new Response("guest STL");
+        Object.defineProperty(response, "url", {
+          value: "https://dl4.myminifactory.com/object-assets/cube.stl",
+        });
+        return response;
+      },
+    });
+    expect(await file.file.text()).toBe("guest STL");
+  });
+
+  it.each([
+    ["Members only", ""],
+    ["Download", "disabled"],
+    ["Download", 'formaction="/download/101"'],
+    ["Download", 'formmethod="post"'],
+  ])("requires sign-in without a public file action (%s %s)", (label, attributes) => {
+    const { candidate, result } = guestDownload(label, attributes);
+    expect(() => myMiniFactoryDownloadUrl(candidate, result)).toThrow("Sign in");
+  });
+
+  it.each([{ id: "201" }, { filename: "other.stl" }])(
+    "rechecks the selected file on guest downloads (%o)",
+    (change) => {
+      const { candidate, result } = guestDownload();
+      expect(() => myMiniFactoryDownloadUrl({ ...candidate, ...change }, result)).toThrow(
+        "selection changed",
+      );
+    },
+  );
+
+  it.each([401, 403])(
+    "honors the provider's sign-in response for a public part (%s)",
+    async (status) => {
+      await expect(
+        downloadMyMiniFactoryCandidate({
+          ...guestDownload(),
+          fetchImpl: async () => new Response(null, { status }),
+        }),
+      ).rejects.toThrow("Download the file on MyMiniFactory");
+    },
+  );
+
   it("retains selected bytes after a provider CDN redirect", async () => {
     publication();
     const result = readMyMiniFactoryInMainWorld({ publicationId: "3d-print-cube-100" }),

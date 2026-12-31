@@ -52,7 +52,6 @@ from sqlalchemy import create_engine, create_mock_engine, inspect
 from sqlmodel import SQLModel
 
 import app.db.models  # noqa: F401 - registers every table on SQLModel.metadata
-from alembic import command
 from app.db import migrate as migrate_mod
 from tests.conftest import restore_inline_foreign_key_rendering
 
@@ -92,33 +91,53 @@ def _foreign_keys(url: str) -> set[tuple[str, str]]:
         engine.dispose()
 
 
-@pytest.fixture(scope="module")
-def fresh_install_keys(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> set[tuple[str, str]]:
-    """The foreign keys `create_all` builds — what a new installation gets."""
+def _triggers(url: str) -> dict[str, str]:
+    """Every SQLite trigger by name, with its DDL's whitespace collapsed."""
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection:
+            rows = connection.exec_driver_sql(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger'"
+            ).all()
+    finally:
+        engine.dispose()
+    return {name: " ".join(sql.split()) for name, sql in rows}
+
+
+def _fresh_install(path: Path) -> str:
+    """`create_all`, as a new installation gets it."""
     # Module fixtures run before the function-scoped metadata cleanup.
     # A previous module finalizer may have compiled PostgreSQL ALTER DDL.
     restore_inline_foreign_key_rendering()
-    path: Path = tmp_path_factory.mktemp("fresh") / "fresh.sqlite"
     url = f"sqlite:///{path}"
     engine = create_engine(url)
     try:
         SQLModel.metadata.create_all(engine)
     finally:
         engine.dispose()
-    return _foreign_keys(url)
+    return url
 
 
 @pytest.fixture(scope="module")
-def upgraded_install_keys(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> set[tuple[str, str]]:
+def fresh_install_url(tmp_path_factory: pytest.TempPathFactory) -> str:
+    return _fresh_install(tmp_path_factory.mktemp("fresh") / "fresh.sqlite")
+
+
+@pytest.fixture
+def upgraded_install_url(sqlite_at_revision) -> str:
+    return sqlite_at_revision("head")
+
+
+@pytest.fixture(scope="module")
+def fresh_install_keys(fresh_install_url: str) -> set[tuple[str, str]]:
+    """The foreign keys `create_all` builds — what a new installation gets."""
+    return _foreign_keys(fresh_install_url)
+
+
+@pytest.fixture
+def upgraded_install_keys(upgraded_install_url: str) -> set[tuple[str, str]]:
     """The foreign keys the chain builds — what an upgraded installation has."""
-    path: Path = tmp_path_factory.mktemp("upgraded") / "upgraded.sqlite"
-    url = f"sqlite:///{path}"
-    command.upgrade(migrate_mod._alembic_config(url), "head")  # noqa: SLF001
-    return _foreign_keys(url)
+    return _foreign_keys(upgraded_install_url)
 
 
 class TestForeignKeyParity:
@@ -136,7 +155,9 @@ class TestForeignKeyParity:
             for column in constraint.columns
         }
 
-        actual = fresh_install_keys.__wrapped__(tmp_path_factory)
+        actual = _foreign_keys(
+            _fresh_install(tmp_path_factory.mktemp("fresh-pg") / "fresh.sqlite")
+        )
 
         assert actual == expected
 
@@ -176,6 +197,27 @@ class TestForeignKeyParity:
         )
 
 
+class TestTriggerParity:
+    """Browse, authorization and edit-version triggers, by name and DDL.
+
+    SQLite rebuilds a table for `batch_alter_table` and drops its triggers with
+    it, so a migration that rebuilds a table has to put them back. Three did
+    not (`55955029adf2`, `caddac5a1ee4`, `0de006785c54`): upgraded installs
+    stopped advancing the browse revision for printers and source covers and the
+    edit version of printers and library sources, which a fresh install does.
+    """
+
+    def test_an_upgraded_install_has_the_triggers_of_a_fresh_one(
+        self, fresh_install_url: str, upgraded_install_url: str
+    ) -> None:
+        fresh = _triggers(fresh_install_url)
+        upgraded = _triggers(upgraded_install_url)
+
+        assert sorted(set(fresh) - set(upgraded)) == []
+        assert sorted(set(upgraded) - set(fresh)) == []
+        assert sorted(name for name in fresh if fresh[name] != upgraded[name]) == []
+
+
 # The migrated schema and the models are structurally identical: zero differences by
 # `_orphan_schema_issues`, the app's own comparator. `eb8435c9400e` closed the
 # foreign keys and `6acea2a5e555` closed the rest — 212 operations over 31 tables,
@@ -212,13 +254,9 @@ class TestStructuralParity:
     """
 
     def test_the_migrated_schema_differs_from_the_models_only_as_recorded(
-        self, tmp_path_factory: pytest.TempPathFactory
+        self, upgraded_install_url: str
     ) -> None:
-        path = tmp_path_factory.mktemp("structural") / "chain.sqlite"
-        url = f"sqlite:///{path}"
-        command.upgrade(migrate_mod._alembic_config(url), "head")
-
-        engine = create_engine(url)
+        engine = create_engine(upgraded_install_url)
         try:
             issues = migrate_mod._orphan_schema_issues(engine)  # noqa: SLF001
         finally:
@@ -276,13 +314,9 @@ class TestAutogenerateIsEmpty:
     """
 
     def test_a_chain_built_database_needs_no_further_migration(
-        self, tmp_path_factory: pytest.TempPathFactory
+        self, upgraded_install_url: str
     ) -> None:
-        path = tmp_path_factory.mktemp("autogen") / "chain.sqlite"
-        url = f"sqlite:///{path}"
-        command.upgrade(migrate_mod._alembic_config(url), "head")
-
-        engine = create_engine(url)
+        engine = create_engine(upgraded_install_url)
         try:
             with engine.connect() as connection:
                 with warnings.catch_warnings():

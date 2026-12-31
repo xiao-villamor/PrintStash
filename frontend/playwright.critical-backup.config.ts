@@ -1,3 +1,4 @@
+import { browserReporters } from "./tests/critical-reporter";
 import { defineConfig } from "@playwright/test";
 import { DESKTOP_CHROMIUM } from "./tests/playwright-desktop";
 
@@ -5,6 +6,7 @@ const port = Number(process.env.PLAYWRIGHT_CRITICAL_BACKUP_PORT ?? 3321);
 const apiPort = Number(process.env.PLAYWRIGHT_CRITICAL_BACKUP_API_PORT ?? 8421);
 const webdavPort = Number(process.env.PLAYWRIGHT_CRITICAL_BACKUP_WEBDAV_PORT ?? 8776);
 const apiBase = `http://127.0.0.1:${apiPort}`;
+process.env.PLAYWRIGHT_REAL_API_PORT = String(apiPort);
 
 export default defineConfig({
   testDir: "./tests/e2e-real/critical",
@@ -14,9 +16,10 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
   workers: 1,
-  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "list",
+  reporter: browserReporters(),
   use: {
     baseURL: `http://127.0.0.1:${port}`,
+    actionTimeout: 20_000,
     trace: "retain-on-failure",
     serviceWorkers: "block",
   },

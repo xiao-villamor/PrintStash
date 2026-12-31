@@ -20,6 +20,20 @@ class TestLatestOccurrence:
 
         assert latest_occurrence("0 3 * * *", now=now) == now
 
+    @pytest.mark.parametrize(
+        ("expression", "previous"),
+        [
+            ("* * * * * */5", datetime(2026, 9, 24, 2, 59, 55, tzinfo=UTC)),
+            ("0 3 * * *", datetime(2026, 9, 23, 3, 0, tzinfo=UTC)),
+        ],
+    )
+    def test_a_fractional_second_before_the_alarm_is_still_the_previous_slot(
+        self, expression: str, previous: datetime
+    ) -> None:
+        now = datetime(2026, 9, 24, 2, 59, 59, 750_000, tzinfo=UTC)
+
+        assert latest_occurrence(expression, now=now) == previous
+
     def test_between_firings_the_previous_one_is_due(self) -> None:
         now = datetime(2026, 9, 24, 14, 30, tzinfo=UTC)
 

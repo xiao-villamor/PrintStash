@@ -1,3 +1,5 @@
+import type { EditingBase } from "@/types/editing";
+import { editHeaders, requireEditingReceipt } from "@/lib/api/editing";
 import {
   getJson,
   sendAction,
@@ -16,8 +18,11 @@ import {
   CollectionPermissionRead,
   CollectionPermissionUpdate,
   CollectionRead,
+  CollectionReadmeRead,
+  CollectionTrashPurgeRead,
   TagCreate,
   TagRead,
+  TrashedCollectionRead,
 } from "@/types";
 
 /** One page of a collection's children, or of the caller's top level when `parentId` is null. */
@@ -80,12 +85,64 @@ export function deleteCollection(id: number, recursive = false): Promise<void> {
   return sendAction(url, "DELETE");
 }
 
+/** Trashed collections the caller administers, each the top of its trashed tree. */
+export function listCollectionTrash(
+  options: GetJsonOptions = {},
+): Promise<TrashedCollectionRead[]> {
+  return getJson<TrashedCollectionRead[]>("/api/v1/collections/trash", options);
+}
+
+/** Restores a trashed collection and the descendants trashed with it. */
+export function restoreCollection(
+  id: number,
+  options: Pick<GetJsonOptions, "signal"> = {},
+): Promise<void> {
+  return requestApi<void>(`/api/v1/collections/${id}/restore`, {
+    method: "POST",
+    signal: options.signal,
+  });
+}
+
+/** Permanently deletes a trashed collection and its trashed descendants. */
+export function purgeCollection(
+  id: number,
+  confirmStorageRisk: boolean,
+  options: Pick<GetJsonOptions, "signal"> = {},
+): Promise<CollectionTrashPurgeRead> {
+  const query = confirmStorageRisk ? "?confirm_storage_risk=true" : "";
+  return requestApi<CollectionTrashPurgeRead>(`/api/v1/collections/${id}/purge${query}`, {
+    method: "DELETE",
+    signal: options.signal,
+  });
+}
+
+async function saveCollection<T extends EditingBase>(
+  id: number,
+  part: { method: "PATCH" | "PUT"; path: "" | "/tags" | "/readme" },
+  payload: { name: string } | { tags: string[] } | { readme: string | null },
+  base: EditingBase,
+): Promise<T> {
+  const saved = await sendJson<T>(
+    `/api/v1/collections/${id}${part.path}`,
+    part.method,
+    payload,
+    editHeaders("collection", id, base),
+  );
+  requireEditingReceipt(saved, base);
+  return saved;
+}
+
+/** A move carries no draft that a newer version could overwrite, so it sends no base. */
 export function moveCollection(id: number, parentId: number | null): Promise<CollectionRead> {
   return sendJson<CollectionRead>(`/api/v1/collections/${id}`, "PATCH", { parent_id: parentId });
 }
 
-export function renameCollection(id: number, name: string): Promise<CollectionRead> {
-  return sendJson<CollectionRead>(`/api/v1/collections/${id}`, "PATCH", { name });
+export function renameCollection(
+  id: number,
+  name: string,
+  base: EditingBase,
+): Promise<CollectionRead> {
+  return saveCollection(id, { method: "PATCH", path: "" }, { name }, base);
 }
 
 export function getCollectionCover(id: number, options?: GetJsonOptions): Promise<CollectionCover> {
@@ -96,15 +153,25 @@ export function setCollectionCover(id: number, cover: CollectionCover): Promise<
   return sendJson<CollectionCover>(`/api/v1/collections/${id}/cover`, "PUT", cover);
 }
 
-export function replaceCollectionTags(id: number, tags: string[]): Promise<CollectionRead> {
-  return sendJson<CollectionRead>(`/api/v1/collections/${id}/tags`, "PUT", { tags });
+export function regenerateCollectionThumbnails(id: number): Promise<{ queued: number }> {
+  return requestApi<{ queued: number }>(`/api/v1/collections/${id}/thumbnails/regenerate`, {
+    method: "POST",
+  });
+}
+
+export function replaceCollectionTags(
+  id: number,
+  tags: string[],
+  base: EditingBase,
+): Promise<CollectionRead> {
+  return saveCollection(id, { method: "PUT", path: "/tags" }, { tags }, base);
 }
 
 export function getCollectionReadme(
   id: number,
   options: GetJsonOptions = {},
-): Promise<{ readme: string | null }> {
-  return getJson<{ readme: string | null }>(`/api/v1/collections/${id}/readme`, {
+): Promise<CollectionReadmeRead> {
+  return getJson<CollectionReadmeRead>(`/api/v1/collections/${id}/readme`, {
     ...options,
   });
 }
@@ -112,23 +179,15 @@ export function getCollectionReadme(
 export function setCollectionReadme(
   id: number,
   readme: string | null,
-): Promise<{ readme: string | null }> {
-  return sendJson<{ readme: string | null }>(`/api/v1/collections/${id}/readme`, "PUT", { readme });
+  base: EditingBase,
+): Promise<CollectionReadmeRead> {
+  return saveCollection(id, { method: "PUT", path: "/readme" }, { readme }, base);
 }
 
 export function uploadCollectionImage(id: number, file: File): Promise<{ url: string }> {
   const form = new FormData();
   form.append("file", file);
   return sendForm<{ url: string }>(`/api/v1/collections/${id}/images`, form);
-}
-
-export function listCollectionPermissions(
-  id: number,
-  options: GetJsonOptions = {},
-): Promise<CollectionPermissionRead[]> {
-  return getJson<CollectionPermissionRead[]>(`/api/v1/collections/${id}/permissions`, {
-    ...options,
-  });
 }
 
 export function updateCollectionPermission(
@@ -144,6 +203,14 @@ export function updateCollectionPermission(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export function grantAllCollectionPermissions(userId: number, role: CollectionRole): Promise<void> {
+  return requestApi<void>(`/api/v1/collections/permissions/all/${userId}`, {
+    method: "PUT",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ role }),
+  });
 }
 
 export function deleteCollectionPermission(collectionId: number, userId: number): Promise<void> {

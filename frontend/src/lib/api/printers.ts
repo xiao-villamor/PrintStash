@@ -1,6 +1,12 @@
-import type { PrinterAxis, PrinterTuning } from "@/types/printers";
+import type {
+  PrinterAxis,
+  PrinterDiagnosticReport,
+  PrinterMessages,
+  PrinterTuning,
+} from "@/types/printers";
 import { editHeaders, requireEditingReceipt } from "./editing";
 import type { EditingBase } from "@/types/editing";
+import { ApiError } from "@/lib/errors";
 import { withSessionRequest } from "@/lib/session-transport";
 import {
   getJson,
@@ -48,6 +54,17 @@ export function getPrinterDiagnostics(
 ): Promise<PrinterDiagnostics> {
   // Live connectivity check — caching it would defeat the "re-run checks" button.
   return getJson<PrinterDiagnostics>(`/api/v1/printers/${id}/diagnostics`, options);
+}
+
+export function getPrinterDiagnosticReport(
+  id: number,
+  options?: GetJsonOptions,
+): Promise<PrinterDiagnosticReport> {
+  return getJson<PrinterDiagnosticReport>(`/api/v1/printers/${id}/diagnostic-report`, options);
+}
+
+export function getPrinterMessages(id: number, options?: GetJsonOptions): Promise<PrinterMessages> {
+  return getJson<PrinterMessages>(`/api/v1/printers/${id}/messages`, options);
 }
 
 export function getMoonrakerConfig(
@@ -101,15 +118,6 @@ export function deletePrinter(id: number): Promise<void> {
   return sendAction(`/api/v1/printers/${id}`, "DELETE");
 }
 
-export function listPrinterPermissions(
-  id: number,
-  options: GetJsonOptions = {},
-): Promise<PrinterPermissionRead[]> {
-  return getJson<PrinterPermissionRead[]>(`/api/v1/printers/${id}/permissions`, {
-    ...options,
-  });
-}
-
 export function updatePrinterPermission(
   printerId: number,
   userId: number,
@@ -145,8 +153,15 @@ export function startPrinterFile(
   });
 }
 
-function printerControl(id: number, action: "pause" | "resume" | "cancel"): Promise<void> {
-  return sendAction(`/api/v1/printers/${id}/${action}`, "POST");
+const PROXY_STOPPED_WAITING = new Set([504, 524]);
+
+async function printerControl(id: number, action: "pause" | "resume" | "cancel"): Promise<void> {
+  try {
+    await sendAction(`/api/v1/printers/${id}/${action}`, "POST");
+  } catch (cause) {
+    if (!(cause instanceof ApiError) || !PROXY_STOPPED_WAITING.has(cause.status)) throw cause;
+    throw new ApiError(cause.status, "printer_command_unconfirmed", cause.detail, cause.requestId);
+  }
 }
 
 export function pausePrinter(id: number): Promise<void> {
@@ -188,8 +203,20 @@ export function tunePrinter(id: number, control: PrinterTuning, percent: number)
   return sendJson(`/api/v1/printers/${id}/tune`, "POST", { control, percent });
 }
 
-export function emergencyStopPrinter(id: number): Promise<void> {
-  return sendAction(`/api/v1/printers/${id}/emergency_stop`, "POST");
+const EMERGENCY_STOP_ANSWER_MS = 10_000;
+
+/** Fails when no answer arrives in time: somebody is waiting to know if the printer stopped. */
+export async function emergencyStopPrinter(id: number): Promise<void> {
+  const deadline = new AbortController();
+  const timer = setTimeout(
+    () => deadline.abort(new ApiError(0, "emergency_stop_unanswered", "")),
+    EMERGENCY_STOP_ANSWER_MS,
+  );
+  try {
+    await sendAction(`/api/v1/printers/${id}/emergency_stop`, "POST", deadline.signal);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function getPrinterStatus(id: number): Promise<PrinterStatusResponse> {
@@ -212,11 +239,13 @@ export function syncPrinterFiles(id: number, options?: GetJsonOptions): Promise<
 
 export async function deletePrinterFile(
   id: number,
-  printerFileId: number,
+  file: Pick<PrinterFileRead, "id" | "delete_etag">,
   options?: GetJsonOptions,
 ): Promise<PrinterFileRead[]> {
-  return requestApi<PrinterFileRead[]>(`/api/v1/printers/${id}/files/${printerFileId}`, {
+  if (!/^"[^"\s]+"$/.test(file.delete_etag)) throw new Error("Invalid printer file ETag");
+  return requestApi<PrinterFileRead[]>(`/api/v1/printers/${id}/files/${file.id}`, {
     method: "DELETE",
+    headers: { "If-Match": file.delete_etag },
     signal: options?.signal,
   });
 }
@@ -227,6 +256,19 @@ export function listPrinterJobs(
   options?: GetJsonOptions,
 ): Promise<PrintJobRead[]> {
   return getJson<PrintJobRead[]>(`/api/v1/printers/${id}/jobs?limit=${limit}`, options);
+}
+
+/** One print of a printer, however old; null when this printer has no such print. */
+export async function getPrinterJob(
+  id: number,
+  jobId: number,
+  options?: GetJsonOptions,
+): Promise<PrintJobRead | null> {
+  const [job] = await getJson<PrintJobRead[]>(
+    `/api/v1/printers/${id}/jobs?job_id=${jobId}`,
+    options,
+  );
+  return job ?? null;
 }
 
 export async function openPrinterWS(id: number, signal?: AbortSignal): Promise<WebSocket> {

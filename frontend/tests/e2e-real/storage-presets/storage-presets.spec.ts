@@ -19,7 +19,7 @@ test.describe("storage presets", () => {
     expect((await page.request.put(remoteUrl, { data: body })).ok()).toBe(true);
     try {
       await page.goto("/settings?section=remote-storage");
-      const remote = page.getByRole("region", { name: "Remote storage" });
+      const connections = page.getByRole("group", { name: "Connections" });
       const connectionReads: string[] = [];
       page.on("request", (request) => {
         if (
@@ -28,30 +28,33 @@ test.describe("storage presets", () => {
         )
           connectionReads.push(request.url());
       });
-      await remote
+      await connections.getByRole("button", { name: "Add remote connection" }).click();
+      const form = page.getByRole("dialog", { name: "Add remote connection" });
+      await expect(form).toBeVisible();
+      await form
         .getByRole("group", { name: "Storage category" })
         .getByRole("button", { name: "Nextcloud and WebDAV" })
         .click();
-      await remote
+      await form
         .getByRole("group", { name: "Provider" })
         .getByRole("button", { name: "Koofr — WebDAV" })
         .click();
-      await page.getByLabel("Connection name").fill(name);
-      await remote
+      await form.getByLabel("Connection name").fill(name);
+      await form
         .getByRole("group", { name: "Use for" })
         .getByRole("button", { name: "Library sources" })
         .click();
-      await page.getByLabel("Server URL").fill(webdavBase);
-      await page.getByLabel("Base folder", { exact: true }).fill(root);
-      await page.getByLabel("Username", { exact: true }).fill("webdav-user");
-      await page.getByLabel("Password", { exact: true }).fill(password);
+      await form.getByLabel("Server URL").fill(webdavBase);
+      await form.getByLabel("Base folder", { exact: true }).fill(root);
+      await form.getByLabel("Username", { exact: true }).fill("webdav-user");
+      await form.getByLabel("Password", { exact: true }).fill(password);
       const settledReads = connectionReads.length;
       const saved = page.waitForResponse(
         (response) =>
           response.url().endsWith("/api/v1/storage-connections") &&
           response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Save connection" }).click();
+      await form.getByRole("button", { name: "Save connection" }).click();
       const response = await saved;
       expect(response.status()).toBe(201);
       const connection = await response.json();
@@ -62,12 +65,16 @@ test.describe("storage presets", () => {
         configuration: { provider: "koofr" },
       });
       expect(JSON.stringify(connection)).not.toContain(password);
-      await expect(remote.getByRole("listitem").filter({ hasText: name })).toBeVisible();
-      await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
+      await expect(form).toHaveCount(0);
+      const row = connections.getByRole("listitem").filter({ hasText: name });
+      await expect(row).toBeVisible();
       expect(connectionReads).toHaveLength(settledReads);
+      await row.getByRole("button", { name: "Edit", exact: true }).click();
+      const edit = page.getByRole("dialog", { name: `Edit ${name}` });
+      await expect(edit.getByLabel("Password", { exact: true })).toHaveValue("");
+      await edit.getByRole("button", { name: "Cancel editing" }).click();
 
       await page.reload();
-      const row = page.getByRole("listitem").filter({ hasText: name });
       await expect(row).toBeVisible();
       const persisted = await page.request.get("/api/v1/storage-connections");
       expect(

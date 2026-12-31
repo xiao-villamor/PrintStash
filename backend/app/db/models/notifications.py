@@ -1,9 +1,9 @@
 """Notification channels and their recorded delivery outcomes."""
 
-from datetime import datetime
 from typing import ClassVar, Optional
 from uuid import uuid4
 
+from pydantic import NaiveDatetime
 from sqlalchemy import (
     BigInteger,
     Column,
@@ -14,10 +14,16 @@ from sqlmodel import Field, select
 
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
+from app.db.enum_columns import EnumText, enum_check
 
 from .base import SQLModel
 from .library import LibraryRevision
-from .types import NotificationDeliveryStatus, NotificationEventType, NotificationTarget
+from .types import (
+    NotificationDeliveryStatus,
+    NotificationEventType,
+    NotificationFailure,
+    NotificationTarget,
+)
 
 
 class NotificationChannel(SQLModel, table=True):
@@ -31,6 +37,10 @@ class NotificationChannel(SQLModel, table=True):
     """
 
     __tablename__ = "notification_channels"
+    __table_args__ = (
+        enum_check("target", NotificationTarget),
+        enum_check("last_failure", NotificationFailure),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
     edit_version: int = Field(
@@ -39,15 +49,18 @@ class NotificationChannel(SQLModel, table=True):
     edit_identity: str = Field(default_factory=lambda: uuid4().hex, max_length=32)
     database_epoch: ClassVar[Mapped[str]]
     name: str = Field(max_length=128)
-    target: NotificationTarget = Field(index=True)
+    target: NotificationTarget = Field(
+        sa_column=Column(EnumText(NotificationTarget), nullable=False, index=True)
+    )
     enabled: bool = Field(default=True, index=True)
+    include_photo: bool = Field(default=True, sa_column_kwargs={"server_default": "0"})
 
     # Target-specific connection config (url, bot_token, chat_id, topic, ...).
     config_json: str = Field(
         default="{}", sa_column=Column(EncryptedText(), nullable=False)
     )
     # JSON array of NotificationEventType values this channel subscribes to.
-    events_json: str = Field(default="[]", sa_column=Column(Text))
+    events_json: str = Field(default="[]", sa_column=Column(Text, nullable=False))
     # JSON array of printer ids; null = all printers.
     printer_ids_json: Optional[str] = Field(
         default=None, sa_column=Column(Text, nullable=True)
@@ -55,16 +68,20 @@ class NotificationChannel(SQLModel, table=True):
 
     # Visible "last notification" status surfaced in the UI.
     last_status: Optional[str] = Field(default=None, max_length=16)
-    last_error: Optional[str] = Field(default=None, max_length=1024)
-    last_delivered_at: Optional[datetime] = Field(default=None)
+    last_failure: Optional[NotificationFailure] = Field(
+        default=None,
+        sa_column=Column(EnumText(NotificationFailure), nullable=True),
+    )
+    last_failure_http_status: Optional[int] = Field(default=None)
+    last_delivered_at: Optional[NaiveDatetime] = Field(default=None)
 
     # Circuit breaker: consecutive permanently-failed deliveries. Reset to 0 on
     # any success; once it crosses the threshold the channel is auto-disabled so
     # a dead endpoint stops generating failures for every event.
     consecutive_failures: int = Field(default=0)
 
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 NotificationChannel.database_epoch = column_property(
@@ -86,10 +103,16 @@ class NotificationDelivery(SQLModel, table=True):
     """
 
     __tablename__ = "notification_deliveries"
+    __table_args__ = (
+        enum_check("event_type", NotificationEventType),
+        enum_check("last_failure", NotificationFailure),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
     channel_id: int = Field(foreign_key="notification_channels.id", index=True)
-    event_type: NotificationEventType = Field(index=True)
+    event_type: NotificationEventType = Field(
+        sa_column=Column(EnumText(NotificationEventType), nullable=False, index=True)
+    )
     printer_id: Optional[int] = Field(
         default=None, foreign_key="printers.id", index=True
     )
@@ -97,15 +120,19 @@ class NotificationDelivery(SQLModel, table=True):
         default=None, foreign_key="print_jobs.id", index=True
     )
 
-    context_json: str = Field(default="{}", sa_column=Column(Text))
+    context_json: str = Field(default="{}", sa_column=Column(Text, nullable=False))
 
     status: NotificationDeliveryStatus = Field(
         default=NotificationDeliveryStatus.PENDING, index=True
     )
     attempts: int = Field(default=0)
-    last_error: Optional[str] = Field(default=None, max_length=1024)
-    next_retry_at: datetime = Field(default_factory=utcnow, index=True)
-    delivered_at: Optional[datetime] = Field(default=None)
+    last_failure: Optional[NotificationFailure] = Field(
+        default=None,
+        sa_column=Column(EnumText(NotificationFailure), nullable=True),
+    )
+    last_failure_http_status: Optional[int] = Field(default=None)
+    next_retry_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    delivered_at: Optional[NaiveDatetime] = Field(default=None)
 
-    created_at: datetime = Field(default_factory=utcnow, index=True)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)

@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { SettingsSwitch } from "@/components/settings-card";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
+import { SettingsCard } from "@/components/settings-card";
 import { Input } from "@/components/ui/input";
 import { Localized } from "@/components/ui/localized";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,25 +17,26 @@ import { captureEditingBase } from "@/lib/api/editing";
 import { parseApiError } from "@/lib/errors";
 import type { EditingBase } from "@/types/editing";
 import { formatBytes } from "@/lib/format";
+import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
 
 const SIZE_LIMITS = [
-  { name: "max_bytes", labelKey: "Maximum cache size" },
-  { name: "headroom_bytes", labelKey: "Minimum free space" },
+  { name: "max_bytes", labelKey: "Use at most" },
+  { name: "headroom_bytes", labelKey: "Always leave free" },
 ] as const;
 
 const LIMITS = [
-  { name: "max_entries", labelKey: "Maximum cached files", min: 0 },
-  { name: "max_fills", labelKey: "Concurrent downloads", min: 1 },
+  { name: "max_entries", labelKey: "Files to keep at most", min: 0 },
+  { name: "max_fills", labelKey: "Downloads at once", min: 1 },
   {
     name: "fill_wait_seconds",
-    labelKey: "Maximum wait for an active download (seconds)",
+    labelKey: "Wait for a download already in progress (seconds)",
     min: 0,
   },
   {
     name: "verify_every_hits",
-    labelKey: "Recheck digest every N reads (0 disables sampling)",
+    labelKey: "Check a copy again every so many uses (0 turns it off)",
     min: 0,
   },
 ] as const;
@@ -73,6 +75,7 @@ function readableCacheSize(bytes: number): string {
 }
 
 export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof artifactCacheApi }) {
+  const locale = useUiLocale();
   const owner = useArtifactCache(api);
   const value = owner.query.data;
   const failed = owner.query.isError;
@@ -154,7 +157,7 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
         setLocalSizes(null);
         setReview({ phase: "idle" });
       }
-      toast.success(uiText("Artifact cache settings updated."));
+      toast.success(uiText("Settings for local copies saved."));
     } catch (error) {
       if (!owner.current()) return;
       const status = parseApiError(error).status;
@@ -181,31 +184,29 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
 
   return (
     <Localized>
-      <Card>
-        <CardHeader className="border-b border-border">
-          <CardTitle>{uiText("Remote file cache")}</CardTitle>
-          <CardDescription>
-            {uiText(
-              "Reuse verified remote files for previews, printing, and downloads. Original files remain in Vault storage.",
-            )}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5 pt-5">
+      <SettingsCard
+        title={uiText("Local copies of remote files")}
+        description={uiText(
+          "Keeps recently used files from remote storage on this server, so previews, prints and downloads start sooner. The originals stay where they are.",
+        )}
+      >
+        <div className="space-y-4 py-4">
           {(failed || denied) && (
             <div role="alert" className="space-y-2">
-              <p>{uiText("Cache settings could not be loaded.")}</p>
+              <p>{uiText("These settings could not be loaded.")}</p>
               <Button
                 size="sm"
                 variant="outline"
                 disabled={owner.busy}
                 onClick={() => void owner.query.refetch()}
               >
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </Button>
             </div>
           )}
           {!failed && !value && (
-            <div role="status" aria-label={uiText("Loading cache settings…")} className="space-y-5">
+            <div role="status" aria-label={uiText("Loading settings…")} className="space-y-5">
               <Skeleton className="h-10 w-64 max-w-full" />
               <Skeleton className="h-4 w-48 max-w-full" />
               <Skeleton className="h-10 w-72 max-w-full" />
@@ -214,7 +215,7 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                   <Skeleton key={item} className="h-16 w-full" />
                 ))}
               </div>
-              <span className="sr-only">{uiText("Loading cache settings…")}</span>
+              <span className="sr-only">{uiText("Loading settings…")}</span>
             </div>
           )}
           {!denied && review.phase !== "idle" && (
@@ -238,10 +239,13 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                   <dl aria-label={uiText("library.latestVersion")} className="space-y-1 text-sm">
                     {[
                       [
-                        uiText("Enable remote Artifact cache"),
+                        uiText("Keep local copies"),
                         uiText(review.snapshot.policy.enabled ? "Enabled" : "Disabled"),
                       ],
-                      [uiText("Cache folder (restart required)"), review.snapshot.policy.root],
+                      [
+                        uiText("Folder for the copies (needs a restart)"),
+                        review.snapshot.policy.root,
+                      ],
                       ...SIZE_LIMITS.map(({ name, labelKey }) => [
                         uiText(labelKey),
                         readableCacheSize(review.snapshot.policy[name]),
@@ -294,40 +298,37 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                 void perform("save");
               }}
             >
-              <label className="flex min-h-11 items-center gap-3 font-medium">
-                <Checkbox
+              <div className="flex min-h-11 items-center justify-between gap-3 font-medium">
+                <span>{uiText("Keep local copies")}</span>
+                <SettingsSwitch
                   checked={policy.enabled}
                   disabled={busy}
-                  ariaLabel={uiText("Enable remote Artifact cache")}
+                  label={uiText("Keep local copies")}
                   onChange={(checked) =>
                     setValue({ ...value, policy: { ...policy, enabled: checked === true } })
                   }
                 />
-                <span>{uiText("Enable remote Artifact cache")}</span>
-              </label>
+              </div>
               <p className="text-sm tabular-nums text-muted-foreground">
                 {readableCacheSize(usage.bytes ?? 0)} {uiText("cached")} · {usage.entries ?? 0}{" "}
                 {uiText("files")}
                 {(usage.leases ?? 0) > 0 && (
                   <>
                     {" "}
-                    · {usage.leases} {uiText("active reads")}
+                    · {usage.leases} {uiText("in use now")}
                   </>
                 )}
               </p>
               <div className="border-t border-border pt-4">
                 <TabBar
+                  variant="framed"
                   tabs={[
                     { key: "overview", label: uiText("Overview") },
-                    { key: "limits", label: uiText("Cache limits") },
+                    { key: "limits", label: uiText("Limits") },
                     { key: "activity", label: uiText("Activity") },
                   ]}
                   active={detailView}
                   onChange={setDetailView}
-                  className="inline-flex rounded-md bg-muted/40 p-1"
-                  tabClassName="rounded-sm px-3 py-2 text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  activeTabClassName="bg-accent text-accent-foreground"
-                  showIndicator={false}
                 />
               </div>
               {detailView === "overview" && (
@@ -337,38 +338,38 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                   className="grid gap-3 text-sm sm:grid-cols-3"
                 >
                   <p>
-                    <span className="block text-muted-foreground">{uiText("Policy source:")}</span>
+                    <span className="block text-muted-foreground">{uiText("Set in:")}</span>
                     {value.source === "database"
                       ? uiText("Saved settings")
-                      : uiText("Environment defaults")}
-                  </p>
-                  <p>
-                    <span className="block text-muted-foreground">{uiText("Hit ratio")}</span>
-                    {usage.hit_ratio_percent ?? 0}%
+                      : uiText("Server defaults")}
                   </p>
                   <p>
                     <span className="block text-muted-foreground">
-                      {uiText("Last verification:")}
+                      {uiText("Served from local copies")}
                     </span>
+                    {usage.hit_ratio_percent ?? 0}%
+                  </p>
+                  <p>
+                    <span className="block text-muted-foreground">{uiText("Last checked:")}</span>
                     {usage.last_verification
-                      ? new Date(usage.last_verification * 1000).toLocaleString()
-                      : uiText("No cached files verified yet")}
+                      ? new Date(usage.last_verification * 1000).toLocaleString(locale)
+                      : uiText("No copy checked yet")}
                   </p>
                 </div>
               )}
               {detailView === "limits" && (
-                <div role="tabpanel" aria-label={uiText("Cache limits")} className="space-y-4">
+                <div role="tabpanel" aria-label={uiText("Limits")} className="space-y-4">
                   <p className="text-sm text-muted-foreground">
-                    {uiText("Policy source:")}{" "}
+                    {uiText("Set in:")}{" "}
                     {value.source === "database"
                       ? uiText("Saved settings")
-                      : uiText("Environment defaults")}
-                    . {uiText("Limits apply immediately; changing the folder requires a restart.")}
+                      : uiText("Server defaults")}
+                    . {uiText("New limits apply right away. A new folder needs a restart.")}
                   </p>
                   <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
                     {SIZE_LIMITS.map(({ name, labelKey }) => (
-                      <label className="space-y-1" key={name}>
-                        <span className="block text-sm">{uiText(labelKey)}</span>
+                      <label className="field-label" key={name}>
+                        <span>{uiText(labelKey)}</span>
                         <div className="relative">
                           <Input
                             required
@@ -409,8 +410,8 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                       </label>
                     ))}
                     {LIMITS.map(({ name, labelKey, min }) => (
-                      <label className="space-y-1" key={name}>
-                        <span className="block text-sm">{uiText(labelKey)}</span>
+                      <label className="field-label" key={name}>
+                        <span>{uiText(labelKey)}</span>
                         <Input
                           required
                           type="number"
@@ -428,8 +429,8 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                       </label>
                     ))}
                   </div>
-                  <label className="block space-y-1">
-                    <span className="text-sm">{uiText("Cache folder (restart required)")}</span>
+                  <label className="field-label">
+                    <span>{uiText("Folder for the copies (needs a restart)")}</span>
                     <Input
                       required
                       value={policy.root}
@@ -443,35 +444,37 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
               )}
               {value.restart_required && (
                 <p role="status" className="text-sm text-warning">
-                  {uiText("Restart PrintStash to use the new cache folder.")}
+                  {uiText("Restart PrintStash to use the new folder.")}
                 </p>
               )}
               {!value.available && (
                 <p className="text-sm text-muted-foreground">
-                  {uiText("The cache is unavailable. Files are read from their original storage.")}
+                  {uiText(
+                    "Local copies are not working. Files are read from where they are stored.",
+                  )}
                 </p>
               )}
               {health !== "ready" && health !== "disabled" && (
                 <p role="status" className="text-sm text-warning">
-                  {uiText("Cache needs attention")} ({health.replaceAll("_", " ")}).{" "}
-                  {uiText("Original Vault storage remains authoritative.")}
+                  {uiText("Local copies need attention")} ({health.replaceAll("_", " ")}).{" "}
+                  {uiText("Your original files are not affected.")}
                 </p>
               )}
               {detailView === "activity" && (
                 <div role="tabpanel" aria-label={uiText("Activity")} className="space-y-4">
                   <dl className="grid grid-cols-2 gap-3 text-sm tabular-nums sm:grid-cols-3">
                     {[
-                      [uiText("Maximum cache size"), readableCacheSize(policy.max_bytes)],
-                      [uiText("Hit ratio"), `${usage.hit_ratio_percent ?? 0}%`],
-                      [uiText("Provider data saved"), readableCacheSize(usage.bytes_saved ?? 0)],
-                      [uiText("Cache hits"), usage.hits ?? 0],
-                      [uiText("Cache misses"), usage.misses ?? 0],
+                      [uiText("Use at most"), readableCacheSize(policy.max_bytes)],
+                      [uiText("Served from local copies"), `${usage.hit_ratio_percent ?? 0}%`],
+                      [uiText("Download saved"), readableCacheSize(usage.bytes_saved ?? 0)],
+                      [uiText("Served from a copy"), usage.hits ?? 0],
+                      [uiText("Had to be downloaded"), usage.misses ?? 0],
                       [uiText("Completed downloads"), usage.completed_fills ?? 0],
-                      [uiText("Publication failures"), usage.publication_failures ?? 0],
-                      [uiText("Corruptions"), usage.corruptions ?? 0],
-                      [uiText("Cache errors"), usage.errors ?? 0],
-                      [uiText("Evictions"), usage.evictions ?? 0],
-                      [uiText("Bypasses"), usage.bypasses ?? 0],
+                      [uiText("Copies not saved"), usage.publication_failures ?? 0],
+                      [uiText("Damaged copies"), usage.corruptions ?? 0],
+                      [uiText("Errors"), usage.errors ?? 0],
+                      [uiText("Deleted to make room"), usage.evictions ?? 0],
+                      [uiText("Read without a copy"), usage.bypasses ?? 0],
                     ].map(([label, count]) => (
                       <div key={label}>
                         <dt className="text-muted-foreground">{label}</dt>
@@ -480,28 +483,34 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                     ))}
                   </dl>
                   <p className="text-xs text-muted-foreground">
-                    {uiText("Last verification:")}{" "}
+                    {uiText("Last checked:")}{" "}
                     {usage.last_verification
-                      ? new Date(usage.last_verification * 1000).toLocaleString()
-                      : uiText("No cached files verified yet")}
+                      ? new Date(usage.last_verification * 1000).toLocaleString(locale)
+                      : uiText("No copy checked yet")}
                     .
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {uiText("Representation:")} {labels.representation} ·{" "}
-                    {uiText("Storage provider:")} {labels.backend}
+                    {uiText("File type:")} {labels.representation} · {uiText("Storage provider:")}{" "}
+                    {labels.backend}
                   </p>
                 </div>
               )}
               {pending && (
                 <p role="status" className="text-sm text-muted-foreground">
-                  {uiText("Reclaiming cache space.")}{" "}
-                  {readableCacheSize(usage.pending_eviction_bytes ?? 0)}{" "}
-                  {uiText("wait for active reads to finish.")}
+                  {uiText("Freeing space.")} {readableCacheSize(usage.pending_eviction_bytes ?? 0)}{" "}
+                  {uiText("wait until nothing is using them.")}
                 </p>
               )}
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" type="submit" disabled={busy}>
-                  {uiText("Save cache settings")}
+              <div className="settings-card-foot">
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="danger"
+                  className="mr-auto"
+                  disabled={busy}
+                  onClick={() => void perform("clear")}
+                >
+                  {uiText("Delete local copies")}
                 </Button>
                 <Button
                   size="sm"
@@ -510,27 +519,21 @@ export function ArtifactCacheCard({ api = artifactCacheApi }: { api?: typeof art
                   disabled={busy}
                   onClick={() => void perform("reset")}
                 >
-                  {uiText("Reset to environment defaults")}
+                  {uiText("Use server defaults")}
                 </Button>
-                <Button
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void perform("clear")}
-                >
-                  {uiText("Clear cached files")}
+                <Button size="sm" type="submit" disabled={busy}>
+                  {uiText("Save")}
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">
                 {uiText(
-                  "Files in use stay available until their active reads finish. Clearing does not remove your Artifacts.",
+                  "Copies in use are deleted when nothing needs them. Your original files stay.",
                 )}
               </p>
             </form>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </SettingsCard>
     </Localized>
   );
 }

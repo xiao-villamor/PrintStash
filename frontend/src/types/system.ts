@@ -43,3 +43,11 @@ export interface ComputeStatus {
   fallbacks: number;
   cold_start_seconds: number;
 }
+
+/** The host's load, memory and uptime; a figure the platform does not report is null. */
+export interface HostLoad {
+  cpus: number;
+  load: { one: number; five: number; fifteen: number } | null;
+  memory: { used_bytes: number; total_bytes: number } | null;
+  uptime_seconds: number | null;
+}

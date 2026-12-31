@@ -9,13 +9,15 @@ polling interval for nothing, or an idle server keeps paying for the fast one.
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from dbos import DBOS
+from dbos import error as dbos_error
 from sqlalchemy import Column, Integer, MetaData, Table, create_engine, event
 from sqlalchemy.engine import Engine
 from sqlmodel import select
@@ -27,21 +29,28 @@ from app.modules.work import catalog as catalog_module
 from app.modules.work import submission
 from app.modules.work.catalog import WorkCatalog
 from app.modules.work.contracts import (
+    NO_RETRY,
     Deduplicated,
     EngineStatus,
     ExecutionKind,
     JobSubmission,
     LaneOrder,
     PassSubmission,
+    RetryPolicy,
     SubmitOutcome,
 )
-from app.runtime.engine.dbos_engine import TICK_WORKFLOW, system_database_url
+from app.runtime.engine.dbos_engine import (
+    TICK_WORKFLOW,
+    _DbosRunner,
+    system_database_url,
+)
 from tests.containers import fresh_postgres_database
 from tests.contract.modules.work._harness import (
     FAST,
     PLAIN,
     RECORD,
     DbosHarness,
+    Flaky,
     InlineHarness,
     contract_catalog,
     gated,
@@ -121,6 +130,148 @@ def upgraded(system_db):
                 attempts=1,
             )
         yield harness
+
+
+STEP_RETRY = RetryPolicy(max_attempts=3, interval_seconds=0.01, retry_on=(Flaky,))
+
+
+class _StepWorkflow:
+    """One workflow whose first step runs ``fn`` through the adapter's runner.
+
+    ``observed`` is what the workflow body got back from the runner, so a value
+    the engine replayed can be told from one the step computed again.
+    """
+
+    def __init__(self, fn: Callable[[], Any], retry: RetryPolicy) -> None:
+        self.calls = 0
+        self.observed: list[Any] = []
+
+        def step() -> Any:
+            self.calls += 1
+            return fn()
+
+        @DBOS.workflow(name="contract.step")
+        def workflow() -> None:
+            runner = _DbosRunner()
+            try:
+                self.observed.append(runner.run("contract.measure", step, retry))
+            except Exception as exc:  # noqa: BLE001 - the error is the observation
+                self.observed.append(exc)
+            runner.run("contract.after", lambda: None, NO_RETRY)
+
+        self.handle = DBOS.start_workflow(workflow)
+        self.handle.get_result()
+
+    def recorded(self) -> list[Any]:
+        steps = DBOS.list_workflow_steps(self.handle.get_workflow_id())
+        return [
+            (step["function_name"], step["output"], step["error"]) for step in steps
+        ]
+
+    def replay(self) -> None:
+        """Run the body again with the first step already recorded."""
+        DBOS.fork_workflow(self.handle.get_workflow_id(), 2).get_result()
+
+
+def _fails_until(attempt: int) -> Callable[[], int]:
+    """A step that fails with ``Flaky`` until its ``attempt``-th call returns 7."""
+    calls: list[None] = []
+
+    def fn() -> int:
+        calls.append(None)
+        if len(calls) < attempt:
+            raise Flaky(f"attempt {len(calls)}")
+        return 7
+
+    return fn
+
+
+class TestRunner:
+    """One step through DBOS: what the body gets back, and what is recorded.
+
+    A recovered execution finds a finished step by its position and name and
+    takes the recorded answer instead of running it again. If either changes,
+    work in flight during an upgrade fails or repeats its effects.
+    """
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(7, id="int"),
+            pytest.param({"kind": "plain", "attempts": [1, 2]}, id="mapping"),
+            pytest.param(EngineStatus.QUEUED, id="enum"),
+            pytest.param(None, id="none"),
+        ],
+    )
+    def test_returns_the_steps_own_result(self, engine, value):
+        run = _StepWorkflow(lambda: value, NO_RETRY)
+
+        assert [(type(seen), seen) for seen in run.observed] == [(type(value), value)]
+
+    def test_records_the_result_under_the_given_name(self, engine):
+        run = _StepWorkflow(lambda: 7, NO_RETRY)
+
+        assert run.recorded() == [
+            ("contract.measure", 7, None),
+            ("contract.after", None, None),
+        ]
+
+    def test_a_retried_step_records_one_result(self, engine):
+        run = _StepWorkflow(_fails_until(3), STEP_RETRY)
+
+        assert (run.calls, run.observed) == (3, [7])
+        assert run.recorded()[0] == ("contract.measure", 7, None)
+
+    @pytest.mark.parametrize(
+        "retry",
+        [
+            pytest.param(NO_RETRY, id="no-retries"),
+            pytest.param(STEP_RETRY, id="not-retryable"),
+        ],
+    )
+    def test_a_failed_step_records_its_error(self, engine, retry):
+        def fail() -> None:
+            raise ValueError("broken mesh")
+
+        run = _StepWorkflow(fail, retry)
+
+        name, output, error = run.recorded()[0]
+        assert (run.calls, name, output) == (1, "contract.measure", None)
+        assert [(type(e), str(e)) for e in (*run.observed, error)] == [
+            (ValueError, "broken mesh"),
+            (ValueError, "broken mesh"),
+        ]
+
+    def test_exhausted_retries_raise_the_last_error(self, engine):
+        run = _StepWorkflow(_fails_until(99), STEP_RETRY)
+
+        assert run.calls == 3
+        assert [(type(e), str(e)) for e in run.observed] == [(Flaky, "attempt 3")]
+
+    def test_exhausted_retries_record_every_error(self, engine):
+        run = _StepWorkflow(_fails_until(99), STEP_RETRY)
+
+        error = run.recorded()[0][2]
+        assert isinstance(error, dbos_error.DBOSMaxStepRetriesExceeded)
+        assert [str(e) for e in error.errors] == ["attempt 1", "attempt 2", "attempt 3"]
+
+    def test_recovery_replays_the_recorded_result(self, engine):
+        run = _StepWorkflow(lambda: 7, NO_RETRY)
+
+        run.replay()
+
+        assert (run.calls, run.observed) == (1, [7, 7])
+
+    def test_recovery_replays_the_error_of_exhausted_retries(self, engine):
+        run = _StepWorkflow(_fails_until(99), STEP_RETRY)
+
+        run.replay()
+
+        assert run.calls == 3
+        assert [(type(e), str(e)) for e in run.observed] == [
+            (Flaky, "attempt 3"),
+            (Flaky, "attempt 3"),
+        ]
 
 
 class TestPersistentTick:
@@ -292,6 +443,23 @@ def later_fifo_dispatch(engine, fifo_dispatch):
 
 
 class TestSubmit:
+    @pytest.mark.parametrize("system_db", ["sqlite"], indirect=True)
+    def test_only_a_live_scheduled_alarm_holds_its_key(self, engine):
+        first = PassSubmission(
+            execution_id="calendar-a",
+            source=PLAIN,
+            priority=WorkPriority.INTERACTIVE,
+            delay_seconds=60,
+            routing=Deduplicated("calendar-at-noon"),
+        )
+        other = replace(first, execution_id="calendar-b")
+        assert engine.engine.submit(first) is SubmitOutcome.ACCEPTED
+
+        assert engine.engine.submit(other) is SubmitOutcome.DEDUPLICATED
+
+        engine.engine.cancel(first.execution_id)
+        assert engine.engine.submit(other) is SubmitOutcome.ACCEPTED
+
     @pytest.mark.postgres
     @pytest.mark.parametrize("system_db", ["postgres"], indirect=True)
     @pytest.mark.parametrize("fifo_dispatch", ["job", "pass"], indirect=True)
@@ -598,6 +766,42 @@ class TestSubmission:
         assert (outcome, statements) == (SubmitOutcome.ACCEPTED, ["INSERT"])
 
 
+class TestRecoveredSubmission:
+    """Work DBOS recovers at launch may submit before the lanes are registered.
+
+    ``DBOS.launch()`` resumes pending workflows on its own threads, and lane
+    queues can only be registered once it has returned. A recovered reconcile
+    pass that submitted in that window failed with ``KeyError: <LaneName…>``
+    on every restart with work pending (benchmark B).
+    """
+
+    def test_a_submission_during_launch_waits_for_its_lane(self, engine, monkeypatch):
+        job = _waiting_job("recovery/submitted-during-launch")
+        outcomes: list[object] = []
+        launch = DBOS.launch
+
+        def launch_then_recovered_submit(*args, **kwargs):
+            launch(*args, **kwargs)
+
+            def submit() -> None:
+                try:
+                    outcomes.append(engine.engine.submit(_submission(job)))
+                except Exception as exc:  # noqa: BLE001 - the regression
+                    outcomes.append(exc)
+
+            recovered = threading.Thread(target=submit)
+            recovered.start()
+            # The real recovery thread gets a head start before registration.
+            recovered.join(timeout=0.5)
+            launch_then_recovered_submit.thread = recovered  # type: ignore[attr-defined]
+
+        monkeypatch.setattr(DBOS, "launch", launch_then_recovered_submit)
+        engine.relaunch(app_version=VERSION, listen_lanes=[])
+        launch_then_recovered_submit.thread.join(timeout=10)  # type: ignore[attr-defined]
+
+        assert outcomes == [SubmitOutcome.ACCEPTED]
+
+
 class TestRecovery:
     """An execution DBOS recovers is bounded like one the reconciler resubmits.
 
@@ -641,6 +845,9 @@ class TestRecovery:
             )
 
 
+@pytest.mark.filterwarnings(
+    "error:The Result.tuples:sqlalchemy.exc.SADeprecationWarning"
+)
 class TestInFlightReads:
     """Lane depth and the active list read only what is in flight.
 

@@ -6,16 +6,16 @@ import { useUiLocale } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { usePathname } from "@/lib/navigation";
 import {
-  Box,
-  SlidersHorizontal,
+  FileSliders,
+  FolderClosed,
   LogIn,
   LogOut,
-  Printer,
   Settings,
   User,
   X,
   type LucideIcon,
 } from "lucide-react";
+import { Printer3D } from "@/components/ui/printer-3d";
 import { useAuth } from "@/lib/auth-context";
 import { BrandMark } from "@/components/brand-mark";
 import { Drawer } from "@/components/ui/drawer";
@@ -34,9 +34,9 @@ type NavItem = {
 };
 
 const mainItems: NavItem[] = [
-  { href: "/", labelKey: "nav.vault", icon: Box },
-  { href: "/printers", labelKey: "nav.printers", icon: Printer, adminOnly: true },
-  { href: "/profiles", labelKey: "nav.profiles", icon: SlidersHorizontal },
+  { href: "/", labelKey: "Library", icon: FolderClosed },
+  { href: "/printers", labelKey: "nav.printers", icon: Printer3D, adminOnly: true },
+  { href: "/profiles", labelKey: "nav.profiles", icon: FileSliders },
 ];
 
 const bottomItems: NavItem[] = [{ href: "/settings", labelKey: "nav.settings", icon: Settings }];
@@ -63,10 +63,8 @@ export function MobileNavDrawer({ open, onClose }: MobileNavDrawerProps) {
             <BrandMark className="h-7 w-7" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-primary leading-tight">PrintStash</h2>
-            <p className="text-3xs text-on-surface-variant font-mono">
-              {uiText("Your prints, organized")}
-            </p>
+            <h2 className="text-lg font-semibold text-primary leading-tight">PrintStash</h2>
+            <p className="text-xs text-on-surface-variant">{uiText("Your prints, organized")}</p>
           </div>
         </div>
         <button
@@ -92,7 +90,7 @@ export function MobileNavDrawer({ open, onClose }: MobileNavDrawerProps) {
               }`}
             >
               <item.icon className="h-5 w-5" />
-              <span className="font-mono text-xs tracking-wider uppercase">{t(item.labelKey)}</span>
+              <span>{t(item.labelKey)}</span>
             </Link>
           );
         })}
@@ -105,7 +103,7 @@ export function MobileNavDrawer({ open, onClose }: MobileNavDrawerProps) {
               <User className="h-4 w-4" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-mono text-on-surface truncate">{user.username}</p>
+              <p className="text-sm text-on-surface truncate">{user.username}</p>
             </div>
             <button
               type="button"
@@ -130,7 +128,7 @@ export function MobileNavDrawer({ open, onClose }: MobileNavDrawerProps) {
             }`}
           >
             <LogIn className="h-5 w-5" />
-            <span className="font-mono text-xs tracking-wider uppercase">{t("nav.signIn")}</span>
+            <span>{t("nav.signIn")}</span>
           </Link>
         )}
 
@@ -148,7 +146,7 @@ export function MobileNavDrawer({ open, onClose }: MobileNavDrawerProps) {
               }`}
             >
               <item.icon className="h-5 w-5" />
-              <span className="font-mono text-xs tracking-wider uppercase">{t(item.labelKey)}</span>
+              <span>{t(item.labelKey)}</span>
             </Link>
           );
         })}

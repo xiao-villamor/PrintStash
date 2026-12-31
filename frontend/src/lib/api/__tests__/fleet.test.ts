@@ -17,7 +17,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   checkFleetCompatibility,
   createFleetBatch,
-  createMaintenanceLog,
   createMaintenanceWindow,
   decideFleetOperatorGate,
   deleteFleetJob,
@@ -28,8 +27,11 @@ import {
   listFleetQueue,
   listMaintenanceLog,
   listMaintenanceWindows,
+  listServices,
+  recordService,
   retryFleetJob,
   resolveFleetJob,
+  updateCareIntervals,
   updateFleetJob,
   updatePrinterRouting,
 } from "@/lib/api/fleet";
@@ -112,9 +114,10 @@ describe("enqueueFleetJob", () => {
   it("POSTs the job", async () => {
     respondWith({ id: 1 });
 
-    await enqueueFleetJob({ file_id: 2, strategy: "least_busy" });
+    await enqueueFleetJob({ file_id: 2, strategy: "least_busy" }, "request-1");
 
     expectRequest("/api/v1/fleet/queue", "POST");
+    expect(lastCall().init).toMatchObject({ headers: { "Idempotency-Key": "request-1" } });
     expect(lastBody()).toMatchObject({ file_id: 2 });
   });
 });
@@ -136,9 +139,10 @@ describe("createFleetBatch", () => {
   it("POSTs the batch", async () => {
     respondWith({ id: 1, jobs: [] });
 
-    await createFleetBatch({ file_id: 2, quantity: 3, strategy: "least_busy" });
+    await createFleetBatch({ file_id: 2, quantity: 3, strategy: "least_busy" }, "request-1");
 
     expectRequest("/api/v1/fleet/batches", "POST");
+    expect(lastCall().init).toMatchObject({ headers: { "Idempotency-Key": "request-1" } });
     expect(lastBody()).toMatchObject({ quantity: 3 });
   });
 });
@@ -256,13 +260,33 @@ describe("maintenance log", () => {
     expect(lastCall().init).toMatchObject({ cache: "no-store" });
   });
 
-  it("records an entry", async () => {
-    respondWith({ id: 1 });
+  it("records a visit", async () => {
+    respondWith([]);
 
-    await createMaintenanceLog(3, { category: "nozzle", note: "Replaced 0.4mm" });
+    await recordService(3, { done: ["nozzle", "belts"], note: "Replaced 0.4mm" });
 
-    expectRequest("/api/v1/fleet/printers/3/maintenance-log", "POST");
-    expect(lastBody()).toMatchObject({ category: "nozzle" });
+    expectRequest("/api/v1/fleet/printers/3/services", "POST");
+    expect(lastBody()).toEqual({ done: ["nozzle", "belts"], note: "Replaced 0.4mm" });
+  });
+
+  it.each([
+    { printerId: null, query: "limit=50&offset=0" },
+    { printerId: 3, query: "limit=50&offset=0&printer_id=3" },
+  ])("reads the services of printer $printerId", async ({ printerId, query }) => {
+    respondWith({ items: [], total: 0 });
+
+    await listServices({ printerId, limit: 50, offset: 0 });
+
+    expectRequest(`/api/v1/fleet/maintenance/services?${query}`, "GET");
+  });
+
+  it("changes only the named intervals", async () => {
+    respondWith([]);
+
+    await updateCareIntervals({ nozzle: 250 });
+
+    expectRequest("/api/v1/fleet/maintenance/intervals", "PATCH");
+    expect(lastBody()).toEqual({ print_hours: { nozzle: 250 } });
   });
 
   it("deletes an entry from its printer", async () => {
@@ -303,8 +327,8 @@ describe("maintenance transport isolation", () => {
         }),
     },
     {
-      label: "create log",
-      write: () => createMaintenanceLog(3, { category: "service", note: "Done" }),
+      label: "record service",
+      write: () => recordService(3, { done: ["service"], note: "Done" }),
     },
     { label: "delete window", write: () => deleteMaintenanceWindow(3, 1) },
     { label: "delete log", write: () => deleteMaintenanceLog(3, 1) },
@@ -329,9 +353,10 @@ describe("maintenance transport isolation", () => {
         headers: { "content-type": "application/json" },
       }),
     );
-    await expect(
-      createMaintenanceLog(3, { category: "service", note: "Done" }),
-    ).rejects.toMatchObject({ status: 401, code: "session_expired" });
+    await expect(recordService(3, { done: ["service"], note: "Done" })).rejects.toMatchObject({
+      status: 401,
+      code: "session_expired",
+    });
     expect(isLoggedIn()).toBe(false);
   });
 });

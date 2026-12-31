@@ -1,5 +1,5 @@
 /**
- * Settings → Background work → Worker settings → Mesh processing.
+ * Settings → Background work → Speed → 3D files.
  *
  * The administrator sees the running count, where it comes from, what the
  * automatic rule would pick and how many fit in memory. A typed count is sent

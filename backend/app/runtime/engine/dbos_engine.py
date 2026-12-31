@@ -32,11 +32,13 @@ from dbos import (
     Queue,
     SetEnqueueOptions,
     SetWorkflowID,
+    StepOptions,
 )
 from dbos import error as dbos_error
 from sqlalchemy import bindparam, create_engine, inspect, text
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.engine import Engine, Row, make_url
 from sqlalchemy.schema import DropSchema
+from sqlalchemy.sql import TextClause
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -86,6 +88,9 @@ _DELAYED_SQL = "'DELAYED'"
 _WAITING = ["ENQUEUED", "DELAYED"]
 _SETTLED = ["SUCCESS", "ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"]
 _PRUNE_BATCH = 500
+# How long a submission made while the engine launches waits for its lane.
+# Registration follows DBOS.launch() at once; this only bounds a stuck launch.
+_LANES_READY_SECONDS = 60
 _FIFO_ADOPTION_FAILED = (
     "derivation_queue_unreadable: the background-work engine database could not "
     "be read to adopt waiting derivation work. Check that it is readable and "
@@ -105,7 +110,7 @@ _client_pool: ThreadPoolExecutor | None = None
 _client_pool_lock = threading.Lock()
 
 
-def _off_loop(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+def _off_loop[**P, T](fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
     global _client_pool
     with _client_pool_lock:
         if _client_pool is None:
@@ -115,7 +120,7 @@ def _off_loop(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     return _client_pool.submit(fn, *args, **kwargs).result()
 
 
-def _detached(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+def _detached[**P, T](fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
     """Call the DBOS client API as a caller outside any workflow would.
 
     Two callers need this. A route handler nudges from the event loop's
@@ -191,18 +196,19 @@ def _sqlite_system_connection(url: str) -> Callable[[], sqlite3.Connection]:
 
 
 class _DbosRunner:
-    def run(self, name: str, fn: Callable[[], Any], retry: RetryPolicy) -> Any:
-        options: dict[str, Any] = {"name": name}
+    def run[R](self, name: str, fn: Callable[[], R], retry: RetryPolicy) -> R:
+        options: StepOptions = {"name": name}
         if retry.max_attempts > 1:
-            options.update(
-                retries_allowed=True,
-                max_attempts=retry.max_attempts,
-                interval_seconds=retry.interval_seconds,
-                backoff_rate=retry.backoff_rate,
-                should_retry=retry.should_retry,
-            )
+            options = {
+                "name": name,
+                "retries_allowed": True,
+                "max_attempts": retry.max_attempts,
+                "interval_seconds": retry.interval_seconds,
+                "backoff_rate": retry.backoff_rate,
+                "should_retry": retry.should_retry,
+            }
         try:
-            return DBOS.run_step(options, fn)  # type: ignore[arg-type]
+            return DBOS.run_step(options, fn)
         except dbos_error.DBOSMaxStepRetriesExceeded as exc:
             # Surface the step's own last error, not DBOS's wrapper, so the
             # Job records why the work failed rather than how often.
@@ -244,6 +250,11 @@ class DbosJobEngine(JobEngine):
         )
         self.tick_seconds = tick_seconds or settings.jobs_reconcile_interval_seconds
         self._queues: dict[LaneName, Queue] = {}
+        # DBOS.launch() resumes recovered workflows on its own threads, and a
+        # lane queue can only be registered after it returns, so recovered
+        # work may submit before its lane exists. It waits for this instead.
+        self._lanes_ready = threading.Event()
+        self._launching = False
         # The adapter's own reads of the engine's workflow table (see _active).
         self._status_db: Engine | None = None
         self._launched = False
@@ -339,10 +350,15 @@ class DbosJobEngine(JobEngine):
             self._register_workflows()
             if listen_lanes is not None:
                 DBOS.listen_queues([lane.value for lane in listen_lanes])
-            DBOS.launch()
-            self._status_db = self._open_status_db()
-            for lane in self.catalog.lanes.values():
-                self._queues[lane.name] = self._register_queue(lane)
+            self._launching = True
+            try:
+                DBOS.launch()
+                self._status_db = self._open_status_db()
+                for lane in self.catalog.lanes.values():
+                    self._queues[lane.name] = self._register_queue(lane)
+                self._lanes_ready.set()
+            finally:
+                self._launching = False
             # Upsert one durable schedule shared by API and worker processes.
             # Reapplying updates its cadence; restore recreates it after reset.
             DBOS.apply_schedules(
@@ -583,6 +599,7 @@ class DbosJobEngine(JobEngine):
             if self._status_db is not None:
                 self._status_db.dispose()
                 self._status_db = None
+            self._lanes_ready.clear()
             self._queues.clear()
             self._launched = False
 
@@ -598,7 +615,7 @@ class DbosJobEngine(JobEngine):
         dedupe key another workflow holds names that holder (``return-existing``)
         so its read is paid only on a conflict. No status is read beforehand.
         """
-        queue = self._queues[submission.lane]
+        queue = self._queue(submission.lane)
         # Equal engine ranks preserve FIFO without changing the Job's logical priority.
         rank = (
             PRIORITY_RANK[WorkPriority.INTERACTIVE]
@@ -606,12 +623,11 @@ class DbosJobEngine(JobEngine):
             else PRIORITY_RANK[submission.priority]
         )
         options: dict[str, Any] = {"priority": rank}
-        if isinstance(submission, JobSubmission):
-            if isinstance(submission.routing, Deduplicated):
-                options["deduplication_id"] = submission.routing.key
-                options["duplication_policy"] = "return-existing"
-            else:
-                options["queue_partition_key"] = submission.routing.key
+        if isinstance(submission.routing, Deduplicated):
+            options["deduplication_id"] = submission.routing.key
+            options["duplication_policy"] = "return-existing"
+        elif submission.routing is not None:
+            options["queue_partition_key"] = submission.routing.key
         if submission.delay_seconds:
             options["delay_seconds"] = submission.delay_seconds
         try:
@@ -742,14 +758,26 @@ class DbosJobEngine(JobEngine):
             return create_engine(self.url, creator=_sqlite_system_connection(self.url))
         return create_engine(self.url, connect_args={"connect_timeout": 5})
 
-    def _read_status(self, statement: Any, parameters: dict[str, str]) -> list[Any]:
+    def _read_status(
+        self, statement: TextClause, parameters: dict[str, str]
+    ) -> list[Row[*tuple[Any, ...]]]:
         if self._status_db is None:
             raise RuntimeError("engine_not_launched")
         with self._status_db.connect() as connection:
-            return list(connection.execute(statement, parameters).tuples())
+            return list(connection.execute(statement, parameters))
+
+    def _queue(self, lane: LaneName) -> Queue:
+        """The lane's queue, waiting out a launch that has not registered it yet."""
+        queue = self._queues.get(lane)
+        if queue is None and (self._launching or self._lanes_ready.is_set()):
+            self._lanes_ready.wait(_LANES_READY_SECONDS)
+            queue = self._queues.get(lane)
+        if queue is None:
+            raise RuntimeError(f"engine_lane_unregistered: {lane.value}")
+        return queue
 
     def set_lane_concurrency(self, lane: LaneName, concurrency: int) -> None:
-        queue = self._queues[lane]
+        queue = self._queue(lane)
         definition = self.catalog.lanes[lane]
         if definition.partitioned:
             queue.set_partition_concurrency(concurrency)

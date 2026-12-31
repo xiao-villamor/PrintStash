@@ -31,12 +31,10 @@ class TestStorageObjectIntentMigration:
         )
 
     def test_downgrade_refuses_provider_distinct_delete_intent_collision(
-        self, tmp_path: Path
+        self, sqlite_at_head: str
     ) -> None:
-        url = f"sqlite:///{tmp_path / 'delete-intent-collision.sqlite'}"
-        config = migrate_mod._alembic_config(url)
-        command.upgrade(config, "head")
-        engine = create_engine(url)
+        config = migrate_mod._alembic_config(sqlite_at_head)
+        engine = create_engine(sqlite_at_head)
         try:
             with engine.begin() as connection:
                 for provider_ref in ("a" * 64, "b" * 64):

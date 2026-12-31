@@ -17,6 +17,7 @@ Probe error branches — the ones a real dependency cannot produce on demand —
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,8 @@ from app.db.models import (
     ExternalLibraryScanStatus,
     File,
     FileType,
+    JobKind,
+    JobState,
     Model,
     Printer,
     PrinterProvider,
@@ -43,10 +46,17 @@ from app.db.models import (
     PrintJobState,
 )
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.storage.storage_inventory import (
+    ProviderCapacityEvidence,
+    StorageInventory,
+    VolumeEvidence,
+)
 from tests.factories import (
     build_file,
+    build_job,
     build_model,
     build_print_job,
+    build_storage_inventory_sample,
     printer_config,
 )
 from tests.integration.conftest import UserHeaders
@@ -188,12 +198,38 @@ class TestHealthDetails:
             "distributed_coordination": False,
         }
 
+    @pytest.mark.parametrize(
+        ("url", "role", "reason"),
+        [
+            ("clickhouse://legacy.invalid/printstash", "all", "legacy_configuration"),
+            ("duckdb:///analytics.duckdb", "api", "unsupported_topology"),
+        ],
+    )
+    def test_reports_why_analytics_is_paused(
+        self, client, auth_headers, monkeypatch, url, role, reason
+    ):
+        from pydantic import SecretStr
+
+        from app.core.config import ProcessRole, _overlay
+
+        monkeypatch.setitem(_overlay, "analytics_url", SecretStr(url))
+        monkeypatch.setitem(_overlay, "process_role", ProcessRole(role))
+
+        response = client.get("/api/v1/health/details", headers=auth_headers)
+
+        assert response.json()["components"]["analytics"] == {
+            "ok": True,
+            "available": False,
+            "reason": reason,
+        }
+
     def test_reports_every_component(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         body = client.get("/api/v1/health/details", headers=auth_headers).json()
 
         assert set(body["components"]) == {
+            "analytics",
             "database",
             "storage",
             "capacity",
@@ -224,6 +260,76 @@ class TestHealthDetails:
             "active_reservations": 0,
             "recent_admission_failures": 0,
         }
+
+    @pytest.mark.parametrize(
+        ("days", "provider", "expected"),
+        [
+            pytest.param(
+                1,
+                {},
+                {"capacity_known": True, "capacity_stale": False, "forecast": False},
+                id="new-installation",
+            ),
+            pytest.param(
+                9,
+                {"status": "stale", "available_bytes": 10**9},
+                {"capacity_known": True, "capacity_stale": True, "forecast": True},
+                id="growing-on-a-stale-provider",
+            ),
+        ],
+    )
+    def test_reports_capacity_from_the_inventory(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        days: int,
+        provider: dict[str, Any],
+        expected: dict[str, bool],
+    ) -> None:
+        now = utcnow()
+        for day in range(days):
+            sampled_at = now - timedelta(days=day)
+            owned = (days - day) * 1000
+            evidence = StorageInventory(
+                generated_at=sampled_at,
+                target_ref="vault",
+                buckets=[],
+                logical_bytes=owned,
+                external_referenced_bytes=0,
+                unique_owned_bytes=owned,
+                unknown_object_count=0,
+                temporary_bytes=0,
+                backup_bytes=0,
+                provider_capacity=ProviderCapacityEvidence(**provider),
+                volumes=[
+                    VolumeEvidence(
+                        domain_id="disk",
+                        roles=["vault"],
+                        free_bytes=5000,
+                        headroom_bytes=500,
+                    )
+                ],
+            )
+            build_storage_inventory_sample(
+                db_session,
+                target_ref="vault",
+                sampled_at=sampled_at,
+                owned_bytes=owned,
+                evidence_json=evidence.model_dump_json(),
+            )
+
+        body = client.get("/api/v1/health/details", headers=auth_headers).json()
+
+        capacity = body["components"]["capacity"]
+        assert capacity["ok"] is True, capacity
+        assert {
+            "capacity_known": capacity["capacity_known"],
+            "capacity_stale": capacity["capacity_stale"],
+            "forecast": capacity["forecast_available"],
+        } == expected
+        assert capacity["headroom_threshold_bytes"] == 500
+        assert 0 <= capacity["inventory_age_seconds"] < 300
 
     def test_reports_hardlinkless_staging_warning(
         self, client, auth_headers, local_storage, monkeypatch
@@ -271,7 +377,7 @@ class TestHealthDetails:
 
         assert body["metrics"] == body["components"]["database"]["counts"]
 
-    def test_reports_provider_support_levels(
+    def test_reports_provider_capabilities(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
         body = client.get("/api/v1/health/details", headers=auth_headers).json()
@@ -282,7 +388,7 @@ class TestHealthDetails:
         }
         assert set(summaries) == {p.value for p in PrinterProvider}
         for provider, summary in summaries.items():
-            assert summary["support_level"], f"{provider} has no support level"
+            assert summary["capabilities"]["can_live_status"], provider
             assert "unsupported_actions" in summary, provider
 
     def test_flips_to_degraded_when_a_component_fails(
@@ -317,6 +423,22 @@ class TestHealthDetails:
             "an optional integration must not degrade the service"
         )
         assert body["components"]["spoolman"]["reachable"] is False
+
+    def test_stays_ok_when_the_stored_spoolman_address_is_malformed(
+        self, client: TestClient, auth_headers: dict[str, str], spoolman_enabled
+    ) -> None:
+        spoolman_enabled(base_url="http://spoolman.local:79l2")
+
+        body = client.get("/api/v1/health/details", headers=auth_headers).json()
+
+        assert body["status"] == "ok"
+        assert body["components"]["spoolman"] == {
+            "ok": True,
+            "enabled": True,
+            "configured": True,
+            "reachable": False,
+            "error": "InvalidURL",
+        }
 
     def test_rejects_an_unauthenticated_caller(self, client: TestClient) -> None:
         assert client.get("/api/v1/health/details").status_code == 401
@@ -414,6 +536,15 @@ class TestArtifactUploadProbe:
             error_code="artifact_upload_cleanup_unproven",
         )
 
+        make_artifact_upload(
+            owner, state=ArtifactUploadState.CREATED, updated_at=utcnow()
+        )
+        make_artifact_upload(
+            owner,
+            state=ArtifactUploadState.FAILED,
+            updated_at=utcnow() - timedelta(hours=1),
+        )
+
         out = health_mod._artifact_uploads_probe()
 
         assert out == {
@@ -434,13 +565,14 @@ class TestProviderProbe:
         self, db_session: Session
     ) -> None:
         db_session.add(_printer("Ender"))
+        db_session.add(_printer("Other", status=PrinterStatus.OFFLINE))
         db_session.commit()
 
         out = health_mod._provider_probe()
 
         assert out["ok"] is True
-        assert out["configured"][PrinterProvider.MOONRAKER.value] == 1
-        assert out["status_counts"][PrinterStatus.READY.value] == 1
+        assert out["configured"] == {PrinterProvider.MOONRAKER.value: 2}
+        assert out["status_counts"] == {"ready": 1, "offline": 1}
 
     def test_ignores_a_trashed_printer(self, db_session: Session) -> None:
         db_session.add(_printer("Trashed", deleted_at=utcnow()))
@@ -461,10 +593,12 @@ class TestFleetSchedulerProbe:
         db_session.refresh(printer)
         gcode = db_session.exec(select(File).where(File.model_id == model.id)).one()
         build_print_job(db_session, gcode, printer=printer)
+        build_print_job(db_session, gcode, printer=printer, state=PrintJobState.FAILED)
 
         out = health_mod._fleet_scheduler_probe()
 
         assert out["counts"][PrintJobState.QUEUED.value] == 1
+        assert out["counts"][PrintJobState.FAILED.value] == 1
 
     def test_zero_fills_every_state(self, db_session: Session) -> None:
         out = health_mod._fleet_scheduler_probe()
@@ -476,6 +610,24 @@ class TestFleetSchedulerProbe:
         out = health_mod._fleet_scheduler_probe()
 
         assert set(out) >= {"running", "last_tick_at", "last_dispatch_at", "last_error"}
+
+    def test_reports_the_highest_dispatch_job_id_among_tied_updates(
+        self, db_session: Session
+    ) -> None:
+        tied = utcnow()
+        for suffix in ("a", "b"):
+            build_job(
+                db_session,
+                id=f"dispatch-tied-{suffix}",
+                kind=JobKind.PRINTING_DISPATCH,
+                state=JobState.COMPLETED,
+                updated_at=tied,
+                status_json=json.dumps({"result": {"last_error": f"error-{suffix}"}}),
+            )
+
+        out = health_mod._fleet_scheduler_probe()
+
+        assert out["last_error"] == "error-b"
 
 
 class TestExternalLibrariesProbe:

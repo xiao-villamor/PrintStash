@@ -4,6 +4,7 @@
  * found device with nothing placed on it is accessible but idle, and
  * capabilities without a device never read as a reachable GPU.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { gpuAccessible, gpuIdle } from "../gpu-status";

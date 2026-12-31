@@ -1,22 +1,19 @@
 "use client";
 
+import { SETTINGS_SECTION_LABELS, settingsSection } from "@/lib/settings-sections";
 import { requestUpload } from "@/lib/upload-requests";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { useRouter, usePathname, useSearchParams } from "@/lib/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@/lib/link";
-import { ArrowLeft, Bell, PanelLeft, PanelRight, Search, Upload } from "lucide-react";
+import { Bell, ChevronLeft, PanelLeft, Search, Upload } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useNavigationShell } from "@/lib/navigation-shell";
 import { useLibraryStartup } from "@/lib/library-startup-context";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
-import {
-  collectionLookupByIdOptions,
-  collectionLookupOptions,
-  useCollectionSearch,
-} from "@/lib/queries";
-import { collectionIdentity } from "@/features/library/collection-navigation";
+import { useCollectionSearch } from "@/lib/queries";
 import { modelDetailOptions } from "@/features/library/model-detail";
 import { multipartDetailOptions } from "@/features/library/multipart";
 import { printerDetailOptions } from "@/features/printers/queries";
@@ -25,27 +22,25 @@ import { LibraryBackLink } from "@/features/library/navigation";
 import { uiText } from "@/lib/locale";
 import { displayModelName } from "@/lib/display-name";
 import { userMessage } from "@/lib/errors";
-import { lastVaultHref } from "@/lib/last-collection";
+import { useWorkshopLibraryReturn } from "@/features/workshop-home/library-navigation";
 import { useI18n, type MessageKey } from "@/lib/i18n";
+import { BrandMark } from "@/components/brand-mark";
 import { TaskList } from "@/components/task-list";
 import { subscribeArchiveReviewRequests } from "@/lib/archive-review-events";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useMobileFilterDrawer } from "@/lib/mobile-filter-context";
-import {
-  clearCompletedTasks,
-  listTasks,
-  needsArchiveReview,
-  subscribeTasks,
-  startImportJobSync,
-  TaskItem,
-} from "@/lib/task-center";
+import { clearCompletedTasks, needsArchiveReview, startImportJobSync } from "@/lib/task-center";
+import { useTasks } from "@/lib/use-tasks";
 
 function pageTitle(pathname: string): MessageKey | null {
   if (pathname === "/") return "nav.vault";
-  if (pathname.startsWith("/inbox")) return "nav.inbox";
+  if (pathname === "/home") return "workshop.home";
+  if (pathname.startsWith("/inbox")) return "inbox.title";
+  if (pathname.startsWith("/requests")) return "requests.title";
   if (pathname.startsWith("/printers")) return "nav.printers";
+  if (pathname === "/materials" || pathname === "/materials/") return "nav.materials";
   if (pathname.startsWith("/profiles")) return "nav.profiles";
   if (pathname.startsWith("/statistics")) return "nav.statistics";
   if (pathname.startsWith("/settings")) return "nav.settings";
@@ -54,18 +49,13 @@ function pageTitle(pathname: string): MessageKey | null {
   if (pathname.startsWith("/documents")) return "nav.document";
   if (pathname.startsWith("/multipart-models")) return "nav.multipart";
   if (pathname.startsWith("/library/similar")) return "similarity.title";
-  if (pathname.startsWith("/builds")) return "build.title";
+  if (pathname.startsWith("/builds")) return "build.history";
   if (pathname.startsWith("/models/")) return "nav.model";
   return null;
 }
 
-// `lastVaultHref` reads the remembered collection out of localStorage — an
-// external store. Same-tab writes are picked up on the next render (a route
-// change re-renders the bar); the `storage` event covers other tabs.
-function subscribeLastVaultHref(onStoreChange: () => void): () => void {
-  window.addEventListener("storage", onStoreChange);
-  return () => window.removeEventListener("storage", onStoreChange);
-}
+const detailBackClass =
+  "inline-flex h-11 min-w-0 items-center gap-1 rounded-md pe-2 text-base font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function TopBar() {
   useUiLocale();
@@ -74,28 +64,18 @@ export function TopBar() {
   const searchParams = useSearchParams();
   const pane = useCollectionsPane();
   const attachBreadcrumbs = pane?.attachBreadcrumbs;
-  const titleKey =
-    pathname === "/settings" &&
-    searchParams.get("section") === "trash" &&
-    searchParams.get("view") !== "settings"
-      ? "settings.trash"
-      : pageTitle(pathname);
   const desktop = useMediaQuery("(min-width: 768px)");
+  const wideBreadcrumbs = useMediaQuery("(min-width: 75rem) and (min-height: 36rem)");
   const mobileCollections = useMobileFilterDrawer();
   const router = useRouter();
   const { user } = useAuth();
+  const section =
+    pathname === "/settings"
+      ? settingsSection(searchParams.get("section"), user?.is_superuser ?? false)
+      : null;
+  const titleKey = section ? SETTINGS_SECTION_LABELS[section] : pageTitle(pathname);
+  const settingsBreadcrumb = section !== null && section !== "trash";
   const startup = useLibraryStartup();
-  const queryClient = useQueryClient();
-  const collectionPath = pathname === "/" ? searchParams.get("c") : null;
-  const collectionId = pathname === "/" ? collectionIdentity(searchParams) : null;
-  const collection = useQuery({
-    ...(collectionId === null
-      ? collectionLookupOptions(collectionPath, queryClient)
-      : collectionLookupByIdOptions(collectionId, queryClient)),
-    enabled: false,
-  });
-  const collectionName =
-    collectionPath && !collection.isError ? collection.data?.collection.name : null;
   const modelMatch = /^\/models\/(\d+)\/?$/.exec(pathname);
   const parsedModelId = modelMatch ? Number(modelMatch[1]) : null;
   const modelId =
@@ -142,48 +122,28 @@ export function TopBar() {
   // Library already owns this exact probe. Off-library the header keeps one
   // observer active so members do not get an upload action without edit access.
   const writableProbe = useCollectionSearch("", "edit", {
-    enabled: !!user && !user.is_superuser && pathname !== "/",
+    enabled: !!user && !user.is_superuser && pathname !== "/" && pathname !== "/home",
   });
   const canUpload =
     !!user &&
     (user.is_superuser ||
       (!writableProbe.isError && (writableProbe.data?.pages[0]?.items.length ?? 0) > 0));
-  const activityEnabled = startup.canLoad("activity");
-  const [tasks, setTasks] = useState<TaskItem[]>(() => listTasks());
+  const tasks = useTasks();
   const [tasksOpen, setTasksOpen] = useState(false);
-  const [inspector, setInspector] = useState({ available: false, open: false });
-  useEffect(() => {
-    function update(event: Event) {
-      if (!(event instanceof CustomEvent)) return;
-      const detail: unknown = event.detail;
-      if (!(detail instanceof Object) || !("available" in detail) || !("open" in detail)) return;
-      if (
-        (detail.available === true || detail.available === false) &&
-        (detail.open === true || detail.open === false)
-      )
-        setInspector({ available: detail.available, open: detail.open });
-    }
-    window.addEventListener("printstash:library-inspector-state", update);
-    return () => window.removeEventListener("printstash:library-inspector-state", update);
-  }, []);
-  // The logo returns to the model browser, restoring the last folder the user
-  // was in rather than always resetting to "All Models", so it reflects the
-  // remembered collection at click time.
-  const homeHref = useSyncExternalStore(subscribeLastVaultHref, lastVaultHref);
+  const activityEnabled = (pathname !== "/home" || tasksOpen) && startup.canLoad("activity");
+  const activeTaskCount = tasks.filter(
+    (task) => task.status === "pending" || task.status === "running" || needsArchiveReview(task),
+  ).length;
+  const { attachInspector } = useNavigationShell();
+  // Restore the last collection when returning to the Library from another section.
+  const homeHref = useWorkshopLibraryReturn();
   const modelBackHref = record?.collection
     ? `/?c=${encodeURIComponent(record.collection)}`
     : record
       ? "/"
       : homeHref;
 
-  useEffect(() => {
-    const unsubscribe = subscribeTasks(() => setTasks(listTasks()));
-    const stopSync = activityEnabled ? startImportJobSync() : () => {};
-    return () => {
-      unsubscribe();
-      stopSync();
-    };
-  }, [activityEnabled]);
+  useEffect(() => (activityEnabled ? startImportJobSync() : undefined), [activityEnabled]);
 
   useEffect(() => subscribeArchiveReviewRequests(() => setTasksOpen(false)), []);
 
@@ -205,43 +165,22 @@ export function TopBar() {
       data-current-collection={
         recordRoute ? record?.collection : pathname === "/" ? searchParams.get("c") : undefined
       }
-      className="shell-topbar relative z-dropdown flex h-[57px] shrink-0 items-center gap-2 border-b border-border bg-card px-2 sm:gap-3 sm:px-3"
+      className="shell-topbar relative z-dropdown flex h-14 shrink-0 items-center gap-2 border-b border-border bg-card px-2 sm:gap-3 sm:px-3"
     >
-      {!desktop && recordRoute && (
-        <LibraryBackLink
-          data-shell-back
-          href={modelBackHref}
-          aria-label={uiText("Back")}
-          className="flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden />
-        </LibraryBackLink>
-      )}
-      {!desktop && printerId !== null && (
+      {!desktop && !recordRoute && printerId === null && pathname !== "/" && (
         <Link
-          href="/printers"
-          aria-label={uiText("Back")}
-          className="flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
+          href="/home"
+          className="inline-flex h-11 min-w-0 items-center gap-1.5 rounded-md ps-1 text-lg font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <ArrowLeft className="h-4 w-4" aria-hidden />
+          <BrandMark className="size-7 shrink-0" />
+          PrintStash
         </Link>
       )}
-      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold md:hidden">
-        {printerName
-          ? printerName
-          : recordRoute && record
-            ? record.name
-            : pathname === "/"
-              ? (collectionName ?? uiText("Library"))
-              : titleKey
-                ? t(titleKey)
-                : t("Page not found")}
-      </span>
 
       {pane && (
         <button
           type="button"
-          aria-label={uiText("Toggle sidebar")}
+          aria-label={desktop ? uiText("Toggle sidebar") : uiText("Collections")}
           title={uiText("Toggle sidebar")}
           aria-controls={desktop ? "collections-pane" : "mobile-collections-pane"}
           aria-expanded={desktop ? pane.open : mobileCollections.open}
@@ -252,12 +191,28 @@ export function TopBar() {
                 ? mobileCollections.closeDrawer
                 : mobileCollections.openDrawer
           }
-          className={`${pathname === "/" ? "flex" : "hidden md:flex"} order-first h-8 w-8 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:order-none ${(desktop ? pane.open : mobileCollections.open) ? "bg-muted text-foreground" : ""}`}
+          className={`${pathname === "/" ? "flex" : "hidden md:flex"} h-11 shrink-0 items-center justify-center gap-2 rounded-md px-2 text-base font-semibold md:h-8 md:w-8 md:p-0 md:text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${(desktop ? pane.open : mobileCollections.open) ? "bg-muted text-foreground" : ""}`}
         >
-          <PanelLeft className="h-4 w-4" aria-hidden />
+          <PanelLeft className="size-5 md:size-4" aria-hidden />
+          {!desktop && uiText("Collections")}
         </button>
       )}
-      {pathname === "/" && pane ? (
+      {!wideBreadcrumbs && recordRoute ? (
+        <LibraryBackLink
+          data-shell-back
+          href={modelBackHref}
+          aria-label={uiText("Back to Library")}
+          className={detailBackClass}
+        >
+          <ChevronLeft className="size-5 shrink-0" aria-hidden />
+          {t("nav.vault")}
+        </LibraryBackLink>
+      ) : !wideBreadcrumbs && printerId !== null ? (
+        <Link href="/printers" className={detailBackClass}>
+          <ChevronLeft className="size-5 shrink-0" aria-hidden />
+          {t("nav.printers")}
+        </Link>
+      ) : pathname === "/" && pane ? (
         <div ref={attachBreadcrumbs} className="hidden min-w-0 flex-1 md:block" />
       ) : (
         <nav
@@ -265,22 +220,29 @@ export function TopBar() {
           aria-hidden={!desktop || undefined}
           className="hidden min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-sm md:flex"
         >
-          <Link href={homeHref} className="shrink-0 text-muted-foreground hover:text-foreground">
-            PrintStash
-          </Link>
-          {recordRoute && (
+          {recordRoute ? (
+            <LibraryBackLink
+              data-shell-back
+              href={modelBackHref}
+              aria-label={uiText("Back")}
+              className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
+            >
+              {t("nav.vault")}
+            </LibraryBackLink>
+          ) : (
+            <Link
+              href={homeHref}
+              className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
+            >
+              {t("nav.vault")}
+            </Link>
+          )}
+          {settingsBreadcrumb && (
             <>
               <span aria-hidden className="text-muted-foreground">
                 /
               </span>
-              <LibraryBackLink
-                data-shell-back
-                href={modelBackHref}
-                aria-label={uiText("Back")}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-              >
-                {uiText("Collections")}
-              </LibraryBackLink>
+              <span className="shrink-0 text-muted-foreground">{t("settings.title")}</span>
             </>
           )}
           {printerId !== null && (
@@ -291,7 +253,7 @@ export function TopBar() {
               <Link
                 href="/printers"
                 aria-label={uiText("Back")}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
+                className="inline-flex min-h-6 shrink-0 items-center text-muted-foreground hover:text-foreground"
               >
                 {uiText("nav.printers")}
               </Link>
@@ -319,91 +281,101 @@ export function TopBar() {
         </nav>
       )}
 
-      {/* Right Actions & Profile */}
-      <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-        {!desktop && pathname !== "/search" && (
+      <div className="ms-auto flex shrink-0 items-center rounded-lg max-md:bg-muted md:gap-2">
+        {!desktop && pathname !== "/search" && pathname !== "/home" && (
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 text-muted-foreground"
+            className="size-11 hover:bg-popover-hover"
             aria-label={t("Search")}
             onClick={() => (pane ? pane.showSearch() : router.push("/"))}
           >
-            <Search className="h-4 w-4" aria-hidden />
+            <Search className="size-5" aria-hidden />
           </Button>
         )}
-        <Button
-          type="button"
-          size="sm"
-          className="h-[34px]"
-          onClick={openUpload}
-          disabled={!canUpload}
-          aria-label={uiText("Upload")}
-          title={
-            writableProbe.isError
-              ? userMessage(writableProbe.error)
-              : canUpload
-                ? uiText("Upload artifacts")
-                : uiText("Sign in and get edit access to upload")
-          }
-        >
-          <Upload className="h-4 w-4" aria-hidden />
-          <span className="hidden sm:inline">{uiText("Upload")}</span>
-        </Button>
-        <DropdownMenu
-          open={tasksOpen}
-          onOpenChange={(open) => {
-            if (open) startup.request("activity");
-            setTasksOpen(open);
-          }}
-          align="end"
-          role="dialog"
-          className="flex"
-          trigger={
-            <button
-              type="button"
-              data-menu-trigger
-              onClick={() => {
-                startup.request("activity");
-                setTasksOpen((v) => !v);
-              }}
-              className="relative flex h-8 w-8 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label={t("nav.notifications")}
-              title={t("nav.notifications")}
-              aria-haspopup="dialog"
-              aria-expanded={tasksOpen}
-            >
-              <Bell className="h-4 w-4" />
-              {tasks.some(
-                (t) => t.status === "pending" || t.status === "running" || needsArchiveReview(t),
-              ) && (
-                <span className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-primary ring-2 ring-background" />
-              )}
-            </button>
-          }
-        >
-          <TaskList
-            onNavigate={() => setTasksOpen(false)}
-            tasks={tasks}
-            onClear={() => {
-              clearCompletedTasks();
-              setTasks(listTasks());
-            }}
-          />
-        </DropdownMenu>
-        {pathname === "/" && inspector.available && (
-          <button
+        {/* The Library keeps Upload beside its other creation actions. */}
+        {pathname !== "/" && pathname !== "/home" && (
+          <Button
             type="button"
-            aria-label={uiText("Show or hide details")}
-            title={uiText("Show or hide details")}
-            aria-controls="model-drawer"
-            aria-pressed={inspector.open}
-            onClick={() => window.dispatchEvent(new Event("printstash:toggle-library-inspector"))}
-            className={`hidden h-8 w-8 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex ${inspector.open ? "bg-muted text-foreground" : ""}`}
+            size={desktop ? "sm" : "icon"}
+            variant={desktop ? "outline" : "ghost"}
+            className="max-md:size-11 max-md:hover:bg-popover-hover"
+            onClick={openUpload}
+            disabled={!canUpload}
+            aria-label={uiText("Upload")}
+            title={
+              writableProbe.isError
+                ? userMessage(writableProbe.error)
+                : canUpload
+                  ? uiText("Upload artifacts")
+                  : uiText("Sign in and get edit access to upload")
+            }
           >
-            <PanelRight className="h-4 w-4" aria-hidden />
-          </button>
+            <Upload className="size-5 md:size-4" aria-hidden />
+            <span className="hidden md:inline">{uiText("Upload")}</span>
+          </Button>
         )}
+        <div
+          className="contents"
+          onBlur={(event) => {
+            const next = event.relatedTarget;
+            if (!tasksOpen || !(next instanceof Element)) return;
+            if (event.currentTarget.contains(next) || next.closest("[data-task-panel]")) return;
+            // A confirmation opened from a task takes focus without leaving the list.
+            if (next.closest('[aria-modal="true"]')) return;
+            setTasksOpen(false);
+          }}
+        >
+          <DropdownMenu
+            open={tasksOpen}
+            onOpenChange={(open) => {
+              if (open) startup.request("activity");
+              setTasksOpen(open);
+            }}
+            align="end"
+            role="dialog"
+            aria-label={t("nav.notifications")}
+            className="flex"
+            trigger={
+              <button
+                type="button"
+                data-menu-trigger
+                onClick={() => {
+                  startup.request("activity");
+                  setTasksOpen((v) => !v);
+                }}
+                className="relative flex h-11 w-11 items-center justify-center rounded-md md:h-9 md:w-9 md:text-muted-foreground transition-colors max-md:hover:bg-popover-hover md:hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={
+                  activeTaskCount > 0
+                    ? uiText("Notifications, {count} in progress", {
+                        count: String(activeTaskCount),
+                      })
+                    : t("nav.notifications")
+                }
+                title={t("nav.notifications")}
+                aria-haspopup="dialog"
+                aria-expanded={tasksOpen}
+              >
+                <Bell className="size-5 md:size-4" aria-hidden />
+                {activeTaskCount > 0 && (
+                  <span
+                    aria-hidden
+                    className="absolute right-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold leading-none text-primary-foreground ring-2 ring-background"
+                  >
+                    {activeTaskCount > 9 ? "9+" : activeTaskCount}
+                  </span>
+                )}
+              </button>
+            }
+          >
+            <TaskList
+              onNavigate={() => setTasksOpen(false)}
+              tasks={tasks}
+              onClear={clearCompletedTasks}
+            />
+          </DropdownMenu>
+        </div>
+        {pathname === "/" && <div ref={attachInspector} className="contents" />}
       </div>
     </header>
   );

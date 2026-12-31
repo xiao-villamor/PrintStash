@@ -3,7 +3,16 @@
  * and a locale's messages are fetched only when that locale is shown.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatMessage, getLocale, knownUiText, parseLocale, setLocale, uiText } from "../locale";
+import {
+  SUPPORTED_LOCALES,
+  formatMessage,
+  getLocale,
+  knownUiText,
+  parseLocale,
+  setLocale,
+  translate,
+  uiText,
+} from "../locale";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -49,6 +58,117 @@ describe("uiText", () => {
 
     expect(uiText("counts.files", { count: 1 })).toBe("1 archivo");
     expect(uiText("counts.files", { count: 2 })).toBe("2 archivos");
+  });
+});
+
+describe("added catalogs", () => {
+  it.each([
+    { locale: "de" as const, count: 1, expected: "1 Datei" },
+    { locale: "de" as const, count: 2, expected: "2 Dateien" },
+    { locale: "zh-CN" as const, count: 1, expected: "1 个文件" },
+    { locale: "zh-CN" as const, count: 2, expected: "2 个文件" },
+    { locale: "fr" as const, count: 1, expected: "1 fichier" },
+    { locale: "fr" as const, count: 2, expected: "2 fichiers" },
+    { locale: "ja" as const, count: 1, expected: "ファイル 1 件" },
+    { locale: "ja" as const, count: 2, expected: "ファイル 2 件" },
+  ])("counts $count files in $locale", ({ locale, count, expected }) => {
+    expect(translate(locale, "counts.files", { count })).toBe(expected);
+  });
+
+  it.each([
+    ["es", "Home all", "Llevar todos los ejes al origen"],
+    ["de", "emergency_stop", "Not-Aus"],
+    ["fr", "Jog toolhead", "Déplacer la tête d’impression"],
+    ["ja", "Home all", "全軸を原点に戻す"],
+    ["zh-CN", "Home all", "所有轴回零"],
+  ] as const)("names the printer operation in %s", (locale, key, expected) => {
+    expect(translate(locale, key)).toBe(expected);
+  });
+
+  it.each([
+    ["en", "1 planned piece", "2 planned pieces"],
+    ["es", "1 pieza prevista", "2 piezas previstas"],
+    ["de", "1 Teil geplant", "2 Teile geplant"],
+    ["fr", "1 pièce prévue", "2 pièces prévues"],
+    ["ja", "計画済み部品1個", "計画済み部品2個"],
+    ["zh-CN", "计划打印 1 件", "计划打印 2 件"],
+  ] as const)("counts planned pieces in %s", (locale, one, two) => {
+    expect(translate(locale, "build.planned", { count: "1" })).toBe(one);
+    expect(translate(locale, "build.planned", { count: "2" })).toBe(two);
+  });
+
+  it("distinguishes a G-code Revision from a Design Version in Simplified Chinese", () => {
+    expect(translate("zh-CN", "G-code Revision")).toBe("G-code 修订版");
+    expect(translate("zh-CN", "designVersions.designVersion")).toBe("设计版本");
+  });
+
+  it("confirms a single extra piece in a build", () => {
+    expect(translate("en", "build.excess", { count: 1 })).toBe(
+      "I confirm 1 extra piece beyond the unreserved requirement.",
+    );
+  });
+
+  it.each(["es", "de", "fr", "ja", "zh-CN"] as const)(
+    "uses the same verified status on cards and revisions in %s",
+    (locale) => {
+      expect(translate(locale, "revision.ready")).toBe(translate(locale, "Known good"));
+    },
+  );
+
+  it("explains the scope of missing-file approval in Japanese", () => {
+    const message = translate(
+      "ja",
+      'Only approve this if the files were deleted from "{value1}" on purpose. Models left without files move to the trash; nothing in the folder is touched. A full scan applies exactly these removals and stops again if more files are missing by then.',
+      { value1: "studio" },
+    );
+    expect(message).toContain("フォルダー内のファイルは変更されません");
+    expect(message).toContain("承認した項目だけをカタログから削除");
+  });
+
+  it("names Settings in the Spanish empty scan instructions", () => {
+    expect(translate("es", "setup.scanEmpty")).toContain(translate("es", "nav.settings"));
+  });
+
+  it("names the dismissal action in the Chinese collection warning", () => {
+    expect(
+      translate(
+        "zh-CN",
+        "A Pending Import still targets this collection. Finish, retarget or dismiss it first.",
+      ),
+    ).toContain(translate("zh-CN", "inbox.dismissConfirm"));
+  });
+
+  it("uses the Spanish Vault name in the backup warning", () => {
+    expect(translate("es", "This Vault has never been backed up")).toContain(
+      translate("es", "Vault").toLowerCase(),
+    );
+  });
+
+  it.each(SUPPORTED_LOCALES)("names the available no-spool option in %s", (locale) => {
+    expect(translate(locale, "spoolman.selection.required")).toContain(
+      translate(locale, "No spool"),
+    );
+  });
+
+  it.each(["fr", "ja"] as const)("preserves the Authorization header name in %s", (locale) => {
+    expect(translate(locale, "Authorization")).toBe("Authorization");
+  });
+
+  it("places the saved-view name before the Japanese copy suffix", () => {
+    expect(translate("ja", "{value1} copy", { value1: "PETG" })).toBe("PETGのコピー");
+    expect(translate("ja", "{value1} copy {value2}", { value1: "PETG", value2: 2 })).toBe(
+      "PETGのコピー 2",
+    );
+  });
+
+  it("uses the supplied Japanese comparison multiplier once", () => {
+    expect(
+      translate("ja", "insights.headlineTimes", { reference: "他のプリンター", times: "2.5" }),
+    ).toBe("失敗頻度は他のプリンターの2.5倍");
+  });
+
+  it("shows a single spool balance in French", () => {
+    expect(translate("fr", " ({value1} left)", { value1: "125 g" })).toBe(" (reste : 125 g)");
   });
 });
 

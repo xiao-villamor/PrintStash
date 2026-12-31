@@ -1,4 +1,12 @@
+import { CircleAlert, CircleCheck } from "lucide-react";
+import { StatePill } from "@/components/state-pill";
 import { Button } from "@/components/ui/button";
+import {
+  DiagnosticReport,
+  PrinterMessageLog,
+  remedy,
+} from "@/features/printers/observed/diagnosis";
+import { useObservedText, type ObservedText } from "@/features/printers/observed";
 import { currentLocale, knownUiText, uiText } from "@/lib/locale";
 import { providerLabel } from "@/lib/printer-providers";
 import type { PrinterDiagnostics, PrinterRead } from "@/types";
@@ -26,18 +34,25 @@ const capabilityGroups = [
     keys: [
       ["can_live_status", "Live status"],
       ["can_measure_consumption", "Measured filament consumption"],
+      ["can_import_history", "Print history"],
     ],
   },
 ] as const;
 
-function checkLabel(name: string) {
+function checkLabel(name: string, t: ObservedText | null) {
   switch (name) {
     case "configuration":
       return uiText("Connection configuration");
+    case "address":
+      return uiText("Printer address");
     case "provider_info":
       return uiText("Printer information");
     case "live_status":
       return uiText("Live status");
+    case "reachable":
+    case "file_transfer":
+    case "developer_mode":
+      return t?.(`check.${name}`) ?? "";
     default:
       return name;
   }
@@ -50,7 +65,6 @@ export function PrinterDiagnosticsPanel({
   running,
   error,
   onRun,
-  onCopy,
 }: {
   printer: PrinterRead;
   result: PrinterDiagnostics | null;
@@ -58,103 +72,119 @@ export function PrinterDiagnosticsPanel({
   running: boolean;
   error: string | null;
   onRun: () => void;
-  onCopy?: () => void;
 }) {
+  const t = useObservedText();
   const showDetail = result?.checks.some((check) => check.detail?.trim() || check.code?.trim());
   const capabilities = result?.capabilities ?? printer.capabilities;
+  const unlisted = (result?.unsupported_actions ?? []).filter(
+    (action) => action === "delete_file" || action === "emergency_stop",
+  );
   const notes = [...new Set([...printer.capabilities.support_notes, ...(result?.notes ?? [])])];
   return (
     <div className="printer-sections-split">
-      <section aria-label={uiText("Connection checks")} className="printer-sections-panel">
-        <header>
-          <h2>{uiText("Connection checks")}</h2>
-          <div className="flex flex-wrap gap-2">
-            {onCopy && (
-              <Button size="xs" variant="outline" onClick={onCopy}>
-                {uiText("Copy diagnostics")}
+      <div className="min-w-0 space-y-3.5">
+        <section aria-label={uiText("Connection checks")} className="printer-sections-panel">
+          <header>
+            <h2>{uiText("Connection checks")}</h2>
+            <div className="flex flex-wrap gap-2">
+              <Button size="xs" loading={running} onClick={onRun}>
+                {uiText(error ? "Retry" : "Run checks")}
               </Button>
-            )}
-            <Button size="xs" loading={running} onClick={onRun}>
-              {uiText(error ? "Retry" : "Run checks")}
-            </Button>
-          </div>
-        </header>
-        <div className="printer-sections-body space-y-2">
-          <div
-            role="status"
-            className="flex flex-wrap items-baseline justify-between gap-2 text-sm"
-          >
-            <strong
-              className={
-                result?.ok && !error ? "text-success" : error || result ? "text-warning" : undefined
-              }
+            </div>
+          </header>
+          <div className="printer-sections-body space-y-2">
+            <div
+              role="status"
+              className="flex flex-wrap items-baseline justify-between gap-2 text-sm"
             >
-              {running
-                ? uiText("Running checks…")
-                : error
-                  ? uiText("Could not run diagnostics")
-                  : result
-                    ? uiText(result.ok ? "Provider reachable" : "Needs attention")
-                    : uiText("Diagnostics have not loaded yet.")}
-            </strong>
-            {checkedAt > 0 && (
-              <time
-                className="text-xs text-muted-foreground"
-                dateTime={new Date(checkedAt).toISOString()}
+              <StatePill
+                icon={
+                  result?.ok && !error ? CircleCheck : error || result ? CircleAlert : undefined
+                }
+                destructive={Boolean(error)}
               >
-                {uiText("Last checked {value1}", {
-                  value1: new Date(checkedAt).toLocaleString(currentLocale()),
-                })}
-              </time>
+                {running
+                  ? uiText("Running checks…")
+                  : error
+                    ? uiText("Could not run diagnostics")
+                    : result
+                      ? uiText(result.ok ? "Provider reachable" : "Needs attention")
+                      : uiText("Diagnostics have not loaded yet.")}
+              </StatePill>
+              {checkedAt > 0 && (
+                <time
+                  className="text-xs text-muted-foreground"
+                  dateTime={new Date(checkedAt).toISOString()}
+                >
+                  {uiText("Last checked {value1}", {
+                    value1: new Date(checkedAt).toLocaleString(currentLocale()),
+                  })}
+                </time>
+              )}
+            </div>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            {printer.last_error && printer.status === "offline" && (
+              <p className="break-words text-xs text-muted-foreground">{printer.last_error}</p>
             )}
           </div>
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          {printer.last_error && printer.status === "offline" && (
-            <p className="break-words text-xs text-muted-foreground">{printer.last_error}</p>
-          )}
-        </div>
-        {result?.checks.length ? (
-          <div className="overflow-x-auto">
-            <table className="printer-check-table" aria-label={uiText("Connection check results")}>
-              <thead>
-                <tr>
-                  <th scope="col">{uiText("Check")}</th>
-                  <th scope="col">{uiText("Result")}</th>
-                  {showDetail && <th scope="col">{uiText("Detail")}</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {result.checks.map((check) => (
-                  <tr key={check.name}>
-                    <th scope="row">{checkLabel(check.name)}</th>
-                    <td className={check.ok ? "text-success" : "text-destructive"}>
-                      {uiText(check.ok ? "Passed" : "Failed")}
-                    </td>
-                    {showDetail && (
-                      <td>
-                        {check.detail}
-                        {check.code && (
-                          <code className="block text-xs text-muted-foreground">{check.code}</code>
-                        )}
-                      </td>
-                    )}
+          {result?.checks.length ? (
+            <div className="@container/checks overflow-x-auto">
+              <table
+                className="printer-check-table"
+                aria-label={uiText("Connection check results")}
+              >
+                <thead>
+                  <tr>
+                    <th scope="col">{uiText("diagnostics.check")}</th>
+                    <th scope="col">{uiText("Result")}</th>
+                    {showDetail && <th scope="col">{uiText("Detail")}</th>}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          result && (
-            <p className="printer-sections-body text-sm text-muted-foreground">
-              {uiText("No connection checks were reported.")}
-            </p>
-          )
-        )}
-      </section>
+                </thead>
+                <tbody>
+                  {result.checks.map((check) => (
+                    <tr key={check.name}>
+                      <th scope="row">{checkLabel(check.name, t)}</th>
+                      <td>
+                        <StatePill
+                          icon={check.ok ? CircleCheck : CircleAlert}
+                          destructive={!check.ok}
+                        >
+                          {uiText(check.ok ? "Passed" : "Failed")}
+                        </StatePill>
+                      </td>
+                      {showDetail && (
+                        <td>
+                          {check.code && t && (
+                            <span className="block">{t(remedy(check.code, printer.provider))}</span>
+                          )}
+                          {check.detail !== check.code && check.detail}
+                          {check.code && (
+                            <code className="block text-xs text-muted-foreground">
+                              {check.code}
+                            </code>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            result && (
+              <p className="printer-sections-body text-sm text-muted-foreground">
+                {uiText("No connection checks were reported.")}
+              </p>
+            )
+          )}
+        </section>
+        <DiagnosticReport printerId={printer.id} />
+        <PrinterMessageLog printerId={printer.id} provider={printer.provider} />
+      </div>
       <section aria-label={uiText("Provider capabilities")} className="printer-sections-panel">
         <header>
           <h2>{uiText("Provider capabilities")}</h2>
@@ -175,7 +205,7 @@ export function PrinterDiagnosticsPanel({
             </dl>
           </div>
         ))}
-        {(notes.length > 0 || !!result?.unsupported_actions.length) && (
+        {(notes.length > 0 || unlisted.length > 0) && (
           <section
             aria-label={uiText("Provider support")}
             className="printer-sections-body space-y-2 text-xs text-muted-foreground"
@@ -184,10 +214,10 @@ export function PrinterDiagnosticsPanel({
             {notes.map((note) => (
               <p key={note}>{knownUiText(note)}</p>
             ))}
-            {!!result?.unsupported_actions.length && (
+            {unlisted.length > 0 && (
               <p>
                 {uiText("Unavailable")} ·{" "}
-                {result.unsupported_actions.map((action) => knownUiText(action)).join(" · ")}
+                {unlisted.map((action) => knownUiText(action)).join(" · ")}
               </p>
             )}
           </section>

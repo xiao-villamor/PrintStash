@@ -7,6 +7,8 @@
 .printer-sections-panel {
   min-width: 0;
   border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+  overflow: hidden;
   background: var(--card);
 }
 .printer-sections-panel > header {
@@ -15,22 +17,22 @@
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 14px 20px;
   border-bottom: 1px solid var(--border);
 }
 .printer-sections-panel > header h2 {
   font-size: 0.875rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 .printer-sections-body {
-  padding: 12px 16px;
+  padding: 16px 20px;
 }
 .printer-sections-panel > .printer-reference-surface {
   border: 0;
-  padding: 12px 16px;
+  padding: 16px 20px;
 }
 .printer-sections-panel > [role="alert"] {
-  padding: 12px 16px;
+  padding: 16px 20px;
 }
 .printer-check-table {
   width: 100%;
@@ -40,29 +42,56 @@
 }
 .printer-check-table :is(th, td) {
   text-align: start;
-  padding: 9px 16px;
-  vertical-align: top;
+  padding: 12px 20px;
+  vertical-align: middle;
   border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
 .printer-check-table thead {
-  background: var(--muted);
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
   color: var(--muted-foreground);
 }
 .printer-check-table tbody th {
-  font-weight: 550;
+  font-weight: 500;
+  overflow-wrap: break-word;
 }
-@media (min-width: 1024px) {
+.printer-check-table tbody td:first-of-type {
+  white-space: nowrap;
+}
+@container checks (width < 28rem) {
+  .printer-check-table,
+  .printer-check-table tbody {
+    display: block;
+  }
+  .printer-check-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .printer-check-table tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 12px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+  }
+  .printer-check-table tbody th {
+    grid-column: 1 / -1;
+  }
+  .printer-check-table tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+}
+@container page (width >= 64rem) {
   .printer-sections-split {
     grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   }
   .printer-sections-split:has(> :only-child) {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-.printer-settings-context {
-  padding: 0 18px 12px;
 }
 
 .printer-service-subhead {
@@ -80,6 +109,12 @@
 .printer-sections-panel .printer-materials-nozzle {
   grid-template-columns: minmax(0, 1fr) minmax(70px, 115px);
   padding: 0 0 12px;
+}
+
+@container page (width < 22rem) {
+  .printer-sections-panel .printer-materials-nozzle {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .printer-sections-panel .printer-materials-reference > .printer-desk-section {

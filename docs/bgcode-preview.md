@@ -5,7 +5,7 @@ and travel moves. Layer selection follows deposited moves; travel lifts do not
 create empty layers. PrintStash validates and converts a temporary copy with official
 [libbgcode](https://github.com/prusa3d/libbgcode/tree/d4da9073616d70a43c151e8c1d7fbff879d2e08a).
 The stored Artifact, metadata, thumbnail, original download and bytes uploaded to
-PrusaLink remain unchanged. PrusaLink remains beta.
+PrusaLink remain unchanged.
 
 Full and lite API images include the converter for amd64 and arm64. Development
 installs need the executable on PATH, or `VAULT_BGCODE_EXECUTABLE` pointing to it.
@@ -21,7 +21,7 @@ The build script verifies the source archive digest and packages license notices
 | `VAULT_TOOLPATH_MEMORY_MAX_MB` | 512 | Converter address-space MiB |
 
 Conversion runs in the background and stores the result for later viewing.
-Manage concurrency in **Settings → Background work → Worker settings**.
+Manage concurrency in **Settings → Background work → Speed**.
 ASCII G-code needs no conversion and is served directly from the Artifact.
 
 The browser parses in a cancelable Web Worker with a maximum of one million

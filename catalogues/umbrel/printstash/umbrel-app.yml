@@ -4,8 +4,8 @@ storage:
   dataRoot: data
 category: files
 name: PrintStash
-version: "0.15.1"
-tagline: A self-hosted library for 3D models and the G-code that prints them
+version: "0.18.0"
+tagline: A self-hosted 3D printing workspace, from model library to printer
 description: >-
   Sign in with the username and password Umbrel shows for this app, then choose
   where PrintStash stores your files. Both steps happen in the browser; nothing
@@ -24,26 +24,38 @@ description: >-
 
   - Index an existing folder in place instead of copying it.
 
-  - Send prints and follow jobs on Klipper/Moonraker, with beta support for
+  - Send prints and follow jobs on Klipper/Moonraker,
   OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
 releaseNotes: >-
-  Version 0.15.1 adds multi-plate 3MF browsing, GLB/glTF, PLY, Rhino 3DM and FBX
-  models, and 7z, RAR and TAR archive imports.
+  Version 0.18.0 opens on a Home page with running prints, items that need
+  attention and widgets you arrange. Models keep a design history whose
+  versions you can compare and measure.
 
 
-  Library and multipart workflows have clearer selection, filters and recovery.
-  Similar-model analysis reuses results and verifies pairs in parallel within
-  the configured CPU and memory budgets. Previews work again on older NAS kernels.
+  New in this release:
 
 
-  Back up before upgrading. Stop all API and worker processes and upgrade them
-  together. Changed recipes refresh metadata and previews in the background;
-  Similar Models recomputes fingerprints on its next analysis. Rollback requires
-  restoring the pre-upgrade backup.
+  - Live prints from Flashforge, stock Creality, Duet 3 SBC, UltiMaker and
+  Raise3D printers, and several cameras per printer.
+
+  - Filament checks and Spoolman reservations before a print, and electricity
+  and workshop costs after it.
+
+  - French and Japanese, simpler Settings, faster 3D previews and large
+  libraries.
 
 
-  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0151
-  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0151-notes
+  Fixes uploads after a lost connection, printer starts whose reply was lost,
+  and backup restores that brought back queued prints or removed access. The
+  browser extension is updated separately.
+
+
+  Verify a backup before upgrading. This release migrates the database, so
+  going back to 0.17.1 requires restoring that backup.
+
+
+  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0180
+  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0180-notes
   for the full notes and upgrade instructions.
 developer: PrintStash contributors
 website: https://www.printstash.org

@@ -11,10 +11,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
 from typing import cast
 
-from sqlalchemy import and_, delete, false, func, or_
+from sqlalchemy import delete
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
@@ -22,11 +21,6 @@ from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
     ACTIVE_JOB_STATES,
-    ArtifactDerivative,
-    DerivativeGroupRegeneration,
-    DerivativeKind,
-    DerivativeState,
-    File,
     Job,
     JobKind,
     JobState,
@@ -35,20 +29,11 @@ from app.db.models import (
     WorkLaneOverride,
     WorkPriority,
 )
-from app.db.scopes import live
 from app.db.session import get_session_factory
 from app.db.transactions import begin_write
-from app.schemas.jobs import (
-    DefinitionRead,
-    ExecutorRead,
-    JobStatus,
-    LaneRead,
-    RegenerateMode,
-    WorkOverview,
-)
+from app.schemas.jobs import JobStatus
 
 from . import catalog as catalog_module
-from . import executors
 from .contracts import EngineStatus, JobOutcome
 from .jobs import TERMINAL_STATES, ActiveJobExists, jobs, status_of
 from .submission import execution_id, nudge
@@ -315,146 +300,13 @@ def reapply_lane_default(lane: LaneName) -> None:
     )
 
 
-def regenerate_derivatives(
-    kind: DerivativeKind, *, mode: RegenerateMode, actor: User
-) -> None:
-    """``missing`` just nudges; ``all`` marks every output of ``kind`` stale."""
-    from app.modules.derivatives import policy
-    from app.modules.derivatives.kinds import definitions_for_kind
-    from app.modules.work.contracts import SkipReason
-
-    with get_session_factory().scoped_session() as session:
-        policy.lock(session)
-        controls = policy.resolve(session)
-        enabled = [d for d in definitions_for_kind(kind) if controls[d].enabled]
-        if not enabled:
-            raise OperationError(
-                SkipReason.DERIVATIVE_GROUP_DISABLED, kind=ErrorKind.CONFLICT
-            )
-        if mode is RegenerateMode.ALL:
-            for definition in enabled:
-                row = session.get(DerivativeGroupRegeneration, (definition, kind))
-                if row is None:
-                    row = DerivativeGroupRegeneration(definition=definition, kind=kind)
-                row.requested_at = utcnow()
-                row.requested_by = actor.id
-                session.add(row)
-        session.commit()
-    for definition in enabled:
-        nudge(definition)
-
-
-def overview(*, now: datetime | None = None) -> WorkOverview:
-    from app.modules.derivatives import kinds, policy
-
-    now = now or utcnow()
-    catalog = catalog_module.get_catalog()
-    engine = catalog_module.get_engine()
-    defaults = catalog_module.default_lanes()
-    lanes: list[LaneRead] = []
-    for name, lane in sorted(catalog.lanes.items()):
-        depth = engine.lane_depth(name)
-        lanes.append(
-            LaneRead(
-                name=name,
-                concurrency=lane.concurrency,
-                default_concurrency=defaults[name].concurrency,
-                overridden=lane.concurrency != defaults[name].concurrency,
-                scope=lane.scope,
-                partitioned=lane.partitioned,
-                queued=depth.queued,
-                running=depth.running,
-            )
-        )
-    counts = jobs.counts_by_definition()
-    definitions: list[DefinitionRead] = []
-    with get_session_factory().scoped_session() as session:
-        controls = policy.resolve(session)
-        disabled = [d for d, control in controls.items() if not control.enabled]
-        for name, definition in sorted(catalog.definitions.items()):
-            per_state = counts.get(name, {})
-            last = session.exec(
-                select(Job.finished_at)
-                .where(Job.kind == name, col(Job.finished_at).is_not(None))
-                .order_by(col(Job.finished_at).desc())
-                .limit(1)
-            ).first()
-            next_due = (
-                definition.source.next_due(session, now=now)
-                if definition.source is not None
-                else None
-            )
-            definitions.append(
-                DefinitionRead(
-                    name=name,
-                    enabled=controls[name].enabled if name in controls else True,
-                    default_enabled=controls[name].default_enabled
-                    if name in controls
-                    else True,
-                    overridden=controls[name].overridden if name in controls else False,
-                    label=definition.label,
-                    lane=definition.lane,
-                    queued=per_state.get(JobState.QUEUED, 0),
-                    running=per_state.get(JobState.RUNNING, 0),
-                    interrupted=per_state.get(JobState.INTERRUPTED, 0),
-                    failed=0 if name in disabled else per_state.get(JobState.FAILED, 0),
-                    completed=per_state.get(JobState.COMPLETED, 0),
-                    derivative_kinds=list(kinds.group(name).kinds)
-                    if kinds.is_derivative(name)
-                    else [],
-                    next_due_at=next_due,
-                    last_finished_at=last,
-                )
-            )
-        failed_derivatives = int(
-            session.exec(
-                select(func.count(col(ArtifactDerivative.id)))
-                .join(File)
-                .where(
-                    or_(
-                        false(),
-                        *(
-                            and_(g.applies(), col(ArtifactDerivative.kind).in_(g.kinds))
-                            for g in kinds.GROUPS
-                            if controls[g.definition].enabled
-                        ),
-                    ),
-                    live(File),
-                    ArtifactDerivative.state == DerivativeState.FAILED,
-                )
-            ).one()
-        )
-    executors_read = [
-        ExecutorRead(
-            executor_id=row.executor_id,
-            role=row.role,
-            hostname=row.hostname,
-            app_version=row.app_version,
-            lanes=executors.lanes_of(row),
-            started_at=row.started_at,
-            heartbeat_at=row.heartbeat_at,
-            stale=executors.is_stale(row, now=now),
-        )
-        for row in executors.all_executors()
-    ]
-    return WorkOverview(
-        lanes=lanes,
-        definitions=definitions,
-        executors=executors_read,
-        failed_jobs=jobs.failed(limit=50, excluded_kinds=disabled),
-        failed_derivatives=failed_derivatives,
-    )
-
-
 __all__ = [
     "ActiveJobExists",
     "TERMINAL_STATES",
     "cancel",
     "cancel_queued",
     "nudge",
-    "overview",
     "reapply_lane_default",
-    "regenerate_derivatives",
     "request",
     "retry",
     "set_lane_concurrency",

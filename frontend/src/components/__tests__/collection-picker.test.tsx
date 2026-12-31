@@ -92,9 +92,9 @@ describe("CollectionPicker", () => {
 
   it("offers the none option when asked to", async () => {
     const user = userEvent.setup();
-    const { onSelect } = renderPicker({ noneLabel: "Vault only" });
+    const { onSelect } = renderPicker({ noneLabel: "Not on a printer" });
 
-    await user.click(await screen.findByRole("option", { name: "Vault only" }));
+    await user.click(await screen.findByRole("option", { name: "Not on a printer" }));
 
     expect(onSelect).toHaveBeenCalledWith(null);
   });

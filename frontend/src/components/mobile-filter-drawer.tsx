@@ -11,6 +11,7 @@ import { useUiLocale } from "@/lib/i18n";
 
 import { X } from "lucide-react";
 import { PrinterRead, TagRead } from "@/types";
+import { CollapseSetsToggle } from "@/components/collapse-sets-toggle";
 import {
   FilterSidebarContent,
   type FilterSidebarProps,
@@ -60,21 +61,25 @@ export function MobileFilterDrawer({ open, onClose, ...filterProps }: MobileFilt
       open={open}
       onClose={onClose}
       side="left"
-      ariaLabel={uiText("Collections")}
+      ariaLabel={uiText("Library")}
       containerClassName="md:hidden"
-      className="bottom-[calc(64px+env(safe-area-inset-bottom))] flex w-64 max-w-[calc(100vw-32px)] flex-col border-r border-border bg-sidebar"
+      className="bottom-(--shell-bottom-nav-height) flex w-64 max-w-[calc(100vw-32px)] flex-col border-r border-border bg-sidebar"
     >
       <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
-        <h3 className="font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
-          {uiText("Collections")}
-        </h3>
-        <button
-          onClick={onClose}
-          aria-label={uiText("Close")}
-          className="flex h-7 w-7 items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <X className="h-5 w-5" />
-        </button>
+        <h3 className="text-xs font-medium text-muted-foreground">{uiText("Library")}</h3>
+        <div className="flex items-center gap-1">
+          <CollapseSetsToggle
+            view={filterProps.libraryView}
+            onChange={filterProps.onLibraryViewChange}
+          />
+          <button
+            onClick={onClose}
+            aria-label={uiText("Close")}
+            className="flex h-7 w-7 items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
       </div>
       <div id="mobile-collections-pane" className="min-h-0 flex-1 overflow-y-auto">
         <FilterSidebarContent

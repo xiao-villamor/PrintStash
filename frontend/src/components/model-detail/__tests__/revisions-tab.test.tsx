@@ -24,8 +24,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RevisionsTab } from "@/components/model-detail/revisions-tab";
 import { clearLogin } from "@/lib/auth-store";
+import { aMetadata, aModelPrintJob } from "@/test-support/factories";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
-import type { ArtifactOutcomeRead, FileRead, ModelPrinterFileRead, ModelRead } from "@/types";
+import type {
+  ArtifactOutcomeRead,
+  FileRead,
+  ModelPrinterFileRead,
+  ModelPrintJobRead,
+  ModelRead,
+} from "@/types";
 
 const FROZEN_NOW = "2026-01-01T00:00:00Z";
 
@@ -36,6 +43,7 @@ function aRevision(over: Partial<FileRead> = {}): FileRead {
     original_filename: "part_0.2mm.gcode",
     file_type: "gcode",
     version: 1,
+    design_version_id: 1,
     gcode_revision_number: 1,
     size_bytes: 4096,
     sha256: "b".repeat(64),
@@ -75,17 +83,24 @@ function aModel(over: Partial<ModelRead> = {}): ModelRead {
     files: [],
     starred: false,
     derivatives_revision: "0",
+    active_design_version_id: 1,
+    design_version_count: 1,
     ...over,
   };
 }
 
 function renderRevisions(
-  options: RenderAppOptions & { revisions?: FileRead[]; startComparing?: boolean } = {},
+  options: RenderAppOptions & {
+    revisions?: FileRead[];
+    startComparing?: boolean;
+    jobs?: ModelPrintJobRead[];
+  } = {},
 ) {
   const {
     revisions = [aRevision(), aRevision({ id: 21, gcode_revision_number: 2, version: 2 })],
     routes = {},
     startComparing = false,
+    jobs,
     ...rest
   } = options;
   const onModel = vi.fn<(model: ModelRead) => void>();
@@ -97,6 +112,7 @@ function renderRevisions(
       gcodeFiles={files.filter((file) => file.file_type === "gcode")}
       allFiles={files}
       startComparing={startComparing}
+      jobs={jobs}
       printerFilesByFileId={new Map<number, ModelPrinterFileRead[]>()}
       onModel={onModel}
       onAddRevision={onAddRevision}
@@ -129,25 +145,80 @@ afterEach(() => {
 });
 
 describe("RevisionsTab", () => {
+  describe("where a slicer upload was filed", () => {
+    const note = "Several Models have this source file, so this G-code was kept on its own.";
+
+    it("says why G-code with an ambiguous source has its own Model", async () => {
+      renderRevisions({
+        revisions: [
+          aRevision({ metadata: aMetadata({ native_context: { source_match: "ambiguous" } }) }),
+        ],
+      });
+
+      expect(await screen.findByText(note)).toBeVisible();
+    });
+
+    it("says nothing when the source was clear", async () => {
+      renderRevisions({
+        revisions: [aRevision({ metadata: aMetadata({ native_context: { source_match: null } }) })],
+      });
+
+      await screen.findByText("part_0.2mm.gcode");
+
+      expect(screen.queryByText(note)).toBeNull();
+    });
+  });
+
   it("shows the selected revision filename once", async () => {
     renderRevisions({ revisions: [aRevision()] });
 
     const filename = await screen.findByText("part_0.2mm.gcode");
-    expect(filename).not.toBeVisible();
-    await userEvent.click(screen.getByText("G-code file", { exact: true }));
     expect(filename).toBeVisible();
     expect(screen.getAllByText("part_0.2mm.gcode")).toHaveLength(1);
+  });
+
+  it("counts the prints nobody saw end apart from the failed ones", () => {
+    const revision = aRevision();
+    const ended = (id: number, error: string | null) =>
+      aModelPrintJob({ id, file_id: revision.id, state: "failed", error });
+    renderRevisions({
+      revisions: [revision],
+      jobs: [
+        ended(1, "0300_8003"),
+        ended(2, "provider_job_disappeared"),
+        ended(3, "dispatch_outcome_unknown"),
+      ],
+    });
+
+    const printed = within(screen.getByRole("list", { name: "Results by printer" }));
+    expect(printed.getByRole("listitem")).toHaveTextContent(
+      /^Workshop1\sfailed · 2\sprint\soutcome\sunknown$/,
+    );
+  });
+
+  it("counts no print for a file that was sent or could not be", () => {
+    const revision = aRevision();
+    const job = (id: number, state: "completed" | "failed", is_print: boolean) =>
+      aModelPrintJob({ id, file_id: revision.id, state, is_print });
+    renderRevisions({
+      revisions: [revision],
+      jobs: [job(1, "completed", true), job(2, "completed", false), job(3, "failed", false)],
+    });
+
+    const results = screen.getByRole("list", { name: "Results by printer" });
+    expect(within(results).getByRole("listitem")).toHaveTextContent(/^Workshop1 good$/);
+    expect(screen.getByText(/^1 print ·/)).toBeVisible();
   });
 
   describe("keyboard revision selection", () => {
     it("moves revision focus with the arrow selection", async () => {
       const user = userEvent.setup();
       renderRevisions();
-      await user.click(await screen.findByRole("button", { name: /^Rev 1\s*PLA draft$/ }));
+      await user.click(await screen.findByRole("button", { name: /^Rev 1\s*PLA draft/ }));
 
       await user.keyboard("{ArrowDown}");
 
-      const next = screen.getByRole("button", { name: /^Rev 2\s*PLA draft$/ });
+      const next = screen.getByRole("button", { name: /^Rev 2\s*PLA draft/ });
       expect(next).toHaveFocus();
       expect(next).toHaveAttribute("aria-pressed", "true");
     });
@@ -155,11 +226,11 @@ describe("RevisionsTab", () => {
     it("keeps focus on the last revision at the boundary", async () => {
       const user = userEvent.setup();
       renderRevisions();
-      await user.click(await screen.findByRole("button", { name: /^Rev 2\s*PLA draft$/ }));
+      await user.click(await screen.findByRole("button", { name: /^Rev 2\s*PLA draft/ }));
 
       await user.keyboard("{ArrowDown}");
 
-      expect(screen.getByRole("button", { name: /^Rev 2\s*PLA draft$/ })).toHaveFocus();
+      expect(screen.getByRole("button", { name: /^Rev 2\s*PLA draft/ })).toHaveFocus();
     });
   });
 
@@ -170,7 +241,7 @@ describe("RevisionsTab", () => {
     ] as const)("logs %s for the focused revision", async (key, state) => {
       const user = userEvent.setup();
       const view = renderRevisions();
-      await user.click(await screen.findByRole("button", { name: /^Rev 2\s*PLA draft$/ }));
+      await user.click(await screen.findByRole("button", { name: /^Rev 2\s*PLA draft/ }));
       await user.keyboard(key);
       expect(view.onLogPrint).toHaveBeenCalledExactlyOnceWith(21, state);
     });
@@ -220,6 +291,30 @@ describe("RevisionsTab", () => {
           .filter(({ url }) => url.includes("artifact-outcomes"))
           .map(({ url }) => new URL(url, "http://test").searchParams.getAll("file_id")),
       ).toEqual([["20", "21"]]);
+    });
+
+    it("offers to read print results again after they fail to load", async () => {
+      const user = userEvent.setup();
+      let broken = true;
+      renderRevisions({
+        startComparing: true,
+        routes: {
+          "GET /api/v1/models/1/artifact-outcomes": () =>
+            broken ? json({ detail: "boom" }, 500) : json([recorded]),
+        },
+      });
+
+      expect(await screen.findByText("Failed to load print jobs.")).toBeVisible();
+      expect(screen.queryByRole("row", { name: /^Print count/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("row", { name: /^File size/ })).toBeVisible();
+
+      broken = false;
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+
+      expect(
+        await within(await screen.findByRole("row", { name: /^Print count/ })).findByText("7"),
+      ).toBeVisible();
+      expect(screen.queryByText("Failed to load print jobs.")).not.toBeInTheDocument();
     });
 
     it("ignores an outcome response for a removed selection", async () => {
@@ -313,6 +408,20 @@ describe("RevisionsTab", () => {
       expect(await screen.findAllByText(/part_0\.2mm\.gcode/)).not.toHaveLength(0);
     });
 
+    it.each([
+      ["running", "Reading file…"],
+      ["ready", "Not in the file"],
+    ])("explains a missing estimate when the reading is %s", async (state, text) => {
+      renderRevisions({
+        revisions: [aRevision()],
+        routes: {
+          "GET /api/v1/files/20/derivatives": json([{ kind: "metadata", state }]),
+        },
+      });
+
+      expect(await screen.findAllByText(text)).toHaveLength(2);
+    });
+
     it("shows technical details on demand for the selected revision", async () => {
       const user = userEvent.setup();
       renderRevisions({
@@ -321,6 +430,7 @@ describe("RevisionsTab", () => {
           aRevision({
             id: 21,
             version: 2,
+            design_version_id: 1,
             gcode_revision_number: 2,
             revision_label: "Final",
             revision_notes: "Fit confirmed.",
@@ -328,23 +438,16 @@ describe("RevisionsTab", () => {
         ],
       });
       expect(
-        within(screen.getByRole("table"))
-          .getAllByRole("columnheader")
-          .map((column) => column.textContent),
-      ).toEqual(["Revision", "Printer results", "Time"]);
+        within(screen.getByRole("list", { name: "Revisions" })).getAllByRole("listitem"),
+      ).toHaveLength(2);
 
-      await user.click(screen.getByRole("button", { name: /^Rev 1\s*Draft$/ }));
+      await user.click(screen.getByRole("button", { name: /^Rev 1\s*Draft/ }));
       expect(screen.getByText("Check the fit.")).toBeVisible();
       expect(screen.queryByText("Fit confirmed.")).not.toBeInTheDocument();
-      const profile = screen.getByText("Printer profile", { exact: true });
-      expect(profile).not.toBeVisible();
-      await user.click(screen.getByText("Print setup", { exact: true }));
-      expect(profile).toBeVisible();
 
-      await user.click(screen.getByRole("button", { name: /^Rev 2\s*Final$/ }));
+      await user.click(screen.getByRole("button", { name: /^Rev 2\s*Final/ }));
       expect(screen.getByText("Fit confirmed.")).toBeVisible();
       expect(screen.queryByText("Check the fit.")).not.toBeInTheDocument();
-      expect(screen.getByText("Printer profile", { exact: true })).not.toBeVisible();
     });
 
     it("shows a revision's label", async () => {
@@ -372,6 +475,27 @@ describe("RevisionsTab", () => {
 
       expect(await screen.findByPlaceholderText("Revision label")).toBeInTheDocument();
     });
+
+    it.each([true, false])(
+      "leaves the recommendation out of an ordinary edit (recommended: %s)",
+      async (recommended) => {
+        const user = userEvent.setup();
+        const view = renderRevisions({
+          revisions: [aRevision({ is_recommended: recommended })],
+          routes: { "PATCH /api/v1/models/1/files/20/revision": json(aModel()) },
+        });
+        await user.click(await screen.findByRole("button", { name: "Edit revision" }));
+        const keep = screen.getByRole("radio", { name: "Keep current recommendation" });
+        expect(keep).toBeChecked();
+        await user.click(screen.getByRole("radio", { name: "Failed" }));
+        await user.click(screen.getByRole("button", { name: "Save Revision" }));
+
+        await waitFor(() => expect(view.onModel).toHaveBeenCalledOnce());
+        const patch = JSON.parse(view.requestsWithMethod("PATCH")[0].body ?? "{}");
+        expect(patch.revision_status).toBe("failed");
+        expect(patch).not.toHaveProperty("is_recommended");
+      },
+    );
 
     it("PATCHes what the user typed", async () => {
       // The status is how a failed slice is recorded, so sending back the value
@@ -408,13 +532,29 @@ describe("RevisionsTab", () => {
     });
   });
 
+  it.each([
+    ["Archive revision", { revision_status: "archived" }],
+    ["Set as recommended", { is_recommended: true }],
+  ])("applies %s to the selected revision", async (action, patch) => {
+    const user = userEvent.setup();
+    const view = renderRevisions({
+      routes: { "PATCH /api/v1/models/1/files/20/revision": json(aModel()) },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
+    await user.click(screen.getByRole("menuitem", { name: action }));
+
+    await waitFor(() => expect(view.onModel).toHaveBeenCalledOnce());
+    expect(JSON.parse(view.requestsWithMethod("PATCH")[0].body ?? "{}")).toEqual(patch);
+  });
+
   describe("deleting a revision", () => {
     it("asks before deleting", async () => {
       // A revision is bytes nobody can re-slice from memory.
       const user = userEvent.setup();
       renderRevisions();
 
-      await user.click(screen.getByRole("button", { name: "More" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
       await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
 
       expect(await screen.findByRole("dialog")).toBeInTheDocument();
@@ -425,7 +565,7 @@ describe("RevisionsTab", () => {
       const { requestsWithMethod } = renderRevisions({
         routes: { "DELETE /api/v1/models/1/files/20/revision": json({ id: 1 }) },
       });
-      await user.click(screen.getByRole("button", { name: "More" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
       await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
 
       const dialog = await screen.findByRole("dialog");
@@ -441,7 +581,7 @@ describe("RevisionsTab", () => {
     it("deletes nothing when the user backs out", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderRevisions();
-      await user.click(screen.getByRole("button", { name: "More" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
       await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
 
       const dialog = await screen.findByRole("dialog");
@@ -456,7 +596,8 @@ describe("RevisionsTab", () => {
       const user = userEvent.setup();
       renderRevisions();
 
-      await user.click(await screen.findByRole("button", { name: "Edit labels" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Edit labels" }));
 
       expect(await screen.findByRole("button", { name: "Cancel selection" })).toBeInTheDocument();
     });
@@ -464,11 +605,12 @@ describe("RevisionsTab", () => {
     it("leaves selection mode on request", async () => {
       const user = userEvent.setup();
       renderRevisions();
-      await user.click(await screen.findByRole("button", { name: "Edit labels" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Edit labels" }));
 
       await user.click(screen.getByRole("button", { name: "Cancel selection" }));
 
-      expect(screen.getByRole("button", { name: "Edit labels" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "More actions for Rev 1" })).toBeInTheDocument();
     });
   });
 
@@ -484,7 +626,8 @@ describe("RevisionsTab", () => {
   describe("applying one label to several revisions", () => {
     /** Enter selection mode and tick the first revision. */
     async function selectFirst(user: ReturnType<typeof userEvent.setup>) {
-      await user.click(await screen.findByRole("button", { name: "Edit labels" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Edit labels" }));
       await user.click(await screen.findByRole("checkbox", { name: "Select revision 1" }));
     }
 
@@ -494,7 +637,8 @@ describe("RevisionsTab", () => {
       const user = userEvent.setup();
       renderRevisions();
 
-      await user.click(await screen.findByRole("button", { name: "Edit labels" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Edit labels" }));
 
       expect(screen.getByRole("button", { name: /Apply label/ })).toBeDisabled();
     });
@@ -577,7 +721,9 @@ describe("RevisionsTab", () => {
 
       await user.click(screen.getByRole("button", { name: /Apply label/ }));
 
-      expect(await screen.findByRole("button", { name: "Edit labels" })).toBeInTheDocument();
+      expect(
+        await screen.findByRole("button", { name: "More actions for Rev 1" }),
+      ).toBeInTheDocument();
     });
 
     it("stays in selection mode when the batch is refused", async () => {

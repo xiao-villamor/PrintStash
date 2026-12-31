@@ -1,0 +1,79 @@
+{
+  "contract": "printstash-3mf/measure@1",
+  "reference": {
+    "reader": "app.modules.media.three_mf_scene._read_scene_xml",
+    "measurer": "app.modules.media.scene_measurements.measure_scene",
+    "frozen_at": "ea3d30f2",
+    "scope": "3MF Core plus Production paths; metadata inputs only (extremes, placed triangle count, volume evidence)"
+  },
+  "tolerance": {
+    "absolute": 1e-07,
+    "relative": 1e-07,
+    "positions": "relative to the scene dimension, never to the absolute offset"
+  },
+  "namespaces": {
+    "core": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02",
+    "model_relationship": "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel",
+    "production": "http://schemas.microsoft.com/3dmanufacturing/production/2015/06",
+    "relationships": "http://schemas.openxmlformats.org/package/2006/relationships"
+  },
+  "units": {
+    "centimeter": 10.0,
+    "foot": 304.8,
+    "inch": 25.4,
+    "meter": 1000.0,
+    "micron": 0.001,
+    "millimeter": 1.0
+  },
+  "limits": {
+    "default_max_xml_bytes": 268435456,
+    "max_analysis_faces": 2000000,
+    "max_analysis_vertices": 6000000,
+    "max_archive_bytes": 536870912,
+    "max_archive_entries": 4096,
+    "max_build_items": 2048,
+    "max_compression_ratio": 200,
+    "max_indexed_objects": 4096,
+    "max_pending_references": 4096,
+    "max_relationship_bytes": 1048576,
+    "max_scene_depth": 64,
+    "max_scene_instances": 2048,
+    "max_scene_resources": 4096,
+    "max_xml_bytes_ceiling": 536870912,
+    "singular_ratio": 1e-12
+  },
+  "reasons": {
+    "archive_resource_limit": "budget",
+    "cyclic_resource": "invalid",
+    "degenerate_surface": "invalid",
+    "degenerate_transform": "invalid",
+    "duplicate_archive_entry": "invalid",
+    "duplicate_resource": "invalid",
+    "empty_scene": "invalid",
+    "invalid_3mf": "invalid",
+    "invalid_3mf_model": "invalid",
+    "invalid_3mf_relationship": "invalid",
+    "invalid_archive": "invalid",
+    "invalid_faces": "invalid",
+    "invalid_required_extension": "invalid",
+    "invalid_resource_id": "invalid",
+    "invalid_resource_path": "invalid",
+    "invalid_scene_budget": "invalid",
+    "invalid_transform": "invalid",
+    "missing_resource": "invalid",
+    "nonfinite_geometry": "invalid",
+    "numeric_range": "invalid",
+    "resource_limit": "budget",
+    "scene_depth_limit": "budget",
+    "scene_resource_limit": "budget",
+    "unsafe_resource_path": "invalid",
+    "unsupported_3mf_capability": "unsupported_capability",
+    "unsupported_unit": "invalid",
+    "xml_doctype_forbidden": "invalid"
+  },
+  "interruptions": {
+    "cancelled": "cancelled",
+    "deadline_exceeded": "budget",
+    "memory_limit": "budget"
+  }
+}

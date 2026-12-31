@@ -2,18 +2,32 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { focusManager, onlineManager } from "@tanstack/react-query";
+import {
+  focusManager,
+  InfiniteQueryObserver,
+  onlineManager,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useLibraryAuthority } from "../authority";
+import {
+  afterSettle,
+  QUIET_CADENCE,
+  SETTLE_SCROLL_QUIET_MS,
+  scrollQuietWait,
+  settleDelay,
+  useLibraryAuthority,
+} from "../authority";
 import { libraryBrowseKeys } from "../browse";
 import { acquireAssetUrl, peekCachedAssetUrl } from "@/lib/asset-cache";
 import { getJson } from "@/lib/api/request";
 import { clearLogin, getUser, isLoggedIn } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
-import { setEventSocketFactory, type EventSocket } from "@/lib/events";
-import { aModelListItem } from "@/test-support/factories";
+import { setEventSocketFactory, type EventNotice, type EventSocket } from "@/lib/events";
+import { aJob, aModelListItem } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 import type { LibraryBrowsePage } from "@/types/library-browse";
+
+type JobNotice = Extract<EventNotice, { type: "job" }>;
 
 class Socket implements EventSocket {
   onopen: (() => void) | null = null;
@@ -21,6 +35,23 @@ class Socket implements EventSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
   send() {}
   close() {}
+  progress(
+    fields: Partial<Omit<JobNotice, "progress">> & {
+      progress?: JobNotice["progress"] | string;
+    } = {},
+  ) {
+    this.onmessage?.({
+      data: JSON.stringify({
+        type: "job",
+        job_id: "zip",
+        kind: "ingestion.archive_selection",
+        state: "running",
+        progress: 10,
+        task_visible: true,
+        ...fields,
+      }),
+    });
+  }
   resync() {
     this.onmessage?.({ data: '{"type":"resync"}' });
   }
@@ -32,10 +63,11 @@ const page: LibraryBrowsePage = {
   total: 1,
   browse_revision: "r1",
   authorization_revision: "a1",
+  geometry_revision: null,
 };
 const params = { view: "all", sort: "name-asc", limit: 24 } as const;
 const revisionPath = "GET /api/v1/models/browse/revision";
-const same = { browse_revision: "r1", authorization_revision: "a1" };
+const same = { browse_revision: "r1", authorization_revision: "a1", geometry_revision: "g1" };
 let socket: Socket;
 
 function Probe({
@@ -143,6 +175,23 @@ describe("useLibraryAuthority", () => {
 
   it("preserves a list when its browse revision changes", async () => {
     renderApp(<Probe />, { routes: { [revisionPath]: json({ ...same, browse_revision: "r2" }) } });
+    expect(await screen.findByText("Refresh required")).toBeVisible();
+    expect(screen.getByText("Retained private model")).toBeVisible();
+  });
+
+  it("keeps an unfiltered list when only derived measurements change", async () => {
+    renderApp(<Probe />, {
+      routes: { [revisionPath]: json({ ...same, geometry_revision: "g2" }) },
+    });
+    await settled();
+    expect(screen.queryByText("Refresh required")).toBeNull();
+    expect(screen.getByText("Retained private model")).toBeVisible();
+  });
+
+  it("refreshes a list filtered by extent when measurements change", async () => {
+    renderApp(<Probe presentation={{ ...page, geometry_revision: "g1" }} />, {
+      routes: { [revisionPath]: json({ ...same, geometry_revision: "g2" }) },
+    });
     expect(await screen.findByText("Refresh required")).toBeVisible();
     expect(screen.getByText("Retained private model")).toBeVisible();
   });
@@ -266,6 +315,64 @@ describe("useLibraryAuthority", () => {
     expect(probes()).toHaveLength(1);
   });
 
+  describe("a next page served at newer revisions", () => {
+    async function continueWith(next: LibraryBrowsePage, retired = vi.fn<() => void>()) {
+      const first = { ...page, next_cursor: "cursor-2" };
+      const app = renderApp(<Probe presentation={first} retired={retired} />, {
+        seed: [[libraryBrowseKeys.pages(params), { pages: [first], pageParams: [null] }]],
+        routes: { [revisionPath]: json(same) },
+      });
+      await settled();
+      const observer = new InfiniteQueryObserver<
+        LibraryBrowsePage,
+        Error,
+        InfiniteData<LibraryBrowsePage>,
+        readonly unknown[],
+        string | null
+      >(app.client, {
+        queryKey: libraryBrowseKeys.pages(params),
+        queryFn: async () => next,
+        initialPageParam: null,
+        getNextPageParam: (served) => served.next_cursor,
+      });
+      await act(async () => {
+        await observer.fetchNextPage();
+      });
+      const probes = app.requests().filter((request) => request.url.endsWith("/revision"));
+      return { probes, retired };
+    }
+
+    it("judges the list by the page's own revisions without another probe", async () => {
+      const { probes } = await continueWith({ ...page, browse_revision: "r2" });
+      expect(await screen.findByText("Refresh required")).toBeVisible();
+      expect(probes).toHaveLength(1);
+    });
+
+    it("retires private scope when the page names new access", async () => {
+      const { probes, retired } = await continueWith({ ...page, authorization_revision: "a2" });
+      await waitFor(() => expect(retired).toHaveBeenCalledOnce());
+      expect(screen.queryByText("Retained private model")).toBeNull();
+      expect(probes).toHaveLength(1);
+    });
+
+    it("learns newer revisions from another view's prefetched page", async () => {
+      const app = renderApp(<Probe />, {
+        seed: [[libraryBrowseKeys.pages(params), { pages: [page], pageParams: [null] }]],
+        routes: { [revisionPath]: json(same) },
+      });
+      await settled();
+      await act(async () => {
+        await app.client.prefetchInfiniteQuery({
+          queryKey: libraryBrowseKeys.pages({ ...params, collection: "parts" }),
+          queryFn: async () => ({ ...page, browse_revision: "r2" }),
+          initialPageParam: null,
+        });
+      });
+      expect(await screen.findByText("Refresh required")).toBeVisible();
+      expect(app.requests().filter((request) => request.url.endsWith("/revision"))).toHaveLength(1);
+    });
+  });
+
   it("checks authority when a next page names a different revision", async () => {
     const app = renderApp(<Probe />, {
       seed: [[libraryBrowseKeys.pages(params), { pages: [page], pageParams: [null] }]],
@@ -301,6 +408,153 @@ describe("useLibraryAuthority", () => {
     expect(app.requests()).toHaveLength(1);
     await act(async () => pending.resolve(json(same)));
     await settled();
+  });
+
+  it("probes once at the first positive ZIP progress instead of waiting for a poll", async () => {
+    let current = same;
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: () => json(current) } });
+    await settled();
+    socket.onopen?.();
+    current = { ...same, browse_revision: "r2" };
+    act(() => {
+      socket.progress();
+      socket.progress();
+    });
+    await screen.findByText("Refresh required");
+    act(() => socket.progress({ progress: 32 }));
+    await settled();
+    expect(app.requests()).toHaveLength(2);
+  });
+
+  it("checks ZIP progress after an older revision read already in flight", async () => {
+    const pending = Promise.withResolvers<Response>();
+    let reads = 0;
+    const app = renderApp(<Probe />, {
+      routes: {
+        [revisionPath]: () => {
+          reads += 1;
+          if (reads === 2) return pending.promise;
+          return json(reads === 1 ? same : { ...same, browse_revision: "r2" });
+        },
+      },
+    });
+    await settled();
+    socket.onopen?.();
+    act(() => socket.resync());
+    await waitFor(() => expect(app.requests()).toHaveLength(2));
+    act(() => {
+      socket.progress();
+      socket.progress({ progress: 20 });
+    });
+    await act(async () => pending.resolve(json(same)));
+    expect(await screen.findByText("Refresh required")).toBeVisible();
+    expect(app.requests()).toHaveLength(3);
+  });
+
+  it("keeps the selection probe budget through resync with no confirmed additions", async () => {
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: json(same) } });
+    await settled();
+    socket.onopen?.();
+    // A failed or duplicate entry advances processed progress with no new Model.
+    act(() => socket.progress());
+    await waitFor(() => expect(app.requests()).toHaveLength(2));
+    await settled();
+    expect(screen.queryByText("Refresh required")).toBeNull();
+
+    act(() => socket.resync());
+    await waitFor(() => expect(app.requests()).toHaveLength(3));
+    await settled();
+    act(() => socket.progress({ progress: 20 }));
+    await settled();
+    expect(app.requests()).toHaveLength(3);
+  });
+
+  it("checks a sole ZIP member while the selection is still running", async () => {
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: json(same) } });
+    await settled();
+    socket.onopen?.();
+    act(() => {
+      socket.progress({ progress: 100 });
+      socket.progress({ progress: 100 });
+    });
+    await settled();
+    expect(app.requests()).toHaveLength(2);
+  });
+
+  it("recognizes a ZIP retry when the task snapshot supplied the missing terminal notice", async () => {
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: json(same) } });
+    await settled();
+    socket.onopen?.();
+    act(() => socket.progress());
+    await waitFor(() => expect(app.requests()).toHaveLength(2));
+    await settled();
+    act(() => socket.resync());
+    await waitFor(() => expect(app.requests()).toHaveLength(3));
+    await settled();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("printstash:import-job-terminal", {
+          detail: aJob({ job_id: "zip", kind: "ingestion.archive_selection", state: "failed" }),
+        }),
+      );
+      socket.progress();
+    });
+    await settled();
+    expect(app.requests()).toHaveLength(4);
+  });
+
+  it("does not probe for inspection, hidden tasks or unconfirmed progress", async () => {
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: json(same) } });
+    await settled();
+    socket.onopen?.();
+    act(() => {
+      socket.progress({ kind: "ingestion.archive_inspect" });
+      socket.progress({ state: "queued" });
+      socket.progress({ task_visible: false });
+      for (const progress of [null, 0, -1, 101, "2"]) socket.progress({ progress });
+      focusManager.setFocused(false);
+      socket.progress();
+    });
+    await settled();
+    expect(app.requests()).toHaveLength(1);
+    expect(screen.queryByText("Refresh required")).toBeNull();
+  });
+
+  it("checks each interleaved selection once per attempt", async () => {
+    const app = renderApp(<Probe />, { routes: { [revisionPath]: () => json(same) } });
+    await settled();
+    socket.onopen?.();
+    for (const [i, job_id] of ["zip", "other"].entries()) {
+      act(() => socket.progress({ job_id }));
+      await waitFor(() => expect(app.requests()).toHaveLength(i + 2));
+      await settled();
+    }
+    act(() => {
+      socket.progress({ progress: 75 });
+      socket.progress({ job_id: "other", progress: 50 });
+    });
+    await settled();
+    expect(app.requests()).toHaveLength(3);
+    act(() => {
+      socket.progress({ state: "failed" });
+      socket.progress({ progress: 3 });
+    });
+    await waitFor(() => expect(app.requests()).toHaveLength(4));
+    await settled();
+    expect(screen.queryByText("Refresh required")).toBeNull();
+  });
+
+  it("retires private output if the first ZIP progress uncovers an access change", async () => {
+    let current = same;
+    const retired = vi.fn<() => void>();
+    renderApp(<Probe retired={retired} />, { routes: { [revisionPath]: () => json(current) } });
+    await settled();
+    socket.onopen?.();
+    current = { ...same, authorization_revision: "changed" };
+    act(() => socket.progress());
+    await waitFor(() => expect(retired).toHaveBeenCalledOnce());
+    expect(screen.queryByText("Retained private model")).toBeNull();
+    expect(screen.queryByText("Refresh required")).toBeNull();
   });
 
   it("checks authority after focus returns", async () => {
@@ -503,5 +757,52 @@ describe("useLibraryAuthority", () => {
     const app = renderApp(<Probe presentation={presentation} enabled={enabled} />);
     await settled();
     expect(app.requests()).toHaveLength(0);
+  });
+});
+
+describe("settle cadence", () => {
+  /** Settle times when every settle is followed by another change ``lag`` later. */
+  function busy(first: number, settles: number, lag: number) {
+    let cadence = QUIET_CADENCE;
+    let now = first;
+    const at: number[] = [];
+    for (let index = 0; index < settles; index++) {
+      const next = settleDelay(cadence, now);
+      cadence = afterSettle(next.interval, now + next.wait);
+      at.push(cadence.at);
+      now = cadence.at + lag;
+    }
+    return at;
+  }
+
+  it("settles a first change promptly", () => {
+    expect(settleDelay(QUIET_CADENCE, 60_000).wait).toBe(800);
+  });
+
+  it("backs off to thirty-two seconds while the catalog keeps changing", () => {
+    const at = busy(60_000, 6, 1000);
+
+    expect(at[0]).toBe(60_800);
+    expect(at.slice(1).map((time, index) => time - at[index])).toEqual([
+      4000, 8000, 16_000, 32_000, 32_000,
+    ]);
+  });
+
+  it("settles promptly again after a quiet period", () => {
+    const cadence = { at: 100_000, interval: 32_000 };
+
+    expect(settleDelay(cadence, 164_001)).toEqual({ at: 100_000, interval: 2000, wait: 800 });
+    expect(settleDelay(cadence, 164_000)).toEqual({ at: 100_000, interval: 32_000, wait: 800 });
+  });
+});
+
+describe("scrollQuietWait", () => {
+  it("settles at once when the reader has not scrolled", () => {
+    expect(scrollQuietWait(Number.NEGATIVE_INFINITY, 10_000)).toBe(0);
+  });
+
+  it("waits until the reader has been still for the quiet period", () => {
+    expect(scrollQuietWait(10_000, 10_250)).toBe(SETTLE_SCROLL_QUIET_MS - 250);
+    expect(scrollQuietWait(10_000, 10_000 + SETTLE_SCROLL_QUIET_MS)).toBe(0);
   });
 });

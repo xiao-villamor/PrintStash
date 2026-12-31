@@ -7,6 +7,9 @@
  * in the UI rather than the API. Keyboard focus keeps each action exposed while
  * deferred tree reads move rows away from the pointer. Heading renames must keep the
  * selected branch reachable after reload and let keyboard users discard an unsaved name.
+ * A deleted collection keeps its name reserved until purged, so the Trash must
+ * bring it back to where it was. Two tabs editing one Collection must not overwrite each
+ * other: the later save is refused, and its draft stays until its author reviews it.
  */
 import { readFile } from "node:fs/promises";
 import { test, expect } from "./helpers";
@@ -14,8 +17,9 @@ import {
   openModelPage,
   createCollectionViaVault,
   gcodeFor,
+  ingestModelFixture,
   modelCard,
-  openLibraryTools,
+  revealCollectionCard,
   uploadModel,
 } from "./util";
 
@@ -42,6 +46,42 @@ test.describe("collections", () => {
 
     await page.reload();
     await expect(collection).toHaveCount(0);
+  });
+
+  test("restores a deleted collection from the Trash", async ({ page }) => {
+    const name = `e2e-trash-col-${Date.now()}`;
+    await createCollectionViaVault(page, name);
+    const sidebar = page.locator("aside");
+    const collection = sidebar.getByRole("treeitem", { name, exact: true });
+    await collection.focus();
+    await collection
+      .locator("..")
+      .getByRole("button", { name: "Delete collection", exact: true })
+      .click();
+    await sidebar.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(collection).toHaveCount(0);
+
+    await page.goto("/settings?section=trash");
+    const trash = page.getByRole("region", { name: "Deleted items" });
+    // The row holds its checkbox, its title and its actions; the title is two levels down.
+    const row = trash.getByText(name, { exact: true }).locator("../..");
+    await expect(
+      row.getByRole("checkbox", { name: `Select deleted collection ${name}` }),
+    ).toBeVisible();
+    await expect(row.getByText(/Collection · At the library root/)).toBeVisible();
+    const restored = page.waitForResponse(
+      (response) =>
+        /\/api\/v1\/collections\/\d+\/restore$/.test(new URL(response.url()).pathname) &&
+        response.request().method() === "POST",
+    );
+    await row.getByRole("button", { name: "Restore", exact: true }).click();
+    expect((await restored).status()).toBe(204);
+    await expect(trash.getByText(name, { exact: true })).toHaveCount(0);
+
+    await page.goto("/");
+    await expect(collection).toBeVisible();
+    await page.reload();
+    await expect(collection).toBeVisible();
   });
 
   test("quick-renames a populated nested collection from its heading", async ({ page }) => {
@@ -93,10 +133,11 @@ test.describe("collections", () => {
     await openModelPage(page, model);
     await expect(page).toHaveURL((url) => url.pathname === modelPath);
     await expect(page.getByRole("heading", { name: model, exact: true })).toBeVisible();
-    await page.getByRole("tab", { name: /^Revisions/ }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
+    await page.getByRole("button", { name: "More actions for Rev 1" }).click();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download", exact: true }).first().click(),
+      page.getByRole("menuitem", { name: "Download G-code", exact: true }).click(),
     ]);
     expect(download.suggestedFilename()).toBe(`${model}.gcode`);
     const downloadedPath = await download.path();
@@ -151,17 +192,25 @@ test.describe("collections", () => {
     const model = `e2e-history-model-${stamp}`;
     const headingName = `${parent}-heading`;
     const bulkName = `${parent}-bulk`;
-    await createCollectionViaVault(page, parent);
-    await createCollectionViaVault(page, child, parent);
-    await uploadModel(page, model, { collection: `${parent}/${child}` });
-    await expect(page).toHaveURL((url) => url.searchParams.has("cid"));
-    const childId = new URL(page.url()).searchParams.get("cid");
+    // Collection creation has its own browser test. Seed the hierarchy here
+    // so this test's browser time goes to navigation across the two renames.
+    const root = await page.request.post("/api/v1/collections", { data: { name: parent } });
+    expect(root.status()).toBe(201);
+    const nested = await page.request.post("/api/v1/collections", {
+      data: { name: child, parent_id: (await root.json()).id },
+    });
+    expect(nested.status()).toBe(201);
+    const childId = String((await nested.json()).id);
+    const path = `${parent}/${child}`;
+    await ingestModelFixture(page, model, "gcode", { collection: path });
+    await page.goto(`/?${new URLSearchParams({ c: path, cid: childId })}`);
+    await expect(page).toHaveURL((url) => url.searchParams.get("cid") === childId);
     const modelHref = await modelCard(page, model).getAttribute("href");
     const modelPath = new URL(modelHref!, page.url()).pathname;
 
     // ── History retains the descendant identity across a parent heading rename ──
     await page
-      .getByRole("complementary", { name: "Collections", exact: true })
+      .getByRole("complementary", { name: "Library", exact: true })
       .getByRole("treeitem", { name: parent, exact: true })
       .click();
     await page.getByRole("button", { name: `Rename ${parent}`, exact: true }).click();
@@ -180,13 +229,13 @@ test.describe("collections", () => {
 
     // ── Bulk rename resolves persisted Recent entries through the same identity ──
     await page.goto("/");
-    await openLibraryTools(page);
 
-    const folderChoice = page.getByRole("checkbox", {
+    const ancestor = await revealCollectionCard(page, headingName);
+    const folderChoice = ancestor.getByRole("checkbox", {
       name: `Select folder ${headingName}`,
       exact: true,
     });
-    await folderChoice.locator("..").hover();
+    await ancestor.hover();
     await folderChoice.check();
     await page.getByRole("button", { name: "Rename", exact: true }).click();
     const rename = page.getByRole("dialog");
@@ -202,10 +251,12 @@ test.describe("collections", () => {
       new RegExp(`^${modelPath}(?:\\?|$)`),
     );
     await openModelPage(page, model);
-    await page.getByRole("tab", { name: /^Revisions/ }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
+    await page.getByRole("button", { name: "Revisions", exact: true }).click();
+    await page.getByRole("button", { name: "More actions for Rev 1" }).click();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Download", exact: true }).first().click(),
+      page.getByRole("menuitem", { name: "Download G-code", exact: true }).click(),
     ]);
     expect(await readFile((await download.path())!, "utf8")).toBe(gcodeFor(model));
 
@@ -227,6 +278,85 @@ test.describe("collections", () => {
       .click();
     await page.getByRole("button", { name: "Delete forever", exact: true }).click();
     await expect(page.getByText(model, { exact: true })).toHaveCount(0);
+  });
+
+  test("keeps a description draft refused after another tab saved first", async ({
+    page,
+    context,
+  }, info) => {
+    const name = `e2e-description-conflict-${Date.now()}`;
+    const created = await page.request.post("/api/v1/collections", { data: { name } });
+    expect(created.ok()).toBeTruthy();
+    const { id, path } = await created.json();
+    const other = await context.newPage();
+    try {
+      for (const tab of [page, other]) {
+        await tab.goto(`/?c=${path}&cid=${id}`);
+        await tab.getByRole("button", { name: "Add a description" }).click();
+      }
+      await page.getByRole("textbox", { name: "Description" }).fill("First writer notes");
+      await other.getByRole("textbox", { name: "Description" }).fill("Retained local draft");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.getByText("First writer notes", { exact: true })).toBeVisible();
+
+      await other.getByRole("button", { name: "Save", exact: true }).click();
+      await other.getByRole("button", { name: "Review latest version" }).click();
+
+      const latest = other.getByRole("region", { name: "Latest saved version" });
+      await expect(latest.getByText("First writer notes", { exact: true })).toBeVisible();
+      await expect(other.getByRole("textbox", { name: "Description" })).toHaveValue(
+        "Retained local draft",
+      );
+      const refused = await page.request.get(`/api/v1/collections/${id}/readme`);
+      expect(await refused.json()).toMatchObject({ readme: "First writer notes" });
+      await other.screenshot({ path: info.outputPath("collection-description-conflict.png") });
+
+      await latest.getByRole("button", { name: "Save my draft against this version" }).click();
+      await expect(other.getByRole("textbox", { name: "Description" })).toHaveCount(0);
+      await expect(other.getByText("Retained local draft", { exact: true })).toBeVisible();
+      const saved = await page.request.get(`/api/v1/collections/${id}/readme`);
+      expect(await saved.json()).toMatchObject({ readme: "Retained local draft" });
+    } finally {
+      await other.close();
+      expect((await page.request.delete(`/api/v1/collections/${id}`)).ok()).toBeTruthy();
+    }
+  });
+
+  test("keeps a typed name refused after another tab renamed the folder", async ({
+    page,
+    context,
+  }) => {
+    const name = `e2e-name-conflict-${Date.now()}`;
+    const created = await page.request.post("/api/v1/collections", { data: { name } });
+    expect(created.ok()).toBeTruthy();
+    const { id, path } = await created.json();
+    const other = await context.newPage();
+    try {
+      for (const tab of [page, other]) {
+        await tab.goto(`/?c=${path}&cid=${id}`);
+        await tab.getByRole("heading", { name, exact: true }).dblclick();
+      }
+      const draft = other.getByRole("textbox", { name: "Collection name", exact: true });
+      await draft.fill(`${name}-mine`);
+      const first = page.getByRole("textbox", { name: "Collection name", exact: true });
+      await first.fill(`${name}-theirs`);
+      await first.press("Enter");
+      await expect(
+        page.getByRole("heading", { name: `${name}-theirs`, exact: true }),
+      ).toBeVisible();
+
+      await draft.press("Enter");
+      await other.getByRole("button", { name: "Review latest version" }).click();
+
+      const latest = other.getByRole("region", { name: "Latest saved version" });
+      await expect(latest.getByText(`${name}-theirs`, { exact: true })).toBeVisible();
+      await expect(draft).toHaveValue(`${name}-mine`);
+      await latest.getByRole("button", { name: "Save my draft against this version" }).click();
+      await expect(other.getByRole("heading", { name: `${name}-mine`, exact: true })).toBeVisible();
+    } finally {
+      await other.close();
+      expect((await page.request.delete(`/api/v1/collections/${id}`)).ok()).toBeTruthy();
+    }
   });
 
   test("deletes an emptied parent collection after its child", async ({ page }) => {
@@ -298,8 +428,7 @@ test.describe("collections", () => {
     await sidebar.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(parentRow).toHaveCount(0);
 
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Trash" }).click();
+    await page.goto("/settings?section=trash");
     await expect(page.getByText(model)).toBeVisible();
     await page
       .getByRole("checkbox", { name: `Select deleted model ${model}`, exact: true })
@@ -334,8 +463,7 @@ test.describe("collections", () => {
     await expect(sidebar.getByRole("treeitem", { name: col, exact: true })).toHaveCount(0);
 
     // The contained model landed in the trash (recycle bin), not hard-deleted.
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Trash" }).click();
+    await page.goto("/settings?section=trash");
     await expect(page.getByText(model)).toBeVisible();
 
     // Clean up: purge it forever so the shared DB doesn't accumulate trash.

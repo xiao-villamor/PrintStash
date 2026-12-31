@@ -7,7 +7,7 @@
  * identical until somebody reloads.
  */
 import { test, expect } from "./helpers";
-import { modelCard, openFilters, uploadGcodeModel, uploadModel } from "./util";
+import { ingestModelFixture, modelCard, openFilters } from "./util";
 import { settleLibraryRead } from "../e2e/_library";
 
 test.describe("structured filters", () => {
@@ -16,19 +16,16 @@ test.describe("structured filters", () => {
     const gcode = `e2e-filter-gcode-${stamp}`;
     const mesh = `e2e-filter-mesh-${stamp}`;
 
-    await uploadGcodeModel(page, gcode);
-    await uploadModel(page, mesh, { mesh: true, gcode: false });
+    await ingestModelFixture(page, gcode, "gcode");
+    await ingestModelFixture(page, mesh, "stl");
 
     await page.goto("/");
     await settleLibraryRead(page, modelCard(page, gcode));
     await expect(modelCard(page, mesh)).toBeVisible();
     await openFilters(page);
-    const filters = page.getByRole("region", { name: "Filters", exact: true });
+    const filters = page.getByRole("dialog", { name: "Filter Models", exact: true });
     await filters.getByRole("button", { name: "File type", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "File type", exact: true })
-      .getByRole("checkbox", { name: "G-code", exact: true })
-      .click();
+    await filters.getByRole("checkbox", { name: "G-code", exact: true }).click();
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/file_type=gcode/);
     await expect(modelCard(page, gcode)).toBeVisible();

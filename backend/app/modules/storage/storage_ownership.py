@@ -10,12 +10,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
-from sqlalchemy import update
+from sqlalchemy import ColumnElement, func, literal_column, update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.logging import get_logger
 from app.core.time import utcnow
+from app.db.affected import affected
 from app.db.models import OwnedStorageObject, StorageDeleteIntent, StorageObjectState
 from app.db.publication import require_clean_publication_transaction
 from app.modules.storage.remote_io import RemoteIO
@@ -39,6 +40,7 @@ from app.modules.storage.storage_receipts import (
     owned_receipt,
     provider_ref_for_backend,
 )
+from app.modules.storage.transports import remote_transports
 
 __all__ = ["UnsafeStorageDeleteError", "provider_ref_for_backend"]
 
@@ -72,6 +74,7 @@ _SMALL_HASH_KINDS = {
     "source_cover",
     "collection_image",
     "document_image",
+    "print_photo",
     "stl_cache",
     "derived_stl_cache",
 }
@@ -104,6 +107,16 @@ def _namespace_for(backend: StorageBackend | RemoteIO, key: str) -> str:
     return _backend_name(backend)
 
 
+def _exact_key(session: Session, column: str, key: str) -> ColumnElement[bool]:
+    match = col(column) == key
+    if session.get_bind().dialect.name == "sqlite":
+        # Without statistics SQLite prefers the shorter backend index even
+        # when the entire vault uses one backend. Estimate a point lookup on
+        # the key. Generations and provider identity still need full checks.
+        return func.likelihood(match, literal_column("0.000001"))
+    return match
+
+
 def _locator_rows(
     session: Session,
     backend: StorageBackend | RemoteIO,
@@ -119,9 +132,9 @@ def _locator_rows(
     different destination and silently rebinding it to the new target.
     """
     backend_name = _backend_name(backend)
-    clauses = [OwnedStorageObject.key == key]
+    clauses = [_exact_key(session, OwnedStorageObject.key, key)]
     if backend_name != "unknown":
-        clauses.append(OwnedStorageObject.backend == backend_name)
+        clauses.append(col(OwnedStorageObject.backend) == backend_name)
     # Third-party/test adapters predating the namespace seam do not expose a
     # namespace.  Keep their compatibility path key-scoped; every production
     # StorageBackend supplies namespace_for and therefore receives exact
@@ -131,15 +144,15 @@ def _locator_rows(
         or hasattr(backend, "namespace")
     ):
         namespace = _namespace_for(backend, key)
-        clauses.append(OwnedStorageObject.namespace == namespace)
+        clauses.append(col(OwnedStorageObject.namespace) == namespace)
         expected_ref = provider_ref_for_backend(backend, namespace=namespace)
         if _backend_name(backend) == "local" and include_legacy:
             clauses.append(
-                (OwnedStorageObject.provider_ref == expected_ref)
-                | OwnedStorageObject.provider_ref.is_(None)  # type: ignore[union-attr]
+                (col(OwnedStorageObject.provider_ref) == expected_ref)
+                | col(OwnedStorageObject.provider_ref).is_(None)
             )
         else:
-            clauses.append(OwnedStorageObject.provider_ref == expected_ref)
+            clauses.append(col(OwnedStorageObject.provider_ref) == expected_ref)
     statement = select(OwnedStorageObject).where(*clauses)
     if states is not None:
         statement = statement.where(OwnedStorageObject.state.in_(states))  # type: ignore[attr-defined]
@@ -177,40 +190,76 @@ def reserve_creation(
     sha256: str | None = None,
     provider_ref: str | None = None,
 ) -> PublicationReservation:
-    """Reserve a fresh generation; storage observations precede SQL exclusion."""
+    """Reserve a fresh generation, releasing SQL exclusion for any physical probe."""
     backend_name = _backend_name(backend)
     namespace = _namespace_for(backend, key)
-    effective_ref = provider_ref or provider_ref_for_backend(
-        backend, namespace=namespace
+    canonical_ref = provider_ref_for_backend(backend, namespace=namespace)
+    effective_ref = provider_ref or canonical_ref
+    scoped_local = (
+        backend_name == "local"
+        and callable(getattr(backend, "namespace_for", None))
+        and effective_ref == canonical_ref
     )
-    with _publication_session(session) as (reader, _independent):
-        observed = _locator_rows(
-            reader,
-            backend,
-            key,
-            states=(
-                StorageObjectState.PENDING,
-                StorageObjectState.COMMITTED,
-                StorageObjectState.BLOCKED,
-            ),
-        )
+    states = (
+        StorageObjectState.PENDING,
+        StorageObjectState.COMMITTED,
+        StorageObjectState.BLOCKED,
+    )
+    with _publication_session(session) as (probe, independent):
+        if scoped_local:
+            # For a canonical local destination the observation and exclusion
+            # predicates cover the very same generations, including NULL
+            # provider refs. An empty set under the anchor needs no I/O and
+            # remains empty until this writer inserts its durable intent.
+            lock_publication_locator(
+                probe, backend=backend_name, namespace=namespace, key=key
+            )
+            observed = _active_publications(
+                probe,
+                backend=backend_name,
+                namespace=namespace,
+                key=key,
+                provider_ref=effective_ref,
+            )
+            if not observed:
+                reservation = _insert_pending_publication(
+                    probe,
+                    backend=backend_name,
+                    namespace=namespace,
+                    key=key,
+                    provider_ref=effective_ref,
+                    object_kind=object_kind,
+                    expected_size=expected_size,
+                    sha256=sha256,
+                )
+                _commit_if_independent(probe, independent)
+                return reservation
+        else:
+            # Other adapters can observe a different scope from the final
+            # collision check. Preserve both checks for them.
+            observed = _locator_rows(probe, backend, key, states=states)
         prior = PublicationReservation.of(observed[0]) if observed else None
         prior_state = observed[0].state if observed else None
-        reader.rollback()
+        # Release any SQL exclusion before probing the store. A stale
+        # absence can retire only the exact generation observed above.
+        probe.rollback()
     absent = prior_state is StorageObjectState.COMMITTED and not backend.exists(key)
+    if scoped_local and _namespace_for(backend, key) != namespace:
+        raise StorageCollisionError(key)
     with _publication_session(session) as (writer, independent):
         lock_publication_locator(
             writer, backend=backend_name, namespace=namespace, key=key
         )
-        rows = _locator_rows(
-            writer,
-            backend,
-            key,
-            states=(
-                StorageObjectState.PENDING,
-                StorageObjectState.COMMITTED,
-                StorageObjectState.BLOCKED,
-            ),
+        rows = (
+            _active_publications(
+                writer,
+                backend=backend_name,
+                namespace=namespace,
+                key=key,
+                provider_ref=effective_ref,
+            )
+            if scoped_local
+            else _locator_rows(writer, backend, key, states=states)
         )
         existing = next(iter(rows), None)
         if existing is not None:
@@ -302,18 +351,13 @@ def _reserve_locked_publication(
     same lock to fence that observation. Keep the generation checks shared
     without reacquiring or rereading the locator anchor.
     """
-    rows = session.exec(
-        select(OwnedStorageObject)
-        .where(
-            OwnedStorageObject.backend == backend,
-            OwnedStorageObject.namespace == namespace,
-            OwnedStorageObject.key == key,
-            (OwnedStorageObject.provider_ref == provider_ref)
-            | OwnedStorageObject.provider_ref.is_(None),
-            OwnedStorageObject.state != StorageObjectState.RETIRING,
-        )
-        .execution_options(populate_existing=True)
-    ).all()
+    rows = _active_publications(
+        session,
+        backend=backend,
+        namespace=namespace,
+        key=key,
+        provider_ref=provider_ref,
+    )
     if rows:
         if (
             len(rows) != 1
@@ -332,6 +376,50 @@ def _reserve_locked_publication(
         old = _reservation_row(session, previous)
         if old is None or old.state is not StorageObjectState.RETIRING:
             raise StorageCollisionError(key)
+    return _insert_pending_publication(
+        session,
+        backend=backend,
+        namespace=namespace,
+        key=key,
+        provider_ref=provider_ref,
+        object_kind=object_kind,
+        expected_size=expected_size,
+        sha256=sha256,
+        token=token,
+    )
+
+
+def _active_publications(
+    session: Session, *, backend: str, namespace: str, key: str, provider_ref: str
+) -> Sequence[OwnedStorageObject]:
+    """Current generations that can block creation, including legacy proofs."""
+    return session.exec(
+        select(OwnedStorageObject)
+        .where(
+            OwnedStorageObject.backend == backend,
+            OwnedStorageObject.namespace == namespace,
+            _exact_key(session, OwnedStorageObject.key, key),
+            (col(OwnedStorageObject.provider_ref) == provider_ref)
+            | col(OwnedStorageObject.provider_ref).is_(None),
+            OwnedStorageObject.state != StorageObjectState.RETIRING,
+        )
+        .execution_options(populate_existing=True)
+    ).all()
+
+
+def _insert_pending_publication(
+    session: Session,
+    *,
+    backend: str,
+    namespace: str,
+    key: str,
+    provider_ref: str,
+    object_kind: str,
+    expected_size: int | None,
+    sha256: str | None,
+    token: str | None = None,
+) -> PublicationReservation:
+    """Insert only after checking active generations under the locator lock."""
     row = OwnedStorageObject(
         backend=backend,
         namespace=namespace,
@@ -449,8 +537,8 @@ def _live_creation_owner(
             OwnedStorageObject.namespace == receipt.namespace,
             OwnedStorageObject.key == receipt.key,
             (
-                (OwnedStorageObject.provider_ref == receipt.provider_ref)
-                | OwnedStorageObject.provider_ref.is_(None)
+                (col(OwnedStorageObject.provider_ref) == receipt.provider_ref)
+                | col(OwnedStorageObject.provider_ref).is_(None)
             )
             if receipt.backend == "local"
             else OwnedStorageObject.provider_ref == receipt.provider_ref,
@@ -584,32 +672,6 @@ def abandon_publication(session: Session, candidate: PendingPublication) -> bool
         return True
 
 
-def abandon_verified_publication(
-    session: Session, candidate: VerifiedPublication
-) -> bool:
-    """Revoke an unadopted legacy replacement before any restoration I/O.
-
-    A committed physical owner wins. Otherwise the durable exact outbox prevents
-    late adoption of this receipt while the intentional replacement API restores
-    its preceding bytes. An independently restored generation gets its own proof.
-    """
-    with _publication_session(session) as (writer, independent):
-        receipt = candidate.receipt
-        lock_publication_locator(
-            writer,
-            backend=receipt.backend,
-            namespace=receipt.namespace,
-            key=receipt.key,
-        )
-        if _live_creation_owner(writer, receipt) is not None:
-            return False
-        _queue_retired_receipt(
-            writer, receipt, object_kind=candidate.object_kind, sha256=candidate.sha256
-        )
-        _commit_if_independent(writer, independent)
-        return True
-
-
 def complete_publication(
     session: Session,
     reservation: PublicationReservation,
@@ -659,6 +721,11 @@ def finish_publication_batch(
     """Attach prepared receipts after all domain work, in one locator order."""
     from app.modules.storage.storage_deletion import enqueue_prepared_owned_deletion
 
+    if len(publications) == 1 and not retirements:
+        # record_creation takes the same exclusion. Only a group needs to
+        # acquire its complete set of anchors in a common order first.
+        adopt_publication(session, publications[0])
+        return
     receipts = [publication.receipt for publication in publications]
     receipts.extend(retirement.receipt for retirement in retirements)
     for receipt in sorted(
@@ -820,7 +887,7 @@ def prepare_file(
             if move:
                 _release_staged_copy(source, key)
         elif move:
-            receipt = backend.move_in(source, key)
+            receipt = backend.move_in(source, key, expected_sha256=digest)
         else:
             with source.open("rb") as handle:
                 receipt = backend.create_stream(handle, key)
@@ -923,7 +990,12 @@ def _orphan_policy_error(
         "webdav",
         "nextcloud",
         "sftp",
-    } or transport in {"s3", "webdav", "sftp"}
+    } or transport in {
+        # Every Vault-capable network transport records a provider identity.
+        remote.kind.value
+        for remote in remote_transports()
+        if remote.vault_runtime is not None
+    }
     if row.provider_ref != expected and not (row.provider_ref is None and not bound):
         return (
             "storage_provider_identity_missing"
@@ -980,20 +1052,21 @@ def sweep_orphaned_publications(
             select(OwnedStorageObject)
             .where(
                 (
-                    (OwnedStorageObject.state == StorageObjectState.PENDING)
-                    & (OwnedStorageObject.created_at < cutoff)
+                    (col(OwnedStorageObject.state) == StorageObjectState.PENDING)
+                    & (col(OwnedStorageObject.created_at) < cutoff)
                 )
                 | (
-                    (OwnedStorageObject.state == StorageObjectState.RETIRING)
-                    & OwnedStorageObject.token.is_(None)
+                    (col(OwnedStorageObject.state) == StorageObjectState.RETIRING)
+                    & col(OwnedStorageObject.token).is_(None)
                     & (
-                        (OwnedStorageObject.next_recovery_at.is_(None))
-                        | (OwnedStorageObject.next_recovery_at <= current)
+                        (col(OwnedStorageObject.next_recovery_at).is_(None))
+                        | (col(OwnedStorageObject.next_recovery_at) <= current)
                     )
                 ),  # noqa: E711
             )
             .order_by(
-                OwnedStorageObject.next_recovery_at.asc(), OwnedStorageObject.id.asc()
+                col(OwnedStorageObject.next_recovery_at).asc(),
+                col(OwnedStorageObject.id).asc(),
             )
             .limit(limit)
         ).all()
@@ -1148,7 +1221,9 @@ def sweep_orphaned_publications(
         process_storage_delete_intents(limit=max(limit, len(queued)), backend=backend)
         with _publication_session(session) as (reader, _):
             intents = reader.exec(
-                select(StorageDeleteIntent).where(StorageDeleteIntent.id.in_(queued))
+                select(StorageDeleteIntent).where(
+                    col(StorageDeleteIntent.id).in_(queued)
+                )
             ).all()
             reclaimed += sum(intent.status == "completed" for intent in intents)
             blocked += sum(intent.status == "blocked" for intent in intents)
@@ -1181,6 +1256,8 @@ def record_creation(
     reservation, but still serialize against retirement and exact outbox
     revocation. Replacements get new generations instead of rebinding old handles.
     """
+    from app.modules.storage.storage_deletion import intent_receipt
+
     effective_ref = provider_ref if provider_ref is not None else receipt.provider_ref
     receipt = replace(receipt, provider_ref=effective_ref)
     lock_publication_locator(
@@ -1192,26 +1269,26 @@ def record_creation(
             .where(
                 OwnedStorageObject.backend == receipt.backend,
                 OwnedStorageObject.namespace == receipt.namespace,
-                OwnedStorageObject.key == receipt.key,
+                _exact_key(session, OwnedStorageObject.key, receipt.key),
             )
-            .order_by(OwnedStorageObject.id)
+            .order_by(col(OwnedStorageObject.id))
             .execution_options(populate_existing=True)
         ).all()
         intents = session.exec(
             select(StorageDeleteIntent).where(
                 StorageDeleteIntent.backend == receipt.backend,
                 StorageDeleteIntent.namespace == receipt.namespace,
-                StorageDeleteIntent.key == receipt.key,
+                _exact_key(session, StorageDeleteIntent.key, receipt.key),
                 (
-                    (StorageDeleteIntent.provider_ref == effective_ref)
-                    | StorageDeleteIntent.provider_ref.is_(None)
+                    (col(StorageDeleteIntent.provider_ref) == effective_ref)
+                    | col(StorageDeleteIntent.provider_ref).is_(None)
                     | (effective_ref is None)
                 )
                 if receipt.backend == "local"
                 else StorageDeleteIntent.provider_ref == effective_ref,
             )
         ).all()
-        if any(same_creation(_intent_receipt(intent), receipt) for intent in intents):
+        if any(same_creation(intent_receipt(intent), receipt) for intent in intents):
             raise RuntimeError("storage_receipt_revoked")
         eligible = [
             row
@@ -1284,13 +1361,14 @@ def record_creation(
                     raise UnsafeStorageDeleteError(
                         "storage_reservation_receipt_mismatch"
                     )
-                changed = session.execute(
+                changed = affected(
+                    session,
                     update(OwnedStorageObject)
                     .where(
-                        OwnedStorageObject.id == active.id,
-                        OwnedStorageObject.publication_generation
+                        col(OwnedStorageObject.id) == active.id,
+                        col(OwnedStorageObject.publication_generation)
                         == active.publication_generation,
-                        OwnedStorageObject.state == StorageObjectState.PENDING,
+                        col(OwnedStorageObject.state) == StorageObjectState.PENDING,
                     )
                     .values(
                         state=StorageObjectState.COMMITTED,
@@ -1307,9 +1385,9 @@ def record_creation(
                         committed_at=utcnow(),
                         last_error=None,
                     )
-                    .execution_options(synchronize_session=False)
+                    .execution_options(synchronize_session=False),
                 )
-                if changed.rowcount != 1:
+                if changed != 1:
                     raise RuntimeError("storage_reservation_retired")
                 session.refresh(active)
                 return active
@@ -1332,22 +1410,6 @@ def record_creation(
         session.add(row)
         session.flush()
         return row
-
-
-def _intent_receipt(row: StorageDeleteIntent) -> CreationReceipt:
-    return CreationReceipt(
-        key=row.key,
-        size=row.size_bytes,
-        token=row.token,
-        backend=row.backend,
-        namespace=row.namespace,
-        etag=row.etag,
-        version_id=row.version_id,
-        device=row.device,
-        inode=row.inode,
-        ctime_ns=row.ctime_ns,
-        provider_ref=row.provider_ref,
-    )
 
 
 def _receipt(row: OwnedStorageObject) -> CreationReceipt:

@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   batchDeleteModels,
   batchMoveModels,
+  batchRestoreModels,
   batchSetRevisionLabels,
   batchTagModels,
   listTrash,
@@ -111,6 +112,17 @@ describe("batchDeleteModels", () => {
     await batchDeleteModels([1, 2]);
 
     expectRequest("/api/v1/models/batch/delete", "POST");
+  });
+});
+
+describe("batchRestoreModels", () => {
+  it("brings several models back out", async () => {
+    respondWith({ succeeded_ids: [] });
+
+    await batchRestoreModels([1, 2]);
+
+    expectRequest("/api/v1/models/batch/restore", "POST");
+    expect(lastBody()).toEqual({ model_ids: [1, 2] });
   });
 });
 

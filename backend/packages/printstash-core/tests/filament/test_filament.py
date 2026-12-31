@@ -31,7 +31,12 @@ import math
 
 import pytest
 
-from printstash_core.filament import DEFAULT_DIAMETER_MM, density_for, mm_to_grams
+from printstash_core.filament import (
+    DEFAULT_DIAMETER_MM,
+    density_for,
+    mm_to_grams,
+    total_slicer_grams,
+)
 
 PLA_DENSITY = 1.24
 
@@ -139,3 +144,34 @@ class TestMmToGrams:
         assert mm_to_grams(1000, "ABS", density_g_cm3=density_g_cm3) == mm_to_grams(
             1000, "ABS"
         )
+
+
+class TestTotalSlicerGrams:
+    @pytest.mark.parametrize(
+        ("weights", "expected"),
+        [
+            pytest.param([12.5], 12.5, id="one-material"),
+            pytest.param([12.5, 0, 7.5], 20.0, id="several-materials"),
+            pytest.param([0], 0, id="measured-as-nothing"),
+        ],
+    )
+    def test_adds_up_every_material(
+        self, weights: list[float], expected: float
+    ) -> None:
+        assert total_slicer_grams(weights) == expected
+
+    @pytest.mark.parametrize(
+        "weights",
+        [
+            pytest.param([], id="no-materials"),
+            pytest.param([12.5, None], id="one-unknown"),
+            pytest.param([12.5, -1], id="one-negative"),
+            pytest.param([12.5, math.nan], id="one-not-a-number"),
+            pytest.param([12.5, math.inf], id="one-infinite"),
+            pytest.param([10**12], id="implausibly-heavy"),
+        ],
+    )
+    def test_reports_no_total_it_cannot_vouch_for(
+        self, weights: list[float | None]
+    ) -> None:
+        assert total_slicer_grams(weights) is None

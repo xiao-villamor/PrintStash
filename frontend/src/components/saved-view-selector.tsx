@@ -6,7 +6,7 @@ import { useLibraryStartup } from "@/lib/library-startup-context";
 import { useNavigationShell } from "@/lib/navigation-shell";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   BookmarkPlus,
@@ -85,26 +85,25 @@ export function SavedViewSelector({
   triggerVariant?: "outline" | "ghost";
   railTrigger?: boolean;
 }) {
-  useUiLocale();
+  const locale = useUiLocale();
   const { request: requestStartup } = useLibraryStartup();
   const pane = useCollectionsPane();
   const railExpanded = railTrigger && pane?.open && pane.mode === "views";
-  const { savedViewsRequested, consumeSavedViewsRequest, setSavedViewsOpen } = useNavigationShell();
-  const [localOpen, setLocalOpen] = useState(false);
-  const open = localOpen || (railTrigger && savedViewsRequested);
-  useEffect(() => {
-    if (!railTrigger || !savedViewsRequested) return;
-    requestStartup("saved-views");
-  }, [railTrigger, savedViewsRequested, requestStartup]);
-  useEffect(() => {
+  const { savedViewsMenu, requestSavedViews, closeSavedViews, setSavedViewsAvailable } =
+    useNavigationShell();
+  const [standaloneOpen, setStandaloneOpen] = useState(false);
+  const menu = railTrigger ? savedViewsMenu : null;
+  const sidebarAnchor = menu?.kind === "sidebar" ? menu.anchor : null;
+  const open = railTrigger ? menu !== null : standaloneOpen;
+  const compactActions = sidebarAnchor !== null && readState.status === "ready" && !views.length;
+  useLayoutEffect(() => {
     if (!railTrigger) return;
-    return () => consumeSavedViewsRequest();
-  }, [railTrigger, consumeSavedViewsRequest]);
+    setSavedViewsAvailable(true);
+    return () => setSavedViewsAvailable(false);
+  }, [railTrigger, setSavedViewsAvailable]);
   useEffect(() => {
-    if (!railTrigger) return;
-    setSavedViewsOpen(open);
-    return () => setSavedViewsOpen(false);
-  }, [railTrigger, open, setSavedViewsOpen]);
+    if (open) requestStartup("saved-views");
+  }, [open, requestStartup]);
   const [query, setQuery] = useState("");
   const [recentIds, setRecentIds] = useState<number[]>(readRecent);
   const [editing, setEditing] = useState<SavedViewRead | null>(null);
@@ -121,27 +120,25 @@ export function SavedViewSelector({
   const draftRevision = useRef(0);
   const confirmationRevision = useRef(0);
   const filtered = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
+    const needle = query.trim().toLocaleLowerCase(locale);
     const matches = needle
-      ? views.filter((view) => view.name.toLocaleLowerCase().includes(needle))
+      ? views.filter((view) => view.name.toLocaleLowerCase(locale).includes(needle))
       : views;
     return [...matches].sort((a, b) => {
       const aRecent = recentIds.indexOf(a.id);
       const bRecent = recentIds.indexOf(b.id);
       if (aRecent >= 0 || bRecent >= 0)
         return (aRecent < 0 ? 99 : aRecent) - (bRecent < 0 ? 99 : bRecent);
-      return a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name, locale);
     });
-  }, [query, recentIds, views]);
+  }, [locale, query, recentIds, views]);
   const active = views.find((view) => view.id === activeId);
 
   function setMenuOpen(next: boolean) {
-    if (next) requestStartup("saved-views");
-    setLocalOpen(next);
-    if (!next) {
-      if (railTrigger) consumeSavedViewsRequest();
-      setQuery("");
-    }
+    if (!railTrigger) setStandaloneOpen(next);
+    else if (next) requestSavedViews();
+    else closeSavedViews();
+    if (!next) setQuery("");
   }
 
   function choose(view: SavedViewRead) {
@@ -168,12 +165,17 @@ export function SavedViewSelector({
       <>
         <DropdownMenu
           portal
-          align={align}
+          align={sidebarAnchor ? "end" : align}
+          anchorElement={sidebarAnchor}
+          animate={!sidebarAnchor}
           open={open}
           onOpenChange={setMenuOpen}
           role="dialog"
           aria-label={uiText("Saved views")}
-          contentClassName="w-72 rounded-md border border-border bg-popover text-popover-foreground shadow-lg"
+          contentClassName={cn(
+            compactActions ? "w-52" : "w-72",
+            "rounded-md border border-border bg-popover text-popover-foreground shadow-lg",
+          )}
           trigger={
             <Button
               type="button"
@@ -184,26 +186,23 @@ export function SavedViewSelector({
               aria-haspopup={railTrigger && pane ? undefined : "dialog"}
               aria-label={railTrigger ? uiText("Saved views") : undefined}
               title={railTrigger ? uiText("Saved views") : undefined}
+              aria-pressed={railTrigger ? open : undefined}
               aria-expanded={railExpanded || open}
               aria-controls={railTrigger && pane ? "collections-pane" : undefined}
               onClick={() => {
-                if (railTrigger && pane) {
+                if (railTrigger && pane && menu?.kind !== "rail") {
                   if (railExpanded) pane.toggle();
                   else pane.showSavedViews();
                 } else setMenuOpen(!open);
               }}
               className={cn(
-                "max-w-44",
+                "max-w-56",
                 (open || railExpanded) && "bg-accent text-accent-foreground",
-                railTrigger &&
-                  (open || railExpanded) &&
-                  "relative before:absolute before:-left-1.5 before:bottom-[9px] before:top-[9px] before:w-[3px] before:bg-primary",
                 triggerClassName,
               )}
             >
               <Bookmark
                 className={cn("shrink-0", railTrigger ? "h-5 w-5" : "h-4 w-4")}
-                strokeWidth={railTrigger ? 1.6 : undefined}
                 aria-hidden
               />
               <span className={railTrigger ? "sr-only" : "truncate"}>
@@ -220,116 +219,120 @@ export function SavedViewSelector({
               {!railTrigger && (
                 <ChevronDown
                   aria-hidden
-                  className={cn("ml-auto h-3.5 w-3.5 shrink-0", open && "rotate-180")}
+                  className={cn("ml-auto h-4 w-4 shrink-0", open && "rotate-180")}
                 />
               )}
             </Button>
           }
         >
-          <div className="border-b border-border p-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                autoFocus
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={uiText("Find a saved view...")}
-                aria-label={uiText("Find a saved view")}
-                className="h-9 pl-8 focus-visible:ring-1 focus-visible:ring-offset-0"
-              />
-            </div>
-          </div>
-          <div className="max-h-64 overflow-y-auto p-1">
-            {readState.status === "loading" && (
-              <p role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
-                {uiText("savedView.loading")}
-              </p>
-            )}
-            {readState.status === "error" && (
-              <div role="alert" className="space-y-2 px-3 py-3 text-sm">
-                <p>{uiText("savedView.loadError")}</p>
-                <Button size="sm" variant="outline" onClick={readState.retry}>
-                  {uiText("savedView.retry")}
-                </Button>
+          {!compactActions && (
+            <div className="border-b border-border p-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  autoFocus
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={uiText("Find a saved view...")}
+                  aria-label={uiText("Find a saved view")}
+                  className="h-9 pl-8 focus-visible:ring-1 focus-visible:ring-offset-0"
+                />
               </div>
-            )}
-            {filtered.length ? (
-              filtered.map((view, index) => (
-                <div
-                  key={view.id}
-                  className="group flex items-center rounded hover:bg-popover-hover"
-                >
-                  <button
-                    type="button"
-                    onClick={() => choose(view)}
-                    className="flex min-w-0 flex-1 items-center gap-2 rounded px-2.5 py-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span className="min-w-0 flex-1 truncate">{view.name}</span>
-                    {!query && index < recentIds.length && recentIds.includes(view.id) && (
-                      <span className="font-mono text-3xs text-muted-foreground">
-                        {uiText("Recent")}
-                      </span>
-                    )}
-                    {view.id === activeId && <Check className="h-4 w-4 text-primary" />}
-                  </button>
-                  <div className="flex pr-1 opacity-70 group-hover:opacity-100">
-                    <button
-                      type="button"
-                      title={uiText("Update with current filters")}
-                      aria-label={uiText("Update {value1}", { value1: String(view.name) })}
-                      onClick={() => void run(() => onUpdate(view))}
-                      className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title={uiText("Rename")}
-                      aria-label={uiText("Rename {value1}", { value1: String(view.name) })}
-                      onClick={() => {
-                        draftRevision.current += 1;
-                        setEditing(view);
-                        setName(view.name);
-                        setMenuOpen(false);
-                      }}
-                      className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title={uiText("Duplicate")}
-                      aria-label={uiText("Duplicate {value1}", { value1: String(view.name) })}
-                      onClick={() => void run(() => onDuplicate(view))}
-                      className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title={uiText("Delete")}
-                      aria-label={uiText("Delete {value1}", { value1: String(view.name) })}
-                      onClick={() => {
-                        confirmationRevision.current += 1;
-                        setDeleting(view);
-                        setMenuOpen(false);
-                      }}
-                      className="rounded p-1.5 text-destructive hover:bg-destructive/10"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+            </div>
+          )}
+          {!compactActions && (
+            <div className="max-h-64 overflow-y-auto p-1">
+              {readState.status === "loading" && (
+                <p role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
+                  {uiText("savedView.loading")}
+                </p>
+              )}
+              {readState.status === "error" && (
+                <div role="alert" className="space-y-2 px-3 py-3 text-sm">
+                  <p>{uiText("savedView.loadError")}</p>
+                  <Button size="sm" variant="outline" onClick={readState.retry}>
+                    {uiText("savedView.retry")}
+                  </Button>
                 </div>
-              ))
-            ) : readState.status === "ready" ? (
-              <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                {views.length ? uiText("No matching views") : uiText("No saved views yet")}
-              </p>
-            ) : null}
-          </div>
-          <div className="border-t border-border p-1">
+              )}
+              {filtered.length ? (
+                filtered.map((view, index) => (
+                  <div
+                    key={view.id}
+                    className="group flex items-center rounded hover:bg-popover-hover"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => choose(view)}
+                      className="flex min-w-0 flex-1 items-center gap-2 rounded px-2.5 py-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <span className="min-w-0 flex-1 truncate">{view.name}</span>
+                      {!query && index < recentIds.length && recentIds.includes(view.id) && (
+                        <span className="text-xs text-muted-foreground">{uiText("Recent")}</span>
+                      )}
+                      {view.id === activeId && <Check className="h-4 w-4 text-primary" />}
+                    </button>
+                    <div className="flex pr-1 opacity-70 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        title={uiText("Update with current filters")}
+                        aria-label={uiText("Update {value1}", { value1: String(view.name) })}
+                        onClick={() => void run(() => onUpdate(view))}
+                        className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <RefreshCw className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title={uiText("Rename")}
+                        aria-label={uiText("Rename {value1}", { value1: String(view.name) })}
+                        onClick={() => {
+                          draftRevision.current += 1;
+                          setEditing(view);
+                          setName(view.name);
+                          setMenuOpen(false);
+                        }}
+                        className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title={uiText("Duplicate")}
+                        aria-label={uiText("Duplicate {value1}", { value1: String(view.name) })}
+                        onClick={() => void run(() => onDuplicate(view))}
+                        className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <Copy className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title={uiText("Delete")}
+                        aria-label={uiText("Delete {value1}", { value1: String(view.name) })}
+                        onClick={() => {
+                          confirmationRevision.current += 1;
+                          setDeleting(view);
+                          setMenuOpen(false);
+                        }}
+                        className="rounded p-1.5 text-destructive hover:bg-destructive/10"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              ) : readState.status === "ready" ? (
+                <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+                  {views.length ? uiText("No matching views") : uiText("No saved views yet")}
+                </p>
+              ) : null}
+            </div>
+          )}
+          <div className={cn("p-1", !compactActions && "border-t border-border")}>
             <button
+              key={compactActions ? "compact" : "full"}
               type="button"
+              autoFocus={compactActions}
               disabled={readState.status !== "ready"}
               onClick={() => {
                 setMenuOpen(false);
@@ -363,8 +366,8 @@ export function SavedViewSelector({
             }}
             className="space-y-4"
           >
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-foreground">{uiText("View name")}</span>
+            <label className="field-label">
+              <span>{uiText("View name")}</span>
               <Input
                 ref={nameInput}
                 value={name}

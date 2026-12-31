@@ -1,9 +1,18 @@
-import { Fragment, useEffect, useRef, type MouseEvent, type ReactNode, type Ref } from "react";
-import { Box, ChevronLeft, ChevronRight, FileText, Images } from "lucide-react";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { Box, ChevronLeft, ChevronRight, FileText, Images, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import { LibraryPreviewPlaceholder } from "@/components/library-card-placeholder";
+import { usePreviewPreferences } from "@/lib/preview-preferences";
 import { keepOffCard } from "@/lib/card-overlay";
 import { previewTransferPolicy, type PreviewSelection } from "@/lib/use-model-previews";
 import { useModelPreviewCard, type PreviewCard } from "@/lib/use-model-preview-card";
@@ -32,7 +41,9 @@ function previewLabel(state: PreviewCard, id: PreviewSelection) {
         state.views.find((image) => image.url === state.previews.large_cover_url))
       : state.views.find((image) => image.id === id);
   let label: string | undefined;
-  if (view?.role === "archive") {
+  if (view?.role === "source") {
+    label = uiText("modelPreview.photo");
+  } else if (view?.role === "archive") {
     label =
       view.plate !== null
         ? uiText("Plate {value1}", { value1: String(view.plate) })
@@ -61,7 +72,7 @@ function PreviewImage({
   imageClassName,
   placeholder = (
     <div className="flex h-full w-full items-center justify-center">
-      <FileText className="h-10 w-10 text-muted-foreground/40" />
+      <FileText className="h-5 w-5 text-muted-foreground/40" />
     </div>
   ),
   loadingPlaceholder,
@@ -109,7 +120,7 @@ function ViewIndicator({ state, className }: { state: PreviewCard; className?: s
   return (
     <div
       className={cn(
-        "pointer-events-none flex min-w-0 items-center gap-2 bg-card px-2 py-1 text-2xs text-card-foreground dark:bg-card/75",
+        "pointer-events-none flex min-w-0 items-center gap-2 rounded-md bg-card px-2 py-1 text-xs text-card-foreground dark:bg-card/75",
         className,
       )}
       aria-live="polite"
@@ -148,6 +159,7 @@ export function ModelPreviewFrame({
       data-model-preview={name}
       data-image-kind={state.imageKind}
       onPointerEnter={state.enter}
+      onPointerMove={state.enter}
       onPointerLeave={state.leave}
     >
       <PreviewImage
@@ -187,19 +199,13 @@ function PreviewArrows({ state, size }: { state: PreviewCard; size: "card" | "ga
             <Button
               key={index}
               {...keepOffCard}
-              variant={size === "card" && state.imageKind === "render" ? "ghost" : "outline"}
+              variant="ghost"
               size="icon"
               data-side={index === 0 ? "previous" : "next"}
               className={cn(
                 "library-preview-arrow pointer-events-auto absolute top-1/2 -translate-y-1/2",
-                size === "card"
-                  ? cn(
-                      "h-8 w-6",
-                      state.imageKind === "render" &&
-                        "text-foreground hover:bg-card hover:text-card-foreground focus-visible:bg-card focus-visible:text-card-foreground",
-                    )
-                  : "h-11 w-8",
-                "dark:bg-card/75 dark:text-card-foreground dark:hover:bg-card/90 dark:focus-visible:bg-card/90",
+                "bg-card text-card-foreground shadow-md hover:bg-muted hover:text-foreground focus-visible:bg-card dark:bg-card/90 dark:hover:bg-card dark:focus-visible:bg-card",
+                size === "card" ? " w-6" : "h-11 w-8",
                 index === 0
                   ? size === "card"
                     ? "left-1"
@@ -210,8 +216,8 @@ function PreviewArrows({ state, size }: { state: PreviewCard; size: "card" | "ga
               )}
               aria-label={uiText(index === 0 ? "modelPreview.previous" : "modelPreview.next")}
               title={previewLabel(state, view.id)}
-              onPointerEnter={() => {
-                state.enter();
+              onPointerEnter={(event) => {
+                state.enter(event);
                 preview.prioritize(view);
               }}
               onPointerLeave={state.leave}
@@ -222,9 +228,9 @@ function PreviewArrows({ state, size }: { state: PreviewCard; size: "card" | "ga
               }}
             >
               {index === 0 ? (
-                <ChevronLeft className={iconClass} strokeWidth={1.5} />
+                <ChevronLeft className={iconClass} />
               ) : (
-                <ChevronRight className={iconClass} strokeWidth={1.5} />
+                <ChevronRight className={iconClass} />
               )}
             </Button>
           ),
@@ -237,19 +243,27 @@ function PreviewArrows({ state, size }: { state: PreviewCard; size: "card" | "ga
 export function ModelPreviewControls({
   name,
   state,
+  onRecreate,
   children,
 }: {
   name: string;
   state: PreviewCard;
+  /** Asks for new views when the published ones cannot be shown. */
+  onRecreate?: () => void;
   children: ReactNode;
 }) {
   useUiLocale();
+  const { showCardPreviewLabel } = usePreviewPreferences();
   const { preview, views } = state;
   const { navigationViews } = preview;
   const shown = state.view?.id ?? "cover";
   const viewLabel = previewLabel(state, shown);
   const viewIndex = navigationViews.findIndex((view) => view.id === shown);
   const showPosition = navigationViews.length >= 2 && viewIndex >= 0;
+  // A grid mounts a card per Model as it scrolls, and few galleries are ever
+  // opened: the dialog mounts on first open, then stays so it can close.
+  const [galleryUsed, setGalleryUsed] = useState(false);
+  if (state.open && !galleryUsed) setGalleryUsed(true);
   return (
     <>
       <div
@@ -265,17 +279,19 @@ export function ModelPreviewControls({
             <PreviewArrows state={state} size="card" />
           </div>
         )}
-        {(navigationViews.length >= 2 || state.previews.large_cover_url) && (
+        {(navigationViews.length >= 2 ||
+          state.previews.large_cover_url ||
+          state.previews.source_images?.length === 1) && (
           <div className="library-preview-reveal absolute bottom-1.5 left-1.5">
             <Button
               {...keepOffCard}
               variant="outline"
               size="xs"
-              className="library-preview-views pointer-events-auto h-6 px-1.5 py-0 text-2xs dark:bg-card/75 dark:hover:bg-card/90 dark:focus-visible:bg-card/90"
+              className="library-preview-views pointer-events-auto border-input bg-card px-1.5 py-0 text-xs shadow-md hover:bg-card focus-visible:bg-card"
               aria-label={uiText("modelPreview.gallery")}
               title={
-                views.length >= 2
-                  ? uiText("modelPreview.views", { count: views.length })
+                navigationViews.length >= 2
+                  ? uiText("modelPreview.views", { count: navigationViews.length })
                   : uiText("modelPreview.gallery")
               }
               onPointerEnter={state.enter}
@@ -285,13 +301,19 @@ export function ModelPreviewControls({
                 state.setOpen(true);
               }}
             >
-              <span className={showPosition ? "library-preview-view-label" : undefined}>
-                {viewLabel}
-              </span>
-              {showPosition && (
-                <span className="font-mono">
-                  {viewIndex + 1}/{navigationViews.length}
-                </span>
+              {showCardPreviewLabel ? (
+                <>
+                  <span className={showPosition ? "library-preview-view-label" : undefined}>
+                    {viewLabel}
+                  </span>
+                  {showPosition && (
+                    <span className="font-mono">
+                      {viewIndex + 1}/{navigationViews.length}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <Images className="size-4" aria-hidden />
               )}
             </Button>
           </div>
@@ -304,29 +326,37 @@ export function ModelPreviewControls({
           <Button
             {...keepOffCard}
             variant="outline"
-            className="pointer-events-auto absolute right-1 top-1 h-11"
+            size="icon-sm"
+            className="pointer-events-auto absolute right-1.5 top-1.5 w-8 border-input bg-card shadow-md"
+            aria-label={uiText("modelPreview.retry")}
+            title={uiText("modelPreview.retry")}
             onClick={(event) => {
               stop(event);
+              // Regenerating camera views cannot repair a captured photo.
+              if (!views.some((view) => view.id === preview.selected && view.role === "source"))
+                void onRecreate?.();
               preview.retry();
             }}
           >
-            {uiText("modelPreview.retry")}
+            <RefreshCw className="h-4 w-4" aria-hidden />
           </Button>
         )}
       </div>
-      <Modal
-        open={state.open}
-        title={uiText("modelPreview.gallery")}
-        description={
-          navigationViews.length >= 2
-            ? `${name} · ${uiText("modelPreview.views", { count: navigationViews.length })}`
-            : name
-        }
-        onClose={() => state.setOpen(false)}
-        className="max-w-6xl"
-      >
-        <ModelPreviewGallery name={name} cover={state.cover} previews={state.previews} />
-      </Modal>
+      {galleryUsed && (
+        <Modal
+          open={state.open}
+          title={uiText("modelPreview.gallery")}
+          description={
+            navigationViews.length >= 2
+              ? `${name} · ${uiText("modelPreview.views", { count: navigationViews.length })}`
+              : name
+          }
+          onClose={() => state.setOpen(false)}
+          className="max-w-6xl"
+        >
+          <ModelPreviewGallery name={name} cover={state.cover} previews={state.previews} />
+        </Modal>
+      )}
     </>
   );
 }
@@ -363,11 +393,15 @@ export function InspectorPreviewImages({
         )}
         loadingPlaceholder={<LibraryPreviewPlaceholder />}
       />
-      {state.preview.navigationViews.length >= 2 && <PreviewArrows state={state} size="gallery" />}
-      <ViewIndicator
-        state={state}
-        className="absolute bottom-2 left-1/2 max-w-full -translate-x-1/2 border border-border"
-      />
+      {state.preview.navigationViews.length >= 2 && (
+        <>
+          <PreviewArrows state={state} size="gallery" />
+          <ViewIndicator
+            state={state}
+            className="absolute bottom-2 left-1/2 max-w-full -translate-x-1/2 rounded-md border border-border"
+          />
+        </>
+      )}
       {state.preview.failed && (
         <Button
           variant="outline"
@@ -433,7 +467,7 @@ export function ModelPreviewGallery({
         {preview.navigationViews.length >= 2 && <PreviewArrows state={state} size="gallery" />}
         <ViewIndicator
           state={state}
-          className="absolute bottom-3 left-1/2 max-w-[calc(100%-6rem)] -translate-x-1/2 border border-border"
+          className="absolute bottom-3 left-1/2 max-w-[calc(100%-6rem)] -translate-x-1/2 rounded-md border border-border"
         />
         {preview.failed && (
           <Button variant="outline" className="absolute left-2 top-2" onClick={preview.retry}>
@@ -459,14 +493,16 @@ export function ModelPreviewGallery({
                 view.id === "cover"
                   ? (previews.large_cover_thumbnail_url ??
                     (previews.large_cover_view ? undefined : cover))
-                  : view.role === "archive"
-                    ? undefined
-                    : view.thumbnail_url;
+                  : "thumbnail_url" in view
+                    ? view.thumbnail_url
+                    : undefined;
               const path =
                 thumbnail ??
                 (previewTransferPolicy().neighbor || preview.selected === view.id
                   ? view.url
                   : null);
+              const savedImage =
+                view.id !== "cover" && (view.role === "archive" || view.role === "source");
               const selected = preview.selected === view.id;
               const label = previewLabel(state, view.id);
               return (
@@ -480,7 +516,7 @@ export function ModelPreviewGallery({
                     aria-label={label}
                     title={label}
                     className={cn(
-                      "model-preview-gallery-tile flex w-24 shrink-0 flex-col gap-1 border p-1 text-left transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "model-preview-gallery-tile flex w-24 shrink-0 flex-col gap-1 rounded-md border p-1 text-left transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       selected
                         ? "border-foreground/40 bg-accent text-accent-foreground"
                         : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -492,23 +528,19 @@ export function ModelPreviewGallery({
                     <ProtectedThumbnail
                       path={path}
                       alt=""
-                      eager
+                      eager={view.id === "cover" || view.role !== "source"}
                       fade
-                      priority={
-                        view.id !== "cover" && view.role === "archive" ? "background" : "intent"
-                      }
+                      priority={savedImage ? "background" : "intent"}
                       placeholder={<Images className="h-6 w-6 text-muted-foreground" />}
                       loadingPlaceholder={<LibraryPreviewPlaceholder />}
                       className="flex h-16 w-full items-center justify-center overflow-hidden bg-muted"
                       imageClassName={cn(
                         "h-full w-full",
-                        view.id !== "cover" && view.role === "archive"
-                          ? "object-cover"
-                          : "object-contain",
+                        savedImage ? "object-cover" : "object-contain",
                         imageKind === "slicer_render" && "dark:bg-preview-image-matte",
                       )}
                     />
-                    <span className="block w-full truncate text-2xs">{label}</span>
+                    <span className="block w-full truncate text-xs">{label}</span>
                   </button>
                 </Fragment>
               );

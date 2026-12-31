@@ -9,10 +9,13 @@ import pytest
 from app.modules.media.mesh_telemetry import (
     MeshPhase,
     NativeFallback,
+    NativePreflight,
+    NativeRenderState,
     PhaseOutcome,
     PhaseRecorder,
     PhaseStats,
     ReaderChoice,
+    RendererStats,
     SupervisionStats,
     ThreeMFReader,
     WorkerExitCause,
@@ -46,7 +49,7 @@ class TestPhaseStats:
         stage = {**asdict(stats), field: invalid}
 
         with pytest.raises(ValueError, match="invalid phase counter|Out of range"):
-            decode_phase_stats({"version": 2, "stages": [stage]})
+            decode_phase_stats({"version": 3, "stages": [stage]})
 
     @pytest.mark.parametrize(
         ("field", "value"),
@@ -58,27 +61,27 @@ class TestPhaseStats:
     ) -> None:
         with pytest.raises(ValueError, match="not a valid"):
             decode_phase_stats(
-                {"version": 2, "stages": [{**asdict(stats), field: value}]}
+                {"version": 3, "stages": [{**asdict(stats), field: value}]}
             )
 
     def test_rejects_duplicate_stage(self, stats: PhaseStats) -> None:
         with pytest.raises(ValueError, match="duplicate phase stats"):
-            decode_phase_stats({"version": 2, "stages": [asdict(stats), asdict(stats)]})
+            decode_phase_stats({"version": 3, "stages": [asdict(stats), asdict(stats)]})
 
     def test_rejects_unbounded_stage_count(self, stats: PhaseStats) -> None:
         with pytest.raises(ValueError, match="invalid phase stats count"):
             decode_phase_stats(
-                {"version": 2, "stages": [asdict(stats)] * (len(MeshPhase) + 1)}
+                {"version": 3, "stages": [asdict(stats)] * (len(MeshPhase) + 1)}
             )
 
     def test_rejects_oversized_stats(self, stats: PhaseStats) -> None:
         with pytest.raises(ValueError, match="phase stats too large"):
             decode_phase_stats(
-                {"version": 2, "stages": [{**asdict(stats), "phase": "x" * 4096}]}
+                {"version": 3, "stages": [{**asdict(stats), "phase": "x" * 4096}]}
             )
 
     @pytest.mark.parametrize(
-        "version", [1, 3, True, "2"], ids=["old", "future", "boolean", "string"]
+        "version", [2, 4, True, "3"], ids=["old", "future", "boolean", "string"]
     )
     def test_rejects_unsupported_version(self, version: object) -> None:
         with pytest.raises(ValueError, match="unsupported phase stats version"):
@@ -86,15 +89,15 @@ class TestPhaseStats:
 
     def test_rejects_missing_stage_fields(self) -> None:
         with pytest.raises(ValueError, match="invalid phase stats fields"):
-            decode_phase_stats({"version": 2, "stages": [{}]})
+            decode_phase_stats({"version": 3, "stages": [{}]})
 
     @pytest.mark.parametrize(
         "payload",
         [
             None,
             {},
-            {"version": 2, "stages": {}},
-            {"version": 2, "stages": [], "extra": 1},
+            {"version": 3, "stages": {}},
+            {"version": 3, "stages": [], "extra": 1},
         ],
         ids=["absent", "empty", "wrong-stage-type", "extra-field"],
     )
@@ -107,10 +110,11 @@ class TestReaderChoice:
     @pytest.mark.parametrize(
         "choice",
         [
-            ReaderChoice(ThreeMFReader.LIB3MF),
+            ReaderChoice(ThreeMFReader.LIB3MF, preflight=NativePreflight.WORKER),
+            ReaderChoice(ThreeMFReader.LIB3MF, preflight=NativePreflight.ADMISSION),
             ReaderChoice(ThreeMFReader.XML, NativeFallback.MIXED_UNITS),
         ],
-        ids=["lib3mf", "xml-fallback"],
+        ids=["lib3mf-worker-preflight", "lib3mf-admitted-preflight", "xml-fallback"],
     )
     def test_round_trips_on_the_load_stage(
         self, stats: PhaseStats, choice: ReaderChoice
@@ -133,7 +137,24 @@ class TestReaderChoice:
         self, reader: ThreeMFReader, fallback: NativeFallback | None
     ) -> None:
         with pytest.raises(ValueError, match="exactly one fallback reason"):
-            ReaderChoice(reader, fallback)
+            ReaderChoice(reader, fallback, NativePreflight.WORKER)
+
+    @pytest.mark.parametrize(
+        ("reader", "fallback", "preflight"),
+        [
+            (ThreeMFReader.LIB3MF, None, None),
+            (ThreeMFReader.XML, NativeFallback.NOT_OPC, NativePreflight.ADMISSION),
+        ],
+        ids=["lib3mf-without-preflight", "xml-with-preflight"],
+    )
+    def test_refuses_a_preflight_that_does_not_match_the_reader(
+        self,
+        reader: ThreeMFReader,
+        fallback: NativeFallback | None,
+        preflight: NativePreflight | None,
+    ) -> None:
+        with pytest.raises(ValueError, match="only a lib3mf read names its preflight"):
+            ReaderChoice(reader, fallback, preflight)
 
     def test_refuses_a_reader_on_another_stage(self) -> None:
         with pytest.raises(ValueError, match="only the load stage"):
@@ -144,18 +165,27 @@ class TestReaderChoice:
                 None,
                 None,
                 PhaseOutcome.COMPLETED,
-                ReaderChoice(ThreeMFReader.LIB3MF),
+                ReaderChoice(ThreeMFReader.LIB3MF, preflight=NativePreflight.WORKER),
             )
 
     @pytest.mark.parametrize(
         "reader",
         [
-            {"reader": "xml", "fallback": None},
-            {"reader": "xml", "fallback": "/private/path"},
-            {"reader": "invented", "fallback": None},
-            {"reader": "lib3mf"},
+            {"reader": "xml", "fallback": None, "preflight": None},
+            {"reader": "xml", "fallback": "/private/path", "preflight": None},
+            {"reader": "invented", "fallback": None, "preflight": None},
+            {"reader": "lib3mf", "fallback": None},
+            {"reader": "lib3mf", "fallback": None, "preflight": None},
+            {"reader": "lib3mf", "fallback": None, "preflight": "client"},
         ],
-        ids=["xml-without-reason", "unknown-reason", "unknown-reader", "missing"],
+        ids=[
+            "xml-without-reason",
+            "unknown-reason",
+            "unknown-reader",
+            "missing",
+            "lib3mf-without-preflight",
+            "unknown-preflight",
+        ],
     )
     def test_decoding_refuses_an_invalid_reader(
         self, stats: PhaseStats, reader: object
@@ -163,7 +193,83 @@ class TestReaderChoice:
         stage = {**asdict(stats), "reader": reader}
 
         with pytest.raises(ValueError):
-            decode_phase_stats({"version": 2, "stages": [stage]})
+            decode_phase_stats({"version": 3, "stages": [stage]})
+
+
+def _renderer(**changes: object) -> RendererStats:
+    fields: dict[str, object] = {
+        "state": NativeRenderState.NATIVE,
+        "raster_native": 3,
+        "raster_reference": 0,
+        "grid_native": 1,
+        "grid_reference": 0,
+        "shade_native_blocks": 9,
+        "shade_numpy_blocks": 0,
+        "shader_checks": 0,
+        "shader_check_ns": 0,
+        "shader_cache_hits": 3,
+        "inherited_shader_hits": 3,
+        "prior_import_ns": 400_000,
+        "prior_shader_check_ns": 77_000_000,
+    }
+    fields.update(changes)
+    return RendererStats(**fields)  # type: ignore[arg-type]
+
+
+class TestRendererStats:
+    def test_round_trips_with_the_render_stage(self) -> None:
+        stage = PhaseStats(
+            MeshPhase.RENDER,
+            9,
+            None,
+            2048,
+            None,
+            PhaseOutcome.COMPLETED,
+            renderer=_renderer(),
+        )
+
+        assert decode_phase_stats(encode_phase_stats((stage,))) == (stage,)
+
+    def test_only_the_render_stage_records_a_renderer(self) -> None:
+        with pytest.raises(ValueError, match="only the render stage"):
+            PhaseStats(
+                MeshPhase.LOAD,
+                1,
+                None,
+                None,
+                None,
+                PhaseOutcome.COMPLETED,
+                renderer=_renderer(),
+            )
+
+    @pytest.mark.parametrize(
+        "renderer",
+        [
+            {**asdict(_renderer()), "state": "gpu"},
+            {**asdict(_renderer()), "raster_native": -1},
+            {**asdict(_renderer()), "extra": 1},
+            {k: v for k, v in asdict(_renderer()).items() if k != "shader_checks"},
+            "native",
+        ],
+        ids=["unknown-state", "negative", "extra-field", "missing-field", "scalar"],
+    )
+    def test_decoding_refuses_an_invalid_renderer(self, renderer: object) -> None:
+        stage = asdict(
+            PhaseStats(MeshPhase.RENDER, 1, None, None, None, PhaseOutcome.COMPLETED)
+        )
+        stage["renderer"] = renderer
+
+        with pytest.raises(ValueError):
+            decode_phase_stats({"version": 3, "stages": [stage]})
+
+    def test_a_repeated_render_keeps_its_renderer(self) -> None:
+        recorder = PhaseRecorder()
+        recorder.start(MeshPhase.RENDER)
+        recorder.finish(renderer=_renderer())
+        recorder.start(MeshPhase.RENDER)
+        recorder.finish()
+
+        assert recorder.snapshot()[0].renderer == _renderer()
 
 
 class TestPhaseRecorder:

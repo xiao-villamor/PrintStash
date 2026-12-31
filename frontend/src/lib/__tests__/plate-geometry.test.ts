@@ -6,6 +6,7 @@
  * it. Keeping a triangle of another plate shows parts that print elsewhere,
  * and dropping one of this plate's hides a part the user is about to print.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import { geometryDimensions, trianglesOnPlate, type TriangleArrays } from "../plate-geometry";

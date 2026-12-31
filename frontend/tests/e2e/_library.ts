@@ -28,3 +28,24 @@ export async function settleLibraryRead(page: Page, content: Locator): Promise<v
   if (await refresh.isVisible()) await refreshLibrary(page);
   await expect(content).toBeVisible();
 }
+
+/**
+ * Rows are measured on the frames after they mount and move what follows them.
+ * Return the entry's top once it and the scroll position hold for three frames,
+ * so the test reads the same position the Library captures next.
+ */
+export async function settledTop(entry: Locator): Promise<number> {
+  return entry.evaluate(async (node) => {
+    const main = node.closest("main");
+    if (!main) throw new Error("Library entry outside main");
+    let settled = 0;
+    let last = "";
+    while (settled < 3) {
+      await new Promise(requestAnimationFrame);
+      const now = `${main.scrollTop}:${node.getBoundingClientRect().top}`;
+      settled = now === last ? settled + 1 : 0;
+      last = now;
+    }
+    return node.getBoundingClientRect().top;
+  });
+}

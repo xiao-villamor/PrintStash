@@ -10,12 +10,20 @@ import {
   putModelSourceCover,
 } from "@/lib/api/provenance";
 import { onAuthChange } from "@/lib/auth-store";
-import { ApiError } from "@/lib/errors";
+import { ApiError, isUnknownOutcome } from "@/lib/errors";
+import {
+  libraryChanged,
+  libraryWrite,
+  savedEntry,
+  type LibraryChange,
+} from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion } from "@/lib/session-transport";
 import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
+import type { EditingBase } from "@/types/editing";
 import type { ModelProvenancePatch, ModelProvenanceRead, ModelRead } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 export const sourceApi = {
   getProvenance: getModelProvenance,
@@ -62,31 +70,31 @@ function readDenied(error: Error | null): boolean {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);
 }
 
+function sourceEdit(id: number, from: EditingBase) {
+  return (base: EditingBase): LibraryChange => ({ kind: "source", id, from, base });
+}
+
 /** One Source snapshot; command text/files remain local until an acknowledged write. */
 export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
   const client = useQueryClient();
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);
-  const mounted = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const working = useRef(false);
   const reviewRequest = useRef<AbortController | null>(null);
   const [state, setState] = useState<EditingState>({ phase: "idle" });
   const [reviewing, setReviewing] = useState(false);
-  const [denied, setDenied] = useState(false);
+  const [denial, setDenial] = useState<Error | null>(null);
   const [editDenied, setEditDenied] = useState(false);
   const active = session === currentSession;
   const query = useQuery({ ...provenanceOptions(id, api.getProvenance), enabled: active });
-  const isCurrent = useCallback(
-    () => mounted.current && session === getSessionVersion(),
-    [session],
-  );
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  const isCurrent = useCallback(() => lifecycle.isCurrent(session), [lifecycle, session]);
+  useEffect(
+    () => () => {
       reviewRequest.current?.abort();
-    };
-  }, []);
+    },
+    [],
+  );
 
   const observedSourceEpoch = query.data?.edit_epoch ?? null;
   const observedModelEpoch =
@@ -119,8 +127,12 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
       !acceptsEditingSnapshot(current, next, observedModelEpoch)
     )
       throw new Error("Editing history changed during publication");
-    client.setQueryData<ModelRead>(queryKeys.model(id), (current) =>
-      acceptsEditingSnapshot(current, next, observedModelEpoch) ? next : current,
+    if (!acceptsEditingSnapshot(current, next, observedModelEpoch)) return;
+    client.setQueryData<ModelRead>(queryKeys.model(id), next);
+    void libraryChanged(
+      client,
+      { kind: "entry", entry: "model", id, before: current, after: next },
+      session,
     );
   }
 
@@ -138,9 +150,15 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
     const { command, base } = pending;
     try {
       if (command.kind === "override") {
-        await publish(await api.patchProvenance(id, command.sourceId, command.payload, base));
+        await publish(
+          await libraryWrite(client, sourceEdit(id, base), () =>
+            api.patchProvenance(id, command.sourceId, command.payload, base),
+          ),
+        );
       } else if (command.kind === "apply") {
-        const next = await api.updateModel(id, command.payload, base);
+        const next = await libraryWrite(client, savedEntry(client, "model"), () =>
+          api.updateModel(id, command.payload, base),
+        );
         if (
           next.id !== id ||
           !Number.isSafeInteger(next.edit_version) ||
@@ -150,10 +168,11 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
         await publishModel(next);
         await publish({ ...base, edit_version: next.edit_version });
       } else {
-        const receipt =
+        const receipt = await libraryWrite(client, sourceEdit(id, base), () =>
           command.kind === "upload"
-            ? await api.putCover(id, command.sourceId, command.file, base)
-            : await api.deleteCover(id, command.sourceId, base);
+            ? api.putCover(id, command.sourceId, command.file, base)
+            : api.deleteCover(id, command.sourceId, base),
+        );
         await publish({
           ...base,
           edit_version: receipt.edit_version,
@@ -173,11 +192,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
     } catch (error) {
       if (!isCurrent()) return;
       const conflict = error instanceof ApiError && error.status === 412;
-      const unknownOutcome =
-        !(error instanceof ApiError) ||
-        error.status === 0 ||
-        error.status === 408 ||
-        error.status >= 500;
+      const unknownOutcome = isUnknownOutcome(error);
       if (conflict || unknownOutcome)
         setState({
           phase: "blocked",
@@ -188,7 +203,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
       else {
         setState({ phase: "idle" });
         if (error instanceof Error && readDenied(error)) {
-          setDenied(true);
+          setDenial(error);
           setEditDenied(true);
         }
         toast.error(error);
@@ -199,7 +214,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
   }
 
   function submit(command: SourceCommand, base: ModelProvenanceRead, finish: () => void) {
-    if (state.phase !== "idle" || editDenied || denied) return;
+    if (state.phase !== "idle" || editDenied || denial) return;
     void execute({ command, base, finish });
   }
 
@@ -225,7 +240,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
         toast.error(uiText("source.reviewChanged"));
         return;
       }
-      setDenied(false);
+      setDenial(null);
       const command = state.pending.command;
       const sourceMissing =
         command.kind !== "apply" &&
@@ -246,7 +261,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
       });
     } catch (error) {
       if (!isCurrent() || controller.signal.aborted) return;
-      if (error instanceof Error && readDenied(error)) setDenied(true);
+      if (error instanceof Error && readDenied(error)) setDenial(error);
       else toast.error(error);
     } finally {
       controller.abort();
@@ -256,7 +271,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
   }
 
   function retry() {
-    if (state.phase !== "blocked" || !state.reviewed || editDenied || denied || reviewing) return;
+    if (state.phase !== "blocked" || !state.reviewed || editDenied || denial || reviewing) return;
     void execute({ ...state.pending, base: state.reviewed.provenance });
   }
 
@@ -285,7 +300,8 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
     state,
     reviewing,
     editDenied,
-    denied: denied || readDenied(query.error),
+    denied: denial !== null || readDenied(query.error),
+    readError: denial ?? query.error,
     submit,
     review,
     retry,
@@ -293,7 +309,7 @@ export function useSourceEditing(id: number, api: SourceApi = sourceApi) {
     retryRead: () => {
       if (isCurrent())
         void query.refetch().then((result) => {
-          if (isCurrent() && result.isSuccess) setDenied(false);
+          if (isCurrent() && result.isSuccess) setDenial(null);
         });
     },
   };

@@ -1,11 +1,15 @@
 import { NO_PREVIEWS } from "@/types/previews";
+import type { CardRevision } from "@/types/library-browse";
 import type { SlicerProfileRead } from "@/types/slicer-profiles";
 import type { ComputeStatus } from "@/types/system";
 import type { GcPlan } from "@/lib/api/gc";
-import type { TrashedModelRead, TrashedMultipartModelRead } from "@/types";
+import type { TrashedCollectionRead, TrashedModelRead, TrashedMultipartModelRead } from "@/types";
 import type { VolumeMeasurement } from "@/types/models";
 import type { ArtifactCacheRead } from "@/lib/api/artifact-cache";
 import type { MeshWorkersRead } from "@/lib/api/mesh-workers";
+import type { DiscoveredPrinter, PrinterDiscovery } from "@/lib/api/printer-discovery";
+import type { LibrarySelectionPage } from "@/types/library-browse";
+import type { PrintableModel, PrintablePage } from "@/types/printable";
 /**
  * Builders for API-shaped objects — the frontend's arrange step.
  *
@@ -48,6 +52,7 @@ import type {
   CollectionPage,
   CollectionRead,
   DerivativeRead,
+  MaterialSlotRead,
   ExternalLibrary,
   FilePlate,
   JobStatus,
@@ -83,7 +88,7 @@ export function printerAccess(override?: Partial<PrinterAccess>): PrinterAccess 
 }
 
 /**
- * Every capability enabled, at `stable` support.
+ * Every capability enabled.
  *
  * The UI disables controls from this block, so a test asserting a control is
  * *absent* has to turn the matching capability off rather than trust a default —
@@ -101,7 +106,8 @@ export function printerCapabilities(override?: Partial<PrinterCapabilities>): Pr
     can_list_files: true,
     can_send_gcode: true,
     can_measure_consumption: true,
-    support_level: "stable",
+    can_import_history: true,
+    controls: ["light", "speed_profile"],
     support_notes: [],
     unsupported_actions: [],
     accepted_print_formats: ["gcode_text"],
@@ -114,7 +120,6 @@ export function aPrinterDiagnostics(override?: Partial<PrinterDiagnostics>): Pri
   return {
     printer_id: 4,
     provider: "moonraker",
-    support_level: "stable",
     capabilities: printerCapabilities(),
     unsupported_actions: [],
     notes: [],
@@ -124,7 +129,50 @@ export function aPrinterDiagnostics(override?: Partial<PrinterDiagnostics>): Pri
   };
 }
 
+/** A Spoolman connection that is on and reachable. */
+export function aSpoolmanStatus(
+  override: Partial<import("@/types").SpoolmanStatus> = {},
+): import("@/types").SpoolmanStatus {
+  return {
+    edit_epoch: "a".repeat(32),
+    edit_version: 1,
+    enabled: true,
+    base_url: "http://spoolman.test:7912",
+    has_api_key: false,
+    write_enabled: false,
+    write_force: false,
+    connected: true,
+    version: "0.18.0",
+    error: null,
+    http_status: null,
+    native_hook_detected: false,
+    ...override,
+  };
+}
+
+/** One spool in the Spoolman inventory. */
+export function aSpool(
+  override: Partial<import("@/types").SpoolRead> = {},
+): import("@/types").SpoolRead {
+  return {
+    id: 12,
+    filament_id: 4,
+    name: null,
+    filament_name: "PLA Red",
+    vendor_name: "Prusament",
+    material: "PLA",
+    color_hex: "#FF0000",
+    cost_per_kg: null,
+    remaining_weight: 800,
+    used_weight: 200,
+    archived: false,
+    location: null,
+    ...override,
+  };
+}
+
 /** A reachable Moonraker printer the caller may fully operate. */
+
 export function aPrinter(override?: Partial<PrinterRead>): PrinterRead {
   return {
     ...anEditingBase(),
@@ -139,6 +187,9 @@ export function aPrinter(override?: Partial<PrinterRead>): PrinterRead {
     has_prusalink_api_key: false,
     has_elegoo_centauri_access_code: false,
     has_octoprint_api_key: false,
+    has_duet_password: false,
+    has_raise3d_password: false,
+    has_flashforge_check_code: false,
     has_api_key: false,
     capabilities: printerCapabilities(),
     access: printerAccess(),
@@ -157,6 +208,115 @@ export function aPrinter(override?: Partial<PrinterRead>): PrinterRead {
   };
 }
 
+function monitoringPrinter(connection: Partial<PrinterRead>): PrinterRead {
+  return aPrinter({
+    moonraker_url: "",
+    capabilities: printerCapabilities({
+      can_start: false,
+      can_pause: false,
+      can_resume: false,
+      can_cancel: false,
+      can_live_status: true,
+      can_upload: false,
+      can_list_files: false,
+      can_send_gcode: false,
+      can_measure_consumption: false,
+      can_report_material_state: false,
+      can_import_history: false,
+      controls: [],
+      accepted_print_formats: [],
+    }),
+    ...connection,
+  });
+}
+
+export function aDiscoveredPrinter(override?: Partial<DiscoveredPrinter>): DiscoveredPrinter {
+  return {
+    id: 1,
+    provider: "moonraker",
+    variant: null,
+    method: "network_probe",
+    host: "192.168.1.50",
+    address: "http://192.168.1.50:7125",
+    name: "voron",
+    model: null,
+    serial: null,
+    first_seen_at: "2026-12-01T10:00:00Z",
+    last_seen_at: "2026-12-01T10:00:00Z",
+    dismissed: false,
+    ...override,
+  };
+}
+
+export function aPrinterDiscovery(override?: Partial<PrinterDiscovery>): PrinterDiscovery {
+  return {
+    network_mode: "local",
+    own_range: "192.168.1.0/24",
+    suggested_range: null,
+    settings: {
+      background_enabled: true,
+      cadence: "hourly",
+      probe_mode: "on_demand",
+      ranges: [],
+    },
+    detectors: [
+      { method: "mdns", outcome: "ran", reason: null, finished_at: "2026-12-01T10:00:00Z" },
+    ],
+    active_job_id: null,
+    printers: [],
+    ...override,
+  };
+}
+
+export function aCrealityPrinter(override?: Partial<PrinterRead>): PrinterRead {
+  return monitoringPrinter({
+    name: "K1",
+    provider: "creality_lan",
+    creality_url: "ws://192.168.1.50:9999",
+    ...override,
+  });
+}
+
+export function aDuetPrinter(override?: Partial<PrinterRead>): PrinterRead {
+  return monitoringPrinter({
+    name: "Duet",
+    provider: "duet",
+    duet_url: "http://192.168.1.50",
+    has_duet_password: true,
+    ...override,
+  });
+}
+
+export function anUltiMakerPrinter(override?: Partial<PrinterRead>): PrinterRead {
+  return monitoringPrinter({
+    name: "S5",
+    provider: "ultimaker",
+    ultimaker_url: "http://192.168.1.50",
+    ...override,
+  });
+}
+
+export function aRaise3DPrinter(override?: Partial<PrinterRead>): PrinterRead {
+  return monitoringPrinter({
+    name: "Pro2",
+    provider: "raise3d",
+    raise3d_url: "http://192.168.1.50:10800",
+    has_raise3d_password: true,
+    ...override,
+  });
+}
+
+export function aFlashforgePrinter(override?: Partial<PrinterRead>): PrinterRead {
+  return monitoringPrinter({
+    name: "AD5X",
+    provider: "flashforge",
+    flashforge_url: "http://192.168.1.50:8898",
+    flashforge_serial: "TEST-AD5X",
+    has_flashforge_check_code: true,
+    ...override,
+  });
+}
+
 /**
  * A queued, vault-backed job for printer 1.
  *
@@ -171,6 +331,8 @@ export function aPrintJob(override?: Partial<PrintJobRead>): PrintJobRead {
     printer_id: 1,
     file_id: 1,
     model_id: 1,
+    display_name: override?.remote_filename ?? "bracket.gcode",
+    model_name: null,
     remote_filename: "bracket.gcode",
     state: "queued",
     progress: 0,
@@ -222,6 +384,8 @@ export function aCollection(override?: Partial<CollectionRead>): CollectionRead 
     effective_role: "admin",
     tags: [],
     has_readme: false,
+    edit_epoch: "a".repeat(32),
+    edit_version: 1,
     ...override,
   };
 }
@@ -327,6 +491,66 @@ export function aModelListItem(override?: Partial<ModelListItem>): ModelListItem
   };
 }
 
+/** A Model a free printer can start now, with every fact recorded. */
+export function aPrintableModel(override?: Partial<PrintableModel>): PrintableModel {
+  return {
+    model: aModelListItem({ effective_role: "edit", gcode_file_count: 1 }),
+    printer_id: 1,
+    printer_name: "Voron",
+    file_id: 7,
+    filename: "bracket.gcode",
+    revision_number: 2,
+    revision_label: null,
+    choice: "recommended",
+    plate_index: null,
+    estimated_time_s: 5400,
+    filament_g: 34,
+    sliced_for: "Voron 2.4",
+    reasons: [],
+    ...override,
+  };
+}
+
+/** The last answer of a printable read; an empty one says why. */
+export function aPrintablePage(
+  items: PrintableModel[] = [],
+  override?: Partial<PrintablePage>,
+): PrintablePage {
+  return {
+    items,
+    next_cursor: null,
+    nothing: items.length === 0 ? "no_match" : null,
+    filament_amounts: "available",
+    ...override,
+  };
+}
+
+/** What the select-all read answers for the same items a listing shows as cards. */
+export function aLibrarySelectionPage(
+  models: Pick<ModelListItem, "id" | "name" | "edit_version" | "collection" | "tags">[],
+  override?: Partial<LibrarySelectionPage>,
+): LibrarySelectionPage {
+  const tags = [...new Set(models.flatMap((model) => model.tags))];
+  const paths = [...new Set(models.flatMap((model) => model.collection ?? []))];
+  return {
+    edit_epoch: anEditingBase().edit_epoch,
+    models: models.map((model) => ({
+      id: model.id,
+      name: model.name,
+      edit_version: model.edit_version,
+      collection_id: model.collection === null ? null : paths.indexOf(model.collection) + 1,
+      tag_ids: model.tags.map((tag) => tags.indexOf(tag) + 1),
+    })),
+    multipart: [],
+    collections: paths.map((path, index) => ({ id: index + 1, path })),
+    tags: tags.map((name, index) => ({ id: index + 1, name })),
+    next_cursor: null,
+    total: models.length + (override?.multipart?.length ?? 0),
+    authorization_revision: "a1",
+    ...override,
+  };
+}
+
 /** A local model detail with no revisions until a test selects one explicitly. */
 export function aModel(
   override?: Partial<import("@/types").ModelRead>,
@@ -353,6 +577,8 @@ export function aModel(
     files: [],
     starred: false,
     derivatives_revision: "0",
+    active_design_version_id: 1,
+    design_version_count: 1,
     similarity: { open_candidates: 0, confirmed: 0 },
     ...override,
   };
@@ -367,6 +593,7 @@ export function aRevision(
     original_filename: "leg.gcode",
     file_type: "gcode",
     version: 1,
+    design_version_id: 1,
     size_bytes: 128,
     sha256: "a".repeat(64),
     geometric_sha256: null,
@@ -380,19 +607,44 @@ export function aRevision(
   };
 }
 
+/** The G-code revision a Library card shows, as an administrator reads it. */
+export function aCardRevision(override?: Partial<CardRevision>): CardRevision {
+  return {
+    model_id: 1,
+    file_id: 1,
+    original_filename: "leg.gcode",
+    revision_number: 1,
+    revision_label: null,
+    revision_status: null,
+    is_recommended: false,
+    outcomes: [],
+    ...override,
+  };
+}
+
 /** The Model history projection adds printer and revision display fields. */
 export function aModelPrintJob(
   override: Partial<import("@/types").ModelPrintJobRead> = {},
 ): import("@/types").ModelPrintJobRead {
   return {
     ...aPrintJob(),
+    finish_photo_id: null,
+    review: null,
+    can_review: false,
     printer_name: "Workshop",
     gcode_revision_number: 1,
     revision_label: null,
     material_type: null,
+    failure_category: null,
+    fault: null,
     filament_used_g: null,
     actual_duration_s: null,
     filament_cost: null,
+    planned_spools: [],
+    reported_spools: [],
+    plate_index: null,
+    batch_id: null,
+    is_print: true,
     ...override,
   };
 }
@@ -643,7 +895,10 @@ export function anExternalLibrary(override?: Partial<ExternalLibrary>): External
     binding_state: "bound",
     binding_reason: null,
     root_enrollable: false,
+    pending_removal_count: null,
+    approved_removal_count: null,
     collection_mode: "mirror",
+    archive_mode: "ignore",
     target_collection_id: null,
     last_scanned_at: null,
     last_scan_status: null,
@@ -857,6 +1112,7 @@ export function aVaultConfig(
       data_dir: "/data/files",
       thumb_dir: "/data/thumbs",
     },
+    storage_provider_unreadable: false,
     storage_tier: "verified",
     storage_warnings: [],
     storage_unverified_acknowledged: false,
@@ -887,7 +1143,9 @@ export function aVaultConfig(
     auto_mark_known_good: true,
     external_libraries_enabled: false,
     currency: "USD",
+    pricing_defaults: { margin_percent: 0, tax_percent: 0 },
     model_thumbnail_width: 640,
+    model_thumbnail_supersample: "2x",
     oidc_enabled: false,
     oidc_issuer_url: "",
     oidc_client_id: "",
@@ -973,12 +1231,43 @@ export function aMaintenanceLog(
   };
 }
 
+/** One printer with the print hours since each kind of care that was recorded. */
+export function printerCares(
+  printerId: number,
+  hoursSince: Partial<Record<import("@/types").MaintenanceCare, number>>,
+): import("@/types").PrinterCares {
+  const cares = (["lubrication", "belts", "nozzle"] as const).flatMap((care) => {
+    const hours = hoursSince[care];
+    return hours === undefined
+      ? []
+      : [{ care, last_done_at: FROZEN_NOW, print_hours_since: hours }];
+  });
+  return { printer_id: printerId, print_hours: 1000, cares };
+}
+
+/** The care of a fleet with the default intervals. */
+export function aFleetCare(
+  override?: Partial<import("@/types").FleetCare>,
+): import("@/types").FleetCare {
+  return {
+    intervals: [
+      { care: "lubrication", print_hours: 500 },
+      { care: "belts", print_hours: 800 },
+      { care: "nozzle", print_hours: 300 },
+    ],
+    printers: [],
+    planned: [],
+    ...override,
+  };
+}
+
 /** A known remote file linked to a vault Artifact. */
 export function aPrinterFile(
   override?: Partial<import("@/types").PrinterFileRead>,
 ): import("@/types").PrinterFileRead {
   return {
     id: 50,
+    delete_etag: '"printer-file-50"',
     printer_id: 4,
     printer_name: "Voron",
     file_id: 20,
@@ -1155,6 +1444,21 @@ export function aTrashedMultipartModel(
   };
 }
 
+export function aTrashedCollection(
+  override?: Partial<TrashedCollectionRead>,
+): TrashedCollectionRead {
+  return {
+    id: 7,
+    name: "Old prints",
+    path: "workshop/old-prints",
+    parent_path: "workshop",
+    descendant_count: 0,
+    deleted_at: "2026-01-01T00:00:00Z",
+    expires_at: "2026-01-31T00:00:00Z",
+    ...override,
+  };
+}
+
 /** Available filter values for one Library scope. */
 export function aModelFacets(override: Partial<ModelFacetsRead> = {}): ModelFacetsRead {
   return {
@@ -1183,11 +1487,43 @@ export function aProjectProfile(
     wall_loops: null,
     infill_percent: null,
     plates: [],
+    slicer: null,
     ...override,
   };
 }
 
 /** A settled image preparation census, including enabled producers only. */
 export function aPreviewActivity(override?: Partial<PreviewActivity>): PreviewActivity {
-  return { total: 0, completed: 0, remaining: 0, skipped: 0, failed: 0, ...override };
+  return {
+    total: 0,
+    completed: 0,
+    remaining: 0,
+    skipped: 0,
+    failed: 0,
+    latest_failure: null,
+    ...override,
+  };
+}
+
+/** A loaded slot reported by its printer. The material stays unknown until a test names one. */
+export function aMaterialSlot(override?: Partial<MaterialSlotRead>): MaterialSlotRead {
+  return {
+    slot_key: "creality_cfs:1:A",
+    label: "CFS 1 slot A",
+    tool_key: null,
+    state: "loaded",
+    presence_basis: "unknown",
+    source: "creality_cfs",
+    confidence: "provider_reported",
+    material_type: null,
+    material_brand: null,
+    color_hex: null,
+    external_spool_id: null,
+    spool_id: null,
+    spool_name: null,
+    spool_filament_id: null,
+    observed_at: "2026-01-01T04:30:00Z",
+    stale: false,
+    ...override,
+  };
 }

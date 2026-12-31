@@ -23,9 +23,9 @@ export function LibraryStatusFilters({
       { key: "all", label: uiText("All"), count: total },
       {
         key: "known_good",
-        label: uiText("Ready"),
+        label: uiText("revision.ready"),
         count: counts && (counts.find((item) => item.value === "known_good")?.count ?? 0),
-        dot: "bg-muted-foreground",
+        dot: "library-status-ready",
       },
       {
         key: "needs_test",
@@ -35,9 +35,9 @@ export function LibraryStatusFilters({
       },
       {
         key: "failed",
-        label: uiText("Failed"),
+        label: uiText("revision.failed"),
         count: counts && (counts.find((item) => item.value === "failed")?.count ?? 0),
-        dot: "bg-destructive",
+        dot: "library-status-failed",
       },
     ];
   const shown = options.filter(
@@ -88,7 +88,7 @@ export function LibraryStatusFilters({
           {item.dot && <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${item.dot}`} />}
           {item.label}{" "}
           {item.count !== undefined && (
-            <span className="font-mono text-3xs text-muted-foreground">{item.count}</span>
+            <span className="font-mono text-xs text-muted-foreground">{item.count}</span>
           )}
         </Button>
       ))}

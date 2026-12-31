@@ -179,7 +179,10 @@ def source_from_connection(
         raise LibrarySourceError("storage_connection_invalid") from exc
 
 
-def source_for_library(library: ExternalLibrary) -> LibrarySource:
+def source_for_library(
+    library: ExternalLibrary, *, scan_limits: bool = True
+) -> LibrarySource:
+    """The source behind ``library``; scans pace their reads (``scan_limits``)."""
     if (
         library.source_kind == LibrarySourceKind.MOUNTED
         or library.connection_id is None
@@ -192,7 +195,7 @@ def source_for_library(library: ExternalLibrary) -> LibrarySource:
         # Materialize the decrypted values before the session closes.
         connection.config_json = str(connection.config_json)
         connection.secret_json = str(connection.secret_json)
-        return source_from_connection(connection, scan_limits=True)
+        return source_from_connection(connection, scan_limits=scan_limits)
 
 
 def source_for_file(file: File) -> tuple[LibrarySource, str]:

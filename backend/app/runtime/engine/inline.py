@@ -17,7 +17,6 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 from app.core.config import settings
 from app.db.models import LaneName, WorkPriority
@@ -29,7 +28,6 @@ from app.modules.work.contracts import (
     EngineStatus,
     ExecutionKind,
     JobEngine,
-    JobSubmission,
     LaneDepth,
     LaneOrder,
     PassSubmission,
@@ -64,9 +62,7 @@ def _execute(submission: Submission, runner: _Runner) -> None:
 
 
 def _dedupe_key(submission: Submission) -> str | None:
-    if isinstance(submission, JobSubmission) and isinstance(
-        submission.routing, Deduplicated
-    ):
+    if isinstance(submission.routing, Deduplicated):
         return submission.routing.key
     return None
 
@@ -106,7 +102,7 @@ class _Runner:
         self.execution = execution
         self.sleeps = 0
 
-    def run(self, name: str, fn: Callable[[], Any], retry: RetryPolicy) -> Any:
+    def run[R](self, name: str, fn: Callable[[], R], retry: RetryPolicy) -> R:
         if self.execution.status is EngineStatus.CANCELLED:
             raise InlineCancelled(self.execution.submission.execution_id)
         attempt = 1
@@ -310,12 +306,3 @@ class InlineJobEngine(JobEngine):
                 return ran
             ran += 1
         raise RuntimeError("inline_engine_did_not_quiesce")
-
-    def interrupt_everything(self) -> None:
-        """Simulate a crash: every active execution vanishes from the engine."""
-        for execution_id in [
-            execution_id
-            for execution_id, execution in self.executions.items()
-            if execution.status in _ACTIVE
-        ]:
-            del self.executions[execution_id]

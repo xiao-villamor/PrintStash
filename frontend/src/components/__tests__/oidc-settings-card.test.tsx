@@ -29,6 +29,10 @@ import { clearLogin } from "@/lib/auth-store";
 import { aVaultConfig } from "@/test-support/factories";
 import type { VaultConfigRead, VaultConfigUpdate } from "@/types";
 
+const SIGN_IN = "Let people sign in with your provider";
+
+const saveButton = () => screen.queryByRole("button", { name: "Save changes" });
+
 type OidcConfig = Pick<
   VaultConfigRead,
   | "oidc_enabled"
@@ -83,15 +87,14 @@ describe("OidcSettingsCard", () => {
         },
       },
     });
-    await screen.findByRole("button", { name: "Save SSO settings" });
-    await userEvent.type(screen.getByLabelText("Login button label"), " draft");
+    await userEvent.type(await screen.findByLabelText("Button name"), " draft");
     await act(async () => {
       app.client.setQueryData(
         ["vault-config"],
         aVaultConfig({ edit_version: 2, oidc_display_name: "Another editor" }),
       );
     });
-    await userEvent.click(screen.getByRole("button", { name: "Save SSO settings" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(headers).toHaveLength(1));
     expect(headers[0].get("If-Match")).toBe(`"vault-config-e${base.edit_epoch}-v1"`);
   });
@@ -116,15 +119,15 @@ describe("OidcSettingsCard", () => {
           },
         },
       });
-      const label = await screen.findByLabelText("Login button label");
+      const label = await screen.findByLabelText("Button name");
       await userEvent.clear(label);
       await userEvent.type(label, "Mine");
       await userEvent.type(screen.getByLabelText("Client secret"), "FakePrivateDraft");
-      await userEvent.click(screen.getByRole("button", { name: "Save SSO settings" }));
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
       const review = await screen.findByRole("button", { name: "Review latest version" });
       expect(label).toHaveValue("Mine");
       expect(screen.getByLabelText("Client secret")).toHaveValue("FakePrivateDraft");
-      expect(screen.getByRole("button", { name: "Save SSO settings" })).toBeDisabled();
+      expect(saveButton()).toBeNull();
       expect(writes).toHaveLength(1);
       await userEvent.click(review);
       const latest = await screen.findByRole("region", { name: "Latest saved version" });
@@ -148,14 +151,14 @@ describe("OidcSettingsCard", () => {
         "PUT /api/v1/config": json({ detail: "edit_conflict" }, 412),
       },
     });
-    await userEvent.type(await screen.findByLabelText("Login button label"), " draft");
-    await userEvent.click(screen.getByRole("button", { name: "Save SSO settings" }));
+    await userEvent.type(await screen.findByLabelText("Button name"), " draft");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
     await waitFor(() => expect(reads).toBe(2));
     expect(
       screen.queryByRole("button", { name: "Save my draft against this version" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save SSO settings" })).toBeDisabled();
+    expect(saveButton()).toBeNull();
     expect(app.requestsWithMethod("PUT")).toHaveLength(1);
   });
   it("discards the local secret only when adopting the reviewed version", async () => {
@@ -172,11 +175,11 @@ describe("OidcSettingsCard", () => {
       },
     });
     await userEvent.type(await screen.findByLabelText("Client secret"), "FakeDraftSecret");
-    await userEvent.click(screen.getByRole("button", { name: "Save SSO settings" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
     await userEvent.click(await screen.findByRole("button", { name: "Use latest version" }));
     expect(screen.getByLabelText("Client secret")).toHaveValue("");
-    expect(screen.getByLabelText("Login button label")).toHaveValue("Reviewed");
+    expect(screen.getByLabelText("Button name")).toHaveValue("Reviewed");
     expect(app.requestsWithMethod("PUT")).toHaveLength(1);
   });
   it("requires another review after a second conflict", async () => {
@@ -187,8 +190,8 @@ describe("OidcSettingsCard", () => {
         "PUT /api/v1/config": json({ detail: "edit_conflict" }, 412),
       },
     });
-    await userEvent.type(await screen.findByLabelText("Login button label"), " draft");
-    await userEvent.click(screen.getByRole("button", { name: "Save SSO settings" }));
+    await userEvent.type(await screen.findByLabelText("Button name"), " draft");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
     await userEvent.click(
       await screen.findByRole("button", { name: "Save my draft against this version" }),
@@ -198,7 +201,7 @@ describe("OidcSettingsCard", () => {
         screen.queryByRole("button", { name: "Save my draft against this version" }),
       ).not.toBeInTheDocument(),
     );
-    expect(screen.getByRole("button", { name: "Save SSO settings" })).toBeDisabled();
+    expect(saveButton()).toBeNull();
     expect(app.requestsWithMethod("PUT")).toHaveLength(2);
   });
   it("retires a pending conflict review on session change", async () => {
@@ -211,7 +214,7 @@ describe("OidcSettingsCard", () => {
       },
     });
     await userEvent.type(await screen.findByLabelText("Client secret"), "FakeDraftSecret");
-    await userEvent.click(screen.getByRole("button", { name: "Save SSO settings" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
     await act(async () => {
       clearLogin();
@@ -231,7 +234,7 @@ describe("OidcSettingsCard", () => {
     it("reads as off when SSO is not configured", async () => {
       renderCard();
 
-      expect(await screen.findByRole("switch", { name: "Enable SSO login" })).toHaveAttribute(
+      expect(await screen.findByRole("switch", { name: SIGN_IN })).toHaveAttribute(
         "aria-checked",
         "false",
       );
@@ -242,35 +245,50 @@ describe("OidcSettingsCard", () => {
       // the network can read.
       renderCard();
 
-      expect(
-        await screen.findByRole("switch", { name: "Allow insecure HTTP issuer" }),
-      ).toHaveAttribute("aria-checked", "false");
+      expect(await screen.findByRole("switch", { name: "Allow HTTP issuer" })).toHaveAttribute(
+        "aria-checked",
+        "false",
+      );
     });
   });
 
   describe("enabling it", () => {
-    it("refuses without an issuer URL", async () => {
-      // Saving "enabled" with nothing behind it produces a login page whose SSO
-      // button leads nowhere.
-      const user = userEvent.setup();
-      const { saveConfig } = renderCard();
-      await user.click(await screen.findByRole("switch", { name: "Enable SSO login" }));
+    it("waits for the issuer URL with the client ID", async () => {
+      renderCard({ oidc_client_id: "printstash" });
+      const signIn = await screen.findByRole("switch", { name: SIGN_IN });
+      expect(signIn).toBeDisabled();
+      expect(signIn).toHaveAccessibleDescription("Add the issuer URL and client ID first.");
 
-      await user.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+      await userEvent.type(screen.getByLabelText("Issuer URL"), "https://auth.example.test");
 
-      expect(saveConfig).not.toHaveBeenCalled();
+      expect(signIn).toBeEnabled();
     });
 
-    it("says which fields are missing", async () => {
-      const user = userEvent.setup();
-      renderCard();
-      await user.click(await screen.findByRole("switch", { name: "Enable SSO login" }));
+    it("refuses to save it on without the issuer URL", async () => {
+      const { saveConfig } = renderCard({
+        oidc_enabled: true,
+        oidc_issuer_url: "https://auth.example.test",
+        oidc_client_id: "printstash",
+      });
+      await userEvent.clear(await screen.findByLabelText("Issuer URL"));
 
-      await user.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(
         await screen.findByText("Issuer URL and client ID are required before enabling SSO."),
-      ).toBeInTheDocument();
+      ).toBeVisible();
+      expect(saveConfig).not.toHaveBeenCalled();
+    });
+
+    it("lets a configuration that lost its issuer be turned off", async () => {
+      const { saveConfig } = renderCard({ oidc_enabled: true });
+
+      await userEvent.click(await screen.findByRole("switch", { name: SIGN_IN }));
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(saveConfig).toHaveBeenCalledWith(expect.objectContaining({ oidc_enabled: false })),
+      );
     });
 
     it("saves once both are given", async () => {
@@ -279,9 +297,9 @@ describe("OidcSettingsCard", () => {
         oidc_issuer_url: "https://auth.test/o/printstash",
         oidc_client_id: "printstash",
       });
-      await user.click(await screen.findByRole("switch", { name: "Enable SSO login" }));
+      await user.click(await screen.findByRole("switch", { name: SIGN_IN }));
 
-      await user.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() =>
         expect(saveConfig).toHaveBeenCalledWith(expect.objectContaining({ oidc_enabled: true })),
@@ -293,9 +311,9 @@ describe("OidcSettingsCard", () => {
       // about turning it on, not about typing.
       const user = userEvent.setup();
       const { saveConfig } = renderCard();
-      await screen.findByRole("switch", { name: "Enable SSO login" });
+      await userEvent.type(await screen.findByLabelText("Client ID"), "printstash");
 
-      await user.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() => expect(saveConfig).toHaveBeenCalled());
     });
@@ -306,9 +324,9 @@ describe("OidcSettingsCard", () => {
       // It is never returned, so an empty field means "keep what is stored".
       const user = userEvent.setup();
       const { saveConfig } = renderCard({ has_oidc_client_secret: true });
-      await screen.findByRole("switch", { name: "Enable SSO login" });
+      await userEvent.type(await screen.findByLabelText("Client ID"), "printstash");
 
-      await user.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() =>
         expect(saveConfig.mock.calls.at(-1)?.[0]).not.toHaveProperty("oidc_client_secret"),
@@ -320,7 +338,7 @@ describe("OidcSettingsCard", () => {
       const { saveConfig } = renderCard();
       await user.type(await screen.findByLabelText("Client secret"), "not-a-real-secret");
 
-      await user.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() =>
         expect(saveConfig).toHaveBeenCalledWith(
@@ -334,9 +352,9 @@ describe("OidcSettingsCard", () => {
       // one empty field, so removal is its own control.
       const user = userEvent.setup();
       const { saveConfig } = renderCard({ has_oidc_client_secret: true });
-      await user.click(await screen.findByLabelText("Clear stored client secret"));
+      await user.click(await screen.findByRole("button", { name: "Remove client secret" }));
 
-      await user.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() =>
         expect(saveConfig).toHaveBeenCalledWith(
@@ -346,13 +364,183 @@ describe("OidcSettingsCard", () => {
     });
   });
 
+  describe("replacing the stored secret", () => {
+    async function startReplacing() {
+      const card = renderCard({ has_oidc_client_secret: true });
+      await userEvent.click(await screen.findByRole("button", { name: "Replace client secret" }));
+      return card;
+    }
+
+    it("puts the cursor in the empty field", async () => {
+      await startReplacing();
+
+      expect(screen.getByLabelText("Client secret")).toHaveFocus();
+    });
+
+    it("sends the new one", async () => {
+      const { saveConfig } = await startReplacing();
+      await userEvent.type(screen.getByLabelText("Client secret"), "FakeReplacement");
+
+      await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(saveConfig).toHaveBeenCalledWith(
+          expect.objectContaining({ oidc_client_secret: "FakeReplacement" }),
+        ),
+      );
+    });
+
+    it("keeps the stored one after Cancel", async () => {
+      await startReplacing();
+      await userEvent.type(screen.getByLabelText("Client secret"), "FakeReplacement");
+
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      expect(screen.queryByLabelText("Client secret")).toBeNull();
+      expect(saveButton()).toBeNull();
+    });
+
+    it("keeps the stored one when a removal is taken back", async () => {
+      renderCard({ has_oidc_client_secret: true });
+      await userEvent.click(await screen.findByRole("button", { name: "Remove client secret" }));
+      expect(screen.getByText("Removed when you save")).toBeVisible();
+
+      await userEvent.click(screen.getByRole("button", { name: "Keep it" }));
+
+      expect(screen.getByRole("button", { name: "Replace client secret" })).toBeEnabled();
+      expect(saveButton()).toBeNull();
+    });
+  });
+
+  describe("what the provider needs", () => {
+    it("shows the address to register", async () => {
+      renderCard();
+
+      expect(await screen.findByText(/\/api\/v1\/auth\/oidc\/callback$/)).toBeVisible();
+    });
+
+    it("shows the override of that address instead", async () => {
+      renderCard({ oidc_redirect_uri: "https://stash.example.test/callback" });
+
+      expect(await screen.findByText("https://stash.example.test/callback")).toBeVisible();
+    });
+
+    it("previews the button of the sign-in page", async () => {
+      renderCard({ oidc_display_name: "" });
+
+      await userEvent.type(await screen.findByLabelText("Button name"), "Authelia");
+
+      expect(screen.getByTestId("sso-button-preview")).toHaveTextContent("Sign in with Authelia");
+    });
+  });
+
+  describe("checking the provider", () => {
+    function renderCheck(answer: Response) {
+      return renderApp(<OidcSettingsCard />, {
+        routes: {
+          "GET /api/v1/config": json(aConfig({ oidc_issuer_url: "https://auth.example.test" })),
+          "POST /api/v1/config/oidc/check": answer,
+        },
+      });
+    }
+    const check = async () =>
+      userEvent.click(await screen.findByRole("button", { name: "Check provider" }));
+
+    it("cannot start without an issuer URL", async () => {
+      renderCard();
+
+      expect(await screen.findByRole("button", { name: "Check provider" })).toBeDisabled();
+    });
+
+    it("confirms a provider that answers", async () => {
+      const app = renderCheck(json({ outcome: "ready" }));
+
+      await check();
+
+      expect(await screen.findByText("Provider found")).toBeVisible();
+      expect(JSON.parse(app.lastBody())).toEqual({
+        issuer_url: "https://auth.example.test",
+        allow_insecure_http: false,
+      });
+    });
+
+    it.each([
+      {
+        outcome: "invalid_issuer",
+        says: "The issuer URL is not valid. It must start with https://.",
+      },
+      {
+        outcome: "unreachable",
+        says: "PrintStash could not reach the provider at this address.",
+      },
+      {
+        outcome: "issuer_mismatch",
+        says: "The provider answers with a different issuer URL. Copy it exactly.",
+      },
+      {
+        outcome: "invalid_configuration",
+        says: "This address does not publish an OpenID Connect configuration.",
+      },
+    ])("explains $outcome", async ({ outcome, says }) => {
+      renderCheck(json({ outcome }));
+
+      await check();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(says);
+      expect(screen.getByText("Not working")).toBeVisible();
+    });
+
+    it("reports a check the server could not run", async () => {
+      renderCheck(json({ detail: "Command unavailable" }, 503));
+
+      await check();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "The server had a problem. Try again in a moment.",
+      );
+    });
+
+    it("forgets the result once the address changes", async () => {
+      renderCheck(json({ outcome: "ready" }));
+      await check();
+      await screen.findByText("Provider found");
+
+      await userEvent.type(screen.getByLabelText("Issuer URL"), "/other");
+
+      expect(screen.queryByText("Provider found")).toBeNull();
+      expect(screen.getByText("Not checked")).toBeVisible();
+    });
+  });
+
   describe("saving", () => {
+    it("offers nothing to save until something differs", async () => {
+      renderCard({ oidc_client_id: "printstash" });
+      const client = await screen.findByLabelText("Client ID");
+      expect(saveButton()).toBeNull();
+
+      await userEvent.type(client, "x");
+      expect(saveButton()).toBeEnabled();
+      await userEvent.type(client, "{Backspace}");
+
+      expect(saveButton()).toBeNull();
+    });
+
+    it("returns to the saved settings when changes are discarded", async () => {
+      const { saveConfig } = renderCard({ oidc_client_id: "printstash" });
+      await userEvent.type(await screen.findByLabelText("Client ID"), "-draft");
+
+      await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+      expect(screen.getByLabelText("Client ID")).toHaveValue("printstash");
+      expect(saveConfig).not.toHaveBeenCalled();
+    });
+
     it("confirms the settings landed", async () => {
       const user = userEvent.setup();
       renderCard();
-      await screen.findByRole("switch", { name: "Enable SSO login" });
+      await userEvent.type(await screen.findByLabelText("Client ID"), "printstash");
 
-      await user.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(await screen.findByText("Single sign-on settings saved.")).toBeInTheDocument();
     });
@@ -366,9 +554,9 @@ describe("OidcSettingsCard", () => {
           "PUT /api/v1/config": json({ detail: "issuer_unreachable" }, 503),
         },
       });
-      await screen.findByRole("switch", { name: "Enable SSO login" });
+      await userEvent.type(await screen.findByLabelText("Client ID"), "printstash");
 
-      await user.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
 
       expect(await screen.findByText("Issuer unreachable.")).toBeInTheDocument();
     });
@@ -383,7 +571,7 @@ describe("OIDC remote ownership recovery", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Configuration could not be loaded.",
     );
-    expect(screen.queryByRole("button", { name: /Save SSO settings/ })).toBeNull();
+    expect(saveButton()).toBeNull();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
     expect(app.requestsWithMethod("PUT")).toHaveLength(0);
   });
@@ -391,7 +579,7 @@ describe("OIDC remote ownership recovery", () => {
     const read = Promise.withResolvers<Response>();
     renderApp(<OidcSettingsCard />, { routes: { "GET /api/v1/config": () => read.promise } });
     expect(screen.queryByLabelText("Scopes")).toBeNull();
-    expect(screen.queryByLabelText("Admin groups")).toBeNull();
+    expect(screen.queryByLabelText("Administrator groups")).toBeNull();
     await act(async () => {
       read.resolve(json(aConfig()));
     });
@@ -429,7 +617,7 @@ describe("OIDC draft lifetime", () => {
     await screen.findByRole("alert");
     expect(screen.getByLabelText("Issuer URL")).toHaveValue("https://draft.example.test");
     expect(screen.getByLabelText("Issuer URL")).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Save SSO settings/ })).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
     app.route({
       "GET /api/v1/config": json(aConfig({ oidc_issuer_url: "https://latest.example.test" })),
     });
@@ -446,7 +634,7 @@ describe("OIDC draft lifetime", () => {
     });
     await screen.findByRole("alert");
     expect(screen.queryByLabelText("Issuer URL")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Save SSO settings/ })).toBeNull();
+    expect(saveButton()).toBeNull();
     expect(screen.getByRole("alert")).toBeVisible();
   });
   it("discards typed credentials on private retirement", async () => {
@@ -483,7 +671,7 @@ describe("OIDC acknowledgement intent", () => {
     const issuer = await screen.findByLabelText("Issuer URL");
     await userEvent.clear(issuer);
     await userEvent.type(issuer, "https://sent.example.test");
-    await userEvent.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(issuer).toHaveValue("https://normalized.example.test"));
     expect(app.requestsWithMethod("GET")).toHaveLength(1);
   });
@@ -493,7 +681,7 @@ describe("OIDC acknowledgement intent", () => {
       routes: { "GET /api/v1/config": json(aConfig()), "PUT /api/v1/config": () => old.promise },
     });
     await userEvent.type(await screen.findByLabelText("Client secret"), "FakeOldSecret");
-    await userEvent.click(screen.getByRole("button", { name: /Save SSO settings/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(app.requestsWithMethod("PUT")).toHaveLength(1));
     app.unmount();
     const fresh = renderApp(<OidcSettingsCard />, {

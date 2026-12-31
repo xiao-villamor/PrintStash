@@ -9,31 +9,35 @@
 import { readFile } from "node:fs/promises";
 import { devices } from "@playwright/test";
 import { test, expect, authBundleFor, authedContext, type Page } from "./helpers";
-import { collapseNavigationSidebar, createCollectionViaVault, stlFor } from "./util";
+import { collapseNavigationSidebar, ingestModelFixture, stlFor } from "./util";
+import type { DocumentListItem, DocumentRead } from "@/types";
 
 // Collection documents (new in 0.8.0): markdown editor, collection README, and
 // the pdf.js viewer. All real — every save/upload hits the backend DB + storage.
 
 // Create a top-level collection (name == path for slug-safe names).
-async function makeCollection(page: Page, name: string): Promise<void> {
-  await createCollectionViaVault(page, name);
+async function makeCollection(page: Page, name: string): Promise<number> {
+  const receipt = await page.request.post("/api/v1/collections", { data: { name } });
+  expect(receipt.ok(), await receipt.text()).toBe(true);
+  const { id }: { id: number } = await receipt.json();
+  return id;
 }
 
 // Open Documents through the selected Collection's Library actions.
 async function openDocsTab(page: Page, col: string): Promise<void> {
-  await page.goto(`/?c=${col}`);
-  await expect(page.getByRole("heading", { name: col, exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Documents", exact: true }).click();
+  await page.goto(`/?c=${col}&v=docs`);
   await expect(page.getByRole("heading", { name: "Documents", exact: true })).toBeVisible();
 }
 
 // A fully-valid single-page PDF (correct xref offsets) so pdf.js loads it cleanly.
-function minimalPdf(): Buffer {
+function minimalPdf(height = 300): Buffer {
+  const content = "BT /F1 14 Tf 24 48 Td (Assembly checklist) Tj ET\n";
   const objs = [
     "<</Type/Catalog/Pages 2 0 R>>",
     "<</Type/Pages/Kids[3 0 R]/Count 1>>",
-    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>",
+    `<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 ${height}]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>`,
+    "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    `<</Length ${content.length}>>\nstream\n${content}endstream`,
   ];
   let body = "%PDF-1.4\n";
   const offsets: number[] = [];
@@ -50,17 +54,19 @@ function minimalPdf(): Buffer {
   return Buffer.from(body, "latin1");
 }
 
-test.describe("documents", () => {
+test.describe("markdown documents", () => {
+  test.use({ timezoneId: "America/Los_Angeles", locale: "en-US" });
+
   test("create, edit and preview a markdown document in a collection", async ({ page }) => {
     const col = `e2e-docs-${Date.now()}`;
     await makeCollection(page, col);
     await openDocsTab(page, col);
+    await collapseNavigationSidebar(page);
 
-    // New markdown doc → editor (the name input is the lg/semibold header field;
-    // the top-bar search is also an <input>, so scope by class).
+    // New markdown doc opens the editor.
     await page.getByRole("button", { name: "New document" }).click();
     await expect(page).toHaveURL(/\/documents\/new/);
-    await page.locator("input.font-semibold").fill("Assembly guide");
+    await page.getByRole("textbox", { name: "Document name" }).fill("Assembly guide");
     // The table is the reason this body is not just a heading: GFM tables are an
     // extension, so a renderer without it shows the pipes as literal text and a
     // build guide's parts list becomes unreadable.
@@ -74,7 +80,11 @@ test.describe("documents", () => {
     // Saved → real row; the app keeps you in the editor. Switch to Preview to see
     // the rendered markdown.
     await expect(page).toHaveURL(/\/documents\/\d+$/);
-    await page.getByRole("button", { name: "Preview" }).click();
+    await page.getByRole("tab", { name: "Edit" }).press("ArrowRight");
+    await expect(page.getByRole("tab", { name: "Preview" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await expect(page.getByRole("heading", { name: "Step one" })).toBeVisible();
     await expect(page.getByText("Glue part A to part B.")).toBeVisible();
     await expect(page.getByRole("table")).toBeVisible();
@@ -84,15 +94,52 @@ test.describe("documents", () => {
     await expect(page.getByRole("cell", { name: "PLA" })).toBeVisible();
 
     // Edit an existing doc → Save returns to preview automatically.
-    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("tab", { name: "Edit" }).click();
+    const documentPath = new URL(page.url()).pathname;
     await page.getByPlaceholder(/Write markdown/).fill("# Step one\n\nUse the M3 bolts.");
+    const saving = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        new URL(response.url()).pathname === `/api/v1${documentPath}`,
+    );
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByText("Use the M3 bolts.")).toBeVisible();
+    const receipt = await saving;
+    expect(receipt.status()).toBe(200);
+    const saved: DocumentRead = await receipt.json();
+    expect(`/documents/${saved.id}`).toBe(documentPath);
+    expect(saved.updated_at).toMatch(/(?:Z|[+-]\d{2}:\d{2})$/);
+    await expect(page.getByRole("textbox", { name: "Markdown source" })).toBeHidden();
+    await expect(page.getByText("Use the M3 bolts.", { exact: true })).toBeVisible();
 
     // It shows up as a card back on the Documents tab.
-    await page.goto(`/?c=${col}&v=docs`);
-    const card = page.getByText("Assembly guide");
+    await page.clock.setFixedTime(new Date(Date.parse(saved.updated_at) + 15 * 60_000));
+    await openDocsTab(page, col);
+    await collapseNavigationSidebar(page);
+    const card = page.getByRole("link", { name: /Assembly guide/ });
+    await expect(card).toHaveAttribute("href", documentPath);
     await expect(card).toBeVisible();
+    await expect(card).toContainText("markdown · 15m ago");
+
+    const listing = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === "GET" &&
+        url.pathname === "/api/v1/documents" &&
+        url.searchParams.get("collection") === col
+      );
+    });
+    await page.reload();
+    const response = await listing;
+    expect(response.status()).toBe(200);
+    const documents: DocumentListItem[] = await response.json();
+    expect(documents.find((doc) => doc.id === saved.id)).toMatchObject({
+      updated_at: saved.updated_at,
+      edit_version: saved.edit_version,
+    });
+    await collapseNavigationSidebar(page);
+    await expect(card).toHaveAttribute("href", documentPath);
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("markdown · 15m ago");
 
     // Cleanup: delete the doc through the shared confirmation dialog.
     await card.hover();
@@ -100,15 +147,17 @@ test.describe("documents", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await expect(page.getByText("No documents here yet.")).toBeVisible();
   });
+});
 
+test.describe("documents", () => {
   test("edit a collection README and have it persist", async ({ page }) => {
     const col = `e2e-readme-${Date.now()}`;
     await makeCollection(page, col);
 
     await page.goto(`/?c=${col}`);
-    await page.getByRole("button", { name: /Add a description for this collection/ }).click();
+    await page.getByRole("button", { name: "Add a description", exact: true }).click();
     await page
-      .getByPlaceholder(/short description of this collection/i)
+      .getByRole("textbox", { name: "Description", exact: true })
       .fill("## Printed parts\n\nDownload, slice, print.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Printed parts" })).toBeVisible();
@@ -159,7 +208,53 @@ test.describe("binary collection files", () => {
 });
 
 test.describe("Model attachments", () => {
+  test("shares the original collection guide on Model pages", async ({ page }) => {
+    const col = `assembly-kit-${Date.now()}`;
+    const collectionId = await makeCollection(page, col);
+    const job = await ingestModelFixture(page, `Bracket-${col}`, "stl", { collection: col });
+    const result = await page.request.get(`/api/v1/jobs/${job.job_id}`);
+    const { model_id: modelId }: { model_id: number } = await result.json();
+    const modelUrl = `/models/${modelId}?tab=documentation`;
+    await openDocsTab(page, col);
+    await collapseNavigationSidebar(page);
+    await page.getByLabel("Upload file", { exact: true }).setInputFiles({
+      name: "Assembly instructions.pdf",
+      mimeType: "application/pdf",
+      buffer: minimalPdf(),
+    });
+    await expect(page).toHaveURL(/\/documents\/\d+$/);
+    const path = new URL(page.url()).pathname;
+    await page.goto(modelUrl);
+    await collapseNavigationSidebar(page);
+    await expect(page.getByRole("button", { name: /Drop files here/ })).toBeVisible();
+    const guide = page.getByRole("link", { name: /Assembly instructions/ });
+    await expect(guide).toHaveAttribute("href", path);
+    await expect(page.getByRole("heading", { name: `Shared from ${col}` })).toBeVisible();
+    await guide.click();
+    await expect(page.getByText("1 / 1")).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const visibility = page.getByRole("combobox", { name: "Show in" });
+    await expect(visibility).toHaveValue("direct");
+    await visibility.selectOption("collection");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(visibility).toBeHidden();
+    await page.reload();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(visibility).toHaveValue("collection");
+    const shared = page.waitForResponse((response) =>
+      response.url().includes("/documents/shared?"),
+    );
+    await page.goto(modelUrl);
+    expect((await shared).ok()).toBe(true);
+    await expect(guide).toHaveCount(0);
+    expect((await page.request.delete(`/api/v1${path}`)).ok()).toBeTruthy();
+    expect((await page.request.delete(`/api/v1/models/${modelId}`)).ok()).toBeTruthy();
+    expect((await page.request.delete(`/api/v1/collections/${collectionId}`)).ok()).toBeTruthy();
+  });
+
   test("attaches guides to one Model", async ({ page }, info) => {
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    await page.emulateMedia({ colorScheme: "dark" });
     const name = "Assembly bracket";
     const seeded = await page.request.post("/api/v1/ingest/model", {
       multipart: {
@@ -180,51 +275,142 @@ test.describe("Model attachments", () => {
     await page.goto(`/models/${modelId}`);
     await collapseNavigationSidebar(page);
     await page.getByRole("tab", { name: /^Files(?: \d+)?$/ }).click();
-    await expect(page.getByText("No attachments yet.")).toBeVisible();
-    await page.screenshot({ path: info.outputPath("model-files-empty.png") });
+    const pane = page.getByRole("region", { name: /^Attachments/ });
+    await expect(page.getByRole("heading", { name: /Source files/ })).toBeVisible();
+    await expect(pane).toHaveCount(0);
+    await page.getByRole("tab", { name: "Documentation", exact: true }).click();
+    await expect(page).toHaveURL(/tab=documentation/);
+    await expect(page.getByRole("tabpanel", { name: "Documentation", exact: true })).toBeVisible();
+    const dropzone = pane.getByRole("button", { name: /Drop files here or click to upload/ });
+    await expect(dropzone).toBeVisible();
+    await dropzone.screenshot({ path: info.outputPath("attachments-dropzone.png") });
+    const picker = page.waitForEvent("filechooser", { timeout: 10000 });
+    await dropzone.click();
+    const chooser = await picker;
+    expect(chooser.isMultiple()).toBe(true);
+    await chooser.setFiles([]);
+    const addAttachment = pane.getByRole("button", { name: "Add attachment", exact: true });
+    await addAttachment.click();
+    const attachmentMenu = page.getByRole("menu").filter({
+      has: page.getByRole("menuitem", { name: "Attach file", exact: true }),
+    });
+    await expect(attachmentMenu).toHaveAttribute("data-state", "open");
+    await attachmentMenu.screenshot({
+      animations: "disabled",
+      path: info.outputPath("attachments-menu.png"),
+    });
+    await expect(attachmentMenu).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await page.keyboard.press("Escape");
+    await expect(addAttachment).toBeFocused();
     const modelUrl = page.url();
 
-    const videoBytes = Buffer.from([0, 0, 0, 24, 102, 116, 121, 112]);
+    const videoBytes = await readFile(
+      new URL("./fixtures/attachment-preview.mp4", import.meta.url),
+    );
     const photo = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEioAAAAASUVORK5CYII=",
       "base64",
     );
-    const pane = page.getByRole("region", { name: "Attachments", exact: true });
-    for (const [name, mimeType, buffer] of [
-      ["assembly.pdf", "application/pdf", minimalPdf()],
-      ["reference.png", "image/png", photo],
-      ["build.mp4", "video/mp4", videoBytes],
-    ] as const) {
-      const selection = page.waitForEvent("filechooser");
-      await pane.getByRole("button", { name: "Attach file", exact: true }).click();
-      await (await selection).setFiles({ name, mimeType, buffer });
-      await expect(pane.getByRole("link", { name: new RegExp(name.split(".")[0]!) })).toBeVisible();
-    }
+    const files = await page.evaluateHandle(
+      ({ pdf, image }) => {
+        const transfer = new DataTransfer();
+        transfer.items.add(
+          new File([new Uint8Array(pdf)], "assembly.pdf", { type: "application/pdf" }),
+        );
+        transfer.items.add(
+          new File([new Uint8Array(image)], "reference.png", { type: "image/png" }),
+        );
+        return transfer;
+      },
+      { pdf: Array.from(minimalPdf(480)), image: Array.from(photo) },
+    );
+    await dropzone.dispatchEvent("dragenter", { dataTransfer: files });
+    await expect(pane.getByText("Drop files to attach", { exact: true })).toBeVisible();
+    await pane
+      .getByRole("button", { name: /Drop files to attach/ })
+      .dispatchEvent("dragover", { dataTransfer: files });
+    await pane
+      .getByRole("button", { name: /Drop files to attach/ })
+      .dispatchEvent("drop", { dataTransfer: files });
+    await files.dispose();
+    await expect(pane.getByRole("link", { name: /assembly/ })).toBeVisible();
+    await expect(pane.getByRole("link", { name: /reference/ })).toBeVisible();
+
+    const selection = page.waitForEvent("filechooser");
+    await addAttachment.click();
+    await page.getByRole("menuitem", { name: "Attach file", exact: true }).click();
+    await (
+      await selection
+    ).setFiles({ name: "build.mp4", mimeType: "video/mp4", buffer: videoBytes });
+    await expect(pane.getByRole("link", { name: /build/ })).toBeVisible();
 
     await page.reload();
     await expect(pane.getByRole("link", { name: /assembly/ })).toBeVisible();
     await page.screenshot({ path: info.outputPath("model-files-populated.png") });
-    await pane.getByRole("link", { name: /assembly/ }).click();
+    const pdfAttachment = pane.getByRole("link", { name: /assembly/ });
+    await pdfAttachment.click();
     await expect(page.getByText("1 / 1")).toBeVisible({ timeout: 30_000 });
-    const back = page.locator(`a[href="/models/${modelId}?tab=files"]`).filter({ hasText: "Back" });
-    await back.click();
+    const reader = page.getByRole("dialog");
+    const rail = reader.getByRole("navigation", { name: "Attachments" });
+    await expect(reader).toHaveAccessibleName("assembly");
+    await expect(reader.getByText("PDF · 2 of 3")).toBeVisible();
     await expect(page).toHaveURL(modelUrl);
-
-    await pane.getByRole("link", { name: /reference/ }).click();
-    const image = page.getByRole("img", { name: "reference", exact: true });
+    await expect.poll(async () => (await reader.boundingBox())?.width).toBeGreaterThan(1500);
+    await expect.poll(async () => (await reader.boundingBox())?.height).toBeGreaterThan(1200);
+    const pdf = reader.getByRole("region", { name: "PDF preview" });
+    const pdfCanvas = pdf.locator("canvas");
+    await expect(pdfCanvas).toBeInViewport({ ratio: 0.99 });
+    await expect(pdfCanvas.locator("..")).toHaveCSS("opacity", "1");
+    await expect(pdf.getByText("Assembly checklist")).toBeInViewport();
+    const fitWidth = (await pdfCanvas.boundingBox())!.width;
+    await reader.getByRole("combobox", { name: "PDF page fit" }).selectOption("width");
+    await expect.poll(async () => (await pdfCanvas.boundingBox())?.width).toBeGreaterThan(fitWidth);
+    await reader.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect
+      .poll(() => pdf.evaluate((element) => element.scrollWidth > element.clientWidth))
+      .toBe(true);
+    await expect
+      .poll(() =>
+        pdfCanvas.evaluate(
+          (canvas) =>
+            canvas.getBoundingClientRect().left -
+            canvas.closest('[role="region"]')!.getBoundingClientRect().left,
+        ),
+      )
+      .toBeGreaterThanOrEqual(0);
+    await reader.getByRole("combobox", { name: "PDF page fit" }).selectOption("page");
+    await expect(pdfCanvas).toBeInViewport({ ratio: 0.99 });
+    await reader.screenshot({ path: info.outputPath("attachment-pdf.png") });
+    await reader.getByRole("button", { name: "Next attachment", exact: true }).click();
+    const image = reader.getByRole("img", { name: "reference", exact: true });
     await expect(image).toBeVisible();
     await expect(image).toHaveJSProperty("naturalWidth", 1);
-    await back.click();
-    await pane.getByRole("link", { name: /build/ }).click();
-    await expect(page.getByText("build.mp4 — use Download to open it.")).toBeVisible();
+    await rail.getByRole("button", { name: "build", exact: true }).click();
+    const video = reader.locator("video");
+    await expect(video).toBeVisible();
+    await expect(video).toHaveJSProperty("controls", true);
+    await expect
+      .poll(() => video.evaluate((element: HTMLVideoElement) => element.videoWidth))
+      .toBe(128);
+    await expect(video).toHaveJSProperty("paused", true);
+    await rail.getByRole("button", { name: "reference", exact: true }).press("Tab");
+    await expect(video).toBeFocused();
+    await video.press("Space");
+    await expect
+      .poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime))
+      .toBeGreaterThan(0);
+    await video.evaluate((element: HTMLVideoElement) => element.pause());
+    await reader.screenshot({ path: info.outputPath("attachment-video.png") });
     const downloading = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download", exact: true }).click();
+    await reader.getByRole("button", { name: "Download", exact: true }).click();
     const download = await downloading;
     expect(download.suggestedFilename()).toBe("build.mp4");
     expect(await readFile(await download.path())).toEqual(videoBytes);
 
-    await back.click();
-    await pane.getByRole("button", { name: "Delete document" }).first().click();
+    await page.keyboard.press("Escape");
+    await expect(reader).toBeHidden();
+    await expect(pdfAttachment).toBeFocused();
+    await pane.getByRole("button", { name: "Delete build", exact: true }).click();
     const confirmation = page.getByRole("dialog", { name: "Delete document?" });
     await expect(confirmation.getByText(/"build" will be moved to trash/)).toBeVisible();
     await confirmation.getByRole("button", { name: "Delete", exact: true }).click();
@@ -233,7 +419,51 @@ test.describe("Model attachments", () => {
     await expect(pane.getByRole("link", { name: /assembly/ })).toBeVisible();
     await expect(pane.getByRole("link", { name: /build/ })).toHaveCount(0);
 
-    await page.emulateMedia({ colorScheme: "dark" });
+    await pane.getByRole("button", { name: "Add attachment", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New document", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/documents/new\\?modelId=${modelId}`));
+    await page.getByLabel("Document name").fill("Assembly notes");
+    await page
+      .getByPlaceholder(/Write markdown/)
+      .fill("## Parts\n\n| Part | Count |\n| --- | --- |\n| Bolt | 4 |");
+    const livePreview = page.getByRole("region", { name: "Live preview", exact: true });
+    await expect(livePreview.getByRole("cell", { name: "Bolt" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Markdown source" })).toBeVisible();
+    await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("editor-live-preview.png") });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page).toHaveURL(/\/documents\/\d+$/);
+    await page.getByRole("link", { name: "Back to model", exact: true }).click();
+    await expect(page).toHaveURL(modelUrl);
+    await pane.getByRole("link", { name: /Assembly notes/ }).click();
+    await expect(reader.getByRole("cell", { name: "Bolt" })).toBeVisible();
+    await reader.screenshot({ path: info.outputPath("model-attachment-reader.png") });
+
+    // Capture the isolated print document before the native browser dialog.
+    await page.evaluate(() => {
+      window.print = () => {
+        const sheet = document.querySelector(".document-print-sheet");
+        document.body.dataset.printTitle = document.title;
+        document.body.dataset.printBody = sheet?.textContent ?? "";
+        window.dispatchEvent(new Event("afterprint"));
+      };
+    });
+    await reader.getByRole("button", { name: "Export as PDF", exact: true }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-print-title", "Assembly notes");
+    await expect(page.locator("body")).toHaveAttribute("data-print-body", /Parts.*Bolt/s);
+    await reader.getByRole("link", { name: "Edit", exact: true }).click();
+    await page.getByPlaceholder(/Write markdown/).fill("## Revised parts");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Revised parts" })).toBeVisible();
+    await page.getByRole("link", { name: "Back to model", exact: true }).click();
+    await expect(page).toHaveURL(modelUrl);
+    await expect(pane.getByRole("link", { name: /Assembly notes/ })).toBeVisible();
+    await page.reload();
+    await expect(pane.getByRole("link", { name: /Assembly notes/ })).toBeVisible();
+    await pane.getByRole("link", { name: /Assembly notes/ }).click();
+    await expect(reader.getByRole("heading", { name: "Revised parts" })).toBeVisible();
+    await reader.getByRole("button", { name: "Close", exact: true }).click();
+
     const resize = page.getByRole("separator", { name: "Resize details panel" });
     await resize.press("Home");
     await expect(resize).toHaveAttribute("aria-valuenow", "400");
@@ -251,32 +481,21 @@ test.describe("Model attachments", () => {
             everyTabFits: labels.every(
               (tab) => tab.left >= bounds.left && tab.right <= bounds.right,
             ),
-            oneRow: labels.every((tab) => Math.abs(tab.top - labels[0]!.top) < 1),
           };
         }),
       )
-      .toEqual({ horizontalOverflow: false, everyTabFits: true, oneRow: true });
-    const moreTabs = navigation.getByRole("button", { name: "More tabs", exact: true });
-    await moreTabs.press("Enter");
-    const menu = page.getByRole("menu", { name: "More tabs", exact: true });
-    await expect(menu).toBeVisible();
-    expect(await menu.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe(
-      "rgba(0, 0, 0, 0)",
-    );
-    const history = menu.getByRole("menuitemradio", { name: "History", exact: true });
-    await expect(history).toBeVisible();
-    await history.click();
-    await expect(page.getByRole("tabpanel", { name: "History", exact: true })).toBeVisible();
-    await expect(moreTabs).toHaveAttribute("data-active", "true");
-    await navigation.getByRole("tab", { name: /^Files(?: \d+)?$/ }).click();
-    await expect(pane).toBeVisible();
+      .toEqual({ horizontalOverflow: false, everyTabFits: true });
+    const add = pane.getByRole("button", { name: "Add attachment", exact: true });
+    await expect(add).toBeVisible();
+    await add.press("Enter");
+    const menu = page
+      .getByRole("menu")
+      .filter({ has: page.getByRole("menuitem", { name: "Attach file" }) });
+    await expect(menu.getByRole("menuitem", { name: "New document" })).toBeVisible();
     await page.screenshot({ path: info.outputPath("model-files-narrow-inspector.png") });
-
-    for (let step = 0; step < 18; step += 1) await resize.press("ArrowLeft");
-    await expect(resize).toHaveAttribute("aria-valuenow", "688");
-    await expect(navigation.getByRole("tab", { name: "Source info", exact: true })).toBeVisible();
-    await expect(navigation.getByRole("tab", { name: /^History/ })).toBeVisible();
-    await expect(moreTabs).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(add).toBeFocused();
   });
 });
 
@@ -338,8 +557,8 @@ test.describe("conditional Document edits", () => {
     try {
       await page.goto(`/documents/${id}`);
       await other.goto(`/documents/${id}`);
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
-      await other.getByRole("button", { name: "Edit", exact: true }).click();
+      await page.getByRole("tab", { name: "Edit", exact: true }).click();
+      await other.getByRole("tab", { name: "Edit", exact: true }).click();
       await page.getByPlaceholder(/Write markdown/).fill("First writer notes");
       await other.getByPlaceholder(/Write markdown/).fill("Retained local draft");
       await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -379,7 +598,7 @@ test.describe("conditional Document edits", () => {
     let writes = 0;
     try {
       await page.goto(`/documents/${id}`);
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await page.getByRole("tab", { name: "Edit", exact: true }).click();
       await page.getByPlaceholder(/Write markdown/).fill("Committed without acknowledgement");
       await page.route(`**/api/v1/documents/${id}`, async (route) => {
         if (route.request().method() !== "PUT") {
@@ -406,6 +625,56 @@ test.describe("conditional Document edits", () => {
       expect((await page.request.delete(`/api/v1/documents/${id}`)).ok()).toBeTruthy();
     }
   });
+
+  test(
+    "@critical creates one document when the answer to the first save is lost",
+    { tag: "@pr-smoke" },
+    async ({ page }) => {
+      const name = `doc-once-${Date.now()}`;
+      const stored = async (): Promise<DocumentListItem[]> => {
+        const listed = await page.request.get(`/api/v1/documents?q=${name}`);
+        expect(listed.ok()).toBeTruthy();
+        return listed.json();
+      };
+      try {
+        await page.goto("/documents/new");
+        await collapseNavigationSidebar(page);
+        await page.getByRole("textbox", { name: "Document name" }).fill(name);
+        await page.getByPlaceholder(/Write markdown/).fill("Oil the parts");
+        const attempts: (string | null)[] = [];
+        await page.route(
+          "**/api/v1/documents",
+          async (route) => {
+            attempts.push(await route.request().headerValue("Idempotency-Key"));
+            if (attempts.length === 2) {
+              await route.continue();
+              return;
+            }
+            const response = await route.fetch();
+            expect(response.status()).toBe(201);
+            await route.abort("failed");
+          },
+          { times: 2 },
+        );
+        const save = page.getByRole("button", { name: "Save", exact: true });
+
+        await save.click();
+        await expect.poll(async () => (await stored()).length).toBe(1);
+        await expect(page).toHaveURL(/\/documents\/new$/);
+        await save.click();
+
+        await expect(page).toHaveURL(/\/documents\/\d+$/);
+        await expect(page.getByText("Oil the parts")).toBeVisible();
+        expect(attempts.length).toBe(2);
+        expect(Boolean(attempts[0]), "The first attempt must carry a key").toBe(true);
+        expect(attempts[0] === attempts[1], "The retry must reuse the original key").toBe(true);
+        expect((await stored()).length).toBe(1);
+      } finally {
+        for (const { id } of await stored())
+          expect((await page.request.delete(`/api/v1/documents/${id}`)).ok()).toBeTruthy();
+      }
+    },
+  );
 
   test("keeps a local draft after its collection grant is revoked", async ({ page, browser }) => {
     const stamp = Date.now();
@@ -435,7 +704,7 @@ test.describe("conditional Document edits", () => {
     const member = await authedContext(browser, await authBundleFor(username, "userpass123"));
     try {
       await member.page.goto(`/documents/${id}`);
-      await member.page.getByRole("button", { name: "Edit", exact: true }).click();
+      await member.page.getByRole("tab", { name: "Edit", exact: true }).click();
       await member.page.getByPlaceholder(/Write markdown/).fill("My private draft");
       expect(
         (

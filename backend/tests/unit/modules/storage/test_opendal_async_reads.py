@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.modules.storage import opendal_async_reads as bridge
+from tests._bounds import within
 
 
 @pytest.fixture
@@ -67,7 +68,7 @@ class TestNativeReadBridge:
 
         monkeypatch.setattr(bridge, "operation_timeout", lambda: 0.02)
         with pytest.raises(TimeoutError, match="remote native I/O timeout"):
-            bridge._run(waiting)
+            within(5, "the expired operation to end", lambda: bridge._run(waiting))
         assert cancelled.wait(2)
 
     def test_preserves_native_timeout_identity(self, owned_loop):

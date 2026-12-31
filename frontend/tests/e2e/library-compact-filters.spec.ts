@@ -3,7 +3,7 @@
  * browsing surface stable while choices load or the viewport changes.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { aPrinter } from "../../src/test-support/factories";
+import { aModelFacets, aPrinter } from "../../src/test-support/factories";
 import { collectPageProblems, useMockApi } from "./_setup";
 
 useMockApi();
@@ -29,9 +29,11 @@ test.describe("compact Library filters", () => {
     await page.goto("/");
     const menu = await openFilters(page);
     await menu.getByRole("button", { name: "Printer", exact: true }).click();
-    await menu.getByRole("checkbox", { name: "Vault only", exact: true }).check();
+    await menu.getByRole("checkbox", { name: "Not on a printer", exact: true }).check();
     await expect(page).toHaveURL(/printer_presence=none/);
-    await expect(menu.getByRole("checkbox", { name: "Vault only", exact: true })).toBeChecked();
+    await expect(
+      menu.getByRole("checkbox", { name: "Not on a printer", exact: true }),
+    ).toBeChecked();
     await menu.getByRole("checkbox", { name: "Workshop printer", exact: true }).check();
     await expect(page).toHaveURL(/printer_id=7/);
     await expect(page).not.toHaveURL(/printer_presence=/);
@@ -49,6 +51,16 @@ test.describe("compact Library filters", () => {
   });
 
   test("uses mutually exclusive quick choices for printed status", async ({ page }) => {
+    await page.route("**/api/v1/models/facets**", (route) =>
+      route.fulfill({
+        json: aModelFacets({
+          printed: [
+            { value: "yes", count: 2 },
+            { value: "no", count: 3 },
+          ],
+        }),
+      }),
+    );
     await page.goto("/?printed=no");
     const menu = await openFilters(page);
     const printed = menu.getByRole("group", { name: "Printed", exact: true });

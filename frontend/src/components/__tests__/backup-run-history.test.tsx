@@ -68,6 +68,12 @@ function partialRun(): BackupRun {
   };
 }
 
+async function refreshRuns(app: ReturnType<typeof renderApp>) {
+  await act(async () => {
+    await app.client.invalidateQueries({ queryKey: ["backup-runs"] });
+  });
+}
+
 describe("Backup run history", () => {
   it.each([
     { label: "interrupted publication", error: "backup_publication_interrupted" },
@@ -92,6 +98,17 @@ describe("Backup run history", () => {
     ).toBeVisible();
     await userEvent.click(retry);
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
+  });
+
+  it("reads a time without an offset as UTC", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const run = partialRun();
+    run.created_at = "2026-12-24T03:38:55.123456";
+    renderApp(<BackupRunHistory onPublished={vi.fn<() => void>()} />, {
+      routes: { "GET /api/v1/backups/runs": json([run]) },
+    });
+
+    expect(await screen.findByText("Dec 23, 2026, 7:38 PM")).toBeVisible();
   });
 
   it("keeps the surviving copy visible during partial failure", async () => {
@@ -218,7 +235,7 @@ describe("Backup run history", () => {
     renderApp(<BackupRunHistory onPublished={vi.fn<() => void>()} />, {
       routes: { "GET /api/v1/backups/runs": json([]) },
     });
-    expect(await screen.findByText(/Older archives remain available below/)).toBeVisible();
+    expect(await screen.findByText(/Older archives are still under Backups/)).toBeVisible();
   });
 
   it("reports an unavailable execution history", async () => {
@@ -231,6 +248,7 @@ describe("Backup run history", () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   taskCenter.resetTasksForNewSetup();
 });
 
@@ -285,9 +303,9 @@ describe("Backup history ownership", () => {
       routes: { "GET /api/v1/backups/runs": json({ detail: "unavailable" }, 503) },
     });
     await screen.findByRole("alert");
-    expect(screen.queryByText(/Older archives remain available below/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Older archives are still under Backups/)).not.toBeInTheDocument();
     app.route({ "GET /api/v1/backups/runs": json([partialRun()]) });
-    await userEvent.click(screen.getByRole("button", { name: "Refresh backup runs" }));
+    await refreshRuns(app);
     expect(
       await screen.findByRole("article", { name: "archive-1: Partially completed" }),
     ).toBeVisible();
@@ -298,7 +316,7 @@ describe("Backup history ownership", () => {
     });
     await screen.findByRole("article", { name: "archive-1: Partially completed" });
     app.route({ "GET /api/v1/backups/runs": json({ detail: "forbidden" }, 403) });
-    await userEvent.click(screen.getByRole("button", { name: "Refresh backup runs" }));
+    await refreshRuns(app);
     await screen.findByRole("alert");
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
     expect(
@@ -321,9 +339,7 @@ describe("Backup history ownership", () => {
       </AuthContext.Provider>,
     );
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
-    const refresh = screen.getByRole("button", { name: "Refresh backup runs" });
-    expect(refresh).toBeDisabled();
-    await userEvent.click(refresh);
+    await refreshRuns(app);
     expect(app.requestsWithMethod("GET")).toHaveLength(1);
   });
   it("preserves transient-failure history read-only until recovery", async () => {
@@ -332,12 +348,12 @@ describe("Backup history ownership", () => {
     });
     await screen.findByRole("article", { name: "archive-1: Partially completed" });
     app.route({ "GET /api/v1/backups/runs": json({ detail: "unavailable" }, 503) });
-    await userEvent.click(screen.getByRole("button", { name: "Refresh backup runs" }));
+    await refreshRuns(app);
     await screen.findByRole("alert");
     expect(screen.getByText("Local backup · Published")).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry this destination" })).toBeDisabled();
     app.route({ "GET /api/v1/backups/runs": json([partialRun()]) });
-    await userEvent.click(screen.getByRole("button", { name: "Refresh backup runs" }));
+    await refreshRuns(app);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Retry this destination" })).toBeEnabled(),
     );

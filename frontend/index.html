@@ -5,18 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#2563eb" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/icon-light.svg" />
+    <link rel="apple-touch-icon" href="/logo.png" />
     <title>PrintStash</title>
     <meta
       name="description"
       data-message="shell.description"
-      content="Self-hosted asset management for 3D printing workflows"
+      content="A self-hosted 3D printing workspace, from model library to printer"
     />
     <script defer src="/locale-shell.js"></script>
+    <!-- Preloads this URL's code and language catalog before the shell has run. -->
+    <script async src="/startup-preload.js"></script>
     <!-- Blocking pre-paint bootstrap: external so the production CSP permits it. -->
     <script src="/theme-bootstrap.js"></script>
   </head>
-  <body class="min-h-screen">
+  <body class="min-h-dvh">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

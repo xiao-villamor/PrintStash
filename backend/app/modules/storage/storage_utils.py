@@ -12,7 +12,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from sqlmodel import Session, select
+from sqlalchemy import select as sa_select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     SENTINEL_FILE_HASH,
@@ -23,8 +24,10 @@ from app.db.models import (
     ModelCover,
     ModelSourceCover,
     MultipartModel,
+    PrintPhoto,
+    PrintTimelapse,
 )
-from app.modules.library import collection_covers
+from app.modules.storage.collection_images import cover_filename
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 
@@ -59,6 +62,37 @@ class StorageOwnershipSnapshot:
         }
 
 
+def _photo_blobs(session: Session, backend: StorageBackend) -> list[OwnedBlob]:
+    return [
+        OwnedBlob(
+            key=backend.print_photo_key(photo.job_id, photo.filename),
+            resource_type="print_photo",
+            resource_id=photo.id,
+            expected_size=photo.size_bytes,
+            expected_sha256=photo.sha256,
+            display_name=photo.filename,
+        )
+        for photo in session.exec(select(PrintPhoto))
+        if photo.id is not None
+    ]
+
+
+def _timelapse_blobs(session: Session, backend: StorageBackend) -> list[OwnedBlob]:
+    return [
+        OwnedBlob(
+            key=backend.print_photo_key(video.job_id, video.token),
+            resource_type="print_timelapse",
+            resource_id=video.job_id,
+            expected_size=video.size_bytes,
+            expected_sha256=video.sha256,
+            display_name=video.name,
+        )
+        for video in session.exec(
+            select(PrintTimelapse).where(col(PrintTimelapse.sha256).is_not(None))
+        )
+    ]
+
+
 def ownership_snapshot(
     session: Session, *, discover: bool = True, backend: StorageBackend | None = None
 ) -> StorageOwnershipSnapshot:
@@ -66,16 +100,24 @@ def ownership_snapshot(
     backend = backend or get_backend()
     result = StorageOwnershipSnapshot()
 
-    files = list(session.exec(select(File)).all())
+    files = session.execute(
+        sa_select(
+            col(File.id),
+            col(File.path),
+            col(File.sha256),
+            col(File.size_bytes),
+            col(File.is_external),
+            col(File.thumbnail_path),
+            col(File.original_filename),
+        )
+    ).all()
     generation_keys: dict[int, set[str]] = {}
-    for derivative in session.exec(select(ArtifactDerivative)).all():
-        if derivative.storage_key:
-            generation_keys.setdefault(derivative.file_id, set()).add(
-                derivative.storage_key
-            )
+    for file_id, storage_key in session.execute(
+        sa_select(col(ArtifactDerivative.file_id), col(ArtifactDerivative.storage_key))
+    ):
+        if storage_key:
+            generation_keys.setdefault(file_id, set()).add(storage_key)
     for row in files:
-        if row.id is None:
-            continue
         # External print jobs use a database-only placeholder whose path is
         # /dev/null. It is not a vault blob and must never enter backup,
         # restore, or audit ownership sets. Match the reserved hash as well as
@@ -92,7 +134,8 @@ def ownership_snapshot(
             display_name=row.original_filename,
         )
         (result.external if row.is_external else result.primary).append(blob)
-        current_thumbnail = row.thumbnail_path or backend.thumbnail_key(row.id)
+        default_thumbnail = backend.thumbnail_key(row.id)
+        current_thumbnail = row.thumbnail_path or default_thumbnail
         result.derived.append(
             OwnedBlob(
                 key=current_thumbnail,
@@ -101,10 +144,10 @@ def ownership_snapshot(
                 display_name=row.original_filename,
             )
         )
-        if current_thumbnail != backend.thumbnail_key(row.id):
+        if current_thumbnail != default_thumbnail:
             result.derived.append(
                 OwnedBlob(
-                    key=backend.thumbnail_key(row.id),
+                    key=default_thumbnail,
                     resource_type="legacy_webp_thumbnail",
                     resource_id=row.id,
                     display_name=row.original_filename,
@@ -173,7 +216,7 @@ def ownership_snapshot(
             for collection_id, name in _COLLECTION_IMAGE_RE.findall(row.readme or "")
             if int(collection_id) == row.id
         }
-        cover = collection_covers.image_filename(row)
+        cover = cover_filename(row)
         if cover is not None:
             names.add(cover)
         for name in sorted(names):
@@ -222,6 +265,8 @@ def ownership_snapshot(
                 display_name="multipart-cover.webp",
             )
         )
+    result.primary.extend(_photo_blobs(session, backend))
+    result.primary.extend(_timelapse_blobs(session, backend))
     if discover:
         result.discovered_keys.update(backend.walk_keys())
         # Local storage keeps derived objects under a separate root. S3's

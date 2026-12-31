@@ -99,6 +99,20 @@ class TestRestoreMaintenance:
         assert fences.get(fences.RESTORE) is None
         assert maintenance.restore_in_progress() is False
 
+    def test_a_timed_out_drain_keeps_an_earlier_recovery_hold(
+        self, make_work_executor, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(maintenance, "_RESTORE_DRAIN_TIMEOUT_S", 0.05)
+        monkeypatch.setattr(maintenance, "_DRAIN_POLL_S", 0.01)
+        make_work_executor(active_mutations=1)
+        maintenance.hold_restore_maintenance()
+
+        with pytest.raises(maintenance.RestoreConflictError):
+            maintenance.begin_restore_maintenance()
+
+        assert maintenance.restore_in_progress() is True
+        assert fences.get(fences.RESTORE) is not None
+
     def test_an_executor_that_has_not_heartbeated_since_is_waited_for(
         self, make_work_executor
     ) -> None:

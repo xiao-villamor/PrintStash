@@ -20,28 +20,38 @@ retrying), and blocked (needs a human).
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 
 import pytest
 from sqlmodel import Session, select
 
+from app.core.time import utcnow
 from app.db.models import OwnedStorageObject, StorageDeleteIntent, StorageObjectState
 from app.modules.administration import audit
 from app.modules.storage import storage_deletion as storage_deletion_service
-from app.modules.storage.storage_backend.contracts import StorageBackend
+from app.modules.storage.storage_backend.contracts import (
+    CreationReceipt,
+    StorageBackend,
+    StorageTier,
+)
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     DeleteIntentResult,
     cleanup_status,
     enqueue_creation_receipt,
     enqueue_owned_key,
+    enqueue_prevalidated_receipt,
     process_storage_delete_intents,
+    receipt_deletion_tier,
     record_legacy_blocked_intent,
+    reopen_misrouted_backup_intent,
 )
 from app.modules.storage.storage_ownership import (
     UnsafeStorageDeleteError,
     provider_ref_for_backend,
     record_creation,
 )
+from app.modules.storage.storage_publication import ReceiptReclaimResult
 
 
 @pytest.fixture
@@ -302,6 +312,88 @@ class TestEnqueueCreationReceipt:
             enqueue_creation_receipt(db_session, get_backend(), receipt)
 
 
+class TestEnqueuePrevalidatedReceipt:
+    def test_authorizes_receipt_verified_deletion_by_default(
+        self, db_session: Session, owned
+    ) -> None:
+        _key, receipt = owned()
+
+        intent = enqueue_prevalidated_receipt(
+            db_session, receipt, object_kind="capture_upload_slot", sha256=None
+        )
+
+        assert intent.authorization_mode == "verified"
+
+    def test_authorizes_guarded_deletion_of_the_hashed_bytes(
+        self, db_session: Session, owned
+    ) -> None:
+        data = b"guarded-bytes"
+        key, receipt = owned(data)
+        sha256 = hashlib.sha256(data).hexdigest()
+        backend = get_backend()
+        receipt = replace(
+            receipt,
+            provider_ref=provider_ref_for_backend(backend, namespace=receipt.namespace),
+        )
+
+        intent = enqueue_prevalidated_receipt(
+            db_session,
+            receipt,
+            object_kind="capture_upload_slot",
+            sha256=sha256,
+            authorization=StorageTier.GUARDED,
+        )
+        db_session.commit()
+
+        assert (intent.authorization_mode, intent.sha256) == ("guarded", sha256)
+        assert process_storage_delete_intents().completed == 1
+        assert not get_backend().exists(key)
+
+    def test_refuses_guarded_deletion_without_a_hash(
+        self, db_session: Session, owned
+    ) -> None:
+        _key, receipt = owned()
+
+        with pytest.raises(UnsafeStorageDeleteError, match="storage_hash_unavailable"):
+            enqueue_prevalidated_receipt(
+                db_session,
+                receipt,
+                object_kind="capture_upload_slot",
+                sha256=None,
+                authorization=StorageTier.GUARDED,
+            )
+        assert _intents(db_session) == []
+
+    def test_refuses_unguarded_deletion(self, db_session: Session, owned) -> None:
+        _key, receipt = owned()
+
+        with pytest.raises(
+            UnsafeStorageDeleteError, match="storage_guarded_delete_unsupported"
+        ):
+            enqueue_prevalidated_receipt(
+                db_session,
+                receipt,
+                object_kind="capture_upload_slot",
+                sha256=hashlib.sha256(b"owned-bytes").hexdigest(),
+                authorization=StorageTier.UNGUARDED,
+            )
+        assert _intents(db_session) == []
+
+
+class TestReceiptDeletionTier:
+    def test_receipts_prove_objects_on_storage_with_file_identity(
+        self, local_storage
+    ) -> None:
+        assert receipt_deletion_tier(get_backend()) is StorageTier.VERIFIED
+
+    def test_content_proves_objects_on_storage_without_file_identity(
+        self, storage_without_file_identity
+    ) -> None:
+        assert (
+            receipt_deletion_tier(storage_without_file_identity) is StorageTier.GUARDED
+        )
+
+
 class TestRecordLegacyBlockedIntent:
     def test_same_receipt_tuple_remains_distinct_across_providers(
         self, db_session: Session, monkeypatch: pytest.MonkeyPatch
@@ -341,6 +433,33 @@ class TestRecordLegacyBlockedIntent:
 
 
 class TestProcessStorageDeleteIntents:
+    @pytest.mark.parametrize("evidence", ["correct", "incorrect", "missing"])
+    def test_historical_local_uuid_requires_saved_digest(
+        self, db_session, owned, evidence
+    ):
+        digest = hashlib.sha256(b"same").hexdigest()
+        key, _ = owned(b"same", sha256=digest)
+        row = db_session.exec(
+            select(OwnedStorageObject).where(OwnedStorageObject.key == key)
+        ).one()
+        row.token = "afbc1a40b55745d28b688442655a1740"
+        if evidence == "incorrect":
+            row.sha256 = "0" * 64
+        if evidence == "missing":
+            row.sha256 = None
+        db_session.commit()
+        backend = get_backend()
+        if evidence != "correct":
+            assert not enqueue_owned_key(db_session, backend, key)
+            assert not _intents(db_session)
+            assert backend.read_bytes(key) == b"same"
+            return
+        assert enqueue_owned_key(db_session, backend, key)
+        db_session.commit()
+        assert _intents(db_session)[0].token == row.token
+        assert process_storage_delete_intents() == DeleteIntentResult(completed=1)
+        assert not backend.exists(key)
+
     def test_recovers_a_previously_blocked_guarded_intent(self, db_session, owned):
         data = b"previously retained bytes"
         key, _receipt = owned(data, sha256=hashlib.sha256(data).hexdigest())
@@ -652,3 +771,110 @@ class TestProcessStorageDeleteIntents:
         result = process_storage_delete_intents(limit=2)
 
         assert result.completed == 2
+
+
+@pytest.fixture(params=["backup-s3", "backup-opendal-s3"])
+def backup_intent(
+    db_session: Session, request: pytest.FixtureRequest
+) -> StorageDeleteIntent:
+    """An authorized archive deletion waiting for the owner of its credentials."""
+    intent = enqueue_prevalidated_receipt(
+        db_session,
+        CreationReceipt(
+            key="printstash-backups/retired.zip",
+            size=4,
+            token="captured",
+            backend=request.param,
+            namespace="bucket/printstash-backups",
+            version_id="captured-version",
+            provider_ref="saved-profile",
+        ),
+        object_kind="backup",
+        sha256=None,
+    )
+    db_session.commit()
+    return intent
+
+
+class TestReopenMisroutedBackupIntent:
+    def test_clears_what_the_mistaken_block_left(
+        self, db_session, make_blocked_backup_deletion
+    ):
+        intent = make_blocked_backup_deletion(next_attempt_at=utcnow())
+
+        assert reopen_misrouted_backup_intent(db_session, intent.id) is True
+
+        db_session.expire_all()
+        reopened = db_session.get(StorageDeleteIntent, intent.id)
+        assert (reopened.status, reopened.last_error) == ("pending", None)
+        assert reopened.quarantine_state == "none"
+        assert reopened.next_attempt_at is None
+
+    @pytest.mark.parametrize(
+        "settled",
+        [
+            pytest.param({"status": "completed"}, id="completed"),
+            pytest.param({"status": "pending"}, id="already-reopened"),
+            pytest.param({"last_error": "storage_receipt_mismatch"}, id="refused-copy"),
+            pytest.param({"backend": "s3"}, id="refused-vault-object"),
+        ],
+    )
+    def test_leaves_any_other_row_unchanged(
+        self, db_session, make_blocked_backup_deletion, settled
+    ):
+        intent = make_blocked_backup_deletion(
+            quarantine_state="deleted", next_attempt_at=utcnow(), **settled
+        )
+        before = intent.model_dump()
+
+        assert reopen_misrouted_backup_intent(db_session, intent.id) is False
+
+        db_session.expire_all()
+        kept = db_session.get(StorageDeleteIntent, intent.id)
+        assert kept.model_dump() == before
+
+
+class TestBackupReceiptAuthority:
+    """Only the owner of a backup's credentials may settle its deletion."""
+
+    @pytest.mark.parametrize("bound", [False, True], ids=["default", "explicit"])
+    def test_a_vault_drain_leaves_a_backup_deletion_to_its_owner(
+        self, db_session: Session, backup_intent, bound: bool
+    ) -> None:
+        backend = get_backend() if bound else None
+
+        result = process_storage_delete_intents(backend=backend)
+
+        assert result == DeleteIntentResult()
+        db_session.refresh(backup_intent)
+        assert (backup_intent.status, backup_intent.attempts) == ("pending", 0)
+        assert backup_intent.quarantine_state == "none"
+
+    def test_a_waiting_backup_never_uses_up_a_vault_batch(
+        self, db_session: Session, backup_intent, owned
+    ) -> None:
+        key, _receipt = owned()
+        enqueue_owned_key(db_session, get_backend(), key)
+        db_session.commit()
+
+        result = process_storage_delete_intents(limit=1)
+
+        assert result == DeleteIntentResult(completed=1)
+        assert not get_backend().exists(key)
+
+    def test_its_owner_receives_the_exact_receipt(
+        self, db_session: Session, backup_intent
+    ) -> None:
+        expected = storage_deletion_service.intent_receipt(backup_intent)
+        received: list[CreationReceipt] = []
+
+        def reclaim(receipt: CreationReceipt) -> ReceiptReclaimResult:
+            received.append(receipt)
+            return ReceiptReclaimResult.REMOVED
+
+        result = process_storage_delete_intents(reclaim_backup=reclaim)
+
+        assert result == DeleteIntentResult(completed=1)
+        assert received == [expected]
+        db_session.refresh(backup_intent)
+        assert backup_intent.status == "completed"

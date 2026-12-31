@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FolderOpen, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/lib/i18n";
 import { vaultConfigOptions, useVaultConfigCommand } from "@/lib/queries/settings-config";
@@ -11,10 +12,10 @@ import {
 } from "@/lib/queries/settings-library-sources";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import type { VaultConfigRead } from "@/types";
 import { parseApiError, userMessage } from "@/lib/errors";
 import { uiMessage, uiText } from "@/lib/locale";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 type ActivationReview =
   | { phase: "idle" }
@@ -24,10 +25,13 @@ type ActivationReview =
 /** A first mounted source uses the same source and ingestion contracts as Settings. */
 export function SetupFolder({
   locations,
+  locationsUnavailable,
   onIndexed,
   onBusyChange,
 }: {
   locations: string[];
+  /** Set when the suggested folders could not be read; typing a path still works. */
+  locationsUnavailable?: { error: unknown; retry: () => void; retrying: boolean };
   onIndexed: (complete: boolean) => Promise<number | null>;
   onBusyChange: (busy: boolean) => void;
 }) {
@@ -38,32 +42,26 @@ export function SetupFolder({
   const [session] = useState(getSessionVersion);
   const [retired, setRetired] = useState(false);
   const [review, setReview] = useState<ActivationReview>({ phase: "idle" });
-  const live = useRef(true);
   const pending = useRef(false);
   const config = useQuery({ ...vaultConfigOptions(), enabled: false });
   const sources = useQuery({ ...librarySourcesOptions(), enabled: false });
   const configCommand = useVaultConfigCommand();
   const sourceCommand = useLibrarySourceCommand();
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setRetired(true);
       setName("");
       setPath("");
       setSource(null);
       setReview({ phase: "idle" });
-    });
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+    },
+  });
   function assertCurrent() {
     requireSessionVersion(session);
-    if (!live.current) throw new DOMException("First-folder view was disposed", "AbortError");
+    if (!lifecycle.isLive()) throw new DOMException("First-folder view was disposed", "AbortError");
   }
   function isCurrent() {
-    return live.current && session === getSessionVersion();
+    return lifecycle.isCurrent(session);
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -173,6 +171,15 @@ export function SetupFolder({
         <p>{t("setup.folderHelp")}</p>
       </div>
       <fieldset disabled={busy || source !== null} className="space-y-4">
+        {locationsUnavailable && (
+          <ErrorState
+            title={uiText("Couldn't load suggested folders.")}
+            message={userMessage(locationsUnavailable.error)}
+            retryLabel={uiText("Retry")}
+            onRetry={locationsUnavailable.retry}
+            retrying={locationsUnavailable.retrying}
+          />
+        )}
         {locations.length > 0 && (
           <div className="space-y-2">
             <p className="text-xs font-medium text-muted-foreground">
@@ -190,7 +197,6 @@ export function SetupFolder({
                     setError("");
                   }}
                 >
-                  <FolderOpen className="h-4 w-4 shrink-0" aria-hidden />
                   {location}
                 </Button>
               ))}
@@ -198,7 +204,7 @@ export function SetupFolder({
           </div>
         )}
         <div className="space-y-2">
-          <label htmlFor="setup-source-name" className="text-sm font-medium">
+          <label htmlFor="setup-source-name" className="text-field font-medium">
             {t("setup.folderName")}
           </label>
           <Input
@@ -214,7 +220,7 @@ export function SetupFolder({
           />
         </div>
         <div className="space-y-2">
-          <label htmlFor="setup-source-path" className="text-sm font-medium">
+          <label htmlFor="setup-source-path" className="text-field font-medium">
             {t("setup.folderPath")}
           </label>
           <Input
@@ -234,14 +240,12 @@ export function SetupFolder({
           </p>
         </div>
       </fieldset>
-      <details className="text-sm">
-        <summary className="cursor-action py-2 text-muted-foreground">
-          {t("setup.mountHelp")}
-        </summary>
+      <section className="text-sm">
+        <h4 className="text-sm font-medium text-foreground">{t("setup.mountHelp")}</h4>
         <p className="mt-2 break-words text-sm leading-relaxed text-muted-foreground">
           {t("setup.mountInstructions")}
         </p>
-      </details>
+      </section>
       {review.phase !== "idle" && (
         <div role="alert" className="space-y-3 text-sm">
           <p>

@@ -16,6 +16,8 @@ from app.db.models import (
     LibrarySourceKind,
 )
 from app.modules.sources import external_library
+from app.modules.sources.external_library import jobs as scan_jobs
+from app.modules.sources.external_library import remote_scan
 from app.modules.sources.library_source import (
     LibrarySourceError,
     SourceContent,
@@ -66,7 +68,7 @@ def source(monkeypatch):
             yield SourceContent(path, SourceEntry(key, path.stat().st_size))
 
     result = Source()
-    monkeypatch.setattr(external_library, "source_for_library", lambda _lib: result)
+    monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: result)
     return result
 
 
@@ -81,7 +83,7 @@ class TestRemoteScanContinuation:
             id="first",
             subject=f"library/{library.id}",
         )
-        external_library._scan_step(build_job_context("first"))
+        scan_jobs._scan_step(build_job_context("first"))
 
         db_session.expire_all()
         assert library.id in external_library.libraries_due_for_scan(db_session)
@@ -96,7 +98,7 @@ class TestRemoteScanContinuation:
             id="second",
             subject=f"library/{library.id}",
         )
-        external_library._scan_step(build_job_context("second"))
+        scan_jobs._scan_step(build_job_context("second"))
 
         db_session.expire_all()
         assert jobs.get("second").state is JobState.COMPLETED
@@ -128,7 +130,7 @@ class TestRemoteScanContinuation:
             id="deadline",
             subject=f"library/{library.id}",
         )
-        external_library._scan_step(build_job_context("deadline"))
+        scan_jobs._scan_step(build_job_context("deadline"))
 
         db_session.expire_all()
         assert jobs.get("deadline").state is JobState.COMPLETED
@@ -144,7 +146,7 @@ class TestRemoteScanContinuation:
             id="resumed",
             subject=f"library/{library.id}",
         )
-        external_library._scan_step(build_job_context("resumed"))
+        scan_jobs._scan_step(build_job_context("resumed"))
         db_session.expire_all()
         assert db_session.exec(select(ExternalLibraryCheckpoint)).one().complete is True
         assert external_library.libraries_due_for_scan(db_session) == []
@@ -159,7 +161,7 @@ class TestRemoteScanContinuation:
             subject=f"library/{library.id}",
         )
         with pytest.raises(asyncio.CancelledError):
-            external_library._scan_step(build_job_context("cancelled"))
+            scan_jobs._scan_step(build_job_context("cancelled"))
         db_session.expire_all()
         assert library.scan_requested_at is None
         assert external_library.libraries_due_for_scan(db_session) == []
@@ -176,7 +178,7 @@ class TestRemoteScanContinuation:
             id="failed",
             subject=f"library/{library.id}",
         )
-        external_library._scan_step(build_job_context("failed"))
+        scan_jobs._scan_step(build_job_context("failed"))
         db_session.expire_all()
         assert jobs.get("failed").state is JobState.FAILED
         assert library.scan_requested_at is None
@@ -195,9 +197,9 @@ class TestRemoteScanContinuation:
             id="paged",
             subject=f"library/{library.id}",
         )
-        external_library._scan_step(build_job_context("paged"))
+        scan_jobs._scan_step(build_job_context("paged"))
         db_session.expire_all()
         assert library.id in external_library.libraries_due_for_scan(db_session)
-        external_library._cancel_scan(db_session, f"library/{library.id}")
+        scan_jobs._cancel_scan(db_session, f"library/{library.id}")
         db_session.commit()
         assert external_library.libraries_due_for_scan(db_session) == []

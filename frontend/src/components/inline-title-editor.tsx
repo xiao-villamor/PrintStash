@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import "./library-header.css";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -33,11 +33,13 @@ export function InlineTitleEditor({
   onValueChange: (value: string) => void;
   onSave: () => Promise<void>;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const cancelled = useRef(false);
   const edit = useRef(0);
   const pending = useRef<number | null>(null);
   const restoreFocus = useRef(false);
+  const [emptyError, setEmptyError] = useState(false);
   const focusInput = useCallback((input: HTMLInputElement | null) => {
     if (!input) return;
     edit.current += 1;
@@ -48,13 +50,22 @@ export function InlineTitleEditor({
     if (!open && restoreFocus.current) {
       restoreFocus.current = false;
       trigger.current?.focus();
+      // A compact record header can offer a single Edit action while the
+      // keyboard still opens this inline editor directly via F2.
+      if (document.activeElement !== trigger.current) heading.current?.focus();
     }
   }, [open]);
 
-  async function commit() {
+  async function commit(explicit = false) {
     const generation = edit.current;
     if (cancelled.current || pending.current === generation || busy || saveBlocked) return;
+    if (!value.trim() && explicit) {
+      restoreFocus.current = false;
+      setEmptyError(true);
+      return;
+    }
     if (!value.trim() || value.trim() === title) {
+      setEmptyError(false);
       onCancel();
       return;
     }
@@ -69,6 +80,8 @@ export function InlineTitleEditor({
   return (
     <div className="library-collection-title flex min-w-0 items-center gap-1.5">
       <h1
+        ref={heading}
+        tabIndex={-1}
         className={`${open ? "invisible" : ""} min-w-0 break-words text-foreground`}
         onDoubleClick={canEdit && !open ? onOpen : undefined}
       >
@@ -83,7 +96,11 @@ export function InlineTitleEditor({
           maxLength={maxLength}
           readOnly={busy}
           aria-busy={busy}
-          onChange={(event) => onValueChange(event.target.value)}
+          aria-invalid={emptyError || undefined}
+          onChange={(event) => {
+            setEmptyError(false);
+            onValueChange(event.target.value);
+          }}
           onBlur={() => {
             restoreFocus.current = false;
             void commit();
@@ -93,17 +110,23 @@ export function InlineTitleEditor({
             if (event.key === "Enter") {
               event.preventDefault();
               restoreFocus.current = true;
-              void commit();
+              void commit(true);
             } else if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
               if (busy || pending.current === edit.current) return;
               cancelled.current = true;
               restoreFocus.current = true;
+              setEmptyError(false);
               onCancel();
             }
           }}
         />
+      )}
+      {open && emptyError && (
+        <span role="alert" className="shrink-0 text-xs text-destructive">
+          {uiText("Enter a name.")}
+        </span>
       )}
       {canEdit && (
         <Button

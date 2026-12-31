@@ -1,16 +1,20 @@
 /** Scalar Settings configuration edits own one pending intent and explicit conflict review. */
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import { parseApiError } from "@/lib/errors";
+import { formatNumber } from "@/lib/format";
+import { uiText } from "@/lib/locale";
 import { queryKeys } from "@/lib/query-client";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { useVaultConfigCommand, vaultConfigOptions } from "./settings-config";
+import { settingsTrashKeys } from "./settings-trash";
 import type { EditingBase } from "@/types/editing";
+import type { PreviewMode, ThumbnailSupersample } from "@/types/config";
 import type { VaultConfigRead, VaultConfigUpdate } from "@/types";
+import type { PricingRates } from "@/types/production-costing";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
-export type PreviewMode = "single" | "oblique" | "oblique-poles";
 export function previewMode(
   config:
     | Pick<VaultConfigRead, "derivatives_previews_enabled" | "derivatives_previews_include_poles">
@@ -26,8 +30,10 @@ export type PreferenceIntent =
   | { kind: "multi-angle"; value: PreviewMode }
   | { kind: "recreate-embedded-covers" | "auto-mark"; value: boolean }
   | { kind: "currency"; value: string }
-  | { kind: "backup-retention" | "trash-retention"; value: number; draft: string }
-  | { kind: "thumbnail-width"; value: NonNullable<VaultConfigUpdate["model_thumbnail_width"]> };
+  | { kind: "pricing"; value: PricingRates }
+  | { kind: "trash-retention"; value: number }
+  | { kind: "thumbnail-width"; value: NonNullable<VaultConfigUpdate["model_thumbnail_width"]> }
+  | { kind: "thumbnail-supersample"; value: ThumbnailSupersample };
 type PendingPreference = { intent: PreferenceIntent; base: EditingBase };
 type PreferenceReview =
   | { phase: "idle" }
@@ -52,12 +58,14 @@ function payload(intent: PreferenceIntent): VaultConfigUpdate {
       return { auto_mark_known_good: intent.value };
     case "currency":
       return { currency: intent.value };
-    case "backup-retention":
-      return { backup_retention_days: intent.value };
+    case "pricing":
+      return { pricing_defaults: intent.value };
     case "trash-retention":
       return { trash_retention_days: intent.value };
     case "thumbnail-width":
       return { model_thumbnail_width: intent.value };
+    case "thumbnail-supersample":
+      return { model_thumbnail_supersample: intent.value };
   }
 }
 export function savedPreference(snapshot: VaultConfigRead, intent: PreferenceIntent) {
@@ -70,12 +78,20 @@ export function savedPreference(snapshot: VaultConfigRead, intent: PreferenceInt
       return snapshot.auto_mark_known_good;
     case "currency":
       return snapshot.currency;
-    case "backup-retention":
-      return snapshot.backup_retention_days;
+    case "pricing": {
+      const percent = (rate: number) =>
+        formatNumber(rate / 100, { style: "percent", maximumFractionDigits: 2 });
+      return uiText("Margin {value1} · Tax {value2}", {
+        value1: percent(snapshot.pricing_defaults.margin_percent),
+        value2: percent(snapshot.pricing_defaults.tax_percent),
+      });
+    }
     case "trash-retention":
       return snapshot.trash_retention_days;
     case "thumbnail-width":
       return snapshot.model_thumbnail_width;
+    case "thumbnail-supersample":
+      return snapshot.model_thumbnail_supersample;
   }
 }
 export function useSettingsPreferenceCommand() {
@@ -83,20 +99,12 @@ export function useSettingsPreferenceCommand() {
   const command = useVaultConfigCommand();
   const [session] = useState(getSessionVersion);
   const [state, setState] = useState<PreferenceReview>({ phase: "idle" });
-  const live = useRef(true);
-  const current = () => live.current && session === getSessionVersion();
+  const current = () => lifecycle.isCurrent(session);
   function assertCurrent() {
     requireSessionVersion(session);
-    if (!live.current) throw new DOMException("Preference view was disposed", "AbortError");
+    if (!lifecycle.isLive()) throw new DOMException("Preference view was disposed", "AbortError");
   }
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => setState({ phase: "idle" }));
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle({ onSessionChange: () => setState({ phase: "idle" }) });
   async function submit(intent: PreferenceIntent, base: EditingBase) {
     assertCurrent();
     if (command.isPending) throw new Error("A preference command is already pending");
@@ -109,6 +117,16 @@ export function useSettingsPreferenceCommand() {
         base: captured,
       });
       assertCurrent();
+      if (intent.kind === "trash-retention") {
+        await client.invalidateQueries({ queryKey: settingsTrashKeys.rows, exact: true });
+        assertCurrent();
+      }
+      if (intent.kind === "pricing") {
+        await client.invalidateQueries({
+          predicate: ({ meta }) => meta?.usesVaultPricingDefaults === true,
+        });
+        assertCurrent();
+      }
       setState({ phase: "idle" });
       return receipt;
     } catch (error) {

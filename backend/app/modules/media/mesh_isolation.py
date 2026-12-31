@@ -88,6 +88,7 @@ from app.modules.media.native_budget import (
     RasterCodec,
     RasterWork,
     WorkProfile,
+    admitted_three_mf_preflight,
     optimistic_step_claim,
     plan_sources,
 )
@@ -102,6 +103,7 @@ from app.modules.media.worker_bootstrap import (
     terminate_worker,
 )
 from app.modules.media.worker_bootstrap import command as worker_command
+from app.runtime import preparation_runtime
 from app.runtime.native_admission import NativePermit, Resources
 from app.runtime.native_runtime import current_permit
 
@@ -110,6 +112,8 @@ if TYPE_CHECKING:
     from app.modules.media.thumbnail_packet import PacketDescriptor
 
 REPLY_MAGIC = b"MSH1"
+# The mesh worker's spec key for admission's 3MF preflight answer.
+THREE_MF_PREFLIGHT = "three_mf_preflight"
 MAX_REPLY_BYTES = 32 * 1024 * 1024
 # The warm template already holds the 3MF reader, NumPy and trimesh.
 # Geometry-only passes with a full 512 MiB floor can use a fixed startup
@@ -307,12 +311,13 @@ class _CallbackWatchdog:
 
     def __init__(
         self,
-        pid: int,
+        rss: native_process.WorkerRSS,
         deadline: float,
         memory_budget: int,
         lifecycle: WorkerLifecycle = WorkerLifecycle.PROCESS_GROUP,
     ) -> None:
-        self.pid: Final[int] = pid
+        self.pid: Final[int] = rss.pid
+        self.sample_rss = rss.sample
         self.deadline: Final[float] = deadline
         self.memory_budget: Final[int] = memory_budget
         self.worker_lifecycle: Final[WorkerLifecycle] = lifecycle
@@ -329,7 +334,7 @@ class _CallbackWatchdog:
             # Sampling outside the lifecycle lock lets cleanup withdraw the
             # monitor even if a filesystem read is delayed. Check withdrawal
             # again under the lock before recording a cause or signalling.
-            rss = native_process.process_tree_rss_bytes(self.pid)
+            rss = self.sample_rss()
             with self.lifecycle:
                 if self.stopped.is_set():
                     return
@@ -486,10 +491,11 @@ def supervise_result(
         assert process.stdout is not None
         os.set_blocking(process.stdout.fileno(), False)
         deadline = time.monotonic() + timeout_seconds
+        worker_rss = native_process.WorkerRSS(
+            process.pid, spawned=not isinstance(process, worker_launch.ForkedWorker)
+        )
         if on_chunk is not None:
-            watchdog = _CallbackWatchdog(
-                process.pid, deadline, memory_budget, lifecycle
-            )
+            watchdog = _CallbackWatchdog(worker_rss, deadline, memory_budget, lifecycle)
             watchdog.thread.start()
         exit_descriptor = _exit_descriptor(process.pid)
         with selectors.DefaultSelector() as selector:
@@ -515,7 +521,7 @@ def supervise_result(
                 # Keep a single sampler for that tree, including while callbacks
                 # block; duplicate /proc walks only contend with useful work.
                 if watchdog is None:
-                    rss = native_process.process_tree_rss_bytes(process.pid)
+                    rss = worker_rss.sample()
                     if rss is not None:
                         peak_rss = rss if peak_rss is None else max(peak_rss, rss)
                         if rss > memory_budget:
@@ -727,6 +733,11 @@ def absolute(path: Path) -> str:
     return str(path.absolute())
 
 
+def _prepared_workspace() -> Path | None:
+    permit = preparation_runtime.current_permit()
+    return preparation_runtime.workspace(permit) if permit is not None else None
+
+
 def _run_worker(
     module: str,
     spec: dict[str, Any],
@@ -736,6 +747,7 @@ def _run_worker(
     on_chunk: Callable[[bytes], None] | None = None,
     deadline: float | None = None,
     amount: Resources | None = None,
+    stl_cover: bool = False,
 ) -> SupervisedReply:
     """Plan a weighted native allowance, then run one supervised worker.
 
@@ -762,16 +774,28 @@ def _run_worker(
         if existing is not None
         else NativeBudget.full(amount)
         if amount is not None
-        else plan_sources(capacity, sources, work=work)
+        else plan_sources(capacity, sources, work=work, stl_cover=stl_cover)
     )
-    with admission(
-        budget.admission, capacity, checkpoint=check, hard_bytes=budget.hard_bytes
-    ) as permit:
+    with (
+        admission(
+            budget.admission, capacity, checkpoint=check, hard_bytes=budget.hard_bytes
+        ) as permit,
+        ExitStack() as cleanup,
+    ):
         check()
+        temporary_directory = None
         if module == "app.modules.media.mesh_worker":
             from app.core.native_settings import capture
 
             payload = {**spec, "native_settings": capture()}
+            # Admission has just bounded the package (or a holder of the
+            # permit did); its preflight answer spares the worker a rescan.
+            if (preflight := admitted_three_mf_preflight(sources)) is not None:
+                payload[THREE_MF_PREFLIGHT] = preflight.encode()
+            if workspace := _prepared_workspace():
+                temporary_directory = cleanup.enter_context(
+                    worker_output_directory(workspace)
+                )
         else:
             payload = {"overrides": runtime_overrides(), **spec}
         command = worker_command(
@@ -799,6 +823,7 @@ def _run_worker(
             lifecycle=WorkerLifecycle.GUARDED,
             on_chunk=on_chunk,
             template_headroom_bytes=template_headroom,
+            temporary_directory=temporary_directory,
         )
 
 
@@ -1103,7 +1128,7 @@ def _generate_once(
                 "step-tessellation:" + secrets.token_hex(12),
                 [
                     CapacityResource.for_path(
-                        Path(tempfile.gettempdir()),
+                        _prepared_workspace() or Path(tempfile.gettempdir()),
                         max(faces, 1) * 96 + 1024 * 1024 + 64 * 1024,
                         role="STEP tessellation",
                     )
@@ -1121,6 +1146,12 @@ def _generate_once(
             work=work,
             on_chunk=receive,
             amount=amount,
+            stl_cover=(
+                request.include_thumbnail
+                and request.views is None
+                and not request.include_fingerprint
+                and handoff is None
+            ),
             **run_options,
         )
         try:

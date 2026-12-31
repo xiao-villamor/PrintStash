@@ -13,6 +13,7 @@ everywhere or the session stops saying why. See ``tests/containers.py``.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from threading import Barrier
 from typing import Iterator
 
@@ -22,7 +23,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from printstash_core.imports import CaptureManifestV2
 from printstash_core.mesh.measurements import VolumeLegacyUnassessed
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import Session, create_engine, select
@@ -42,11 +43,15 @@ from app.db.models import (
     User,
 )
 from app.db.session import create_async_engine_for_db
+from app.db.stored_ids import stored_id
 from app.db.url import normalize_database_url
 from app.modules.identity.auth import create_refresh_token, rotate_refresh_token
 from app.modules.identity.printer_rbac import effective_printer_role
 from app.modules.identity.rbac import effective_collection_role
-from app.modules.library import provenance
+from app.modules.identity.share import list_shares, revoke_share
+from app.modules.library import provenance, saved_views
+from app.modules.similarity import service as similarity
+from app.schemas.saved_views import SavedViewCreate, SavedViewFilters, SavedViewUpdate
 from tests.containers import postgres_url
 from tests.factories import (
     build_collection,
@@ -54,6 +59,8 @@ from tests.factories import (
     build_metadata,
     build_model,
     build_printer,
+    build_share_link,
+    build_similarity_run,
     build_user,
     grant_collection_role,
     printer_config,
@@ -236,6 +243,25 @@ class TestBootstrap:
 
 
 class TestCrud:
+    def test_saved_view_conflicts_leave_the_session_usable(
+        self, postgres_engine
+    ) -> None:
+        with Session(postgres_engine) as session:
+            owner = stored_id(build_user(session, "pg-views"))
+            first = SavedViewCreate(name="One", filters=SavedViewFilters())
+            second = SavedViewCreate(name="Two", filters=SavedViewFilters())
+            saved_views.create(session, owner, first)
+            view = saved_views.create(session, owner, second)
+
+            with pytest.raises(saved_views.SavedViewConflict):
+                saved_views.update(
+                    session, owner, view.id, SavedViewUpdate(name=" One ")
+                )
+            with pytest.raises(IntegrityError):
+                saved_views.create(session, -1, first)
+
+            assert saved_views.get_for_user(session, owner, view.id) == view
+
     def test_the_core_contracts_hold_on_postgres(self, postgres_engine) -> None:
         with Session(postgres_engine) as session:
             user = build_user(session, "pg-user")
@@ -270,6 +296,65 @@ class TestCrud:
             session.add(printer_config("Conflicting default", is_default=True))
             with pytest.raises(IntegrityError):
                 session.commit()
+
+
+class TestShareHistory:
+    def test_continues_from_a_revoked_tie(self, postgres_engine):
+        with Session(postgres_engine) as session:
+            model = build_model(session)
+            instant = datetime(2026, 1, 2)
+            older = build_share_link(session, model, token="older", created_at=instant)
+            pivot = build_share_link(session, model, token="pivot", created_at=instant)
+            model_id = stored_id(model)
+            assert list_shares(session, model_id, limit=1) == [pivot]
+            revoke_share(session, pivot)
+
+            assert list_shares(session, model_id, before_id=stored_id(pivot)) == [older]
+
+    def test_accepts_the_largest_cursor(self, postgres_engine):
+        with Session(postgres_engine) as session:
+            model = build_model(session)
+            build_share_link(session, model)
+
+            assert list_shares(session, stored_id(model), before_id=2**63 - 1) == []
+
+
+class TestSimilarityHistory:
+    def test_refuses_a_scope_split_across_grant_changes(self, postgres_engine):
+        with Session(postgres_engine) as writer, Session(postgres_engine) as reader:
+            actor = build_user(writer)
+            first = build_collection(writer, "First")
+            second = build_collection(writer, "Second")
+            before = grant_collection_role(writer, actor, first, CollectionRole.EDIT)
+            after = grant_collection_role(writer, actor, second, CollectionRole.VIEW)
+            left = build_model(writer, id=1, collection=first)
+            right = build_model(writer, id=1001, collection=second)
+            build_similarity_run(
+                writer, actor, model_ids=tuple(range(1, 1001)), active=False
+            )
+            build_similarity_run(
+                writer,
+                actor,
+                model_ids=(stored_id(left), stored_id(right)),
+                active=False,
+            )
+            viewer = reader.get(User, stored_id(actor))
+            assert viewer is not None
+            changed = False
+
+            @event.listens_for(reader.connection(), "after_cursor_execute")
+            def transfer_grant(_conn, _cursor, statement, *_args):
+                nonlocal changed
+                if not changed and "collection_permissions" in statement:
+                    before.role = CollectionRole.VIEW
+                    after.role = CollectionRole.EDIT
+                    writer.commit()
+                    changed = True
+
+            page = similarity.list_runs(reader, viewer)
+
+            assert changed
+            assert page["items"] == []
 
 
 class TestAsyncEngine:

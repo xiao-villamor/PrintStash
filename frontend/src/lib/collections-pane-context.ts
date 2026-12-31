@@ -7,23 +7,26 @@ export interface CollectionsPaneState {
   attachBreadcrumbs: (node: HTMLDivElement | null) => void;
   open: boolean;
   width: number;
+  maximumWidth: number;
   setWidth: (width: number) => void;
   toggle: () => void;
-  mode: "collections" | "search" | "pending" | "views" | "settings";
+  mode: "collections" | "search" | "pending" | "views";
   showCollections: () => void;
   showSearch: () => void;
   showPending: () => void;
   showSavedViews: () => void;
-  showSettings: () => void;
+  dismissTool: () => void;
 }
 
 export const CollectionsPaneContext = createContext<CollectionsPaneState | null>(null);
 
-/**
- * Whether the shell pane exists and is open. Consumers that only lay out
- * around the pane read this instead of the full state, so tool changes and
- * width drags do not re-render them.
- */
+export const CollectionsPanePresenceContext = createContext(false);
+
+export function useHasCollectionsPane() {
+  return useContext(CollectionsPanePresenceContext);
+}
+
+/** Sidebar visibility for controls that update when it opens or closes. */
 export const CollectionsPaneOpenContext = createContext<boolean | null>(null);
 
 export function useCollectionsPaneOpen() {

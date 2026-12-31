@@ -15,13 +15,14 @@ from pathlib import Path
 import pytest
 from printstash_core.files import PublicationStrategy
 
-import app.modules.ingestion.artifact_uploads.native_parts as native_parts
+from app.core.secrets import decrypt_secret, encrypt_secret
 from app.core.time import utcnow
 from app.db.models import ArtifactUploadPart, ArtifactUploadSession
 from app.modules.ingestion.artifact_uploads.native_parts import (
     NativeMultipartError,
     NativeMultipartUploadAdapter,
 )
+from app.modules.storage import native_upload_receipts
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     NativeMultipartCapability,
@@ -112,11 +113,79 @@ class _NativeBackend:
 
 @pytest.fixture
 def cleartext_protection(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(native_parts, "encrypt_secret", lambda value: value)
-    monkeypatch.setattr(native_parts, "decrypt_secret", lambda value: value)
+    monkeypatch.setattr(native_upload_receipts, "encrypt_secret", lambda value: value)
+    monkeypatch.setattr(native_upload_receipts, "decrypt_secret", lambda value: value)
 
 
 class TestNativeMultipartUploadAdapter:
+    def test_relocates_only_the_protected_receipt(self) -> None:
+        backend = _NativeBackend()
+        upload = _upload()
+        original = {
+            **asdict(backend.handle),
+            "extension": [1, None],
+            "completion_receipt": asdict(backend.receipt),
+        }
+        upload.protected_native_id = encrypt_secret(json.dumps(original))
+        moved = CreationReceipt("new/key", 8, "new-token", "local", "new/")
+
+        native_upload_receipts.relocate_completion(upload, moved)
+
+        assert upload.protected_native_id is not None
+        assert upload.protected_native_id.startswith("enc:v1:")
+        assert decrypt_secret(upload.protected_native_id) == json.dumps(
+            original | {"completion_receipt": asdict(moved)}, separators=(",", ":")
+        )
+        assert native_upload_receipts.completion_receipt(upload) == moved
+
+    @pytest.mark.parametrize(
+        "identity",
+        [None, "", "{}", '{"completion_receipt":null}', '{"completion_receipt":[]}'],
+        ids=["absent", "empty", "pending", "null", "non-object"],
+    )
+    def test_reads_no_completion(self, identity: str | None) -> None:
+        upload = _upload()
+        upload.protected_native_id = identity
+
+        assert native_upload_receipts.completion_receipt(upload) is None
+
+    @pytest.mark.parametrize(
+        "identity", ["bad-json", "[]", "enc:v1:bad"], ids=["json", "array", "cipher"]
+    )
+    def test_rejects_unreadable_completion(self, identity: str) -> None:
+        upload = _upload()
+        upload.protected_native_id = identity
+
+        with pytest.raises(
+            NativeMultipartError, match="^native_upload_identity_invalid$"
+        ):
+            native_upload_receipts.completion_receipt(upload)
+
+    def test_preserves_receipt_constructor_error(self) -> None:
+        upload = _upload()
+        upload.protected_native_id = '{"completion_receipt":{}}'
+
+        with pytest.raises(TypeError, match="CreationReceipt"):
+            native_upload_receipts.completion_receipt(upload)
+
+    @pytest.mark.parametrize(
+        "identity",
+        [None, "", "[]", "enc:v1:bad"],
+        ids=["absent", "empty", "array", "cipher"],
+    )
+    def test_refuses_relocation_without_valid_identity(
+        self, identity: str | None
+    ) -> None:
+        upload = _upload()
+        upload.protected_native_id = identity
+
+        with pytest.raises(
+            NativeMultipartError, match="^native_upload_identity_invalid$"
+        ):
+            native_upload_receipts.relocate_completion(upload, _NativeBackend().receipt)
+
+        assert upload.protected_native_id == identity
+
     def test_completes_verified_provider_parts(
         self, tmp_path: Path, cleartext_protection: None, hardlink_support
     ) -> None:
@@ -227,7 +296,9 @@ class TestNativeMultipartUploadAdapter:
     ) -> None:
         adapter = NativeMultipartUploadAdapter(_NativeBackend(), tmp_path)  # type: ignore[arg-type]
         upload = _upload()
-        monkeypatch.setattr(native_parts, "encrypt_secret", lambda _value: None)
+        monkeypatch.setattr(
+            native_upload_receipts, "encrypt_secret", lambda _value: None
+        )
         with pytest.raises(NativeMultipartError, match="protection_failed"):
             adapter.begin(upload)
 

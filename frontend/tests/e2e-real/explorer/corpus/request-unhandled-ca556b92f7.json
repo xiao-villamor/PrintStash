@@ -1,0 +1,78 @@
+{
+  "id": "request-unhandled-ca556b92f7",
+  "status": "open",
+  "class": "product",
+  "priority": "low",
+  "note": "The user opens Trash from a collection and a colleague deletes that collection. The page asks for its path, gets a 404 and says nothing.",
+  "failure": "request-unhandled | GET /api/v#/collections/lookup?path=[hidden] | a notice, as somebody else deleted it → status 404",
+  "commit": "4f8428e0fa6829e592aaeda55224ccd702b44706",
+  "changed": true,
+  "seed": 0,
+  "generator": {
+    "name": "by hand",
+    "version": "1"
+  },
+  "startState": "stocked",
+  "sequence": [
+    {
+      "act": "colleague",
+      "step": {
+        "act": "describe",
+        "model": "anvil",
+        "text": "By a colleague"
+      }
+    },
+    {
+      "act": "open-collection",
+      "collection": "tools"
+    },
+    {
+      "act": "open-model",
+      "model": "clamp"
+    },
+    {
+      "act": "delete",
+      "model": "clamp"
+    },
+    {
+      "act": "open-trash"
+    },
+    {
+      "act": "colleague",
+      "step": {
+        "act": "delete-collection",
+        "collection": "tools"
+      }
+    }
+  ],
+  "minimal": [
+    {
+      "act": "open-collection",
+      "collection": "tools"
+    },
+    {
+      "act": "open-trash"
+    },
+    {
+      "act": "colleague",
+      "step": {
+        "act": "delete-collection",
+        "collection": "tools"
+      }
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "request-unhandled",
+      "subject": "GET /api/v1/collections/lookup?path=[hidden]",
+      "expected": "a notice, as somebody else deleted it",
+      "found": "status 404"
+    },
+    {
+      "kind": "request-unhandled",
+      "subject": "GET /api/v1/collections/lookup?path=[hidden]",
+      "expected": "a notice, as somebody else deleted it",
+      "found": "status 404"
+    }
+  ]
+}

@@ -11,6 +11,8 @@ import json
 import secrets
 import unicodedata
 from dataclasses import dataclass, replace
+from itertools import batched
+from typing import TypedDict
 
 from printstash_core.search.passages import (
     RECIPE_VERSION,
@@ -20,12 +22,14 @@ from printstash_core.search.passages import (
     render_passages,
 )
 from printstash_core.search.text_inputs import TextRecipe
-from sqlmodel import Session, select
+from sqlalchemy import insert
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import EmbeddingSpace, IndexGeneration, SubjectCaption
 from app.db.models.search import SearchDependency, SearchPassage
 from app.db.projections import ContentSource
+from app.db.stored_ids import stored_id
 from app.modules.search import lexical_index
 from app.modules.search.configuration import settings
 from app.modules.search.dependencies import extraction_dependencies, model_dependencies
@@ -35,6 +39,15 @@ from app.modules.search.sources import (
     project_models,
     project_subject,
 )
+
+
+class _IndexedContent(TypedDict):
+    access_dependencies_json: str
+    content_hash: str
+    text: str
+    truncated: bool
+    title: str
+    tags_text: str
 
 
 @dataclass(frozen=True)
@@ -66,30 +79,34 @@ def prepare_subjects(
         session,
         tuple(s.subject_id for s in subjects if s.subject_type is SubjectType.MODEL),
     )
-    dependencies = model_dependencies(session, models)
+    model_refs = model_dependencies(session, models)
     prepared = []
     for subject in subjects:
         if subject.subject_type is SubjectType.MODEL:
             model = models.get(subject.subject_id)
             value = (
-                PreparedSubject(model.projection, dependencies[subject.subject_id])
+                PreparedSubject(model.projection, model_refs[subject.subject_id])
                 if model is not None
                 else PreparedSubject(None, frozenset())
             )
         else:
             projection = project_subject(session, subject)
-            value = PreparedSubject(
-                projection,
-                frozenset(extraction_dependencies(session, subject))
-                if projection
-                else frozenset(),
-            )
+            if projection is None:
+                value = PreparedSubject(None, frozenset())
+            else:
+                refs = extraction_dependencies(session, subject)
+                # Tag links may already be gone when a catalog deletion is processed.
+                refs.update(
+                    ContentSource("tag", tag_id) for tag_id in projection.tag_ids
+                )
+                value = PreparedSubject(projection, frozenset(refs))
         prepared.append((subject, value))
     return tuple(prepared)
 
 
 @dataclass(frozen=True)
 class PassagePolicy:
+    indexing_enabled: bool
     captions_enabled: bool
     versions: frozenset[int]
 
@@ -100,10 +117,10 @@ def passage_policy(session: Session) -> PassagePolicy:
     # A blue/green v2 build needs its passages before inference begins.
     recipes = session.exec(
         select(EmbeddingSpace.recipe_json)
-        .join(IndexGeneration, IndexGeneration.space_id == EmbeddingSpace.id)
+        .join(IndexGeneration, col(IndexGeneration.space_id) == EmbeddingSpace.id)
         .where(
             EmbeddingSpace.profile == "semantic_text",
-            IndexGeneration.state.in_(("building", "ready", "active")),
+            col(IndexGeneration.state).in_(("building", "ready", "active")),
         )
     ).all()
     for recipe in recipes:
@@ -111,7 +128,12 @@ def passage_policy(session: Session) -> PassagePolicy:
             versions.add(TextRecipe(**json.loads(recipe)).passage_version)
         except TypeError, ValueError:
             continue
-    return PassagePolicy(settings(session).captions_enabled, frozenset(versions))
+    search = settings(session)
+    return PassagePolicy(
+        indexing_enabled=search.enabled,
+        captions_enabled=search.captions_enabled,
+        versions=frozenset(versions),
+    )
 
 
 def sync_subject(
@@ -145,14 +167,20 @@ def sync_subject(
             dependencies.remove(key)
         else:
             session.delete(dependency)
-    for dependency in dependencies:
-        session.add(
-            SearchDependency(
-                subject_type=subject.subject_type.value,
-                subject_id=subject.subject_id,
-                source_kind=dependency.kind,
-                source_id=dependency.id,
-            )
+    # A model with many files can add many links at once. No consumer needs
+    # their generated IDs, so keep only one batch of parameters in memory.
+    for batch in batched(dependencies, 128, strict=False):
+        session.connection().execute(
+            insert(SearchDependency),
+            [
+                {
+                    "subject_type": subject.subject_type.value,
+                    "subject_id": subject.subject_id,
+                    "source_kind": dependency.kind,
+                    "source_id": dependency.id,
+                }
+                for dependency in batch
+            ],
         )
     statement = select(SearchPassage).where(
         SearchPassage.subject_type == subject.subject_type.value,
@@ -161,7 +189,7 @@ def sync_subject(
     rows = session.exec(statement).all()
     if projection is None:
         for row in rows:
-            invalidate_passage(session, row.id)
+            invalidate_passage(session, stored_id(row))
             lexical_index.replace(
                 session, row, lexical_index.snapshot(row), deleted=True
             )
@@ -198,7 +226,7 @@ def sync_subject(
             session.flush()
     # Periodic reconciliation and direct writes can still repair a missing
     # lexical entry. A routine projection page only indexes lexical changes.
-    refresh_lexical = policy is None
+    projecting = policy is not None
     if policy is None:
         policy = passage_policy(session)
     versions = set(policy.versions)
@@ -232,7 +260,7 @@ def sync_subject(
                 key = (version, segment_key, passage.chunk_index)
                 row = existing.pop(key, None)
                 old_lexical = lexical_index.snapshot(row) if row is not None else None
-                values = {
+                values: _IndexedContent = {
                     "access_dependencies_json": dependencies_json,
                     "content_hash": passage.content_hash,
                     "text": passage.text,
@@ -258,7 +286,7 @@ def sync_subject(
                 elif any(
                     getattr(row, field) != value for field, value in values.items()
                 ):
-                    invalidate_passage(session, row.id)
+                    invalidate_passage(session, stored_id(row))
                     for field, value in values.items():
                         setattr(row, field, value)
                     row.updated_at = utcnow()
@@ -267,22 +295,22 @@ def sync_subject(
                 session.add(row)
                 deleted = version != latest_version
                 if (
-                    refresh_lexical
+                    not projecting
                     or old_lexical is None
                     or old_lexical != lexical_index.snapshot(row)
                     or deleted != (version != previous_latest)
                 ):
-                    session.flush()
                     lexical_index.replace(session, row, old_lexical, deleted=deleted)
     for row in existing.values():
-        invalidate_passage(session, row.id)
+        invalidate_passage(session, stored_id(row))
         lexical_index.replace(session, row, lexical_index.snapshot(row), deleted=True)
         session.delete(row)
     session.flush()
-    if inserted or updated:
-        # New or changed text owes embeddings. The passage rows are the intent
-        # the index source finds; this only makes it prompt, whether the
-        # caller is a request (a caption edit) or the projection Job.
+    if (inserted or updated) and (not projecting or policy.indexing_enabled):
+        # A disabled IndexSource cannot claim work. Keep the passages durable
+        # and skip the wake-up on each projection page. Enabling search and
+        # finishing the projection both nudge the index. Direct edits keep
+        # their own notification after commit.
         from app.db.models import JobKind
         from app.modules.work.submission import nudge_after_commit
 

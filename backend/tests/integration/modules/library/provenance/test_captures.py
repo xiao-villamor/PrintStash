@@ -231,6 +231,56 @@ class TestUpsertCapture:
             == 2
         )
 
+    def test_source_merge_keeps_what_a_person_typed(self, db_session: Session) -> None:
+        model = _model(db_session)
+        provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_capture(title="Stable")
+        )
+        legacy = provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_legacy_capture(title="Legacy")
+        )
+        actor = build_user(db_session, "provenance-merge-owner")
+        provenance.set_user_override(
+            db_session,
+            provenance_source_id=legacy.source.id,
+            field_name="title",
+            value="My bracket",
+            actor_id=actor.id,
+        )
+        db_session.commit()
+
+        merged = provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_capture(title="Stable update")
+        )
+        db_session.commit()
+
+        title = db_session.exec(select(ModelProvenanceField)).one()
+        assert title.provenance_source_id == merged.source.id
+        assert provenance.effective_value(title) == "My bracket"
+        assert title.user_updated_by == actor.id
+
+    def test_source_merge_keeps_every_capture(self, db_session: Session) -> None:
+        model = _model(db_session)
+        stable = provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_capture(title="Stable")
+        )
+        legacy = provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_legacy_capture(title="Legacy")
+        )
+        db_session.commit()
+        earlier = {stable.capture.snapshot_sha256, legacy.capture.snapshot_sha256}
+
+        merged = provenance.upsert_capture(
+            db_session, model_id=model.id, manifest=_capture(title="Stable update")
+        )
+        db_session.commit()
+
+        rows = db_session.exec(select(ProvenanceCapture)).all()
+        assert {row.snapshot_sha256 for row in rows} == earlier | {
+            merged.capture.snapshot_sha256
+        }
+        assert {row.provenance_source_id for row in rows} == {merged.source.id}
+
     def test_source_merge_transfers_obsolete_cover_when_target_has_none(
         self,
         db_session: Session,
@@ -552,6 +602,65 @@ class TestAttachExistingArtifact:
             )
             == 2
         )
+
+    @pytest.mark.parametrize("trashed", [False, True], ids=["live", "in_trash"])
+    def test_portable_attach_leaves_a_link_of_another_artifact_alone(
+        self, db_session: Session, trashed: bool
+    ) -> None:
+        holder = build_file(
+            db_session, _model(db_session), filename="part.stl", trashed=trashed
+        )
+        context = provenance.ProvenanceContext(
+            manifest=_capture(),
+            source_file_id="42:file-a",
+            source_filename="part.stl",
+            blob_sha256="c" * 64,
+        )
+        held = provenance.attach_existing_artifact(db_session, holder, context).link
+        other = build_file(
+            db_session, build_model(db_session, name="Other"), filename="part.stl"
+        )
+
+        result = provenance.attach_existing_artifact(
+            db_session, other, context, imported_overrides={"title": "Imported"}
+        )
+
+        assert result.link is None
+        assert db_session.exec(select(ArtifactProvenanceLink)).all() == [held]
+        assert held.file_id == holder.id
+        titles = {
+            source.model_id: provenance.effective_value(field)
+            for source, field in db_session.exec(
+                select(ModelProvenanceSource, ModelProvenanceField)
+                .join(
+                    ModelProvenanceField,
+                    ModelProvenanceField.provenance_source_id
+                    == ModelProvenanceSource.id,
+                )
+                .where(ModelProvenanceField.field_name == "title")
+            ).all()
+        }
+        assert titles == {holder.model_id: "Bracket", other.model_id: "Imported"}
+
+
+class TestAttachIngestedArtifact:
+    def test_refuses_a_source_file_that_another_artifact_holds(
+        self, db_session: Session
+    ) -> None:
+        holder = build_file(db_session, _model(db_session), filename="part.stl")
+        context = provenance.ProvenanceContext(
+            manifest=_capture(),
+            source_file_id="42:file-a",
+            source_filename="part.stl",
+            blob_sha256="c" * 64,
+        )
+        provenance.attach_ingested_artifact(db_session, holder, context)
+        other = build_file(
+            db_session, build_model(db_session, name="Other"), filename="part.stl"
+        )
+
+        with pytest.raises(ValueError, match="captured_artifact_already_linked"):
+            provenance.attach_ingested_artifact(db_session, other, context)
 
 
 class TestIdentityKey:

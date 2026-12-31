@@ -45,7 +45,7 @@ def extend(
         neighbors = store.query(
             session,
             actor,
-            generation_id=generation.id,
+            generation_id=vector.generation_id,
             space=provider.space,
             vector=np.frombuffer(vector.vector_blob, dtype="<f4"),
             limit=limit,

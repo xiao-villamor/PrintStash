@@ -9,7 +9,7 @@
 name: printstash
 services:
   printstash:
-    image: ghcr.io/xiao-villamor/printstash:0.15.1
+    image: ghcr.io/xiao-villamor/printstash:0.18.0
     restart: unless-stopped
     stop_grace_period: 60s
     network_mode: bridge
@@ -111,13 +111,13 @@ x-casaos:
     en_US: PrintStash
     es_ES: PrintStash
   tagline:
-    en_US: A self-hosted library for 3D models and the G-code that prints them
-    es_ES: Una biblioteca autoalojada para modelos 3D y el G-code que los imprime
+    en_US: A self-hosted 3D printing workspace, from model library to printer
+    es_ES: Un espacio de trabajo autoalojado para impresión 3D, de la biblioteca de modelos a la impresora
   description:
     en_US: |
-      PrintStash keeps your 3D models, sliced G-code revisions and print history in one searchable library on your own server. Preview STL, 3MF, OBJ, STEP and G-code in the browser, with collections, tags and search. Attach several slices to one model, compare slicer settings and mark the revisions that printed well. Index an existing folder or NAS share in place instead of copying it. Send prints and follow jobs on Klipper/Moonraker, with beta support for OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
+      PrintStash keeps your 3D models, sliced G-code revisions and print history in one searchable library on your own server. Preview STL, 3MF, OBJ, STEP and G-code in the browser, with collections, tags and search. Attach several slices to one model, compare slicer settings and mark the revisions that printed well. Index an existing folder or NAS share in place instead of copying it. Send prints and follow jobs on Klipper/Moonraker, OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
     es_ES: |
-      PrintStash reúne tus modelos 3D, las revisiones de G-code laminadas y el historial de impresión en una biblioteca buscable en tu propio servidor. Previsualiza STL, 3MF, OBJ, STEP y G-code en el navegador, con colecciones, etiquetas y búsqueda. Asocia varias laminaciones a un mismo modelo, compara ajustes del laminador y marca las revisiones que se imprimieron bien. Indexa una carpeta o un recurso compartido de NAS en su sitio en lugar de copiarlo. Envía impresiones y sigue los trabajos en Klipper/Moonraker, con soporte beta para impresoras OctoPrint, PrusaLink, Bambu Lab (LAN) y Elegoo.
+      PrintStash reúne tus modelos 3D, las revisiones de G-code laminadas y el historial de impresión en una biblioteca buscable en tu propio servidor. Previsualiza STL, 3MF, OBJ, STEP y G-code en el navegador, con colecciones, etiquetas y búsqueda. Asocia varias laminaciones a un mismo modelo, compara ajustes del laminador y marca las revisiones que se imprimieron bien. Indexa una carpeta o un recurso compartido de NAS en su sitio en lugar de copiarlo. Envía impresiones y sigue los trabajos en impresoras Klipper/Moonraker, OctoPrint, PrusaLink, Bambu Lab (LAN) y Elegoo.
   tips:
     before_install:
       en_US: |
@@ -133,19 +133,23 @@ x-casaos:
   index: /
   scheme: http
   port_map: "3378"
-  version: "0.15.1"
-  update_at: "2026-10-29"
+  version: "0.18.0"
+  update_at: "2026-12-28"
   release_notes:
     en_US: |-
-      - PrintStash 0.15.1 adds multi-plate 3MF browsing, more model formats, and 7z, RAR and TAR imports.
-      - Library and multipart workflows are clearer, similar-model analysis is faster, and previews recover on older NAS kernels.
-      - Back up before upgrading and stop all API and worker processes before upgrading them together. Updated metadata, previews and similarity fingerprints refresh in the background. Rollback requires the pre-upgrade backup.
-      - See https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0151-notes for upgrade instructions.
+      - PrintStash opens on Home, with running prints, items that need attention and widgets you arrange.
+      - Models keep a design history. Compare two versions and measure what changed.
+      - Follow Flashforge, stock Creality, Duet 3 SBC, UltiMaker and Raise3D printers, and add several cameras per printer.
+      - Check filament and reserve Spoolman spools before a print. Review electricity and workshop costs after it.
+      - Adds French and Japanese, simpler Settings and faster 3D previews.
+      - Verify a backup before upgrading. This release migrates the database, so going back requires restoring that backup. See https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0180-notes
     es_ES: |-
-      - PrintStash 0.15.1 permite explorar las placas de proyectos 3MF, añade más formatos de modelos e importa archivos 7z, RAR y TAR.
-      - Mejora los flujos de biblioteca y modelos multipieza, acelera el análisis de modelos similares y recupera las vistas previas en NAS con kernels antiguos.
-      - Haz una copia de seguridad y detén todos los procesos de API y de trabajo antes de actualizarlos juntos. Los metadatos, las vistas previas y las huellas de similitud se actualizan en segundo plano. Para volver atrás necesitas la copia anterior a la actualización.
-      - Consulta https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0151-notes para las instrucciones de actualización.
+      - PrintStash se abre en Inicio, con las impresiones en curso, lo que necesita atención y widgets que ordenas a tu gusto.
+      - Los modelos guardan un historial de diseño. Compara dos versiones y mide qué ha cambiado.
+      - Sigue impresoras Flashforge, Creality de serie, Duet 3 SBC, UltiMaker y Raise3D, y añade varias cámaras por impresora.
+      - Comprueba el filamento y reserva bobinas de Spoolman antes de imprimir. Revisa después la electricidad y los gastos del taller.
+      - Incorpora francés y japonés, unos Ajustes más sencillos y vistas previas 3D más rápidas.
+      - Verifica una copia de seguridad antes de actualizar. Esta versión migra la base de datos, así que para volver atrás hay que restaurar esa copia. Consulta https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0180-notes
   website: https://printstash.org
   repo: https://github.com/xiao-villamor/PrintStash
   support: https://github.com/xiao-villamor/PrintStash/issues

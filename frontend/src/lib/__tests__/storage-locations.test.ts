@@ -4,6 +4,7 @@
  * totals split on that line because it is the one that decides what a disk
  * fills up with.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import type { StorageLocation } from "../api/storage-inventory";

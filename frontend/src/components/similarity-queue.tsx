@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useState, type ComponentProps } from "react";
+import { inputClasses } from "@/components/ui/input";
 import { useLocation } from "@tanstack/react-router";
 import { useRouter, useHistoryAction } from "@/lib/navigation";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Box, Columns2, ScanSearch, SlidersHorizontal } from "lucide-react";
+import { Box, Columns2, ScanSearch, SlidersHorizontal, CircleAlert } from "lucide-react";
 
 import { DetailTabLoading } from "@/components/model-detail/tab-loading";
 import { SimilaritySearch } from "@/components/similarity-search";
@@ -63,7 +64,7 @@ function ModelLabel({ model }: { model: SimilarityModel }) {
         {image ? (
           <img src={image} alt="" className="h-full w-full object-contain" />
         ) : (
-          <Box className="h-6 w-6 text-muted-foreground" aria-hidden />
+          <Box className="h-5 w-5 text-muted-foreground" aria-hidden />
         )}
       </span>
       <span className="min-w-0 break-words text-sm font-medium">{model.name}</span>
@@ -88,7 +89,7 @@ export function SimilarityRow({
           <p className="break-words text-sm font-semibold">
             {candidate.model_a.name} ↔ {candidate.model_b.name}
           </p>
-          <p className="mt-1 text-[13px] text-muted-foreground">
+          <p className="mt-1 text-field text-muted-foreground">
             {evidenceLabel(candidate.evidence_class)} · {Math.round(candidate.confidence * 100)}% ·{" "}
             {evidenceDescription(candidate)}
           </p>
@@ -159,9 +160,7 @@ function SimilarityEmptyState({
     <div className="space-y-2 p-4">
       <p className="text-sm font-medium text-on-surface">{props.title}</p>
       {props.description && (
-        <p className="font-mono text-xs leading-relaxed text-on-surface-variant">
-          {props.description}
-        </p>
+        <p className="text-xs leading-relaxed text-on-surface-variant">{props.description}</p>
       )}
       {props.action}
     </div>
@@ -300,10 +299,10 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
       className={modelDetail ? "min-w-0" : "min-w-0 basis-full border-t border-border pt-3"}
     >
       <div className="flex flex-wrap items-end gap-3">
-        <label className="min-w-0 flex-1 basis-32 space-y-1 text-xs">
+        <label className="field-label min-w-0 flex-1 basis-32">
           {t("similarity.allClasses")}
           <select
-            className="block w-full rounded-md border border-input bg-background p-2 text-sm"
+            className={inputClasses}
             value={filters.evidence_class ?? ""}
             onChange={(event) =>
               setFilters({
@@ -319,10 +318,10 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             ))}
           </select>
         </label>
-        <label className="min-w-0 flex-1 basis-32 space-y-1 text-xs">
+        <label className="field-label min-w-0 flex-1 basis-32">
           {t("similarity.current")}
           <select
-            className="block w-full rounded-md border border-input bg-background p-2 text-sm"
+            className={inputClasses}
             value={filters.freshness ?? ""}
             onChange={(event) =>
               setFilters({
@@ -340,17 +339,19 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             <option value="stale">{t("similarity.stale")}</option>
           </select>
         </label>
-        <label className="min-w-48 flex-1 space-y-1 text-xs">
-          {t("similarity.threshold")}{" "}
-          <output>
-            {threshold ?? Math.round((status.data?.selection?.minimum_confidence ?? 0.9) * 100)}%
-          </output>
+        <label className="field-label min-w-48 flex-1">
+          <span>
+            {t("similarity.threshold")}{" "}
+            <output>
+              {threshold ?? Math.round((status.data?.selection.minimum_confidence ?? 0.9) * 100)}%
+            </output>
+          </span>
           <input
             type="range"
             min={50}
             max={100}
             value={
-              threshold ?? Math.round((status.data?.selection?.minimum_confidence ?? 0.9) * 100)
+              threshold ?? Math.round((status.data?.selection.minimum_confidence ?? 0.9) * 100)
             }
             aria-label={t("similarity.threshold")}
             className="block w-full accent-primary"
@@ -363,7 +364,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
           <div className="min-w-0 flex-1 basis-32 space-y-1 text-xs">
             {t("similarity.collection")}
             <select
-              className="block rounded-md border border-input bg-background p-2 text-sm"
+              className={`${inputClasses} w-auto`}
               aria-label={t("similarity.collection")}
               value={choosingCollection ? "pick" : (filters.collection_id ?? "")}
               onChange={(event) => {
@@ -401,10 +402,10 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             )}
           </div>
         )}
-        <label className="min-w-0 flex-1 basis-32 space-y-1 text-xs">
+        <label className="field-label min-w-0 flex-1 basis-32">
           {t("similarity.allFormats")}
           <select
-            className="block rounded-md border border-input bg-background p-2 text-sm"
+            className={`${inputClasses} w-auto`}
             value={filters.file_type ?? ""}
             onChange={(event) => setFilters({ file_type: event.target.value || undefined })}
           >
@@ -416,10 +417,10 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             ))}
           </select>
         </label>
-        <label className="min-w-0 flex-1 basis-32 space-y-1 text-xs">
+        <label className="field-label min-w-0 flex-1 basis-32">
           {t("similarity.allSources")}
           <select
-            className="block rounded-md border border-input bg-background p-2 text-sm"
+            className={`${inputClasses} w-auto`}
             value={filters.source ?? ""}
             onChange={(event) =>
               setFilters({
@@ -499,7 +500,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             <h2 className="text-base font-semibold text-foreground">{t("similarity.title")}</h2>
             {queueActions}
           </div>
-          <p className="mt-3 text-[13px] text-muted-foreground">
+          <p className="mt-3 text-field text-muted-foreground">
             {uiText("Review measured geometry before linking models.")}
           </p>
         </div>
@@ -521,14 +522,16 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
         >
           <div className="min-w-0 basis-full @3xl/similarity:flex-1 @3xl/similarity:basis-auto">
             {modelDetail && (
-              <p className="mb-2 text-[13px] text-muted-foreground">{uiText("Review state")}</p>
+              <p className="mb-2 text-field text-muted-foreground">{uiText("Review state")}</p>
             )}
             <TabBar
               tabs={[
                 ...REVIEW_STATES.map((state) => ({
                   key: state,
                   label:
-                    modelDetail && state === "open" ? uiText("Open") : t(`similarity.${state}`),
+                    modelDetail && state === "open"
+                      ? t("similarity.openStatus")
+                      : t(`similarity.${state}`),
                 })),
                 ...(modelDetail ? [{ key: "all" as const, label: uiText("All") }] : []),
               ]}
@@ -542,8 +545,8 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
                   : "grid w-full grid-cols-2 gap-1 @sm/similarity:grid-cols-4 @3xl/similarity:flex"
               }
               tabClassName={cn(
-                "h-9 min-w-0 whitespace-nowrap px-3 text-[13px] text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                modelDetail && "border border-border",
+                "h-9 min-w-0 whitespace-nowrap px-3 text-field text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                modelDetail && "rounded-md border border-border",
               )}
               activeTabClassName="bg-accent text-accent-foreground"
               showIndicator={false}
@@ -584,7 +587,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
             <p
               className={cn(
                 "text-xs text-muted-foreground",
-                modelDetail ? "font-mono leading-relaxed text-on-surface-variant" : "mt-1",
+                modelDetail ? "leading-relaxed text-on-surface-variant" : "mt-1",
               )}
             >
               {t("similarity.reviewHelp")}
@@ -594,7 +597,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
         {status.isError && (
           <div role="alert" className="border-b p-3 text-sm text-destructive">
             {t("similarity.loadError")}{" "}
-            <Button variant="ghost" size="sm" onClick={() => void status.refetch()}>
+            <Button variant="outline" size="sm" onClick={() => void status.refetch()}>
               {t("similarity.retry")}
             </Button>
           </div>
@@ -602,7 +605,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
         {run.isError && (
           <div role="alert" className="border-b p-3 text-sm text-destructive">
             {t("similarity.loadError")}{" "}
-            <Button variant="ghost" size="sm" onClick={() => void run.refetch()}>
+            <Button variant="outline" size="sm" onClick={() => void run.refetch()}>
               {t("similarity.retry")}
             </Button>
           </div>
@@ -621,7 +624,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
                 {t("similarity.embeddingProgress", { count: run.data.counters.embedded })}
               </p>
             )}
-            {run.data.checkpoint?.embedding_failure_code && (
+            {run.data.checkpoint.embedding_failure_code && (
               <p className="text-xs text-warning">{t("similarity.embeddingSkipped")}</p>
             )}
             {!!run.data.counters.skipped_by_budget && (
@@ -648,8 +651,13 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
           ) : queue.isError && !queue.data ? (
             <SimilarityEmptyState
               modelDetail={modelDetail}
+              icon={CircleAlert}
               title={t("similarity.loadError")}
-              action={<Button onClick={() => void queue.refetch()}>{t("similarity.retry")}</Button>}
+              action={
+                <Button variant="outline" onClick={() => void queue.refetch()}>
+                  {t("similarity.retry")}
+                </Button>
+              }
             />
           ) : rows.length ? (
             <ul className="divide-y divide-border">
@@ -721,7 +729,7 @@ export function SimilarityQueue({ modelId }: { modelId?: number }) {
           </div>
         )}
         {modelDetail && (
-          <p className="mt-5 text-[13px] text-muted-foreground">
+          <p className="mt-5 text-field text-muted-foreground">
             {uiText("A match does not merge models or delete files.")}
           </p>
         )}

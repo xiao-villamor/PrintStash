@@ -1,16 +1,17 @@
 """Public, provider-neutral schemas for resumable Artifact uploads."""
 
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.db.models import FileRevisionStatus
+from app.schemas.instants import UtcInstant
 
 UploadPurpose = Literal[
     "model",
     "gcode",
     "revision",
+    "design_version",
     "archive",
     "browser_capture",
     "url_import",
@@ -36,6 +37,10 @@ class ArtifactUploadCreate(BaseModel):
     revision_status: FileRevisionStatus | None = FileRevisionStatus.NEEDS_TEST
     revision_notes: str | None = Field(default=None, max_length=4096)
     is_recommended: bool = False
+    design_version_id: int | None = Field(default=None, ge=1)
+    parent_version_ids: list[int] | None = Field(default=None, max_length=8)
+    version_label: str | None = Field(default=None, max_length=128)
+    version_notes: str | None = Field(default=None, max_length=4096)
 
     @field_validator("filename")
     @classmethod
@@ -68,9 +73,9 @@ class ArtifactUploadRead(BaseModel):
     job_id: str | None
     retryable: bool
     error_code: str | None
-    created_at: datetime
-    updated_at: datetime
-    expires_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
+    expires_at: UtcInstant
     parts: list[ArtifactUploadPartRead] = Field(default_factory=list)
 
 
@@ -81,7 +86,7 @@ class ArtifactUploadPlanRead(BaseModel):
     max_parallel: int
     upload_path: str
     uploaded_parts: list[ArtifactUploadPartRead]
-    expires_at: datetime
+    expires_at: UtcInstant
 
 
 class ArtifactUploadNativePartSign(BaseModel):
@@ -92,7 +97,7 @@ class ArtifactUploadNativePartInstruction(BaseModel):
     url: str
     method: Literal["PUT"] = "PUT"
     headers: dict[str, str]
-    expires_at: datetime
+    expires_at: UtcInstant
 
 
 class ArtifactUploadNativePartReceipt(BaseModel):

@@ -19,14 +19,28 @@ rather than as code.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import text
-from sqlmodel import Session
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel
+
+from app.db.session import _set_sqlite_pragmas
 
 # Every pragma the app installs per connection that a test could plausibly depend
 # on, with the value production runs. `journal_mode` is deliberately absent: an
 # in-memory database cannot use WAL, and pinning it here would assert something
 # about the test engine rather than about parity.
 PRODUCTION_PRAGMAS = {"foreign_keys": 1}
+
+
+def _row_counts(engine: Engine) -> dict[str, int]:
+    with engine.connect() as connection:
+        return {
+            table: connection.exec_driver_sql(
+                f"SELECT count(*) FROM {table}"
+            ).scalar_one()
+            for table in SQLModel.metadata.tables
+        }
 
 
 class TestTestDatabase:
@@ -63,6 +77,43 @@ class TestTestDatabase:
             table.startswith(name) for table in inspect(engine).get_table_names()
         )
 
+    def test_reset_leaves_what_a_new_database_holds(self, db_session: Session) -> None:
+        """Deleting a print writes to the outbox of the analytics projection."""
+        from tests.conftest import _init_test_db, _truncate_all
+        from tests.factories import build_file, build_model, build_print_job
+
+        build_print_job(db_session, build_file(db_session, build_model(db_session)))
+        db_session.commit()
+        used = db_session.get_bind()
+        db_session.close()
+        new = create_engine("sqlite://", poolclass=StaticPool)
+        event.listen(new, "connect", _set_sqlite_pragmas)
+        _init_test_db(new)
+
+        _truncate_all(used)
+        _truncate_all(new)
+
+        assert _row_counts(used) == _row_counts(new)
+
+    def test_reset_deletes_only_from_tables_with_rows(
+        self, db_session: Session, sql_statements
+    ) -> None:
+        from tests.conftest import _truncate_all
+
+        engine = db_session.get_bind()
+        db_session.close()
+        used = {table for table, rows in _row_counts(engine).items() if rows}
+
+        with sql_statements.recording() as log:
+            _truncate_all(engine)
+
+        emptied = {
+            statement.sql.removeprefix("DELETE FROM ")
+            for statement in log.statements
+            if statement.sql.startswith("DELETE FROM ")
+        }
+        assert emptied == used
+
     @pytest.mark.parametrize("pragma", sorted(PRODUCTION_PRAGMAS))
     def test_matches_the_pragma_production_runs(
         self, db_session: Session, pragma: str
@@ -90,3 +141,93 @@ class TestTestDatabase:
         with pytest.raises(IntegrityError):
             db_session.commit()
         db_session.rollback()
+
+
+class TestColumnLengths:
+    """SQLite stores any string in a VARCHAR(n); PostgreSQL refuses (#633).
+
+    `tests/_column_lengths.py` makes every SQLite engine in the run refuse the
+    write PostgreSQL would, whichever way the statement was built.
+    """
+
+    @staticmethod
+    def _insert_core(session: Session, name: str) -> None:
+        from sqlalchemy import insert
+
+        from app.db.models import Collection
+
+        session.execute(insert(Collection).values(name=name, slug="s", path="p"))
+
+    @staticmethod
+    def _insert_orm(session: Session, name: str) -> None:
+        from app.db.models import Collection
+
+        session.add(Collection(name=name, slug="s", path="p"))
+        session.flush()
+
+    @staticmethod
+    def _insert_many(session: Session, name: str) -> None:
+        from sqlalchemy import insert
+
+        from app.db.models import Collection
+
+        session.execute(
+            insert(Collection),
+            [
+                {"name": "ok", "slug": "a", "path": "a"},
+                {"name": name, "slug": "b", "path": "b"},
+            ],
+        )
+
+    @staticmethod
+    def _update(session: Session, name: str) -> None:
+        from sqlalchemy import update
+
+        from app.db.models import Collection
+
+        session.add(Collection(name="ok", slug="u", path="u"))
+        session.flush()
+        session.execute(
+            update(Collection).where(Collection.path == "u").values(name=name)
+        )
+
+    @pytest.mark.parametrize(
+        "write",
+        ["_insert_core", "_insert_orm", "_insert_many", "_update"],
+        ids=["core-insert", "orm-flush", "executemany", "update"],
+    )
+    def test_refuses_a_value_longer_than_its_column(
+        self, db_session: Session, write: str
+    ) -> None:
+        from tests._column_lengths import ColumnLengthExceeded
+
+        with pytest.raises(ColumnLengthExceeded, match="collections.name"):
+            getattr(self, write)(db_session, "x" * 256)
+
+    def test_accepts_a_value_at_the_column_length(self, db_session: Session) -> None:
+        from app.db.models import Collection
+
+        db_session.add(Collection(name="x" * 255, slug="s", path="p"))
+        db_session.flush()
+
+    def test_accepts_excess_that_is_only_trailing_spaces(
+        self, db_session: Session
+    ) -> None:
+        # PostgreSQL truncates trailing spaces instead of raising.
+        from app.db.models import Collection
+
+        db_session.add(Collection(name="x" * 255 + "   ", slug="s", path="p"))
+        db_session.flush()
+
+    def test_lets_a_where_clause_compare_a_longer_literal(
+        self, db_session: Session
+    ) -> None:
+        from sqlmodel import select
+
+        from app.db.models import Collection
+
+        found = db_session.exec(
+            select(Collection).where(Collection.path == "y" * 5000)
+        ).all()
+
+        assert found == []

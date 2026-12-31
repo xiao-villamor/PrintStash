@@ -3,7 +3,37 @@
 import pytest
 from printstash_core.inference import EmbeddingError, EmbeddingSpace
 
+from app.core.errors import ErrorKind, OperationError
 from app.modules.inference import configuration
+from app.schemas.inference import EndpointProposal
+
+
+class TestEndpointConfiguration:
+    def test_lists_endpoints_in_id_order(self, db_session, make_inference_endpoint):
+        second = make_inference_endpoint(id=9)
+        first = make_inference_endpoint(id=3, kind="chat")
+
+        rows = configuration.list_endpoints(db_session)
+
+        assert [row.id for row in rows] == [first.id, second.id]
+
+    def test_rejects_an_endpoint_without_an_id(self, make_inference_endpoint):
+        endpoint = make_inference_endpoint().model_copy(update={"id": None})
+
+        with pytest.raises(ValueError, match="^inference_endpoint_id_missing$"):
+            configuration.read(endpoint)
+
+    def test_rejects_a_missing_probe_dimension(self, db_session):
+        proposal = EndpointProposal(
+            base_url="http://inference.test/v1", model="test", native_dimension=4
+        ).model_copy(update={"native_dimension": None})
+
+        with pytest.raises(OperationError) as error:
+            configuration.create(db_session, proposal)
+
+        assert error.value.kind is ErrorKind.INVALID
+        assert error.value.detail == "embedding_space_invalid"
+        assert configuration.list_endpoints(db_session) == []
 
 
 class TestEmbeddingProvider:

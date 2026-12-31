@@ -1,39 +1,94 @@
 "use client";
 
-import { currentLocale } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { Modal } from "@/components/ui/modal";
+import { SpoolPicker } from "@/components/spool-picker";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
 import "./printer-detail-content.css";
 
 import { usePrinterMaterials } from "@/features/printers/materials";
+import {
+  stationSpoolReference,
+  spoolDisplayColor,
+  spoolIdentityLabel,
+  DEFAULT_FILAMENT_HEX,
+} from "@/features/printers/spool-display";
+import { chooseSpool, currentSpool, type SpoolChoice } from "@/features/printers/spool-plan";
+import { useAuth } from "@/lib/auth-context";
 import { parseApiError } from "@/lib/errors";
+import { isSpoolSelectionTargetChanged, spoolmanErrorMessage } from "@/lib/spoolman-failures";
+import { ErrorState } from "@/components/ui/error-state";
 import { useSpoolmanStatus, useSpools } from "@/lib/queries";
 import { toast } from "@/lib/toast";
 import type { MaterialSlotRead, PrinterMaterialStateRead, PrinterRead } from "@/types";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Input, inputClasses } from "@/components/ui/input";
+import {
+  MoonrakerSpoolReference,
+  SlotObservationTime,
+} from "@/components/printer-material-observation";
 import { MachineMaterials } from "@/components/printer-machine";
+import { MissingReading } from "@/components/ui/missing-reading";
 import { Skeleton } from "@/components/ui/skeleton";
 
-const selectClassName =
-  "h-10 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-disabled disabled:opacity-50";
+const selectClassName = inputClasses;
 
 /** Whether a manual feed is loaded with filament, known empty, or unreported. */
 type SlotState = "loaded" | "empty" | "unknown";
 
+const noSpool = { spool_id: null, spool_name: null, spool_filament_id: null };
+
 type DraftSlot = {
   slot_key: string;
+  tool_key: string | null;
   label: string;
   state: SlotState;
   material_type: string;
   material_brand: string;
   color_hex: string | null;
-  spool_id: number | null;
+} & Pick<MaterialSlotRead, "spool_id" | "spool_name" | "spool_filament_id">;
+
+type MaterialField = "material_type" | "material_brand" | "color_hex";
+type PendingSpool = {
+  choice: SpoolChoice & { spool_selection_target: string };
+  material: Pick<DraftSlot, MaterialField>;
 };
+
+function safeCatalogText(value: string | null, limit: number): string {
+  const text = value?.trim() ?? "";
+  return Array.from(text).length <= limit ? text : "";
+}
+
+function fromSlot(
+  slot: Pick<
+    MaterialSlotRead,
+    | "slot_key"
+    | "tool_key"
+    | "label"
+    | "state"
+    | MaterialField
+    | "spool_id"
+    | "spool_name"
+    | "spool_filament_id"
+  >,
+): DraftSlot {
+  return {
+    slot_key: slot.slot_key,
+    tool_key: slot.tool_key,
+    label: slot.label,
+    state: slot.state,
+    material_type: slot.material_type ?? "",
+    material_brand: slot.material_brand ?? "",
+    color_hex: slot.color_hex,
+    spool_id: slot.spool_id,
+    spool_name: slot.spool_name,
+    spool_filament_id: slot.spool_filament_id,
+  };
+}
 
 /** Decode the `<select>` value back into the feed state; anything else is unreported. */
 function parseSlotState(value: string): SlotState {
@@ -42,6 +97,18 @@ function parseSlotState(value: string): SlotState {
   return "unknown";
 }
 
+// Provider feeds the printer desk draws as banks of trays or slots.
+const BANKED_SOURCES = new Set<MaterialSlotRead["source"]>([
+  "bambu_ams",
+  "qidi_box",
+  "creality_cfs",
+  "snapmaker_u1",
+  "happy_hare",
+  "moonraker_lanes",
+  "flashforge_station",
+  "elegoo_canvas",
+]);
+
 function sourceLabel(slot: MaterialSlotRead): string {
   if (slot.stale) return uiText("stale · treated as unknown");
   return uiText(
@@ -49,7 +116,7 @@ function sourceLabel(slot: MaterialSlotRead): string {
       ? "Operator set"
       : slot.confidence === "externally_tracked"
         ? "Tracked spool"
-        : "Provider state",
+        : "materials.reportedByPrinter",
   );
 }
 
@@ -61,10 +128,12 @@ export function PrinterMaterials({
   printer,
   actionsHost,
   inWorkspace = false,
+  slotInUse,
 }: {
   printer: PrinterRead;
   actionsHost?: HTMLDivElement | null;
   inWorkspace?: boolean;
+  slotInUse?: string | null;
 }) {
   return (
     <MaterialEditor
@@ -72,6 +141,7 @@ export function PrinterMaterials({
       printer={printer}
       actionsHost={actionsHost}
       inWorkspace={inWorkspace}
+      slotInUse={slotInUse}
     />
   );
 }
@@ -79,10 +149,12 @@ function MaterialEditor({
   printer,
   actionsHost,
   inWorkspace = false,
+  slotInUse,
 }: {
   printer: PrinterRead;
   actionsHost?: HTMLDivElement | null;
   inWorkspace?: boolean;
+  slotInUse?: string | null;
 }) {
   useUiLocale();
   const nozzleId = useId();
@@ -93,31 +165,74 @@ function MaterialEditor({
   >({ phase: "idle" });
   const [state, setState] = useState<PrinterMaterialStateRead | null>(null);
   const [nozzle, setNozzle] = useState("");
+  const [adoptedNozzle, setAdoptedNozzle] = useState<number | null>(null);
+  const [removedSlotKeys, setRemovedSlotKeys] = useState<string[]>([]);
   const [slots, setSlots] = useState<DraftSlot[]>([]);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<DraftSlot | null>(null);
   const [loadedTarget, setLoadedTarget] = useState<DraftSlot | null>(null);
+  const [pendingSpool, setPendingSpool] = useState<PendingSpool | null>(null);
+  const [editedFields, setEditedFields] = useState<ReadonlySet<MaterialField>>(new Set());
+  const [rejectedTarget, setRejectedTarget] = useState<string>();
+  const [catalogDenied, setCatalogDenied] = useState(false);
 
-  const spoolmanEnabled = useSpoolmanStatus().data?.enabled ?? false;
-  const spools = useSpools({ enabled: spoolmanEnabled }).data ?? [];
+  const canReadSpools = useAuth().user?.is_superuser === true;
+  const spoolmanStatus = useSpoolmanStatus({ enabled: canReadSpools });
+  const statusDenied = [401, 403].includes(parseApiError(spoolmanStatus.error).status);
+  const spoolmanEnabled =
+    canReadSpools && !statusDenied && !catalogDenied && spoolmanStatus.data?.enabled === true;
+  const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
+  const spoolsUnavailable = spoolsQuery.isError;
+  const spools =
+    spoolmanEnabled && !spoolmanStatus.isError && !spoolsUnavailable
+      ? (spoolsQuery.data ?? [])
+      : [];
+  const pickedCurrentSpool =
+    pendingSpool && pendingSpool.choice.spool_selection_target !== rejectedTarget
+      ? currentSpool(pendingSpool.choice, spools)
+      : undefined;
+  const activePick = pickedCurrentSpool ? pendingSpool : null;
+  const pickNeedsReview = pendingSpool !== null && activePick === null;
+  const replacesRecordedSpool = Boolean(editing && editing.spool_id !== null && activePick);
+  const draft = editing && {
+    ...editing,
+    material_type:
+      editing.material_type ||
+      (!editedFields.has("material_type") ? activePick?.material.material_type || "" : ""),
+    material_brand:
+      !editedFields.has("material_brand") && (replacesRecordedSpool || !editing.material_brand)
+        ? (activePick?.material.material_brand ?? editing.material_brand)
+        : editing.material_brand,
+    color_hex:
+      !editedFields.has("color_hex") && (replacesRecordedSpool || editing.color_hex === null)
+        ? activePick
+          ? activePick.material.color_hex
+          : editing.color_hex
+        : editing.color_hex,
+  };
+  const materialTooLong = Boolean(draft && Array.from(draft.material_type.trim()).length > 64);
+  const brandTooLong = Boolean(draft && Array.from(draft.material_brand.trim()).length > 128);
+  const confirmTrackedMaterial = Boolean(
+    activePick &&
+    editing?.state === "loaded" &&
+    editing.material_type.trim() &&
+    !editedFields.has("material_type") &&
+    editing.material_type.trim().toLowerCase() !== activePick.material.material_type.toLowerCase(),
+  );
+  const canSaveDraft =
+    draft?.label.trim() &&
+    !pickNeedsReview &&
+    (draft.state !== "loaded" ||
+      (draft.material_type.trim() && !materialTooLong && !brandTooLong && !confirmTrackedMaterial));
 
   function adopt(next: PrinterMaterialStateRead) {
     setState(next);
     const tool0 = next.tools.find((tool) => tool.tool_key === "tool0");
-    setNozzle(tool0?.nozzle_diameter_mm?.toString() ?? "");
-    setSlots(
-      next.slots
-        .filter((slot) => slot.source === "manual")
-        .map((slot) => ({
-          slot_key: slot.slot_key,
-          label: slot.label,
-          state: slot.state,
-          material_type: slot.material_type ?? "",
-          material_brand: slot.material_brand ?? "",
-          color_hex: slot.color_hex,
-          spool_id: slot.spool_id,
-        })),
-    );
+    const diameter = tool0?.nozzle_diameter_mm ?? null;
+    setNozzle(diameter?.toString() ?? "");
+    setAdoptedNozzle(diameter);
+    setRemovedSlotKeys([]);
+    setSlots(next.slots.filter((slot) => slot.source === "manual").map(fromSlot));
   }
 
   if (!state && owner.query.data) adopt(owner.query.data);
@@ -135,64 +250,118 @@ function MaterialEditor({
   const disabled = busy || readFailed || review.phase !== "idle" || !printer.access.can_print;
   function addManualFeed() {
     let suffix = 0;
-    while (slots.some((slot) => slot.slot_key === `manual${suffix}`)) suffix += 1;
-    setEditing({
+    const occupiedKeys = new Set([
+      ...removedSlotKeys,
+      ...slots.map((slot) => slot.slot_key),
+      ...((owner.query.data ?? state)?.slots.map((slot) => slot.slot_key) ?? []),
+    ]);
+    while (occupiedKeys.has(`manual${suffix}`)) suffix += 1;
+    beginEdit({
       slot_key: `manual${suffix}`,
+      tool_key: "tool0",
       label: uiText("Manual feed {value1}", { value1: String(suffix + 1) }),
       state: "unknown",
       material_type: "",
       material_brand: "",
       color_hex: null,
-      spool_id: null,
+      ...noSpool,
     });
   }
 
-  async function save(nextSlots = slots) {
+  function beginEdit(slot: DraftSlot) {
+    setPendingSpool(null);
+    setEditedFields(new Set());
+    setEditing(slot);
+  }
+
+  function changeMaterial(field: MaterialField, value: string) {
+    setEditedFields((previous) => new Set([...previous, field]));
+    setEditing((previous) => previous && { ...previous, [field]: value });
+  }
+
+  function pickTrackedSpool(id: number | null) {
+    if (id === null) {
+      setPendingSpool(null);
+      setEditing((previous) => previous && { ...previous, ...noSpool });
+      return;
+    }
+    const spool = spools.find((row) => row.id === id);
+    const target = spool?.selection_target;
+    if (!spool || !target || target === rejectedTarget) return;
+    setPendingSpool({
+      choice: { ...chooseSpool(spool), spool_selection_target: target },
+      material: {
+        material_type: safeCatalogText(spool.material, 64),
+        material_brand: safeCatalogText(spool.vendor_name, 128),
+        color_hex: spoolDisplayColor(spool.color_hex)?.hex ?? null,
+      },
+    });
+  }
+
+  async function save(
+    change: { kind: "state" } | { kind: "feed"; slot: DraftSlot; target?: string },
+  ) {
     if (!state || disabled) return false;
+    const target = change.kind === "feed" ? change.target : undefined;
+    const diameter = nozzle ? Number(nozzle) : null;
+    const tool =
+      change.kind === "state" && diameter !== adoptedNozzle
+        ? {
+            tool_key: "tool0" as const,
+            nozzle_diameter_mm: diameter,
+          }
+        : undefined;
     setBusy(true);
     try {
+      let writtenSlot;
+      if (change.kind === "feed") {
+        const { slot } = change;
+        const previousFeed = slots.find((row) => row.slot_key === slot.slot_key);
+        const clearMaterial = slot.state !== "loaded" && slot.state !== previousFeed?.state;
+        writtenSlot = {
+          ...slot,
+          label: slot.label === previousFeed?.label ? slot.label : slot.label.trim(),
+          material_type: clearMaterial ? null : slot.material_type.trim() || null,
+          material_brand: clearMaterial ? null : slot.material_brand.trim() || null,
+          color_hex: clearMaterial ? null : slot.color_hex,
+          ...(target && { spool_selection_target: target }),
+        };
+      }
       const result = await owner.save({
+        mode: "merge",
         expected_updated_at: state.updated_at,
-        tools: [
-          {
-            tool_key: "tool0",
-            get label() {
-              return uiText("Tool 0");
-            },
-            nozzle_diameter_mm: nozzle ? Number(nozzle) : null,
-          },
-        ],
-        slots: nextSlots.map((slot) => {
-          const spool =
-            slot.spool_id == null ? undefined : spools.find((row) => row.id === slot.spool_id);
-          return {
-            slot_key: slot.slot_key,
-            label: slot.label,
-            tool_key: "tool0",
-            state: slot.state,
-            material_type: slot.state === "loaded" ? slot.material_type.trim() || null : null,
-            material_brand: slot.state === "loaded" ? slot.material_brand.trim() || null : null,
-            color_hex: slot.state === "loaded" ? slot.color_hex : null,
-            spool_id: slot.spool_id,
-            spool_name: spool
-              ? spool.filament_name ||
-                spool.name ||
-                uiText("Spool {value1}", { value1: String(spool.id) })
-              : null,
-            spool_filament_id: spool?.filament_id ?? null,
-          };
-        }),
+        tools: tool ? [tool] : [],
+        slots: writtenSlot ? [writtenSlot] : [],
+        removed_slot_keys: removedSlotKeys,
       });
       if (!owner.current()) return false;
       setState(result);
-      setSlots(nextSlots);
+      if (writtenSlot) {
+        // A provider observation can mask a manual feed in the receipt.
+        const accepted = fromSlot(writtenSlot);
+        setSlots((current) =>
+          current.some((slot) => slot.slot_key === accepted.slot_key)
+            ? current.map((slot) => (slot.slot_key === accepted.slot_key ? accepted : slot))
+            : [...current, accepted],
+        );
+      }
+      setRemovedSlotKeys([]);
+      if (tool) {
+        setAdoptedNozzle(tool.nozzle_diameter_mm);
+      }
       toast.success(uiText("Materials and tools saved"));
       return true;
     } catch (error) {
       if (!owner.current()) return false;
       const status = parseApiError(error).status;
+      if (target && (isSpoolSelectionTargetChanged(error) || status === 401 || status === 403)) {
+        setRejectedTarget(target);
+        if (status === 401 || status === 403) setCatalogDenied(true);
+        else void spoolsQuery.refetch();
+        return false;
+      }
       if ([0, 409, 412, 428].includes(status) || status >= 500) setReview({ phase: "required" });
-      toast.error(error);
+      if (status !== 409) toast.error(error);
       return false;
     } finally {
       setBusy(false);
@@ -206,7 +375,9 @@ function MaterialEditor({
     return (
       <div role="alert" className="space-y-3">
         <p>{uiText("materials.loadFailed")}</p>
-        <Button onClick={() => void owner.query.refetch()}>{uiText("Retry")}</Button>
+        <Button variant="outline" onClick={() => void owner.query.refetch()}>
+          {uiText("Retry")}
+        </Button>
       </div>
     );
   if (!state)
@@ -217,21 +388,40 @@ function MaterialEditor({
       </div>
     );
 
-  const providerSlots = (owner.query.data ?? state).slots.filter(
-    (slot) => slot.source !== "manual",
+  // A background read can contain newer facts than the manual draft. Keep its
+  // dates tied to the same adopted version, even if a provider uses the same key.
+  const manualObservations = new Map(
+    state.slots
+      .filter((slot) => slot.source === "manual")
+      .map((slot) => [slot.slot_key, slot.observed_at]),
   );
+  const providerSlots = (owner.query.data ?? state).slots.filter(
+    (slot) =>
+      slot.source !== "manual" &&
+      (slot.source !== "moonraker_spoolman" || slot.external_spool_id != null),
+  );
+  const reviewedDiameter =
+    review.phase === "ready"
+      ? (review.snapshot.tools.find((tool) => tool.tool_key === "tool0")?.nozzle_diameter_mm ??
+        null)
+      : null;
   const reviewContent = (review.phase !== "idle" || readFailed) && (
     <section role="alert" className="space-y-3 rounded border border-border p-4">
       <p>{uiText("library.editConflict")}</p>
-      <Button disabled={busy || review.phase === "loading"} onClick={() => void reviewCurrent()}>
+      <Button
+        variant="outline"
+        disabled={busy || review.phase === "loading"}
+        onClick={() => void reviewCurrent()}
+      >
         {uiText("Review current values")}
       </Button>
       {review.phase === "ready" && (
         <>
           <p>
             {uiText("library.latestVersion")}:{" "}
-            {review.snapshot.tools.find((tool) => tool.tool_key === "tool0")?.nozzle_diameter_mm ??
-              uiText("Unknown")}
+            {reviewedDiameter === null
+              ? uiText("Unknown")
+              : uiText("{value1} mm", { value1: reviewedDiameter })}
           </p>
           <ul>
             {review.snapshot.slots
@@ -239,6 +429,8 @@ function MaterialEditor({
               .map((slot) => (
                 <li key={slot.slot_key}>
                   {slot.label}: {slot.material_type ?? uiText("Unknown")}
+                  {slot.spool_id !== null &&
+                    ` · ${spoolIdentityLabel(slot.spool_id, slot.spool_name)}`}
                 </li>
               ))}
           </ul>
@@ -262,33 +454,42 @@ function MaterialEditor({
       <Button variant="outline" size="sm" disabled={disabled} onClick={addManualFeed}>
         {uiText("Add feed")}
       </Button>
-      <Button size="sm" onClick={() => void save()} loading={busy} disabled={disabled}>
+      <Button
+        size="sm"
+        onClick={() => void save({ kind: "state" })}
+        loading={busy}
+        disabled={disabled}
+      >
         {uiText("Save state")}
       </Button>
     </div>
   );
-  function loaded(slot: DraftSlot): DraftSlot {
-    const spool = spools.find((row) => row.id === slot.spool_id);
-    return {
-      ...slot,
-      state: "loaded",
-      material_type: spool?.material ?? slot.material_type,
-      material_brand: spool?.vendor_name ?? slot.material_brand,
-      color_hex: spool?.color_hex
-        ? `#${spool.color_hex.replace(/^#/, "").slice(0, 6).toUpperCase()}`
-        : slot.color_hex,
-    };
+  function markLoaded(slot: DraftSlot) {
+    const draft: DraftSlot = { ...slot, state: "loaded" };
+    if (draft.material_type.trim()) setLoadedTarget(draft);
+    else beginEdit(draft);
   }
-  function persistSlot(slot: DraftSlot) {
-    const next = slots.some((row) => row.slot_key === slot.slot_key)
-      ? slots.map((row) => (row.slot_key === slot.slot_key ? slot : row))
-      : [...slots, slot];
-    void save(next).then((saved) => {
+  function persistSlot(slot: DraftSlot, target?: string) {
+    void save({ kind: "feed", slot, target }).then((saved) => {
       if (saved) {
         setEditing(null);
         setLoadedTarget(null);
       }
     });
+  }
+
+  function saveEditedSlot() {
+    if (!draft || !canSaveDraft) return;
+    const choice = activePick?.choice;
+    const slot = choice
+      ? {
+          ...draft,
+          spool_id: choice.spool_id,
+          spool_name: choice.spool_name,
+          spool_filament_id: choice.spool_filament_id,
+        }
+      : draft;
+    persistSlot(slot, choice?.spool_selection_target);
   }
   return (
     <div className="printer-reference-surface printer-materials-reference">
@@ -297,19 +498,17 @@ function MaterialEditor({
         : !inWorkspace && <div className="flex justify-end">{actions}</div>}
       {!editing && !loadedTarget && reviewContent}
       <div className="printer-materials-nozzle">
-        <label htmlFor={nozzleId} className="space-y-2 text-[13px] font-medium text-foreground">
+        <label htmlFor={nozzleId} className="field-label">
           {uiText("Tool 0 nozzle diameter (mm)")}
           {state.tools.some((tool) => tool.tool_key === "tool0" && tool.source !== "manual") && (
             <span className="block text-xs font-normal leading-relaxed text-muted-foreground">
-              {uiText(
-                "Provider-reported nozzle is shown while fresh; saving creates the manual fallback.",
-              )}
+              {uiText("materials.nozzleHelp")}
             </span>
           )}
         </label>
         <Input
           id={nozzleId}
-          className="h-[34px] text-[13px]"
+          className="text-field"
           type="number"
           min="0.1"
           max="5"
@@ -326,7 +525,7 @@ function MaterialEditor({
             {(owner.query.data ?? state).tools
               .filter((tool) => tool.tool_key !== "tool0")
               .map((tool) => (
-                <div key={tool.tool_key}>
+                <div key={`${tool.tool_key}:${tool.label}`}>
                   <dt>{tool.label}</dt>
                   <dd>
                     {!tool.stale && tool.nozzle_diameter_mm !== null
@@ -337,41 +536,52 @@ function MaterialEditor({
               ))}
           </dl>
         )}
-      {inWorkspace && providerSlots.some((slot) => slot.source === "bambu_ams") && (
+      {inWorkspace && providerSlots.some((slot) => BANKED_SOURCES.has(slot.source)) && (
         <MachineMaterials
           setup={{
-            slots: providerSlots.filter((slot) => slot.source === "bambu_ams"),
+            slots: providerSlots.filter((slot) => BANKED_SOURCES.has(slot.source)),
             nozzle: undefined,
             isPending: false,
             isError: false,
           }}
           reportsMaterials
-          heading={uiText("Provider state")}
+          heading={uiText("materials.reportedByPrinter")}
+          slotInUse={slotInUse}
         />
       )}
       <div className="printer-reference-list">
         {providerSlots
-          .filter((slot) => !inWorkspace || slot.source !== "bambu_ams")
+          .filter((slot) => !inWorkspace || !BANKED_SOURCES.has(slot.source))
           .map((slot) => (
             <div key={`${slot.source}-${slot.slot_key}`} className="printer-reference-row">
               <div>
-                <h3>{slot.label}</h3>
-                <p>
-                  {sourceLabel(slot)} ·{" "}
-                  {slot.state === "loaded"
-                    ? [slot.material_brand, slot.material_type].filter(Boolean).join(" · ") ||
-                      uiText("Unknown")
-                    : slotStateLabel(slot.state)}
-                  {slot.state === "loaded" ? ` · ${slotStateLabel(slot.state)}` : ""}
-                  {slot.observed_at
-                    ? ` · ${new Date(slot.observed_at).toLocaleString(currentLocale())}`
-                    : ""}
-                </p>
+                {slot.source === "moonraker_spoolman" ? (
+                  <MoonrakerSpoolReference slot={slot} />
+                ) : (
+                  <>
+                    <h3>{slot.label}</h3>
+                    <p>
+                      {sourceLabel(slot)} ·{" "}
+                      {slot.state === "loaded"
+                        ? [slot.material_brand, slot.material_type].filter(Boolean).join(" · ") ||
+                          uiText("Unknown")
+                        : slotStateLabel(slot.state)}
+                      {slot.state === "loaded" ? ` · ${slotStateLabel(slot.state)}` : ""}
+                      {stationSpoolReference(slot) && ` · ${stationSpoolReference(slot)}`}
+                      {slot.observed_at && (
+                        <>
+                          {" · "}
+                          <SlotObservationTime value={slot.observed_at} />
+                        </>
+                      )}
+                    </p>
+                  </>
+                )}
               </div>
             </div>
           ))}
-        {slots.map((slot) => (
-          <div key={slot.slot_key} className="printer-reference-row">
+        {slots.map((slot, index) => (
+          <div key={`${slot.slot_key}:${index}`} className="printer-reference-row">
             <div>
               <h3 className="flex items-center gap-2">
                 {inWorkspace &&
@@ -380,7 +590,7 @@ function MaterialEditor({
                   /^#[\da-f]{6}$/i.test(slot.color_hex) && (
                     <span
                       aria-hidden="true"
-                      className="size-3 border border-border"
+                      className="size-3 rounded-md border border-border"
                       style={{ backgroundColor: slot.color_hex }}
                     />
                   )}
@@ -390,9 +600,10 @@ function MaterialEditor({
                 {uiText("Manual feed")} · {slotStateLabel(slot.state)}
                 {slot.material_type ? ` · ${slot.material_type}` : ""}
                 {slot.material_brand ? ` · ${slot.material_brand}` : ""}
-                {slot.spool_id !== null
-                  ? ` · ${spools.find((spool) => spool.id === slot.spool_id)?.filament_name ?? uiText("Spool {value1}", { value1: String(slot.spool_id) })}`
-                  : ""}
+                {slot.spool_id !== null &&
+                  ` · ${spoolIdentityLabel(slot.spool_id, slot.spool_name)}`}
+                {" · "}
+                <SlotObservationTime value={manualObservations.get(slot.slot_key)} />
               </p>
             </div>
             <div className="printer-reference-actions">
@@ -400,7 +611,7 @@ function MaterialEditor({
                 size="xs"
                 variant="outline"
                 disabled={disabled}
-                onClick={() => setEditing({ ...slot })}
+                onClick={() => beginEdit({ ...slot })}
               >
                 {uiText("Edit")}
               </Button>
@@ -409,18 +620,19 @@ function MaterialEditor({
                   size="xs"
                   variant="outline"
                   disabled={disabled}
-                  onClick={() => setLoadedTarget(loaded(slot))}
+                  onClick={() => markLoaded(slot)}
                 >
                   {uiText("Set as loaded")}
                 </Button>
               )}
               <Button
                 size="xs"
-                variant="ghost"
+                variant="danger"
                 disabled={disabled}
-                onClick={() =>
-                  setSlots((current) => current.filter((row) => row.slot_key !== slot.slot_key))
-                }
+                onClick={() => {
+                  setRemovedSlotKeys((current) => [...current, slot.slot_key]);
+                  setSlots((current) => current.filter((row) => row.slot_key !== slot.slot_key));
+                }}
               >
                 {uiText("Remove")}
               </Button>
@@ -433,11 +645,11 @@ function MaterialEditor({
           </p>
         )}
       </div>
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        {uiText(
-          "Selecting a tracked spool does not mark it loaded; use “Set as loaded” explicitly.",
-        )}
-      </p>
+      {slots.length > 0 && (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {uiText("materials.trackedSpoolHelp")}
+        </p>
+      )}
       {inWorkspace && <div className="flex justify-end border-t border-border pt-3">{actions}</div>}
       <Modal
         open={editing !== null}
@@ -455,24 +667,18 @@ function MaterialEditor({
             <Button variant="outline" disabled={busy} onClick={() => setEditing(null)}>
               {uiText("Cancel")}
             </Button>
-            <Button
-              loading={busy}
-              disabled={disabled || !editing?.label.trim()}
-              onClick={() => {
-                if (editing) persistSlot(editing);
-              }}
-            >
+            <Button loading={busy} disabled={disabled || !canSaveDraft} onClick={saveEditedSlot}>
               {uiText("Save state")}
             </Button>
           </>
         }
       >
-        {editing && (
+        {editing && draft && (
           <div className="space-y-5">
             {reviewContent}
             <fieldset className="space-y-4 border-t border-border pt-4">
               <legend className="pr-3 text-sm font-semibold">{uiText("Feed state")}</legend>
-              <label className="block space-y-2 text-[13px] font-medium">
+              <label className="field-label">
                 {uiText("Feed label")}
                 <Input
                   value={editing.label}
@@ -480,7 +686,7 @@ function MaterialEditor({
                   onChange={(event) => setEditing({ ...editing, label: event.target.value })}
                 />
               </label>
-              <label className="block space-y-2 text-[13px] font-medium">
+              <label className="field-label">
                 {uiText("State")}
                 <select
                   className={selectClassName}
@@ -499,98 +705,134 @@ function MaterialEditor({
             <fieldset className="space-y-4 border-t border-border pt-4">
               <legend className="pr-3 text-sm font-semibold">{uiText("Material")}</legend>
               <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block space-y-2 text-[13px] font-medium">
-                  {uiText("Material type")}
+                <label className="field-label">
+                  <span>
+                    {uiText("Material type")}
+                    {draft.state === "loaded" && !draft.material_type.trim() && (
+                      <span aria-hidden className="ms-2 text-xs font-normal text-muted-foreground">
+                        {uiText("Required")}
+                      </span>
+                    )}
+                  </span>
                   <Input
-                    value={editing.material_type}
+                    value={draft.material_type}
                     disabled={disabled || editing.state !== "loaded"}
-                    onChange={(event) =>
-                      setEditing({ ...editing, material_type: event.target.value })
-                    }
+                    required={editing.state === "loaded"}
+                    aria-invalid={materialTooLong || undefined}
+                    onChange={(event) => changeMaterial("material_type", event.target.value)}
                   />
+                  {materialTooLong && (
+                    <span aria-hidden className="text-xs text-warning">
+                      {uiText("collection.nameTooLong", { limit: 64 })}
+                    </span>
+                  )}
                 </label>
-                <label className="block space-y-2 text-[13px] font-medium">
+                <label className="field-label">
                   {uiText("Brand")}
                   <Input
-                    value={editing.material_brand}
+                    value={draft.material_brand}
                     disabled={disabled || editing.state !== "loaded"}
-                    onChange={(event) =>
-                      setEditing({ ...editing, material_brand: event.target.value })
-                    }
+                    aria-invalid={brandTooLong || undefined}
+                    onChange={(event) => changeMaterial("material_brand", event.target.value)}
                   />
+                  {brandTooLong && (
+                    <span aria-hidden className="text-xs text-warning">
+                      {uiText("collection.nameTooLong", { limit: 128 })}
+                    </span>
+                  )}
                 </label>
-                <label className="block space-y-2 text-[13px] font-medium">
+                <label className="field-label">
                   {uiText("Color")}
-                  <div className="flex h-10 items-center gap-3 border border-input bg-card px-3">
+                  <div className="flex h-10 items-center gap-3 rounded-md border border-field-edge bg-field-surface px-3">
                     <input
                       type="color"
                       aria-label={uiText("Color")}
-                      value={editing.color_hex ?? "#808080"}
+                      value={draft.color_hex ?? DEFAULT_FILAMENT_HEX}
                       disabled={disabled || editing.state !== "loaded"}
                       onChange={(event) =>
-                        setEditing({ ...editing, color_hex: event.target.value.toUpperCase() })
+                        changeMaterial("color_hex", event.target.value.toUpperCase())
                       }
                     />
                     <span className="font-mono text-xs">
-                      {editing.color_hex ?? uiText("Unknown")}
+                      {draft.color_hex ?? <MissingReading>{uiText("Unknown")}</MissingReading>}
                     </span>
                   </div>
                 </label>
                 {spoolmanEnabled && (
-                  <label className="block space-y-2 text-[13px] font-medium">
-                    {uiText("Tracked spool")}
-                    <select
-                      className={selectClassName}
-                      value={editing.spool_id ?? ""}
+                  <div className="min-w-0 space-y-2 sm:col-span-2">
+                    <SpoolPicker
+                      label={uiText("Tracked spool")}
+                      inventory={spools}
+                      value={pickedCurrentSpool?.id ?? null}
+                      selectionChanged={pickNeedsReview}
                       disabled={disabled}
-                      onChange={(event) =>
-                        setEditing({
-                          ...editing,
-                          spool_id: event.target.value ? Number(event.target.value) : null,
-                        })
+                      clearLabel={uiText("No tracked spool")}
+                      canSelect={(spool) =>
+                        Boolean(spool.selection_target && spool.selection_target !== rejectedTarget)
                       }
+                      recorded={
+                        editing.spool_id !== null
+                          ? {
+                              label: uiText("materials.recordedSpool", {
+                                spool: spoolIdentityLabel(editing.spool_id, editing.spool_name),
+                              }),
+                              selected: pendingSpool === null,
+                              onSelect: () => setPendingSpool(null),
+                            }
+                          : undefined
+                      }
+                      onChange={pickTrackedSpool}
+                    />
+                    {spoolsUnavailable && (
+                      <ErrorState
+                        message={spoolmanErrorMessage(spoolsQuery.error)}
+                        retryLabel={uiText("Retry")}
+                        onRetry={() => void spoolsQuery.refetch()}
+                        retrying={spoolsQuery.isFetching}
+                      />
+                    )}
+                  </div>
+                )}
+                {pickNeedsReview && (
+                  <div className="space-y-2">
+                    <p role="status" className="text-xs text-muted-foreground">
+                      {uiText("spoolman.selection.required")}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={disabled}
+                      onClick={() => pickTrackedSpool(null)}
                     >
-                      <option value="">{uiText("No tracked spool")}</option>
-                      {spools.map((spool) => (
-                        <option key={spool.id} value={spool.id}>
-                          {spool.filament_name ||
-                            spool.name ||
-                            uiText("Spool {value1}", { value1: String(spool.id) })}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      {uiText("spoolman.selection.clear")}
+                    </Button>
+                  </div>
+                )}
+                {confirmTrackedMaterial && (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    {uiText("materials.confirmTrackedMaterial")}
+                  </p>
                 )}
               </div>
             </fieldset>
           </div>
         )}
       </Modal>
-      <Modal
+      <ConfirmModal
         open={loadedTarget !== null}
-        onClose={() => {
-          if (!busy) setLoadedTarget(null);
+        onClose={() => setLoadedTarget(null)}
+        onConfirm={() => {
+          if (loadedTarget) persistSlot(loadedTarget);
         }}
+        variant="default"
+        busy={busy}
+        confirmDisabled={disabled}
         title={uiText("Set {value1} as loaded?", { value1: loadedTarget?.label ?? "" })}
         description={uiText(
           "This updates manually recorded material state. It does not change material physically loaded in the printer.",
         )}
-        footer={
-          <>
-            <Button variant="outline" disabled={busy} onClick={() => setLoadedTarget(null)}>
-              {uiText("Cancel")}
-            </Button>
-            <Button
-              loading={busy}
-              disabled={disabled}
-              onClick={() => {
-                if (loadedTarget) persistSlot(loadedTarget);
-              }}
-            >
-              {uiText("Confirm loaded feed")}
-            </Button>
-          </>
-        }
+        confirmLabel={uiText("Confirm loaded feed")}
       >
         {reviewContent}
         <dl className="printer-reference-facts">
@@ -607,7 +849,7 @@ function MaterialEditor({
             <dd>{loadedTarget?.material_type || uiText("Unknown")}</dd>
           </div>
         </dl>
-      </Modal>
+      </ConfirmModal>
     </div>
   );
 }

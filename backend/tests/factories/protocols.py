@@ -23,8 +23,11 @@ from printstash_core.mesh.measurements import VolumeMeasurement
 from printstash_core.search.passages import SearchSubject, SubjectType
 
 from app.db.models import (
+    ApiKey,
+    ApiKeyAccess,
     ArtifactDerivative,
     ArtifactProvenanceLink,
+    BedPhotoAccess,
     CaptureUploadSlot,
     Collection,
     CollectionPermission,
@@ -34,10 +37,12 @@ from app.db.models import (
     DerivativeKind,
     DerivativeRegeneration,
     DerivativeState,
+    DiscoveredPrinter,
     Document,
     DocumentKind,
     EmbeddingSpace,
     ExternalLibrary,
+    FailureDetector,
     FilamentProfile,
     File,
     FileRevisionStatus,
@@ -70,17 +75,30 @@ from app.db.models import (
     MultipartPart,
     NotificationChannel,
     NotificationDelivery,
+    OctoPrintKeyRequest,
     OwnedStorageObject,
     PassageVector,
     Printer,
+    PrinterBedLabel,
+    PrinterDispatchGrant,
+    PrinterFailureSettings,
     PrinterFile,
     PrinterMaintenanceLog,
     PrinterMaintenanceWindow,
     PrinterProfile,
     PrinterProvider,
     PrinterStatus,
+    PrintFailureAlert,
+    PrintFailureWatch,
     PrintJob,
     PrintJobState,
+    PrintPhoto,
+    PrintPhotoKind,
+    PrintRequest,
+    PrintRequestJob,
+    PrintRequestState,
+    PrintReview,
+    PrintVerdict,
     ProvenanceCapture,
     SearchGenerationLease,
     SearchIndexFailure,
@@ -92,12 +110,18 @@ from app.db.models import (
     SimilarityCandidateObservation,
     SimilarityReviewDecision,
     SimilarityRun,
+    SourceArchive,
+    StagingLease,
     StorageConnection,
     StorageConnectionPurpose,
     StoragePublicationLocator,
     SubjectCaption,
     SystemConfig,
     Tag,
+    TelegramBot,
+    TelegramButton,
+    TelegramChat,
+    TelegramPairing,
     User,
     UserSearchPreferences,
     VaultAuditEvent,
@@ -109,6 +133,12 @@ from app.db.models import (
     WorkExecutor,
     WorkFence,
 )
+from app.db.models.cameras import (
+    CameraRole,
+    PrinterCamera,
+    PrinterCameraPermission,
+)
+from app.db.models.failure_alerts import FailureSensitivity
 from app.db.models.search import (
     SearchDependency,
     SearchPassage,
@@ -129,6 +159,17 @@ class MakeUser(Protocol):
         password: str = ...,
         **overrides: Any,
     ) -> User: ...
+
+
+class MakeApiKey(Protocol):
+    def __call__(
+        self,
+        user: User,
+        *,
+        access: ApiKeyAccess = ...,
+        revoked: bool = False,
+        expired: bool = False,
+    ) -> tuple[ApiKey, str]: ...
 
 
 class MakeSystemConfig(Protocol):
@@ -175,6 +216,8 @@ class GrantRole(Protocol):
         user: User,
         collection: Collection,
         role: CollectionRole = ...,
+        *,
+        include_descendants: bool = ...,
     ) -> CollectionPermission: ...
 
 
@@ -270,6 +313,44 @@ class MakePrinter(Protocol):
     ) -> Printer: ...
 
 
+class MakePrinterDispatchGrant(Protocol):
+    def __call__(self, printer: Printer, **overrides: Any) -> PrinterDispatchGrant: ...
+
+
+class MakeDiscoveredPrinter(Protocol):
+    def __call__(
+        self,
+        host: str = ...,
+        *,
+        provider: PrinterProvider = ...,
+        dismissed: bool = False,
+        **overrides: Any,
+    ) -> DiscoveredPrinter: ...
+
+
+class MakePrinterBedLabel(Protocol):
+    def __call__(
+        self,
+        printer: Printer,
+        *,
+        token: str | None = None,
+        photo_access: BedPhotoAccess = ...,
+        **overrides: Any,
+    ) -> PrinterBedLabel: ...
+
+
+class MakeOctoPrintKeyRequest(Protocol):
+    def __call__(
+        self,
+        owner: User,
+        address: str = ...,
+        *,
+        allowed: bool = False,
+        expired: bool = False,
+        **overrides: Any,
+    ) -> OctoPrintKeyRequest: ...
+
+
 class MakePrinterFile(Protocol):
     def __call__(
         self,
@@ -290,6 +371,62 @@ class MakePrintJob(Protocol):
         state: PrintJobState = ...,
         **overrides: Any,
     ) -> PrintJob: ...
+
+
+class MakePrintReview(Protocol):
+    def __call__(
+        self,
+        job: PrintJob,
+        *,
+        verdict: PrintVerdict = ...,
+        **overrides: Any,
+    ) -> PrintReview: ...
+
+
+class MakePrintPhoto(Protocol):
+    def __call__(
+        self,
+        job: PrintJob,
+        *,
+        kind: PrintPhotoKind = ...,
+        **overrides: Any,
+    ) -> PrintPhoto: ...
+
+
+class MakeFailureDetector(Protocol):
+    def __call__(self, **overrides: Any) -> FailureDetector: ...
+
+
+class MakeFailureSettings(Protocol):
+    def __call__(
+        self,
+        printer: Printer,
+        *,
+        enabled: bool = ...,
+        sensitivity: FailureSensitivity = ...,
+    ) -> PrinterFailureSettings: ...
+
+
+class MakeFailureWatch(Protocol):
+    def __call__(
+        self, job: PrintJob, *, due: bool = ..., **overrides: Any
+    ) -> PrintFailureWatch: ...
+
+
+class MakeFailureAlert(Protocol):
+    def __call__(self, job: PrintJob, **overrides: Any) -> PrintFailureAlert: ...
+
+
+class MakePrinterCamera(Protocol):
+    def __call__(
+        self, printer_id: int, name: str = ..., **overrides: object
+    ) -> PrinterCamera: ...
+
+
+class GrantCameraRole(Protocol):
+    def __call__(
+        self, user: User, printer: Printer, role: CameraRole = ...
+    ) -> PrinterCameraPermission: ...
 
 
 class MakeProvenanceSource(Protocol):
@@ -328,6 +465,10 @@ class MakeCover(Protocol):
     ) -> ModelSourceCover: ...
 
 
+class MakeCoverLease(Protocol):
+    def __call__(self, cover: ModelSourceCover, **overrides: Any) -> StagingLease: ...
+
+
 class MakeInboxItem(Protocol):
     def __call__(
         self,
@@ -363,6 +504,17 @@ class MakeExternalLibrary(Protocol):
         root_identity: str | None = None,
         **overrides: Any,
     ) -> ExternalLibrary: ...
+
+
+class MakeSourceArchive(Protocol):
+    def __call__(
+        self,
+        library: ExternalLibrary,
+        source_key: str | None = None,
+        *,
+        collection: Collection | None = None,
+        **overrides: Any,
+    ) -> SourceArchive: ...
 
 
 class MakeJob(Protocol):
@@ -494,6 +646,35 @@ class MakeShareLink(Protocol):
     ) -> ShareLink: ...
 
 
+class MakeCollectionShareLink(Protocol):
+    def __call__(
+        self,
+        collection: Collection,
+        creator: User,
+        *,
+        token: str = ...,
+        expired: bool = False,
+        revoked: bool = False,
+        **overrides: Any,
+    ) -> ShareLink: ...
+
+
+class MakePrintRequest(Protocol):
+    def __call__(
+        self,
+        link: ShareLink,
+        model: Model,
+        *,
+        token: str | None = None,
+        state: PrintRequestState = PrintRequestState.RECEIVED,
+        **overrides: Any,
+    ) -> PrintRequest: ...
+
+
+class MakePrintRequestJob(Protocol):
+    def __call__(self, request: PrintRequest, job: PrintJob) -> PrintRequestJob: ...
+
+
 class AGcodeArtifact(Protocol):
     def __call__(
         self, name: str = "Cube", *, dispatchable: bool = False, **overrides: Any
@@ -516,8 +697,10 @@ __all__ = [
     "MakeCaptureSlot",
     "MakeCollection",
     "MakeCover",
+    "MakeCoverLease",
     "MakeDocument",
     "MakeExternalLibrary",
+    "MakeSourceArchive",
     "MakeFile",
     "MakeMetadata",
     "MakeInboxItem",
@@ -527,11 +710,28 @@ __all__ = [
     "MakeMultipartModelStar",
     "MakeOwnedStorageObject",
     "MakeStoragePublicationLocator",
+    "GrantCameraRole",
     "MakePrintJob",
+    "MakePrintPhoto",
+    "MakePrintReview",
+    "MakeFailureAlert",
+    "MakeFailureDetector",
+    "MakeFailureSettings",
+    "MakeFailureWatch",
+    "MakeTelegramBot",
+    "MakeTelegramButton",
+    "MakeTelegramChat",
+    "MakeTelegramPairing",
+    "MakePrinterCamera",
     "MakePrinter",
+    "MakePrinterDispatchGrant",
+    "MakeDiscoveredPrinter",
+    "MakeOctoPrintKeyRequest",
+    "MakePrinterBedLabel",
     "MakePrinterFile",
     "MakeProvenanceSource",
     "MakeShareLink",
+    "MakeApiKey",
     "MakeUser",
     "MakeJob",
     "MakeIngestRequest",
@@ -786,3 +986,30 @@ class MakeNotificationDelivery(Protocol):
         printer: Printer | None = None,
         **overrides: Any,
     ) -> NotificationDelivery: ...
+
+
+class MakeTelegramBot(Protocol):
+    def __call__(self, **fields: Any) -> TelegramBot: ...
+
+
+class MakeTelegramChat(Protocol):
+    def __call__(
+        self,
+        user: User | None = None,
+        *,
+        events: list[str] | None = None,
+        channel: NotificationChannel | None = None,
+        **fields: Any,
+    ) -> TelegramChat: ...
+
+
+class MakeTelegramButton(Protocol):
+    def __call__(
+        self, *, chat: TelegramChat | None = None, **fields: Any
+    ) -> TelegramButton: ...
+
+
+class MakeTelegramPairing(Protocol):
+    def __call__(
+        self, user: User | None = None, *, code: str | None = None, **fields: Any
+    ) -> TelegramPairing: ...

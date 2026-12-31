@@ -1,0 +1,76 @@
+/* Keep the band on the same scale for every name, including long names. */
+@container ranking (width < 34rem) {
+  .ranking-table,
+  .ranking-table :is(thead, tbody) {
+    display: block;
+  }
+
+  .ranking-table thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 16px;
+    padding: 6px 16px;
+  }
+
+  .ranking-table thead th[aria-sort] {
+    width: auto;
+    padding: 0;
+  }
+
+  .ranking-table thead button {
+    min-height: 32px;
+    flex-direction: row;
+  }
+
+  .ranking-table thead th:not([aria-sort]) {
+    position: absolute;
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .ranking-table tbody tr {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+  }
+
+  .ranking-table tbody td:first-child {
+    position: absolute;
+    top: 20px;
+    inset-inline-start: 16px;
+    padding: 0;
+  }
+
+  .ranking-table tbody th {
+    grid-column: 1 / -1;
+    max-width: none;
+    min-width: 0;
+    padding: 0;
+    padding-inline-start: 24px;
+  }
+
+  .ranking-table tbody th .truncate,
+  .ranking-table tbody td:not(:first-child) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .ranking-table tbody td:not(:first-child) {
+    padding: 0;
+    text-align: start;
+  }
+
+  .ranking-table td[data-label]::before {
+    content: attr(data-label) / "";
+    display: block;
+    color: var(--muted-foreground);
+    font: 400 12px/1.5 var(--font-sans);
+  }
+}

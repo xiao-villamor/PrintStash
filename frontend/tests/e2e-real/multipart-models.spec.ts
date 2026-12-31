@@ -1,10 +1,92 @@
 /** Multipart groupings link existing Models without taking ownership of their files. */
 import type { ModelPageRead, MultipartModelRead } from "../../src/types";
-import { openModelPage, openFilters, openLibraryTools } from "./util";
+import { collapseNavigationSidebar, openModelPage } from "./util";
+import type { Page } from "@playwright/test";
 import { test, expect } from "./helpers";
 import { createCollectionViaVault, modelCard, uploadModel } from "./util";
 
+async function createSetFrom(page: Page, name: string, model: string) {
+  await page.getByRole("button", { name: "New multipart set" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New multipart set", exact: true });
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
+  await dialog.getByRole("textbox", { name: "Search existing models" }).fill(model);
+  await dialog.getByRole("button", { name: model, exact: true }).click();
+  await dialog.getByRole("button", { name: "Create multipart set" }).click();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+}
+
 test.describe("multipart models", () => {
+  test("finds a multipart set by a tag saved from the UI", async ({ page }) => {
+    const stamp = Date.now();
+    const title = `Bracket assembly ${stamp}`;
+    const tag = `workshopquartz-${stamp}`;
+    const created = await page.request.post("/api/v1/multipart-models", { data: { name: title } });
+    expect(created.ok()).toBe(true);
+    const set: MultipartModelRead = await created.json();
+    const path = `/multipart-models/${set.id}`;
+    try {
+      await page.goto("/");
+      await collapseNavigationSidebar(page);
+      await page.getByRole("button", { name: `Add tags to ${title}` }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("textbox", { name: "Find or create tag" }).fill(tag);
+      await dialog.getByRole("button", { name: /^Create tag/ }).click();
+      await dialog.getByRole("button", { name: "Save tags" }).click();
+      await expect(dialog).toHaveCount(0);
+
+      await page.goto("/");
+      await page.getByRole("link", { name: "Search", exact: true }).click();
+      const search = page.getByRole("searchbox", { name: "Search library", exact: true });
+      await expect(search).toBeVisible();
+      const [response] = await Promise.all([
+        page.waitForResponse((candidate) => {
+          const url = new URL(candidate.url());
+          return url.pathname === "/api/v1/models/browse" && url.searchParams.get("q") === tag;
+        }),
+        search.fill(tag),
+      ]);
+      expect(response.ok()).toBe(true);
+      expect((await response.json()).items).toEqual([
+        expect.objectContaining({
+          kind: "multipart",
+          multipart: expect.objectContaining({ id: set.id }),
+        }),
+      ]);
+      await expect(page.getByRole("link", { name: title, exact: true })).toBeVisible();
+    } finally {
+      await page.request.delete(`/api/v1${path}`);
+    }
+  });
+
+  test("counts a tag used only on a different multipart set", async ({ page }) => {
+    const stamp = Date.now();
+    const tagged = await page.request.post("/api/v1/multipart-models", {
+      data: { name: `Tagged assembly ${stamp}` },
+    });
+    const title = `Other assembly ${stamp}`;
+    const other = await page.request.post("/api/v1/multipart-models", { data: { name: title } });
+    expect(tagged.ok()).toBe(true);
+    expect(other.ok()).toBe(true);
+    const first: MultipartModelRead = await tagged.json();
+    const second: MultipartModelRead = await other.json();
+    const tag = `workshopquartz-${stamp}`;
+    try {
+      const updated = await page.request.put(`/api/v1/multipart-models/${first.id}/tags`, {
+        data: { tags: [tag] },
+      });
+      expect(updated.ok()).toBe(true);
+      await page.goto("/");
+      await collapseNavigationSidebar(page);
+      await page.getByRole("button", { name: `Add tags to ${title}` }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("textbox", { name: "Find or create tag" }).fill(tag);
+      await expect(dialog.getByText("1 model", { exact: true })).toBeVisible();
+    } finally {
+      await page.request.delete(`/api/v1/multipart-models/${first.id}`);
+      await page.request.delete(`/api/v1/multipart-models/${second.id}`);
+    }
+  });
+
   test("preserves Models plus G-code after grouping deletion", async ({ page }) => {
     const stamp = Date.now();
     const base = `e2e-base-${stamp}`;
@@ -17,18 +99,8 @@ test.describe("multipart models", () => {
     await uploadModel(page, long, { mesh: true, gcode: true });
 
     await page.goto("/");
-    await openLibraryTools(page);
-    await page.getByRole("button", { name: "New multipart set" }).first().click();
-    await page.getByLabel("Name", { exact: true }).fill(group);
-    await page.getByRole("button", { name: "Create multipart set" }).click();
-
-    await page.getByRole("button", { name: "Add a part" }).click();
-    await page
-      .getByRole("dialog", { name: "Choose existing models" })
-      .getByRole("textbox", { name: "Search existing models" })
-      .fill(base);
-    await page.getByRole("button", { name: new RegExp(base) }).click();
-    await page.getByRole("button", { name: "Add parts (1)" }).click();
+    await createSetFrom(page, group, base);
+    await page.getByRole("button", { name: "Edit multipart set" }).click();
     await page.getByRole("button", { name: "Add another part" }).click();
     await page
       .getByRole("dialog", { name: "Choose existing models" })
@@ -99,16 +171,12 @@ test.describe("multipart models", () => {
     await page.getByRole("button", { name: `Add tags to ${group}` }).click();
     const tagsDialog = page.getByRole("dialog");
     const setTag = `assembly-${stamp}`;
-    await tagsDialog.getByRole("textbox", { name: "Tags to add" }).fill(setTag);
-    await tagsDialog.getByRole("button", { name: "Create tag" }).click();
+    await tagsDialog.getByRole("textbox", { name: "Find or create tag" }).fill(setTag);
+    await tagsDialog.getByRole("button", { name: /^Create tag/ }).click();
     await tagsDialog.getByRole("button", { name: "Save tags" }).click();
     await expect(page.getByText(setTag.toUpperCase())).toBeVisible();
     await expect(modelCard(page, base)).toBeVisible();
-    await openFilters(page);
-    await page
-      .locator("aside")
-      .getByRole("button", { name: "Multipart sets only", exact: true })
-      .click();
+    await page.goto("/?type=multipart");
     await expect(page).toHaveURL(/type=multipart/);
     await expect(modelCard(page, base)).toHaveCount(0);
     await page.goto("/?favorites=true");
@@ -121,22 +189,67 @@ test.describe("multipart models", () => {
     await page.getByRole("link", { name: group }).click();
     const aggregateUrl = page.url();
     await page.getByRole("link", { name: new RegExp(short) }).click();
-    await page.getByRole("tab", { name: "Revisions" }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
     await expect(page.getByText("Rev 1", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Recommended", { exact: true }).first()).toBeVisible();
 
     await page.goto(aggregateUrl);
     await page.getByRole("button", { name: "Edit multipart set" }).click();
     await expect(page.getByText("Uploaded from your computer")).toBeVisible();
-    await page.getByRole("button", { name: "Delete multipart set" }).click();
-    await expect(page.getByRole("dialog")).toContainText(
-      "models, files, revisions and guides stay",
-    );
-    await page.getByRole("button", { name: "Move to Trash" }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
+    const trash = page.getByRole("dialog", { name: "Move this multipart set to Trash?" });
+    await expect(trash).toContainText("models, files, revisions and guides stay");
+    await trash.getByRole("button", { name: "Move to Trash", exact: true }).click();
     await expect(page).toHaveURL(/\?type=all/);
     await expect(modelCard(page, base)).toBeVisible();
     await expect(modelCard(page, short)).toBeVisible();
     await expect(modelCard(page, long)).toBeVisible();
+  });
+  test("shows a set once beside the single Models of its collection", async ({ page }) => {
+    const stamp = Date.now();
+    const tools = `tools-${stamp}`;
+    const gauge = `gauge-${stamp}`;
+    const leaves = [`leaf-r5-${stamp}`, `leaf-r10-${stamp}`];
+    const caliper = `caliper-${stamp}`;
+    await createCollectionViaVault(page, tools);
+    for (const name of [...leaves, caliper])
+      await uploadModel(page, name, { mesh: true, gcode: false, collection: tools });
+    const listed = await page.request.get("/api/v1/models/page", { params: { collection: tools } });
+    expect(listed.ok()).toBe(true);
+    const { items }: ModelPageRead = await listed.json();
+    const members = items.filter((model) => leaves.includes(model.name));
+    const created = await page.request.post("/api/v1/multipart-models", {
+      data: { name: gauge, collection_id: members[0].collection_id },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const set: MultipartModelRead = await created.json();
+    const assigned = await page.request.put(`/api/v1/multipart-models/${set.id}`, {
+      data: {
+        parts: members.map((model) => ({ name: model.name, choices: [{ model_id: model.id }] })),
+      },
+    });
+    expect(assigned.ok(), await assigned.text()).toBe(true);
+
+    await page.goto(`/?c=${encodeURIComponent(tools)}&type=all`);
+    await expect(modelCard(page, leaves[0])).toBeVisible();
+    await page.getByRole("button", { name: "Collapse sets", exact: true }).click();
+
+    await expect(page).toHaveURL(/type=grouped/);
+    await expect(modelCard(page, leaves[0])).toHaveCount(0);
+    await expect(modelCard(page, leaves[1])).toHaveCount(0);
+    await expect(modelCard(page, caliper)).toBeVisible();
+    await expect(
+      page.getByRole("main").getByRole("link", { name: gauge, exact: true }),
+    ).toBeVisible();
+    const folder = page.locator("aside").getByRole("treeitem", { name: tools, exact: true });
+    await expect(folder).toHaveAttribute("aria-description", `${tools} · 2 items shown`);
+
+    const removed = await page.request.delete(`/api/v1/multipart-models/${set.id}`);
+    expect(removed.ok()).toBe(true);
+    await page.reload();
+    await expect(modelCard(page, leaves[0])).toBeVisible();
+    await expect(modelCard(page, leaves[1])).toBeVisible();
   });
   test("keeps a shared Model independently accessible", async ({ page }) => {
     const stamp = Date.now();
@@ -160,31 +273,18 @@ test.describe("multipart models", () => {
       )
       .toContain(base);
 
-    await openLibraryTools(page);
     await page.getByRole("button", { name: "New multipart set" }).first().click();
     const create = page.getByRole("dialog", { name: "New multipart set", exact: true });
     await create.getByLabel("Name", { exact: true }).fill(group);
     await create.getByRole("textbox", { name: "Search existing models" }).fill(base);
     await create.getByRole("button", { name: base, exact: true }).click();
-    await expect(create.getByRole("status")).toHaveText("1 selected");
+    await expect(create.getByRole("status").filter({ hasText: /^1 selected$/ })).toBeVisible();
     await create.getByRole("button", { name: "Create multipart set" }).click();
     await expect(page.getByRole("heading", { name: group, exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: new RegExp(base) })).toBeVisible();
 
     await page.goto("/?type=all");
-    await openLibraryTools(page);
-    await page.getByRole("button", { name: "New multipart set" }).first().click();
-    await page.getByLabel("Name", { exact: true }).fill(secondGroup);
-    await page.getByRole("button", { name: "Create multipart set" }).click();
-    await page.getByRole("button", { name: "Add a part" }).click();
-    await page
-      .getByRole("dialog", { name: "Choose existing models" })
-      .getByRole("textbox", { name: "Search existing models" })
-      .fill(base);
-    await page.getByRole("button", { name: new RegExp(base) }).click();
-    await page.getByRole("button", { name: "Add parts (1)" }).click();
-    await page.getByRole("button", { name: "Save changes" }).click();
-    await expect(page.getByText("Changes saved")).toBeVisible();
+    await createSetFrom(page, secondGroup, base);
 
     await page.goto("/?type=all");
     await expect(modelCard(page, base)).toHaveCount(1);
@@ -192,18 +292,14 @@ test.describe("multipart models", () => {
     await expect(page.getByRole("link", { name: secondGroup, exact: true })).toBeVisible();
     await openModelPage(page, base);
     await expect(page.getByRole("heading", { name: base, exact: true })).toBeVisible();
-    await page.getByRole("tab", { name: "Revisions" }).click();
+    await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
     await expect(page.getByText("Rev 1", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Recommended", { exact: true }).first()).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/type=all/);
     await expect(modelCard(page, base)).toHaveCount(1);
 
-    await openFilters(page);
-    await page
-      .locator("aside")
-      .getByRole("button", { name: "Multipart sets only", exact: true })
-      .click();
+    await page.goto("/?type=multipart");
     await expect(page).toHaveURL(/type=multipart/);
     await expect(modelCard(page, base)).toHaveCount(0);
     await expect(page.getByRole("link", { name: secondGroup, exact: true })).toBeVisible();
@@ -218,12 +314,10 @@ test.describe("multipart models", () => {
     await expect(page).toHaveURL(detailUrl);
     await expect(page.getByRole("heading", { name: group, exact: true })).toBeVisible();
 
-    await page.getByRole("button", { name: "Edit multipart set" }).click();
-    await page.getByRole("button", { name: "Delete multipart set" }).click();
+    await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Move to Trash" }).click();
     await page.getByRole("link", { name: secondGroup, exact: true }).click();
-    await page.getByRole("button", { name: "Edit multipart set" }).click();
-    await page.getByRole("button", { name: "Delete multipart set" }).click();
+    await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Move to Trash" }).click();
     await page.goto("/?type=all");
     await expect(modelCard(page, base)).toHaveCount(1);
@@ -236,33 +330,32 @@ test.describe("multipart models", () => {
     const group = `kit-${stamp}`;
 
     await createCollectionViaVault(page, folder);
+    const starter = `starter-${stamp}`;
+    await uploadModel(page, starter);
     await uploadModel(page, first, { collection: folder });
     await uploadModel(page, second, { collection: folder });
     await page.goto("/");
-    await openLibraryTools(page);
-    await page.getByRole("button", { name: "New multipart set" }).first().click();
-    await page.getByLabel("Name", { exact: true }).fill(group);
-    await page.getByRole("button", { name: "Create multipart set" }).click();
-    await page.getByRole("button", { name: "Add a part" }).click();
+    await createSetFrom(page, group, starter);
+    await page.getByRole("button", { name: "Edit multipart set" }).click();
+    await page.getByRole("button", { name: "Add another part" }).click();
     const picker = page.getByRole("dialog", { name: "Choose existing models" });
     await picker.getByRole("button", { name: folder, exact: true }).click();
     await picker.getByRole("button", { name: new RegExp(first) }).click();
     await picker.getByRole("textbox", { name: "Search existing models" }).fill(second);
     await picker.getByRole("button", { name: new RegExp(second) }).click();
     await picker.getByRole("button", { name: "Add parts (2)" }).click();
-    await expect(page.getByLabel("Part name", { exact: true })).toHaveCount(2);
+    await expect(page.getByLabel("Part name", { exact: true })).toHaveCount(3);
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("Changes saved")).toBeVisible();
     await page.reload();
     await expect(page.getByRole("link", { name: new RegExp(first) })).toBeVisible();
     await expect(page.getByRole("link", { name: new RegExp(second) })).toBeVisible();
 
-    await page.getByRole("button", { name: "Edit multipart set" }).click();
-    await page.getByRole("button", { name: "Delete multipart set" }).click();
+    await page.getByRole("button", { name: "Move to Trash", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Move to Trash" }).click();
     await page.goto(`/?c=${folder}`);
     const sidebar = page.locator("aside");
-    const label = sidebar.getByRole("button", { name: folder, exact: true });
+    const label = sidebar.getByRole("treeitem", { name: folder, exact: true });
     await label.focus();
     await label
       .locator("..")
@@ -279,8 +372,16 @@ test.describe("Multipart auxiliary editing", () => {
     const name = `e2e-multipart-review-${Date.now()}`;
     const localTag = `${name}-local-tag`;
     const competingTag = `${name}-competing-tag`;
+    const member = `${name}-body`;
+    await uploadModel(page, member);
+    const memberHref = await modelCard(page, member).getAttribute("href");
+    if (!memberHref) throw new Error("Uploaded Model has no link");
+    const memberId = Number(new URL(memberHref, page.url()).pathname.split("/").at(-1));
     const created = await page.request.post(`${api}/api/v1/multipart-models`, {
-      data: { name, description: null, collection_id: null },
+      data: {
+        name,
+        parts: [{ name: "Body", choices: [{ model_id: memberId }] }],
+      },
     });
     expect(created.status(), await created.text()).toBe(201);
     const initial: MultipartModelRead = await created.json();
@@ -293,7 +394,7 @@ test.describe("Multipart auxiliary editing", () => {
       await page.getByRole("button", { name: "Add tags" }).click();
       // The dialog label reflects the composition draft's title at opening.
       const tagDialog = page.getByRole("dialog");
-      await tagDialog.getByRole("textbox", { name: "Tags to add" }).fill(localTag);
+      await tagDialog.getByRole("textbox", { name: "Find or create tag" }).fill(localTag);
       await tagDialog.getByRole("button", { name: "Create tag" }).click();
       const competing = await page.request.put(`${api}${path}/tags`, {
         headers: {
@@ -389,18 +490,19 @@ test.describe("Multipart auxiliary editing", () => {
     } finally {
       const removed = await page.request.delete(`${api}${path}`);
       expect(removed.ok(), await removed.text()).toBe(true);
+      expect((await page.request.delete(`/api/v1/models/${memberId}`)).status()).toBe(204);
     }
   });
 });
 
 test.describe("Multipart selection", () => {
   for (const viewport of [
-    { label: "desktop grid", width: 1440, height: 1000, view: "grid" },
-    { label: "mobile list", width: 390, height: 844, view: "list" },
+    { label: "desktop", width: 1440, height: 1000 },
+    { label: "mobile", width: 390, height: 844 },
   ]) {
     test(`deletes a selected set from ${viewport.label}`, async ({ page }, testInfo) => {
       const api = `http://127.0.0.1:${process.env.PLAYWRIGHT_REAL_API_PORT ?? 8410}/api/v1`;
-      const name = `selection-${viewport.view}-${Date.now()}`;
+      const name = `selection-${viewport.label}-${Date.now()}`;
       await uploadModel(page, name, { mesh: true, gcode: true });
       const href = await modelCard(page, name).getAttribute("href");
       if (!href) throw new Error("Uploaded Model has no link");
@@ -420,7 +522,7 @@ test.describe("Multipart selection", () => {
           page.getByRole("button", { name: "Move to Trash", exact: true }),
         ).toBeVisible();
         await page.screenshot({
-          path: testInfo.outputPath(`multipart-detail-${viewport.view}.png`),
+          path: testInfo.outputPath(`multipart-detail-${viewport.label}.png`),
           fullPage: true,
         });
         await page.getByRole("link", { name: "Create build", exact: true }).click();
@@ -430,26 +532,25 @@ test.describe("Multipart selection", () => {
         );
         await expect(page.getByRole("link", { name: "Cancel", exact: true })).toBeVisible();
         await page.screenshot({
-          path: testInfo.outputPath(`build-create-${viewport.view}.png`),
+          path: testInfo.outputPath(`build-create-${viewport.label}.png`),
           fullPage: true,
         });
         await page.getByRole("link", { name: "Cancel", exact: true }).click();
         await page.getByRole("link", { name: "Build history", exact: true }).click();
         await expect(page.getByRole("checkbox", { name: "Show archived builds" })).toBeVisible();
         await page.screenshot({
-          path: testInfo.outputPath(`build-history-${viewport.view}.png`),
+          path: testInfo.outputPath(`build-history-${viewport.label}.png`),
           fullPage: true,
         });
-        await page.evaluate((view) => localStorage.setItem("ps-vault-view", view), viewport.view);
         await page.goto(`/?type=multipart&q=${encodeURIComponent(set.name)}`);
         const checkbox = page.getByRole("checkbox", { name: `Select ${set.name}`, exact: true });
         await expect(page.getByRole("link", { name: set.name, exact: true })).toBeVisible();
-        if (viewport.view === "grid")
+        if (viewport.label === "desktop")
           await page.getByRole("link", { name: set.name, exact: true }).hover();
         await checkbox.check();
         await expect(checkbox).toBeChecked();
         await page.screenshot({
-          path: testInfo.outputPath(`multipart-selected-${viewport.view}.png`),
+          path: testInfo.outputPath(`multipart-selected-${viewport.label}.png`),
           fullPage: true,
         });
         await page.getByRole("button", { name: "Delete", exact: true }).click();
@@ -472,11 +573,11 @@ test.describe("Multipart selection", () => {
         await expect(
           page
             .getByRole("region", { name: "Body", exact: true })
-            .getByRole("heading", { name, exact: true }),
+            .getByRole("link", { name: new RegExp(`^${name}\\b`) }),
         ).toBeVisible();
         await page.goto(`/models/${modelId}`);
         await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-        await page.getByRole("tab", { name: "Revisions" }).click();
+        await page.getByRole("tab", { name: /^Print(?: \d+)?$/ }).click();
         await expect(page.getByText("Rev 1", { exact: true }).first()).toBeVisible();
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),

@@ -5,7 +5,7 @@ from __future__ import annotations
 from printstash_core.inference import EmbeddingError, EmbeddingInput
 from printstash_core.search.passages import SubjectType
 from sqlalchemy.exc import DBAPIError
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.db.models import PassageVector, User
 from app.modules.inference.configuration import embedding_provider
@@ -108,8 +108,8 @@ def retrieve(session, user_id, auth_version, query, leg, *, types, filters=None)
                 row.id: row
                 for row in session.exec(
                     select(PassageVector).where(
-                        PassageVector.id.in_(ids),
-                        PassageVector.id.in_(
+                        col(PassageVector.id).in_(ids),
+                        col(PassageVector.id).in_(
                             structured.vectors(
                                 visual_sources.current_vectors(
                                     session, leg.generation_id, leg.space, user

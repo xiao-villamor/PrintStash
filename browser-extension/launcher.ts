@@ -15,7 +15,6 @@ export function launcherButton(iconUrl: string) {
 
   const close = document.createElement("span");
   close.className = "launcher-close";
-  close.textContent = "×";
   close.setAttribute("aria-hidden", "true");
 
   const label = document.createElement("span");
@@ -23,12 +22,7 @@ export function launcherButton(iconUrl: string) {
   label.textContent = "Import";
   label.setAttribute("aria-hidden", "true");
 
-  const hint = document.createElement("span");
-  hint.className = "launcher-hint";
-  hint.textContent = "Import to PrintStash";
-  hint.setAttribute("aria-hidden", "true");
-
-  button.append(mark, close, label, hint);
+  button.append(mark, close, label);
   return button;
 }
 

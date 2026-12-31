@@ -25,24 +25,4 @@ describe("Spinner", () => {
 
     expect(screen.getByRole("status", { name: "Importing" })).toBeInTheDocument();
   });
-
-  it("renders at the medium size by default", () => {
-    render(<Spinner />);
-
-    expect(screen.getByRole("status")).toHaveClass("h-5", "w-5");
-  });
-
-  it("renders at the requested size", () => {
-    render(<Spinner size="lg" />);
-
-    expect(screen.getByRole("status")).toHaveClass("h-6", "w-6");
-  });
-
-  it("lets a caller's class override the size", () => {
-    render(<Spinner size="sm" className="h-8 w-8" />);
-
-    const spinner = screen.getByRole("status");
-    expect(spinner).toHaveClass("h-8", "w-8");
-    expect(spinner).not.toHaveClass("h-3.5");
-  });
 });

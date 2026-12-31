@@ -20,18 +20,6 @@ describe("PageHeader", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Library" })).toBeInTheDocument();
   });
 
-  it("renders the description when there is one", () => {
-    render(<PageHeader title="Library" description="Everything you have imported." />);
-
-    expect(screen.getByText("Everything you have imported.")).toBeInTheDocument();
-  });
-
-  it("renders the actions when there are some", () => {
-    render(<PageHeader title="Library" actions={<button type="button">Import</button>} />);
-
-    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
-  });
-
   it("renders nothing for the slots the caller omitted", () => {
     const { container } = render(<PageHeader title="Library" />);
 

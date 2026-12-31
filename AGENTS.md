@@ -1,20 +1,107 @@
 # PrintStash — agent guide
 
-Self-hosted 3D print library (models, G-code revisions, printers, filament).
-Local-first: SQLite + local FS default; Postgres/S3 optional. No hard deps on
-Redis/queues/cloud.
+PrintStash is a self-hosted 3D printing workspace, from model library to
+printer: Models, Artifacts, Revisions, printers, and filament. Keep the local-first installation usable with SQLite
+and local storage. PostgreSQL and S3 are optional. Keep queues and cloud
+services out of the default deployment.
 
-Workflow reference (release procedure, roadmap position, plan pointers):
-`.agents/skills/printstash/SKILL.md` — read it before release or roadmap
-work; that detail lives there, not here, so this file stays small.
+## Instruction hierarchy
 
-## Skill
+Follow this file and any narrower `AGENTS.md` in the affected subtree. The
+user's own words outrank both. An instruction such as "no tests", "I'll watch
+CI" or "leave it uncommitted" replaces the matching default below, and it holds
+for every later change in the conversation until the user withdraws it.
 
-`.agents/skills/printstash/` is the repository's only public skill;
-`.claude/skills` is a symlink to `.agents/skills`, and this file is what
-`CLAUDE.md` points at. Invoke **`printstash`** at the start of every task. Its
-routing table discloses the relevant database, test-design, test-running,
-frontend, backend, provider, capture, release, and workflow references.
+`AGENTS.md` is canonical at each scope. `CLAUDE.md` and `.claude/skills` are
+compatibility symlinks. Put shared local skills under `.agents/skills/`, using
+the narrowest applicable scope. Allowlist new PrintStash skill directories in
+[.gitignore](.gitignore). Keep personal instructions in an ignored local
+configuration file.
+
+PrintStash tracks its own skills and [skills-lock.json](skills-lock.json).
+To install the pinned [upstream skills](https://github.com/mattpocock/skills)
+on a fresh checkout, run `npx skills install --agent codex --frozen-lockfile`
+from the repository root. Codex and Claude Code share these local copies
+through the `.claude/skills` symlink.
+
+Invoke [printstash](.agents/skills/printstash/SKILL.md) at the start of each
+PrintStash task. Load only the workflow and engineering routes the task needs.
+Determine current behavior from code and maintained docs. Consult
+[CONTEXT.md](CONTEXT.md) for terminology, [DESIGN.md](DESIGN.md) for UI, and
+the [public roadmap](docs/roadmap.md) for planning.
+
+## Workflow routing
+
+| Task | Use |
+| --- | --- |
+| Pick the next issue or roadmap item | [pickup-printstash](.agents/skills/pickup-printstash/SKILL.md) |
+| Resolve open product or design decisions | [grill-printstash](.agents/skills/grill-printstash/SKILL.md), built on `grill-with-docs` |
+| Prepare an issue, slice an agreed plan, or capture a follow-up | [to-printstash-ticket](.agents/skills/to-printstash-ticket/SKILL.md), with `to-tickets` for approved slices |
+| Implement or resume an agreed change or issue | [implement-printstash](.agents/skills/implement-printstash/SKILL.md), the local route for `implement` |
+| Review a branch, PR, or diff | [review-printstash](.agents/skills/review-printstash/SKILL.md), using the Standards and Spec axes from `code-review` |
+| Coordinate explicitly requested subagents | [coordinate-printstash](.agents/skills/coordinate-printstash/SKILL.md) |
+| Check in a running installation that a user workflow works, with evidence | [verify-workflow](.agents/skills/verify-workflow/SKILL.md) |
+| Diagnose a bug or validate a design with a prototype | `diagnosing-bugs` or `prototype`, respectively |
+| Record durable decisions or reconcile guidance | [settle-printstash](.agents/skills/settle-printstash/SKILL.md) |
+| Commit, push, open a PR, or verify CI | [deliver-printstash](.agents/skills/deliver-printstash/SKILL.md) |
+| Check release readiness, bump versions, or publish | [create-printstash-release](.agents/skills/create-printstash-release/SKILL.md) |
+
+For a large exploratory effort use `wayfinder` before ticketing. Use `triage`
+for incoming issues. Apply local workflow and authorization rules when using
+upstream skills.
+
+## Engineering guidance
+
+Rows are cumulative. Revisit the relevant routes if the scope grows.
+
+| Task | Read before editing |
+| --- | --- |
+| Any production code change, including ownership and failure handling | [implementation-principles](.agents/skills/implementation-principles/SKILL.md), with `codebase-design` |
+| Module placement, dependency boundaries, or a shared package | [codebase-architecture](.agents/skills/codebase-architecture/SKILL.md) |
+| Backend, configuration, packaging, database, Jobs, or printer providers | [backend-engineering](.agents/skills/backend-engineering/SKILL.md) and its matching references |
+| React, UI, routing, or motion | [frontend-engineering](.agents/skills/frontend-engineering/SKILL.md), plus [ui-capture](.agents/skills/ui-capture/SKILL.md) for visual and motion checks |
+| UI design, visual feedback, or accessibility review | [printstash-design](.agents/skills/printstash-design/SKILL.md) |
+| API, events, or server-backed reads and writes | [frontend-backend-integration](.agents/skills/frontend-backend-integration/SKILL.md) |
+| Pending Imports, URL capture, provenance, provider connections, or browser extension | [capture-engineering](.agents/skills/capture-engineering/SKILL.md) |
+| Design, write, change, delete, or audit tests | [create-tests](.agents/skills/create-tests/SKILL.md), including its mandatory coverage matrix |
+| Run suites, diagnose CI, or adjust coverage floors | [run-tests](.agents/skills/run-tests/SKILL.md) |
+
+Before placing or restructuring production code, apply the [code organization
+assessment](.agents/skills/implementation-principles/SKILL.md#code-organization).
+Repeat it across the full affected owners before review. Express invariants
+in the owning types and tests.
+Keep non-obvious decisions in [ADRs](CONTRIBUTING.md#code-comments).
+Use [delete-comment](.agents/skills/delete-comment/SKILL.md) when removing
+comments. Preserve required test headers, safety justifications, directives,
+API documentation and legal notices.
+
+## Agent skills
+
+- Issue tracker: upstream GitHub Issues. See [issue-tracker.md](docs/agents/issue-tracker.md).
+- Triage labels: existing GitHub labels. See [triage-labels.md](docs/agents/triage-labels.md).
+- Domain docs: single context with a root glossary. See [domain.md](docs/agents/domain.md).
+
+## Prompt and skill authoring
+
+Load `writing-for-agents` when editing instructions, prompts, skills, or
+their references. Keep unconditional
+rules in the applicable `AGENTS.md`, and delegate conditional procedures to
+their owning local skill. Write a narrow discovery description and link
+references from the step that needs them. When a rule answers a mistake agents
+keep making, reproduce it in the [agent evals](.agents/evals/README.md) and
+compare the runs before and after the edit. Use local wrappers to compose
+upstream skills with PrintStash's constraints.
+
+Check [skills-lock.json](skills-lock.json) and any narrower provenance file
+before editing a skill. Keep managed copies byte-for-byte upstream, including
+metadata and references. Send improvements to the upstream project or record
+them separately. Put PrintStash-specific instructions in the local owner.
+
+For a deliberate upstream version change, use the
+[skills CLI](https://github.com/vercel-labs/skills) from the repository root.
+Run `npx skills add https://github.com/mattpocock/skills/tree/<ref> --agent codex --yes --skill <names...>`
+with the selected names. Review the installed files and commit only the
+lockfile for the update.
 
 ## Agent coordination
 
@@ -26,16 +113,59 @@ delegate.
 ## Prototype-driven UI
 
 For UI implementation or a reported visual mismatch, follow
-[prototype fidelity](.agents/skills/printstash/references/frontend.md#prototype-fidelity)
+[prototype fidelity](.agents/skills/frontend-engineering/references/frontend.md#prototype-fidelity)
 before editing. Completion requires checking the actual user-facing preview,
 including interactive states and persisted writes; isolated screenshots alone
 are insufficient evidence.
 Use a 1920×1080 desktop viewport with the main navigation sidebar collapsed for
 Playwright reviews and screenshots by default. Mobile or tablet testing requires
 an explicit user request. Before running browser tests, follow the
-[viewport and review rules](.agents/skills/printstash/references/tests/playwright.md#viewport-and-visual-review).
+[viewport and review rules](.agents/skills/create-tests/references/tests/playwright.md#viewport-and-visual-review).
+
+## Shared host
+
+Other agents, the maintainer's servers and their data live on the same machine.
+
+- **Checkout:** before the first edit, read `git status -sb`. When the branch,
+  index or working tree holds work you did not create, leave all three as they
+  are and work in `python3 scripts/worktree.py <branch>`, which installs both sides.
+- **Scratch data** goes under the ignored `reports/`, with `TMPDIR` pointing
+  there. `/tmp` is a small shared tmpfs.
+- **Processes:** stop a server by the PID that holds its port
+  (`ss -ltnp 'sport = :<port>'`), never with `pkill -f`, which also matches your
+  own shell. Start one that must outlive the turn with `setsid nohup`.
+- **Waiting:** `python3 scripts/wait_for.py` ends with a process, a log line or an
+  address, and fails when what it watches dies. Use it in place of `sleep` loops.
+- **Load:** prefix a heavy command of your own with `python3 scripts/heavy.py --`,
+  which waits for a turn on the host. `./scripts/test.sh` already does.
+- **Deleting:** look inside first. Uncommitted, unpushed and ignored files
+  (`git status --short --ignored`) can be the only copy. Remove Docker resources
+  by project or name, not with a host-wide prune.
+
+## Reporting
+
+The maintainer reads the final message in a chat thread. Open with the answer or
+outcome in one sentence. Then give only what they must decide or do, in plain
+sentences, within 100 words besides a required coverage matrix. A longer report
+needs their request.
+Link the file, PR or commit instead of retelling it, and leave out what you
+checked and found fine. Say what you did not verify. Claim a push, a green check
+or a fix only from the command that shows it for the current commit.
+
+Text posted for someone else, such as an issue reply, is one comment in their
+language, under 60 words and without formatting: what changed, when they get it,
+what you need from them.
 
 ## Task completion
+
+Track each task's container IDs, Compose project, services, PIDs and ports
+on every host. Keep automatic restart off for temporary services. As soon
+as they are no longer needed, including on failure or cancellation, stop
+the services and their child processes and remove the task's containers,
+including stopped containers and orphans. Verify that the resources are
+gone and their ports are free. Report any leftovers. Preserve pre-existing
+services, shared resources and data volumes. Leave a task service running
+only when the user explicitly requests it.
 
 For every task that changes repository files, do not stop or declare the task
 complete until all changes belonging to that task are committed with the
@@ -46,86 +176,55 @@ is met. A local deployment or passing local tests alone does not complete a task
 Include only task-owned changes; preserve unrelated work from other tasks.
 Report the PR URL, final commit and verified CI result when handing off.
 
-## Layout
-- `backend/` FastAPI + SQLModel + Alembic. Capability owners in `backend/app/modules/`, composition in `bootstrap/`, process coordination in `runtime/`; HTTP in `api/`, tables in `db/models/`. Boundaries: `.agents/skills/printstash/references/backend.md`. Tests in `backend/tests` mirror these owners.
-- Background work: the engine-agnostic model in `backend/app/modules/work/` (Jobs, definitions, sources, reconciler, fences, events), Artifact derivatives in `modules/derivatives/`, engines in `runtime/engine/` (DBOS; inline for tests), composition in `bootstrap/work.py`, the worker process in `app/worker.py`.
-- `frontend/` Vite + React + TS.
-- Domain language: read `CONTEXT.md` before touching library/trash/storage code — terms there are binding (Model, Artifact, Revision, live/trashed, storage key…).
-- Design + motion language: read `DESIGN.md` before adding or restyling UI — tokens, the motion scale, and the `components/ui/` primitives are binding. Compose the primitives; never hand-roll an overlay, and never type a raw duration, cubic-bezier, or `[var(--…)]` color into a component.
-- Public roadmap: `docs/roadmap.md`. Private work records (gitignored): `reports/` — start with `reports/14-implementation-plan-to-1.0.0.md` (OSS plan) and `reports/15-cloud-implementation-plan.md` (cloud). Never commit or quote `reports/` content publicly.
-  Audits, performance measurements, benchmark outputs, implementation plans,
-  review ledgers and validation reports belong in `reports/`, including when
-  they contain no credentials. Public `docs/` holds maintained user and operator guides; its reviewed files are explicitly listed in
-  `.gitignore`. Keep test matrices in the response and PR, as required below.
-  Never force-add private records or copy their contents into public docs.
+## Verification and private work
 
-## Commands
-- Backend: affected tests locally (`cd backend && ./scripts/test.sh fast <paths> -q`) · full/coverage gate: **Deep CI's backend jobs on the final commit** (`gh workflow run deep-ci.yml --ref <branch>`), without duplicating local full suites; see `.agents/skills/printstash/references/running-tests.md` · lint `uv run ruff check app/ tests/` · run `uv run uvicorn app.main:app --reload` · migrate `uv run python -m app.db.migrate` (prepares the data root, as the container does; raw `alembic` stays for authoring)
-- Frontend: `cd frontend && pnpm dev|test|coverage|lint|format|typecheck` — oxlint + oxfmt + TypeScript 7 (no ESLint, no prettier)
-- Full stack: `docker compose up` (prebuilt image — src edits need vite dev server).
-- Local dev gotcha: `:3000` serves the **prebuilt** image, not HMR. Run the vite
-  dev server on a spare port to see `frontend/src` edits at all.
-- GitHub credentials and SSH keys in this workspace belong to the `local` user;
-  the agent shell may run as `root`. Run GitHub operations as `local`, for example
-  `runuser -u local -- gh ...` or `runuser -u local -- git push ...`.
+Every production code change ships with tests in the same PR. Add an e2e test
+for a new feature's headline capability. Start data-integrity and security
+fixes with a failing regression. Include the [coverage matrix](.agents/skills/create-tests/references/testing.md#the-coverage-matrix--mandatory-for-every-feature)
+in the response and PR when writing, changing, deleting, or auditing tests.
 
-## Testing
-**The directory a test lives in is its tier**, and `backend/tests/` mirrors `app/`:
-`unit/` (pure logic, no DB and no socket — both enforced by a guard), `integration/`
-(the default: real SQLite, real routers, egress stood in for), `contract/` (our clients
-against contract-enforcing fakes over a real loopback socket), `e2e/` (the whole app
-over ASGITransport), plus `fakes/`, `fixtures/` and `repo/` (repo-level invariants).
-So `app/modules/library/trash.py` ↔ `tests/integration/modules/library/test_trash.py`, and "is this
-module tested?" is one `ls`. Lanes: `./scripts/test.sh fast|pr|contract|e2e|full|coverage|scale`
-(`--help` explains each; `scale` times reads at the supported library size and
-runs only in Deep CI). Then mock-API Playwright (`frontend/tests/e2e/`,
-`pnpm test:e2e`) and real-backend Playwright (`frontend/tests/e2e-real/`,
-`pnpm test:e2e:real`).
-Printer emulators run standalone for manual testing, e.g.
-`cd backend && uv run python -m tests.fakes.mock_printer --port 7125 --print-seconds 5`
-(see `.agents/skills/printstash/references/backend.md` for per-provider flags). **Rule: every change
-to production code ships with tests in the same PR — features, fixes,
-refactors, config, migrations alike. A new feature adds one e2e test for its
-headline capability on top.** PR CI runs exhaustive, disjoint backend shards
-without external services or slow tests, plus core, frontend,
-extension and two real-browser smoke flows. `Deep CI` runs coverage, external
-contracts, compatibility matrices and the remaining browser suites nightly and
-on demand. Run it on the release commit before tagging; image publication
-requires its successful result for the exact SHA.
-CI definitions: `.github/workflows/`. Branch protection requires `PR gate`.
-Any test-related work — writing, changing, deleting, or auditing tests, or
-deciding what a change needs — starts by loading
-`.agents/skills/printstash/references/testing.md`. Its
-coverage matrix (one row per behaviour, every row `✅`/`❌`/`⏭️`) is mandatory
-in the response and the PR; a change without a matrix is not done. Running the
-suites and closing what they report — a red gate, a floor to raise, a flake, a
-merge that left stubs on renamed seams — follows
-`.agents/skills/printstash/references/running-tests.md`.
+CI definitions live in [`.github/workflows/`](.github/workflows/). `PR gate`
+is required. Deep CI runs only on explicit manual dispatch; start it only when
+the user explicitly requests Deep CI. Image publication requires a successful
+Deep CI run on the exact release SHA before tagging. Locally, run only the test
+files a change touches and leave the suites to the PR's CI.
+[run-tests](.agents/skills/run-tests/SKILL.md) owns the local scope and exact-commit
+verification. Backend, core, and frontend coverage floors measure branches in
+Deep CI.
 
-Coverage is gated with **branches on** in all three suites. A fall below a floor
-fails; an improvement above its slack is reported for later floor maintenance.
-The full coverage gates run in `Deep CI`, not on every PR. `./scripts/test.sh
-coverage` (backend, floors in
-`tests/repo/test_coverage_floors.py`: aggregate + a floor every module clears +
-a capped debt list), the same lane inside `packages/printstash-core`, and
-`pnpm coverage` (frontend, floors in `frontend/scripts/coverage-gate.mjs`). The
-report is the **audit** pass: it finds matrix rows you forgot, and it can never
-supply them — it is produced by running the implementation, and it measures what
-executed rather than what was asserted. Playwright is invisible to all of it.
+Keep plans, audit notes, measurements, benchmarks, review ledgers, and
+validation reports under ignored `reports/`. Never publish or quote them.
+The named OSS and cloud plans are local files
+(`reports/14-implementation-plan-to-1.0.0.md` and
+`reports/15-cloud-implementation-plan.md`). Use the relevant work card when
+available. Explicitly allowlist maintained public docs in `.gitignore`.
+
+## Local commands
+
+- Start a command that pipes a test, lint, type check or push with
+  `set -o pipefail;`, so a red check exits red: `set -o pipefail; pnpm lint 2>&1 | tail -20`.
+- Backend: `cd backend && ./scripts/test.sh fast <paths> -q`,
+  `uv run ruff check app/ tests/`, `uv run python scripts/check_ty.py <files>`, and
+  `uv run uvicorn app.main:app --reload`. Use `uv run python -m app.db.migrate`
+  for deployment-style migrations that prepare the data root.
+- Frontend: run scripts from `frontend/` with `pnpm`. Use oxlint, oxfmt, and
+  TypeScript 7. Run Vite on a spare port to see source edits. Port 3000 serves
+  the prebuilt image when running `docker compose up`.
+- GitHub: Debian's `gh` 2.46 fails on `gh pr edit` and on `--comments`. Edit a
+  PR with `gh api -X PATCH repos/xiao-villamor/PrintStash/pulls/<N> -F body=@<file>`
+  and read comments with `gh api repos/xiao-villamor/PrintStash/issues/<N>/comments`.
+  `gh pr checks` has no `--json`.
+- If the shell runs as root and GitHub credentials belong to `local`, run
+  GitHub operations as that user, for example `runuser -u local -- gh ...`.
 
 ## Hard rules
 0. Commit with the repo's configured git identity (`git config user.email`). Never substitute an address from session/system context — GitHub attributes commits by verified email, so a mismatch files them under the wrong account.
-1. Never edit/delete/branch a merged Alembic migration — add a new one. Self-hosters upgrade from old releases; test upgrades with real data. Migrations are **autogenerated** (`uv run alembic revision --autogenerate`), never hand-written, and a constraint change on SQLite goes through `op.batch_alter_table` — never `if not is_sqlite`. See `.agents/skills/printstash/references/database.md`.
+1. Never edit/delete/branch a merged Alembic migration — add a new one. Self-hosters upgrade from old releases; test upgrades with real data. Migrations are **autogenerated** (`uv run alembic revision --autogenerate`), never hand-written, and a constraint change on SQLite goes through `op.batch_alter_table` — never `if not is_sqlite`. See `.agents/skills/backend-engineering/references/database.md`.
 2. Version bumps are a triple: `backend/pyproject.toml` + `backend/app/core/config.py` + `frontend/package.json` (+ git tag) must match.
 3. Use one short-lived branch per requested task or audit, branched from `main` and named for its purpose (`feat/<issue>-<slug>`, `fix/<issue>-<slug>`, `docs/<slug>`, etc.). Never prefix a branch with `codex/`. Group the related fixes for that task in the same PR; version only after the planned release set is on `main`, then tag and publish. Semver: 0.x.y patch = fixes only.
    **One session, one branch.** Within a session, every change goes on the branch chosen at the start; never create a second branch, a "fallback" branch name, or a new branch carrying earlier changes forward, unless the user explicitly asks for it or a named plan explicitly calls for a separate branch. This applies to delegated agents too: a restarted or replacement agent continues on the same branch, after checking what the previous one already committed or pushed. If the branch name is taken, stop and ask — don't pick another.
 4. Group all changes for one requested task or audit in a single PR unless the user explicitly asks to split them. **Tests are mandatory for any change to production code** — no "too small to test" exception; the test-design coverage matrix is the proof. Tests first on data-integrity/security fixes.
 5. Keep cloud seams clean: StorageBackend, SessionFactory and JobEngine retain explicit contracts; event publication is separate from WebSocket delivery. Background work is intent in the application database, found by a Work Source and executed through `JobEngine`; a nudge is a latency hint, never the record of the work. Only `app/runtime/engine/` imports DBOS. Shared business in printstash-core has no framework, ORM, engine or external-service hard dependencies.
-7. Background work goes through a Job Definition (`<module>/jobs.py`, see `.agents/skills/printstash/references/background-work.md`). No `BackgroundTasks`, `asyncio.create_task` or `to_thread` loops for work in production code, and a request never runs enrichment inline: a new derived output is a Derivative kind (`backend/app/modules/derivatives/kinds.py`). Bump a recipe version when a producer's output changes.
-8. Make invalid states unrepresentable: closed sets are enums (TEXT + CHECK in the database, never a native enum), always-present fields are required, exclusive cases are distinct types, and an impossible or invalid situation raises instead of falling back to a sentinel or default. See `.agents/skills/printstash/references/code-principles.md`.
-6. Frontend UI follows `DESIGN.md`. The zero-counts are load-bearing: no `transition-all`, no `ease-in`, no raw durations/cubic-beziers, no arbitrary `[var(--…)]` colors. Nothing animates over 300ms; route navigation never animates.
-
-## Release & roadmap
-Follow `.agents/skills/printstash/SKILL.md` — read it before cutting a
-release, bumping versions, or picking the next roadmap item. Don't
-reconstruct the procedure from memory or git history.
+7. Background work goes through a Job Definition (`<module>/jobs.py`, see `.agents/skills/backend-engineering/references/background-work.md`). No `BackgroundTasks`, `asyncio.create_task` or `to_thread` loops for work in production code, and a request never runs enrichment inline: a new derived output is a Derivative kind (`backend/app/modules/derivatives/kinds.py`). Bump a recipe version when a producer's output changes.
+8. Make invalid states unrepresentable: closed sets are enums (TEXT + CHECK in the database, never a native enum), always-present fields are required, exclusive cases are distinct types, and an impossible or invalid situation raises instead of falling back to a sentinel or default. See `.agents/skills/implementation-principles/references/code-principles.md`.
+6. Frontend UI follows `DESIGN.md`. The zero-counts are load-bearing: no `transition-all`, no `ease-in`, no raw durations/cubic-beziers, no arbitrary `[var(--…)]` colors. Nothing animates over 300ms; route navigation never animates. Charts and electricity figures come from their shared owners (`frontend/src/lib/chart-style.ts`, `frontend/src/components/ui/chart.tsx`, `frontend/src/lib/electricity.ts`), so Statistics, cost reports and the printer read alike: change the owner, not one screen.

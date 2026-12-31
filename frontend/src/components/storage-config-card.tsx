@@ -1,13 +1,13 @@
 "use client";
 
 import { SETTINGS_BUTTON, SETTINGS_BUTTON_PRIMARY } from "@/components/settings-controls";
-import { SettingsGroupHead } from "@/components/settings-card";
-import { knownUiText, uiText } from "@/lib/locale";
+import { SettingsCard, SettingsNotice } from "@/components/settings-card";
+import { knownUiText, uiText, type MessageKey } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
 import { providerFormError } from "@/lib/storage-provider-form";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, Folder } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { vaultConfigOptions, useVaultConfigCommand } from "@/lib/queries/settings-config";
 import { storageProvidersOptions, storageReadDenied } from "@/lib/queries/settings-storage";
@@ -18,8 +18,8 @@ import {
 import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 import { getSessionVersion } from "@/lib/session-transport";
-import { onAuthChange } from "@/lib/auth-store";
-import { parseApiError } from "@/lib/errors";
+import { parseApiError, userMessage, type ApiError } from "@/lib/errors";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StorageProviderFields } from "@/components/storage-provider-fields";
@@ -28,6 +28,7 @@ import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { ImportCopyWarning } from "@/components/import-copy-warning";
 import type {
   StorageHealthRead,
+  StorageProvider,
   StorageRootRole,
   VaultConfigRead,
   VaultConfigUpdate,
@@ -36,14 +37,35 @@ import { useAuth } from "@/lib/auth-context";
 import { useI18n } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { Localized } from "@/components/ui/localized";
+import "./storage-config-card.css";
 import {
   defaultProviderValues,
   StorageProviderPicker,
   StorageProviderSummary,
   type ProviderValues,
 } from "@/components/storage-provider-picker";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
+type StorageFormFailure =
+  | { kind: "message"; key: MessageKey }
+  | { kind: "validation"; provider: StorageProvider; values: ProviderValues; stored: string[] }
+  | { kind: "request"; error: ApiError };
+
+function storageFormMessage(failure: StorageFormFailure | null): string | null {
+  switch (failure?.kind) {
+    case "message":
+      return uiText(failure.key);
+    case "validation":
+      return providerFormError(failure.provider, failure.values, "vault", failure.stored);
+    case "request":
+      return userMessage(failure.error);
+    default:
+      return null;
+  }
+}
+
 interface StorageDraft {
   providerId: string;
   values: ProviderValues;
@@ -67,9 +89,8 @@ export function StorageConfigCard({
   const { t } = useI18n();
   const [session] = useState(getSessionVersion);
   const [retired, setRetired] = useState(false);
-  const mounted = useRef(true);
   const enabled = !retired && !!user?.is_superuser;
-  const current = () => mounted.current && session === getSessionVersion();
+  const current = () => lifecycle.isCurrent(session);
   const configuration = useQuery({ ...vaultConfigOptions(), enabled, retry: false });
   const catalogue = useQuery({ ...storageProvidersOptions(), enabled });
   const readError = configuration.error ?? catalogue.error;
@@ -79,10 +100,7 @@ export function StorageConfigCard({
   const loading = enabled && (configuration.isPending || catalogue.isPending);
   const [draft, setDraft] = useState<StorageDraft | null>(null);
   const [review, setReview] = useState<StorageReview>({ phase: "idle" });
-  const draftRef = useRef(draft);
-  useLayoutEffect(() => {
-    draftRef.current = draft;
-  }, [draft]);
+  const draftRef = useLatest(draft);
   const providerId =
     draft?.providerId ??
     (cfg?.storage_provider || (cfg?.storage_backend === "s3" ? "s3" : "local"));
@@ -99,7 +117,8 @@ export function StorageConfigCard({
     });
   }
   const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [errorMsg, setErrorMsg] = useState("");
+  const [failure, setFailure] = useState<StorageFormFailure | null>(null);
+  const errorMsg = storageFormMessage(failure);
   const [enrollment, setEnrollment] = useState<ReviewedStorageRoot | null>(null);
   if (denied && enrollment) setEnrollment(null);
   const enrollRole = enrollment?.role ?? null;
@@ -107,21 +126,16 @@ export function StorageConfigCard({
   const enrolling = enrollmentCommand.pending;
   const configCommand = useVaultConfigCommand();
   const canEdit = enabled && !!cfg && !readError;
-  useEffect(() => {
-    mounted.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setRetired(true);
       setDraft(null);
       setReview({ phase: "idle" });
       setEnrollment(null);
       setSaveState("idle");
-      setErrorMsg("");
-    });
-    return () => {
-      mounted.current = false;
-      release();
-    };
-  }, []);
+      setFailure(null);
+    },
+  });
   function editField(name: string, value: ProviderValues[string]) {
     if (!cfg) return;
     setDraft((previous) => ({
@@ -131,7 +145,7 @@ export function StorageConfigCard({
       values: { ...previous?.values, [name]: value },
     }));
     setSaveState("idle");
-    setErrorMsg("");
+    setFailure(null);
   }
   async function save(reviewed?: VaultConfigRead) {
     if (
@@ -143,7 +157,7 @@ export function StorageConfigCard({
     )
       return;
     setSaveState("saving");
-    setErrorMsg("");
+    setFailure(null);
     const submitted = draft;
     // A reviewed retry keeps explicit edits while adopting untouched current fields.
     const writeValues: ProviderValues =
@@ -154,7 +168,7 @@ export function StorageConfigCard({
       const selected = providers.find((provider) => provider.id === providerId);
       if (!selected || !selected.available || !selected.selectable) {
         setSaveState("error");
-        setErrorMsg(t("settings.storageReadFailed"));
+        setFailure({ kind: "message", key: "settings.storageReadFailed" });
         return;
       }
       const stored = Array.isArray(writeValues.secret_fields_set)
@@ -163,10 +177,9 @@ export function StorageConfigCard({
       const values = Object.fromEntries(
         Object.entries(writeValues).filter(([, value]) => value !== ""),
       );
-      const invalid = providerFormError(selected, values, "vault", stored);
-      if (invalid) {
+      if (providerFormError(selected, values, "vault", stored)) {
         setSaveState("error");
-        setErrorMsg(invalid);
+        setFailure({ kind: "validation", provider: selected, values, stored });
         return;
       }
       const body: VaultConfigUpdate = {
@@ -209,13 +222,18 @@ export function StorageConfigCard({
     } catch (error) {
       if (current()) {
         setSaveState("error");
-        const status = parseApiError(error).status;
+        const failure = parseApiError(error);
+        const { status } = failure;
         if (status === 412 || status === 428 || status === 0 || status >= 500)
           setReview({
             phase: "required",
             problem: status === 412 || status === 428 ? "conflict" : "unconfirmed",
           });
-        setErrorMsg(parseApiError(error).message);
+        setFailure(
+          failure.code === "stored_provider_configuration_invalid"
+            ? { kind: "message", key: "settings.storageProviderUnreadableSave" }
+            : { kind: "request", error: failure },
+        );
       }
     }
   }
@@ -231,7 +249,7 @@ export function StorageConfigCard({
       return;
     const problem = review.problem;
     setReview({ phase: "loading", problem });
-    setErrorMsg("");
+    setFailure(null);
     try {
       const result = await configuration.refetch({ throwOnError: true });
       if (!result.data) throw new Error("Configuration review has no data");
@@ -239,24 +257,18 @@ export function StorageConfigCard({
     } catch (error) {
       if (current()) {
         setReview({ phase: "required", problem });
-        setErrorMsg(parseApiError(error).message);
+        setFailure({ kind: "request", error: parseApiError(error) });
       }
     }
   }
   if (loading) {
     return (
       <Localized>
-        <div className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-          <div className="px-4 sm:px-6 lg:px-8 py-4 sm:py-5 border-b border-border">
-            <h3 className="text-sm font-semibold text-foreground">
-              {t("settings.currentStorage")}
-            </h3>
-          </div>
-          <div
-            role="status"
-            aria-label={t("settings.currentStorage")}
-            className="space-y-4 p-4 sm:p-5 lg:p-6"
-          >
+        <SettingsCard
+          title={t("settings.currentStorage")}
+          description={t("Where PrintStash keeps your files.")}
+        >
+          <div role="status" aria-label={t("settings.currentStorage")} className="space-y-4 py-4">
             <Skeleton className="h-5 w-48" />
             <Skeleton className="h-4 w-3/4" />
             <div className="grid gap-3 sm:grid-cols-2">
@@ -265,7 +277,7 @@ export function StorageConfigCard({
             </div>
             <span className="sr-only">{uiText("Loading...")}</span>
           </div>
-        </div>
+        </SettingsCard>
       </Localized>
     );
   }
@@ -275,13 +287,16 @@ export function StorageConfigCard({
     ["data", cfg?.data_dir],
     ["thumb", cfg?.thumb_dir],
   ];
-  const enrollableRoots = rootCandidates.filter(
+  const markerMissing = rootCandidates.filter(
     ([role, path]) => path && rootBindings[role] === "binding_missing",
   );
+  const blocked = storageHealth?.write_state === "blocked";
+  const enrollableRoots = blocked ? [] : markerMissing;
   const invalidRoots = rootCandidates.filter(
     ([role, path]) =>
       path && ["binding_mismatch", "binding_invalid", "missing"].includes(rootBindings[role] ?? ""),
   );
+  if (blocked) invalidRoots.push(...markerMissing);
 
   const currentProvider = providers.find((provider) => provider.id === providerId);
   const locationFields = currentProvider
@@ -314,7 +329,7 @@ export function StorageConfigCard({
       if (current()) {
         if (parseApiError(error).code === "storage_review_changed") {
           setSaveState("error");
-          setErrorMsg(t("settings.storageReviewChanged"));
+          setFailure({ kind: "message", key: "settings.storageReviewChanged" });
           setEnrollment(null);
         } else toast.error(error);
       }
@@ -323,16 +338,11 @@ export function StorageConfigCard({
 
   return (
     <Localized>
-      <div className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-        <SettingsGroupHead
-          icon={Folder}
-          level={3}
-          title={t("settings.currentStorage")}
-          description={t("Where PrintStash keeps your Vault files.")}
-          className="settings-card-head--flush"
-        />
-
-        <div className="space-y-5 px-4 pb-4 sm:pl-16 sm:pr-5">
+      <SettingsCard
+        title={t("settings.currentStorage")}
+        description={t("Where PrintStash keeps your files.")}
+      >
+        <div className="space-y-4 py-2">
           {readError && enabled && (
             <div role="alert" className="space-y-2 text-sm text-destructive">
               <p>{t("settings.storageReadFailed")}</p>
@@ -401,7 +411,7 @@ export function StorageConfigCard({
                       onClick={() => {
                         setDraft(null);
                         setReview({ phase: "idle" });
-                        setErrorMsg("");
+                        setFailure(null);
                         setSaveState("idle");
                       }}
                     >
@@ -436,7 +446,7 @@ export function StorageConfigCard({
                   onClick={() => {
                     setDraft(null);
                     setSaveState("idle");
-                    setErrorMsg("");
+                    setFailure(null);
                   }}
                 >
                   {t("settings.storageDiscardDraft")}
@@ -444,8 +454,27 @@ export function StorageConfigCard({
               </div>
             )}
 
+          {cfg?.storage_provider_unreadable && (
+            <div
+              role="alert"
+              className="flex items-start gap-3 rounded-lg border border-border bg-card p-3"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+              <div>
+                <p className="text-sm font-semibold text-foreground">
+                  {t("settings.storageProviderUnreadableTitle")}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  {t("settings.storageProviderUnreadableDescription")}
+                </p>
+              </div>
+            </div>
+          )}
           {storageHealth && !storageHealth.ok && (
-            <div role="alert" className="flex items-start gap-3 border border-border bg-card p-3">
+            <div
+              role="alert"
+              className="flex items-start gap-3 rounded-lg border border-border bg-card p-3"
+            >
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
               <div>
                 <p className="text-sm font-semibold text-foreground">
@@ -457,9 +486,14 @@ export function StorageConfigCard({
               </div>
             </div>
           )}
+          {storageHealth?.write_state === "restart_pending" && (
+            <SettingsNotice tone="warning" role="status" title={t("storageWrites.restartTitle")}>
+              <p>{t("storageWrites.restart")}</p>
+            </SettingsNotice>
+          )}
           <ImportCopyWarning storageHealth={storageHealth} />
           {invalidRoots.length > 0 && (
-            <div role="alert" className="space-y-2 border border-border bg-card p-3">
+            <div role="alert" className="space-y-2 rounded-lg border border-border bg-card p-3">
               <p className="text-sm font-semibold text-foreground">
                 {t("settings.storageRootIdentityTitle")}
               </p>
@@ -478,7 +512,7 @@ export function StorageConfigCard({
             </div>
           )}
           {enrollableRoots.length > 0 && (
-            <div className="space-y-3 border border-border bg-card p-3">
+            <div className="space-y-3 rounded-lg border border-border bg-card p-3">
               <div>
                 <p className="text-sm font-semibold text-foreground">
                   {t("settings.storageEnrollTitle")}
@@ -491,7 +525,7 @@ export function StorageConfigCard({
                 {enrollableRoots.map(([role, path]) => (
                   <div
                     key={role}
-                    className="flex flex-wrap items-center justify-between gap-2 border border-border px-3 py-2"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
                   >
                     <span className="font-mono text-xs text-foreground">
                       {t("settings.storageRootPath", {
@@ -519,7 +553,7 @@ export function StorageConfigCard({
               {currentProvider && (
                 <>
                   <dl className="settings-storage-summary">
-                    <div>
+                    <div className="settings-storage-fact">
                       <dt>
                         {t("Provider")}
                         <span className="settings-row-hint">
@@ -529,21 +563,33 @@ export function StorageConfigCard({
                       <dd className="is-text">{knownUiText(currentProvider.label)}</dd>
                     </div>
                     {cfg?.storage_tier && (
-                      <div>
+                      <div className="settings-storage-fact">
                         <dt>
                           {t("Storage safety")}
-                          {currentProvider.expected_tier !== "guarded" && (
-                            <span className="settings-row-hint">
-                              {knownUiText(currentProvider.expected_tier_note)}
-                            </span>
-                          )}
+                          {currentProvider.expected_tier !== "guarded" &&
+                            cfg.storage_tier === currentProvider.expected_tier && (
+                              <span className="settings-row-hint">
+                                {knownUiText(currentProvider.expected_tier_note)}
+                              </span>
+                            )}
                         </dt>
-                        <dd className="is-text">{knownUiText(cfg.storage_tier)}</dd>
+                        <dd className="is-text">
+                          <Badge
+                            variant="outline"
+                            className={
+                              cfg.storage_tier === "verified"
+                                ? "border-success/30 bg-success/15 text-success"
+                                : "border-warning/30 bg-warning/15 text-warning"
+                            }
+                          >
+                            {knownUiText(cfg.storage_tier)}
+                          </Badge>
+                        </dd>
                       </div>
                     )}
                     {locationFields.map((field) => (
-                      <div key={field.name}>
-                        <dt>{field.label}</dt>
+                      <div key={field.name} className="settings-storage-location">
+                        <dt>{knownUiText(field.label)}</dt>
                         <dd>{field.value}</dd>
                       </div>
                     ))}
@@ -587,11 +633,11 @@ export function StorageConfigCard({
                       base: previous?.base ?? captureEditingBase(cfg),
                     }));
                   setSaveState("idle");
-                  setErrorMsg("");
+                  setFailure(null);
                 }}
                 onValueChange={editField}
               />
-              <p className="text-3xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {uiText(
                   "Provider changes require an application restart. Storage risk acknowledgement remains environment-only.",
                 )}
@@ -601,17 +647,16 @@ export function StorageConfigCard({
 
           {/* Save row */}
           {canEdit && (!migrationManaged || credentialFields.length > 0) && (
-            <div className="flex items-center gap-3 pt-2">
+            <div className="settings-card-foot items-center">
+              {saveState === "saved" && <span className="settings-status">{uiText("Saved")}</span>}
               <button
                 type="button"
                 onClick={() => void save()}
                 disabled={configCommand.isPending || review.phase !== "idle"}
                 className={SETTINGS_BUTTON_PRIMARY}
               >
-                {saveState === "saving" ? uiText("Saving...") : uiText("Save configuration")}
+                {saveState === "saving" ? uiText("Saving...") : uiText("Save")}
               </button>
-
-              {saveState === "saved" && <span className="settings-status">{uiText("Saved")}</span>}
             </div>
           )}
 
@@ -624,6 +669,7 @@ export function StorageConfigCard({
           )}
         </div>
         <ConfirmModal
+          variant="default"
           open={enrollment !== null && !denied}
           onClose={() => {
             if (!enrolling) setEnrollment(null);
@@ -639,7 +685,7 @@ export function StorageConfigCard({
           })}
           confirmLabel={t("settings.storageEnrollConfirmAction")}
         />
-      </div>
+      </SettingsCard>
     </Localized>
   );
 }

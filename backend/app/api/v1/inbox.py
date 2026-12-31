@@ -33,6 +33,7 @@ from app.api.command_actor import (
 )
 from app.api.command_execution import bounded_command, run_command
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.security import require_auth, require_user
 from app.db.models import (
     CaptureUploadSlotState,
@@ -44,8 +45,19 @@ from app.db.models import (
     JobKind,
     User,
 )
+from app.db.pending_import_lifecycle import PENDING_IMPORT
 from app.db.session import get_session, get_session_factory
-from app.modules.ingestion import importer, inbox, staging_leases
+from app.modules.ingestion import importer, staging_leases
+from app.modules.ingestion.inbox import (
+    access,
+    capture_sessions,
+    capture_slots,
+    disposal,
+    intake,
+    review,
+    stored_data,
+    views,
+)
 from app.modules.storage import storage
 from app.modules.work import nudge
 from app.schemas.inbox import (
@@ -60,6 +72,7 @@ from app.schemas.inbox import (
     CaptureUploadSlotRead,
     CaptureUploadSlotsCreate,
     CaptureUploadSlotsRead,
+    InboxAttentionRead,
     InboxBatchRequest,
     InboxImportRequest,
     InboxItemCreate,
@@ -67,6 +80,7 @@ from app.schemas.inbox import (
     InboxItemUpdate,
 )
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/inbox", tags=["pending imports"])
 
 
@@ -77,13 +91,13 @@ def start_capture_session(
 ) -> CaptureRecoveryRead:
     with command_session(actor) as (session, user):
         try:
-            row = inbox.start_capture_session(session, user, payload)
+            row = capture_sessions.start_capture_session(session, user, payload)
         except staging_leases.StagingCapacityExceeded as exc:
             raise HTTPException(status_code=507, detail=str(exc)) from exc
         except (ValueError, importer.ImportError_) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         assert row.id is not None
-        return inbox.capture_recovery(session, user, row.id)
+        return views.capture_recovery(session, user, row.id)
 
 
 @router.post(
@@ -97,8 +111,8 @@ def declare_capture_file(
 ) -> CaptureUploadSlotRead:
     with command_session(actor) as (session, user):
         try:
-            return inbox.slot_read(
-                inbox.declare_capture_file(session, user, item_id, payload)
+            return views.slot_read(
+                capture_sessions.declare_capture_file(session, user, item_id, payload)
             )
         except staging_leases.StagingCapacityExceeded as exc:
             raise HTTPException(status_code=507, detail=str(exc)) from exc
@@ -120,8 +134,10 @@ def declare_capture_image(
 ) -> CaptureUploadSlotRead:
     with command_session(actor) as (session, user):
         try:
-            return inbox.slot_read(
-                inbox.declare_capture_image(session, user, item_id, position, payload)
+            return views.slot_read(
+                capture_sessions.declare_capture_image(
+                    session, user, item_id, position, payload
+                )
             )
         except staging_leases.StagingCapacityExceeded as exc:
             raise HTTPException(status_code=507, detail=str(exc)) from exc
@@ -183,7 +199,7 @@ def capture_source_status(
 ) -> list[CaptureSourceStatusRead]:
     with command_session(actor) as (session, user):
         try:
-            return inbox.capture_source_status(session, user, source_url, limit=limit)
+            return views.capture_source_status(session, user, source_url, limit=limit)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -202,14 +218,18 @@ def capture_status(
             if row.target_collection_id is not None
             else None
         )
+        added = views.imported_counts(session, [item_id])[item_id]
         return CaptureStatusRead(
             id=item_id,
             state=row.state,
             review_reason=row.review_reason,
             error_code=row.error_code,
             resulting_model_id=row.resulting_model_id,
+            resulting_multipart_model_id=row.resulting_multipart_model_id,
             collection_name=collection.name if collection is not None else None,
             completion=row.completion,
+            imported_files=added.files,
+            imported_models=added.models,
         )
 
 
@@ -219,7 +239,7 @@ def recover_capture_upload(
     item_id: int, actor: CommandActor = Depends(require_capture_actor)
 ) -> CaptureRecoveryRead:
     with command_session(actor) as (session, user):
-        return inbox.capture_recovery(session, user, item_id)
+        return views.capture_recovery(session, user, item_id)
 
 
 @router.post(
@@ -234,7 +254,7 @@ def capture(
 ) -> InboxItemRead:
     with command_session(actor) as (session, current_user):
         try:
-            row = inbox.create(session, current_user, payload)
+            row = intake.create(session, current_user, payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except importer.ImportError_ as exc:
@@ -242,11 +262,11 @@ def capture(
         assert row.id is not None
         if row.state == InboxItemState.CAPTURED:
             nudge(JobKind.INGESTION_INBOX_RESOLVE)
-        return inbox.read(row, session)
+        return views.read(row, session)
 
 
 def _start_import(session: Session, row, selected_ids: list[str]) -> None:
-    if inbox.begin_import(session, row, selected_ids) is not None:
+    if review.begin_import(session, row, selected_ids) is not None:
         nudge(JobKind.INGESTION_INBOX_IMPORT)
     session.refresh(row)
 
@@ -263,7 +283,7 @@ def create_capture_upload_slots(
 ) -> CaptureUploadSlotsRead:
     with command_session(actor) as (session, current_user):
         try:
-            row, slots = inbox.create_capture_upload_slots(
+            row, slots = capture_sessions.create_capture_upload_slots(
                 session, current_user, payload
             )
         except staging_leases.StagingCapacityExceeded as exc:
@@ -271,8 +291,8 @@ def create_capture_upload_slots(
         except (ValueError, importer.ImportError_) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return CaptureUploadSlotsRead(
-            item=inbox.read(row, session),
-            slots=[inbox.slot_read(slot) for slot in slots],
+            item=views.read(row, session),
+            slots=[views.slot_read(slot) for slot in slots],
         )
 
 
@@ -332,7 +352,7 @@ async def put_capture_upload_slot(
 
 def _prepare_capture_upload(actor: CommandActor, slot_id: str) -> Path:
     with command_session(actor) as (session, user):
-        inbox.require_capture_slot(session, user, slot_id)
+        access.require_capture_slot(session, user, slot_id)
         return staging_leases.prepare_capture_slot_staging(session, slot_id=slot_id)
 
 
@@ -381,19 +401,15 @@ def _publish_capture_slot(
     staged_path: Path,
 ) -> CaptureUploadSlotRead:
     with command_session(actor) as (session, user), BytesIO() as empty_stream:
-        # Browser authentication flushes last_used_at. Finish that audit write
-        # before the durable storage reservation needs its own SQLite connection;
-        # slot ownership is then checked in the publication command's transaction.
-        session.commit()
-        slot = inbox.require_capture_slot(session, user, slot_id)
-        uploaded = inbox.upload_capture_slot(
+        slot = access.require_capture_slot(session, user, slot_id)
+        uploaded = capture_slots.upload_capture_slot(
             session,
             slot,
             stream=empty_stream,
             media_type=media_type,
             staged_path=staged_path,
         )
-        return inbox.slot_read(uploaded)
+        return views.slot_read(uploaded)
 
 
 @router.put(
@@ -441,7 +457,7 @@ async def put_capture_upload_part(
 
 def _prepare_capture_part(actor: CommandActor, slot_id: str, offset: int) -> int:
     with command_session(actor) as (session, user):
-        slot = inbox.require_capture_slot(session, user, slot_id)
+        slot = access.require_capture_slot(session, user, slot_id)
         if slot.state != CaptureUploadSlotState.PENDING:
             raise HTTPException(
                 status_code=409, detail="capture_upload_slot_not_uploadable"
@@ -487,12 +503,11 @@ async def complete_capture_upload_slot(
 
 def _publish_capture_parts(actor: CommandActor, slot_id: str) -> CaptureUploadSlotRead:
     with command_session(actor) as (session, user), BytesIO() as empty_stream:
-        session.commit()
-        slot = inbox.require_capture_slot(session, user, slot_id)
+        slot = access.require_capture_slot(session, user, slot_id)
         if slot.state == CaptureUploadSlotState.UPLOADED:
             # A repeated completion after a lost response.
-            return inbox.slot_read(slot)
-        uploaded = inbox.upload_capture_slot(
+            return views.slot_read(slot)
+        uploaded = capture_slots.upload_capture_slot(
             session,
             slot,
             stream=empty_stream,
@@ -500,7 +515,7 @@ def _publish_capture_parts(actor: CommandActor, slot_id: str) -> CaptureUploadSl
             media_type=slot.media_type,
             staged_path=staging_leases.capture_slot_staging_path(slot_id),
         )
-        return inbox.slot_read(uploaded)
+        return views.slot_read(uploaded)
 
 
 def _cleanup_capture_slot_staging(slot_id: str) -> None:
@@ -508,8 +523,11 @@ def _cleanup_capture_slot_staging(slot_id: str) -> None:
         try:
             if staging_leases.remove_capture_slot_staging(session, slot_id=slot_id):
                 session.commit()
-        except Exception:
+        except Exception:  # noqa: BLE001 - cleanup must not mask the upload outcome
             session.rollback()
+            logger.warning(
+                "capture slot staging cleanup failed slot_id=%s", slot_id, exc_info=True
+            )
 
 
 @router.post("/{item_id}/capture-upload-finalize", response_model=InboxItemRead)
@@ -519,8 +537,9 @@ def finalize_capture_upload(
     actor: CommandActor = Depends(require_capture_actor),
 ) -> InboxItemRead:
     with command_session(actor) as (session, current_user):
-        return inbox.read(
-            inbox.finalize_capture_upload(session, current_user, item_id), session
+        return views.read(
+            capture_sessions.finalize_capture_upload(session, current_user, item_id),
+            session,
         )
 
 
@@ -532,7 +551,7 @@ def cancel_capture_upload(
 ) -> Response:
     """Release an unfinished capture's exact slot leases after extension failure."""
     with command_session(actor) as (session, current_user):
-        row = inbox.require_visible(session, current_user, item_id)
+        row = access.require_visible(session, current_user, item_id)
         if row.owner_user_id != current_user.id:
             raise HTTPException(status_code=404, detail="pending_import_not_found")
         if (
@@ -540,7 +559,7 @@ def cancel_capture_upload(
             or row.state != InboxItemState.CAPTURED
         ):
             raise HTTPException(status_code=409, detail="capture_not_pending")
-        inbox.dismiss(session, row)
+        disposal.dismiss(session, row)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -562,7 +581,7 @@ def capture_browser_upload(
         if not file.filename:
             raise HTTPException(status_code=400, detail="filename_required")
         try:
-            row = inbox.create_browser_upload(
+            row = intake.create_browser_upload(
                 session,
                 current_user,
                 source_url=source_url,
@@ -577,7 +596,7 @@ def capture_browser_upload(
             raise HTTPException(status_code=507, detail=str(exc)) from exc
         except (ValueError, importer.ImportError_) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return inbox.read(row, session)
+        return views.read(row, session)
 
 
 @router.get("", response_model=list[InboxItemRead])
@@ -586,9 +605,17 @@ def list_items(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> list[InboxItemRead]:
-    return inbox.list_visible(
+    return views.list_visible(
         session, current_user, include_completed=include_completed
     )
+
+
+@router.get("/count")
+def count_pending_items(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> int:
+    return views.count_pending(session, current_user)
 
 
 @router.post("/batch", response_model=list[InboxItemRead])
@@ -600,10 +627,10 @@ def batch_items(
     with command_session(actor) as (session, current_user):
         output: list[InboxItemRead] = []
         for item_id in dict.fromkeys(payload.item_ids):
-            row = inbox.require_visible(session, current_user, item_id)
+            row = access.require_visible(session, current_user, item_id)
             assert row.id is not None
             if payload.action == "set_collection":
-                row = inbox.update(
+                row = review.update(
                     session,
                     current_user,
                     row,
@@ -612,14 +639,17 @@ def batch_items(
             elif payload.action == "add_tags":
                 tags = list(
                     dict.fromkeys(
-                        [*inbox.requested_tags(row.requested_tags_json), *payload.tags]
+                        [
+                            *stored_data.requested_tags(row.requested_tags_json),
+                            *payload.tags,
+                        ]
                     )
                 )
-                row = inbox.update(
+                row = review.update(
                     session, current_user, row, InboxItemUpdate(tags=tags)
                 )
             elif payload.action == "retry":
-                row = inbox.retry(session, row)
+                row = review.retry(session, row)
                 assert row.id is not None
                 if row.state == InboxItemState.CAPTURED:
                     nudge(JobKind.INGESTION_INBOX_RESOLVE)
@@ -627,13 +657,13 @@ def batch_items(
                 if row.state != InboxItemState.REVIEW:
                     continue
                 if payload.use_default_destination:
-                    inbox.begin_ready_import(session, row)
+                    review.begin_ready_import(session, row)
                 else:
                     _start_import(session, row, [])
             else:
-                inbox.dismiss(session, row)
+                disposal.dismiss(session, row)
             session.refresh(row)
-            output.append(inbox.read(row, session))
+            output.append(views.read(row, session))
         return output
 
 
@@ -643,8 +673,8 @@ def capture_thumbnail(
     item_id: int, actor: CommandActor = Depends(require_command_user)
 ) -> Response:
     with command_session(actor) as (session, user):
-        row = inbox.require_visible(session, user, item_id)
-        thumbnail = inbox.capture_thumbnail(session, row)
+        row = access.require_visible(session, user, item_id)
+        thumbnail = views.capture_thumbnail(session, row)
         if thumbnail is None:
             raise HTTPException(status_code=404, detail="capture_thumbnail_not_found")
         return Response(
@@ -657,13 +687,21 @@ def capture_thumbnail(
         )
 
 
+@router.get("/attention", response_model=list[InboxAttentionRead])
+def list_attention(
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> list[InboxAttentionRead]:
+    return views.list_attention(session, current_user)
+
+
 @router.get("/{item_id}", response_model=InboxItemRead)
 def get_item(
     item_id: int,
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> InboxItemRead:
-    return inbox.read(inbox.require_visible(session, current_user, item_id), session)
+    return views.read(access.require_visible(session, current_user, item_id), session)
 
 
 @router.patch(
@@ -675,8 +713,8 @@ def update_item(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> InboxItemRead:
-    row = inbox.require_visible(session, current_user, item_id)
-    return inbox.read(inbox.update(session, current_user, row, payload), session)
+    row = access.require_visible(session, current_user, item_id)
+    return views.read(review.update(session, current_user, row, payload), session)
 
 
 @router.post(
@@ -689,20 +727,20 @@ def resolve_item(
     actor: CommandActor = Depends(require_command_writer),
 ) -> InboxItemRead:
     with command_session(actor) as (session, current_user):
-        row = inbox.require_visible(session, current_user, item_id)
+        row = access.require_visible(session, current_user, item_id)
         if row.state not in {InboxItemState.CAPTURED, InboxItemState.FAILED}:
             raise HTTPException(status_code=409, detail="pending_import_not_resolvable")
         assert row.id is not None
         if row.state == InboxItemState.FAILED:
             # Re-resolving is intent: the item becomes CAPTURED, which is exactly
             # what the resolve source looks for.
-            row.state = InboxItemState.CAPTURED
+            PENDING_IMPORT.enter(row, InboxItemState.CAPTURED)
             row.error_code = None
             session.add(row)
             session.commit()
             session.refresh(row)
         nudge(JobKind.INGESTION_INBOX_RESOLVE)
-        return inbox.read(row, session)
+        return views.read(row, session)
 
 
 @router.post(
@@ -716,12 +754,12 @@ def import_item(
     actor: CommandActor = Depends(require_command_writer),
 ) -> InboxItemRead:
     with command_session(actor) as (session, current_user):
-        row = inbox.require_visible(session, current_user, item_id)
+        row = access.require_visible(session, current_user, item_id)
         if row.state != InboxItemState.REVIEW:
             raise HTTPException(status_code=409, detail="pending_import_not_ready")
         assert row.id is not None
         _start_import(session, row, payload.selected_ids)
-        return inbox.read(row, session)
+        return views.read(row, session)
 
 
 @router.post(
@@ -734,15 +772,15 @@ def retry_item(
     actor: CommandActor = Depends(require_command_writer),
 ) -> InboxItemRead:
     with command_session(actor) as (session, current_user):
-        row = inbox.retry(
-            session, inbox.require_visible(session, current_user, item_id)
+        row = review.retry(
+            session, access.require_visible(session, current_user, item_id)
         )
         assert row.id is not None
         if row.state == InboxItemState.CAPTURED:
             nudge(JobKind.INGESTION_INBOX_RESOLVE)
         elif row.state == InboxItemState.REVIEW:
-            _start_import(session, row, inbox.selected_ids(row.manifest_json))
-        return inbox.read(row, session)
+            _start_import(session, row, stored_data.selected_ids(row.manifest_json))
+        return views.read(row, session)
 
 
 @router.delete(
@@ -755,5 +793,5 @@ def dismiss_item(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> Response:
-    inbox.dismiss(session, inbox.require_visible(session, current_user, item_id))
+    disposal.dismiss(session, access.require_visible(session, current_user, item_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

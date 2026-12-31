@@ -93,12 +93,14 @@ describe("getDocument", () => {
 });
 
 describe("createDocument", () => {
-  it("POSTs a markdown document", async () => {
+  it("POSTs a markdown document under its request key", async () => {
     respondWith({ id: 1, name: "Manual" });
+    const key = "0a".repeat(16);
 
-    await createDocument({ name: "Manual", collection_id: null, body: "# Hi" });
+    await createDocument({ name: "Manual", collection_id: null, body: "# Hi" }, key);
 
     expectRequest("/api/v1/documents", "POST");
+    expect(new Headers(lastCall().init.headers).get("Idempotency-Key")).toBe(key);
     expect(lastBody()).toMatchObject({ name: "Manual", body: "# Hi" });
   });
 });

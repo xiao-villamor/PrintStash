@@ -4,8 +4,9 @@ Bambu Studio and its forks save each plate's name, objects and preview in the
 package, and lay the plates out side by side in one build space. The viewer
 shows one plate by keeping only the geometry inside that plate's rectangle, so a
 wrong rectangle shows the wrong parts, or none. These tests pin the rectangles
-to the slicer's own layout, and every package whose plates cannot be placed
-with certainty is refused rather than given a layout that would mislead.
+to the slicer's own layout and to its rule for which plate an object is on.
+Plates that cannot be placed with certainty keep their names and previews but
+get no rectangle, since a wrong one would mislead.
 """
 
 from __future__ import annotations
@@ -17,10 +18,14 @@ from pathlib import Path
 import pytest
 
 from app.modules.media.three_mf_plates import (
+    DeclaredPlate,
     Plate,
+    PlateLayout,
     PlateLayoutError,
     PlateLayoutFailure,
+    PlatePlacementIssue,
     PlateRegion,
+    UnplacedPlates,
     read_image,
     read_layout,
 )
@@ -50,13 +55,25 @@ def _replace_member(
     return output.getvalue()
 
 
+def _creality_project(
+    printer: object, placements: tuple[tuple[float, float], ...], *, bed: int = 260
+) -> bytes:
+    return build_multi_plate_project(
+        names=tuple(f"Plate {index + 1}" for index in range(len(placements))),
+        placements=placements,
+        printable_area=("0x0", f"{bed}x0", f"{bed}x{bed}", f"0x{bed}"),
+        application="Creality Print V6.3.1",
+        project_settings={} if printer is None else {"printer_model": printer},
+    )
+
+
 class TestReadLayout:
     def test_reads_each_plates_metadata(self, tmp_path):
         path = _write(tmp_path, build_multi_plate_project())
 
         layout = read_layout(path)
 
-        assert layout is not None
+        assert isinstance(layout, PlateLayout)
         assert layout.plates == (
             Plate(
                 number=1,
@@ -92,7 +109,7 @@ class TestReadLayout:
 
         layout = read_layout(path)
 
-        assert layout is not None
+        assert isinstance(layout, PlateLayout)
         assert [vars(plate.region) for plate in layout.plates[2:4]] == [
             pytest.approx(vars(PlateRegion(614.4, 0.0, 870.4, 256.0))),
             pytest.approx(vars(PlateRegion(0.0, -307.2, 256.0, -51.2))),
@@ -109,7 +126,7 @@ class TestReadLayout:
 
         layout = read_layout(path)
 
-        assert layout is not None
+        assert isinstance(layout, PlateLayout)
         assert layout.plates[1].region == PlateRegion(230.0, -5.0, 430.0, 195.0)
 
     def test_accepts_a_placement_overhanging_its_plate_within_half_the_gap(
@@ -123,8 +140,149 @@ class TestReadLayout:
 
         layout = read_layout(path)
 
-        assert layout is not None
+        assert isinstance(layout, PlateLayout)
         assert len(layout.plates) == 2
+
+    def test_places_the_plates_of_a_printer_whose_plate_model_outgrows_its_bed(
+        self, tmp_path
+    ):
+        """Issue #901: the last two origins are the reporter's."""
+        path = _write(
+            tmp_path,
+            _creality_project(
+                "SPARKX i7",
+                (
+                    (130.0, 130.0),
+                    (448.0, 130.0),
+                    (766.0, 130.0),
+                    (130.0, -228.8),
+                    (448.0, -228.8),
+                    (766.0, -228.8),
+                    (102.852776, -681.918252),
+                    (419.887726, -677.572841),
+                ),
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert [vars(plate.region) for plate in layout.plates[6:]] == [
+            pytest.approx(vars(PlateRegion(0.0, -717.6, 260.0, -457.6))),
+            pytest.approx(vars(PlateRegion(318.0, -717.6, 578.0, -457.6))),
+        ]
+
+    @pytest.mark.parametrize(
+        ("printer", "bed", "stride"),
+        [
+            pytest.param("Creality K1", 220, (279.6, 297.6), id="k1"),
+            pytest.param("Creality K1 Max", 300, (369.6, 393.6), id="k1-max"),
+            pytest.param("Creality K2", 260, (331.2, 351.6), id="k2"),
+            pytest.param("Creality CR-10 SE", 220, (324.0, 342.0), id="cr-10-se"),
+        ],
+    )
+    def test_places_each_printers_plates_by_its_own_plate_model(
+        self, tmp_path, printer, bed, stride
+    ):
+        near, far = 6.0, bed - 6.0
+        path = _write(
+            tmp_path,
+            _creality_project(
+                printer,
+                (
+                    (near, near),
+                    (far + stride[0], near),
+                    (near, near - stride[1]),
+                    (near + stride[0], near - stride[1]),
+                ),
+                bed=bed,
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert vars(layout.plates[3].region) == pytest.approx(
+            vars(
+                PlateRegion(stride[0], -stride[1], stride[0] + bed, bed - stride[1]),
+            )
+        )
+
+    def test_keeps_the_beds_own_grid_when_the_build_was_saved_with_it(self, tmp_path):
+        path = _write(
+            tmp_path,
+            _creality_project(
+                "SPARKX i7",
+                ((130.0, 130.0), (442.0, 130.0), (130.0, -58.0)),
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert vars(layout.plates[2].region) == pytest.approx(
+            vars(PlateRegion(0.0, -312.0, 260.0, -52.0))
+        )
+
+    def test_prefers_the_grid_that_holds_the_whole_object(self, tmp_path):
+        path = _write(
+            tmp_path,
+            _creality_project(
+                "SPARKX i7",
+                ((130.0, 130.0), (448.0, 130.0), (130.0, -323.8)),
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert vars(layout.plates[2].region) == pytest.approx(
+            vars(PlateRegion(0.0, -358.8, 260.0, -98.8))
+        )
+
+    @pytest.mark.parametrize(
+        "printer", [None, "Someone's Printer", ["SPARKX i7"]], ids=repr
+    )
+    def test_assumes_no_larger_grid_for_an_unrecognized_printer(
+        self, tmp_path, printer
+    ):
+        path = _write(
+            tmp_path,
+            _creality_project(
+                printer, ((130.0, 130.0), (448.0, 130.0), (130.0, -341.0))
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, UnplacedPlates)
+        assert layout.issue is PlatePlacementIssue.MISMATCH
+
+    def test_places_no_plate_when_no_known_grid_holds_the_build(self, tmp_path):
+        path = _write(
+            tmp_path,
+            _creality_project("SPARKX i7", ((130.0, 130.0), (130.0, 130.0))),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, UnplacedPlates)
+
+    def test_uses_the_beds_own_grid_when_the_geometry_is_unreadable(self, tmp_path):
+        data = _creality_project("SPARKX i7", ((130.0, 130.0), (442.0, 130.0)))
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            model = archive.read("3D/3dmodel.model")
+        path = _write(
+            tmp_path,
+            _replace_member(
+                data, "3D/3dmodel.model", model.replace(b'x="5"', b'x="wide"')
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert layout.plates[1].region == PlateRegion(312.0, 0.0, 572.0, 260.0)
 
     def test_leaves_an_unnamed_plate_without_a_name(self, tmp_path):
         path = _write(tmp_path, build_multi_plate_project(names=("", "Wall mount")))
@@ -167,32 +325,92 @@ class TestReadLayout:
         assert read_layout(path) is None
 
     @pytest.mark.parametrize(
+        ("origin", "cube_offset"),
+        [
+            pytest.param((275.2, 128.0), (160.0, 0.0), id="origin-in-the-gap"),
+            pytest.param((128.0, 128.0), (307.2, 0.0), id="origin-on-plate-one"),
+            pytest.param((595.0, 128.0), (-27.0, 0.0), id="reaching-past-the-edge"),
+        ],
+    )
+    def test_places_an_object_by_its_geometry_when_the_origin_is_elsewhere(
+        self, tmp_path, origin, cube_offset
+    ):
+        path = _write(
+            tmp_path,
+            build_multi_plate_project(
+                placements=((128.0, 128.0), origin),
+                cube_offsets=((0.0, 0.0), cube_offset),
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, PlateLayout)
+        assert layout.plates[1].region == PlateRegion(307.2, 0.0, 563.2, 256.0)
+
+    @pytest.mark.parametrize(
         "printable_area",
         [None, ("0x0", "256x0"), ("0x0", "256x0", "wide"), ("0x0", "0x0", "0x0")],
         ids=["missing", "two-points", "unparsable", "zero-area"],
     )
-    def test_refuses_a_project_without_a_usable_bed(self, tmp_path, printable_area):
+    def test_places_no_plate_without_a_usable_bed(self, tmp_path, printable_area):
         path = _write(
             tmp_path, build_multi_plate_project(printable_area=printable_area)
         )
 
-        with pytest.raises(PlateLayoutError) as raised:
-            read_layout(path)
+        layout = read_layout(path)
 
-        assert raised.value.failure is PlateLayoutFailure.BED_UNKNOWN
+        assert isinstance(layout, UnplacedPlates)
+        assert layout.issue is PlatePlacementIssue.BED_UNKNOWN
 
-    def test_refuses_a_build_placing_an_object_outside_its_plate(self, tmp_path):
+    def test_keeps_the_declared_plates_when_an_object_is_off_its_plate(self, tmp_path):
         path = _write(
             tmp_path,
             build_multi_plate_project(placements=((128.0, 128.0), (128.0, 128.0))),
         )
 
-        with pytest.raises(PlateLayoutError) as raised:
-            read_layout(path)
+        layout = read_layout(path)
 
-        assert raised.value.failure is PlateLayoutFailure.MISMATCH
+        assert layout == UnplacedPlates(
+            (
+                DeclaredPlate(1, "Main parts", 1, "Metadata/plate_1.png"),
+                DeclaredPlate(2, "Wall mount", 1, "Metadata/plate_2.png"),
+            ),
+            PlatePlacementIssue.MISMATCH,
+        )
 
-    def test_refuses_a_plate_listing_an_object_the_build_does_not_place(self, tmp_path):
+    def test_places_no_plate_when_an_object_only_touches_its_edge(self, tmp_path):
+        path = _write(
+            tmp_path,
+            build_multi_plate_project(
+                placements=((-100.0, 128.0), (435.2, 128.0)),
+                cube_offsets=((95.0, 0.0), (0.0, 0.0)),
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, UnplacedPlates)
+
+    def test_places_no_plate_when_the_doubtful_geometry_is_unreadable(self, tmp_path):
+        data = build_multi_plate_project(
+            placements=((128.0, 128.0), (128.0, 128.0)),
+            cube_offsets=((0.0, 0.0), (307.2, 0.0)),
+        )
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            model = archive.read("3D/3dmodel.model")
+        path = _write(
+            tmp_path,
+            _replace_member(
+                data, "3D/3dmodel.model", model.replace(b'x="302.2"', b'x="wide"')
+            ),
+        )
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, UnplacedPlates)
+
+    def test_places_no_plate_listing_an_object_the_build_does_not_place(self, tmp_path):
         settings = """<config><plate>
             <metadata key="plater_id" value="1"/>
             <model_instance>
@@ -202,10 +420,10 @@ class TestReadLayout:
         </plate></config>"""
         path = _write(tmp_path, build_multi_plate_project(model_settings=settings))
 
-        with pytest.raises(PlateLayoutError) as raised:
-            read_layout(path)
+        layout = read_layout(path)
 
-        assert raised.value.failure is PlateLayoutFailure.MISMATCH
+        assert isinstance(layout, UnplacedPlates)
+        assert layout.issue is PlatePlacementIssue.MISMATCH
 
     @pytest.mark.parametrize(
         "settings",
@@ -263,7 +481,7 @@ class TestReadLayout:
 
         layout = read_layout(path)
 
-        assert layout is not None
+        assert isinstance(layout, PlateLayout)
         assert [plate.object_count for plate in layout.plates] == [1, 1]
         assert layout.plates[1].region == PlateRegion(307.2, 0.0, 563.2, 256.0)
 
@@ -276,7 +494,7 @@ class TestReadLayout:
 
         layout = read_layout(path)
 
-        assert layout is not None
+        assert isinstance(layout, PlateLayout)
         assert layout.plates[0].object_count == 1
         assert layout.plates[0].region == PlateRegion(0.0, 0.0, 256.0, 256.0)
 
@@ -320,22 +538,33 @@ class TestReadLayout:
         assert raised.value.failure is PlateLayoutFailure.MALFORMED
 
     @pytest.mark.parametrize(
-        "settings", [b"{", b"[]"], ids=["invalid-json", "not-object"]
+        "content",
+        [
+            pytest.param(b"{", id="truncated"),
+            pytest.param(b"[" * 200_000 + b"]" * 200_000, id="nested-past-the-stack"),
+        ],
     )
-    def test_refuses_invalid_project_settings(self, tmp_path, settings):
+    def test_refuses_project_settings_that_are_not_json(self, tmp_path, content):
         data = _replace_member(
-            build_multi_plate_project(), "Metadata/project_settings.config", settings
+            build_multi_plate_project(), "Metadata/project_settings.config", content
         )
         path = _write(tmp_path, data)
 
         with pytest.raises(PlateLayoutError) as raised:
             read_layout(path)
 
-        assert raised.value.failure is (
-            PlateLayoutFailure.MALFORMED
-            if settings == b"{"
-            else PlateLayoutFailure.BED_UNKNOWN
+        assert raised.value.failure is PlateLayoutFailure.MALFORMED
+
+    def test_places_no_plate_when_project_settings_are_not_an_object(self, tmp_path):
+        data = _replace_member(
+            build_multi_plate_project(), "Metadata/project_settings.config", b"[]"
         )
+        path = _write(tmp_path, data)
+
+        layout = read_layout(path)
+
+        assert isinstance(layout, UnplacedPlates)
+        assert layout.issue is PlatePlacementIssue.BED_UNKNOWN
 
     def test_refuses_more_than_sixty_four_plates(self, tmp_path):
         settings = (

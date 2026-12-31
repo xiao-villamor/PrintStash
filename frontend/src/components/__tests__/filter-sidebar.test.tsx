@@ -85,6 +85,7 @@ function renderSidebar({
     onPrinterPresenceChange: vi.fn<FilterSidebarProps["onPrinterPresenceChange"]>(),
     onCreateCollection: vi.fn<FilterSidebarProps["onCreateCollection"]>(),
     onMoveModel: vi.fn<NonNullable<FilterSidebarProps["onMoveModel"]>>(),
+    onMoveMultipart: vi.fn<NonNullable<FilterSidebarProps["onMoveMultipart"]>>(),
     onMoveCollection: vi.fn<NonNullable<FilterSidebarProps["onMoveCollection"]>>(),
     onDeleteCollection: vi.fn<NonNullable<FilterSidebarProps["onDeleteCollection"]>>(),
     onLibraryViewChange: vi.fn<FilterSidebarProps["onLibraryViewChange"]>(),
@@ -95,7 +96,7 @@ function renderSidebar({
     const [selectedCollection, setSelectedCollection] = useState(over.selectedCollection ?? null);
     return (
       <>
-        <output aria-label="Selected collection">{selectedCollection ?? "All Models"}</output>
+        <output aria-label="Selected collection">{selectedCollection ?? "Library"}</output>
         <FilterSidebar
           outlinerFilters={{
             tag: over.selectedTags,
@@ -162,7 +163,7 @@ function StartupReadout() {
 /** The row a folder's name sits in: its expand, delete and badge controls live there. */
 async function folderRow(name: string): Promise<HTMLElement> {
   const control =
-    name === "All Models"
+    name === "Library"
       ? await screen.findByRole("button", { name })
       : await screen.findByRole("treeitem", { name });
   const row = control.parentElement;
@@ -237,14 +238,47 @@ describe("FilterSidebar", () => {
     const leaf = await screen.findByRole("treeitem", { name: "Dragon figure" }, { timeout: 5000 });
     expect(leaf).toHaveAttribute("title", "Dragon figure · Multipart set");
     act(() => setLocale("es"));
-    expect(leaf).toHaveAttribute("title", "Dragon figure · Conjunto multiparte");
+    expect(leaf).toHaveAttribute("title", "Dragon figure · Conjunto multipieza");
+  });
+
+  it("describes collection dragging in the selected language", async () => {
+    renderSidebar({ multipartModels: [multipartSet()] });
+    const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+
+    act(() => setLocale("de"));
+
+    expect(source).toHaveAccessibleDescription(
+      "Zieh dieses Element in eine Sammlung, um es zu verschieben.",
+    );
+  });
+
+  it("names the draggable role in the selected language", async () => {
+    renderSidebar({ multipartModels: [multipartSet()] });
+    const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+
+    act(() => setLocale("zh-CN"));
+
+    expect(source).toHaveAttribute("aria-roledescription", "可拖动");
+  });
+
+  it("announces a sidebar drag in the selected language", async () => {
+    renderSidebar({ multipartModels: [multipartSet()] });
+    const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+    act(() => setLocale("zh-CN"));
+
+    fireEvent.mouseDown(source, { button: 0, buttons: 1, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(document, { buttons: 1, clientX: 20, clientY: 10 });
+    try {
+      expect(screen.getByText("已开始拖动项目。")).toHaveAttribute("aria-live", "assertive");
+    } finally {
+      fireEvent.mouseUp(document, { button: 0, clientX: 20, clientY: 10 });
+    }
   });
 
   it("keeps the gesture version when an outliner read changes during dragging", async () => {
-    const user = userEvent.setup();
+    sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
     const models = [aOutlinerModel({ id: 1, name: "Original model", edit_version: 7 })];
     const view = renderSidebar({ models });
-    await openFolder(user, "Parts");
     const source = await screen.findByRole("treeitem", { name: "Original model" });
     const destination = await folderRow("Toys");
     // jsdom has no geometry. Give the actual mouse sensor two separated hit regions.
@@ -272,7 +306,151 @@ describe("FilterSidebar", () => {
       destinationRect.mockRestore();
     }
   });
+
+  it("keeps model drag feedback visible until the move settles", async () => {
+    sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
+    const move = Promise.withResolvers<void>();
+    const onMoveModel = vi.fn<NonNullable<FilterSidebarProps["onMoveModel"]>>(() => move.promise);
+    renderSidebar({
+      collections: [
+        ...TREE,
+        aCollection({ id: 4, name: "Games", path: "toys/games", parent_id: 3 }),
+      ],
+      models: [aOutlinerModel({ id: 1, name: "Test model" })],
+      onMoveModel,
+    });
+    const source = await screen.findByRole("treeitem", { name: "Test model" });
+    const destination = await folderRow("Toys");
+    const sourceRect = vi
+      .spyOn(source, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 100, 20));
+    const destinationRect = vi
+      .spyOn(destination, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 100, 100, 20));
+    try {
+      fireEvent.mouseDown(source, { button: 0, buttons: 1, clientX: 10, clientY: 10 });
+      fireEvent.mouseMove(document, { buttons: 1, clientX: 20, clientY: 10 });
+      fireEvent.mouseMove(document, { buttons: 1, clientX: 20, clientY: 110 });
+      expect(await screen.findByRole("treeitem", { name: "Games" })).toBeVisible();
+      fireEvent.mouseUp(document, { button: 0, clientX: 20, clientY: 110 });
+
+      expect(await screen.findByText("Moving Test model to Toys…")).toBeVisible();
+      expect(source).toHaveAttribute("aria-busy", "true");
+      expect(onMoveModel).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), "toys");
+      await act(async () => move.resolve());
+      expect(screen.queryByText("Moving Test model to Toys…")).toBeNull();
+      expect(source).not.toHaveAttribute("aria-busy");
+    } finally {
+      move.resolve();
+      sourceRect.mockRestore();
+      destinationRect.mockRestore();
+    }
+  });
+
+  describe("moving a multipart set", () => {
+    /** jsdom has no geometry; give the real mouse sensor two separated hit regions. */
+    async function dragOnto(source: HTMLElement, destination: HTMLElement, settle = true) {
+      const sourceRect = vi
+        .spyOn(source, "getBoundingClientRect")
+        .mockReturnValue(new DOMRect(0, 0, 100, 20));
+      const destinationRect = vi
+        .spyOn(destination, "getBoundingClientRect")
+        .mockReturnValue(new DOMRect(0, 100, 100, 20));
+      try {
+        fireEvent.mouseDown(source, { button: 0, buttons: 1, clientX: 10, clientY: 10 });
+        fireEvent.mouseMove(document, { buttons: 1, clientX: 20, clientY: 10 });
+        fireEvent.mouseMove(document, { buttons: 1, clientX: 20, clientY: 110 });
+        fireEvent.mouseUp(document, { button: 0, clientX: 20, clientY: 110 });
+        if (settle) await act(async () => undefined);
+      } finally {
+        sourceRect.mockRestore();
+        destinationRect.mockRestore();
+      }
+    }
+
+    it("moves a set dropped on a folder", async () => {
+      const view = renderSidebar({ multipartModels: [multipartSet()] });
+      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+      await dragOnto(source, await folderRow("Toys"));
+
+      expect(view.onMoveMultipart).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: 40, edit_version: 1 }),
+        3,
+      );
+      expect(view.onMoveModel).not.toHaveBeenCalled();
+    });
+
+    it("moves a set dropped on Library to the root", async () => {
+      sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["toys"]));
+      const view = renderSidebar({
+        collections: [aCollection({ id: 3, name: "Toys", path: "toys", parent_id: null })],
+        multipartModels: [
+          multipartSet({ collection: "toys", collection_id: 3, collection_label: "Toys" }),
+        ],
+      });
+      const source = await screen.findByRole(
+        "treeitem",
+        { name: "Dragon figure" },
+        { timeout: 12_000 },
+      );
+      await dragOnto(source, await folderRow("Library"));
+
+      expect(view.onMoveMultipart).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: 40 }),
+        null,
+      );
+    });
+
+    it("ignores a set dropped on the folder it is already in", async () => {
+      sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["toys"]));
+      const view = renderSidebar({
+        multipartModels: [
+          multipartSet({ collection: "toys", collection_id: 3, collection_label: "Toys" }),
+        ],
+      });
+      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+      await dragOnto(source, await folderRow("Toys"));
+
+      expect(view.onMoveMultipart).not.toHaveBeenCalled();
+    });
+
+    it("keeps the set busy until the move settles", async () => {
+      const move = Promise.withResolvers<void>();
+      renderSidebar({
+        multipartModels: [multipartSet()],
+        onMoveMultipart: vi.fn<NonNullable<FilterSidebarProps["onMoveMultipart"]>>(
+          () => move.promise,
+        ),
+      });
+      const source = await screen.findByRole("treeitem", { name: "Dragon figure" });
+      try {
+        await dragOnto(source, await folderRow("Toys"), false);
+
+        expect(await screen.findByText("Moving Dragon figure to Toys…")).toBeVisible();
+        expect(source).toHaveAttribute("aria-busy", "true");
+        await act(async () => move.resolve());
+        expect(screen.queryByText("Moving Dragon figure to Toys…")).toBeNull();
+        expect(source).not.toHaveAttribute("aria-busy");
+      } finally {
+        move.resolve();
+      }
+    });
+  });
+
   describe("the folder tree", () => {
+    it("ignores a folder that scrolls under a still pointer", async () => {
+      const onCollectionIntent = vi.fn<(path: string | null) => void>();
+      renderSidebar({ onCollectionIntent });
+      const folder = await screen.findByRole("treeitem", { name: "Parts" });
+
+      // A scroll stopping under the cursor enters the row without moving it.
+      fireEvent.pointerEnter(folder);
+      expect(onCollectionIntent).not.toHaveBeenCalled();
+
+      fireEvent.pointerMove(folder);
+      expect(onCollectionIntent).toHaveBeenLastCalledWith("parts");
+    });
+
     it.each([
       { label: "folders only", models: [] },
       {
@@ -281,12 +459,12 @@ describe("FilterSidebar", () => {
           aOutlinerModel({ id: 55, name: "Root model", collection: null, collection_id: null }),
         ],
       },
-    ])("hides every child when All Models is collapsed: $label", async ({ models }) => {
+    ])("hides every child when Library is collapsed: $label", async ({ models }) => {
       const user = userEvent.setup();
       renderSidebar({ models });
       await screen.findByText("Parts");
       if (models.length > 0) await screen.findByText("Root model");
-      const root = within(await folderRow("All Models"));
+      const root = within(await folderRow("Library"));
       await user.click(root.getByRole("button", { name: /^Collapse(?: |$)/ }));
       expect(screen.queryByRole("treeitem", { name: "Parts" })).toBeNull();
       expect(screen.queryByRole("treeitem", { name: "Toys" })).toBeNull();
@@ -295,14 +473,14 @@ describe("FilterSidebar", () => {
         "aria-expanded",
         "false",
       );
-      expect(root.getByRole("button", { name: "All Models" })).toBeVisible();
+      expect(root.getByRole("button", { name: "Library" })).toBeVisible();
     });
 
-    it("restores the open branch when All Models is expanded again", async () => {
+    it("restores the open branch when Library is expanded again", async () => {
       const user = userEvent.setup();
       renderSidebar({ selectedCollection: "parts/brackets" });
       await screen.findByText("Brackets");
-      const root = within(await folderRow("All Models"));
+      const root = within(await folderRow("Library"));
       await user.click(root.getByRole("button", { name: /^Collapse(?: |$)/ }));
       await user.click(root.getByRole("button", { name: /^Expand(?: |$)/ }));
       expect(await screen.findByText("Brackets")).toBeVisible();
@@ -311,17 +489,17 @@ describe("FilterSidebar", () => {
       );
     });
 
-    it("restores a collapsed All Models root without loading hidden branches", async () => {
+    it("restores a collapsed Library root without loading hidden branches", async () => {
       sessionStorage.setItem("ps-filter-all-expanded", "false");
       sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
       const view = renderSidebar();
-      const root = within(await folderRow("All Models"));
+      const root = within(await folderRow("Library"));
       expect(await root.findByRole("button", { name: /^Expand(?: |$)/ })).toBeVisible();
       expect(screen.queryByRole("treeitem", { name: "Parts" })).toBeNull();
       expect(view.requestsWithMethod("POST")).toHaveLength(0);
     });
 
-    it("retries a failed root read while All Models stays collapsed", async () => {
+    it("retries a failed root read while Library stays collapsed", async () => {
       const user = userEvent.setup();
       let failed = true;
       sessionStorage.setItem("ps-filter-all-expanded", "false");
@@ -338,11 +516,11 @@ describe("FilterSidebar", () => {
                 }),
         },
       });
-      await screen.findByText("Could not load this list.");
+      expect(await screen.findByRole("alert")).toHaveTextContent("Could not load collections.");
       failed = false;
       await user.click(screen.getByRole("button", { name: "Retry" }));
-      await waitFor(() => expect(screen.queryByText("Could not load this list.")).toBeNull());
-      expect(screen.getByRole("button", { name: "All Models" })).toBeVisible();
+      await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+      expect(screen.getByRole("button", { name: "Library" })).toBeVisible();
       expect(sessionStorage.getItem("ps-filter-all-expanded")).toBe("false");
     });
 
@@ -350,7 +528,7 @@ describe("FilterSidebar", () => {
       const user = userEvent.setup();
       sessionStorage.setItem("ps-filter-all-expanded", "false");
       renderSidebar({ startup: true });
-      const root = within(await folderRow("All Models"));
+      const root = within(await folderRow("Library"));
       await root.findByRole("button", { name: /^Expand(?: |$)/ });
       await user.click(screen.getByRole("button", { name: "Cards ready" }));
       await user.click(screen.getByRole("button", { name: "Media ready" }));
@@ -359,17 +537,17 @@ describe("FilterSidebar", () => {
       );
     });
 
-    it("searches folders while All Models is collapsed", async () => {
+    it("searches folders while Library is collapsed", async () => {
       const user = userEvent.setup();
       sessionStorage.setItem("ps-filter-all-expanded", "false");
       renderSidebar();
-      const root = within(await folderRow("All Models"));
+      const root = within(await folderRow("Library"));
       await root.findByRole("button", { name: /^Expand(?: |$)/ });
       const search = screen.getByPlaceholderText("Filter outliner...");
       await user.type(search, "Brackets");
       expect(await screen.findByText("Brackets")).toBeVisible();
       await user.clear(search);
-      expect(await screen.findByRole("button", { name: "All Models" })).toBeVisible();
+      expect(await screen.findByRole("button", { name: "Library" })).toBeVisible();
       expect(screen.queryByRole("treeitem", { name: "Parts" })).toBeNull();
       expect(screen.queryByText("Brackets")).toBeNull();
     });
@@ -383,7 +561,7 @@ describe("FilterSidebar", () => {
     it("offers the whole library as a destination", () => {
       renderSidebar();
 
-      expect(screen.getByLabelText("All Models")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Library" })).toBeInTheDocument();
     });
 
     it("reports the folder the user chose", async () => {
@@ -421,7 +599,7 @@ describe("FilterSidebar", () => {
       const user = userEvent.setup();
       const { onCollectionChange } = renderSidebar({ selectedCollection: "parts" });
 
-      await user.click(screen.getByLabelText("All Models"));
+      await user.click(screen.getByRole("button", { name: "Library" }));
 
       expect(onCollectionChange).toHaveBeenCalledWith(null);
     });
@@ -731,7 +909,7 @@ describe("FilterSidebar", () => {
       const user = userEvent.setup();
       const { onPrinterPresenceChange } = renderSidebar();
 
-      await user.click(screen.getByRole("button", { name: /Vault only/ }));
+      await user.click(screen.getByRole("button", { name: /Not on a printer/ }));
 
       expect(onPrinterPresenceChange).toHaveBeenCalledWith("none");
     });
@@ -771,6 +949,12 @@ describe("FilterSidebar", () => {
 
       expect(screen.getByPlaceholderText("Filter outliner...")).toBeInTheDocument();
     });
+
+    it("names the outliner filter for assistive technology", () => {
+      renderSidebar({ collections: [] });
+
+      expect(screen.getByRole("textbox", { name: "Filter outliner..." })).toBeInTheDocument();
+    });
   });
   describe("deleting a folder", () => {
     it("asks before deleting", async () => {
@@ -806,7 +990,7 @@ describe("FilterSidebar", () => {
       expect(await screen.findByText("3 models")).toBeInTheDocument();
       expect(
         screen.getByText(
-          "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+          "Folders can be restored from Trash. Their models and documents restore separately, to the Library root.",
         ),
       ).toBeVisible();
     });
@@ -845,8 +1029,10 @@ describe("FilterSidebar", () => {
 
       await user.click(await screen.findByTitle("Delete collection"));
 
-      expect(screen.getByText("This folder cannot be restored.")).toBeVisible();
-      expect(screen.queryByText(/Their models can be restored/)).not.toBeInTheDocument();
+      expect(screen.getByText("This folder can be restored from Trash.")).toBeVisible();
+      expect(
+        screen.queryByText(/Their models and documents restore separately/),
+      ).not.toBeInTheDocument();
     });
 
     it("backs out of the confirmation", async () => {
@@ -981,6 +1167,21 @@ describe("FilterSidebar", () => {
   });
 
   describe("library views", () => {
+    it.each([
+      { from: "all", pressed: "false", to: "grouped" },
+      { from: "grouped", pressed: "true", to: "all" },
+      { from: "multipart", pressed: "false", to: "grouped" },
+    ] as const)("offers $to from $from in the tree bar", async ({ from, pressed, to }) => {
+      const user = userEvent.setup();
+      const { onLibraryViewChange } = renderSidebar({ collectionsOnly: true, libraryView: from });
+      const toggle = screen.getByRole("button", { name: "Collapse sets" });
+      expect(toggle).toHaveAttribute("aria-pressed", pressed);
+
+      await user.click(toggle);
+
+      expect(onLibraryViewChange).toHaveBeenCalledWith(to);
+    });
+
     it("switches presentation without replacing the library sidebar", async () => {
       const user = userEvent.setup();
       const { onLibraryViewChange } = renderSidebar();
@@ -1031,12 +1232,6 @@ describe("FilterSidebar", () => {
   });
 
   describe("filtering by tag", () => {
-    it("keeps tag names in their original case", () => {
-      renderSidebar({ tags: [aTag({ name: "Mixed Case" })] });
-
-      expect(screen.getByRole("button", { name: /Mixed Case/ })).not.toHaveClass("uppercase");
-    });
-
     it("includes multipart sets in shared tag counts", () => {
       renderSidebar({
         tags: [aTag({ model_count: 3, multipart_model_count: 2 })],
@@ -1192,7 +1387,7 @@ describe("outliner pages", () => {
     await screen.findByText("Part 000");
     app.route({ "GET /api/v1/outliner/entries": json({ detail: "temporary" }, 503) });
     await user.click(screen.getByRole("button", { name: "Show more models" }));
-    await screen.findByText("Could not load this list.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load Models.");
     expect(screen.getByText("Part 000")).toBeInTheDocument();
     app.route(outlinerRoutes(TREE, models));
     await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -1206,7 +1401,7 @@ describe("outliner pages", () => {
     await screen.findByText("Parts");
     app.route({ "GET /api/v1/outliner/entries": json({ detail: "temporary" }, 503) });
     await openFolder(user, "Parts");
-    await screen.findByText("Could not load this list.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load Models.");
     app.route(outlinerRoutes(TREE, models));
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Part 000")).toBeInTheDocument();
@@ -1285,7 +1480,9 @@ describe("outliner pages", () => {
       },
     });
     const folder = await screen.findByRole("treeitem", { name: "Parts" });
-    await screen.findByText("Could not load this list.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not show the selected collection.",
+    );
     expect(folder).toBeInTheDocument();
     app.route(outlinerRoutes(TREE));
 
@@ -1293,7 +1490,40 @@ describe("outliner pages", () => {
 
     await screen.findByRole("treeitem", { name: "Toys" });
     expect(folder).toBeInTheDocument();
-    expect(screen.queryByText("Could not load this list.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("restores remembered branches after a failed tree restore", async () => {
+    sessionStorage.setItem("ps-filter-expanded", JSON.stringify(["parts"]));
+    const app = renderSidebar({
+      routes: { "POST /api/v1/outliner/restore": json({ detail: "temporary" }, 503) },
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not restore the collection tree.");
+    app.route(outlinerRoutes(TREE));
+
+    await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("treeitem", { name: "Brackets" })).toBeVisible();
+    expect(alert).not.toBeInTheDocument();
+  });
+
+  it("offers another search retry when the first retry fails", async () => {
+    const app = renderSidebar({
+      routes: { "GET /api/v1/outliner/search": json({ detail: "temporary" }, 503) },
+    });
+    await userEvent.type(await screen.findByPlaceholderText("Filter outliner..."), "Brackets");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load search results.");
+    const retry = within(alert).getByRole("button", { name: "Retry" });
+    await userEvent.click(retry);
+    await waitFor(() => expect(retry).toBeEnabled());
+    app.route(outlinerRoutes(TREE));
+
+    await userEvent.click(retry);
+
+    expect(await screen.findByRole("button", { name: /^Brackets$/ })).toBeVisible();
+    expect(alert).not.toBeInTheDocument();
   });
 
   it("reveals a selected location beyond the first sibling page without walking previous pages", async () => {

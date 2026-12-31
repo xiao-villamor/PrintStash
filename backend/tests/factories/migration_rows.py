@@ -4,9 +4,24 @@ from __future__ import annotations
 
 import base64
 import zlib
-from datetime import datetime
+from collections.abc import Generator
+from contextlib import contextmanager
+from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, Float, Integer, MetaData, Numeric, Table
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Connection,
+    Date,
+    DateTime,
+    Engine,
+    Float,
+    Integer,
+    MetaData,
+    Numeric,
+    Table,
+    inspect,
+)
 
 RELEASED_V0121_REVISION = "e7b4c1d9a6f2"
 
@@ -180,6 +195,91 @@ _V0121_POSTGRES_DDL_B85 = (
 )
 
 
+@contextmanager
+def orm_writable(engine: Engine, *, seed_printers: bool = False) -> Generator[None]:
+    """Let the current ORM factories seed a database at an older revision.
+
+    The factories build rows through the current models, which map every
+    column and table added since that revision; the older schema refuses them.
+    For the block, each missing column of an existing table is added as a plain
+    nullable column and each missing table is created with plain columns and no
+    constraints. Both are dropped again before the migration under test runs,
+    so the upgrade sees the old schema with rows an older release could have
+    written (the extra columns and tables held nothing it would have had).
+    """
+    from sqlmodel import SQLModel
+
+    added: list[tuple[str, str]] = []
+    lent: list[Table] = []
+    with engine.begin() as connection:
+        schema = inspect(connection)
+        existing = set(schema.get_table_names())
+        legacy_provider = (
+            seed_printers
+            and "printers" in existing
+            and connection.dialect.name == "postgresql"
+            and any(
+                column["name"] == "provider"
+                and getattr(column["type"], "name", None) == "printerprovider"
+                for column in schema.get_columns("printers")
+            )
+        )
+        if legacy_provider:
+            connection.exec_driver_sql(
+                "ALTER TABLE printers ALTER COLUMN provider TYPE TEXT USING lower(provider::text)"
+            )
+        for table in SQLModel.metadata.sorted_tables:
+            if table.name not in existing:
+                lent.append(_plain_copy(table))
+                continue
+            present = {column["name"] for column in schema.get_columns(table.name)}
+            for column in table.columns:
+                if column.name in present:
+                    continue
+                kind = column.type.compile(dialect=connection.dialect)
+                connection.exec_driver_sql(
+                    f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {kind}'
+                )
+                added.append((table.name, column.name))
+        for table in lent:
+            table.create(connection)
+    try:
+        yield
+    finally:
+        with engine.begin() as connection:
+            if legacy_provider:
+                connection.exec_driver_sql(
+                    "ALTER TABLE printers ALTER COLUMN provider TYPE printerprovider USING upper(provider)::printerprovider"
+                )
+            for table in reversed(lent):
+                table.drop(connection)
+            for table_name, column_name in reversed(added):
+                connection.exec_driver_sql(
+                    f'ALTER TABLE "{table_name}" DROP COLUMN "{column_name}"'
+                )
+
+
+def _plain_copy(table: Table) -> Table:
+    """*table*'s columns without constraints, defaults or indexes.
+
+    A table added after the seeded revision can reference columns that
+    revision lacks, so only its primary key is kept.
+    """
+    return Table(
+        table.name,
+        MetaData(),
+        *(
+            Column(
+                column.name,
+                column.type,
+                primary_key=column.primary_key,
+                autoincrement=column.autoincrement,
+            )
+            for column in table.columns
+        ),
+    )
+
+
 def seed_schema_row(connection, table: str, **values: object) -> None:
     table_obj = Table(table, MetaData(), autoload_with=connection)
     row: dict[str, object] = {}
@@ -199,7 +299,10 @@ def seed_schema_row(connection, table: str, **values: object) -> None:
         elif isinstance(column.type, (Float, Numeric)):
             row[column.name] = 0.0
         else:
-            row[column.name] = column.name
+            # A placeholder the column holds on PostgreSQL too: the column
+            # name ("authorization_mode") can be longer than a VARCHAR(16).
+            length = getattr(column.type, "length", None)
+            row[column.name] = column.name[:length] if length else column.name
     connection.execute(table_obj.insert().values(**row))
 
 
@@ -516,3 +619,39 @@ def seed_ingestion_scratch_receipt(connection, **overrides: object) -> str:
     values.update(overrides)
     seed_schema_row(connection, "ingestion_scratch_windows", **values)
     return str(values["id"])
+
+
+def seed_released_job_history(connection: Connection) -> None:
+    """Populate the released library with Jobs and a linked Pending Import."""
+    seed_released_v0121_rows(connection)
+    # Real startup runs retention. Keep the references under test within its window.
+    now = datetime.now(UTC)
+    for job_id, kind, state in (
+        ("legacy-completed", "generic", "completed"),
+        ("legacy-running", "generic", "running"),
+        ("legacy-url", "url", "completed"),
+    ):
+        seed_schema_row(
+            connection,
+            "background_jobs",
+            id=job_id,
+            owner_user_id=1,
+            created_at=now,
+            updated_at=now,
+            kind=kind,
+            state=state,
+            status_json='{"model_id":1,"file_id":1}',
+        )
+    seed_schema_row(
+        connection,
+        "inbox_items",
+        id=1,
+        owner_user_id=1,
+        source_kind="BROWSER",
+        state="COMPLETED",
+        manifest_json="{}",
+        requested_tags_json="[]",
+        created_at=now,
+        updated_at=now,
+        background_job_id="legacy-completed",
+    )

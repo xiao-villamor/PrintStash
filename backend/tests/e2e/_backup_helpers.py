@@ -17,3 +17,13 @@ async def setup_and_login(api, tmp_path) -> dict[str, str]:
 
     init_backend()
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+async def sign_in(api, username: str = "owner") -> dict[str, str]:
+    """A restore closes every session, so its operator signs in again."""
+    r = await api.post(
+        "/api/v1/auth/login",
+        json={"username": username, "password": "Password123"},
+    )
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}

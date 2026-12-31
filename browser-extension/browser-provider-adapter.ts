@@ -20,6 +20,7 @@ export interface BrowserProviderAdapter {
   };
   tabs: {
     query(queryInfo: { active: boolean; currentWindow: boolean }): Promise<BrowserTab[]>;
+    get(tabId: number): Promise<BrowserTab>;
     create(createProperties: { url: string }): Promise<unknown>;
   };
   scripting: {

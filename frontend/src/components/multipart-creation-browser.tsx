@@ -1,23 +1,55 @@
 /** A bounded library browser for choosing the first pieces of a multipart set. */
+import { Cover } from "@/components/multipart-model-presentation";
+import { ReadFailure } from "@/components/read-failure";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Box } from "lucide-react";
 import { useCollectionChildren, useCollectionLookup, useQueryApi } from "@/lib/queries";
 import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { Button } from "@/components/ui/button";
 import {
-  SelectionBrowserToolbar,
+  SelectionBrowserActions,
+  SelectionBrowserSearch,
   SelectionBrowserViewport,
   SelectionBrowserBreadcrumbs,
   SelectionFolderCard,
   SelectionItemCard,
 } from "@/components/selection-browser";
+import { MULTIPART_INITIAL_LIMIT } from "@/lib/multipart-model-presentation";
 import type { CollectionNodeRead, ModelListItem } from "@/types";
 
-const MULTIPART_INITIAL_LIMIT = 100;
 const PAGE_SIZE = 24;
+
+function CandidateCard({
+  item,
+  searching,
+  selected,
+  disabled,
+  onToggle,
+}: {
+  item: ModelListItem;
+  searching: boolean;
+  selected: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <li className="min-w-0">
+      <SelectionItemCard
+        name={item.name}
+        label={item.name}
+        title={item.name}
+        picture={<Cover src={item.thumbnail_url} alt="" />}
+        summary={searching ? (item.collection_label ?? t("multipart.vaultOnly")) : undefined}
+        selected={selected}
+        disabled={disabled}
+        onToggle={onToggle}
+      />
+    </li>
+  );
+}
 
 export function MultipartCreationBrowser({
   selected,
@@ -187,81 +219,84 @@ export function MultipartCreationBrowser({
     onSelectionChange(next);
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <SelectionBrowserToolbar
+    <div className="flex min-h-88 flex-col gap-3">
+      <SelectionBrowserSearch
         query={query}
         onQueryChange={setQuery}
         searchLabel={t("multipart.searchModels")}
-        summary={t("multipart.creationSelectionHelp", {
-          count: String(selected.size),
-          limit: String(MULTIPART_INITIAL_LIMIT),
-        })}
-        selectLabel={t("multipart.selectPage")}
-        clearLabel={uiText("Clear selection")}
-        selectDisabled={
-          selectionDisabled ||
-          models.isFetching ||
-          !items.length ||
-          items.every((item) => selected.has(item.id)) ||
-          selected.size + items.filter((item) => !selected.has(item.id)).length >
-            MULTIPART_INITIAL_LIMIT
-        }
-        clearDisabled={selectionDisabled || selected.size === 0}
-        onSelectAll={() =>
-          onSelectionChange(
-            new Map([...selected, ...items.map((item) => [item.id, item] as const)]),
-          )
-        }
-        onClear={() => onSelectionChange(new Map())}
       />
       {folderError && (
         <p role="alert" className="text-sm text-destructive">
           {folderError}
         </p>
       )}
-      <SelectionBrowserBreadcrumbs
-        label={t("multipart.browseCollections")}
-        items={[
-          {
-            key: "root",
-            label: t("multipart.allModels"),
-            current: !collection,
-            onClick: () => navigate(null),
-          },
-          ...ancestors.map((item) => ({
-            key: String(item.id),
-            label: item.name,
-            current: item.id === collection?.id,
-            onClick: () => navigate(item),
-          })),
-        ]}
-      />
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3">
+        <SelectionBrowserBreadcrumbs
+          label={t("multipart.browseCollections")}
+          count={
+            (search || collection) &&
+            models.data &&
+            t(models.data.total === 1 ? "multipart.model" : "multipart.models", {
+              count: String(models.data.total),
+            })
+          }
+          items={[
+            {
+              key: "root",
+              label: t("multipart.allModels"),
+              current: Boolean(search) || !collection,
+              onClick: () => navigate(null),
+            },
+            ...(search ? [] : ancestors).map((item) => ({
+              key: String(item.id),
+              label: item.name,
+              current: item.id === collection?.id,
+              onClick: () => navigate(item),
+            })),
+          ]}
+        />
+        <SelectionBrowserActions
+          selectLabel={t("multipart.selectPage")}
+          clearLabel={uiText("Clear selection")}
+          selectDisabled={
+            selectionDisabled ||
+            models.isFetching ||
+            !items.length ||
+            items.every((item) => selected.has(item.id)) ||
+            selected.size + items.filter((item) => !selected.has(item.id)).length >
+              MULTIPART_INITIAL_LIMIT
+          }
+          clearDisabled={selectionDisabled || selected.size === 0}
+          onSelectAll={() =>
+            onSelectionChange(
+              new Map([...selected, ...items.map((item) => [item.id, item] as const)]),
+            )
+          }
+          onClear={() => onSelectionChange(new Map())}
+        />
+      </div>
       <SelectionBrowserViewport
+        className="h-82"
         path={collection?.path ?? ""}
         pageKey={JSON.stringify([collection?.id, search, cursor])}
         loading={models.isPending || (!search && children.isPending)}
         loadingLabel={t("multipart.loadingModels")}
       >
         {!search && children.isError && (
-          <div role="alert" className="flex flex-wrap items-center gap-2 py-3 text-sm">
-            {t("multipart.collectionsError")}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void children.refetch()}
-            >
-              {t("multipart.retry")}
-            </Button>
-          </div>
+          <ReadFailure
+            title={t("multipart.collectionsError")}
+            error={children.error}
+            onRetry={() => void children.refetch()}
+            retrying={children.isFetching}
+          />
         )}
         {models.isError && (
-          <div role="alert" className="flex flex-wrap items-center gap-2 py-3 text-sm">
-            {t("multipart.candidatesError")}
-            <Button type="button" variant="outline" size="sm" onClick={() => void models.refetch()}>
-              {t("multipart.retry")}
-            </Button>
-          </div>
+          <ReadFailure
+            title={t("multipart.candidatesError")}
+            error={models.error}
+            onRetry={() => void models.refetch()}
+            retrying={models.isFetching}
+          />
         )}
         <ul
           aria-label={t("multipart.modelPicker")}
@@ -306,21 +341,17 @@ export function MultipartCreationBrowser({
               );
             })}
           {items.map((item) => (
-            <li key={item.id} className="min-w-0">
-              <SelectionItemCard
-                name={item.name}
-                label={item.name}
-                title={item.name}
-                icon={<Box className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />}
-                summary={item.collection_label ?? t("multipart.vaultOnly")}
-                selected={selected.has(item.id)}
-                disabled={
-                  selectionDisabled ||
-                  (!selected.has(item.id) && selected.size >= MULTIPART_INITIAL_LIMIT)
-                }
-                onToggle={() => toggle(item)}
-              />
-            </li>
+            <CandidateCard
+              key={item.id}
+              item={item}
+              searching={Boolean(search)}
+              selected={selected.has(item.id)}
+              disabled={
+                selectionDisabled ||
+                (!selected.has(item.id) && selected.size >= MULTIPART_INITIAL_LIMIT)
+              }
+              onToggle={() => toggle(item)}
+            />
           ))}
         </ul>
         {!search && children.hasNextPage && (

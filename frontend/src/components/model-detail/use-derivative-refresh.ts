@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { isCancelledError, useQueryClient } from "@tanstack/react-query";
 import { followModel } from "@/lib/events";
 import { getSessionVersion } from "@/lib/session-transport";
-import { modelDetailOptions } from "@/features/library/model-detail";
+import { modelDetailOptions, printHistoryChanged } from "@/features/library/model-detail";
 import type { DerivativeState } from "@/types";
 
 const SETTLED: ReadonlySet<DerivativeState> = new Set(["ready", "skipped", "failed"]);
@@ -62,6 +62,7 @@ export function useDerivativeRefresh(modelId: number): void {
           notice.revision
       )
         return;
+      if (notice.type === "model") printHistoryChanged(client, modelId);
       needsRead = true;
       void refresh();
     });

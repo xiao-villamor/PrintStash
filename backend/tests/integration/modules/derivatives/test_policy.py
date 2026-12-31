@@ -17,8 +17,9 @@ from app.db.models import (
     JobState,
 )
 from app.modules.derivatives import policy, previews, producers, records, repair
-from app.modules.derivatives.kinds import GROUPS
-from app.modules.derivatives.source import DerivativeSource, subject_key
+from app.modules.derivatives.kinds import GROUPS, subject_key
+from app.modules.derivatives.regeneration import regenerate_derivatives
+from app.modules.derivatives.source import DerivativeSource
 from app.modules.work import service
 from app.modules.work.jobs import jobs
 from app.modules.work.reconciler import run_pass
@@ -39,22 +40,27 @@ def producer_group(request):
 
 
 @pytest.fixture
-def artifact(producer_group, make_model, make_file):
+def artifact(request, producer_group, make_model, make_file):
+    if producer_group.definition is JobKind.DERIVATIVES_VIEWER_MESH:
+        # The group owes viewer meshes only where the encoder is installed.
+        request.getfixturevalue("native_viewer_mesh")
     filename = {
         JobKind.DERIVATIVES_MESH: "part.stl",
         JobKind.DERIVATIVES_PREVIEWS: "part.stl",
         JobKind.DERIVATIVES_GCODE: "part.gcode",
         JobKind.DERIVATIVES_TOOLPATH: "part.bgcode",
         JobKind.DERIVATIVES_VIEWER_STL: "part.3mf",
+        JobKind.DERIVATIVES_VIEWER_MESH: "part.stl",
         JobKind.DERIVATIVES_PLATES: "part.3mf",
         JobKind.DERIVATIVES_PROJECT_PROFILE: "part.3mf",
+        JobKind.DERIVATIVES_CANONICAL_3MF: "part.stl",
+        JobKind.DERIVATIVES_PROJECT_CONVERSION: "part.3mf",
     }[producer_group.definition]
     return make_file(
         make_model(),
         filename=filename,
-        viewer_requested_at=utcnow()
-        if producer_group.definition is JobKind.DERIVATIVES_VIEWER_STL
-        else None,
+        # An on-demand group derives only for a requested Artifact.
+        **({producer_group.demand: utcnow()} if producer_group.demand else {}),
     )
 
 
@@ -122,16 +128,35 @@ class TestResolutionReads:
     def _counted(db_session):
         from sqlalchemy import event
 
-        reads: list[str] = []
+        reads: list[set[str]] = []
 
-        def record(_conn, _cursor, statement, *_args):
+        def record(_conn, cursor, statement, *_args):
             if "FROM system_config" in statement:
-                reads.append(statement)
+                reads.append({column[0] for column in cursor.description})
 
-        event.listen(db_session.get_bind(), "before_cursor_execute", record)
+        event.listen(db_session.get_bind(), "after_cursor_execute", record)
         return reads, lambda: event.remove(
-            db_session.get_bind(), "before_cursor_execute", record
+            db_session.get_bind(), "after_cursor_execute", record
         )
+
+    def test_reads_only_the_producer_switches(self, db_session, make_system_config):
+        make_system_config(
+            derivatives_mesh_enabled=False,
+            derivatives_previews_enabled=True,
+            derivatives_gcode_enabled=True,
+            derivatives_toolpath_enabled=False,
+        )
+        reads, stop = self._counted(db_session)
+        try:
+            controls = policy.resolve(db_session)
+        finally:
+            stop()
+
+        assert reads == [set(policy.SETTINGS.values())]
+        assert {kind for kind, control in controls.items() if control.enabled} == {
+            JobKind.DERIVATIVES_PREVIEWS,
+            JobKind.DERIVATIVES_GCODE,
+        }
 
     def test_reads_the_controls_once_per_transaction(
         self, db_session, make_system_config
@@ -279,8 +304,11 @@ class TestAdmission:
             JobKind.DERIVATIVES_GCODE: producers.derive_gcode,
             JobKind.DERIVATIVES_TOOLPATH: producers.derive_toolpath,
             JobKind.DERIVATIVES_VIEWER_STL: producers.derive_viewer_stl,
+            JobKind.DERIVATIVES_VIEWER_MESH: producers.derive_viewer_mesh,
             JobKind.DERIVATIVES_PLATES: producers.derive_plates,
             JobKind.DERIVATIVES_PROJECT_PROFILE: producers.derive_project_profile,
+            JobKind.DERIVATIVES_CANONICAL_3MF: producers.derive_canonical_3mf,
+            JobKind.DERIVATIVES_PROJECT_CONVERSION: producers.derive_project_conversion,
         }[producer_group.definition]
         with pytest.raises(OperationError, match="derivative_group_disabled"):
             producer(artifact.id)
@@ -439,7 +467,7 @@ class TestManualActions:
         from app.db.models import DerivativeGroupRegeneration
 
         make_system_config(derivatives_mesh_enabled=False)
-        service.regenerate_derivatives(
+        regenerate_derivatives(
             DerivativeKind.THUMBNAIL,
             mode=RegenerateMode.ALL,
             actor=make_user(superuser=True),
@@ -458,7 +486,7 @@ class TestManualActions:
             derivatives_mesh_enabled=False, derivatives_gcode_enabled=False
         )
         with pytest.raises(OperationError, match="derivative_group_disabled"):
-            service.regenerate_derivatives(
+            regenerate_derivatives(
                 DerivativeKind.THUMBNAIL,
                 mode=RegenerateMode.ALL,
                 actor=make_user(superuser=True),
@@ -510,30 +538,6 @@ class TestRecovery:
         run_pass(JobKind.DERIVATIVES_MESH)
         assert jobs.get(job.id).state is JobState.CANCELLED
         assert db_session.exec(select(ArtifactDerivative)).all() == []
-
-    def test_overview_omits_disabled_actionable_failures(
-        self,
-        db_session,
-        make_system_config,
-        make_model,
-        make_file,
-        make_derivative,
-        make_job,
-    ):
-        make_system_config(derivatives_mesh_enabled=False)
-        artifact = make_file(make_model(), filename="failed.stl")
-        make_derivative(
-            artifact, DerivativeKind.THUMBNAIL, state=DerivativeState.FAILED
-        )
-        history = make_job(
-            kind=JobKind.DERIVATIVES_MESH,
-            state=JobState.FAILED,
-            status_json='{"error":"render_failed","retryable":true}',
-        )
-        result = service.overview()
-        assert result.failed_derivatives == 0
-        assert result.failed_jobs == []
-        assert jobs.get(history.id).error == "render_failed"
 
 
 class TestRepairBacklog:

@@ -46,11 +46,9 @@ class TestInferenceEndpointsMigration:
         finally:
             engine.dispose()
 
-    def test_downgrades_without_losing_existing_settings(self, tmp_path):
-        url = f"sqlite:///{tmp_path / 'inference.sqlite'}"
-        config = _alembic_config(url)
-        command.upgrade(config, "head")
-        engine = create_engine(url)
+    def test_downgrades_without_losing_existing_settings(self, sqlite_at_head):
+        config = _alembic_config(sqlite_at_head)
+        engine = create_engine(sqlite_at_head)
         try:
             with engine.begin() as connection:
                 seed_schema_row(

@@ -70,7 +70,6 @@ export function EntityTagsDialog({
             aria-label={tags.length ? uiText("Edit tags") : uiText("Add tags")}
             className={triggerClassName}
           >
-            <Tags className="h-3.5 w-3.5" aria-hidden />
             {uiText("Tags")}
           </Button>
         ) : tags.length > 0 ? (
@@ -99,7 +98,7 @@ export function EntityTagsDialog({
           {tags.map((tag) => (
             <span
               key={tag}
-              className="max-w-48 truncate rounded-full border border-outline-variant bg-surface-container-low px-2 py-0.5 font-mono text-3xs tracking-wider text-on-surface-variant"
+              className="max-w-48 truncate rounded-full border border-outline-variant bg-surface-container-low px-2 py-0.5 text-xs font-medium text-on-surface-variant"
               title={tag}
             >
               {tag}
@@ -107,7 +106,6 @@ export function EntityTagsDialog({
           ))}
           {canEdit && (
             <Button type="button" variant="ghost" size="xs" onClick={openDialog}>
-              <Tags className="h-3.5 w-3.5" aria-hidden />
               {tags.length ? uiText("Edit tags") : uiText("Add tags")}
             </Button>
           )}

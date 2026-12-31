@@ -99,6 +99,8 @@ def entries() -> tuple[RegistryEntry, ...]:
             Path(__file__).parent / "registry" / "clip-vit-base-patch32-fp32.json"
         ).read_bytes()
     )
+    if clip.text is None:
+        raise EmbeddingError("embedding_registry_invalid")
     sparse = SparseModelManifest.model_validate_json(
         (Path(__file__).parent / "registry" / "splade-pp-en-v1.json").read_bytes()
     )

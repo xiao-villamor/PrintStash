@@ -1,4 +1,5 @@
 /** Geometry evidence never infers unchecked topology or treats legacy volume as proof. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { aDerivative } from "@/test-support/factories";
 import { geometryChecks, geometryAnalysis, geometryExplanation } from "@/lib/geometry-checks";

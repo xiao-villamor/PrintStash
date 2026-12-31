@@ -2,14 +2,14 @@
 
 from copy import deepcopy
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from printstash_core.mesh.similarity import cloud
 from printstash_core.mesh.similarity.components import ExpandedScene
 from sqlmodel import Session, select
 
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.models import File, GeometryFingerprint
 from app.modules.media.fingerprints import (
     FingerprintResult,
@@ -95,6 +95,51 @@ class TestFingerprintLeases:
         assert first is not None
         assert duplicate is None
         assert len(db_session.exec(select(GeometryFingerprint)).all()) == 1
+
+    def test_lease_changes_owner_at_exact_expiry(
+        self, db_session, make_model, make_file, extracted, monkeypatch
+    ):
+        file = make_file(make_model())
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        monkeypatch.setattr(fingerprints, "utcnow", lambda: now)
+        fingerprint_id, token = fingerprints.claim(db_session, file)
+        now += timedelta(seconds=fingerprints.LEASE_SECONDS)
+
+        assert not fingerprints.publish(
+            db_session, file, extracted, fingerprint_id=fingerprint_id, token=token
+        )
+        successor_id, successor_token = fingerprints.claim(db_session, file)
+        assert successor_id == fingerprint_id
+        assert successor_token != token
+        fingerprints.release(db_session, fingerprint_id, token)
+        row = db_session.get(GeometryFingerprint, fingerprint_id)
+        assert row.lease_token == successor_token
+        assert row.attempts == 2
+        assert ensure_utc(row.updated_at) == now
+
+    def test_publication_records_elapsed_time_before_expiry(
+        self, db_session, make_model, make_file, extracted, monkeypatch
+    ):
+        file = make_file(make_model())
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        monkeypatch.setattr(fingerprints, "utcnow", lambda: now)
+        fingerprint_id, token = fingerprints.claim(db_session, file)
+        now += timedelta(seconds=fingerprints.LEASE_SECONDS, microseconds=-1)
+
+        assert fingerprints.publish(
+            db_session,
+            file,
+            extracted,
+            fingerprint_id=fingerprint_id,
+            token=token,
+            duration_ms=125,
+            peak_rss_bytes=4096,
+        )
+        db_session.expire_all()
+        row = db_session.get(GeometryFingerprint, fingerprint_id)
+        assert (row.duration_ms, row.peak_rss_bytes) == (125, 4096)
+        assert ensure_utc(row.updated_at) == now
+        assert row.lease_token is row.lease_expires_at is None
 
     def test_resumes_after_expired_lease(
         self, db_session, make_model, make_file, extracted

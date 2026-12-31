@@ -1,12 +1,12 @@
 # Known Limitations
 
-PrintStash is an early self-hosted release for local 3D printing asset
-management. It is useful today, but it is deliberately not trying to be a full
+PrintStash is an early self-hosted release of a 3D printing workspace, from
+model library to printer. It is useful today, but it is deliberately not trying to be a full
 manufacturing platform.
 
-This page describes the code being prepared for 0.15.1. Publication is pending;
-check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
-available builds. Anything marked beta here remains beta.
+This page follows development on `main`. See the [0.18.0 changelog](../CHANGELOG.md#0180)
+for the current release and [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for published builds.
 
 ## Printer Providers
 
@@ -17,21 +17,85 @@ available builds. Anything marked beta here remains beta.
   by firmware, and Klipper's part-cooling fan is optional.
 - Moonraker support includes live status, upload/send, optional start, remote
   file inventory sync, remote file start, pause/resume/cancel, and job history.
+- A print that starts and ends at the printer while PrintStash is away holds the
+  bed only if the printer keeps a history PrintStash can read. On PrusaLink, or if
+  that read fails, the queue may start the next print on top of the part. See
+  [waiting for the bed](provider-support.md#waiting-for-the-bed).
+- A [bed label](provider-support.md#bed-label) holds the address PrintStash was
+  open at when you printed it. Print it again if that address changes. Unless
+  it asks for an account, whoever has the label or a photo of it can confirm that bed.
+- Until a Creality CFS reconnects after a restart, the queue cannot see it and
+  may start a file with several filaments.
+- PrintStash does not start prints on a stock Creality printer with a CFS
+  connected. The changed Creality, Flashforge and Elegoo starts and the longer
+  wait for Klipper commands have not been tried on a printer.
 - Moonraker manual extrusion is available for the active primary extruder
   once Klipper reports it can extrude. Hardware limits can reduce available
   travel or extrusion below PrintStash's per-command limits. Klipper's
-  part-cooling control requires a configured `fan`. Operate the printer from
-  a single application during manual motion.
+  part-cooling control requires a configured `fan`, or a setup that names
+  the printer's own fan. Operate the printer from a single application during
+  manual motion.
+- The Creality K2, QIDI and Rinkhals setups have not been tried on a printer.
+- The reasons Elegoo and UltiMaker printers give for a stop, and finding Prusa
+  printers on the network, have not been tried on a printer.
+- After a power cut a Bambu print can still be recorded as two jobs, for example
+  when an X1, P2 or H2 loses the print's IDs or the cut comes in the first two
+  layers. A start that the printer drops without a code stays open.
+- On Klipper, a print resumed after a power cut is two jobs when the firmware prints
+  a generated file from zero, as QIDI does, or when its spool was verified. None of
+  this has been tried on a printer.
+- If PrintStash reconnects late to a resumed Klipper print whose filament counter
+  started again, part of its filament is missing from the cost.
+- A Bambu print that reports no remaining time is charged for the hours it stood
+  still. So is one that never goes on after an outage, or that ends while PrintStash
+  has no connection to the printer.
+- A Bambu print cancelled on the screen while PrintStash is away can be recorded as
+  failed. Failures of a Flashforge or a Raise3D are recorded with an unknown end, and
+  prints read from PrusaLink have no duration.
+- On an Anycubic with Rinkhals, homing, moving and the energy used at rest are not
+  available.
+- Sending or starting a print on an Elegoo Centauri needs room for one more
+  connection. If PrintStash reports a connection error, close the Elegoo app or the
+  slicer.
+- A Raise3D takes no new print until you close the finished one on its screen.
+- A Duet print ended by an emergency stop has no recorded result.
+- PrusaLink does not say which tool or MMU slot is printing.
+- If PrintStash loses a PrusaLink printer for five minutes or more and its print
+  ends meanwhile, the outcome is unknown. Totals still count it as failed.
+- Starting the next print on a Bambu that shows a failed one follows published
+  reports and has not been tried on a printer.
+- The two Elegoo Centauri Carbon setups cannot be exchanged. Add the printer again.
+- The slots of a QIDI Box, Creality CFS on stock firmware, Elegoo Canvas, Happy
+  Hare or ACE unit, Snapmaker U1, Flashforge station and Moonraker lanes are
+  display only and have not been tried on a printer. PrintStash does not choose or
+  check filament from them. The CFS Mini and the external rack are not shown.
+- Telemetry history records only the active nozzle of a printer with several.
+- Skipping an object needs `[exclude_object]` and a file with labelled objects.
+  Bambu Lab is not supported yet.
+- Sending to Creality, Flashforge, Duet, UltiMaker and Raise3D has only been
+  tried with emulators. See [what has been tried](provider-support.md#what-has-been-tried).
 - Moonraker's file manager defines visibility for its `config` root, including
   entries exposed through device-side links. PrintStash filters to permitted
   relative paths and existing text files, then applies Moonraker's access
   permissions. Moonraker offers no atomic compare-and-swap or existing-file-only
   upload, so a concurrent edit or removal from another client can race a save
   after the revision check. Review the readback when an upload is unconfirmed.
-- Bambu LAN support is beta. It supports local status, upload of plain-text
+- Bambu LAN supports local status, upload of plain-text
   Vault G-code and sliced projects, explicit plate starts, and pause/resume/cancel controls.
-- Bambu LAN browsing outside `/cache`, remote deletion, manual motion and tuning
-  controls, and measured filament consumption are not implemented.
+- Bambu light, speed, start options, AMS 2 Pro feeds and
+  [memory card files](provider-support.md#light-speed-start-options-and-memory-card)
+  are implemented, not tested on a printer. A model that takes only unencrypted
+  file transfers cannot receive files. PrintStash does not fall back to
+  sending projects in clear text.
+- A filament cannot be assigned to an AMS HT tray. Assigning normal AMS trays
+  beside one has not been tried on a printer.
+- A file sent to a Bambu printer and renamed on its card prints as an unknown
+  external print. So does a titled project on an X or H printer when PrintStash was
+  not connected as it began. P1 and A1 printers may not name the plate.
+- Bambu internal memory, manual motion and measured filament consumption are not
+  supported.
+- A [3MF export](multipart-builds.md#export-a-set-as-one-3mf) fills one bed and holds geometry only.
+  Copies that do not fit are listed and left out.
 - Multipart Models reference existing Models as named pieces and alternatives.
   Quantities and [manufacturing builds](multipart-builds.md) track selected
   Revisions and confirmed physical output. Compatibility rules
@@ -40,16 +104,37 @@ available builds. Anything marked beta here remains beta.
   deleting a Multipart Model removes only the grouping.
   Members that are trashed or inaccessible remain visible as unavailable in the
   grouping until they are restored or replaced.
-- PrusaLink local FDM support is beta. Digest and legacy API-key authentication,
+- For local FDM printers over PrusaLink, Digest and legacy API-key authentication,
   Raspberry Pi and Buddy/Core One storage discovery, status, streamed plain-text
   G-code and validated `.bgcode` upload/start, file inventory/deletion, and
   pause/resume/cancel are implemented. BGCODE v1 toolpaths can be previewed within the
   [conversion limits](bgcode-preview.md). Prusa Connect cloud, SLA printers, raw G-code controls, and measured filament
   consumption are not.
 - Elegoo Neptune 4, 4 Pro, 4 Plus, and 4 Max use Moonraker. Centauri Carbon and
-  Carbon 2 have beta local status/control support and beta chunked HTTP
-  upload, but no file inventory, deletion, or print-history import. Neptune
-  2/3, OrangeStorm, and SLA models are not covered.
+  Carbon 2 have local status/control support, chunked HTTP
+  upload, and print history read while the printer is not printing, but no
+  file inventory or deletion. Neptune 2/3, OrangeStorm, and SLA models are not
+  covered.
+- PrintStash cannot start prints on Bambu Lab printers with several nozzles or
+  on a model it does not recognize.
+- Behind Docker's default network PrintStash hears no printer announcements and
+  cannot use `.local` names. Bambu Lab printers then need
+  [host networking](deployment.md#printer-discovery-and-host-networking) or
+  manual entry. Bambu Lab and Elegoo discovery is unconfirmed on hardware.
+- [Read-only LAN integrations](provider-support.md#read-only-lan-integrations)
+  support monitoring and Statistics. They cannot dispatch jobs or control
+  printers. Their coverage comes from emulators and public protocol data.
+- Printer history sync recovers missed jobs on Moonraker, OctoPrint,
+  Elegoo Centauri, UltiMaker and Creality LAN. For Bambu LAN, PrusaLink,
+  Flashforge, Duet 3 SBC and Raise3D, a run that starts and ends while
+  PrintStash is away is not recorded. The published Raise3D job calls give no
+  start time or outcome. OctoPrint keeps only the
+  latest run of each file and reports a cancel as a failure. Creality LAN also
+  reports a cancel as a failure and answers only while idle. Its history has not
+  been tried on a printer. Runs a printer
+  only counts carry no file, time or outcome; the difference is logged, not
+  recorded. Statistics has no separate energy chart yet; measured energy
+  appears in a run's production cost.
 - Provider behavior still needs more real-world hardware validation across
   printers, firmware versions, networks, and auth setups. In particular, the
   0.11.0 protocol corrections — the Moonraker `server.connection.identify`
@@ -62,10 +147,14 @@ available builds. Anything marked beta here remains beta.
   capability gating, and independent confirmation of the remote file. Active
   print controls and reconnect-while-paused remain untested because that
   printer had a separate filament-runout hardware fault; the CC2 upload path
-  is unconfirmed entirely.
+  is exercised against a native-protocol emulator and still needs a physical
+  printer result.
 
 ## Deployment
 
+- Up to 0.16.0, a restart with background work pending may log an intermittent
+  DBOS error. From 0.17.0, startup waits for its lanes instead. See the
+  [startup log and health checks](../UPGRADE.md#intermittent-dbos-error-on-restart).
 - Connection-pool exhaustion reported in [#495](https://github.com/xiao-villamor/PrintStash/issues/495)
   has not been reproduced. The import scheduling and SQLite pool changes included
   in 0.15.1 mitigate likely contention, but do not establish a confirmed fix. Confirmation
@@ -73,6 +162,9 @@ available builds. Anything marked beta here remains beta.
   separate pool defaults.
 
 - Docker Compose is the recommended install path.
+- The container image bundles SQLite 3.54.1. A source install uses its Python's
+  SQLite; versions before 3.51.3 carry the upstream
+  [WAL-reset corruption race](https://sqlite.org/wal.html#walresetbug).
 - SQLite and local disk are the default path and the best-tested path for home
   installs.
 - Local data and thumbnail roots are bound to the installation with a role-specific
@@ -88,13 +180,30 @@ available builds. Anything marked beta here remains beta.
   and the generic/native S3 path are stable. Cloudflare R2, Backblaze B2, Wasabi,
   self-hosted S3 presets, Nextcloud, generic WebDAV, and SFTP are beta until their
   real-service compatibility matrices and independent deployments are broader.
+- ZIP archives upload in a single request, so a lost connection means sending the
+  archive again. Model and G-code uploads [continue where they were](artifact-uploads.md#interrupted-connections).
+- WebDAV uploads can run in parallel. PrintStash coordinates the final `MOVE`
+  for the same destination URL across processes that share the vault's lock
+  directory. SQLite uses the database directory. PostgreSQL uses the staging
+  directory. Keep that directory writable and use a filesystem that supports
+  file locks. Up to 256 lock files are reused, so unrelated destinations can
+  occasionally wait for one another. Other installations, alternate URLs for
+  the same resource and external clients rely on the server enforcing
+  `Overwrite: F` atomically.
 - Library-source discovery supports mounted folders plus OpenDAL-backed S3,
   WebDAV and Google Drive. SFTP shares the same connection/source layer but uses
   AsyncSSH to preserve pinned-host-key and exclusive-create guarantees.
   Automated contracts run against SeaweedFS, Nextcloud and OpenSSH, but
   that is protocol evidence rather than certification of every Unraid,
-  Synology, TrueNAS, OpenMediaVault, QNAP, CasaOS or Proxmox release. Remote
-  sources are read-only; only mounted sources may use create-only write-back.
+  Synology, TrueNAS, OpenMediaVault, QNAP, CasaOS or Proxmox release. Every
+  source is read-only by default and new files of its Models go to the vault;
+  only a mounted source can switch on create-only write-back, which writes a root
+  marker into its folder.
+- A scan that finds every indexed file missing, or more than
+  `min(25, max(5, indexed ÷ 100))`, removes nothing until an administrator
+  approves that exact number. Moves are recognised only when the same bytes
+  (size and SHA-256) appear at a new path in the same scan; a file edited and
+  moved at once is removed and indexed again.
 - Remote backup profiles can replicate every locally committed archive to S3,
   WebDAV, SFTP or Google Drive. Restore revalidates the durable provider identity
   and archive hash. Google Drive is beta and cannot prove an immutable delete,
@@ -114,13 +223,11 @@ available builds. Anything marked beta here remains beta.
   snapshots, not a requirement for the built-in flow. The capability API reports
   support for both database backends. Files indexed in place from external
   Library sources remain outside PrintStash backups and need separate protection.
-- One API process per vault. Do not pass `--workers` greater than one or run
-  multiple API replicas against the same vault: rate limits, session
-  coordination and printer/folder supervisors are deliberately process-local.
-  Startup claims a vault lock and fails fast if another API process is already
-  active. Background work can be spread over `python -m app.worker` processes,
-  but only on PostgreSQL with one volume every process mounts (staged uploads
-  live on local disk); SQLite supports a single process.
+- SQLite and the default all-in-one deployment use one process per vault.
+  Shared deployments require PostgreSQL and a common filesystem with reliable
+  file locks, even with S3. See [Stateless backend](deployment.md#stateless-backend).
+  Vault accounts share a workspace. Independent customer isolation requires
+  separate vaults.
 - Realtime notices (a thumbnail landing, a Job finishing) are best effort. A
   dropped notice is recovered by the page's periodic refresh or on reconnect,
   not immediately.
@@ -182,32 +289,43 @@ available builds. Anything marked beta here remains beta.
 
 ## Data And Metadata
 
-- In Unreleased, sliced Bambu Studio and OrcaSlicer 3MF exports can be browsed one G-code plate
+- Since 0.16.0, sliced Bambu Studio and OrcaSlicer 3MF exports can be browsed one G-code plate
   at a time in Model detail. Discovery is limited to 64 canonical
   `Metadata/plate_<N>.gcode` members and the configured 3MF preview limits.
   It does not require source meshes or a saved plate layout. Unsliced projects
   have no toolpath to preview. Explicit `.gcode.3mf` files are Revisions, and
   the Send dialog separately selects the plate to send, queue or batch.
   A single sliced plate is selected automatically; multiple plates require a choice.
-  Bambu LAN sends the archive and selected plate. Other providers receive the extracted toolpath. PrintStash does not set per-print AMS mappings.
+  Bambu LAN sends the archive and selected plate. Other providers receive the extracted toolpath. Supported Bambu configurations offer [explicit AMS feed assignments](provider-support.md#assign-feeds-to-a-sliced-plate). Existing sliced Revisions show unknown per-plate filament requirements until metadata regeneration finishes.
   Multi-plate revision-wide estimates and material requirements are left unknown
   because the plates can use different settings; single-plate metadata is parsed.
+- Unsliced Bambu Studio, OrcaSlicer and Creality Print projects show one plate at a
+  time in 3D only when the build confirms which objects are on each plate.
+  Otherwise Model detail shows the slicer's saved previews as not verified.
 
-- Libraries of up to 25,000 collections and 100,000 Models are supported and
-  tested nightly at that size. Larger libraries work, but the collection
-  sidebar still loads the whole tree at once; beyond this size it slows
-  roughly in proportion.
+- Libraries of up to 25,000 collections and 100,000 Models are supported.
+  The Deep CI scale suite times the library reads at that size on a generated
+  SQLite library; it is started by hand, not on every change, and does not
+  measure imports, source scans, thumbnails or browser rendering. Larger
+  libraries are not tested. The collection sidebar loads one level at a time,
+  in pages. `GET /api/v1/collections` is deprecated and still returns the
+  whole tree; API clients should use `GET /api/v1/collections/children`.
+- **Select all matching items** selects up to 250,000 items at once. A larger
+  view asks you to narrow the search or the filters.
 - Metadata extraction is best for common G-code emitted by OrcaSlicer,
   PrusaSlicer, Bambu Studio, Cura, and Klipper/Orca-style profiles.
 - Slicer metadata comments vary by slicer and profile; missing fields are
   expected and should be reported with safe sample files.
-- Externally-started Bambu jobs preserve only fields supplied by printer MQTT.
+- Bambu LAN and PrusaLink can contribute [slicer estimates](statistics.md#reading-counts-costs-and-missing-values)
+  for completed jobs when the data is available at completion. PrintStash
+  does not recalculate these totals when metadata arrives later.
+- Externally-started Bambu jobs preserve the identity supplied by printer MQTT.
   Exact G-code/project recovery is best-effort while the FTPS cache entry is
   available; cloud-only, evicted, or ambiguous jobs remain metadata-only.
 - Metadata export is intentionally metadata-only. It does not include raw
   STL/3MF/G-code blobs, secrets, API keys, or printer credentials.
 - Full backup/restore is available separately for moving or recovering an
-  install.
+  install. The new install must use the same storage location as the old one.
 - Full backups include the database and PrintStash-managed primary/thumbnail
   objects. Files referenced through a Library source remain at their external
   paths and must be backed up separately by the operator.
@@ -238,12 +356,25 @@ available builds. Anything marked beta here remains beta.
   models and preview images for review, and again when the selection is
   imported, so staging briefly needs room for those files uncompressed.
   Encrypted archives, links inside archives and multi-volume archives are not
-  read. A TAR archive must not unpack to more than the archive size limit
+  read. Archives inside the upload open as folders of the same review, up to
+  `VAULT_MAX_ARCHIVE_LAYERS` layers (3 by default, the upload being the first);
+  an inner archive that is encrypted, damaged, deeper, over a limit or in
+  another format is listed as not opened, with its reason, and its files
+  cannot be selected. The archive limits count every opened layer together,
+  and an opened inner archive briefly needs room in staging twice while the
+  review is assembled.
+  A TAR archive must not unpack to more than the archive size limit
   (`VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB`) in total, counting files that are not
   models; sparse members, member types other than files, folders, links and
   devices, and names that are not UTF-8 are refused. Compressed RAR members need `bsdtar`, which the container image
   includes; uncompressed members are read without it. Browser captures and
   Pending Imports accept ZIP only.
+- A Library source that indexes the models inside its archives reads each
+  archive again whenever its size or modification time changes, and opening
+  one of its models extracts that model from the archive each time. On a remote
+  source both download the whole archive first, and an archive over 2 GiB is
+  skipped. Multi-volume archives and links inside archives are not read. A model
+  trashed from such an archive stays out until the archive itself changes.
 - The G-code toolpath viewer is a browser-side visualization aid. It is not a
   slicer-grade simulator and does not validate firmware-specific macros,
   acceleration, pressure advance, or printer safety. Previews retain all printable
@@ -254,18 +385,46 @@ available builds. Anything marked beta here remains beta.
 
 ## Notifications
 
-- Notifications are opt-in, off by default, and superuser-managed.
-- Channels cover print completed/failed/cancelled and printer-offline events,
-  delivered to generic webhooks, Discord, Telegram, or ntfy.
+- Notifications are opt-in, off by default, and superuser-managed. Saving the first
+  Telegram bot turns them on if no channel exists.
+- Channels cover printer, print, print request, storage and Statistics events,
+  delivered to generic webhooks, Discord, Telegram, ntfy, Bark, WeCom, Feishu
+  or DingTalk. Bark, Feishu and DingTalk receive no photos. Bark and the WeCom,
+  Feishu and DingTalk robots have not been checked against the real services.
+- The Telegram bot answers buttons and commands only while PrintStash runs. A
+  message whose buttons are older than seven days no longer acts. It has been
+  tested with a real bot and emulated printers, not yet with a real printer.
+- In a private chat, only the last list or printer opened updates itself, once a
+  minute for an hour. In a group, messages stay as they were sent. The list names
+  20 printers, and the others open by name. With more than six, it shows the
+  cameras of the first four.
+- The bot's lists and charts need a current Telegram app. Its statistics count
+  days in UTC, and an installation without the Docker image needs a Chinese or
+  Japanese system font (WenQuanYi Micro Hei or Noto Sans CJK) to draw those scripts.
+- The Telegram bot cannot send files to a printer, start a print from the library
+  or silence itself for a while. Mute the chat in Telegram instead.
+- **Print again** in Telegram repeats the same file, plate, printer and filament
+  slots. A print that needs another choice has to be queued in PrintStash.
 - Channel secrets (webhook URLs, bot tokens, signing secrets) are encrypted at
   rest in the database, like the other configured secrets, and read APIs mask
   them. Keep your install on a trusted network.
 - Delivery is at-least-once: a retried or recovered send can arrive more than
   once, so receivers should de-duplicate on the `Idempotency-Key` header.
-- The dispatcher is built for the supported single-process deployment. Its
-  database claim remains defensive, but horizontal API scaling is not supported.
-- Message formatting is fixed (no per-channel templates), the event set is the
-  four above, and there is no separate "printer back online" event.
+- **Printer needs you** is sent when a print pauses without anybody pressing
+  Pause, when a bed waits to be released while another print is queued for that
+  printer, and when PrintStash puts a queued print on hold. Only Bambu Lab printers
+  say why they paused. On other printers, pausing on the printer's own screen also
+  sends it, and so can a Pause pressed in PrintStash when several API processes run.
+- Message formatting is fixed (no per-channel templates), and there is no
+  separate "printer back online" event.
+- A [finish photo](cameras.md#photo-when-a-print-ends) needs PrintStash to see
+  the print end. Cancelled prints get none, except when cancelled
+  once a Bambu Lab printer had begun to finish it. On Bambu models that do not
+  report the final filament unloading, such as the A1, the photo before the bed
+  moves has not been tried on a printer. Webhooks receive photo details, not the
+  image.
+- [Failure alerts](failure-alerts.md) recognize loose filament only. They can
+  miss a failure or be wrong, and need a lit, steady camera.
 - An auto-disabled channel is not re-enabled automatically and does not raise a
   separate alert — check Settings → Notifications if alerts go quiet.
 
@@ -320,6 +479,8 @@ available builds. Anything marked beta here remains beta.
   while the extension can transfer selected individual files from an active
   page. Cults credentials provide metadata only and do not enable
   automatic file acquisition.
+- Capture from makerworld.com.cn follows the international site's pages and has
+  not been checked against the live Chinese site.
 - Browser staging is temporary. A review item whose staged browser upload is no
   longer available fails with `staging_expired` and must be captured again.
 - URL captures are limited to supported providers, direct files, and safe
@@ -341,10 +502,20 @@ available builds. Anything marked beta here remains beta.
 - Automatic dispatch requires a provider that advertises both upload and start
   capabilities. Status/control-only integrations remain visible but are not
   eligible routing targets.
-- Maintenance windows are one-off. Recurring maintenance, deadlines,
+- Maintenance windows are one-off. [Care intervals](printer-maintenance.md) count
+  print hours and are the same on every printer; a care that is due does not plan a
+  window, stop jobs or send a notification. Recurring maintenance, deadlines,
   dependency graphs, production orders, and automatic print-failure recovery
   are not implemented.
-- Soft drain blocks new dispatches but deliberately never pauses or cancels an
+- Parts queued from a Multipart build start as soon as possible. The
+  [cheapest start](scheduled-start.md) of a batch is worked out for its first
+  copy. While a job waits for its hour, the printer can take a later job.
+- [Ready to print](ready-to-print.md) compares remaining filament only for spools
+  tracked in Spoolman.
+- [Slicer uploads](slicers.md): Bambu Studio replaces spaces in names, so a source
+  file with spaces is not recognized. PrusaSlicer needs **Label objects** and cuts
+  names at 60 characters. Cura shows its own text for a refused upload.
+- **Stop new jobs** blocks new dispatches but deliberately never pauses or cancels an
   active print.
 - The default dispatcher uses the local database and asyncio. No Redis or
   external queue is required; horizontal multi-node scheduling is not a 0.11
@@ -359,12 +530,15 @@ available builds. Anything marked beta here remains beta.
 
 ## Auth And Platform
 
+- Changing `VAULT_JWT_SECRET` breaks saved links to a Model inside a
+  [shared collection](sharing.md). The collection link keeps working. Full
+  backups keep print requests deleted since.
 - Printer roles are ordered: `view`, `print`, `control`, and `admin`. Grants are
   per user and printer; group-wide grants, custom capability sets, time-limited
   grants, and OIDC group-to-printer mapping are not implemented. API keys use
   their owning user's current grants.
 
-- OIDC is optional and configured under Settings → SSO or with environment
+- OIDC is optional and configured under Settings → Single sign-on or with environment
   variables. Saved client secrets are encrypted at rest. Local login remains
   available; PrintStash does not synchronize IdP passwords or provide an IdP.
 - JIT provisioning maps only configured group names to superuser access. It does
@@ -390,17 +564,28 @@ available builds. Anything marked beta here remains beta.
 
 - Material comparison trims whitespace and ignores case, but deliberately does
   not guess aliases such as `PLA+` and `PLA`.
+- Bambu print stages, faults, AMS readings and RTSP cameras follow what others
+  have documented and have not been tried on hardware. The message log lives in
+  memory and starts empty after a restart.
 - Bambu AMS state depends on the fields exposed by the installed firmware.
   Moonraker's active Spoolman spool is tracked configuration, not physical
   detection. Other providers require manual feed state.
+- On Bambu Lab printers, Spoolman write-back deducts
+  [the slicer's weight](provider-support.md#bambu-lab-printers), not a measurement. When the AMS
+  changes to a backup tray, you have to say which spool was in it. This was
+  tested on an emulator only.
+- On other printers, automatic write-back needs a live, identified Moonraker run.
+  Reconnects, incomplete controller information or a lost response may require
+  [manual reconciliation](provider-support.md#review-a-consumption-record).
 - Color differences are advisory. PrintStash does not slice files, purchase
-  material, or account for consumption across multiple spools in one print.
+  material, or account for consumption across multiple spools in one print,
+  except on Bambu Lab printers.
 - A multi-material G-code needs a distinct loaded feed per material it uses.
   On a printer whose feeds share one tool (a Bambu AMS) any feed will do, so
-  two PLA requirements need two PLA feeds. PrintStash does not choose which
-  tray feeds which slicer filament; the printer applies its own mapping. On a
-  printer reporting several tools, a G-code naming a tool the printer does not
-  report remains `unknown` rather than being declared compatible or mismatched.
+  two PLA requirements need two PLA feeds in the compatibility preview.
+  PrintStash revalidates explicit Bambu assignments against the live tray
+  report before the start. On a printer reporting several tools, a G-code
+  naming a tool the printer does not report remains `unknown`.
 
 ## Storage preset evidence
 
@@ -445,6 +630,13 @@ remains downloadable. CTB files without an embedded preview have no thumbnail.
 
 Other resin formats, spreadsheets and Word documents can be stored in collection
 Documents and downloaded unchanged. Their contents do not have an in-app preview.
+
+## Video Documents
+
+The attachment viewer can play MP4, M4V, WebM, MOV, and OGV files when the
+browser supports the file's codecs. The viewer downloads the protected file
+before playback, so large videos may take longer to open. Use Download when
+the browser cannot play a file.
 
 ## Multi-angle Model previews
 

@@ -17,8 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    import subprocess
-
+    from app.modules.media.worker_launch import Worker
     from app.runtime.native_admission import NativePermit
 
 RESOURCE_EXIT = 72
@@ -101,9 +100,7 @@ def launch_resources(permit: NativePermit) -> LaunchResources:
     return LaunchResources(tuple(descriptors), environment)
 
 
-def terminate_worker(
-    process: subprocess.Popen[bytes], lifecycle: WorkerLifecycle
-) -> None:
+def terminate_worker(process: Worker, lifecycle: WorkerLifecycle) -> None:
     """Guarded roots leave their sentinel alive to drain native descendants.
 
     Native application code can only start after the bootstrap handshake. A root

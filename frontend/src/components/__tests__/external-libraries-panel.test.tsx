@@ -29,6 +29,7 @@ import {
   ExternalLibrariesPanel,
   type ExternalLibrariesApi,
 } from "@/components/external-libraries-panel";
+import { setLocale, translate } from "@/lib/locale";
 import { ApiError } from "@/lib/errors";
 import { aJob as aSharedJob, aStorageConnection } from "@/test-support/factories";
 import { renderApp, json, memberSession } from "@/test-support/render";
@@ -76,7 +77,11 @@ function aVolume(over: Partial<ExternalLibrary> = {}): ExternalLibrary {
     binding_state: "bound",
     binding_reason: null,
     root_enrollable: false,
+    writeback_enabled: false,
+    pending_removal_count: null,
+    approved_removal_count: null,
     collection_mode: "mirror",
+    archive_mode: "ignore",
     target_collection_id: null,
     last_scanned_at: FROZEN_NOW,
     last_scan_status: "ok",
@@ -127,6 +132,9 @@ function stubApi(over: Partial<ExternalLibrariesApi> = {}): ExternalLibrariesApi
       .fn<(id: number) => Promise<JobAccepted>>()
       .mockResolvedValue({ job_id: "job-1", state: "queued", message: "queued" }),
     listConnections: vi.fn<ExternalLibrariesApi["listConnections"]>().mockResolvedValue([]),
+    approveRemovals: vi
+      .fn<ExternalLibrariesApi["approveRemovals"]>()
+      .mockResolvedValue({ job_id: "job-1", state: "queued", message: "queued" }),
     ...over,
   };
 }
@@ -151,6 +159,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale("en");
   vi.restoreAllMocks();
   taskCenter.resetTasksForNewSetup();
   vi.unstubAllGlobals();
@@ -597,6 +606,51 @@ describe("ExternalLibrariesPanel", () => {
       );
     });
 
+    it("switches a source to list its archive files", async () => {
+      const user = userEvent.setup();
+      const { api } = renderPanel();
+      await screen.findByText("NAS models");
+
+      await user.click(screen.getByRole("button", { name: "Edit source" }));
+      const dialog = await screen.findByRole("dialog");
+      await user.selectOptions(
+        within(dialog).getByRole("combobox", { name: "Archive files" }),
+        "list",
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(api.update).toHaveBeenCalledWith(
+          7,
+          { archive_mode: "list" },
+          expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        ),
+      );
+    });
+
+    it("switches a source to index the models inside its archives", async () => {
+      const user = userEvent.setup();
+      const { api } = renderPanel();
+      await screen.findByText("NAS models");
+
+      await user.click(screen.getByRole("button", { name: "Edit source" }));
+      const dialog = await screen.findByRole("dialog");
+      await user.selectOptions(
+        within(dialog).getByRole("combobox", { name: "Archive files" }),
+        "index",
+      );
+      expect(within(dialog).getByText(/are indexed where they lie/)).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() =>
+        expect(api.update).toHaveBeenCalledWith(
+          7,
+          { archive_mode: "index" },
+          expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        ),
+      );
+    });
+
     it("sends nothing when saved without a change", async () => {
       const user = userEvent.setup();
       const { api } = renderPanel();
@@ -626,7 +680,7 @@ describe("ExternalLibrariesPanel", () => {
     it("explains how to add the first source", async () => {
       renderPanel({ list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([]) });
 
-      expect(await screen.findByText("No library sources yet")).toBeInTheDocument();
+      expect(await screen.findByText(/No library sources yet/)).toBeInTheDocument();
       expect(screen.getByText(/mounted folder or connect remote storage/)).toBeInTheDocument();
     });
 
@@ -640,10 +694,109 @@ describe("ExternalLibrariesPanel", () => {
       expect(await screen.findByText(/^· paused$/)).toBeInTheDocument();
     });
 
-    it("explains that a legacy root needs proof before recovery", async () => {
+    it("says when a source lists its archive files", async () => {
+      renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValue([aVolume({ archive_mode: "list" })]),
+      });
+
+      expect(await screen.findByText(/Lists archives/)).toBeInTheDocument();
+    });
+
+    it("counts the archives the last scan listed", async () => {
       renderPanel({
         list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([
           aVolume({
+            archive_mode: "list",
+            last_scan_status: "ok",
+            last_scan_summary: aSummary({ archives: 4 }),
+          }),
+        ]),
+      });
+
+      expect(await screen.findByText(/· 4 archives listed/)).toBeInTheDocument();
+    });
+
+    it("says when a source indexes its archives", async () => {
+      renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValue([aVolume({ archive_mode: "index" })]),
+      });
+
+      expect(await screen.findByText(/Indexes archives/)).toBeInTheDocument();
+    });
+
+    it("reports what the last scan could not open inside archives", async () => {
+      renderPanel({
+        list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([
+          aVolume({
+            archive_mode: "index",
+            last_scan_status: "ok",
+            last_scan_summary: aSummary({
+              archive_skips: { encrypted: 2, layer_limit: 1 },
+              archive_skip_sample: ["kit.zip/locked.7z: encrypted"],
+            }),
+          }),
+        ]),
+      });
+
+      expect(await screen.findByText("3 parts of archives were not indexed")).toBeInTheDocument();
+      expect(
+        screen.getByText("Password-protected: 2 · Inside too many archives: 1"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("kit.zip/locked.7z: encrypted")).toBeInTheDocument();
+      expect(screen.getByText("and 2 more")).toBeInTheDocument();
+    });
+
+    it("says nothing about archives when the last scan skipped no part", async () => {
+      renderPanel({
+        list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([
+          aVolume({
+            archive_mode: "index",
+            last_scan_status: "ok",
+            last_scan_summary: aSummary({ archive_skips: {} }),
+          }),
+        ]),
+      });
+
+      await screen.findByText(/Indexes archives/);
+      expect(screen.queryByText(/parts of archives were not indexed/)).toBeNull();
+    });
+
+    it("labels a mounted source read-only by default", async () => {
+      renderPanel();
+
+      expect(await screen.findByText(/^Read-only · Mirrors subfolders/)).toBeInTheDocument();
+      expect(await screen.findByRole("switch", { name: "Write-back" })).not.toBeChecked();
+    });
+
+    it("shows a missing read-only folder without offering enrollment", async () => {
+      // A read-only source carries no marker; nothing can be enrolled, and
+      // nothing is removed while the folder is away.
+      renderPanel({
+        list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([
+          aVolume({
+            binding_state: "missing",
+            binding_reason: "root_path_missing",
+            root_enrollable: false,
+            watch_active: false,
+          }),
+        ]),
+      });
+
+      expect(await screen.findByText("Folder unavailable")).toBeInTheDocument();
+      expect(await screen.findByText(/nothing is removed from the catalog/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Review and enroll" })).toBeNull();
+      expect(await screen.findByRole("button", { name: /Scan now/ })).toBeDisabled();
+    });
+
+    it("explains that a write-back root without a marker needs enrollment", async () => {
+      renderPanel({
+        list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([
+          aVolume({
+            writeback_enabled: true,
             binding_state: "unbound",
             binding_reason: "legacy_library_requires_explicit_enrollment",
             root_enrollable: true,
@@ -652,19 +805,20 @@ describe("ExternalLibrariesPanel", () => {
         ]),
       });
 
-      expect(await screen.findByText("Needs enrollment")).toBeInTheDocument();
+      expect(await screen.findByText("Write-back needs enrollment")).toBeInTheDocument();
       expect(
-        await screen.findByText(/Scans, watching, and writeback stay paused/),
+        await screen.findByText(/Scans, watching, and write-back stay paused/),
       ).toBeInTheDocument();
       expect(await screen.findByRole("button", { name: "Review and enroll" })).toBeVisible();
     });
 
-    it("shows a missing root as recovery without offering unsafe controls", async () => {
+    it("shows a missing write-back marker as recovery without offering unsafe controls", async () => {
       renderPanel({
         list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([
           aVolume({
+            writeback_enabled: true,
             binding_state: "missing",
-            binding_reason: "root_path_missing",
+            binding_reason: "root_marker_missing",
             root_enrollable: true,
             watch_active: false,
           }),
@@ -680,6 +834,7 @@ describe("ExternalLibrariesPanel", () => {
       renderPanel({
         list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([
           aVolume({
+            writeback_enabled: true,
             binding_state: "mismatch",
             binding_reason: "root_marker_conflict",
             root_enrollable: false,
@@ -689,6 +844,7 @@ describe("ExternalLibrariesPanel", () => {
       });
 
       expect(await screen.findByText("Root binding blocked")).toBeInTheDocument();
+      expect(await screen.findByText(/switch write-back off to index it/)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Review and enroll" })).toBeNull();
       expect(await screen.findByRole("button", { name: /Scan now/ })).toBeDisabled();
     });
@@ -706,24 +862,24 @@ describe("ExternalLibrariesPanel", () => {
     });
   });
 
-  describe("root enrollment", () => {
-    it("confirms the exact displayed root path before enrolling", async () => {
+  describe("switching write-back", () => {
+    it("confirms the exact root path before switching write-back on", async () => {
       const user = userEvent.setup();
       const { api } = renderPanel({
         list: vi
           .fn<() => Promise<ExternalLibrary[]>>()
-          .mockResolvedValue([
-            aVolume({ binding_state: "unbound", root_enrollable: true, watch_active: false }),
-          ]),
+          .mockResolvedValue([aVolume({ root_enrollable: true })]),
       });
       await screen.findByText("NAS models");
 
-      await user.click(screen.getByRole("button", { name: "Review and enroll" }));
+      await user.click(screen.getByRole("switch", { name: "Write-back" }));
 
+      const dialog = await screen.findByRole("dialog", { name: "Switch write-back on?" });
       expect(
-        await screen.findByText(/exact mounted path belongs to this PrintStash installation/),
-      ).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "Enroll root" }));
+        within(dialog).getByText(/saved in the “NAS models” folder instead of the vault/),
+      ).toBeVisible();
+      expect(api.enroll).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole("button", { name: "Switch write-back on" }));
 
       await waitFor(() =>
         expect(api.enroll).toHaveBeenCalledWith(
@@ -734,43 +890,239 @@ describe("ExternalLibrariesPanel", () => {
       );
     });
 
-    it("reports successful enrollment with rescan guidance", async () => {
+    it("reports that new revisions go into the folder", async () => {
       const user = userEvent.setup();
       const { api } = renderPanel({
         list: vi
           .fn<() => Promise<ExternalLibrary[]>>()
-          .mockResolvedValue([aVolume({ binding_state: "unbound", root_enrollable: true })]),
+          .mockResolvedValue([aVolume({ root_enrollable: true })]),
+        enroll: vi
+          .fn<(id: number, body: { confirm_root_path: string }) => Promise<ExternalLibrary>>()
+          .mockResolvedValue(aVolume({ writeback_enabled: true, edit_version: 2 })),
       });
-      await screen.findByRole("button", { name: "Review and enroll" });
+      await screen.findByText("NAS models");
 
-      await user.click(screen.getByRole("button", { name: "Review and enroll" }));
-      await user.click(await screen.findByRole("button", { name: "Enroll root" }));
+      await user.click(screen.getByRole("switch", { name: "Write-back" }));
+      await user.click(await screen.findByRole("button", { name: "Switch write-back on" }));
 
-      expect(await screen.findByText("Root verified. Rescan to resume indexing.")).toBeVisible();
+      expect(
+        await screen.findByText(
+          'Write-back is on for "NAS models". New revisions are saved into its folder.',
+        ),
+      ).toBeVisible();
+      expect(await screen.findByRole("switch", { name: "Write-back" })).toBeChecked();
       expect(api.list).toHaveBeenCalledTimes(1);
     });
 
-    it("surfaces an enrollment refusal", async () => {
+    it("explains the writable folder requirement when switching on fails", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValue([aVolume({ root_enrollable: true })]),
+        enroll: vi
+          .fn<(id: number, body: { confirm_root_path: string }) => Promise<ExternalLibrary>>()
+          .mockRejectedValue(new ApiError(409, "root_marker_unwritable", "")),
+      });
+      await screen.findByText("NAS models");
+
+      await user.click(screen.getByRole("switch", { name: "Write-back" }));
+      await user.click(await screen.findByRole("button", { name: "Switch write-back on" }));
+
+      expect(
+        (await screen.findAllByText(/must be writable to switch write-back on/)).length,
+      ).toBeGreaterThan(0);
+    });
+
+    it("re-enrolls a write-back root whose marker went missing", async () => {
       const user = userEvent.setup();
       const { api } = renderPanel({
         list: vi
           .fn<() => Promise<ExternalLibrary[]>>()
-          .mockResolvedValue([aVolume({ binding_state: "missing", root_enrollable: true })]),
+          .mockResolvedValue([
+            aVolume({ writeback_enabled: true, binding_state: "missing", root_enrollable: true }),
+          ]),
         enroll: vi
           .fn<(id: number, body: { confirm_root_path: string }) => Promise<ExternalLibrary>>()
           .mockRejectedValue(new Error("root_marker_conflict")),
       });
-      await screen.findByRole("button", { name: "Review and enroll" });
 
-      await user.click(screen.getByRole("button", { name: "Review and enroll" }));
-      await user.click(await screen.findByRole("button", { name: "Enroll root" }));
+      await user.click(await screen.findByRole("button", { name: "Review and enroll" }));
+      await user.click(await screen.findByRole("button", { name: "Switch write-back on" }));
 
       expect(
         await screen.findByText(
           "The library root belongs to another installation. Verify its location before enrolling it.",
         ),
       ).toBeVisible();
-      expect(api.list).toHaveBeenCalledTimes(1);
+      expect(api.enroll).toHaveBeenCalledTimes(1);
+    });
+
+    it("switches write-back off without a confirmation", async () => {
+      // Off is the safe direction: nothing is written into the folder.
+      const user = userEvent.setup();
+      const { api } = renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValue([aVolume({ writeback_enabled: true })]),
+        update: vi
+          .fn<(id: number, body: ExternalLibraryUpdate) => Promise<ExternalLibrary>>()
+          .mockResolvedValue(aVolume({ writeback_enabled: false, edit_version: 2 })),
+      });
+      await screen.findByText("NAS models");
+
+      await user.click(screen.getByRole("switch", { name: "Write-back" }));
+
+      await waitFor(() =>
+        expect(api.update).toHaveBeenCalledWith(
+          7,
+          { writeback_enabled: false },
+          expect.objectContaining({ base: expect.anything() }),
+        ),
+      );
+      expect(
+        await screen.findByText(
+          '"NAS models" is read-only. New revisions of its models are saved to the vault.',
+        ),
+      ).toBeVisible();
+      expect(api.enroll).not.toHaveBeenCalled();
+    });
+
+    it("keeps write-back off for a folder it cannot enroll", async () => {
+      renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValue([aVolume({ root_enrollable: false })]),
+      });
+
+      expect(await screen.findByRole("switch", { name: "Write-back" })).toBeDisabled();
+    });
+
+    it("offers no write-back for a remote source", async () => {
+      renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValue([aVolume({ source_kind: "s3", connection_id: 3 })]),
+      });
+
+      await screen.findByText("NAS models");
+      expect(screen.queryByRole("switch", { name: "Write-back" })).toBeNull();
+    });
+  });
+
+  describe("files a scan found missing", () => {
+    function blocked(over: Partial<ExternalLibrary> = {}) {
+      return aVolume({
+        pending_removal_count: 30,
+        last_scan_status: "error",
+        last_scan_summary: aSummary({
+          error: "mass_removal_blocked",
+          aborted: true,
+          pending_removals: 30,
+          missing_sample: ["prints/a.stl", "prints/b.stl"],
+        }),
+        ...over,
+      });
+    }
+
+    it("shows how many files a blocked scan proposes to remove", async () => {
+      renderPanel({
+        list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([blocked()]),
+      });
+
+      expect(await screen.findByText("30 indexed files are missing")).toBeInTheDocument();
+      expect(screen.getByText("prints/a.stl")).toBeInTheDocument();
+      expect(screen.getByText("and 28 more")).toBeInTheDocument();
+      expect(screen.getByText(/Nothing was removed/)).toBeInTheDocument();
+      expect(screen.queryByText("mass_removal_blocked")).toBeNull();
+    });
+
+    it("approves exactly the proposed number of removals", async () => {
+      const user = userEvent.setup();
+      const approveRemovals = vi
+        .fn<ExternalLibrariesApi["approveRemovals"]>()
+        .mockResolvedValue({ job_id: "job-1", state: "queued", message: "queued" });
+      const { api } = renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValueOnce([blocked()])
+          .mockResolvedValue([aVolume()]),
+        approveRemovals,
+      });
+
+      await user.click(await screen.findByRole("button", { name: "Review removals" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Remove 30 missing files from the catalog?",
+      });
+      expect(within(dialog).getByText(/nothing in the folder is touched/)).toBeVisible();
+      await user.click(within(dialog).getByRole("button", { name: "Approve and scan" }));
+
+      await waitFor(() =>
+        expect(approveRemovals).toHaveBeenCalledWith(
+          7,
+          30,
+          expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        ),
+      );
+      expect(
+        await screen.findByText('Removed 30 missing files from "NAS models".'),
+      ).toBeInTheDocument();
+      expect(api.scan).not.toHaveBeenCalled();
+    });
+
+    it("relocalizes the scan title after approving removals", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        list: vi
+          .fn<ExternalLibrariesApi["list"]>()
+          .mockResolvedValueOnce([blocked()])
+          .mockResolvedValue([aVolume()]),
+      });
+      await user.click(await screen.findByRole("button", { name: "Review removals" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Remove 30 missing files from the catalog?",
+      });
+      await user.click(within(dialog).getByRole("button", { name: "Approve and scan" }));
+      await screen.findByText('Removed 30 missing files from "NAS models".');
+
+      act(() => setLocale("es"));
+
+      expect(taskCenter.taskTitle(taskCenter.listTasks()[0])).toBe(
+        translate("es", "Scan {value1}", { value1: "NAS models" }),
+      );
+    });
+
+    it("does not approve anything until confirmed", async () => {
+      const user = userEvent.setup();
+      const approveRemovals = vi.fn<ExternalLibrariesApi["approveRemovals"]>();
+      renderPanel({
+        list: vi.fn<() => Promise<ExternalLibrary[]>>().mockResolvedValue([blocked()]),
+        approveRemovals,
+      });
+
+      await user.click(await screen.findByRole("button", { name: "Review removals" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Remove 30 missing files from the catalog?",
+      });
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+      expect(approveRemovals).not.toHaveBeenCalled();
+    });
+
+    it("reports a scan the guard stopped instead of calling it complete", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValueOnce([aVolume()])
+          .mockResolvedValue([blocked()]),
+      });
+      await screen.findByText("NAS models");
+
+      await user.click(screen.getByRole("button", { name: /Scan now/ }));
+
+      expect(await screen.findByText('Scan stopped for "NAS models".')).toBeInTheDocument();
+      expect(screen.queryByText(/Scan complete for/)).toBeNull();
     });
   });
 
@@ -861,6 +1213,16 @@ describe("ExternalLibrariesPanel", () => {
       expect(await screen.findByText(/\+3 added · 1 updated · 0 removed/)).toBeInTheDocument();
     });
 
+    it("counts files that moved inside the source", async () => {
+      renderPanel({
+        list: vi
+          .fn<() => Promise<ExternalLibrary[]>>()
+          .mockResolvedValue([aVolume({ last_scan_summary: aSummary({ moved: 2 }) })]),
+      });
+
+      expect(await screen.findByText(/0 removed · 2 moved/)).toBeInTheDocument();
+    });
+
     it("warns when a finished scan still failed on some files", async () => {
       // "partial" is terminal like "ok"; without this the green count hides
       // every file that never made it in.
@@ -913,6 +1275,23 @@ describe("ExternalLibrariesPanel", () => {
           7,
           expect.objectContaining({ signal: expect.any(AbortSignal) }),
         ),
+      );
+    });
+
+    it("relocalizes the scan task title with the original source name", async () => {
+      const user = userEvent.setup();
+      renderPanel({
+        list: vi
+          .fn<ExternalLibrariesApi["list"]>()
+          .mockResolvedValue([aVolume({ name: "Backups" })]),
+      });
+      await user.click(await screen.findByRole("button", { name: /Scan now/ }));
+      await screen.findByText('Scan complete for "Backups".');
+
+      act(() => setLocale("zh-CN"));
+
+      expect(taskCenter.taskTitle(taskCenter.listTasks()[0])).toBe(
+        translate("zh-CN", "Scan {value1}", { value1: "Backups" }),
       );
     });
 
@@ -1001,6 +1380,19 @@ describe("ExternalLibrariesPanel", () => {
       expect(api.create).not.toHaveBeenCalled();
     });
 
+    it("relocalizes a visible source validation error", async () => {
+      const user = userEvent.setup();
+      renderPanel();
+      const dialog = await openSourceForm();
+
+      await user.click(within(dialog).getByRole("button", { name: /Add source/ }));
+      expect(await screen.findByText("Enter a name for this source.")).toBeVisible();
+
+      act(() => setLocale("zh-CN"));
+
+      expect(screen.getByText(translate("zh-CN", "Enter a name for this source."))).toBeVisible();
+    });
+
     it("refuses a name with no folder", async () => {
       const user = userEvent.setup();
       const { api } = renderPanel();
@@ -1015,6 +1407,7 @@ describe("ExternalLibrariesPanel", () => {
       );
 
       expect(api.create).not.toHaveBeenCalled();
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter the folder path to scan.");
     });
 
     it("adds the folder the operator described", async () => {
@@ -1043,27 +1436,6 @@ describe("ExternalLibrariesPanel", () => {
           expect.objectContaining({ signal: expect.any(AbortSignal) }),
         ),
       );
-    });
-
-    it("explains the writable mount requirement after enrollment fails", async () => {
-      const user = userEvent.setup();
-      renderPanel({
-        create: vi
-          .fn<(body: ExternalLibraryCreate) => Promise<ExternalLibrary>>()
-          .mockRejectedValue(new ApiError(409, "root_marker_unwritable", "")),
-      });
-      await openSourceForm();
-      await screen.findByText("NAS models");
-      await user.type(screen.getByLabelText("Source name"), "Attic NAS");
-      await user.type(screen.getByLabelText("Mounted folder path"), "/mnt/attic");
-
-      await user.click(
-        within(screen.getByRole("dialog", { name: "Add a library source" })).getByRole("button", {
-          name: /Add source/,
-        }),
-      );
-
-      expect(await screen.findByText(/must be writable during enrollment/i)).toBeVisible();
     });
 
     it("adds a read-only remote S3 source through a reusable profile", async () => {
@@ -1261,7 +1633,7 @@ describe("ExternalLibrariesPanel", () => {
       });
 
       expect(await screen.findByRole("alert")).toHaveTextContent(/could not|unavailable/i);
-      expect(screen.queryByText("No library sources yet")).toBeNull();
+      expect(screen.queryByText(/No library sources yet/)).toBeNull();
       expect(screen.getByRole("button", { name: /Retry/i })).toBeEnabled();
     });
     it("recovers source reads without an empty-state claim", async () => {
@@ -1272,7 +1644,7 @@ describe("ExternalLibrariesPanel", () => {
           .mockResolvedValue([aVolume()]),
       });
       const retry = await screen.findByRole("button", { name: "Retry" });
-      expect(screen.queryByText("No library sources yet")).toBeNull();
+      expect(screen.queryByText(/No library sources yet/)).toBeNull();
 
       await userEvent.click(retry);
 

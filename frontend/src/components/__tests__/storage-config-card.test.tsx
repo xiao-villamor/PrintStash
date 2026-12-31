@@ -20,6 +20,7 @@
  * when nothing has moved.
  */
 
+import { setLocale, translate } from "@/lib/locale";
 import "@testing-library/jest-dom/vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -213,6 +214,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setLocale("en");
   vi.unstubAllGlobals();
 });
 
@@ -298,6 +300,67 @@ describe("StorageConfigCard", () => {
         ),
       ).toEqual({ role: "data", confirm: true, expected_path: "/data/files" });
       expect(await screen.findByText(/Storage root enrolled/i)).toBeVisible();
+    });
+
+    it("asks for the restart that a confirmed root still needs", async () => {
+      renderCard({
+        storageHealth: {
+          ok: true,
+          write_state: "restart_pending",
+          provider: "local",
+          tier: "unguarded",
+          diagnostics: { root_bindings: {} },
+        },
+      });
+
+      expect(await screen.findByText("Restart PrintStash to allow uploads")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Review and enroll" })).toBeNull();
+    });
+
+    it("reads the storage state again after a root is confirmed", async () => {
+      const app = renderCard({
+        storageHealth: {
+          ok: false,
+          provider: "local",
+          tier: "guarded",
+          diagnostics: { root_bindings: { data: "binding_missing" } },
+        },
+        routes: {
+          "POST /api/v1/config/storage-roots/enroll": json({
+            enrolled: true,
+            role: "data",
+            restart_required: true,
+          }),
+        },
+      });
+      app.client.setQueryData(["settings-system", "health"], {});
+      app.client.setQueryData(["storage", "write-state", 1], "roots_unconfirmed");
+
+      await userEvent.click(await screen.findByRole("button", { name: "Review and enroll" }));
+      await userEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
+      );
+      await screen.findByText(/Storage root enrolled/i);
+
+      const stale = (key: unknown[]) => app.client.getQueryState(key)?.isInvalidated;
+      expect(stale(["settings-system", "health"])).toBe(true);
+      expect(stale(["storage", "write-state", 1])).toBe(true);
+    });
+
+    it("asks to check the mount when a folder loses its marker while running", async () => {
+      renderCard({
+        storageHealth: {
+          ok: false,
+          write_state: "blocked",
+          provider: "local",
+          tier: "guarded",
+          diagnostics: { root_bindings: { data: "binding_missing" } },
+        },
+      });
+
+      expect(await screen.findByText("Storage root identity problem")).toBeVisible();
+      expect(screen.getByText(/binding_missing/)).toHaveTextContent("/data/files");
+      expect(screen.queryByRole("button", { name: "Review and enroll" })).toBeNull();
     });
 
     it("does not offer enrollment when the root binding mismatches", async () => {
@@ -403,7 +466,7 @@ describe("StorageConfigCard", () => {
 
       await user.type(screen.getByLabelText("Bucket"), "chosen-bucket");
 
-      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() =>
         expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
@@ -419,9 +482,29 @@ describe("StorageConfigCard", () => {
       await screen.findByDisplayValue("/data/files");
       await user.click(screen.getByRole("button", { name: "S3-compatible object storage" }));
       await user.click(screen.getByRole("button", { name: /Amazon S3/ }));
-      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
       expect(await screen.findByText("Bucket is required.")).toBeVisible();
       expect(requestsWithMethod("PUT")).toHaveLength(0);
+    });
+
+    it("relocalizes the required storage field error after submission", async () => {
+      const user = userEvent.setup();
+      renderCard();
+      await screen.findByDisplayValue("/data/files");
+      await user.click(screen.getByRole("button", { name: "S3-compatible object storage" }));
+      await user.click(screen.getByRole("button", { name: /Amazon S3/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("Bucket is required.")).toBeVisible();
+
+      act(() => setLocale("de"));
+
+      expect(
+        screen.getByText(
+          translate("de", "{field} is required.", {
+            field: translate("de", "Bucket"),
+          }),
+        ),
+      ).toBeVisible();
     });
 
     it("sends the paths the operator typed", async () => {
@@ -431,7 +514,7 @@ describe("StorageConfigCard", () => {
       await user.clear(dataDir);
       await user.type(dataDir, "/mnt/vault");
 
-      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() =>
         expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
@@ -455,7 +538,7 @@ describe("StorageConfigCard", () => {
       });
       await screen.findByDisplayValue("vault-prod");
 
-      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() =>
         expect(
@@ -478,7 +561,7 @@ describe("StorageConfigCard", () => {
       const key = await screen.findByPlaceholderText("Stored — leave blank to keep");
       await user.type(key, "not-a-real-key");
 
-      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() =>
         expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
@@ -503,7 +586,7 @@ describe("StorageConfigCard", () => {
       const hostKey = await screen.findByLabelText("Host key");
       await user.type(hostKey, "nas.example.test ssh-ed25519 AAAA");
 
-      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() =>
         expect(JSON.parse(requestsWithMethod("PUT").at(-1)?.body ?? "{}")).toMatchObject({
@@ -521,12 +604,12 @@ describe("StorageConfigCard", () => {
       renderCard();
       await screen.findByDisplayValue("/data/files");
 
-      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
 
       expect(await screen.findByText("Saved")).toBeInTheDocument();
     });
 
-    it("surfaces a configuration the server refused", async () => {
+    it("relocalizes a refused storage configuration", async () => {
       // A rejected storage change that reads as saved is how somebody restarts
       // into a vault pointed at a directory that does not exist.
       const user = userEvent.setup();
@@ -535,9 +618,32 @@ describe("StorageConfigCard", () => {
       });
       await screen.findByDisplayValue("/data/files");
 
-      await user.click(screen.getByRole("button", { name: /Save configuration/ }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
 
-      expect(await screen.findByText(/422/)).toBeInTheDocument();
+      const copy = "Cannot write to the data directory. Check filesystem permissions.";
+      expect(await screen.findByText(copy)).toBeVisible();
+
+      act(() => setLocale("zh-CN"));
+
+      expect(screen.getByText(translate("zh-CN", copy))).toBeVisible();
+    });
+
+    it("explains a save the damaged stored provider refused", async () => {
+      const user = userEvent.setup();
+      renderCard({
+        routes: {
+          "PUT /api/v1/config": json({ detail: "stored_provider_configuration_invalid" }, 422),
+        },
+      });
+      await screen.findByDisplayValue("/data/files");
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(
+        await screen.findByText(
+          "The saved storage settings are damaged, so PrintStash can't tell what this change would replace. The server log names the problem.",
+        ),
+      ).toBeVisible();
     });
   });
 
@@ -549,7 +655,7 @@ describe("StorageConfigCard", () => {
         await screen.findByText("Only an administrator can modify storage configuration."),
       ).toBeVisible();
       expect(screen.queryByText("Sign in to modify configuration.")).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /Save configuration/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     });
 
     it.each([403, 503])(
@@ -570,7 +676,7 @@ describe("StorageConfigCard", () => {
       renderCard({ auth: adminSession({ user: null }) });
 
       await screen.findByText("Sign in to modify configuration.");
-      expect(screen.queryByRole("button", { name: /Save configuration/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     });
 
     it("says why", async () => {
@@ -600,6 +706,16 @@ describe("StorageConfigCard", () => {
 });
 
 describe("Configured Vault migration entry", () => {
+  it("names the saved locations in the selected language", async () => {
+    renderCard({ migrationManaged: true });
+    await screen.findByText("Thumbnail directory");
+
+    act(() => setLocale("de"));
+
+    expect(screen.getByText(translate("de", "Thumbnail directory"))).toBeVisible();
+    expect(screen.queryByText("Thumbnail directory")).not.toBeInTheDocument();
+  });
+
   it("keeps the active provider tier visible when location changes require migration", async () => {
     renderCard({ migrationManaged: true, config: anS3Config() });
     const safety = (await screen.findByText("Storage safety", { selector: "dt" }))
@@ -615,9 +731,12 @@ describe("Configured Vault migration entry", () => {
     const safety = screen.getByText("Storage safety", { selector: "dt" }).nextElementSibling;
     expect(safety).toBeVisible();
     expect(safety).toHaveTextContent("Verified");
+    expect(safety?.firstElementChild).toHaveClass("text-success");
     expect(screen.getByText("/data/files")).toBeVisible();
     expect(screen.getByText("/data/thumbs")).toBeVisible();
-    expect(screen.queryByText("Verified on local filesystems with working hardlinks.")).toBeNull();
+    expect(
+      screen.queryByText("PrintStash can confirm that every file it saves here is complete."),
+    ).toBeNull();
   });
   it("shows configured local paths when the provider has no path overrides", async () => {
     renderCard({
@@ -664,7 +783,7 @@ describe("Configured Vault migration entry", () => {
   it("keeps managed location changes out of the direct configuration form", async () => {
     renderCard({ migrationManaged: true });
     expect(await screen.findByText("Local disk")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Save configuration" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Data directory")).not.toBeInTheDocument();
   });
   it("hides the current storage summary without an administrator session", async () => {
@@ -672,6 +791,22 @@ describe("Configured Vault migration entry", () => {
     await screen.findByText("Sign in to modify configuration.");
     expect(screen.queryByText("Local disk")).not.toBeInTheDocument();
     expect(screen.queryByText("Storage safety", { selector: "dt" })).not.toBeInTheDocument();
+  });
+  it("explains an unreadable stored provider instead of showing it as empty", async () => {
+    renderCard({
+      migrationManaged: true,
+      config: anS3Config({ storage_provider_config: {}, storage_provider_unreadable: true }),
+    });
+    const alert = (await screen.findByText("Saved storage settings can't be read")).closest(
+      "[role='alert']",
+    );
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent("won't guess their values or secrets");
+  });
+  it("shows no damaged-settings alert for a readable provider", async () => {
+    renderCard({ migrationManaged: true, config: anS3Config() });
+    expect(await screen.findByLabelText(/Access key/)).toBeVisible();
+    expect(screen.queryByText("Saved storage settings can't be read")).toBeNull();
   });
   it("keeps current credentials editable without exposing location fields", async () => {
     renderCard({ migrationManaged: true, config: anS3Config() });
@@ -704,7 +839,7 @@ describe("Storage configuration ownership", () => {
       routes: { "GET /api/v1/config": () => json({ detail: "unavailable" }, 503) },
     });
     expect(await screen.findByRole("alert")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Save configuration" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     app.route({ "GET /api/v1/config": () => json(aVaultConfig()) });
     await userEvent.click(screen.getByRole("button", { name: "Retry storage configuration" }));
     expect(await screen.findByDisplayValue("/data/files")).toBeVisible();
@@ -720,7 +855,7 @@ describe("Storage configuration ownership", () => {
     });
     const app = renderCard({ routes: { "PUT /api/v1/config": () => json(receipt) } });
     await screen.findByDisplayValue("/data/files");
-    await userEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved");
     expect(app.client.getQueryData(queryKeys.vaultConfig)).toEqual(receipt);
     expect(
@@ -769,7 +904,7 @@ describe("Storage configuration ownership", () => {
     const field = await screen.findByLabelText("Data directory");
     await userEvent.clear(field);
     await userEvent.type(field, "/draft/files");
-    await userEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
     const reviewed = await screen.findByRole("region", { name: "Latest saved version" });
     expect(within(reviewed).getByText("/remote/files")).toBeVisible();
@@ -808,7 +943,7 @@ describe("Storage configuration ownership", () => {
       },
     });
     await userEvent.type(await screen.findByLabelText("Data directory"), "-draft");
-    await userEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
     await userEvent.click(await screen.findByRole("button", { name: "Use latest version" }));
     expect(screen.getByLabelText("Data directory")).toHaveValue("/remote/files");
@@ -828,7 +963,7 @@ describe("Storage configuration ownership", () => {
         },
       });
       await userEvent.type(await screen.findByLabelText(/Access key/), "FakePrivateDraft");
-      await userEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
       await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
       await screen.findByRole("button", { name: "Retry storage configuration" });
       expect(
@@ -850,7 +985,7 @@ describe("Storage configuration ownership", () => {
       },
     });
     await userEvent.type(await screen.findByLabelText(/Access key/), "FakePrivateDraft");
-    await userEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await userEvent.click(await screen.findByRole("button", { name: "Review latest version" }));
     await act(async () => {
       clearLogin();
@@ -887,7 +1022,7 @@ describe("Storage configuration ownership", () => {
       ),
     );
     expect(screen.getByLabelText("Data directory")).toHaveValue("/draft/files");
-    await userEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("button", { name: "Review latest version" })).toBeVisible();
     expect(app.requestsWithMethod("PUT")).toHaveLength(1);
     expect(sent[0].get("If-Match")).toBe(`"vault-config-e${aVaultConfig().edit_epoch}-v1"`);
@@ -904,14 +1039,12 @@ describe("Storage configuration ownership", () => {
     });
     const input = await screen.findByLabelText(/Access key/);
     await userEvent.type(input, "test-old-secret");
-    await userEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(app.requestsWithMethod("PUT")).toHaveLength(1));
     await userEvent.clear(input);
     await userEvent.type(input, "test-new-secret");
     await act(async () => held.resolve(json(anS3Config({ edit_version: 2 }))));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Save configuration" })).toBeEnabled(),
-    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     expect(screen.getByLabelText(/Access key/)).toHaveValue("test-new-secret");
     const retryHeaders: Headers[] = [];
     app.route({
@@ -920,7 +1053,7 @@ describe("Storage configuration ownership", () => {
         return json(anS3Config({ edit_version: 3 }));
       },
     });
-    await userEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved");
     expect(retryHeaders[0].get("If-Match")).toBe(`"vault-config-e${anS3Config().edit_epoch}-v2"`);
   });
@@ -1008,9 +1141,9 @@ describe("Storage configuration ownership", () => {
       },
     );
     await screen.findByText("/data/files");
-    await userEvent.click(await screen.findByRole("button", { name: "Switch Vault storage" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Switch to the new place" }));
     await userEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Switch Vault storage" }),
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Switch to the new place" }),
     );
     expect(await screen.findByText("/active/files", { exact: true })).toBeVisible();
     expect(screen.queryByText("/data/files", { exact: true })).toBeNull();
@@ -1035,7 +1168,7 @@ describe("Storage configuration ownership", () => {
     );
     await userEvent.click(await screen.findByRole("button", { name: "Discard storage draft" }));
     expect(screen.getByLabelText("Data directory")).toHaveValue("/other/files");
-    await userEvent.click(screen.getByRole("button", { name: "Save configuration" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved");
     expect(JSON.parse(app.requestsWithMethod("PUT")[0].body).storage_provider_config.data_dir).toBe(
       "/other/files",
@@ -1061,7 +1194,9 @@ describe("Storage configuration ownership", () => {
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
     );
-    await screen.findByText("This request could not be completed. Try again.");
+    await screen.findByText(
+      "This request could not be completed. Try again. Error: storage_root_enrollment_failed",
+    );
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Enroll root" }),
     );

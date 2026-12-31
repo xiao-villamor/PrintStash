@@ -60,13 +60,108 @@ time limits. A small archive with too many placements can still be refused.
 
 See [compute settings](compute.md#settings) for the XML and memory budgets.
 
-## Sliced archives (Unreleased)
+## Compact 3MF downloads
+
+An STL or 3MF Artifact can be downloaded as a compact, canonical 3MF from the
+file's menu in a Model's **Files** tab, or with
+`GET /api/v1/files/{id}/canonical-3mf`. The original Artifact is not changed.
+
+The package holds only the placed geometry, read with the same limits and
+refusals as above:
+
+- one Core model part, in millimetres, whatever unit the source used;
+- one object per unique mesh, with the object type the source declared, and one
+  build item per placement with its composed transform, so a mesh placed many
+  times is stored once;
+- no slicer settings, plates, thumbnails, materials, metadata or unreferenced
+  parts, and no build items the source marked as not printable.
+
+STL has no units, so its coordinates are taken as millimetres. Equal positions
+share one vertex, and facets whose corners coincide (they enclose no area) are
+left out. A closed, consistently wound STL becomes a `model` object; any other
+STL becomes a `surface`. Binary STL coordinates are written as the shortest
+decimal that reads back to the same float32, so no precision is lost.
+
+Every part is Deflate-compressed and the output is deterministic: the same
+source always produces the same bytes. Shared vertices and compression usually
+make the package a fraction of an STL's size.
+
+The first request records the demand and answers `202` while a background Job
+converts the file in a supervised worker; later requests return the package.
+A file the writer cannot read answers `422` with its reason, as the viewer STL
+does, and is not converted again until it is retried from the file's
+processing status. Like 3D previews, downloads follow the mesh processing
+setting (`derivatives_mesh_enabled`): while it is off, a package that is not
+ready yet answers `409`.
+
+The writer is the `printstash-3mf` crate, built into the image's native
+module. A server built from source without that module answers `501`
+(`canonical_3mf_unavailable`).
+
+## Converting slicer projects
+
+In **Files**, choose **Download for Bambu Studio** or **Download for OrcaSlicer**.
+Choosing the other slicer in **Open in slicer** uses the same conversion. In both
+places PrintStash prepares a separate file and shows a conversion report. Review
+and acknowledge any lost or unverified properties before continuing. The filename
+says **Converted for** the target slicer. You can always download the original.
+
+| Source version | Destination version | Fidelity | Evidence and limits |
+| --- | --- | --- | --- |
+| OrcaSlicer 2.4.0, 2.5.3 | Bambu Studio 02.09.02.65 | project-partial | CLI re-export retained two plates, placements, an assembly, filament assignments, object overrides, paint markings and creator/license metadata in the fixture. Fork-specific settings can reset. |
+| Bambu Studio 02.09.02.65 | OrcaSlicer 2.5.3 | project-partial | The same project structure survived CLI re-export. This Orca CLI required `--allow-newer-file` for the Bambu version stamp. Target preset resolution and painting behavior while slicing remain unverified. |
+| OrcaSlicer 2.3.0, 2.3.2 | Bambu Studio 02.09.02.65 | project-partial | The CLI loaded each single-object fixture and exported settings. PrintStash also recognizes the 2.3.1 writer stamp. See the [fixture manifest](../backend/tests/fixtures/project-conversion/README.md). |
+| OrcaSlicer or Bambu Studio | PrusaSlicer 2.9.x and later | geometry | The [PrusaSlicer import matrix](https://github.com/prusa3d/PrusaSlicer/blob/master/doc/3mf-import-matrix.md) documents a shapes-only import. Preservation of the source's plate layout is unverified. |
+| PrusaSlicer 2.x | OrcaSlicer 2.5.3 | geometry | The [native Orca reader](https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.3/src/libslic3r/Format/3mf.cpp) recognizes Prusa projects and loads their model metadata. Preset fidelity remains unverified. |
+| OrcaSlicer or Bambu Studio | Cura 5.14.1 | geometry | Cura has a [3MF mesh reader](https://github.com/Ultimaker/Cura/blob/5.14.1/plugins/3MFReader/ThreeMFReader.py). Its [workspace reader](https://github.com/Ultimaker/Cura/blob/5.14.1/plugins/3MFReader/ThreeMFWorkspaceReader.py) needs Cura's own container stacks. |
+| OrcaSlicer or Bambu Studio | Creality Print 7.x | unsupported | PrintStash has no writer for this direction. The [Creality Print 7.3.3 reader](https://github.com/CrealityOfficial/CrealityPrint/blob/v7.3.3/src/libslic3r/Format/bbs_3mf.cpp) recognizes Bambu Studio and Orca tags. Native settings fidelity is unverified. |
+| Sliced, signed, incompatible, or ambiguous project | Either conversion target | unsupported | The conversion fails with a reason. |
+
+`project` means the target applies the project settings and plates. `project-partial`
+means the target loads the geometry and plates while some settings may change.
+`geometry` refers to the target’s own import, including placement where its importer
+supports it. `unsupported` means PrintStash does not produce a conversion.
+
+The latest Orca and Bambu pair also sliced both fixture plates and exported
+filament records for each. The inherited presets in the corpus were tested
+with matching base presets installed in the target.
+
+For Orca to Bambu, PrintStash resolves skin and skeleton infill widths against
+the saved nozzle diameter, first-layer travel acceleration against saved travel
+acceleration, and automatic paint penetration against the matching shell layer
+counts. It maps equivalent vertical-shell modes in both directions. It refuses
+dependent per-object overrides, missing or ambiguous calculation inputs, and
+vertical-shell modes with no audited equivalent.
+
+The report records every source archive member and saved project and object
+setting. `preserved` on a member means its bytes were copied. `translated`
+records a specific representation change. `lost` marks settings that the
+tested target discarded even though their bytes remain available. Unverified
+rows include painting, other settings and fork-specific data where target
+behavior still needs checking. Preset names may resolve differently in the
+target, and `different_settings_to_system` refers to the source slicer’s presets.
+
+PrintStash determines the conversion direction from the root model’s
+`Application` and `OrcaSlicer` metadata and the saved settings dialect. Modern
+Orca versions write a padded Bambu compatibility version separately from the
+Orca version. A Bambu re-save can retain an earlier Orca tag. When the evidence
+disagrees, the conversion refuses with `slicer_identity_ambiguous`.
+
+The download API prepares a conversion through a background Job. Use
+`GET /files/{id}/project-conversion?report=true` to retrieve the report and its
+digest. Pass the digest as `acknowledged_report` on the download or on a follow-up
+`/files/{id}/slicer-url` request for the target slicer. The handoff token is
+bound to that report. The output also carries the report as
+`Metadata/printstash_conversion.json`. A server without the native conversion
+capability returns `501` for conversion requests.
+
+## Sliced archives (since 0.16.0)
 
 An explicit `.gcode.3mf` filename identifies a G-code Revision, even when the
 archive also contains source meshes. The original archive remains downloadable.
 The G-code viewer lists its canonical `Metadata/plate_<N>.gcode` members; the
 Send dialog chooses which plate to transfer through the existing printer
 provider. Queued jobs, batch copies and print history retain that choice.
-See [provider support](provider-support.md#sliced-g-code-archives-unreleased)
+See [provider support](provider-support.md#sliced-g-code-archives-since-0160)
 for transport limits. Plain `.3mf` projects continue to use the geometry
 capabilities described above and can preview embedded G-code when present.

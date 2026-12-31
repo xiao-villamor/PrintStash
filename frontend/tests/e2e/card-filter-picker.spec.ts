@@ -7,8 +7,32 @@ import {
   aTag,
 } from "../../src/test-support/factories";
 import { useMockApi } from "./_setup";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
+
+test.describe("Library filter visibility", () => {
+  test("opens the filter picker immediately after dismissal", async ({ page }) => {
+    await page.goto("/");
+    await collapseNavigationSidebar(page);
+    const toggle = page.getByRole("button", { name: "Filters", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Filter Models", exact: true });
+    const search = dialog.getByRole("searchbox");
+    await toggle.click();
+    await expect(search).toBeFocused();
+    await expect(dialog).toHaveAttribute("data-state", "open");
+    await search.fill("not a matching value");
+    await search.press("Escape");
+    await expect(toggle).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+    await toggle.click();
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(toggle).toBeFocused();
+  });
+});
+
 test.describe("Library filters and card actions", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
   const modelName = "Workshop bracket with a deliberately long model name";
@@ -47,6 +71,7 @@ test.describe("Library filters and card actions", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -151,17 +176,27 @@ test.describe("Library filters and card actions", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/");
-    const picker = await openFilters(page);
+    const trigger = page.getByRole("button", { name: "Filters", exact: true });
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const picker = page.getByRole("dialog", { name: "Filter Models" });
+    await expect(picker).toHaveAttribute("aria-modal", "true");
+    await expect(picker.getByRole("searchbox")).toBeFocused();
     await picker.getByRole("searchbox").fill("pla");
     await expect(picker.getByRole("checkbox", { name: "PLA", exact: true })).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(picker.getByRole("checkbox", { name: "PLA", exact: true })).toBeFocused();
     await page.keyboard.press("Space");
     await expect(picker.getByRole("checkbox", { name: "PLA", exact: true })).toBeChecked();
+    await picker.evaluate((sheet) =>
+      Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+    );
     const bounds = await picker.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
     expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(844);
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
   });
 
   test("failed filter values offer retry without discarding active filters", async ({ page }) => {

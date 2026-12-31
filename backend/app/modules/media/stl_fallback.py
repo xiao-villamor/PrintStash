@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import io
 import math
 from array import array
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
+from printstash_core.mesh.bounds import coordinate_bounds
 from printstash_core.mesh.preview_profile import (
     PREVIEW_PROFILE,
     STUDIO_LOOKS,
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class STLThumbnailResult:
-    png: bytes
+    image: bytes
     bounds_min: tuple[float, float, float]
     bounds_max: tuple[float, float, float]
     triangle_count: int
@@ -163,8 +163,9 @@ def read_stl_sample(
     bounded = limits if limits is not None else STLReadLimits()
     source = snapshot_stl(path)
     for facets in iter_stl_blocks(path, bounded, snapshot=source):
-        lower = np.minimum(lower, facets.min(axis=(0, 1)))
-        upper = np.maximum(upper, facets.max(axis=(0, 1)))
+        block_lower, block_upper = coordinate_bounds(facets)
+        lower = np.minimum(lower, block_lower)
+        upper = np.maximum(upper, block_upper)
         retained.add(facets)
     selected = retained.finish()
     coordinates = array("d")
@@ -217,6 +218,7 @@ def render_stl_thumbnail(
     width: int = 640,
     height: int = 480,
     max_triangles: int | None = None,
+    output_format: Literal["PNG", "WEBP"] = "PNG",
 ) -> STLThumbnailResult | None:
     """Read and rasterise a bounded, spatially covered STL representation.
 
@@ -235,6 +237,7 @@ def render_stl_thumbnail(
             prepare_normals,
         )
 
+        from app.modules.media import native_camera
         from app.modules.media.mesh_render import (
             RasterBudget,
             _rasterise_triangles,
@@ -288,7 +291,7 @@ def render_stl_thumbnail(
         rotation = _select_view_rotation(
             corners - center, np, reference=horizontal_plate
         ).astype(np.float64)
-        view_corners = (corners - center) @ rotation.T
+        view_corners = native_camera.rotate_points(corners, center, rotation)
         if not np.isfinite(rotation).all() or not np.isfinite(view_corners).all():
             return None
         extent_x = max(float(np.ptp(view_corners[:, 0])), 1e-6)
@@ -358,7 +361,7 @@ def render_stl_thumbnail(
     )
 
     def accumulate_chunk(chunk, corner_normals) -> None:
-        view = (chunk - center) @ rotation.T
+        view = native_camera.rotate_points(chunk, center, rotation)
         screen = np.empty_like(view)
         screen[:, :, 0] = (view[:, :, 0] - view_mid[0]) * scale + width * 0.5
         screen[:, :, 1] = height * 0.5 - (view[:, :, 1] - view_mid[1]) * scale
@@ -377,7 +380,9 @@ def render_stl_thumbnail(
         coarse_screen = screen[ids].copy()
         coarse_screen[:, :, 0] *= coarse_scale_x
         coarse_screen[:, :, 1] *= coarse_scale_y
-        normals = corner_normals[ids] @ rotation.T
+        normals = native_camera.rotate_points(
+            corner_normals[ids].astype(np.float64, copy=False), np.zeros(3), rotation
+        )
         normals = np.where(normals[..., 2:] >= 0, normals, -normals)
         normals[..., :2] *= -1
 
@@ -452,10 +457,10 @@ def render_stl_thumbnail(
             view_mid,
             scale,
         )
-    output = io.BytesIO()
-    Image.fromarray(rgba, mode="RGBA").save(output, format="PNG", optimize=True)
+    from app.modules.media.thumbnail_frame import encode_stl_frame
+
     return STLThumbnailResult(
-        png=output.getvalue(),
+        image=encode_stl_frame(Image.fromarray(rgba, mode="RGBA"), output_format),
         bounds_min=sampled.bounds_min,
         bounds_max=sampled.bounds_max,
         triangle_count=sampled.triangle_count,

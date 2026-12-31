@@ -4,8 +4,47 @@
  * The real PrusaSlicer fixture exercises parsing and actual input events.
  */
 import { readFile } from "node:fs/promises";
+import { PIXEL_9, PIXEL_9_LANDSCAPE } from "../playwright-mobile";
 import { test, expect } from "./helpers";
-import { openModelPage, uploadModel } from "./util";
+import { gcodeFor, openModelPage, uploadModel } from "./util";
+
+test.describe("Mobile G-code preview", () => {
+  test.use(PIXEL_9);
+
+  test("keeps the selected layer when turning a phone", async ({ page }) => {
+    const name = `e2e-phone-layers-${Date.now()}`;
+    await uploadModel(page, name, {
+      mesh: true,
+      gcodeFile: {
+        name: `${name}.gcode`,
+        mimeType: "text/plain",
+        buffer: Buffer.from(`${gcodeFor(name)}\nG1 X10 Y10 E1\nG1 Z0.4\nG1 X20 Y10 E2`),
+      },
+    });
+    await openModelPage(page, name);
+    const modelId = new URL(page.url()).pathname.split("/").at(-1);
+    try {
+      const preview = page.getByRole("region", { name: "Preview", exact: true });
+      await preview.getByRole("button", { name: "G-code", exact: true }).tap();
+      const layer = preview.getByRole("spinbutton", { name: "Layer number" });
+      await expect(layer).toHaveValue("2");
+      await expect(preview.getByRole("tab", { name: "View", exact: true })).toBeVisible();
+      await preview.getByRole("button", { name: "Previous layer" }).tap();
+      await expect(layer).toHaveValue("1");
+      await page.setViewportSize(PIXEL_9_LANDSCAPE);
+      await layer.scrollIntoViewIfNeeded();
+      await expect(layer).toBeInViewport({ ratio: 1 });
+      await expect(layer).toHaveValue("1");
+      await preview.getByRole("button", { name: "Next layer" }).tap();
+      await expect(layer).toHaveValue("2");
+      await page.setViewportSize(PIXEL_9.viewport);
+      await expect(layer).toHaveValue("2");
+    } finally {
+      expect((await page.request.delete(`/api/v1/models/${modelId}`)).ok()).toBeTruthy();
+      expect((await page.request.delete(`/api/v1/models/${modelId}/purge`)).ok()).toBeTruthy();
+    }
+  });
+});
 
 test.describe("G-code layer controls", () => {
   for (const width of [320, 390, 1440]) {
@@ -29,7 +68,7 @@ test.describe("G-code layer controls", () => {
         await expect(page.getByRole("button", { name: "Fit to view" })).toBeEnabled({
           timeout: 30_000,
         });
-        await page.getByRole("button", { name: "Layers", exact: true }).click();
+        await page.getByRole("button", { name: "G-code", exact: true }).click();
         const slider = page.getByRole("slider", { name: "Current layer" });
         await expect(slider).toBeVisible({ timeout: 30_000 });
         await expect(slider).toHaveAttribute("max", "30");
@@ -43,9 +82,9 @@ test.describe("G-code layer controls", () => {
           const bounds = await slider.boundingBox();
           expect(bounds).not.toBeNull();
           const point = {
-            x: bounds!.x + bounds!.width / 2,
+            x: bounds!.x + bounds!.height / 2 + (bounds!.width - bounds!.height) * fraction,
             // Native range thumbs stop half their width before either endpoint.
-            y: bounds!.y + bounds!.width / 2 + (bounds!.height - bounds!.width) * (1 - fraction),
+            y: bounds!.y + bounds!.height / 2,
           };
           expect(
             await slider.evaluate(

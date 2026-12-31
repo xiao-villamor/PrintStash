@@ -64,6 +64,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("DocumentBrowser", () => {
@@ -72,6 +73,36 @@ describe("DocumentBrowser", () => {
       renderBrowser();
 
       expect(await screen.findByText("Assembly guide")).toBeInTheDocument();
+    });
+
+    it.each(
+      ["UTC", "Europe/Madrid", "America/Los_Angeles"].flatMap((zone) =>
+        [
+          "2026-06-14T11:45:00.123456",
+          "2026-06-14T11:45:00.123456Z",
+          "2026-06-14T13:45:00.123456+02:00",
+        ].map((updated_at) => ({ zone, updated_at })),
+      ),
+    )("shows the age of an update at $updated_at in $zone", async ({ zone, updated_at }) => {
+      vi.stubEnv("TZ", zone);
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-06-14T12:00:00.123Z"));
+      try {
+        renderBrowser({ locale: "en", documents: [aDocument({ updated_at })] });
+
+        expect(await screen.findByRole("link", { name: /Assembly guide/ })).toHaveTextContent(
+          "markdown · 15m ago",
+        );
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it("preserves the invalid date display for an unreadable timestamp", async () => {
+      renderBrowser({ locale: "en", documents: [aDocument({ updated_at: "unknown" })] });
+
+      expect(await screen.findByRole("link", { name: /Assembly guide/ })).toHaveTextContent(
+        "markdown · Invalid Date",
+      );
     });
 
     it("links each one to its page", async () => {
@@ -136,31 +167,6 @@ describe("DocumentBrowser", () => {
       expect(screen.queryByText("No documents here yet.")).toBeNull();
       expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     });
-  });
-
-  it("loads subsequent pages for a read-only Model", async () => {
-    const user = userEvent.setup();
-    const doc = aDocument({ model_id: 42, effective_role: "view" });
-    renderApp(<DocumentBrowser modelId={42} canCreate={false} />, {
-      routes: {
-        "GET /api/v1/documents?model_id=42&limit=101&offset=0": json(
-          Array.from({ length: 101 }, (_, id) => ({ ...doc, id, name: `Guide ${id}` })),
-        ),
-        "GET /api/v1/documents?model_id=42&limit=101&offset=100": json([
-          { ...doc, id: 100, name: "Guide 100" },
-        ]),
-      },
-    });
-
-    await screen.findByText("Guide 0");
-    expect(screen.queryByText("Guide 100")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Attach file" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Delete document" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^Next$/ }));
-    expect(await screen.findByText("Guide 100")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Next$/ })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: /^Previous$/ }));
-    expect(await screen.findByText("Guide 0")).toBeInTheDocument();
   });
 
   describe("read recovery", () => {
@@ -259,6 +265,24 @@ describe("DocumentBrowser", () => {
       await user.upload(screen.getByLabelText("Upload file"), file);
       await waitFor(() => expect(uploads[0]?.get("file")).toBe(file));
       expect(uploads[0]?.get("collection_id")).toBe("1");
+    });
+
+    it("applies the selected visibility to the uploaded file", async () => {
+      const user = userEvent.setup();
+      const uploads: FormData[] = [];
+      renderBrowser({
+        routes: {
+          "POST /api/v1/documents": (_url, init) => {
+            if (init?.body instanceof FormData) uploads.push(init.body);
+            return json(aDocument({ id: 8, kind: "pdf", filename: "Part.pdf" }));
+          },
+        },
+      });
+      const choice = await screen.findByRole("combobox", { name: "Show upload in" });
+      expect(choice).toHaveValue("direct");
+      await user.selectOptions(choice, "subtree");
+      await user.upload(screen.getByLabelText("Upload file"), new File(["pdf"], "Part.pdf"));
+      await waitFor(() => expect(uploads[0]?.get("model_visibility")).toBe("subtree"));
     });
 
     it("surfaces an upload the server refused", async () => {

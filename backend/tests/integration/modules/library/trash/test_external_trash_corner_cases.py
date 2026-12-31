@@ -239,14 +239,20 @@ class TestModel:
         nas = tmp_path / "nas"
         a = _drop(nas, "a.gcode", payload)
         b = _drop(nas, "b.gcode", payload)
+        # An unrelated Model keeps the source from being emptied, which the
+        # absence guard would refuse without approval.
+        _drop(nas, "unrelated.gcode", payload + b"\n; distinct\nG1 X9 Y9\n")
         lib = build_external_library(db_session, nas, name="nas")
         external_library.scan_library(lib.id)
         db_session.expire_all()
         model_id = (
             db_session.exec(
-                select(File).where(File.is_external == True)  # noqa: E712
+                select(File).where(
+                    File.is_external == True,  # noqa: E712
+                    File.original_filename == "a.gcode",
+                )
             )
-            .first()
+            .one()
             .model_id
         )
 
@@ -259,8 +265,6 @@ class TestModel:
 
         # Remove the last one → the model itself is trashed.
         b.unlink()
-        # Keep the root non-empty so the safety guard doesn't abort the scan.
-        _drop(nas, "unrelated.gcode", payload + b"\n; distinct\nG1 X9 Y9\n")
         summary = external_library.scan_library(lib.id)
         db_session.expire_all()
         assert db_session.get(Model, model_id).deleted_at is not None
@@ -284,3 +288,39 @@ class TestPurgeLibraryIndex:
         # The external link is trashed (the NAS bytes themselves are untouched).
         assert db_session.get(File, ext_file.id).deleted_at is not None
         assert Path(ext_file.path).exists()
+
+    def test_detaching_library_checks_surviving_artifacts_in_batches(
+        self,
+        tmp_path,
+        db_session,
+        make_external_library,
+        make_model,
+        make_file,
+        sql_statements,
+    ):
+        counts = []
+        for size in (2, 20):
+            library = make_external_library(tmp_path / str(size))
+            expected = {}
+            for i in range(size):
+                model = make_model()
+                make_file(model, external=True, external_library_id=library.id)
+                if i % 2:
+                    make_file(model)
+                expected[model.id] = i % 2 == 0
+            with sql_statements.recording():
+                assert (
+                    external_library.purge_library_index(db_session, library.id) == size
+                )
+            counts.append(
+                sum(
+                    s.sql.startswith("SELECT")
+                    and ("FROM files" in s.sql or "FROM models" in s.sql)
+                    for s in sql_statements.statements
+                )
+            )
+            db_session.expire_all()
+            assert {
+                k: db_session.get(Model, k).deleted_at is not None for k in expected
+            } == expected
+        assert counts[0] == counts[1]

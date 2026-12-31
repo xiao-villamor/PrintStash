@@ -49,7 +49,7 @@ export function LibraryBaseFilters({
             onChange={(checked) => onPrinterPresenceChange(checked ? "any" : null)}
           />
           <LibraryFilterChoice
-            label={t("Vault only")}
+            label={t("Not on a printer")}
             checked={selectedPrinterPresence === "none"}
             onChange={(checked) => onPrinterPresenceChange(checked ? "none" : null)}
           />

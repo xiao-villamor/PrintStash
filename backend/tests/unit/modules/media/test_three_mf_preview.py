@@ -43,6 +43,7 @@ from app.modules.media.three_mf_preview import (
     extract_embedded_gcode,
     list_embedded_gcode_plates,
     read_embedded_gcode,
+    read_embedded_gcode_path,
 )
 from app.modules.printing.printer_jobs import reproducibility_payload
 from tests.fixtures.three_mf_projects import build_sliced_project
@@ -61,6 +62,14 @@ def _archive_bytes(entries: dict[str, bytes]) -> bytes:
         for name, content in entries.items():
             archive.writestr(name, content)
     return stream.getvalue()
+
+
+class TestReadEmbeddedGcodePath:
+    def test_preserves_path_preview(self, tmp_path):
+        path = _archive(tmp_path / "plate.3mf", {"Metadata/plate_3.gcode": b"G28\n"})
+        result = read_embedded_gcode_path(path, plate_index=3)
+        assert result.filename == "plate_3.gcode"
+        assert result.content == b"G28\n"
 
 
 class TestSelectMember:

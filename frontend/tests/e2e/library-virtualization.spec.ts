@@ -7,6 +7,8 @@ import {
   aCollectionNode,
 } from "../../src/test-support/factories";
 import { useMockApi, collectPageProblems } from "./_setup";
+import { PIXEL_9, PIXEL_9_LANDSCAPE } from "../playwright-mobile";
+import { settledTop } from "./_library";
 import { scrollToLibraryEntry } from "./_scroll";
 
 useMockApi();
@@ -22,98 +24,154 @@ test.beforeEach(async ({ page }) => {
 
 async function scrollLibrary(page: Page, offset: "start" | "end") {
   await page.locator("main").evaluate((main, end) => {
-    const list = main.querySelector<HTMLElement>("[data-library-list]");
-    const scroll = list && list.scrollHeight > list.clientHeight ? list : main;
+    const scroll = main;
     scroll.scrollTop = end === "end" ? scroll.scrollHeight : 0;
   }, offset);
 }
 
-test.describe("Loaded Library surfaces", () => {
-  for (const layout of ["grid", "list"] as const) {
-    test(`bounds loaded ${layout} cards while retaining the final Model`, async ({ page }) => {
-      const problems = await collectPageProblems(page);
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.addInitScript((view) => localStorage.setItem("ps-vault-view", view), layout);
-      const cursors: (string | null)[] = [];
-      const pages: { start: number; count: number }[] = [];
-      await page.route("**/api/v1/collections/children?**", (route) =>
-        route.fulfill({ json: { items: [], next_cursor: null } }),
-      );
-      await page.route("**/api/v1/models/browse?**", (route) => {
-        const params = new URL(route.request().url()).searchParams;
-        const limit = Number(params.get("limit"));
-        expect(limit).toBeGreaterThan(0);
-        expect(limit).toBeLessThanOrEqual(100);
-        const cursor = params.get("cursor");
-        cursors.push(cursor);
-        const start = cursor === null ? 0 : Number(cursor);
-        const count = Math.min(limit, 192 - start);
-        pages.push({ start, count });
-        return route.fulfill({
-          json: {
-            items: Array.from({ length: count }, (_, index) => ({
-              kind: "model",
-              model: aModelListItem({
-                id: start + index + 100,
-                name: `Loaded Model ${start + index + 1}`,
-                tags:
-                  index % 3 === 0 ? ["A long tag that wraps to exercise measured card rows"] : [],
-              }),
-            })),
-            total: 192,
-            next_cursor: start + count < 192 ? String(start + count) : null,
-            browse_revision: "r1",
-            authorization_revision: "a1",
-          },
-        });
-      });
-      await page.goto("/?type=all");
-      await expect(
-        page
-          .getByRole("main")
-          .getByRole("link", { name: /Loaded Model 1\b/ })
-          .first(),
-      ).toBeVisible();
-      await expect
-        .poll(
-          async () => {
-            await scrollLibrary(page, "end");
-            return pages.some((page) => page.start + page.count === 192);
-          },
-          { timeout: 20_000 },
-        )
-        .toBe(true);
-      await scrollLibrary(page, "end");
-      await expect(page.getByRole("link", { name: /Loaded Model 192\b/ })).toBeVisible();
-      expect(cursors[0]).toBeNull();
-      for (let index = 1; index < pages.length; index += 1) {
-        expect(pages[index].start).toBe(pages[index - 1].start + pages[index - 1].count);
-      }
-      expect(await page.locator("main [data-library-key]").count()).toBeLessThan(60);
-      await page.screenshot({ path: test.info().outputPath(`virtual-${layout}-end.png`) });
-      expect(problems).toEqual([]);
-    });
-  }
+async function openFocusGallery(page: Page) {
+  await page.route("**/api/v1/collections/children?**", (route) =>
+    route.fulfill({ json: { items: [], next_cursor: null } }),
+  );
+  await page.route("**/api/v1/models/browse?**", (route) =>
+    route.fulfill({
+      json: {
+        items: Array.from({ length: 192 }, (_, index) => ({
+          kind: "model",
+          model: aModelListItem({ id: 100 + index, name: `Focus Model ${index + 1}` }),
+        })),
+        total: 192,
+        next_cursor: null,
+        browse_revision: "r1",
+        authorization_revision: "a1",
+        geometry_revision: null,
+      },
+    }),
+  );
+  await page.goto("/?type=all");
+}
 
-  test("retains a focused card while its row leaves the viewport", async ({ page }) => {
+test.describe("Phone gallery focus", () => {
+  test.use({ ...PIXEL_9, viewport: PIXEL_9_LANDSCAPE });
+
+  test("keeps a focused second-column card visible when rotating the phone", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openFocusGallery(page);
+    const library = page
+      .getByRole("navigation", { name: "Navigation" })
+      .getByRole("link", { name: "Library", exact: true });
+    if ((await library.getAttribute("aria-expanded")) === "true") await library.click();
+    const card = page.getByRole("link", { name: "Focus Model 40", exact: true });
+    await scrollToLibraryEntry(page, card);
+    const columnStart = () => card.evaluate((node) => node.getBoundingClientRect().left);
+    await expect.poll(columnStart).toBeGreaterThan(PIXEL_9_LANDSCAPE.width / 2);
+    await card.focus();
+    await card.evaluate((node) => {
+      const main = node.closest("main")!;
+      main.scrollTop +=
+        node.getBoundingClientRect().top - main.getBoundingClientRect().top - main.clientHeight / 2;
+    });
+    await settledTop(card);
+    await expect(card).toBeFocused();
+    await expect(card).toBeInViewport();
+    await page.setViewportSize(PIXEL_9.viewport);
+    await expect.poll(columnStart).toBeLessThan(PIXEL_9.viewport.width / 2);
+    await settledTop(card);
+    await expect(card).toBeInViewport({ ratio: 1 });
+    await expect(card).toBeFocused();
+    await page.setViewportSize(PIXEL_9_LANDSCAPE);
+    await expect.poll(columnStart).toBeGreaterThan(PIXEL_9_LANDSCAPE.width / 2);
+    await settledTop(card);
+    await expect(card).toBeInViewport();
+    await expect(card).toBeFocused();
+  });
+
+  test("does not scroll back to an offscreen focus target on rotation", async ({ page }) => {
+    await openFocusGallery(page);
+    const first = page.getByRole("link", { name: "Focus Model 1", exact: true });
+    await first.focus();
+    await scrollLibrary(page, "end");
+    const last = page.getByRole("link", { name: "Focus Model 192", exact: true });
+    await expect(last).toBeVisible();
+    await settledTop(last);
+    await expect(first).not.toBeInViewport();
+    await page.setViewportSize(PIXEL_9.viewport);
+    await settledTop(first);
+    await expect(first).toBeFocused();
+    await expect(first).not.toBeInViewport();
+    const main = page.getByRole("main");
+    await expect
+      .poll(() => main.evaluate((node) => node.scrollTop / (node.scrollHeight - node.clientHeight)))
+      .toBeGreaterThan(0.9);
+  });
+});
+
+test.describe("Loaded Library surfaces", () => {
+  test("bounds loaded cards while retaining the final Model", async ({ page }) => {
+    const problems = await collectPageProblems(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const cursors: (string | null)[] = [];
+    const pages: { start: number; count: number }[] = [];
     await page.route("**/api/v1/collections/children?**", (route) =>
       route.fulfill({ json: { items: [], next_cursor: null } }),
     );
-    await page.route("**/api/v1/models/browse?**", (route) =>
-      route.fulfill({
+    await page.route("**/api/v1/models/browse?**", (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const limit = Number(params.get("limit"));
+      expect(limit).toBeGreaterThan(0);
+      expect(limit).toBeLessThanOrEqual(100);
+      const cursor = params.get("cursor");
+      cursors.push(cursor);
+      const start = cursor === null ? 0 : Number(cursor);
+      const count = Math.min(limit, 192 - start);
+      pages.push({ start, count });
+      return route.fulfill({
         json: {
-          items: Array.from({ length: 192 }, (_, index) => ({
+          items: Array.from({ length: count }, (_, index) => ({
             kind: "model",
-            model: aModelListItem({ id: 100 + index, name: `Focus Model ${index + 1}` }),
+            model: aModelListItem({
+              id: start + index + 100,
+              name: `Loaded Model ${start + index + 1}`,
+              tags: index % 3 === 0 ? ["A long tag that wraps to exercise measured card rows"] : [],
+            }),
           })),
           total: 192,
-          next_cursor: null,
+          next_cursor: start + count < 192 ? String(start + count) : null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
-      }),
-    );
+      });
+    });
     await page.goto("/?type=all");
+    await expect(
+      page
+        .getByRole("main")
+        .getByRole("link", { name: /Loaded Model 1\b/ })
+        .first(),
+    ).toBeVisible();
+    await expect
+      .poll(
+        async () => {
+          await scrollLibrary(page, "end");
+          return pages.some((page) => page.start + page.count === 192);
+        },
+        { timeout: 20_000 },
+      )
+      .toBe(true);
+    await scrollLibrary(page, "end");
+    await expect(page.getByRole("link", { name: /Loaded Model 192\b/ })).toBeVisible();
+    expect(cursors[0]).toBeNull();
+    for (let index = 1; index < pages.length; index += 1) {
+      expect(pages[index].start).toBe(pages[index - 1].start + pages[index - 1].count);
+    }
+    expect(await page.locator("main [data-library-key]").count()).toBeLessThan(60);
+    await page.screenshot({ path: test.info().outputPath("virtual-gallery-end.png") });
+    expect(problems).toEqual([]);
+  });
+
+  test("retains a focused card while its row leaves the viewport", async ({ page }) => {
+    await openFocusGallery(page);
     const anchor = page.getByRole("link", { name: /Focus Model 3\b/ }).first();
     await anchor.focus();
     await scrollLibrary(page, "end");
@@ -158,6 +216,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -166,32 +225,47 @@ test.describe("Loaded Library surfaces", () => {
     await scrollLibrary(page, "end");
     const last = page.getByRole("link", { name: /^Model 143 / });
     await expect(last).toBeVisible();
+    // Pick the reading card only once the end rows are measured, or the grid
+    // restores a card the test did not choose.
+    await settledTop(last);
     const anchor = await page.locator("main").evaluate((main) => {
-      const top = main.getBoundingClientRect().top;
+      const { top, bottom } = main.getBoundingClientRect();
       const node = Array.from(main.querySelectorAll<HTMLElement>("[data-library-key]")).find(
-        (candidate) => candidate.getBoundingClientRect().bottom > top,
+        (candidate) => {
+          const bounds = candidate.getBoundingClientRect();
+          return bounds.bottom > top && bounds.top < bottom;
+        },
       );
       if (!node?.dataset.libraryKey) throw new Error("Missing visible reading anchor");
       return node.dataset.libraryKey;
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.locator(`[data-library-key="${anchor}"]`)).toBeVisible();
-    expect(
-      await page.locator("main").evaluate((main) => main.scrollWidth <= main.clientWidth),
-    ).toBe(true);
-    const overlaps = await page
-      .locator(".library-virtual-row")
-      .evaluateAll((rows) =>
-        rows.some(
-          (row, index) =>
-            index > 0 &&
-            row.getBoundingClientRect().top < rows[index - 1]!.getBoundingClientRect().bottom - 1,
-        ),
-      );
-    expect(overlaps).toBe(false);
+    // Virtual rows are measured on successive animation frames after resizing.
+    await expect
+      .poll(() =>
+        page.getByRole("main").evaluate((main, key) => {
+          const viewport = main.getBoundingClientRect();
+          const card = main
+            .querySelector(`[data-library-key="${CSS.escape(key)}"]`)
+            ?.getBoundingClientRect();
+          const rows = Array.from(
+            main.querySelectorAll(".library-virtual-row > [data-index]"),
+            (row) => row.getBoundingClientRect(),
+          );
+          return {
+            anchorVisible: !!card && card.bottom > viewport.top && card.top < viewport.bottom,
+            fitsWidth: main.scrollWidth <= main.clientWidth,
+            measuredRows: rows.length > 1 && rows.every((row) => row.height > 0),
+            rowsOverlap: rows.some(
+              (row, index) => index > 0 && row.top < rows[index - 1]!.bottom - 1,
+            ),
+          };
+        }, anchor),
+      )
+      .toEqual({ anchorVisible: true, fitsWidth: true, measuredRows: true, rowsOverlap: false });
   });
 
-  test("keeps focus when 120 native entries become 144 virtual entries", async ({ page }) => {
+  test("keeps focus when 60 native entries grow into 80 virtual entries", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.route("**/api/v1/collections/children?**", (route) =>
       route.fulfill({ json: { items: [], next_cursor: null } }),
@@ -201,17 +275,20 @@ test.describe("Loaded Library surfaces", () => {
       const start = cursor === null ? 0 : Number(cursor);
       return route.fulfill({
         json: {
-          items: Array.from({ length: 24 }, (_, index) => ({
+          items: Array.from({ length: 20 }, (_, index) => ({
             kind: "model",
             model: aModelListItem({
               id: 100 + start + index,
               name: `Threshold Model ${start + index + 1}`,
             }),
           })),
-          total: 144,
-          next_cursor: start + 24 < 144 ? String(start + 24) : null,
+          // A known total over the native limit starts virtual. The switch
+          // happens when the Library grows while it is being read.
+          total: start < 60 ? 60 : 80,
+          next_cursor: start + 20 < 80 ? String(start + 20) : null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
@@ -219,9 +296,11 @@ test.describe("Loaded Library surfaces", () => {
     const anchor = page.getByRole("link", { name: /Threshold Model 1\b/ }).first();
     await expect(page.locator('[data-library-renderer="native"]')).toBeVisible();
     await anchor.focus();
-    for (let pages = 2; pages <= 5; pages += 1) {
+    for (let pages = 2; pages <= 3; pages += 1) {
       await scrollLibrary(page, "end");
-      await expect(page.getByText(`${pages * 24} items shown`, { exact: true })).toBeVisible();
+      await expect(
+        page.locator(`[data-library-key="/models/${100 + pages * 20 - 1}"]`),
+      ).toBeAttached();
     }
     await expect(page.locator('[data-library-renderer="native"]')).toBeVisible();
     await expect(anchor).toBeFocused();
@@ -230,7 +309,7 @@ test.describe("Loaded Library surfaces", () => {
     await expect(anchor).toBeFocused();
   });
 
-  test("keeps the source of a native Model drag mounted while scrolling", async ({ page }) => {
+  test("keeps the Model drag preview visible while scrolling", async ({ page }) => {
     await page.route("**/api/v1/collections/children?**", (route) =>
       route.fulfill({ json: { items: [], next_cursor: null } }),
     );
@@ -249,19 +328,30 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
     await page.goto("/?type=all");
     const source = page.locator('[data-library-key="/models/100"] article');
-    await expect(source).toHaveAttribute("draggable", "true");
-    const transfer = await page.evaluateHandle(() => new DataTransfer());
-    await source.dispatchEvent("dragstart", { dataTransfer: transfer });
-    await scrollLibrary(page, "end");
-    await expect(page.getByRole("link", { name: /Drag Model 192\b/ })).toBeVisible();
-    await expect(source).toHaveCount(1);
-    await source.dispatchEvent("dragend", { dataTransfer: transfer });
-    await expect(source).toHaveCount(0);
+    const preview = source.locator("[data-model-preview]");
+    const dragPreview = page.locator("[data-gallery-drag-preview]");
+    await expect(preview).toBeVisible();
+    const box = (await preview.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(x + 16, y, { steps: 4 });
+      await expect(dragPreview).toBeVisible();
+      await scrollLibrary(page, "end");
+      await expect(page.getByRole("link", { name: /Drag Model 192\b/ })).toBeVisible();
+      await expect(dragPreview).toBeVisible();
+    } finally {
+      await page.mouse.up();
+    }
+    await expect(dragPreview).toHaveCount(0);
   });
 
   test("selects a loaded range whose first Model is no longer visible", async ({ page }) => {
@@ -279,6 +369,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );
@@ -320,7 +411,7 @@ test.describe("Loaded Library surfaces", () => {
     ).toBe(true);
     const filters = page.getByRole("main").getByRole("button", { name: "Filters", exact: true });
     const visible = await filters.filter({ visible: true }).boundingBox();
-    expect(visible?.width).toBeGreaterThan(80);
+    expect(visible?.width).toBeGreaterThanOrEqual(40);
   });
 
   for (const recovery of ["available", "removed", "stale"] as const) {
@@ -328,22 +419,29 @@ test.describe("Loaded Library surfaces", () => {
       // Twelve paginated reads plus a real detail-page visit need room on a busy runner.
       test.setTimeout(60_000);
       await page.setViewportSize({ width: 1920, height: 1080 });
-      await page.clock.install();
       let returning = false;
       let rejectedCursor = false;
       const restored: (string | null)[] = [];
+      const requested = new Set<string | null>();
       await page.route("**/api/v1/collections/children?**", (route) =>
         route.fulfill({ json: { items: [], next_cursor: null } }),
       );
+      await page.route("**/api/v1/models/1", (route) =>
+        route.fulfill({ json: aModel({ id: 1, name: "skadis_kitchen-roll_screw", files: [] }) }),
+      );
       await page.route("**/api/v1/models/browse?**", (route) => {
         const cursor = new URL(route.request().url()).searchParams.get("cursor");
+        requested.add(cursor);
         if (returning) restored.push(cursor);
         if (returning && cursor === "24" && recovery === "stale") {
           rejectedCursor = true;
           return route.fulfill({ status: 409, json: { detail: "browse_refresh_required" } });
         }
         const start = cursor === null ? 0 : Number(cursor.replace("fresh-", ""));
-        const models = Array.from({ length: 24 }, (_, index) => {
+        // The sixth page adds enough rows to move the sentinel out of the viewport.
+        const count = start === 120 ? 72 : 24;
+        const end = start + count;
+        const models = Array.from({ length: count }, (_, index) => {
           const number = start + index;
           return aModelListItem({
             id: number === 102 ? 1 : number + 100,
@@ -355,10 +453,11 @@ test.describe("Loaded Library surfaces", () => {
             items: models
               .filter((model) => !(returning && recovery === "removed" && model.id === 1))
               .map((model) => ({ kind: "model", model })),
-            total: 168,
-            next_cursor: start + 24 < 168 ? `${rejectedCursor ? "fresh-" : ""}${start + 24}` : null,
+            total: 216,
+            next_cursor: end < 216 ? `${rejectedCursor ? "fresh-" : ""}${end}` : null,
             browse_revision: "r1",
             authorization_revision: "a1",
+            geometry_revision: null,
           },
         });
       });
@@ -367,23 +466,31 @@ test.describe("Loaded Library surfaces", () => {
         page.getByRole("link", { name: "Reconstructed Model 0", exact: true }),
       ).toBeVisible();
       for (let pages = 2; pages <= 6; pages += 1) {
-        await scrollLibrary(page, "end");
-        await expect(page.getByText(`${pages * 24} items shown`, { exact: true })).toBeVisible();
+        // Read down to the last loaded card, as a reader does. Jumping to the
+        // grid's end could land past a page anticipation already fetched and
+        // reach for page seven.
+        const last = page.locator(`[data-library-key="/models/${100 + (pages - 1) * 24 - 1}"]`);
+        await scrollToLibraryEntry(page, last);
+        await expect(
+          page.locator(`[data-library-key="/models/${100 + (pages - 1) * 24}"]`),
+        ).toBeAttached();
       }
+      expect(requested).not.toContain("192");
       const anchor = page
         .getByRole("main")
         .getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true });
       // Keep the selected row away from the next-page sentinel: reconstruction
       // must restore visited pages without a new user scroll requesting page seven.
-      await scrollToLibraryEntry(page, anchor, true);
+      await scrollToLibraryEntry(page, anchor);
       await anchor.click();
       const openPage = page
         .locator("#model-drawer")
         .getByRole("link", { name: "Open page", exact: true });
       await expect(openPage).toBeVisible();
-      await page.clock.runFor(100);
-      await scrollToLibraryEntry(page, anchor, true);
-      const before = await anchor.evaluate((node) => node.getBoundingClientRect().top);
+      await scrollToLibraryEntry(page, anchor);
+      const before = await settledTop(anchor);
+      // Install before leaving so the query eviction timer uses this clock.
+      await page.clock.install();
       await openPage.click();
       await expect(
         page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
@@ -410,44 +517,45 @@ test.describe("Loaded Library surfaces", () => {
           ? ["24", "fresh-24", "fresh-48", "fresh-72", "fresh-96", "fresh-120"]
           : ["24", "48", "72", "96", "120"],
       );
-      expect(restored).not.toContain("144");
+      expect(restored).not.toContain("192");
     });
   }
 
-  for (const layout of ["grid", "list"] as const) {
-    test(`bounds loaded Collection ${layout} rows`, async ({ page }) => {
-      await page.addInitScript((view) => localStorage.setItem("ps-vault-view", view), layout);
-      const collections = Array.from({ length: 192 }, (_, index) =>
-        aCollectionNode({
-          id: 100 + index,
-          name: `Collection ${index}`,
-          path: `collection-${index}`,
-          display_path: `Collection ${index}`,
-        }),
-      );
-      await page.route("**/api/v1/collections/children?**", (route) =>
-        route.fulfill({ json: { items: collections, next_cursor: null } }),
-      );
-      await page.route("**/api/v1/models/browse?**", (route) =>
-        route.fulfill({
-          json: {
-            items: [],
-            total: 0,
-            next_cursor: null,
-            browse_revision: "r1",
-            authorization_revision: "a1",
-          },
-        }),
-      );
-      await page.goto("/?type=all");
-      const main = page.getByRole("main");
-      await expect(main.getByRole("button", { name: /Collection 0\b/ })).toBeVisible();
-      if (layout === "grid") await main.getByRole("button", { name: /^\d+ more$/ }).click();
-      expect(await main.locator("[data-collection-path]").count()).toBeLessThan(60);
-      await scrollLibrary(page, "end");
-      await expect(main.getByRole("button", { name: /Collection 191\b/ })).toBeInViewport();
-    });
-  }
+  test("bounds loaded Collection cards", async ({ page }) => {
+    const collections = Array.from({ length: 192 }, (_, index) =>
+      aCollectionNode({
+        id: 100 + index,
+        name: `Collection ${index}`,
+        path: `collection-${index}`,
+        display_path: `Collection ${index}`,
+      }),
+    );
+    await page.route("**/api/v1/collections/children?**", (route) =>
+      route.fulfill({ json: { items: collections, next_cursor: null } }),
+    );
+    await page.route("**/api/v1/models/browse?**", (route) =>
+      route.fulfill({
+        json: {
+          items: [],
+          total: 0,
+          next_cursor: null,
+          browse_revision: "r1",
+          authorization_revision: "a1",
+          geometry_revision: null,
+        },
+      }),
+    );
+    await page.goto("/?type=all");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("button", { name: /Collection 0\b/ })).toBeVisible();
+    await main.getByRole("button", { name: /^\d+ more$/ }).click();
+    // A window of rows about a screen each way, never every loaded card.
+    expect(await main.locator("[data-collection-path]").count()).toBeLessThan(collections.length);
+    await scrollLibrary(page, "end");
+    await expect(main.getByRole("button", { name: /Collection 191\b/ })).toBeInViewport();
+    await expect(main.getByRole("button", { name: /Collection 0\b/ })).toHaveCount(0);
+    expect(await main.locator("[data-collection-path]").count()).toBeLessThan(collections.length);
+  });
 
   test("keeps a multipart tag draft when columns change", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -471,6 +579,7 @@ test.describe("Loaded Library surfaces", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       }),
     );

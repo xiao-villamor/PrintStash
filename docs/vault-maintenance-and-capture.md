@@ -36,28 +36,79 @@ stable, safe codes (for example `makerworld_extension_required`,
 `provider_retry_exhausted`) rather than upstream URLs, response bodies, or
 credentials.
 
+### Several files from one page
+
+Files from one page can enter the library in two ways:
+
+- **Separate models.** Each file becomes its own Model. This is what an import does
+  when nothing else is chosen.
+- **One Multipart Model.** Check **Group into one multipart model** in the browser
+  extension or on the review page. Each file becomes a part named after it. Print
+  profiles of the same design, such as several MakerWorld packages, become options of a
+  single part. Some designs use them for the pieces you have to print, such as a base and
+  its lid. For those, check **These profiles are different pieces** (**These print profiles
+  are different pieces** on the review page) and each one becomes its own part.
+
+The Multipart Model takes the page's title, the import's Collection and tags, and the
+captured cover. It only refers to the Models, so deleting it leaves them in the library.
+When the files produce a single Model there is nothing to group. This includes the STL
+files of one Printables ZIP, which already share a Model.
+
+A print profile's Model takes the page's title, because the profile itself is usually named
+after its settings. With several profiles, or when the Collection already has a Model with
+that title, the profile's name follows it: "Desk lamp - 0.2mm layer, 3 walls". Profiles that
+share a name also show their author and printer. Other files keep their own names.
+
+Importing the same page again with grouping on adds the new files to the Multipart Model
+from your earlier import and leaves its existing parts as you arranged them. If that one is
+in Trash or you can no longer edit it, a new one is created. A Multipart Model holds up
+to 100 parts.
+
+If the files are imported but the grouping fails, the import is marked as partial.
+**Retry** groups the Models that are already in the library.
+
+API clients send `grouping` with `multipart`, `parts` (print profiles become parts too) or
+`separate` to `POST /api/v1/inbox/capture-sessions` or `PATCH /api/v1/inbox/{id}`. The default is
+`separate`. `GET /api/v1/inbox/capture-capabilities` returns `grouping: true` on servers
+that accept it, and a finished import reports `resulting_multipart_model_id`. Provider
+collections cannot be grouped, because each of their pages is a different design.
+
 ## Browser extension and supported sources
 
 The Chrome/Edge/Firefox importer lives in `browser-extension/`. Build and load it,
-then create a one-time pairing code in **Settings → Imports** and enter it with
-the Vault URL and a device name. It verifies the PrintStash service and
+then open **Settings → Browser extension**. Select **Connect this browser** and
+open the extension in the same tab, or create a one-time pairing code for another
+browser and enter it there with the Vault URL and a device name. It verifies the PrintStash service and
 authenticated user before exchanging the code for a browser-only credential,
 rechecks the connection when opened, and removes that credential and the Vault
 host permission on disconnect. Existing username/API-key setups remain a legacy
 migration path; new setups should use pairing.
 
-On a model page, open PrintStash and choose **Import**. PrintStash queues the
+On a model page, open PrintStash and choose **Review files and images**. Select
+what you want to keep, then choose **Import**. PrintStash queues the
 import and the extension shows **Open in PrintStash** when it finishes. Pending
 Imports retains the receipt. If a capture needs a file or destination decision,
 the extension opens the review flow. Turn on **Review before importing** in
 extension Settings to send captures to Pending Imports for review by default.
 The extension remembers your last collection and tags for that Vault account.
 An existing capture offers **Open** before you send the same source again.
+A capture the extension abandoned before PrintStash received its files does not
+count: importing the publication again, or attaching a downloaded file to it,
+replaces that capture. **Cancel import** stops a running import; one that
+received no files is removed, and one with files stays for recovery.
 PrintStash selects a sole file or package, a profile named by the page, or the
 publication’s model files. Use **Change** to pick different files. If the page
 lists competing packages without a clear default, choose one before importing.
-Publication images are included by default. Select a thumbnail to set the
-cover, or use **Don’t include images** to omit the gallery.
+When you attach a Printables ZIP with **Use downloaded file**, its STL files
+share a Model and a single gallery. Open the Model’s Files to download each
+piece. Separate ZIP selections stay independent. Existing Models keep their
+current files when you upgrade.
+
+Detected publication images are selected by default. Toggle individual photos
+or choose **Deselect all** for a files-only import. Choose **Gallery cover** from
+the images you keep; the chosen image is marked **Cover**. While an import runs,
+the step names the file in flight and a bar shows how much of the selection
+has moved.
 Connecting with **Allow supported marketplaces** on grants the server and every
 supported marketplace in one Chrome prompt; imports then never ask. With it
 off, the first import from a marketplace asks once, at the click, for all of
@@ -75,6 +126,7 @@ cap file size; see the extension README for details.
 | --- | --- |
 | Printables | Server resolution can request the limited fields and file choices exposed by Printables. It cannot promise every field visible in a signed-in or changing page; the extension can provide richer visible-page capture when needed. |
 | MakerWorld | Browser transfer only. The signed-in browser downloads the selected package and uploads its bytes to PrintStash; source-site cookies and credentials are not sent to PrintStash. |
+| MakerWorld China | The same browser transfer for `makerworld.com.cn`, a separate site with its own accounts and models. PrintStash keeps it as its own source, so design 1234 on one site never counts as design 1234 on the other. Not yet checked against the live site. |
 | Thingiverse | Browser/manual file capture only. The server does not resolve Thingiverse downloads; the extension can list and transfer selected individual files from the active page, with manual attachment as the fallback. |
 | MyMiniFactory | The OAuth connection supports metadata and files. The browser panel also selects native file downloads; the observed `dl4.myminifactory.com` CDN is allowed. |
 | Cults | The browser panel resolves native free-download forms and transfers the selected archive. It does not submit paid checkout. The server credential connection remains metadata-only. |
@@ -94,8 +146,9 @@ concurrency. Capture code does not log provider payloads or credentials.
 Choose **Enable panel on this site** in the extension's **Capture** tab to turn
 on the launcher for a supported marketplace. **Settings** lets you select the
 launcher's style and corner or hide it globally or just for the current site.
-Use toolbar **Settings** to show it again. The **History** tab lists previous
-captures of the current publication.
+Use toolbar **Settings** to show it again. The toolbar's **History** tab lists
+previous captures of the current publication. The floating panel opens directly
+to the import flow.
 
 Hiding the panel keeps the transfer running; reloading the page requires recovery. With a compatible
 server, reselecting the same files recovers verified uploads until their staging
@@ -136,17 +189,17 @@ or safe to print. Use the slicer to inspect the complete project before printing
 
 ## Provider connections and browser pairing
 
-Provider connections are per user. In Settings, connect MyMiniFactory through
-its OAuth authorization flow, or enter Cults credentials for metadata lookups.
-Disconnecting removes that connection. OAuth states are short-lived and
-single-use; the provider application credentials are deployment configuration,
-not user records.
+The browser extension uses the session you already have in each site, so
+Settings no longer offers MyMiniFactory and Cults connections. Connections saved
+by an earlier version keep working. Remove one through the
+`/api/v1/provider-connections` API.
 
-To pair a browser, create a pairing code in Settings and claim it in the
-extension with a device name. Pairing codes expire after five minutes, are
-single-use, and lock after five failed exchange attempts. A user can have up to
-10 active paired browsers. Settings lists devices so they can be renamed or
-revoked; revocation stops that browser from using its pairing credential.
+To pair a browser, create a pairing code in **Settings → Browser extension** and
+claim it in the extension with a device name. Pairing codes expire after five
+minutes, are single-use, and lock after five failed exchange attempts. A user can
+have up to 10 active paired browsers. **Connected browsers** lists them so they
+can be renamed or disconnected. A disconnected browser can no longer use its
+pairing credential.
 
 ## Model Source and portable provenance
 
@@ -161,7 +214,33 @@ Portable library exports include an optional `provenance.json` sidecar for
 captured Artifact provenance. It is additive and optional: archives produced
 before the sidecar remain importable. On import PrintStash validates the
 sidecar before writes and retains an existing local user override when it
-conflicts with an imported override.
+conflicts with an imported override. A source file that is already linked to
+another Artifact, live or in Trash, keeps that link. The imported Artifact gets the
+source without it.
+
+The archive cannot hold every state of a source, so the export changes a source in
+these cases:
+
+- **Some files of the page are not in the library**, for example because they are in
+  Trash. The source names only the files that the archive carries.
+- **The latest capture differs from the source**, for example after you captured the page
+  again. The source is written with its current details.
+- **The page was captured by its URL and again with its item number.** The two sources
+  become one, as they do in the library when you capture the page again. All images are
+  kept. If both have your own value for the same field, the one with the item number
+  stays.
+
+A source without a capture, without an exported file, or with links that the archive
+cannot hold is left out, together with its images and your edits to it. A link cannot be
+held if it belongs to an older revision of the page, or if two pages give the same file
+the same number and name. The Models and files themselves are always exported. The server
+log says how many sources were changed, and how many sources and file links were left
+out.
+
+If a Model in the archive is in Trash, the import restores it, as uploading the same
+file does. The Model keeps its name, description and collection, or goes to the library
+root if that collection was deleted. Its source images and part options come from the
+archive.
 
 ## Privacy and retained data
 
@@ -180,6 +259,26 @@ external storage, and upload date. Values within one group use OR; different
 groups use AND; repeated tags retain AND behavior. Saved Views store the same
 contract, so old views continue to load and new views restore all active filters.
 
+
+## Collection documents on Model pages
+
+Keep one copy of a guide in the Collection that owns it. In **Documents**, choose
+**Show upload in** before uploading a file. For a new Markdown note or an existing
+document, use **Show in** in the editor and save the change.
+
+- **This collection only** keeps the document off Model pages.
+- **This collection and its models** also shows it on Models directly in the
+  Collection. This is the default, including for existing Collection documents.
+- **This collection and all models in its tree** includes Models in subcollections
+  at every depth.
+
+Open **Documentation** on a Model to find its attachments and a separate group
+for each Collection sharing a guide. The links open the original, so a change
+applies everywhere. Readers need access to the source Collection. Moving a
+Model updates the links. Deleting a Model leaves the shared guides intact.
+
+For instructions that apply to just one Model, use **Add attachment** on that
+Model. Multipart guides stay with their Multipart Model.
 
 ## Archive review
 

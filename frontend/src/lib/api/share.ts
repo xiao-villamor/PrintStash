@@ -1,4 +1,4 @@
-import { getJson, getPublicJson, sendAction, sendJson } from "@/lib/api/request";
+import { getJson, getPublicJson, requestApi, sendJson } from "@/lib/api/request";
 import { PublicModelRead, ShareLinkCreate, ShareLinkCreated, ShareLinkRead } from "@/types";
 
 // Public (unauthenticated) — used by the /share/:token page.
@@ -33,10 +33,17 @@ export function createModelShare(
   return sendJson<ShareLinkCreated>(`/api/v1/models/${modelId}/shares`, "POST", payload);
 }
 
-export function listModelShares(modelId: number): Promise<ShareLinkRead[]> {
-  return getJson<ShareLinkRead[]>(`/api/v1/models/${modelId}/shares`, {});
+export function listModelShares(
+  modelId: number,
+  options?: { signal?: AbortSignal; limit?: number; beforeId?: number },
+): Promise<ShareLinkRead[]> {
+  const params = new URLSearchParams();
+  if (options?.limit !== undefined) params.set("limit", String(options.limit));
+  if (options?.beforeId !== undefined) params.set("before_id", String(options.beforeId));
+  const path = `/api/v1/models/${modelId}/shares`;
+  return getJson<ShareLinkRead[]>(params.size ? `${path}?${params}` : path, options);
 }
 
-export function revokeShare(shareId: number): Promise<void> {
-  return sendAction(`/api/v1/shares/${shareId}`, "DELETE");
+export function revokeShare(shareId: number): Promise<ShareLinkRead> {
+  return requestApi<ShareLinkRead>(`/api/v1/shares/${shareId}`, { method: "DELETE" });
 }

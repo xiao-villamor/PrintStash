@@ -14,14 +14,17 @@
  * catches the other direction: a supported provider with no setup option is a
  * printer nobody can add, with nothing anywhere saying so.
  */
+// @vitest-environment node
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLocale } from "@/lib/locale";
 
 import type { PrinterProvider } from "@/types";
 import type { PrinterVariant } from "@/types/printers";
 
 import {
   PRINTER_SETUP_OPTIONS,
+  monitoringUrlField,
   providerAddress,
   providerLabel,
   setupProviderFields,
@@ -44,29 +47,61 @@ type SetupCatalogRow = readonly [
 const EXPECTED_SETUP_CATALOG: readonly SetupCatalogRow[] = [
   ["moonraker", "Moonraker / Klipper", "moonraker", null, "Moonraker"],
   [
-    "elegoo_neptune4",
-    "Elegoo Neptune 4 family",
+    "anycubic_rinkhals",
+    "Anycubic with Rinkhals",
     "moonraker",
-    "elegoo_neptune4",
-    "Elegoo Neptune 4 / Moonraker",
+    "anycubic_rinkhals",
+    "Anycubic with Rinkhals",
   ],
-  ["prusalink", "PrusaLink (beta)", "prusalink", null, "PrusaLink"],
-  ["octoprint", "OctoPrint (beta)", "octoprint", null, "OctoPrint"],
+  ["bambu_lan", "Bambu LAN", "bambu_lan", null, "Bambu LAN"],
+  ["creality_k2", "Creality K2 family", "moonraker", "creality_k2", "Creality K2 family"],
+  ["creality_lan", "Creality LAN", "creality_lan", null, "Creality LAN"],
+  ["duet", "Duet 3 SBC", "duet", null, "Duet 3 SBC"],
   [
     "elegoo_centauri_carbon",
-    "Elegoo Centauri Carbon (beta)",
+    "Elegoo Centauri Carbon",
     "elegoo_centauri",
     "elegoo_centauri_carbon",
     "Elegoo Centauri Carbon",
   ],
   [
     "elegoo_centauri_carbon_2",
-    "Elegoo Centauri Carbon 2 (beta)",
+    "Elegoo Centauri Carbon 2",
     "elegoo_centauri",
     "elegoo_centauri_carbon_2",
     "Elegoo Centauri Carbon 2",
   ],
-  ["bambu_lan", "Bambu LAN (beta)", "bambu_lan", null, "Bambu LAN"],
+  [
+    "elegoo_neptune4",
+    "Elegoo Neptune 4 family",
+    "moonraker",
+    "elegoo_neptune4",
+    "Elegoo Neptune 4 / Moonraker",
+  ],
+  ["flashforge", "Flashforge", "flashforge", null, "Flashforge"],
+  ["octoprint", "OctoPrint", "octoprint", null, "OctoPrint"],
+  ["prusalink", "PrusaLink", "prusalink", null, "PrusaLink"],
+  ["qidi", "QIDI", "moonraker", "qidi", "QIDI"],
+  ["raise3d", "Raise3D", "raise3d", null, "Raise3D"],
+  ["ratrig_ratos", "RatRig with RatOS", "moonraker", "ratrig_ratos", "RatRig with RatOS"],
+  ["snapmaker_u1", "Snapmaker U1", "moonraker", "snapmaker_u1", "Snapmaker U1"],
+  [
+    "sovol_sv06_ace",
+    "Sovol SV06 ACE family",
+    "moonraker",
+    "sovol_sv06_ace",
+    "Sovol SV06 ACE family",
+  ],
+  ["sovol_sv08", "Sovol SV08 family", "moonraker", "sovol_sv08", "Sovol SV08 family"],
+  ["sovol_zero", "Sovol Zero", "moonraker", "sovol_zero", "Sovol Zero"],
+  ["ultimaker", "UltiMaker", "ultimaker", null, "UltiMaker"],
+  [
+    "voron_moonraker",
+    "Voron with Moonraker",
+    "moonraker",
+    "voron_moonraker",
+    "Voron with Moonraker",
+  ],
 ];
 
 describe("setupProviderFields", () => {
@@ -123,6 +158,22 @@ describe("providerAddress", () => {
 });
 
 describe("PRINTER_SETUP_OPTIONS", () => {
+  afterEach(() => setLocale("en"));
+
+  it.each([
+    ["en", "Elegoo Neptune 4 family"],
+    ["es", "Serie Elegoo Neptune 4"],
+    ["de", "Elegoo Neptune 4-Serie"],
+    ["fr", "Gamme Elegoo Neptune 4"],
+    ["ja", "Elegoo Neptune 4シリーズ"],
+    ["zh-CN", "Elegoo Neptune 4 系列"],
+  ] as const)("names the Neptune family in %s", (locale, expected) => {
+    setLocale(locale);
+    expect(PRINTER_SETUP_OPTIONS.find((option) => option.value === "elegoo_neptune4")?.label).toBe(
+      expected,
+    );
+  });
+
   it("keeps setup kinds, labels, and transport mappings stable", () => {
     expect(
       PRINTER_SETUP_OPTIONS.map(({ value, label }) => {
@@ -139,6 +190,11 @@ describe("PRINTER_SETUP_OPTIONS", () => {
       "prusalink",
       "elegoo_centauri",
       "octoprint",
+      "flashforge",
+      "creality_lan",
+      "duet",
+      "ultimaker",
+      "raise3d",
     ] satisfies PrinterProvider[];
 
     const mappedProviders = new Set(
@@ -146,5 +202,70 @@ describe("PRINTER_SETUP_OPTIONS", () => {
     );
 
     expect(mappedProviders).toEqual(new Set(providers));
+  });
+});
+
+describe("monitoringUrlField", () => {
+  it.each([
+    { provider: "creality_lan", value: "ws://printer:1" },
+    { provider: "creality_lan", value: "ws://192.168.1.50:80/" },
+    { provider: "creality_lan", value: " ws://[::1]:65535 " },
+    { provider: "duet", value: "http://duet.local" },
+    { provider: "ultimaker", value: "https://[::1]:8443/" },
+    { provider: "raise3d", value: "http://printer.local:10800" },
+    { provider: "flashforge", value: "https://[::1]:8443/" },
+    { provider: "flashforge", value: "http://printer.local:27700" },
+    { provider: "flashforge", value: "https://printer.local" },
+    { provider: "duet", value: "http://" + "a".repeat(505) },
+    { provider: "duet", value: "https://[::1]:8443/" },
+  ] as const)("accepts $provider origin $value", ({ provider, value }) => {
+    expect(monitoringUrlField(provider, value)?.problem).toBe("");
+  });
+
+  it.each([
+    ...[
+      "  ",
+      "ws://printer",
+      "ws://printer:0",
+      "ws://printer:000",
+      "ws://printer:65536",
+      "ws://:9999",
+      "wss://printer:9999",
+      "http://printer:9999",
+      "ws://user@printer:9999",
+      "ws://printer:9999/status",
+      "ws://printer:9999?",
+      "ws://printer:9999#state",
+      "ws://printer:9999/..",
+    ].map((value) => ({
+      provider: "creality_lan" as const,
+      value,
+      example: "ws://192.168.1.50:9999",
+    })),
+    {
+      provider: "raise3d" as const,
+      value: "http://user:pass@printer",
+      example: "http://192.168.1.50:10800",
+    },
+    { provider: "ultimaker" as const, value: "ws://printer", example: "http://192.168.1.50" },
+    ...[
+      " ",
+      "printer",
+      "ws://printer:9999",
+      "http://user:pass@printer",
+      "https://printer/path",
+      "http://printer#",
+      "https://printer?token=secret",
+      "http://printer/..",
+      "http://printer:65536",
+      "http://printer:",
+      "http:///printer",
+      "http://printer\\status",
+      "http://%70rinter",
+      "http://printer:0",
+      "http://" + "a".repeat(506),
+    ].map((value) => ({ provider: "duet" as const, value, example: "http://192.168.1.50" })),
+  ])("rejects $provider address $value", ({ provider, value, example }) => {
+    expect(monitoringUrlField(provider, value)?.problem).toBe(`Enter an address like ${example}`);
   });
 });

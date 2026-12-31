@@ -94,7 +94,7 @@ class TestRootLayout:
                 "backend/README.md",
                 ".env.example",
                 "scripts/*.sh",
-                ".agents/skills/printstash/**/*.md",
+                ".agents/skills/**/*.md",
             )
             for path in REPO_ROOT.glob(pattern)
             # Both name retired files on purpose, to tell upgraders what replaced them.
@@ -140,17 +140,23 @@ class TestAdvancedCompose:
             ("volume", "printstash", "/data")
         ]
 
-    def test_runs_only_the_app_without_profiles(self) -> None:
+    def test_runs_the_app_with_its_camera_gateway_without_profiles(self) -> None:
         config = _render("-f", str(ADVANCED))
 
-        assert set(config["services"]) == {"frontend", "api"}
+        assert set(config["services"]) == {"frontend", "api", "camera-gateway"}
 
     def test_profiles_add_postgres_with_seaweedfs(self) -> None:
         config = _render(
             "-f", str(ADVANCED), "--profile", "postgres", "--profile", "s3"
         )
 
-        assert set(config["services"]) == {"frontend", "api", "postgres", "seaweedfs"}
+        assert set(config["services"]) == {
+            "frontend",
+            "api",
+            "camera-gateway",
+            "postgres",
+            "seaweedfs",
+        }
 
     def test_rotates_logs_for_every_service(self) -> None:
         services = yaml.safe_load(ADVANCED.read_text())["services"]
@@ -166,6 +172,7 @@ class TestAdvancedCompose:
         assert {name: "build" in service for name, service in services.items()} == {
             "frontend": False,
             "api": False,
+            "camera-gateway": False,
         }
 
     def test_accepts_optional_web_port(self) -> None:
@@ -175,6 +182,71 @@ class TestAdvancedCompose:
             (p["published"], p["target"])
             for p in config["services"]["frontend"]["ports"]
         ] == [("8080", 3000)]
+
+
+class TestAdvancedCameraGateway:
+    """The advanced stack runs, as its own service, the gateway the image bundles.
+
+    Cameras then behave the same whichever deployment an operator picks, and the
+    API reaches the gateway with one setting instead of a profile and a URL that
+    must agree.
+    """
+
+    def test_points_the_api_at_its_gateway_by_default(self) -> None:
+        api = _render("-f", str(ADVANCED))["services"]["api"]
+
+        assert (
+            api["environment"]["VAULT_CAMERA_GATEWAY_URL"]
+            == "http://camera-gateway:1984"
+        )
+
+    def test_an_empty_gateway_url_opts_out(self) -> None:
+        api = _render("-f", str(ADVANCED), VAULT_CAMERA_GATEWAY_URL="")["services"][
+            "api"
+        ]
+
+        assert api["environment"]["VAULT_CAMERA_GATEWAY_URL"] == ""
+
+    def test_keeps_the_gateway_private(self) -> None:
+        services = _render("-f", str(ADVANCED))["services"]
+        gateway = services["camera-gateway"]
+
+        assert not gateway.get("ports")
+        assert set(gateway["networks"]) == {"camera_net"}
+        assert "camera_net" in services["api"]["networks"]
+
+    def test_needs_no_checkout_for_its_configuration(self) -> None:
+        gateway = _render("-f", str(ADVANCED))["services"]["camera-gateway"]
+
+        assert gateway["read_only"] is True
+        assert not gateway.get("volumes")
+        assert not gateway.get("configs")
+        assert gateway["command"][:2] == ["go2rtc", "-config"]
+
+    def test_runs_the_release_the_image_bundles(self) -> None:
+        dockerfile = (REPO_ROOT / "backend/unified/Dockerfile").read_text()
+        bundled = re.search(r"^FROM (\S+) AS camera-gateway$", dockerfile, re.MULTILINE)
+        advanced = yaml.safe_load(ADVANCED.read_text())
+
+        assert bundled, "the unified Dockerfile no longer names its gateway stage"
+        assert advanced["services"]["camera-gateway"]["image"] == bundled.group(1)
+        assert "@sha256:" in bundled.group(1)
+
+    def test_configures_the_gateway_like_the_image_except_its_listener(
+        self,
+    ) -> None:
+        # The API's transcode options name these FFmpeg templates.
+        bundled = yaml.safe_load(
+            (REPO_ROOT / "backend/unified/go2rtc.yaml").read_text()
+        )
+        command = _render("-f", str(ADVANCED))["services"]["camera-gateway"]["command"]
+        # go2rtc takes an inline config only as one flow mapping.
+        assert command[2].startswith("{")
+        advanced = yaml.safe_load(command[2])
+
+        assert advanced["api"].pop("listen") == ":1984"
+        assert bundled["api"].pop("listen") == "127.0.0.1:1984"
+        assert advanced == bundled
 
 
 class TestRelocatedStacks:
@@ -198,7 +270,88 @@ class TestRelocatedStacks:
             "mock-moonraker": REPO_ROOT,
             "mock-octoprint": REPO_ROOT,
             "mock-prusalink": REPO_ROOT,
+            "mock-flashforge": REPO_ROOT,
+            "mock-creality": REPO_ROOT,
+            "mock-duet": REPO_ROOT,
+            "mock-ultimaker": REPO_ROOT,
+            "mock-raise3d": REPO_ROOT,
         }
+
+    def test_emulators_are_opt_in(self) -> None:
+        services = _render("-f", str(MANUAL))["services"]
+
+        assert not any(name.startswith("mock-") for name in services)
+
+    @pytest.mark.parametrize(
+        ("environment", "flashforge", "creality", "duet", "ultimaker", "raise3d"),
+        [
+            ({}, "8898", "9999", "8081", "8082", "10800"),
+            (
+                {
+                    "FLASHFORGE_PORT": "28898",
+                    "CREALITY_PORT": "29999",
+                    "DUET_PORT": "28081",
+                    "ULTIMAKER_PORT": "28082",
+                    "RAISE3D_PORT": "30800",
+                },
+                "28898",
+                "29999",
+                "28081",
+                "28082",
+                "30800",
+            ),
+        ],
+        ids=["defaults", "host-port-overrides"],
+    )
+    def test_emulator_loopback_ports(
+        self,
+        environment: dict[str, str],
+        flashforge: str,
+        creality: str,
+        duet: str,
+        ultimaker: str,
+        raise3d: str,
+    ) -> None:
+        services = _render("-f", str(MANUAL), "--profile", "emulators", **environment)[
+            "services"
+        ]
+
+        assert {
+            name: [
+                (p["host_ip"], p["published"], p["target"]) for p in service["ports"]
+            ]
+            for name, service in services.items()
+            if name.startswith("mock-")
+        } == {
+            "mock-moonraker": [("127.0.0.1", "7125", 7125)],
+            "mock-octoprint": [("127.0.0.1", "5000", 5000)],
+            "mock-prusalink": [("127.0.0.1", "8080", 8080)],
+            "mock-flashforge": [("127.0.0.1", flashforge, 8898)],
+            "mock-creality": [("127.0.0.1", creality, 9999)],
+            "mock-duet": [("127.0.0.1", duet, 8080)],
+            "mock-ultimaker": [("127.0.0.1", ultimaker, 8080)],
+            "mock-raise3d": [("127.0.0.1", raise3d, 10800)],
+        }
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "mock-flashforge",
+            "mock-creality",
+            "mock-duet",
+            "mock-ultimaker",
+            "mock-raise3d",
+        ],
+    )
+    def test_native_emulator_startup(self, name: str) -> None:
+        service = _render("-f", str(MANUAL), "--profile", "emulators")["services"][name]
+
+        assert service["restart"] == "no"
+        assert not service.get("depends_on")
+        port = service["ports"][0]["target"]
+        assert f"http://127.0.0.1:{port}/health" in " ".join(
+            service["healthcheck"]["test"]
+        )
 
     def test_manual_stack_mounts_checkout_fixtures(self) -> None:
         services = _render(

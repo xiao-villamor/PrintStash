@@ -44,14 +44,17 @@ describe("test entry points", () => {
         const definitions = [...section.matchAll(/^  ([\w-]+):[ \t]*$/gm)];
         return definitions.flatMap((definition, index) => {
           const body = section.slice(definition.index, definitions[index + 1]?.index);
-          return body.includes("pnpm exec playwright install --with-deps chromium")
+          return /pnpm exec playwright install (--with-deps )?chromium/.test(body)
             ? [{ name: `${file}:${definition[1]}`, body }]
             : [];
         });
       });
 
     expect(jobs.map((job) => job.name).sort()).toEqual([
+      "ci.yml:browser-harness",
       "ci.yml:browser-smoke",
+      "ci.yml:browser-viewer",
+      "ci.yml:installations",
       "deep-ci.yml:browser-mock",
       "deep-ci.yml:browser-real",
       "deep-ci.yml:library-startup",

@@ -1,7 +1,9 @@
+import type { WorkshopImport } from "@/types/inbox";
 import { getJson, sendAction, sendJson } from "@/lib/api/request";
 import type {
   InboxCapturedFieldName,
   CaptureProfile,
+  InboxGrouping,
   InboxItem,
   InboxManifest,
   InboxManifestFile,
@@ -113,6 +115,14 @@ export function capturePendingImport(payload: {
   return sendJson<InboxItem>("/api/v1/inbox", "POST", payload);
 }
 
+export function listInboxAttention({ signal }: { signal: AbortSignal }): Promise<WorkshopImport[]> {
+  return getJson<WorkshopImport[]>("/api/v1/inbox/attention", { signal });
+}
+
+export function countPendingImports(signal: AbortSignal): Promise<number> {
+  return getJson<number>("/api/v1/inbox/count", { signal });
+}
+
 export function listPendingImports(
   includeCompleted = true,
   signal?: AbortSignal,
@@ -135,6 +145,7 @@ export interface PendingImportUpdate {
   collection_id?: number | null;
   tags?: string[];
   selected_ids?: string[];
+  grouping?: InboxGrouping;
 }
 
 export function updatePendingImport(id: number, payload: PendingImportUpdate): Promise<InboxItem> {

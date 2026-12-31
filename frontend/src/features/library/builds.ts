@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getMultipartBuild, listMultipartBuilds } from "@/lib/api/multipart-builds";
 import { getSessionVersion } from "@/lib/session-transport";
 import { queryKeys } from "@/lib/query-client";
 import type { MultipartBuild } from "@/types/multipart-builds";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 const lists = ["multipart-builds", "list"] as const;
 const detail = (id: number) => ["multipart-builds", "detail", id] as const;
@@ -44,18 +45,9 @@ export function buildDetailOptions(id: number, client: QueryClient) {
 export function useBuildCommands() {
   const client = useQueryClient();
   const [session] = useState(getSessionVersion);
-  const mounted = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const pending = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const isCurrent = useCallback(
-    () => mounted.current && session === getSessionVersion(),
-    [session],
-  );
+  const isCurrent = useCallback(() => lifecycle.isCurrent(session), [lifecycle, session]);
   const run = useCallback(
     async (
       operation: () => Promise<MultipartBuild>,

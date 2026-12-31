@@ -1,37 +1,39 @@
 """Opt-in authentication for browser importer device credentials.
 
 This intentionally does not participate in the normal JWT/user dependencies:
-only the two importer routes explicitly opting in can accept a paired browser.
+only the capture routes that explicitly opt in accept a paired browser.
 """
 
 from __future__ import annotations
 
-import hashlib
-
 from fastapi import Depends, HTTPException, Request, status
 from sqlmodel import Session, select
 
-from app.api.session_cookie import extract_access_token
+from app.core.opaque_tokens import credential_matches, token_digest
 from app.core.security import oauth2_scheme
+from app.core.session_cookie import extract_access_token
 from app.core.time import utcnow
 from app.db.models import BrowserDevice, User
 from app.db.session import get_session
 from app.modules.identity.auth import verify_access_token
-from app.modules.ingestion.provider_connections import credential_matches
 
 
-def require_browser_import_user(
-    credential: str | None = Depends(oauth2_scheme),
-    session: Session = Depends(get_session),
-) -> User:
-    """Return the paired device owner for explicitly browser-import routes only."""
+def verify_browser_device(
+    credential: str | None, session: Session
+) -> tuple[BrowserDevice, User]:
+    """Return a working paired device with its owner, without writing.
+
+    A command that re-checks its caller uses this: the request already recorded
+    the use, and a second write would hold the SQLite write lock while the
+    command reserves storage on another connection.
+    """
     invalid = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_browser_credential"
     )
     if not credential:
         raise invalid
     # The lookup value is deterministic but the stored value is never returned.
-    credential_hash = hashlib.sha256(credential.encode("utf-8")).hexdigest()
+    credential_hash = token_digest(credential)
     device = session.exec(
         select(BrowserDevice).where(BrowserDevice.credential_hash == credential_hash)
     ).first()
@@ -44,8 +46,21 @@ def require_browser_import_user(
     user = session.get(User, device.user_id)
     if user is None or not user.is_active:
         raise invalid
+    return device, user
+
+
+def require_browser_import_user(
+    credential: str | None = Depends(oauth2_scheme),
+    session: Session = Depends(get_session),
+) -> User:
+    """Return the paired device owner for explicitly browser-import routes only.
+
+    The recorded use is committed before the owner is returned, so no caller
+    inherits an open write transaction from authenticating.
+    """
+    device, user = verify_browser_device(credential, session)
     device.last_used_at = utcnow()
-    session.flush()
+    session.commit()
     return user
 
 

@@ -4,10 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
-from math import isfinite
+from math import ceil, isfinite
 from types import MappingProxyType
 from typing import Any, ClassVar, TypeAlias, cast
+
+CHAMBER_SENSOR = "temperature_sensor chamber"
+CHAMBER_HEATER = "heater_generic chamber"
 
 
 class ProviderId(StrEnum):
@@ -18,6 +23,11 @@ class ProviderId(StrEnum):
     PRUSALINK = "prusalink"
     ELEGOO_CENTAURI = "elegoo_centauri"
     OCTOPRINT = "octoprint"
+    FLASHFORGE = "flashforge"
+    CREALITY_LAN = "creality_lan"
+    DUET = "duet"
+    ULTIMAKER = "ultimaker"
+    RAISE3D = "raise3d"
 
 
 class Capability(StrEnum):
@@ -38,6 +48,7 @@ class Capability(StrEnum):
     SERVER_CONFIG = "server_config"
     PRINTER_CONFIG = "printer_config"
     MATERIAL_STATE = "material_state"
+    PRINT_HISTORY = "print_history"
 
 
 class PrintArtifactFormat(StrEnum):
@@ -57,10 +68,97 @@ class MotionAxis(StrEnum):
         return "xyz".index(self.value)
 
 
+class StartRefusal(StrEnum):
+    """Why a print was not started, each one proof that no start was accepted."""
+
+    BUSY = "printer_busy"
+    NOT_READY = "printer_not_ready"
+    NO_ANSWER = "printer_did_not_answer"
+
+
+class FileRefusal(StrEnum):
+    """Why the printer's own storage stopped a start, each one proof of no start."""
+
+    NOT_VISIBLE = "printer_file_not_visible"
+    LIST_TOO_LARGE = "printer_file_list_too_large"
+
+
+FEED_MAPPING_UNSUPPORTED = "feed_mapping_unsupported"
+
+
+class PrintCommandFailure(StrEnum):
+    """Why a pause, resume or cancel has no result to show."""
+
+    IN_PROGRESS = "printer_command_in_progress"
+    UNCONFIRMED = "printer_command_unconfirmed"
+
+
 class TuningControl(StrEnum):
     FAN = "fan"
     SPEED = "speed"
     FLOW = "flow"
+
+
+class PrinterControl(StrEnum):
+    """What a person can change on a machine besides its prints and its motion."""
+
+    LIGHT = "light"
+    SPEED_PROFILE = "speed_profile"
+    SKIP_OBJECT = "skip_object"
+
+
+class PrinterLight(StrEnum):
+    CHAMBER = "chamber"
+    CHAMBER_2 = "chamber_2"
+
+
+class SpeedProfile(StrEnum):
+    SILENT = "silent"
+    STANDARD = "standard"
+    SPORT = "sport"
+    LUDICROUS = "ludicrous"
+
+
+_SAME_START = timedelta(seconds=30)
+
+
+@dataclass(frozen=True)
+class PrintObject:
+    """One of the parts that a print announces, by the printer's own name."""
+
+    name: str
+    center: tuple[float, float] | None
+    skipped: bool
+    printing: bool
+
+
+@dataclass(frozen=True)
+class PrintObjects:
+    """The parts of the print that is on the printer now.
+
+    ``started_at`` tells one run of a file from the next. It is worked out from the
+    time the printer says it has been printing, so two readings of one run differ a
+    little.
+    """
+
+    filename: str
+    objects: tuple[PrintObject, ...]
+    started_at: datetime | None = None
+
+    def is_run(self, filename: str, started_at: datetime | None) -> bool:
+        """Whether this is that run. A time nobody knows does not tell them apart."""
+        if self.filename != filename:
+            return False
+        if self.started_at is None or started_at is None:
+            return True
+        return abs(self.started_at - started_at) <= _SAME_START
+
+    def named(self, name: str) -> PrintObject | None:
+        return next((entry for entry in self.objects if entry.name == name), None)
+
+    @property
+    def left(self) -> int:
+        return sum(not entry.skipped for entry in self.objects)
 
 
 class MachineControlConflict(StrEnum):
@@ -73,6 +171,12 @@ class MachineControlConflict(StrEnum):
     FAN_UNAVAILABLE = "part_cooling_fan_unavailable"
     BED_AXES_NOT_HOMED = "bed_measurement_axes_not_homed"
     BED_MEASUREMENT_UNSUPPORTED = "bed_measurement_unsupported"
+    NOT_PRINTING = "printer_not_printing"
+    PRINT_CHANGED = "print_changed"
+    OBJECT_NOT_FOUND = "print_object_not_found"
+    LAST_OBJECT = "print_object_last"
+    OBJECT_NAME_UNSAFE = "print_object_name_unsafe"
+    SKIP_UNPROVEN = "print_object_skip_unproven"
 
 
 class MachineControlError(RuntimeError):
@@ -127,12 +231,20 @@ class ProviderCapabilities:
 
     supported: frozenset[Capability]
     accepted_print_formats: frozenset[PrintArtifactFormat] = frozenset()
-    support_level: str = "stable"
+    controls: frozenset[PrinterControl] = frozenset()
     support_notes: tuple[str, ...] = ()
     requires_ready_before_send: bool = False
+    refuses_start_over_print: bool = False
+    """Whether the printer itself rejects a start while it has a print.
+
+    False where a start replaces a paused print, and where no source says that
+    it does not. PrintStash is then the only guard, so it starts nothing
+    without an answer about the current print.
+    """
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "supported", frozenset(self.supported))
+        object.__setattr__(self, "controls", frozenset(self.controls))
         object.__setattr__(
             self,
             "accepted_print_formats",
@@ -144,6 +256,9 @@ class ProviderCapabilities:
 
     def supports(self, capability: Capability) -> bool:
         return capability in self.supported
+
+    def offers(self, control: PrinterControl) -> bool:
+        return control in self.controls
 
     def accepts_format(self, artifact_format: PrintArtifactFormat) -> bool:
         return artifact_format in self.accepted_print_formats
@@ -189,6 +304,10 @@ class ProviderCapabilities:
         return self.supports(Capability.MATERIAL_STATE)
 
     @property
+    def can_import_history(self) -> bool:
+        return self.supports(Capability.PRINT_HISTORY)
+
+    @property
     def unsupported_actions(self) -> tuple[str, ...]:
         return tuple(
             capability.value
@@ -208,12 +327,15 @@ class ProviderCapabilities:
             "can_send_gcode": self.can_send_gcode,
             "can_measure_consumption": self.can_measure_consumption,
             "can_report_material_state": self.can_report_material_state,
+            "can_import_history": self.can_import_history,
         }
 
     def as_api_dict(self) -> dict[str, object]:
         return {
             **self.action_flags(),
-            "support_level": self.support_level,
+            "controls": [
+                control.value for control in PrinterControl if self.offers(control)
+            ],
             "support_notes": list(self.support_notes),
             "unsupported_actions": list(self.unsupported_actions),
             "accepted_print_formats": [
@@ -291,6 +413,62 @@ class OctoPrintConfig:
 
 
 @dataclass(frozen=True)
+class UltiMakerConfig:
+    base_url: str
+
+    provider_id: ClassVar[ProviderId] = ProviderId.ULTIMAKER
+
+    def __post_init__(self) -> None:
+        _require_values(self.base_url)
+
+
+@dataclass(frozen=True)
+class Raise3DConfig:
+    base_url: str
+    password: str = field(repr=False)
+
+    provider_id: ClassVar[ProviderId] = ProviderId.RAISE3D
+
+    def __post_init__(self) -> None:
+        _require_values(self.base_url, self.password)
+
+
+@dataclass(frozen=True)
+class DuetConfig:
+    base_url: str
+    password: str | None = field(default=None, repr=False)
+
+    provider_id: ClassVar[ProviderId] = ProviderId.DUET
+
+    def __post_init__(self) -> None:
+        _require_values(self.base_url)
+        if self.password is not None:
+            _require_values(self.password)
+
+
+@dataclass(frozen=True)
+class CrealityLanConfig:
+    base_url: str
+
+    provider_id: ClassVar[ProviderId] = ProviderId.CREALITY_LAN
+
+    def __post_init__(self) -> None:
+        _require_values(self.base_url)
+
+
+@dataclass(frozen=True)
+class FlashForgeConfig:
+    base_url: str
+    serial: str
+    check_code: str = field(repr=False)
+
+    provider_id: ClassVar[ProviderId] = ProviderId.FLASHFORGE
+
+    def __post_init__(self) -> None:
+        _require_values(self.base_url, self.serial, self.check_code)
+
+
+@dataclass(frozen=True)
 class ElegooCentauriConfig:
     host: str
     model: str
@@ -315,6 +493,11 @@ PrinterConfig: TypeAlias = (
     | BambuConfig
     | PrusaLinkConfig
     | OctoPrintConfig
+    | FlashForgeConfig
+    | CrealityLanConfig
+    | DuetConfig
+    | UltiMakerConfig
+    | Raise3DConfig
     | ElegooCentauriConfig
 )
 
@@ -374,7 +557,9 @@ _PRINT_FIELDS = frozenset(
         "filename",
         "print_duration",
         "total_duration",
+        "remaining_minutes",
         "filament_used",
+        "slicer_filament_g",
         "message",
         "external_display_name",
         "external_task_id",
@@ -387,6 +572,8 @@ _PRINT_FIELDS = frozenset(
         "external_current_layer",
         "external_total_layers",
         "external_nozzle_diameter",
+        "run_id",
+        "run_started_at",
     }
 )
 _STORAGE_FIELDS = frozenset({"progress", "file_position", "file_size"})
@@ -443,7 +630,9 @@ class PrintSnapshot:
     progress: int | float | None = None
     print_duration: int | float | None = None
     total_duration: int | float | None = None
+    remaining_minutes: int | None = field(default=None, kw_only=True)
     filament_used: int | float | None = None
+    slicer_filament_g: float | None = field(default=None, kw_only=True)
     message: str | None = None
     file_position: int | float | None = None
     file_size: int | float | None = None
@@ -458,6 +647,10 @@ class PrintSnapshot:
     external_current_layer: int | None = None
     external_total_layers: int | None = None
     external_nozzle_diameter: int | float | None = None
+    # The provider's identifier for the run this report describes, and the
+    # run's start on the printer's clock (epoch seconds), when it reports them.
+    run_id: str | None = None
+    run_started_at: int | float | None = None
     extra: Mapping[str, FrozenValue] = field(default_factory=dict)
     storage_extra: Mapping[str, FrozenValue] = field(default_factory=dict)
 
@@ -476,6 +669,9 @@ class MaterialSlotSnapshot:
     material_type: str | None = None
     material_brand: str | None = None
     color_hex: str | None = None
+    tray_uuid: str | None = None
+    tray_info_idx: str | None = None
+    remain_percent: float | None = None
     external_spool_id: int | None = None
     tool_key: str | None = None
 
@@ -487,6 +683,55 @@ class ToolSnapshot:
     tool_key: str
     label: str
     nozzle_diameter_mm: int | float | None = None
+
+
+def _material_slots(raw: object) -> tuple[MaterialSlotSnapshot, ...]:
+    rows: list[MaterialSlotSnapshot] = []
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            source = _mapping(item)
+            slot_key = _optional_str(source.get("slot_key"))
+            label = _optional_str(source.get("label"))
+            state = _optional_str(source.get("state"))
+            if slot_key and label and state:
+                rows.append(
+                    MaterialSlotSnapshot(
+                        slot_key=slot_key,
+                        label=label,
+                        state=state,
+                        material_type=_optional_str(source.get("material_type")),
+                        material_brand=_optional_str(source.get("material_brand")),
+                        color_hex=_optional_str(source.get("color_hex")),
+                        tray_uuid=_optional_str(source.get("tray_uuid")),
+                        tray_info_idx=_optional_str(source.get("tray_info_idx")),
+                        remain_percent=_optional_number(source.get("remain_percent")),
+                        external_spool_id=_optional_int(
+                            source.get("external_spool_id")
+                        ),
+                        tool_key=_optional_str(source.get("tool_key")),
+                    )
+                )
+    return tuple(rows)
+
+
+def _material_tools(raw: object) -> tuple[ToolSnapshot, ...]:
+    rows: list[ToolSnapshot] = []
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            source = _mapping(item)
+            tool_key = _optional_str(source.get("tool_key"))
+            label = _optional_str(source.get("label"))
+            if tool_key and label:
+                rows.append(
+                    ToolSnapshot(
+                        tool_key=tool_key,
+                        label=label,
+                        nozzle_diameter_mm=_optional_number(
+                            source.get("nozzle_diameter_mm")
+                        ),
+                    )
+                )
+    return tuple(rows)
 
 
 @dataclass(frozen=True)
@@ -549,6 +794,13 @@ class PrinterSnapshot:
         return self.temperatures.get("heater_bed")
 
     @property
+    def chamber(self) -> TemperatureSnapshot | None:
+        sensor = self.temperatures.get(CHAMBER_SENSOR, self.temperatures.get("chamber"))
+        if sensor is not None and sensor.temperature is not None:
+            return sensor
+        return self.temperatures.get(CHAMBER_HEATER, sensor)
+
+    @property
     def extruder(self) -> TemperatureSnapshot | None:
         return self.temperatures.get("extruder")
 
@@ -576,46 +828,6 @@ class PrinterSnapshot:
         webhooks = _mapping(status.get("webhooks"))
         gcode_move = _mapping(status.get("gcode_move"))
         fan = _mapping(status.get("fan"))
-        raw_material_slots = status.get("material_slots")
-        material_slots: list[MaterialSlotSnapshot] = []
-        if isinstance(raw_material_slots, (list, tuple)):
-            for item in raw_material_slots:
-                source = _mapping(item)
-                slot_key = _optional_str(source.get("slot_key"))
-                label = _optional_str(source.get("label"))
-                state = _optional_str(source.get("state"))
-                if slot_key and label and state:
-                    material_slots.append(
-                        MaterialSlotSnapshot(
-                            slot_key=slot_key,
-                            label=label,
-                            state=state,
-                            material_type=_optional_str(source.get("material_type")),
-                            material_brand=_optional_str(source.get("material_brand")),
-                            color_hex=_optional_str(source.get("color_hex")),
-                            external_spool_id=_optional_int(
-                                source.get("external_spool_id")
-                            ),
-                            tool_key=_optional_str(source.get("tool_key")),
-                        )
-                    )
-        raw_material_tools = status.get("material_tools")
-        material_tools: list[ToolSnapshot] = []
-        if isinstance(raw_material_tools, (list, tuple)):
-            for item in raw_material_tools:
-                source = _mapping(item)
-                tool_key = _optional_str(source.get("tool_key"))
-                label = _optional_str(source.get("label"))
-                if tool_key and label:
-                    material_tools.append(
-                        ToolSnapshot(
-                            tool_key=tool_key,
-                            label=label,
-                            nozzle_diameter_mm=_optional_number(
-                                source.get("nozzle_diameter_mm")
-                            ),
-                        )
-                    )
 
         print_snapshot = PrintSnapshot(
             state=_optional_str(print_stats.get("state")),
@@ -623,7 +835,9 @@ class PrinterSnapshot:
             progress=_optional_number(storage.get("progress")),
             print_duration=_optional_number(print_stats.get("print_duration")),
             total_duration=_optional_number(print_stats.get("total_duration")),
+            remaining_minutes=telemetry_counter(print_stats.get("remaining_minutes")),
             filament_used=_optional_number(print_stats.get("filament_used")),
+            slicer_filament_g=_optional_number(print_stats.get("slicer_filament_g")),
             message=_optional_str(print_stats.get("message")),
             file_position=_optional_number(storage.get("file_position")),
             file_size=_optional_number(storage.get("file_size")),
@@ -638,16 +852,20 @@ class PrinterSnapshot:
             external_artifact_path=_optional_str(
                 print_stats.get("external_artifact_path")
             ),
-            external_plate_index=_optional_int(print_stats.get("external_plate_index")),
-            external_current_layer=_optional_int(
+            external_plate_index=telemetry_counter(
+                print_stats.get("external_plate_index")
+            ),
+            external_current_layer=telemetry_counter(
                 print_stats.get("external_current_layer")
             ),
-            external_total_layers=_optional_int(
+            external_total_layers=telemetry_counter(
                 print_stats.get("external_total_layers")
             ),
-            external_nozzle_diameter=_optional_number(
+            external_nozzle_diameter=telemetry_diameter(
                 print_stats.get("external_nozzle_diameter")
             ),
+            run_id=_optional_str(print_stats.get("run_id")),
+            run_started_at=_optional_number(print_stats.get("run_started_at")),
             extra=_extra(print_stats, _PRINT_FIELDS),
             storage_extra=_extra(storage, _STORAGE_FIELDS),
         )
@@ -656,7 +874,7 @@ class PrinterSnapshot:
         temperature_keys = {
             key
             for key in status
-            if key in {"heater_bed", "extruder"}
+            if key in {"heater_bed", "extruder", CHAMBER_HEATER}
             or key.startswith("temperature_sensor ")
         }
         for key in temperature_keys:
@@ -698,8 +916,8 @@ class PrinterSnapshot:
             homed_axes=_optional_str(toolhead.get("homed_axes")),
             webhook_state=_optional_str(webhooks.get("state")),
             webhook_message=_optional_str(webhooks.get("state_message")),
-            material_slots=tuple(material_slots),
-            material_tools=tuple(material_tools),
+            material_slots=_material_slots(status.get("material_slots")),
+            material_tools=_material_tools(status.get("material_tools")),
             extra=extra,
             toolhead_extra=_extra(toolhead, _TOOLHEAD_FIELDS),
             webhook_extra=_extra(webhooks, _WEBHOOK_FIELDS),
@@ -735,7 +953,9 @@ class PrinterSnapshot:
             filename=self.print.filename,
             print_duration=self.print.print_duration,
             total_duration=self.print.total_duration,
+            remaining_minutes=self.print.remaining_minutes,
             filament_used=self.print.filament_used,
+            slicer_filament_g=self.print.slicer_filament_g,
             message=self.print.message,
             external_display_name=self.print.external_display_name,
             external_task_id=self.print.external_task_id,
@@ -748,6 +968,8 @@ class PrinterSnapshot:
             external_current_layer=self.print.external_current_layer,
             external_total_layers=self.print.external_total_layers,
             external_nozzle_diameter=self.print.external_nozzle_diameter,
+            run_id=self.print.run_id,
+            run_started_at=self.print.run_started_at,
         )
         if print_stats:
             status["print_stats"] = print_stats
@@ -819,6 +1041,9 @@ class PrinterSnapshot:
                         "material_type": row.material_type,
                         "material_brand": row.material_brand,
                         "color_hex": row.color_hex,
+                        "tray_uuid": row.tray_uuid,
+                        "tray_info_idx": row.tray_info_idx,
+                        "remain_percent": row.remain_percent,
                         "external_spool_id": row.external_spool_id,
                         "tool_key": row.tool_key,
                     }.items()
@@ -840,6 +1065,53 @@ class PrinterSnapshot:
                 for row in self.material_tools
             ]
         return status
+
+
+def telemetry_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        number = float(value)
+    except ValueError, OverflowError:
+        return None
+    return number if isfinite(number) else None
+
+
+def telemetry_diameter(value: object) -> float | None:
+    diameter = telemetry_number(value)
+    return diameter if diameter is not None and diameter > 0 else None
+
+
+def telemetry_counter(value: object) -> int | None:
+    """Printer counters must fit a nonnegative signed 32-bit integer."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    if isinstance(value, str):
+        try:
+            number = Decimal(value)
+        except InvalidOperation:
+            return None
+        if not number.is_finite() or number != number.to_integral_value():
+            return None
+        return int(number) if 0 <= number < 2**31 else None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    return int(value) if 0 <= value < 2**31 else None
+
+
+def remaining_minutes(seconds: object) -> int | None:
+    """Keep a positive printer countdown visible through its last partial minute."""
+    duration = telemetry_number(seconds)
+    if duration is None or not 0 <= duration < 2**31:
+        return None
+    return ceil(duration / 60)
+
+
+def progress_fraction(value: object) -> float | None:
+    percent = telemetry_number(value)
+    if percent is None:
+        return None
+    return max(0.0, min(1.0, percent / 100.0))
 
 
 def _optional_str(value: object) -> str | None:

@@ -89,9 +89,9 @@ class TestRateLimiter:
 
         assert limiter.key_count == 1
 
-    def test_reset_clears_all_keys(self):
+    def test_an_existing_window_keeps_its_limit(self):
         limiter = RateLimiter(limit=1, window_s=60.0)
         limiter.check("1.2.3.4")
         assert limiter.check("1.2.3.4") is False
-        limiter.reset()
-        assert limiter.check("1.2.3.4") is True
+        restored = RateLimiter(limit=1, window_s=60.0, hits=limiter.snapshot())
+        assert restored.check("1.2.3.4") is False

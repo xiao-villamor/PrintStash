@@ -2,7 +2,7 @@
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 
 from alembic import command
 from app.db.url import normalize_database_url
@@ -42,9 +42,21 @@ class TestViewerStlUpgrade:
                 slug="existing",
                 hash="a" * 64,
             )
+            if "design_version_id" in {
+                column["name"] for column in inspect(connection).get_columns("files")
+            }:
+                seed_schema_row(
+                    connection,
+                    "design_versions",
+                    id=1,
+                    model_id=1,
+                    number=1,
+                    origin="created",
+                )
             seed_schema_row(
                 connection,
                 "files",
+                design_version_id=1,
                 id=1,
                 model_id=1,
                 file_type="3mf",

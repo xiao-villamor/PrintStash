@@ -1,0 +1,207 @@
+"""Source contract for terminal print jobs and the first monthly report."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import NamedTuple
+
+from sqlalchemy import ColumnElement, case, func, inspect, literal, or_, select
+from sqlmodel import col
+
+from app.db.models import (
+    Collection,
+    FailureCategory,
+    File,
+    Model,
+    Printer,
+    PrintFailure,
+    PrintJob,
+    PrintJobState,
+    PrintReview,
+    PrintVerdict,
+    ProductionAttempt,
+)
+from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
+from app.db.scopes import live
+from app.modules.printing.sent_files import is_print
+
+TERMINAL_STATES = (
+    PrintJobState.COMPLETED,
+    PrintJobState.FAILED,
+    PrintJobState.CANCELLED,
+)
+
+_OVERRULED_BY_BAD = (PrintJobState.COMPLETED, PrintJobState.CANCELLED)
+_OVERRULED_BY_GOOD = (PrintJobState.FAILED, PrintJobState.CANCELLED)
+
+
+@dataclass(frozen=True)
+class MonthlyPrinterTotals:
+    month: date
+    printer_id: int | None
+    printer_name: str | None
+    completed: int
+    failed: int
+    cancelled: int
+    filament_g: float | None
+    total_cost: float | None
+    known_filament: int
+    known_cost: int
+
+
+class DashboardPrint(NamedTuple):
+    """The terminal job data shared by both Statistics readers."""
+
+    state: PrintJobState
+    cost: float | None
+    filament_g: float | None
+    filament_used_g: float | None
+    actual_duration_s: int | None
+    occurred_at: datetime
+    collection_id: int | None
+    model_id: int
+    model_name: str | None
+    collection_name: str | None
+    collection_path: str | None
+    printer_id: int | None
+    registered_printer_name: str | None
+    printer_name: str | None
+    material_type: str | None
+    material_brand: str | None
+    estimated_time_s: int | None
+
+
+def _came_out_bad(*reported: PrintJobState) -> ColumnElement[bool]:
+    return col(PrintJob.state).in_(reported) & col(PrintJob.id).in_(
+        select(col(PrintReview.job_id)).where(
+            col(PrintReview.verdict) == PrintVerdict.BAD
+        )
+    )
+
+
+def _judged(*verdicts: PrintVerdict) -> ColumnElement[bool]:
+    return (
+        select(col(PrintReview.job_id))
+        .where(
+            col(PrintReview.job_id) == col(PrintJob.id),
+            col(PrintReview.verdict).in_(verdicts),
+        )
+        .correlate(PrintJob)
+        .exists()
+    )
+
+
+def _came_out_good(*reported: PrintJobState) -> ColumnElement[bool]:
+    return col(PrintJob.state).in_(reported) & _judged(PrintVerdict.GOOD)
+
+
+def print_outcome() -> ColumnElement[PrintJobState]:
+    """The result a print counts as, which a person may correct.
+
+    A print that ended counts as the verdict someone gave it.
+    ``PrintJob.state`` keeps what the printer reported.
+    """
+    state = inspect(PrintJob).columns["state"].type
+    return case(
+        (_came_out_bad(*_OVERRULED_BY_BAD), literal(PrintJobState.FAILED, state)),
+        (_came_out_good(*_OVERRULED_BY_GOOD), literal(PrintJobState.COMPLETED, state)),
+        else_=col(PrintJob.state),
+    )
+
+
+def counts_as(outcomes: Sequence[PrintJobState]) -> ColumnElement[bool]:
+    """``print_outcome()`` is one of these, in a form the state index can answer."""
+    counted = col(PrintJob.state).in_(outcomes)
+    failed = PrintJobState.FAILED in outcomes
+    moved = [state for state in _OVERRULED_BY_BAD if (state in outcomes) is not failed]
+    if moved:
+        bad = _came_out_bad(*moved)
+        counted = counted | bad if failed else counted & ~bad
+    completed = PrintJobState.COMPLETED in outcomes
+    moved = [
+        state for state in _OVERRULED_BY_GOOD if (state in outcomes) is not completed
+    ]
+    if moved:
+        good = _came_out_good(*moved)
+        counted = counted | good if completed else counted & ~good
+    return counted
+
+
+def projected_failure_category():
+    """Why a print counts as failed: the cause a person gave, else the printer's."""
+    reason = (
+        select(col(PrintReview.failure_category))
+        .where(col(PrintReview.job_id) == col(PrintJob.id))
+        .correlate(PrintJob)
+        .scalar_subquery()
+    )
+    return case(
+        (
+            (col(PrintJob.state) == PrintJobState.FAILED) & ~_judged(PrintVerdict.GOOD),
+            func.coalesce(
+                reason, col(PrintFailure.category), FailureCategory.UNKNOWN.value
+            ),
+        ),
+        (
+            _came_out_bad(*_OVERRULED_BY_BAD),
+            func.coalesce(reason, FailureCategory.UNKNOWN.value),
+        ),
+    ).label("failure_category")
+
+
+def confirmed_terminal_print() -> ColumnElement[bool]:
+    """A read-only monitor losing a live job does not establish a failed print.
+
+    Someone saying how that print came out does. Nor does a file that was only
+    sent, or could not be, establish a print.
+    """
+    recorded_provider = (
+        select(col(ProductionAttempt.provider))
+        .where(
+            col(ProductionAttempt.job_id) == col(PrintJob.id),
+            col(ProductionAttempt.is_current),
+        )
+        .correlate(PrintJob)
+        .scalar_subquery()
+    )
+    provider = func.coalesce(recorded_provider, col(Printer.provider))
+    known_end = or_(
+        col(PrintJob.error).is_distinct_from(PROVIDER_JOB_DISAPPEARED),
+        col(PrintJob.source) != "external",
+        provider.in_(MONITORING_PROVIDERS).is_not(True),
+        _judged(*PrintVerdict),
+    )
+    return col(PrintJob.state).in_(TERMINAL_STATES) & is_print() & known_end
+
+
+def live_terminal_prints():
+    """Read the fields shared by the snapshot and incremental report."""
+    return (
+        select(
+            col(PrintJob.id),
+            col(PrintJob.printer_id),
+            col(Printer.name).label("printer_name"),
+            func.coalesce(col(PrintJob.finished_at), col(PrintJob.created_at)).label(
+                "occurred_at"
+            ),
+            print_outcome().label("state"),
+            col(PrintJob.filament_g_effective).label("filament_g"),
+            col(PrintJob.cost),
+        )
+        .select_from(PrintJob)
+        .join(File, col(File.id) == PrintJob.file_id)
+        .join(
+            Model,
+            (col(Model.id) == PrintJob.model_id) & (col(Model.id) == File.model_id),
+        )
+        .outerjoin(Collection, col(Collection.id) == Model.collection_id)
+        .outerjoin(Printer, col(Printer.id) == PrintJob.printer_id)
+        .where(
+            live(PrintJob),
+            live(File),
+            live(Model),
+            live(Collection),
+            live(Printer),
+            confirmed_terminal_print(),
+        )
+    )

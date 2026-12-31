@@ -458,3 +458,70 @@ class TestAcceleratedEncoding:
                 np.testing.assert_array_equal(decoded, rgba)
             else:
                 np.testing.assert_array_equal(decoded[:, :, 3], rgba[:, :, 3])
+
+
+class TestStudioSupersample:
+    @pytest.mark.parametrize("value", ["1x", "1.5x", "2x"])
+    def test_parses_the_worker_wire_value(self, monkeypatch, value) -> None:
+        from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+        monkeypatch.setattr(
+            mesh_render,
+            "settings",
+            SimpleNamespace(model_thumbnail_supersample=value),
+        )
+
+        assert mesh_render.studio_supersample() is ThumbnailSupersample(value)
+
+    def test_covers_use_the_configured_supersample(self, monkeypatch) -> None:
+        from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+        from app.core.config import _overlay
+
+        sizes: list[tuple[int, int]] = []
+        draw = mesh_render._rasterise_triangles
+
+        def recording(img, zbuf, tri, normals, shade, base_color, width, height):
+            sizes.append((width, height))
+            return draw(img, zbuf, tri, normals, shade, base_color, width, height)
+
+        monkeypatch.setattr(mesh_render, "_rasterise_triangles", recording)
+        monkeypatch.setitem(
+            _overlay, "model_thumbnail_supersample", ThumbnailSupersample.X1_5
+        )
+        import trimesh
+
+        webp = mesh_render.render_mesh_thumbnail(
+            trimesh.creation.box(), "box", 640, 480, output_format="WEBP"
+        )
+
+        assert webp is not None
+        assert sizes and set(sizes) == {(960, 720)}
+
+    def test_matte_renders_keep_the_profile_supersample(self, monkeypatch) -> None:
+        from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+        from app.core.config import _overlay
+
+        sizes: list[tuple[int, int]] = []
+        draw = mesh_render._rasterise_triangles
+
+        def recording(img, zbuf, tri, normals, shade, base_color, width, height):
+            sizes.append((width, height))
+            return draw(img, zbuf, tri, normals, shade, base_color, width, height)
+
+        monkeypatch.setattr(mesh_render, "_rasterise_triangles", recording)
+        monkeypatch.setitem(
+            _overlay, "model_thumbnail_supersample", ThumbnailSupersample.X1
+        )
+        import trimesh
+
+        prepared = mesh_render.prepare_encoder_render(trimesh.creation.box())
+        assert prepared is not None
+        assert (
+            mesh_render.render_prepared_thumbnail(
+                prepared, "box", 320, 240, matte=True, output_format="WEBP"
+            )
+            is not None
+        )
+        assert sizes and set(sizes) == {(640, 480)}

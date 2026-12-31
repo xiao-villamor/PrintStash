@@ -1,11 +1,11 @@
-/** Transfer-only boundary between the STL worker and the mesh viewer. */
-import type { StlParseReply } from "./stl-parser-types";
-export type { StlParseReply } from "./stl-parser-types";
+/** Transfer-only boundary between the mesh worker and the mesh viewer. */
+import type { MeshFormat, StlParseReply, StlParseRequest } from "./stl-parser-types";
+export type { MeshFormat, StlParseReply, StlParseRequest } from "./stl-parser-types";
 
 export interface StlParserWorker {
   onmessage: ((event: MessageEvent<StlParseReply>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
-  postMessage(buffer: ArrayBuffer, transfer: Transferable[]): void;
+  postMessage(request: StlParseRequest, transfer: Transferable[]): void;
   terminate(): void;
 }
 
@@ -14,6 +14,7 @@ export type StlWorkerFactory = () => StlParserWorker;
 export async function parseStl(
   url: string,
   signal: AbortSignal,
+  format: MeshFormat,
   createWorker: StlWorkerFactory = () =>
     new Worker(new URL("../workers/stl-parser.worker.ts", import.meta.url), { type: "module" }),
 ): Promise<Extract<StlParseReply, { state: "parsed" }>> {
@@ -49,7 +50,7 @@ export async function parseStl(
       return;
     }
     try {
-      worker.postMessage(buffer, [buffer]);
+      worker.postMessage({ format, buffer }, [buffer]);
     } catch (error) {
       cleanup();
       reject(error);

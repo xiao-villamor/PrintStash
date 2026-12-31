@@ -36,6 +36,9 @@ class TestSettings:
             ("mesh_stream_timeout_seconds", 0),
             ("mesh_stream_timeout_seconds", 46),
             ("max_archive_entries", 0),
+            ("max_archive_layers", 0),
+            ("max_archive_layers", 9),
+            ("max_archive_compression_ratio", 0),
             ("backup_retention_days", -1),
             ("trash_retention_days", -1),
             ("slow_request_ms", 0),
@@ -144,6 +147,24 @@ class TestSettings:
     ) -> None:
         configured = FrozenSettings(_env_file=None, **{field: value})
         assert getattr(configured, field) == value
+
+    def test_opens_three_archive_layers_by_default(self) -> None:
+        assert FrozenSettings(_env_file=None).max_archive_layers == 3
+
+    @pytest.mark.parametrize("layers", ["1", "2", "4", "8"])
+    def test_reads_the_archive_layer_limit_from_the_environment(
+        self, monkeypatch: pytest.MonkeyPatch, layers: str
+    ) -> None:
+        monkeypatch.setenv("VAULT_MAX_ARCHIVE_LAYERS", layers)
+
+        assert FrozenSettings(_env_file=None).max_archive_layers == int(layers)
+
+    def test_reads_the_compression_ratio_from_the_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("VAULT_MAX_ARCHIVE_COMPRESSION_RATIO", "50")
+
+        assert FrozenSettings(_env_file=None).max_archive_compression_ratio == 50
 
     def test_archive_entry_limit_cannot_exceed_total_limit(self) -> None:
         with pytest.raises(ValidationError, match="max_archive_entry_mb"):
@@ -264,10 +285,11 @@ class TestDerivativeDefaults:
             assert getattr(configured, name) is (name != "derivatives_previews_enabled")
         assert configured.derivatives_previews_include_poles is False
 
-    @pytest.mark.parametrize("name", list(SETTINGS.values()))
-    def test_reads_a_disabled_environment_default(self, monkeypatch, name):
-        monkeypatch.setenv(f"VAULT_{name.upper()}", "false")
-        assert getattr(FrozenSettings(_env_file=None), name) is False
+    @pytest.mark.parametrize("name", sorted(set(SETTINGS.values())))
+    def test_environment_overrides_the_derivative_default(self, monkeypatch, name):
+        enabled = name == "derivatives_previews_enabled"
+        monkeypatch.setenv(f"VAULT_{name.upper()}", str(enabled).lower())
+        assert getattr(FrozenSettings(_env_file=None), name) is enabled
 
 
 class TestInferenceResidencySettings:

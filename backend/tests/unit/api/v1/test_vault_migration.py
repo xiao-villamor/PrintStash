@@ -4,6 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.v1.vault_migration import invoke
+from app.runtime.maintenance import RestoreConflictError
 
 
 class TestInvoke:
@@ -27,3 +28,12 @@ class TestInvoke:
             invoke(action)
         assert caught.value.status_code == 409
         assert caught.value.detail == "migration_readers_busy"
+
+    def test_undrained_writes_have_safe_conflict(self):
+        def action():
+            raise RestoreConflictError("2 local write operation(s) still active")
+
+        with pytest.raises(HTTPException) as caught:
+            invoke(action)
+        assert caught.value.status_code == 409
+        assert caught.value.detail == "migration_operation_in_progress"

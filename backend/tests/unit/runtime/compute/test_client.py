@@ -57,6 +57,41 @@ def broker_startup(monkeypatch):
 
 
 class TestConnect:
+    def test_restricts_a_root_that_inherited_group_access(
+        self, broker_startup, tmp_path, inherited_group_access
+    ):
+        from app.core.cancellation import OperationCancelled
+
+        short_socket_root = tmp_path / "c"
+
+        def checkpoint():
+            if broker_startup.launched:
+                raise OperationCancelled()
+
+        with pytest.raises(OperationCancelled):
+            client._connect(short_socket_root, 40, checkpoint=checkpoint)
+
+        assert broker_startup.launched
+        assert short_socket_root.stat().st_mode & 0o777 == 0o700
+
+    def test_refuses_a_root_it_cannot_make_private(
+        self, broker_startup, tmp_path, monkeypatch
+    ):
+        import os
+
+        from app.runtime.compute.contracts import Reason
+
+        root = tmp_path / "compute"
+        root.mkdir()
+        root.chmod(0o770)
+        monkeypatch.setattr(os, "fchmod", lambda fd, mode: None)
+
+        with pytest.raises(client.ComputeUnavailable) as refused:
+            client._connect(root, 40)
+
+        assert refused.value.reason == Reason.BROKER_UNAVAILABLE
+        assert not broker_startup.launched
+
     def test_withdraws_during_launch_lock_contention(
         self, broker_startup, tmp_path, monkeypatch
     ):
@@ -153,6 +188,34 @@ class TestRenderPreview:
 
         _overlay["compute_mode"] = mode
         _overlay["compute_render_policy"] = policy
+        monkeypatch.setenv(client.ROOT_ENV, str(tmp_path))
+        monkeypatch.setattr(client, "_disabled_until", 0)
+        monkeypatch.setattr(client.importlib.util, "find_spec", lambda name: object())
+        assert client.available(render=render) is expected
+
+    @pytest.mark.parametrize(
+        "supersample,render,expected",
+        [
+            ("2x", True, True),
+            ("1.5x", True, False),
+            ("1x", True, False),
+            ("1.5x", False, True),
+        ],
+        ids=["profile-factor", "fractional-on-cpu", "single-on-cpu", "inference"],
+    )
+    def test_renders_on_the_gpu_only_at_the_profile_supersample(
+        self, tmp_path, monkeypatch, supersample, render, expected
+    ):
+        from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+        from app.core.config import _overlay
+
+        (tmp_path / "qualification.json").write_text("{}")
+        _overlay["compute_mode"] = "auto"
+        _overlay["compute_render_policy"] = "qualified"
+        monkeypatch.setitem(
+            _overlay, "model_thumbnail_supersample", ThumbnailSupersample(supersample)
+        )
         monkeypatch.setenv(client.ROOT_ENV, str(tmp_path))
         monkeypatch.setattr(client, "_disabled_until", 0)
         monkeypatch.setattr(client.importlib.util, "find_spec", lambda name: object())

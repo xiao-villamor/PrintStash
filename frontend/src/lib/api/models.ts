@@ -20,6 +20,7 @@ import {
   ListModelPageParams,
   ListModelsParams,
   ManualPrintJobCreate,
+  FailureCategory,
   ModelBatchResult,
   ModelEditBatchResult,
   ModelListItem,
@@ -31,6 +32,8 @@ import {
   ModelStarRead,
   ModelUpdate,
   OutlinerModelRead,
+  PrintReviewRead,
+  PrintReviewWrite,
   RevisionBatchResult,
   TrashPurgeRead,
   normalizeTrashPurgeRead,
@@ -119,6 +122,13 @@ export function starModel(id: number): Promise<ModelStarRead> {
   return sendJson<ModelStarRead>(`/api/v1/models/${id}/star`, "PUT", {});
 }
 
+/** Recreate a Model's multi-angle views; the producers do the work later. */
+export function regenerateModelPreviews(id: number): Promise<{ queued: number }> {
+  return requestApi<{ queued: number }>(`/api/v1/models/${id}/previews/regenerate`, {
+    method: "POST",
+  });
+}
+
 export async function unstarModel(id: number): Promise<ModelStarRead> {
   const path = `/api/v1/models/${id}/star`;
   return requestApi<ModelStarRead>(path, { method: "DELETE" });
@@ -198,10 +208,14 @@ export function getModelPrintJobs(
 export function getArtifactOutcomes(
   modelId: number,
   fileIds: number[],
+  options?: GetJsonOptions,
 ): Promise<ArtifactOutcomeRead[]> {
   const search = new URLSearchParams();
   fileIds.forEach((id) => search.append("file_id", String(id)));
-  return getJson<ArtifactOutcomeRead[]>(`/api/v1/models/${modelId}/artifact-outcomes?${search}`);
+  return getJson<ArtifactOutcomeRead[]>(
+    `/api/v1/models/${modelId}/artifact-outcomes?${search}`,
+    options,
+  );
 }
 
 export function createManualPrintJob(
@@ -209,6 +223,21 @@ export function createManualPrintJob(
   payload: ManualPrintJobCreate,
 ): Promise<ModelPrintJobRead> {
   return sendJson<ModelPrintJobRead>(`/api/v1/models/${modelId}/print-jobs`, "POST", payload);
+}
+
+export function updatePrintFailureCategory(jobId: number, category: FailureCategory) {
+  return sendJson<{ failure_category: FailureCategory }>(
+    `/api/v1/models/print-jobs/${jobId}/failure-category`,
+    "PATCH",
+    { failure_category: category },
+  );
+}
+
+/** Say how a completed print came out; `null` takes the answer back. */
+export function reviewPrintJob(jobId: number, answer: PrintReviewWrite | null) {
+  const path = `/api/v1/print-jobs/${jobId}/review`;
+  if (answer === null) return requestApi<void>(path, { method: "DELETE" });
+  return sendJson<PrintReviewRead>(path, "PUT", answer);
 }
 
 export function importPrintJobsFromPrinter(
@@ -292,6 +321,12 @@ export function batchSetRevisionLabels(
 
 export function batchDeleteModels(modelIds: number[]): Promise<ModelBatchResult> {
   return sendJson<ModelBatchResult>("/api/v1/models/batch/delete", "POST", {
+    model_ids: modelIds,
+  });
+}
+
+export function batchRestoreModels(modelIds: number[]): Promise<ModelBatchResult> {
+  return sendJson<ModelBatchResult>("/api/v1/models/batch/restore", "POST", {
     model_ids: modelIds,
   });
 }

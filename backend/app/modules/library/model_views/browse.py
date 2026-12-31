@@ -1,9 +1,30 @@
-"""Authoritative mixed card pages with revision-checked continuation.
+"""Authoritative mixed card pages with keyset continuation.
 
-The cursor is a signed position within a revision, not a historical snapshot.
-Every query and projection must observe the same authority. Under read-committed
-engines the second revision read rejects a race; under repeatable-read engines
-the whole request observes one consistent database snapshot.
+A page is one consistent catalog state. Its cursor is a signed position in the
+view's total order, (value nulls last, value, kind, id): a continuation reads
+the rows after the last one shown under the current catalog. A library scan
+commits dozens of catalog writes per second, so a cursor bound to one revision
+expired before anyone could scroll; a position stays valid across inserts and
+deletes elsewhere, never repeating or skipping a row that did not move. The
+displayed list learns about rows added before the position from the authority
+probe. Only search relevance, whose rank depends on the whole corpus, keeps its
+cursor bound to the catalog revision. Any cursor is bound to the authorization
+revision, so an access change still requires a refresh.
+
+Every query and projection of one page must observe the same authority. A page
+or preview is built inside one read snapshot (``read_snapshot``: a WAL snapshot
+on SQLite, a repeatable-read transaction on PostgreSQL), so catalog commits
+during construction, dozens per second while a library scan runs, cannot mix
+states and do not reject the read. An access change committed during the read
+still rejects it: the authorization revision is read again after the snapshot
+ends, since the snapshot alone would publish rows the reader just lost. When the
+caller's transaction has already written, no snapshot is taken and a second full
+revision read rejects any race.
+
+Derived mesh measurements advance ``geometry_revision`` instead of the catalog
+revision (``library_browse_v5``). Only a view that filters by measured extent
+reads them for membership, so only its pages and cursors bind that revision; a
+card's displayed extent reaches a loaded page through the arrival read.
 """
 
 from __future__ import annotations
@@ -13,19 +34,20 @@ import binascii
 import hashlib
 import hmac
 import json
-from typing import Literal
+import re
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import Float, case, cast, func, literal, or_, select, union_all
+from sqlalchemy import Float, cast, func, literal, or_, select
 from sqlalchemy.orm import lazyload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session, col
+from sqlmodel import select as select_rows
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     Collection,
-    File,
     LibraryRevision,
     Model,
     MultipartModel,
@@ -36,8 +58,11 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.text_search import contains_text
+from app.db.transactions import read_snapshot
 from app.modules.identity import rbac
 from app.modules.library import collection_covers, multipart_models
+from app.modules.media.thumbnail_urls import thumb_url
 from app.schemas.collection_covers import ImageCover, ModelsCover
 from app.schemas.library_browse import (
     BrowseKind,
@@ -46,6 +71,12 @@ from app.schemas.library_browse import (
     BrowsePage,
     BrowseQuery,
     BrowseRevisionRead,
+    BrowseSelectionCollection,
+    BrowseSelectionModel,
+    BrowseSelectionMultipart,
+    BrowseSelectionPage,
+    BrowseSelectionQuery,
+    BrowseSelectionTag,
     BrowseThumbnail,
     BrowseThumbnailsRead,
     CollectionPreviewRead,
@@ -55,37 +86,72 @@ from app.schemas.library_browse import (
 from app.schemas.models import ModelFilters, ModelSort
 
 from .access import accessible_live_model_ids_stmt
-from .filters import filtered_with_rank
+from .browse_entries import BrowseEntries, CardOrder, Cards, Position, SelectedEntry
+from .filters import filtered_with_rank, names_its_models, rare_status_model_ids
 from .listing import read_items_by_ids
 from .pagination import _sort_value_and_statement
-from .thumbnails import thumb_url
+from .projections import mesh_facts, model_tags
+from .set_members import belongs_to, offered_choice
 
 
-class Cursor(BaseModel):
+class _Continuation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    version: Literal[1] = 1
+    version: Literal[2] = 2
     key: str
-    revision: str
-    offset: int = Field(gt=0, le=2**63 - 1)
+    authorization: str
+    # Set only for a corpus-relative order (search relevance).
+    revision: str | None
     total: int = Field(ge=0)
-    # Older cursors carry only the explicitly requested scope.
-    direct: bool | None = None
+    direct: bool
+
+
+class Cursor(_Continuation):
+    after: Position
+
+
+class SelectionCursor(_Continuation):
+    selected: SelectedEntry
+
+
+_LEGACY_OFFSET_CURSOR = re.compile(rb'^\{"version":1,')
 
 
 def revision(session: Session) -> BrowseRevisionRead:
     """Cheap catalog/access discriminator; this never grants resource access."""
-    row = session.execute(
-        select(
+    row = session.exec(
+        select_rows(
             col(LibraryRevision.epoch),
             col(LibraryRevision.revision),
             col(LibraryRevision.authorization_revision),
+            col(LibraryRevision.geometry_revision),
         ).where(col(LibraryRevision.id) == 1)
     ).one_or_none()
     if row is None:
         raise OperationError("browse_revision_unavailable", kind=ErrorKind.UNAVAILABLE)
+    epoch, catalog, authorization, geometry = row
     return BrowseRevisionRead(
-        browse_revision=f"{row.epoch}:{row.revision}",
-        authorization_revision=f"{row.epoch}:{row.authorization_revision}",
+        browse_revision=f"{epoch}:{catalog}",
+        authorization_revision=f"{epoch}:{authorization}",
+        geometry_revision=f"{epoch}:{geometry}",
+    )
+
+
+def _reads_geometry(filters: ModelFilters) -> bool:
+    """Whether membership depends on derived mesh measurements."""
+    return any(
+        extent is not None
+        for extent in (filters.extent_x, filters.extent_y, filters.extent_z)
+    )
+
+
+def _bound(
+    authority: BrowseRevisionRead, *, geometry: bool
+) -> tuple[str, str, str | None]:
+    """The revisions a read depends on; geometry only for an extent filter."""
+    return (
+        authority.browse_revision,
+        authority.authorization_revision,
+        authority.geometry_revision if geometry else None,
     )
 
 
@@ -114,7 +180,7 @@ def _key(user: User, query: BrowseQuery) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _encode(cursor: Cursor) -> str:
+def _encode(cursor: _Continuation) -> str:
     data = (
         base64.urlsafe_b64encode(cursor.model_dump_json().encode()).decode().rstrip("=")
     )
@@ -124,7 +190,7 @@ def _encode(cursor: Cursor) -> str:
     return f"{data}.{signature}"
 
 
-def _decode(token: str, key: str) -> Cursor:
+def _decode[C: _Continuation](token: str, key: str, contract: type[C]) -> C:
     try:
         data, signature = token.split(".")
         expected = hmac.new(
@@ -132,16 +198,23 @@ def _decode(token: str, key: str) -> Cursor:
         ).hexdigest()
         if not hmac.compare_digest(signature, expected):
             raise ValueError("signature")
-        parsed = Cursor.model_validate_json(
-            base64.b64decode(
-                data + "=" * (-len(data) % 4), altchars=b"-_", validate=True
-            )
+        payload = base64.b64decode(
+            data + "=" * (-len(data) % 4), altchars=b"-_", validate=True
         )
-        if parsed.key != key:
-            raise ValueError("binding")
-        return parsed
+        if _LEGACY_OFFSET_CURSOR.match(payload):
+            legacy = True
+        else:
+            legacy = False
+            parsed = contract.model_validate_json(payload)
+            if parsed.key != key:
+                raise ValueError("binding")
     except (ValueError, binascii.Error, ValidationError) as exc:
         raise OperationError("browse_cursor_invalid") from exc
+    if legacy:
+        # An offset cursor this server signed before keyset continuation: its
+        # list is still displayed, so the client reloads it instead of failing.
+        raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+    return parsed
 
 
 def _fold(session: Session, expression):
@@ -158,31 +231,32 @@ def _visible_collections(session: Session, user: User):
     return rbac.accessible_collection_ids_stmt(session, user)
 
 
-def _live_folder_scope(entity, visible, user):
-    return or_(
-        col(entity.collection_id).in_(visible),
-        col(entity.collection_id).is_(None) if user.is_superuser else literal(False),
-    )
+def _sets_in_scope(user: User, filters: ModelFilters, visible):
+    """Sets with the wanted folder, tags and star, whatever their parts are.
 
-
-def _multipart_statement(session: Session, user: User, filters: ModelFilters, visible):
-    stmt = select(MultipartModel).where(
-        live(MultipartModel), _live_folder_scope(MultipartModel, visible, user)
-    )
+    An administrator's folders are left to the caller to check for the Trash.
+    """
+    folder = col(MultipartModel.collection_id)
+    stmt = select(MultipartModel).where(live(MultipartModel))
+    if not user.is_superuser:
+        stmt = stmt.where(folder.in_(visible))
     if filters.collection:
         path = filters.collection.strip().strip("/").lower()
-        folders = select(col(Collection.id)).where(
-            live(Collection),
-            col(Collection.path) == path
+        folders = select(col(Collection.id)).where(live(Collection))
+        stmt = stmt.where(
+            folder == folders.where(col(Collection.path) == path).scalar_subquery()
             if filters.direct
-            else or_(
-                col(Collection.path) == path,
-                col(Collection.path).startswith(path + "/"),
-            ),
+            else folder.in_(
+                folders.where(
+                    or_(
+                        col(Collection.path) == path,
+                        col(Collection.path).startswith(path + "/"),
+                    )
+                )
+            )
         )
-        stmt = stmt.where(col(MultipartModel.collection_id).in_(folders))
     elif filters.direct:
-        stmt = stmt.where(col(MultipartModel.collection_id).is_(None))
+        stmt = stmt.where(folder.is_(None))
     for tag in dict.fromkeys(
         value.strip().lower() for value in filters.tag if value.strip()
     ):
@@ -201,21 +275,28 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
                 )
             )
         )
+    return stmt
+
+
+def _multipart_statement(session: Session, user: User, filters: ModelFilters, visible):
+    """Matching sets. ``BrowseEntries`` checks an administrator's folders."""
+    stmt = _sets_in_scope(user, filters, visible)
     if filters.q and filters.q.strip():
-        # LIKE wildcards are literal input, not a secondary query language.
-        needle = filters.q.strip().translate(
-            str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-        )
-        pattern = (
-            "%"
-            + needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            + "%"
-        )
+        needle = filters.q.strip()
         stmt = stmt.where(
             or_(
-                _fold(session, col(MultipartModel.name)).like(pattern, escape="\\"),
-                _fold(session, col(MultipartModel.description)).like(
-                    pattern, escape="\\"
+                contains_text(col(MultipartModel.name), needle),
+                contains_text(col(MultipartModel.description), needle),
+                col(MultipartModel.id).in_(
+                    select(col(MultipartModelTagLink.multipart_model_id))
+                    .join(Tag, col(Tag.id) == col(MultipartModelTagLink.tag_id))
+                    .where(
+                        live(Tag),
+                        or_(
+                            contains_text(col(Tag.name), needle),
+                            contains_text(col(Tag.slug), needle),
+                        ),
+                    )
                 ),
             )
         )
@@ -232,58 +313,163 @@ def _multipart_statement(session: Session, user: User, filters: ModelFilters, vi
         members, _rank = filtered_with_rank(
             session, user, member_filters, visible=visible
         )
-        members = members.where(_live_folder_scope(Model, visible, user))
-        stmt = stmt.where(
-            col(MultipartModel.id).in_(
-                select(col(MultipartModelChoice.multipart_model_id)).where(
-                    or_(
-                        col(MultipartModelChoice.source_file_id).is_(None),
-                        col(MultipartModelChoice.source_file_id).in_(
-                            select(col(File.id)).where(live(File))
-                        ),
-                    ),
-                    col(MultipartModelChoice.model_id).in_(
-                        members.with_only_columns(col(Model.id))
-                    ),
-                )
-            )
+        if user.is_superuser:
+            members = members.where(rbac.in_live_folder(col(Model.collection_id)))
+        chosen = select(col(MultipartModelChoice.multipart_model_id)).where(
+            offered_choice()
         )
+        member = col(MultipartModelChoice.model_id)
+        members = members.with_only_columns(col(Model.id))
+        if names_its_models(member_filters):
+            stmt = stmt.where(
+                col(MultipartModel.id).in_(chosen.where(member.in_(members)))
+            )
+        else:
+            of_set = chosen.where(
+                col(MultipartModelChoice.multipart_model_id) == col(MultipartModel.id),
+                members.where(col(Model.id) == member)
+                .correlate(MultipartModelChoice)
+                .exists(),
+            )
+            stmt = stmt.where(of_set.correlate(MultipartModel).exists())
     return stmt
 
 
-def _source(session: Session, user: User, query: BrowseQuery):
+def _without_set_members(models, user: User, filters: ModelFilters, visible):
+    """Drop each Model whose set has a card in this same listing.
+
+    A matching Model makes its set match every filter on parts, so only the
+    set's own folder, tags and star are left to test. A text search keeps every
+    Model: a part must be found by name even when its set matches too.
+    """
+    if filters.q and filters.q.strip():
+        return models
+    sets = _sets_in_scope(user, filters, visible)
+    if user.is_superuser:
+        sets = sets.where(rbac.in_live_folder(col(MultipartModel.collection_id)))
+    return models.where(~belongs_to(sets))
+
+
+def _entries(session: Session, user: User, query: BrowseQuery) -> BrowseEntries:
     filters = query.filters()
     visible = _visible_collections(session, user)
-    models, rank = filtered_with_rank(session, user, filters, visible=visible)
-    models = models.where(_live_folder_scope(Model, visible, user))
-    if query.view is LibraryView.MULTIPART:
-        models = models.where(literal(False))
-    models, value = _sort_value_and_statement(models, query.sort, rank)
+    status_model_ids = None
+    if (
+        user.is_superuser
+        and bool(filters.revision_status)
+        and filters == ModelFilters(revision_status=filters.revision_status)
+        and query.view is not LibraryView.MULTIPART
+        and not isinstance(query, BrowseSelectionQuery)
+    ):
+        status_model_ids = rare_status_model_ids(session, filters)
+    models, rank = filtered_with_rank(
+        session, user, filters, visible=visible, status_model_ids=status_model_ids
+    )
+    if query.view is LibraryView.GROUPED:
+        models = _without_set_members(models, user, filters, visible)
+    ordered, value = _sort_value_and_statement(models, query.sort, rank)
     if query.sort in (ModelSort.NAME_ASC, ModelSort.NAME_DESC):
+        order = CardOrder.NAME
         value = _fold(session, col(Model.name))
         group_value = _fold(session, col(MultipartModel.name))
     elif query.sort in (ModelSort.DATE_ASC, ModelSort.DATE_DESC) or (
         query.sort is ModelSort.RELEVANCE and rank is None
     ):
-        group_value = col(MultipartModel.updated_at)
+        order = CardOrder.DATE
+        group_value = col(MultipartModel.updated_at).label("value")
     else:
+        order = (
+            CardOrder.RANK if query.sort is ModelSort.RELEVANCE else CardOrder.METRIC
+        )
         group_value = cast(
             literal(None), value.type if value.type is not None else Float
         )
-    model_rows = models.with_only_columns(
-        col(Model.id).label("id"),
-        literal(BrowseKind.MODEL.value).label("kind"),
-        value.label("value"),
+    groups = _multipart_statement(session, user, filters, visible)
+    named = names_its_models(filters)
+    group_cards = Cards(
+        BrowseKind.MULTIPART,
+        MultipartModel,
+        matching=groups,
+        ordered=groups,
+        value=group_value,
+        named=named,
     )
-    groups = _multipart_statement(session, user, filters, visible).with_only_columns(
-        col(MultipartModel.id).label("id"),
-        literal(BrowseKind.MULTIPART.value).label("kind"),
-        group_value.label("value"),
+    model_cards = Cards(
+        BrowseKind.MODEL,
+        Model,
+        matching=models,
+        ordered=ordered,
+        value=value,
+        named=status_model_ids is not None or named,
     )
-    return union_all(model_rows, groups).subquery("browse_entries")
+    one_folder = ModelFilters(
+        collection=filters.collection if filters.direct else None,
+        direct=filters.direct,
+    )
+    return BrowseEntries(
+        (group_cards,)
+        if query.view is LibraryView.MULTIPART
+        else (model_cards, group_cards),
+        order=order,
+        descending=query.sort
+        in {
+            ModelSort.DATE_DESC,
+            ModelSort.NAME_DESC,
+            ModelSort.SUCCESS_DESC,
+            ModelSort.PRINTED_DESC,
+            ModelSort.RELEVANCE,
+        },
+        superuser=user.is_superuser,
+        narrowed=not user.is_superuser or filters != one_folder,
+    )
+
+
+def confirm_access(session: Session, authorization_revision: str) -> None:
+    """Reject a snapshot read whose access changed before it was published."""
+    if revision(session).authorization_revision != authorization_revision:
+        raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
 
 
 def page_items(session: Session, user: User, query: BrowseQuery) -> BrowsePage:
+    with read_snapshot(session) as snapshot:
+        page = _page_items(session, user, query, snapshot=snapshot)
+    if snapshot:
+        confirm_access(session, page.authorization_revision)
+    return page
+
+
+class _Listing[C: _Continuation](NamedTuple):
+    """One authorized view of the library, at its start or a continuation."""
+
+    authority: BrowseRevisionRead
+    geometry: bool
+    key: str
+    cursor: C | None
+    entries: BrowseEntries
+    pinned_revision: str | None
+    total: int
+    direct: bool
+
+    def continuation(self) -> dict[str, str | int | bool | None]:
+        return {
+            "key": self.key,
+            "authorization": self.authority.authorization_revision,
+            "revision": self.pinned_revision,
+            "total": self.total,
+            "direct": self.direct,
+        }
+
+    def require_unchanged(self, session: Session) -> None:
+        if _bound(revision(session), geometry=self.geometry) != _bound(
+            self.authority, geometry=self.geometry
+        ):
+            raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+
+
+def _open_listing[C: _Continuation](
+    session: Session, user: User, query: BrowseQuery, contract: type[C]
+) -> _Listing[C]:
+    """Resolve who reads, which view, and from where, for every read of its items."""
     authenticated_version = user.auth_version
     authority = revision(session)
     browse_revision = authority.browse_revision
@@ -297,47 +483,44 @@ def page_items(session: Session, user: User, query: BrowseQuery) -> BrowsePage:
     ) and not user.is_superuser:
         raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
     key = _key(user, query)
-    cursor = _decode(query.cursor, key) if query.cursor is not None else None
-    if cursor is not None and cursor.revision != browse_revision:
+    cursor = _decode(query.cursor, key, contract) if query.cursor is not None else None
+    if cursor is not None and cursor.authorization != authority.authorization_revision:
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
-    effective_direct = (
-        cursor.direct
-        if cursor is not None and cursor.direct is not None
-        else query.direct
-    )
-    source = _source(
+    effective_direct = cursor.direct if cursor is not None else query.direct
+    entries = _entries(
         session, user, query.model_copy(update={"direct": effective_direct})
     )
-    total = (
-        cursor.total
-        if cursor is not None
-        else session.execute(select(func.count()).select_from(source)).scalar_one()
-    )
+    ranked = entries.order is CardOrder.RANK
+    pinned_revision = browse_revision if ranked else None
+    if cursor is not None and cursor.revision != pinned_revision:
+        raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+    total = cursor.total if cursor is not None else entries.total(session)
     if cursor is None and query.auto_scope and effective_direct and total == 0:
         effective_direct = False
-        source = _source(session, user, query.model_copy(update={"direct": False}))
-        total = session.execute(select(func.count()).select_from(source)).scalar_one()
-    descending = query.sort in {
-        ModelSort.DATE_DESC,
-        ModelSort.NAME_DESC,
-        ModelSort.SUCCESS_DESC,
-        ModelSort.PRINTED_DESC,
-        ModelSort.RELEVANCE,
-    }
-    order = source.c.value.desc() if descending else source.c.value.asc()
-    offset = cursor.offset if cursor is not None else 0
-    rows = list(
-        session.execute(
-            select(source)
-            .order_by(
-                case((source.c.value.is_(None), 1), else_=0),
-                order,
-                source.c.kind.asc(),
-                source.c.id.asc(),
-            )
-            .offset(offset)
-            .limit(query.limit + 1)
-        )
+        entries = _entries(session, user, query.model_copy(update={"direct": False}))
+        total = entries.total(session)
+    return _Listing(
+        authority=authority,
+        geometry=_reads_geometry(query),
+        key=key,
+        cursor=cursor,
+        entries=entries,
+        pinned_revision=pinned_revision,
+        total=total,
+        direct=effective_direct,
+    )
+
+
+def _page_items(
+    session: Session, user: User, query: BrowseQuery, *, snapshot: bool
+) -> BrowsePage:
+    listing = _open_listing(session, user, query, Cursor)
+    authority = listing.authority
+    rows = listing.entries.rows(
+        session,
+        after=listing.cursor.after if listing.cursor is not None else None,
+        limit=query.limit + 1,
+        total=listing.total,
     )
     has_more = len(rows) > query.limit
     rows = rows[: query.limit]
@@ -348,8 +531,8 @@ def page_items(session: Session, user: User, query: BrowseQuery) -> BrowsePage:
         item.id: item
         for item in multipart_models.read_items_by_ids(session, user, group_ids)
     }
-    if revision(session) != authority:
-        raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
+    if not snapshot:
+        listing.require_unchanged(session)
     items = [
         BrowseModel(model=models[row.id])
         if row.kind == BrowseKind.MODEL.value
@@ -358,12 +541,8 @@ def page_items(session: Session, user: User, query: BrowseQuery) -> BrowsePage:
     ]
     next_cursor = (
         _encode(
-            Cursor(
-                key=key,
-                revision=browse_revision,
-                offset=offset + len(rows),
-                total=total,
-                direct=effective_direct,
+            Cursor.model_validate(
+                listing.continuation() | {"after": Position.of(rows[-1])}
             )
         )
         if has_more
@@ -372,17 +551,103 @@ def page_items(session: Session, user: User, query: BrowseQuery) -> BrowsePage:
     return BrowsePage(
         items=items,
         next_cursor=next_cursor,
-        total=total,
-        browse_revision=browse_revision,
+        total=listing.total,
+        browse_revision=authority.browse_revision,
         authorization_revision=authority.authorization_revision,
-        effective_direct=effective_direct,
+        geometry_revision=authority.geometry_revision if listing.geometry else None,
+        effective_direct=listing.direct,
     )
+
+
+def selection_items(
+    session: Session, user: User, query: BrowseSelectionQuery
+) -> BrowseSelectionPage:
+    """What a batch action needs of every item ``page_items`` lists for a view.
+
+    Items come in (kind, id) order: a selection has no visible order, and this
+    one spares each continuation from sorting the whole view again.
+    """
+    with read_snapshot(session) as snapshot:
+        page = _selection_items(session, user, query, snapshot=snapshot)
+    if snapshot:
+        confirm_access(session, page.authorization_revision)
+    return page
+
+
+def _selection_items(
+    session: Session, user: User, query: BrowseSelectionQuery, *, snapshot: bool
+) -> BrowseSelectionPage:
+    listing = _open_listing(session, user, query, SelectionCursor)
+    selected = listing.cursor.selected if listing.cursor is not None else None
+    rows = listing.entries.by_identity(session, after=selected, limit=query.limit + 1)
+    has_more = len(rows) > query.limit
+    rows = rows[: query.limit]
+    models = [row for row in rows if row.kind == BrowseKind.MODEL.value]
+    paths = {
+        row.collection_id: row.path for row in models if row.collection_id is not None
+    }
+    tags = model_tags(session, [row.id for row in models])
+    edit_epoch = session.exec(
+        select_rows(col(LibraryRevision.epoch)).where(col(LibraryRevision.id) == 1)
+    ).one()
+    if not snapshot:
+        listing.require_unchanged(session)
+    return BrowseSelectionPage(
+        edit_epoch=edit_epoch,
+        models=[
+            BrowseSelectionModel(
+                id=row.id,
+                name=row.name,
+                edit_version=row.edit_version,
+                collection_id=row.collection_id,
+                tag_ids=sorted(
+                    tags.by_model.get(row.id, []), key=tags.names.__getitem__
+                ),
+            )
+            for row in models
+        ],
+        multipart=[
+            BrowseSelectionMultipart(id=row.id, name=row.name)
+            for row in rows
+            if row.kind == BrowseKind.MULTIPART.value
+        ],
+        collections=[
+            BrowseSelectionCollection(id=collection_id, path=path)
+            for collection_id, path in paths.items()
+        ],
+        tags=[
+            BrowseSelectionTag(id=tag_id, name=name)
+            for tag_id, name in tags.names.items()
+        ],
+        next_cursor=_encode(
+            SelectionCursor.model_validate(
+                listing.continuation()
+                | {
+                    "selected": SelectedEntry(
+                        kind=BrowseKind(rows[-1].kind), id=rows[-1].id
+                    )
+                }
+            )
+        )
+        if has_more
+        else None,
+        total=listing.total,
+        authorization_revision=listing.authority.authorization_revision,
+    )
+
+
+class _CoverRow(NamedTuple):
+    id: int
+    cover_filename: str | None
+    thumbnail_file_id: int | None
+    thumbnail_path: str | None
+    active_design_version_id: int | None
 
 
 def thumbnail_items(
     session: Session, user: User, model_ids: list[int]
 ) -> BrowseThumbnailsRead:
-    """Bounded image arrivals without recomputing displayed card membership.
+    """Bounded image and measurement arrivals without recomputing card membership.
 
     Ordinary catalog writes may happen during this read. Access changes require
     retiring the response, and clients must also compare this authorization
@@ -396,38 +661,63 @@ def thumbnail_items(
         raise OperationError("browse_thumbnail_ids_invalid")
     authenticated_version = user.auth_version
     authority = revision(session)
-    actor = session.execute(
-        select(
+    actor = session.exec(
+        select_rows(
             col(User.auth_version), col(User.is_active), col(User.is_superuser)
         ).where(col(User.id) == user.id)
     ).one_or_none()
-    if (
-        actor is None
-        or not actor.is_active
-        or actor.auth_version != authenticated_version
-    ):
+    if actor is None:
         raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
-    set_committed_value(user, "is_superuser", actor.is_superuser)
+    version, active, is_superuser = actor
+    if not active or version != authenticated_version:
+        raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
+    set_committed_value(user, "is_superuser", is_superuser)
     ids = list(dict.fromkeys(model_ids))
-    rows = session.scalars(
-        select(Model)
-        .options(lazyload(Model.tags))
-        .execution_options(populate_existing=True)
-        .where(
-            col(Model.id).in_(ids),
-            col(Model.id).in_(accessible_live_model_ids_stmt(session, user)),
-            _live_folder_scope(Model, _visible_collections(session, user), user),
+    requested = col(Model.id).in_(ids)
+    # Only the columns the cover references read, straight from this
+    # transaction; an identity-map Model could carry stale cover columns.
+    rows = session.execute(
+        select(
+            col(Model.id),
+            col(Model.cover_filename),
+            col(Model.thumbnail_file_id),
+            col(Model.thumbnail_path),
+            col(Model.active_design_version_id),
+        ).where(
+            requested,
+            # Bounding the access scope to the requested Models keeps SQLite
+            # from evaluating it across the whole catalog first.
+            col(Model.id).in_(
+                accessible_live_model_ids_stmt(session, user).where(requested)
+            ),
+            rbac.live_folder_scope(
+                col(Model.collection_id), user, _visible_collections(session, user)
+            ),
         )
     ).all()
-    models = {model.id: model for model in rows}
+    models = {}
+    for model_id, filename, file_id, path, active_version_id in rows:
+        if model_id is None:
+            raise RuntimeError("Stored thumbnail has no Model ID")
+        models[model_id] = _CoverRow(
+            model_id, filename, file_id, path, active_version_id
+        )
     from .previews import summaries as preview_summaries
 
-    previews = preview_summaries(session, list(rows))
+    previews = preview_summaries(session, list(models.values()))
+    _, bounding_boxes = mesh_facts(
+        session,
+        {
+            model_id: model.active_design_version_id
+            for model_id, model in models.items()
+        },
+    )
     items = [
         BrowseThumbnail(
             model_id=model_id,
             thumbnail_url=thumb_url(models[model_id]),
             previews=previews[model_id],
+            bounding_box=bounding_boxes.get(model_id),
         )
         for model_id in ids
         if model_id in models
@@ -443,13 +733,23 @@ def collection_preview(
     session: Session, user: User, collection: str
 ) -> CollectionPreviewRead:
     """Four cover references in browse order, without full card hydration/counts."""
+    with read_snapshot(session) as snapshot:
+        preview = _collection_preview(session, user, collection, snapshot=snapshot)
+    if snapshot:
+        confirm_access(session, preview.authorization_revision)
+    return preview
+
+
+def _collection_preview(
+    session: Session, user: User, collection: str, *, snapshot: bool
+) -> CollectionPreviewRead:
     authenticated_version = user.auth_version
     authority = revision(session)
     session.refresh(user)
     if not user.is_active or user.auth_version != authenticated_version:
         raise OperationError("collection_permission_denied", kind=ErrorKind.FORBIDDEN)
-    custom_collection = session.execute(
-        select(
+    custom_collection = session.exec(
+        select_rows(
             col(Collection.id),
             col(Collection.path),
             col(Collection.cover_selection),
@@ -460,36 +760,32 @@ def collection_preview(
             col(Collection.id).in_(rbac.accessible_collection_ids_stmt(session, user)),
         )
     ).one_or_none()
-    selection = (
-        collection_covers.read_cover(
-            session, user, custom_collection.path, custom_collection.cover_selection
-        )
-        if custom_collection is not None
-        else None
-    )
+    selection = None
+    if custom_collection is not None:
+        collection_id, path, cover_selection = custom_collection
+        selection = collection_covers.read_cover(session, user, path, cover_selection)
     if isinstance(selection, ImageCover):
-        assert custom_collection is not None and custom_collection.id is not None
-        if revision(session) != authority:
+        assert custom_collection is not None and collection_id is not None
+        if not snapshot and _bound(revision(session), geometry=False) != _bound(
+            authority, geometry=False
+        ):
             raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
         return CollectionPreviewRead(
             items=[],
             authorization_revision=authority.authorization_revision,
-            image_url=collection_covers.image_url(
-                custom_collection.id, selection.filename
-            ),
+            image_url=collection_covers.image_url(collection_id, selection.filename),
         )
 
     if isinstance(selection, ModelsCover):
         rows = [(BrowseKind.MODEL.value, model_id) for model_id in selection.model_ids]
     else:
-        source = _source(session, user, BrowseQuery(collection=collection))
-        rows = list(
-            session.execute(
-                select(source.c.kind, source.c.id)
-                .order_by(source.c.value.desc(), source.c.kind.asc(), source.c.id.asc())
-                .limit(4)
-            ).tuples()
-        )
+        entries = _entries(session, user, BrowseQuery(collection=collection))
+        rows = [
+            (row.kind, row.id)
+            for row in entries.rows(
+                session, after=None, limit=4, total=entries.total(session)
+            )
+        ]
     model_ids = [item_id for kind, item_id in rows if kind == BrowseKind.MODEL.value]
     group_ids = [
         item_id for kind, item_id in rows if kind == BrowseKind.MULTIPART.value
@@ -498,9 +794,7 @@ def collection_preview(
         {
             model.id: thumb_url(model)
             for model in session.scalars(
-                select(Model)
-                .options(lazyload(Model.tags), lazyload(Model.collection_rel))
-                .where(col(Model.id).in_(model_ids))
+                select(Model).options(lazyload("*")).where(col(Model.id).in_(model_ids))
             )
         }
         if model_ids
@@ -510,7 +804,9 @@ def collection_preview(
         item.id: item.cover_thumbnail_url
         for item in multipart_models.read_items_by_ids(session, user, group_ids)
     }
-    if revision(session) != authority:
+    if not snapshot and _bound(revision(session), geometry=False) != _bound(
+        authority, geometry=False
+    ):
         raise OperationError("browse_refresh_required", kind=ErrorKind.CONFLICT)
     return CollectionPreviewRead(
         items=[

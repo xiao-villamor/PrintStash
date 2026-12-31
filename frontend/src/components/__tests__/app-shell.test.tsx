@@ -6,10 +6,9 @@
  * chrome, because a nav rail full of links that will all bounce them reads as
  * the app being broken.
  *
- * The second is RBAC over routes. A member reaching /printers or /statistics is
- * put back on the vault: those pages are admin-only, and hiding the nav links is
- * not enough — a bookmark, a shared URL and the back button all arrive without
- * ever touching the nav.
+ * The second is route access. Members need a printer grant for fleet or a
+ * corresponding printer or camera grant for detail. Statistics is admin-only.
+ * Shared links and browser history must apply the same rules as navigation.
  *
  * Login and setup are deliberately chromeless. They are the two screens where
  * there is no session yet, so the nav would advertise pages the visitor cannot
@@ -20,10 +19,11 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { StrictMode } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createTask, listTasks, resetTasksForNewSetup } from "@/lib/task-center";
 import { storeLogin } from "@/lib/auth-store";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
+import { captureDocumentEntry, setStartupPage } from "@/features/workshop-home/entry";
 import { useLocation } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -32,6 +32,7 @@ import { toast } from "@/lib/toast";
 import { AppShell } from "@/components/app-shell";
 import { queryClient, queryKeys } from "@/lib/query-client";
 import { aJob } from "@/test-support/factories";
+import { aPrinter } from "@/test-support/factories";
 import {
   adminSession,
   json,
@@ -57,7 +58,8 @@ function renderShell(options: RenderAppOptions = {}) {
     </AppShell>,
     {
       routes: {
-        "GET /api/v1/inbox": json([]),
+        "GET /api/v1/inbox/count": json(0),
+        "GET /api/v1/printers": json([]),
         "GET /api/v1/models/stats": json({ model_count: 0, file_count: 0, total_size_bytes: 0 }),
         ...routes,
       },
@@ -75,6 +77,103 @@ afterEach(() => {
 });
 
 describe("AppShell", () => {
+  it("opens opted-in Home for the initial document entry", async () => {
+    setStartupPage(1, "/home");
+    function InitialEntry() {
+      const location = useLocation();
+      useState(() => captureDocumentEntry(location.href, location.state.__TSR_key));
+      return (
+        <AppShell>
+          <WhereAmI />
+        </AppShell>
+      );
+    }
+    renderApp(<InitialEntry />, { auth: adminSession({ verified: true }) });
+    expect(await screen.findByText("at /home")).toBeInTheDocument();
+  });
+
+  it("keeps an explicit Library visit for a Home-preferring user", async () => {
+    setStartupPage(1, "/home");
+    renderShell({ at: "/", auth: adminSession({ verified: true }) });
+    expect(await screen.findByText("at /")).toBeInTheDocument();
+  });
+
+  it("carries a local deep link through the authentication boundary", async () => {
+    function SignInReturn() {
+      const resume = useLocation({ select: ({ state }) => state.signInReturn });
+      return <output>{resume}</output>;
+    }
+    const resume = "/?tag=a&tag=b&c=parts";
+    renderApp(
+      <AppShell>
+        <SignInReturn />
+      </AppShell>,
+      {
+        at: resume,
+        auth: adminSession({ user: null }),
+      },
+    );
+    expect(await screen.findByText(resume)).toBeInTheDocument();
+  });
+
+  it("retains the Materials deep link for sign-in", async () => {
+    function SignInReturn() {
+      const resume = useLocation({ select: ({ state }) => state.signInReturn });
+      return <output>{resume}</output>;
+    }
+    renderApp(
+      <AppShell>
+        <SignInReturn />
+      </AppShell>,
+      { at: "/materials", auth: adminSession({ user: null }) },
+    );
+
+    expect(await screen.findByText("/materials")).toBeInTheDocument();
+  });
+
+  it("redirects a member before the direct Materials route can mount", async () => {
+    const mountedMaterials = vi.fn<() => void>();
+    function PrivateContent() {
+      const { pathname } = useLocation();
+      useEffect(() => {
+        if (pathname === "/materials") mountedMaterials();
+      }, [pathname]);
+      return <p>at {pathname}</p>;
+    }
+    renderApp(
+      <AppShell>
+        <PrivateContent />
+      </AppShell>,
+      {
+        at: "/materials",
+        auth: memberSession({ verified: true }),
+        routes: { "GET /api/v1/printers": json([]) },
+      },
+    );
+
+    expect(await screen.findByText("at /")).toBeInTheDocument();
+    expect(mountedMaterials).not.toHaveBeenCalled();
+  });
+
+  it("offers external session recovery without mounting private content", async () => {
+    const retry = vi.fn<() => void>();
+    renderShell({
+      at: "/settings",
+      auth: adminSession({
+        user: null,
+        verified: false,
+        externalSessionCheck: { phase: "unavailable", retry },
+      }),
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The account could not be verified.",
+    );
+    expect(screen.queryByText("at /settings")).not.toBeInTheDocument();
+    expect(screen.queryByText("at /login")).not.toBeInTheDocument();
+    screen.getByRole("button", { name: "Retry" }).click();
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it("preserves recovery across StrictMode shell mount", async () => {
     const user = adminSession().user;
     if (!user) throw new Error("missing_admin_fixture");
@@ -88,7 +187,7 @@ describe("AppShell", () => {
       </StrictMode>,
       {
         routes: {
-          "GET /api/v1/inbox": json([]),
+          "GET /api/v1/inbox/count": json(0),
           "GET /api/v1/models/stats": json({ model_count: 0, file_count: 0, total_size_bytes: 0 }),
         },
       },
@@ -108,20 +207,64 @@ describe("AppShell", () => {
     }
   });
 
-  it("refreshes the vault when selected ZIP files finish importing", async () => {
+  it.each([
+    "ingestion.archive_selection",
+    "ingestion.collection",
+    "ingestion.inbox_import",
+    "ingestion.library_import",
+    "ingestion.samples",
+  ] as const)("refreshes the library when an import finishes: %s", async (kind) => {
     renderShell();
     await screen.findByText("at /");
     queryClient.setQueryData(queryKeys.models, []);
 
     window.dispatchEvent(
       new CustomEvent("printstash:import-job-terminal", {
-        detail: aJob({ kind: "ingestion.archive_selection", state: "completed" }),
+        detail: aJob({ kind, state: "completed" }),
       }),
     );
 
     await waitFor(() =>
       expect(queryClient.getQueryState(queryKeys.models)?.isInvalidated).toBe(true),
     );
+  });
+
+  it("shares one more refresh among a batch of imports", async () => {
+    renderShell();
+    await screen.findByText("at /");
+    const invalidated = vi.spyOn(queryClient, "invalidateQueries");
+
+    for (let index = 0; index < 50; index += 1)
+      window.dispatchEvent(
+        new CustomEvent("printstash:import-job-terminal", {
+          detail: aJob({
+            job_id: `import-${index}`,
+            kind: "ingestion.inbox_import",
+            state: "completed",
+          }),
+        }),
+      );
+
+    const revisions = () =>
+      invalidated.mock.calls.filter(
+        ([filters]) => filters?.queryKey === queryKeys.libraryAuthority,
+      );
+    await waitFor(() => expect(revisions()).toHaveLength(1));
+    invalidated.mockRestore();
+  });
+
+  it("follows library writes made in another tab", async () => {
+    renderShell();
+    await screen.findByText("at /");
+    queryClient.setQueryData(queryKeys.outliner, []);
+    const other = new BroadcastChannel("printstash:library-changes");
+
+    other.postMessage({ kind: "membership", reach: { extent: "all" } });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKeys.outliner)?.isInvalidated).toBe(true),
+    );
+    other.close();
   });
 
   it("dismisses the ready notice when its archive review opens", async () => {
@@ -138,19 +281,21 @@ describe("AppShell", () => {
     });
     renderShell({ routes: { "GET /api/v1/jobs/review-toast": json(job) } });
     await screen.findByText("at /");
-    toast.error("Keep this unrelated message.");
-    window.dispatchEvent(new CustomEvent("printstash:import-job-terminal", { detail: job }));
+    act(() => {
+      toast.error("Keep this unrelated message.");
+      window.dispatchEvent(new CustomEvent("printstash:import-job-terminal", { detail: job }));
+    });
     // AppShell and renderApp each mount the real Toaster; both receive the notice.
-    expect((await screen.findAllByRole("button", { name: "Choose files" })).length).toBeGreaterThan(
-      0,
-    );
-    requestArchiveReview(job.job_id);
+    expect(
+      (await screen.findAllByRole("button", { name: "Choose ZIP files" })).length,
+    ).toBeGreaterThan(0);
+    act(() => requestArchiveReview(job.job_id));
     await waitFor(() =>
-      expect(screen.queryAllByRole("button", { name: "Choose files" })).toHaveLength(0),
+      expect(screen.queryAllByRole("button", { name: "Choose ZIP files" })).toHaveLength(0),
     );
     for (const notice of screen.getAllByText("Keep this unrelated message."))
       expect(notice).toBeVisible();
-    expect(await screen.findByRole("dialog")).toBeVisible();
+    expect(await screen.findByRole("dialog", { name: "Choose ZIP files" })).toBeVisible();
   });
 
   it("notifies the user when ZIP preparation fails", async () => {
@@ -241,6 +386,35 @@ describe("AppShell", () => {
       renderShell({ at: "/printers", auth: memberSession() });
 
       expect(await screen.findByText("at /")).toBeInTheDocument();
+    });
+
+    it("opens the printer fleet for a member with printer access", async () => {
+      renderShell({
+        at: "/printers",
+        auth: memberSession(),
+        routes: { "GET /api/v1/printers": json([aPrinter({ id: 8 })]) },
+      });
+      expect(await screen.findByText("at /printers")).toBeVisible();
+      expect(screen.getAllByRole("link", { name: "Printers" }).length).toBeGreaterThan(0);
+    });
+
+    it("opens the specific printer for a camera-only grant", async () => {
+      renderShell({
+        at: "/printers/8?tab=cameras",
+        auth: memberSession(),
+        routes: {
+          "GET /api/v1/printers/8/cameras": json({
+            printer_name: "Operator camera",
+            role: "view",
+            can_configure_source: false,
+            gateway_configured: false,
+            chamber_available: false,
+            sources_enabled: true,
+            cameras: [],
+          }),
+        },
+      });
+      expect(await screen.findByText("at /printers/8")).toBeVisible();
     });
 
     it("keeps a member off the statistics page too", async () => {

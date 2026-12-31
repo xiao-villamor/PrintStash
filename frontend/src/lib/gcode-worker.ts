@@ -1,15 +1,15 @@
 /** A disposable worker owns all geometry parsing and transfers its typed arrays. */
-import { parseGcode } from "./gcode";
+import { parseGcode, type HeightRamp } from "./gcode";
 import type { ToolpathWorkerReply } from "./gcode-worker-protocol";
 
 declare const self: {
-  onmessage: ((event: MessageEvent<{ text: string }>) => void) | null;
+  onmessage: ((event: MessageEvent<{ text: string; heightRamp: HeightRamp }>) => void) | null;
   postMessage: (message: ToolpathWorkerReply, transfer: Transferable[]) => void;
 };
 
 self.onmessage = (event) => {
   try {
-    const data = parseGcode(event.data.text);
+    const data = parseGcode(event.data.text, event.data.heightRamp);
     self.postMessage({ kind: "ready", data }, [
       data.extrudePositions.buffer,
       data.extrudeColors.buffer,

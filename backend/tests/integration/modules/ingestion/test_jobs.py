@@ -13,6 +13,7 @@ ingest routes' suites; here, a Job whose staging expired fails saying so.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 from datetime import timedelta
@@ -23,6 +24,8 @@ from sqlmodel import Session, select
 
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
+    File,
+    FileType,
     IngestRequest,
     IngestRequestKind,
     Job,
@@ -33,6 +36,8 @@ from app.db.models import (
 )
 from app.modules.ingestion import jobs as ingest_jobs
 from app.modules.ingestion.requests import subject_key
+from app.modules.work import service as work_service
+from app.modules.work.jobs import jobs
 from app.modules.work.submission import submit
 
 DEFINITIONS = {definition.name: definition for definition in ingest_jobs.definitions()}
@@ -63,6 +68,24 @@ def _stage(session: Session, request: IngestRequest, tmp_path: Path, **fields) -
     session.add(lease)
     session.commit()
     return path
+
+
+def _move(session: Session, staged: Path) -> None:
+    """What an attempt killed between its move and its File row leaves behind."""
+    from app.modules.storage.storage_backend.runtime import get_backend
+    from app.modules.storage.storage_ownership import prepare_file
+
+    backend = get_backend()
+    prepare_file(
+        session,
+        backend,
+        backend.blob_key("interrupted", 1, "interrupted.stl"),
+        staged,
+        object_kind="artifact",
+        sha256=hashlib.sha256(staged.read_bytes()).hexdigest(),
+        move=True,
+    )
+    session.commit()
 
 
 def _leases(session: Session, job_id: str) -> list[StagingLease]:
@@ -242,6 +265,85 @@ class TestUploadJob:
         job = db_session.get(Job, request.job_id)
         assert job is not None and job.state == JobState.FAILED
         assert "staging_expired" in json.loads(job.status_json).get("error", "")
+
+    @pytest.mark.parametrize("key", [None, "orca-submission"])
+    def test_an_upload_killed_after_its_artifact_committed_completes(
+        self,
+        db_session: Session,
+        work_engine,
+        owner,
+        make_ingest_request,
+        tmp_path,
+        key: str | None,
+    ) -> None:
+        from app.modules.ingestion.ingestion import (
+            StagedArtifact,
+            commit_staged_artifact,
+        )
+
+        request = make_ingest_request(
+            owner,
+            kind=IngestRequestKind.UPLOAD,
+            original_filename="cube.stl",
+            file_type="stl",
+            selection_json=json.dumps({"ingestion_key": key} if key else {}),
+        )
+        staged = _stage(db_session, request, tmp_path)
+        committed = commit_staged_artifact(
+            StagedArtifact(
+                staged_path=staged,
+                original_filename="cube.stl",
+                model_name="cube",
+                file_type=FileType.STL,
+            ),
+            ingestion_key=key or request.job_id,
+        )
+        assert not staged.exists()
+
+        submit(request.job_id)
+        work_engine.drain()
+
+        db_session.expire_all()
+        job = db_session.get(Job, request.job_id)
+        assert job is not None and job.state == JobState.COMPLETED
+        assert json.loads(job.status_json)["file_id"] == committed.file_id
+        assert db_session.exec(
+            select(File.id).where(File.original_filename == "cube.stl")
+        ).all() == [committed.file_id]
+        assert _leases(db_session, request.job_id) == []
+
+    def test_a_disk_that_fills_during_a_recovery_leaves_a_retry(
+        self,
+        db_session: Session,
+        work_engine,
+        owner,
+        make_ingest_request,
+        tmp_path,
+        monkeypatch,
+    ) -> None:
+        from app.modules.storage.storage_backend.runtime import get_backend
+
+        request = make_ingest_request(
+            owner,
+            kind=IngestRequestKind.UPLOAD,
+            original_filename="cube.stl",
+            file_type="stl",
+        )
+        _move(db_session, _stage(db_session, request, tmp_path))
+
+        def full(*_args: object, **_kw: object) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with monkeypatch.context() as broken:
+            broken.setattr(type(get_backend()), "download_to_path", full)
+            submit(request.job_id)
+            work_engine.drain()
+        assert jobs.get(request.job_id).state is JobState.FAILED
+
+        work_service.retry(request.job_id, actor=owner)
+        work_engine.drain()
+
+        assert jobs.get(request.job_id).state is JobState.COMPLETED
 
 
 class TestDbosBatchWithdrawal:
@@ -584,6 +686,17 @@ class TestJobInput:
             assert running.result(timeout=3) == b"staged"
         assert path.read_bytes() == b"staged"
         assert len(_leases(db_session, request.job_id)) == 1
+
+    def test_input_brings_back_bytes_a_dead_attempt_moved_into_storage(
+        self, db_session, owner, make_ingest_request, tmp_path
+    ) -> None:
+        from tests.factories.ops import build_job_context
+
+        request = make_ingest_request(owner, kind=IngestRequestKind.UPLOAD)
+        _move(db_session, _stage(db_session, request, tmp_path))
+
+        with ingest_jobs._job_input(build_job_context(request.job_id)) as staged:
+            assert staged.read_bytes() == b"staged"
 
 
 class TestArchiveSelectionRetention:

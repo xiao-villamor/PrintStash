@@ -1,6 +1,6 @@
 # Storage capacity and insights
 
-Settings → Storage insights separates logical library references, external references,
+Settings → Storage → Usage separates logical library references, external references,
 known unique owned objects, staging leases, and backup replicas. Logical bytes count
 references. Physical ownership is deduplicated by provider, namespace and object key;
 two copies with the same SHA-256 still consume two allocations.
@@ -62,9 +62,11 @@ it never grants additional local staging space.
 
 ## Cleanup
 
-The **Clean up expired staging** and **Clear derived cache** actions require explicit
+The **Delete expired temporary files** and **Delete generated cache files** actions require explicit
 confirmation and are audited. Staging cleanup calls the existing staging owner: only
 expired files whose device/inode/ctime/size still match their receipts can be removed.
+If a remount changed the device number, [the next startup](adr/0028-remounted-files.md)
+proves the files by their SHA-256 and updates their receipts.
 Derived-cache cleanup queues exact, receipt-verified `stl_cache` objects through the
 durable deletion outbox. Replaced or uncertain files stay in place and remain charged.
 Both actions refresh the saved inventory. Thumbnails, Library artifacts, trash,

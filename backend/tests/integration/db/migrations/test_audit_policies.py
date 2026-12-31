@@ -140,14 +140,14 @@ class TestAuditPolicyMigrations:
                             "SELECT event_type FROM notification_deliveries WHERE id=1"
                         )
                     ).scalar_one()
-                    == "PRINT_COMPLETED"
+                    == "print_completed"
                 )
                 seed_schema_row(
                     connection,
                     "notification_deliveries",
                     id=2,
                     channel_id=1,
-                    event_type="STORAGE_REGRESSION",
+                    event_type="storage_regression",
                     status="PENDING",
                 )
                 assert (
@@ -156,17 +156,17 @@ class TestAuditPolicyMigrations:
                             "SELECT event_type FROM notification_deliveries WHERE id=2"
                         )
                     ).scalar_one()
-                    == "STORAGE_REGRESSION"
+                    == "storage_regression"
                 )
                 connection.execute(
                     text("DELETE FROM notification_deliveries WHERE id=2")
                 )
                 for index, event in enumerate(
                     (
-                        "STORAGE_AUDIT_FAILED",
-                        "STORAGE_AUDIT_CANCELLED",
-                        "STORAGE_AUDIT_OVERDUE",
-                        "STORAGE_REPAIR_FAILED",
+                        "storage_audit_failed",
+                        "storage_audit_cancelled",
+                        "storage_audit_overdue",
+                        "storage_repair_failed",
                     ),
                     start=3,
                 ):

@@ -51,6 +51,37 @@ def proposal(model, **kwargs):
     )
 
 
+class TestPendingCandidates:
+    @pytest.mark.parametrize(
+        ("cursor", "expected"), [(0, 1), (1, 0)], ids=["advance", "wrap"]
+    )
+    def test_resumes_after_cursor_with_wraparound(
+        self, db_session, visual_setup, make_model, make_file, cursor, expected
+    ):
+        actor, encoder, _, first = visual_setup
+        last = make_file(make_model(), file_type=FileType.STL)
+        files = (first, last)
+        prepared = generations.prepare(db_session, actor, proposal(encoder))
+        generation = db_session.get(IndexGeneration, prepared.id)
+        generation.passage_after_id = files[cursor].id
+
+        candidates = visual_index.pending_candidates(db_session, generation, limit=1)
+
+        assert [item.file_id for item in candidates] == [files[expected].id]
+
+    def test_keeps_oldest_live_mesh_per_model(
+        self, db_session, visual_setup, make_file
+    ):
+        actor, encoder, model, first = visual_setup
+        make_file(model, file_type=FileType.OBJ)
+        prepared = generations.prepare(db_session, actor, proposal(encoder))
+        generation = db_session.get(IndexGeneration, prepared.id)
+
+        candidates = visual_index.pending_candidates(db_session, generation, limit=2)
+
+        assert [item.file_id for item in candidates] == [first.id]
+
+
 class TestVisualIndex:
     @pytest.mark.parametrize("profile", ["thumbnail", "multiview"])
     def test_generation_preserves_native_encoder_alignment(
@@ -557,6 +588,29 @@ class TestVisualIndex:
 
 
 class TestVisualQuery:
+    def test_limits_visual_backlog_to_visible_meshes(
+        self,
+        db_session,
+        visual_setup,
+        advance_generation,
+        make_user,
+        make_collection,
+        make_model,
+        make_file,
+    ):
+        from app.modules.search.status import read
+
+        actor, encoder, _, _ = visual_setup
+        generation = generations.prepare(db_session, actor, proposal(encoder))
+        advance_generation(generation.id)
+        assert not read(db_session, actor).backlog
+
+        private = make_model(collection=make_collection("Private"))
+        make_file(private, file_type=FileType.STL, sha256="b" * 64)
+
+        assert read(db_session, actor).backlog
+        assert not read(db_session, make_user()).backlog
+
     @pytest.mark.parametrize("change", ["hash", "trash"])
     def test_model_query_rechecks_source_after_neighbor_search(
         self, db_session, visual_setup, advance_generation, client, monkeypatch, change
@@ -964,6 +1018,86 @@ class TestThumbnailVectorReuse:
 
 
 class TestInterruptedVisualUnit:
+    @pytest.mark.parametrize("reason", ["trash", "model", "hash", "purge", "restore"])
+    def test_skips_a_source_withdrawn_after_selection(
+        self, db_session, visual_setup, make_file, monkeypatch, reason
+    ):
+        from unittest.mock import Mock
+
+        from printstash_core.inference.context import InferenceContext
+
+        actor, encoder, model, original = visual_setup
+        file = original
+        if reason == "restore":
+            original.deleted_at = utcnow()
+            file = make_file(model, file_type=FileType.STL)
+            db_session.commit()
+        generations.prepare(db_session, actor, proposal(encoder))
+        generation_id, token = indexing.claim(db_session)
+        candidate = visual_index.pending(
+            db_session, db_session.get_one(IndexGeneration, generation_id)
+        )
+        assert candidate.file_id == file.id
+        if reason == "trash":
+            file.deleted_at = utcnow()
+        elif reason == "model":
+            model.deleted_at = utcnow()
+        elif reason == "hash":
+            file.sha256 = "e" * 64
+        elif reason == "restore":
+            original.deleted_at = None
+        else:
+            db_session.delete(file)
+        db_session.commit()
+        monkeypatch.setattr(visual_index, "pending", Mock(return_value=candidate))
+        provider = Mock(side_effect=AssertionError("unexpected visual inference"))
+        monkeypatch.setattr(visual_index, "embedding_provider", provider)
+
+        visual_index.process(
+            get_session_factory(), generation_id, token, InferenceContext.bounded(10)
+        )
+
+        provider.assert_not_called()
+        assert db_session.exec(select(PassageVector)).all() == []
+        assert db_session.exec(select(SearchIndexFailure)).all() == []
+
+    @pytest.mark.parametrize("reason", ["missing", "cancelled", "reassigned"])
+    def test_skips_encoding_without_its_lease(
+        self, db_session, visual_setup, monkeypatch, reason
+    ):
+        from unittest.mock import Mock
+
+        from printstash_core.inference.context import InferenceContext
+
+        actor, encoder, _, _ = visual_setup
+        generation = generations.prepare(db_session, actor, proposal(encoder))
+        generation_id, token = indexing.claim(db_session)
+        assert generation.id == generation_id
+        replacement = "replacement-worker"
+        if reason == "cancelled":
+            generations.cancel(db_session, generation_id, generation.version_token)
+        elif reason == "reassigned":
+            current = db_session.get_one(IndexGeneration, generation_id)
+            current.lease_token = replacement
+        else:
+            generation_id = max(db_session.exec(select(IndexGeneration.id)).all()) + 1
+            assert db_session.get(IndexGeneration, generation_id) is None
+        db_session.commit()
+        provider = Mock(side_effect=AssertionError("unexpected visual inference"))
+        monkeypatch.setattr(visual_index, "embedding_provider", provider)
+
+        visual_index.process(
+            get_session_factory(), generation_id, token, InferenceContext.bounded(10)
+        )
+
+        provider.assert_not_called()
+        assert db_session.exec(select(PassageVector)).all() == []
+        assert db_session.exec(select(SearchIndexFailure)).all() == []
+        if reason == "reassigned":
+            db_session.expire_all()
+            current = db_session.get_one(IndexGeneration, generation_id)
+            assert current.lease_token == replacement
+
     @pytest.mark.parametrize("code", ["embedding_compute_busy", "inference_cancelled"])
     def test_leaves_interrupted_source_available_for_retry(
         self, db_session, visual_setup, monkeypatch, code

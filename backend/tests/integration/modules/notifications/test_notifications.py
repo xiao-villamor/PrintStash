@@ -8,25 +8,32 @@ sessions, so enqueue and delivery share one DB.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
+from app.core.time import ensure_utc, utcnow
 from app.core.url_safety import PinnedTarget, UnsafeUrlError
 from app.db.models import (
+    InsightKind,
     JobKind,
     NotificationChannel,
     NotificationDelivery,
     NotificationDeliveryStatus,
     NotificationEventType,
+    NotificationFailure,
     NotificationTarget,
     Printer,
     PrinterStatus,
 )
 from app.modules.administration.runtime_config import set_notifications_enabled
-from app.modules.notifications import notifications
-from tests.factories import build_printer, build_user
+from app.modules.analytics.insight_subscriptions import set_insight_subscription
+from app.modules.notifications import bot_chats, notifications
+from app.modules.printing import print_photos
+from tests.factories import build_notification_delivery, build_printer, build_user
 
 # --------------------------------------------------------------------------- #
 # helpers
@@ -73,6 +80,16 @@ def _http_returning(status_code=200, text="", headers=None):
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=False)
     return client
+
+
+def _written_by_the_bot(*_args) -> bot_chats.ChatMessage:
+    raise AssertionError("only a chat of the bot has a message written for it")
+
+
+def _claim(delivery_id: int):
+    return notifications._claim_delivery(
+        delivery_id, print_photos.read_original, _written_by_the_bot
+    )
 
 
 def _client_factory(client):
@@ -128,6 +145,25 @@ class TestNextRetryDelay:
 # --------------------------------------------------------------------------- #
 # enqueue (transactional outbox)
 # --------------------------------------------------------------------------- #
+
+
+class TestNotificationsEnabled:
+    def test_is_off_by_default(self, db_session):
+        assert notifications.notifications_enabled(db_session) is False
+
+    def test_reads_the_saved_preference(self, db_session):
+        set_notifications_enabled(db_session, True)
+        db_session.expire_all()
+
+        assert notifications.notifications_enabled(db_session) is True
+
+    def test_reads_the_callers_uncommitted_preference(self, db_session):
+        set_notifications_enabled(db_session, False)
+        set_notifications_enabled(db_session, True, commit=False)
+
+        assert notifications.notifications_enabled(db_session) is True
+        db_session.rollback()
+        assert notifications.notifications_enabled(db_session) is False
 
 
 class TestEnqueueForEvent:
@@ -305,24 +341,6 @@ class TestEventEdges:
 # --------------------------------------------------------------------------- #
 
 
-class TestClientFor:
-    @pytest.mark.asyncio
-    async def test_client_for_returns_real_async_client(self):
-        import httpx
-
-        target = PinnedTarget(
-            url="https://hooks.example/x",
-            host="hooks.example",
-            port=443,
-            ip="93.184.216.34",
-        )
-        client = notifications._client_for(target)
-        try:
-            assert isinstance(client, httpx.AsyncClient)
-        finally:
-            await client.aclose()
-
-
 class TestChannelSubscribes:
     def test_channel_subscribes_handles_corrupt_events_json(self):
         ch = NotificationChannel(
@@ -371,7 +389,7 @@ class TestClaimDelivery:
         db_session.add(delivery)
         db_session.commit()
 
-        item = notifications._claim_delivery(delivery.id)
+        item = _claim(delivery.id)
 
         assert item is not None
         assert (item["config"], item["context"]) == ({}, {})
@@ -390,17 +408,68 @@ class TestClaimDelivery:
 
         # A resubmitted Job for a delivery another attempt already sent must
         # not send it twice.
-        assert notifications._claim_delivery(delivery.id) is None
-        assert notifications.deliver(delivery.id) is False
+        assert _claim(delivery.id) is None
+        assert (
+            notifications.deliver(
+                delivery.id,
+                print_photos.read_original,
+                lambda _printer_id: None,
+                _written_by_the_bot,
+            )
+            is False
+        )
+
+    @pytest.mark.parametrize(
+        ("subscribed", "context", "claimed"),
+        [
+            pytest.param(
+                True, {"insight_kind": "filament_drift"}, True, id="subscribed"
+            ),
+            pytest.param(
+                False, {"insight_kind": "filament_drift"}, False, id="opted-out"
+            ),
+            pytest.param(True, {"insight_kind": "retired"}, False, id="unknown-kind"),
+            pytest.param(True, {}, False, id="no-kind"),
+        ],
+    )
+    def test_an_insight_is_sent_only_while_someone_wants_it(
+        self, db_session, subscribed, context, claimed
+    ):
+        set_notifications_enabled(db_session, True)
+        ch = _channel(db_session, events=[])
+        if subscribed:
+            admin = build_user(db_session, "insight-admin", superuser=True)
+            set_insight_subscription(
+                db_session, admin, ch.id, InsightKind.FILAMENT_DRIFT, True
+            )
+        delivery = build_notification_delivery(
+            db_session,
+            ch,
+            event_type=NotificationEventType.ANALYTICS_INSIGHT,
+            context_json=json.dumps(context),
+        )
+
+        item = _claim(delivery.id)
+
+        db_session.refresh(delivery)
+        assert (item is not None) is claimed
+        assert (delivery.status, delivery.last_failure) == (
+            (NotificationDeliveryStatus.SENDING, None)
+            if claimed
+            else (
+                NotificationDeliveryStatus.FAILED,
+                NotificationFailure.INSIGHT_SUBSCRIPTION_WITHDRAWN,
+            )
+        )
 
     def test_a_missing_delivery_is_not_claimed(self):
-        assert notifications._claim_delivery(999_999_999) is None
+        assert _claim(999_999_999) is None
 
 
 class TestRecordResult:
     def test_record_result_noop_when_delivery_missing(self):
         # Must not raise even though the delivery id doesn't exist.
-        notifications._record_result(999_999_999, 1, success=True, error=None)
+        notifications._record_result(999_999_999, 1, failure=None)
 
 
 class TestParseRetryAfter:
@@ -460,7 +529,9 @@ class TestSendOne:
         db_session.commit()
 
         client = MagicMock()
-        client.request = AsyncMock(side_effect=RuntimeError("connection reset"))
+        client.request = AsyncMock(
+            side_effect=httpx.ConnectError("connection reset, token=hunter2")
+        )
         client.__aenter__ = AsyncMock(return_value=client)
         client.__aexit__ = AsyncMock(return_value=False)
 
@@ -470,7 +541,74 @@ class TestSendOne:
         db_session.expire_all()
         d = _deliveries(db_session, ch.id)[0]
         assert d.status == NotificationDeliveryStatus.PENDING  # will retry
-        assert "connection reset" in (d.last_error or "")
+        assert (d.last_failure, d.last_failure_http_status) == (
+            NotificationFailure.UNREACHABLE,
+            None,
+        )
+
+
+GROUP_ROBOT = "https://oapi.example/robot/send?access_token=not-a-real-token"
+
+
+class TestReceiverRefusal:
+    """A group robot answers 200 to a message it did not deliver."""
+
+    @pytest.fixture
+    def robot(self, printer: Printer, db_session):
+        """A DingTalk channel with one notification waiting, and its answer."""
+        set_notifications_enabled(db_session, True)
+        channel = _channel(
+            db_session,
+            events=[NotificationEventType.PRINTER_OFFLINE],
+            target=NotificationTarget.DINGTALK,
+            config={"url": GROUP_ROBOT, "secret": "SEC-hunter2"},
+        )
+        notifications.enqueue_for_event(
+            db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
+        )
+        db_session.commit()
+
+        def _answers(**answer) -> NotificationDelivery:
+            client = _http_returning(200)
+            client.request.return_value.content = json.dumps(answer).encode()
+            with patch.object(
+                notifications, "_client_for", new=_client_factory(client)
+            ):
+                _deliver_due()
+            db_session.expire_all()
+            return _deliveries(db_session, channel.id)[0]
+
+        return _answers
+
+    def test_an_accepted_message_is_sent(self, robot):
+        delivery = robot(errcode=0, errmsg="ok")
+
+        assert delivery.status == NotificationDeliveryStatus.SENT
+
+    def test_a_refused_message_is_tried_again(self, robot):
+        delivery = robot(errcode=310000, errmsg="sign not match")
+
+        assert delivery.status == NotificationDeliveryStatus.PENDING
+        assert delivery.attempts == 1
+        assert (delivery.last_failure, delivery.last_failure_http_status) == (
+            NotificationFailure.REFUSED,
+            None,
+        )
+
+    def test_a_rate_limit_waits_out_the_block_without_spending_an_attempt(self, robot):
+        before = utcnow()
+
+        delivery = robot(errcode=410100, errmsg="send too fast")
+
+        assert delivery.attempts == 0
+        assert ensure_utc(delivery.next_retry_at) - before >= timedelta(seconds=600)
+
+    def test_the_log_names_only_the_number(self, robot, caplog):
+        robot(errcode=310000, errmsg="echo SEC-hunter2 not-a-real-token")
+
+        assert "310000" in caplog.text
+        assert "hunter2" not in caplog.text
+        assert "not-a-real-token" not in caplog.text
 
 
 class TestDeliveryJob:
@@ -486,20 +624,39 @@ class TestDeliveryJob:
 
         set_notifications_enabled(db_session, True)
         ch = _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])
-        notifications.enqueue_for_event(
-            db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
-        )
-        db_session.commit()
-
-        with patch.object(
-            notifications, "_client_for", new=_client_factory(_http_returning(204))
-        ):
+        client = _http_returning(204)
+        with patch.object(notifications, "_client_for", new=_client_factory(client)):
+            notifications.enqueue_for_event(
+                db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
+            )
             drain_work()
+            client.request.assert_not_awaited()
+            db_session.commit()
+            drain_work()
+        assert client.request.await_count == 1
 
         db_session.expire_all()
         assert (
             _deliveries(db_session, ch.id)[0].status == NotificationDeliveryStatus.SENT
         )
+
+    def test_discards_an_uncommitted_delivery(self, printer: Printer, db_session):
+        from tests.integration.api.v1._ingest_assertions import drain_work
+
+        set_notifications_enabled(db_session, True)
+        channel = _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])
+        client = _http_returning(204)
+        with patch.object(notifications, "_client_for", new=_client_factory(client)):
+            count = notifications.enqueue_for_event(
+                db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
+            )
+            assert count == 1
+            db_session.flush()
+            db_session.rollback()
+            drain_work()
+
+        client.request.assert_not_awaited()
+        assert _deliveries(db_session, channel.id) == []
 
     def test_a_successful_dispatch_records_the_channel_as_healthy(
         self, printer: Printer, db_session
@@ -562,7 +719,10 @@ class TestDeliveryJob:
         delivery = _deliveries(db_session, ch.id)[0]
         assert delivery.status == NotificationDeliveryStatus.PENDING  # will retry
         assert delivery.attempts == 1
-        assert "HTTP 500" in (delivery.last_error or "")
+        assert (delivery.last_failure, delivery.last_failure_http_status) == (
+            NotificationFailure.HTTP,
+            500,
+        )
         assert delivery.next_retry_at > delivery.created_at  # backed off
 
     def test_a_backed_off_delivery_waits_for_its_retry_time(
@@ -679,7 +839,31 @@ class TestDeliveryJob:
         db_session.expire_all()
         delivery = _deliveries(db_session, ch.id)[0]
         assert delivery.status == NotificationDeliveryStatus.FAILED  # permanent
-        assert "not a public host" in (delivery.last_error or "")
+        assert delivery.last_failure is NotificationFailure.BLOCKED_HOST
+
+    def test_a_name_that_does_not_resolve_is_tried_again(
+        self, printer: Printer, db_session
+    ):
+        """A home network that is down for a minute must not lose a notice."""
+        set_notifications_enabled(db_session, True)
+        ch = _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])
+        notifications.enqueue_for_event(
+            db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
+        )
+        db_session.commit()
+
+        with patch.object(
+            notifications,
+            "resolve_public_target",
+            side_effect=UnsafeUrlError("url_dns_resolution_failed"),
+        ):
+            _deliver_due()
+
+        db_session.expire_all()
+        delivery = _deliveries(db_session, ch.id)[0]
+        assert delivery.status == NotificationDeliveryStatus.PENDING
+        assert delivery.next_retry_at is not None
+        assert delivery.last_failure is NotificationFailure.UNREACHABLE
 
     def test_success_resets_consecutive_failures(self, printer: Printer, db_session):
         set_notifications_enabled(db_session, True)
@@ -724,7 +908,12 @@ class TestDeliveryJob:
         db_session.refresh(ch)
         assert ch.consecutive_failures >= notifications._CIRCUIT_BREAKER_THRESHOLD
         assert ch.enabled is False
-        assert "auto-disabled" in (ch.last_error or "")
+        # The panel reads a disabled channel with failures as auto-disabled;
+        # the stored reason stays the failure that tripped the breaker.
+        assert (ch.last_failure, ch.last_failure_http_status) == (
+            NotificationFailure.HTTP,
+            500,
+        )
 
     def test_stuck_sending_is_reclaimed(self, printer: Printer, db_session):
         set_notifications_enabled(db_session, True)
@@ -787,9 +976,9 @@ class TestDeliveryJob:
         client.request.assert_not_called()
         db_session.expire_all()
         delivery = _deliveries(db_session, ch.id)[0]
-        assert (delivery.status, delivery.last_error) == (
+        assert (delivery.status, delivery.last_failure) == (
             NotificationDeliveryStatus.FAILED,
-            "cancelled",
+            NotificationFailure.CANCELLED,
         )
 
 
@@ -829,6 +1018,27 @@ class TestDeliverySource:
         assert item.subject_key == f"channel/{ch.id}/delivery/{row.id}"
         # One channel's rate limit and ordering never hold up another's.
         assert notifications._channel_partition(item.subject_key) == str(ch.id)
+
+    def test_due_deliveries_sharing_a_retry_time_are_taken_by_id(self, db_session):
+        from app.core.time import utcnow
+
+        ch = _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])
+        due = utcnow()
+        rows = [
+            _delivery(
+                db_session,
+                ch,
+                status=NotificationDeliveryStatus.PENDING,
+                next_retry_at=due,
+            )
+            for _ in range(3)
+        ]
+
+        items = self._pending(db_session, now=due, limit=2)
+
+        assert [item.subject_key for item in items] == [
+            f"channel/{ch.id}/delivery/{row.id}" for row in rows[:2]
+        ]
 
     def test_a_delivery_backing_off_is_not_yet_pending(self, db_session):
         from datetime import timedelta
@@ -941,6 +1151,22 @@ class TestEnqueueStorageEvent:
         assert all(row in session.new for row in added)
         return len(added)
 
+    @pytest.mark.parametrize(
+        ("enabled", "expected"), [(False, 1), (True, 2)], ids=["off", "on"]
+    )
+    def test_reads_the_delivery_policy_once(
+        self, db_session, sql_statements, enabled, expected
+    ):
+        set_notifications_enabled(db_session, enabled)
+        _channel(db_session, events=[NotificationEventType.STORAGE_REGRESSION])
+        db_session.expire_all()
+
+        with sql_statements.recording():
+            count = self._enqueue(db_session)
+
+        assert count == int(enabled)
+        assert sql_statements.count == expected
+
     def test_a_storage_event_is_delivered_once_its_transaction_commits(
         self, db_session
     ):
@@ -951,11 +1177,13 @@ class TestEnqueueStorageEvent:
         set_notifications_enabled(db_session, True)
         ch = _channel(db_session, events=[NotificationEventType.STORAGE_REGRESSION])
 
-        assert self._enqueue(db_session) == 1
-        db_session.commit()
         client = _http_returning(204)
         with patch.object(notifications, "_client_for", new=_client_factory(client)):
+            assert self._enqueue(db_session) == 1
+            client.request.assert_not_awaited()
+            db_session.commit()
             drain_work()
+        assert client.request.await_count == 1
 
         db_session.expire_all()
         (delivery,) = _deliveries(db_session, ch.id)
@@ -1164,12 +1392,34 @@ class TestListRecentDeliveries:
         assert rows[0]["channel_id"] == ch.id
         assert rows[0]["status"] == NotificationDeliveryStatus.PENDING.value
 
+    def test_tied_creation_times_list_the_highest_delivery_id_first(
+        self, printer: Printer, db_session
+    ):
+        set_notifications_enabled(db_session, True)
+        _channel(db_session, events=[NotificationEventType.PRINTER_OFFLINE])
+        for _ in range(3):
+            notifications.enqueue_for_event(
+                db_session, NotificationEventType.PRINTER_OFFLINE, printer_id=printer.id
+            )
+        db_session.commit()
+        tied = utcnow()
+        deliveries = db_session.exec(select(NotificationDelivery)).all()
+        for delivery in deliveries:
+            delivery.created_at = tied
+            db_session.add(delivery)
+        db_session.commit()
+
+        rows = notifications.list_recent_deliveries(db_session, limit=2)
+
+        expected = sorted((delivery.id for delivery in deliveries), reverse=True)[:2]
+        assert [row["id"] for row in rows] == expected
+
 
 class TestSendTest:
     @pytest.mark.asyncio
     async def test_send_test_channel_not_found(self):
-        result = await notifications.send_test(999_999_999)
-        assert result == {"ok": False, "error": "channel not found"}
+        with pytest.raises(notifications.NotificationChannelNotFound):
+            await notifications.send_test(999_999_999)
 
     @pytest.mark.asyncio
     async def test_send_test_recovers_from_corrupt_config_json(self, db_session):
@@ -1191,8 +1441,7 @@ class TestSendTest:
             config={"bot_token": "t"},  # missing chat_id
         )
         result = await notifications.send_test(ch.id)
-        assert result["ok"] is False
-        assert result["error"]
+        assert result == {"ok": False, "failure": "render_failed", "http_status": None}
 
     @pytest.mark.asyncio
     async def test_send_test_blocked_non_public_host(self, db_session):
@@ -1203,20 +1452,53 @@ class TestSendTest:
             side_effect=UnsafeUrlError("url_target_not_public"),
         ):
             result = await notifications.send_test(ch.id)
-        assert result["ok"] is False
-        assert "not a public host" in result["error"]
+        assert result == {"ok": False, "failure": "blocked_host", "http_status": None}
 
     @pytest.mark.asyncio
     async def test_send_test_http_error_response(self, db_session):
         ch = _channel(db_session, events=[NotificationEventType.PRINT_COMPLETED])
-        client = _http_returning(500, "server exploded")
+        client = _http_returning(500, "server exploded, webhook token hunter2")
         with patch.object(notifications, "_client_for", new=_client_factory(client)):
             result = await notifications.send_test(ch.id)
-        assert result["ok"] is False
-        assert "HTTP 500" in result["error"]
+        assert result == {"ok": False, "failure": "http", "http_status": 500}
+        db_session.refresh(ch)
+        assert (ch.last_status, ch.last_failure, ch.last_failure_http_status) == (
+            "failed",
+            NotificationFailure.HTTP,
+            500,
+        )
+
+    @pytest.mark.asyncio
+    async def test_send_test_reports_a_refusal_inside_a_successful_answer(
+        self, db_session
+    ):
+        ch = _channel(
+            db_session,
+            events=[NotificationEventType.PRINT_COMPLETED],
+            target=NotificationTarget.FEISHU,
+            config={"url": "https://open.example/hook", "secret": "hunter2"},
+        )
+        client = _http_returning(200)
+        client.request.return_value.content = b'{"code": 19021, "msg": "sign"}'
+        with patch.object(notifications, "_client_for", new=_client_factory(client)):
+            result = await notifications.send_test(ch.id)
+        assert result == {"ok": False, "failure": "refused", "http_status": None}
 
     @pytest.mark.asyncio
     async def test_send_test_network_exception(self, db_session):
+        ch = _channel(db_session, events=[NotificationEventType.PRINT_COMPLETED])
+        client = MagicMock()
+        client.request = AsyncMock(side_effect=httpx.ReadTimeout("no answer"))
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        with patch.object(notifications, "_client_for", new=_client_factory(client)):
+            result = await notifications.send_test(ch.id)
+        assert result == {"ok": False, "failure": "timeout", "http_status": None}
+
+    @pytest.mark.asyncio
+    async def test_send_test_reports_an_unexpected_failure_as_transport(
+        self, db_session
+    ):
         ch = _channel(db_session, events=[NotificationEventType.PRINT_COMPLETED])
         client = MagicMock()
         client.request = AsyncMock(side_effect=RuntimeError("dns failure"))
@@ -1224,14 +1506,13 @@ class TestSendTest:
         client.__aexit__ = AsyncMock(return_value=False)
         with patch.object(notifications, "_client_for", new=_client_factory(client)):
             result = await notifications.send_test(ch.id)
-        assert result["ok"] is False
-        assert "dns failure" in result["error"]
+        assert result == {"ok": False, "failure": "transport", "http_status": None}
 
 
 class TestRecordChannelTest:
     def test_record_channel_test_noop_when_channel_missing(self):
         # Must not raise even though the channel id doesn't exist.
-        notifications._record_channel_test(999_999_999, True, None)
+        notifications._record_channel_test(999_999_999, None)
 
 
 class TestEvent:

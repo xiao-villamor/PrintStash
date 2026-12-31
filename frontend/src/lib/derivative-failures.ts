@@ -7,7 +7,7 @@
  * unrecognised code must never read as a network problem: the page that shows
  * it was served by the same server that recorded it.
  */
-import { uiText } from "@/lib/locale";
+import { uiMessage, uiText, type MessageDescriptor } from "@/lib/locale";
 
 export type DerivativeFailureCause =
   | "file"
@@ -18,6 +18,11 @@ export type DerivativeFailureCause =
   | "storage_authentication_failed"
   | "storage_access_denied"
   | "storage_signature_invalid"
+  | "not_a_slicer_project"
+  | "sliced_project"
+  | "signed_project"
+  | "slicer_identity_ambiguous"
+  | "unsupported_project_setting"
   | "unknown";
 
 const CAUSES = {
@@ -29,6 +34,8 @@ const CAUSES = {
   invalid_3mf: "file",
   project_profile_malformed: "file",
   project_profile_limits: "too_large",
+  plate_layout_malformed: "file",
+  plate_layout_limits: "too_large",
   tessellation_failed: "file",
   resource_limit: "too_large",
   scene_resource_limit: "too_large",
@@ -45,6 +52,12 @@ const CAUSES = {
   storage_authentication_failed: "storage_authentication_failed",
   storage_access_denied: "storage_access_denied",
   storage_signature_invalid: "storage_signature_invalid",
+  not_a_slicer_project: "not_a_slicer_project",
+  sliced_project: "sliced_project",
+  signed_project: "signed_project",
+  slicer_identity_ambiguous: "slicer_identity_ambiguous",
+  invalid_project_profile: "file",
+  unsupported_project_setting: "unsupported_project_setting",
 } as const satisfies Record<string, DerivativeFailureCause>;
 
 function isKnownReason(reason: string): reason is keyof typeof CAUSES {
@@ -56,28 +69,53 @@ export function derivativeFailureCause(reason: string | null): DerivativeFailure
 }
 
 export function derivativeFailureMessage(cause: DerivativeFailureCause): string {
+  const { key, values } = derivativeFailureDetail(cause);
+  return uiText(key, values);
+}
+
+export function derivativeFailureDetail(cause: DerivativeFailureCause): MessageDescriptor {
   switch (cause) {
     case "storage_credentials_expired":
     case "storage_authentication_failed":
     case "storage_access_denied":
     case "storage_signature_invalid":
-      return uiText(cause);
+      return uiMessage(cause);
     case "file":
-      return uiText(
+      return uiMessage(
         "PrintStash couldn't read this file. It may be damaged, incomplete or use a feature that isn't supported yet. You can still download it.",
       );
     case "too_large":
-      return uiText("This file is too large or complex to process. You can still download it.");
+      return uiMessage("This file is too large or complex to process. You can still download it.");
     case "processing":
-      return uiText(
+      return uiMessage(
         "Processing stopped unexpectedly on the server. Try again; if it keeps failing, check the PrintStash logs.",
       );
     case "storage":
-      return uiText(
+      return uiMessage(
         "PrintStash couldn't read or save this file in storage. Check that the storage is reachable, then try again.",
       );
+    case "not_a_slicer_project":
+      return uiMessage(
+        "Only projects saved by OrcaSlicer or Bambu Studio can be converted for the other slicer.",
+      );
+    case "sliced_project":
+      return uiMessage(
+        "This project already holds sliced G-code, which can't be moved to another slicer. Download the original instead.",
+      );
+    case "slicer_identity_ambiguous":
+      return uiMessage(
+        "The saved project disagrees about which slicer created it. Download the original file.",
+      );
+    case "signed_project":
+      return uiMessage(
+        "This project is signed, and converting it would break the signature. Download the original instead.",
+      );
+    case "unsupported_project_setting":
+      return uiMessage(
+        "This project uses a setting that can't be translated safely, such as a per-object override or nozzles of different sizes. Download the original instead.",
+      );
     case "unknown":
-      return uiText(
+      return uiMessage(
         "This couldn't be produced. Try again; if it keeps failing, check the PrintStash logs.",
       );
   }

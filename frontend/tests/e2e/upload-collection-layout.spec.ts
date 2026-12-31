@@ -54,13 +54,14 @@ test.describe("Upload collection selector", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "Upload", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Upload model" });
-    await dialog.getByRole("button", { name: "None" }).click();
+    const selector = dialog.getByRole("button", { name: "Collection", exact: true });
+    await selector.click();
     await page
       .getByRole("option", {
         name: new RegExp("Stackable Vertical Garden Planter With Extra Parts"),
       })
       .click();
-    const selector = dialog.getByRole("button", { name: nestedDisplayPath });
+    await expect(selector).toHaveText(nestedDisplayPath);
 
     const bounds = await selector.evaluate((button) => {
       const label = button.querySelector("span")!;

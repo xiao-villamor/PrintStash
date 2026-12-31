@@ -48,6 +48,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("toast.persistentError", () => {
+  it("stays until it is closed", async () => {
+    renderApp(<p>the page</p>);
+    act(() => toast.persistentError("The printer may still be running."));
+    await screen.findByText("The printer may still be running.");
+    await act(async () => vi.advanceTimersByTimeAsync(3_600_000));
+    expect(screen.getByText("The printer may still be running.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText("The printer may still be running.")).not.toBeInTheDocument(),
+    );
+  });
+});
+
 describe("toast.error", () => {
   describe("a message the app wrote", () => {
     it("shows it as written", async () => {
@@ -55,6 +71,18 @@ describe("toast.error", () => {
       raise("Enter a temperature between 0 and 500.");
 
       expect(await screen.findByText("Enter a temperature between 0 and 500.")).toBeInTheDocument();
+    });
+
+    it("shows a Chinese validation message without spaces as written", async () => {
+      raise("名称和文件夹路径为必填项。");
+
+      expect(await screen.findByText("名称和文件夹路径为必填项。")).toBeInTheDocument();
+    });
+
+    it("shows a single lowercase word as authored", async () => {
+      raise("incomplete");
+
+      expect(await screen.findByText("incomplete")).toBeInTheDocument();
     });
 
     it("does not replace it with the generic network copy", async () => {
@@ -73,6 +101,12 @@ describe("toast.error", () => {
       expect(await screen.findByText("This model no longer exists.")).toBeInTheDocument();
     });
 
+    it("translates an HTTP error envelope passed as a string", async () => {
+      raise('HTTP 404: {"detail":"model_not_found"}');
+
+      expect(await screen.findByText("This model no longer exists.")).toBeInTheDocument();
+    });
+
     it("translates a thrown ApiError", async () => {
       raise(new ApiError(404, "model_not_found", "not found"));
 
@@ -86,6 +120,19 @@ describe("toast.error", () => {
       expect(
         await screen.findByText("The library folder is unavailable. Check its path and mount."),
       ).toBeInTheDocument();
+    });
+
+    it("shows the reference of an unexpected server failure", async () => {
+      // "It failed" cannot be reported; the reference finds the cause in the server log.
+      raise(new ApiError(500, "internal_server_error", "", "3f9a1c2b4d5e"));
+
+      expect(await screen.findByText(/Reference: 3f9a1c2b4d5e/)).toBeInTheDocument();
+    });
+
+    it("names a code it has no sentence for", async () => {
+      raise("future_error_code");
+
+      expect(await screen.findByText(/Error: future_error_code/)).toBeInTheDocument();
     });
   });
 
@@ -112,6 +159,46 @@ describe("toast.successAction", () => {
     expect(action).toHaveBeenCalledOnce();
   });
 });
+
+describe("toast.success", () => {
+  it("shows one confirmation for repeated identical messages", async () => {
+    renderApp(<p>the page</p>);
+    await act(async () => {
+      toast.success("Changes saved");
+      toast.success("Changes saved");
+      await vi.advanceTimersByTimeAsync(20);
+    });
+
+    expect(screen.getAllByText("Changes saved")).toHaveLength(1);
+  });
+
+  it("keeps confirmations with different messages", async () => {
+    renderApp(<p>the page</p>);
+    act(() => {
+      toast.success("Changes saved");
+      toast.success("Model uploaded");
+    });
+
+    expect(await screen.findByText("Changes saved")).toBeInTheDocument();
+    expect(await screen.findByText("Model uploaded")).toBeInTheDocument();
+  });
+
+  it("automatically removes a plain confirmation within three seconds", async () => {
+    vi.useFakeTimers();
+    renderApp(<p>the page</p>);
+    await act(async () => {
+      toast.success("Changes saved");
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(screen.getByText("Changes saved")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2979);
+    });
+    expect(screen.queryByText("Changes saved")).not.toBeInTheDocument();
+  });
+});
+
 describe("toast.undo", () => {
   it("invokes undo from the visible notification", async () => {
     renderApp(<p>the page</p>);
@@ -176,5 +263,26 @@ describe("toastCatch", () => {
 
     expect(result).toBeUndefined();
     expect(await screen.findByText("This model no longer exists.")).toBeVisible();
+  });
+});
+
+describe("a notice with an id", () => {
+  it("is replaced by the next notice with the same id", async () => {
+    renderApp(<p>the page</p>);
+    act(() => {
+      toast.info("Still preparing.", undefined, "job:1");
+    });
+    expect(await screen.findByText("Still preparing.")).toBeVisible();
+    act(() => {
+      toast.successAction("Ready.", "Open", () => {}, "job:1");
+    });
+    expect(await screen.findByText("Ready.")).toBeVisible();
+    await waitFor(() => expect(screen.queryByText("Still preparing.")).toBeNull());
+  });
+  it("shows a server fault as a server problem", async () => {
+    raise(new ApiError(503, "503", "down"));
+    expect(
+      await screen.findByText("The server had a problem. Try again in a moment. Error: HTTP 503"),
+    ).toBeVisible();
   });
 });

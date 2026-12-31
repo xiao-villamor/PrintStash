@@ -1,10 +1,11 @@
 """Dynamic system settings, operational audit runs and audit findings."""
 
-from datetime import datetime
 from typing import Optional
 
-from printstash_core.mesh.preview_profile import PreviewLook
+from printstash_core.mesh.preview_profile import PreviewLook, ThumbnailSupersample
+from pydantic import NaiveDatetime
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     Column,
@@ -15,6 +16,7 @@ from sqlalchemy import (
 )
 from sqlmodel import Field
 
+from app.core.telemetry_sampling import TelemetryInterval
 from app.core.time import utcnow
 from app.db.encrypted import EncryptedText
 from app.db.enum_columns import EnumText, enum_check
@@ -42,7 +44,11 @@ class SystemConfig(SQLModel, table=True):
     """
 
     __tablename__ = "system_config"
-    __table_args__ = (enum_check("preview_look", PreviewLook),)
+    __table_args__ = (
+        enum_check("preview_look", PreviewLook),
+        enum_check("model_thumbnail_supersample", ThumbnailSupersample),
+        enum_check("analytics_telemetry_interval", TelemetryInterval),
+    )
 
     id: Optional[int] = Field(default=1, primary_key=True)
     # Only the vault-config editing aggregate. Operational bookkeeping and
@@ -57,6 +63,12 @@ class SystemConfig(SQLModel, table=True):
     )
 
     spoolman_edit_version: int = Field(
+        default=1, sa_column=Column(BigInteger, nullable=False, server_default="1")
+    )
+
+    # Connection identity for a selected inventory spool. Write consent and
+    # repeated saves do not change the inventory the operator selected.
+    spoolman_target_version: int = Field(
         default=1, sa_column=Column(BigInteger, nullable=False, server_default="1")
     )
 
@@ -124,6 +136,9 @@ class SystemConfig(SQLModel, table=True):
     oidc_redirect_uri: Optional[str] = Field(default=None, max_length=1024)
     oidc_allow_insecure_http: Optional[bool] = None
 
+    mcp_enabled: Optional[bool] = None
+    mcp_public_url: Optional[str] = Field(default=None, max_length=512)
+
     # S3 / R2 settings
     s3_bucket: Optional[str] = Field(default=None, max_length=256)
     s3_endpoint_url: Optional[str] = Field(default=None, max_length=512)
@@ -145,7 +160,7 @@ class SystemConfig(SQLModel, table=True):
         default="02:00",
         sa_column=Column(String(5), nullable=False, server_default="02:00"),
     )
-    automatic_backup_last_attempt_at: Optional[datetime] = None
+    automatic_backup_last_attempt_at: Optional[NaiveDatetime] = None
     manual_local_backup_enabled: bool = Field(
         default=True,
         sa_column=Column(Boolean, nullable=False, server_default="1"),
@@ -156,6 +171,14 @@ class SystemConfig(SQLModel, table=True):
     )
     storage_min_free_bytes: Optional[int] = Field(default=None)
     trash_retention_days: Optional[int] = Field(default=None)
+    analytics_telemetry_retention: str | None = Field(default=None, max_length=8)
+    # Printer telemetry sampling chosen in setup or Settings. Null keeps
+    # VAULT_ANALYTICS_TELEMETRY_ENABLED / VAULT_ANALYTICS_TELEMETRY_INTERVAL.
+    analytics_telemetry_enabled: Optional[bool] = None
+    analytics_telemetry_interval: Optional[TelemetryInterval] = Field(
+        default=None,
+        sa_column=Column(EnumText(TelemetryInterval), nullable=True),
+    )
 
     # Backup S3 destination (separate from vault S3 — allows local vault + cloud backups)
     backup_s3_bucket: Optional[str] = Field(default=None, max_length=256)
@@ -202,10 +225,19 @@ class SystemConfig(SQLModel, table=True):
     # ISO 4217 currency code used to render cost figures (statistics, filament
     # cost). ``None`` falls back to the default "USD".
     currency: Optional[str] = Field(default=None, max_length=3)
+    pricing_defaults: Optional[dict[str, float]] = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
 
     # Generated Model preview width. Null falls back to
     # VAULT_MODEL_THUMBNAIL_WIDTH (640 by default).
     model_thumbnail_width: Optional[int] = Field(default=None)
+    # Generated cover supersampling. Null falls back to
+    # VAULT_MODEL_THUMBNAIL_SUPERSAMPLE (2x by default).
+    model_thumbnail_supersample: Optional[ThumbnailSupersample] = Field(
+        default=None,
+        sa_column=Column(EnumText(ThumbnailSupersample), nullable=True),
+    )
 
     # Native mesh jobs run at once, set from the administration UI. Null keeps
     # VAULT_MAX_RENDER_JOBS or the automatic CPU-and-memory default.
@@ -223,18 +255,9 @@ class SystemConfig(SQLModel, table=True):
     spoolman_api_key: Optional[str] = Field(
         default=None, sa_column=Column(EncryptedText(), nullable=True)
     )
-    # Whether PrintStash writes consumption back to Spoolman on measured-print
-    # completion. Off by default: enabling Spoolman only turns on write-back for
-    # providers that report measured consumption (currently Moonraker); leaving
-    # it off by default avoids implying write-back for providers that can never
-    # report it. The write path also skips at runtime when Moonraker's native
-    # Spoolman hook is decrementing the active spool (see spoolman_write_force)
-    # so a print is never counted twice.
+    # Explicit opt-in. A completed print also needs affirmative ownership evidence.
     spoolman_write_enabled: bool = Field(default=False)
-    # Override the native-hook double-count guard: when True, PrintStash writes
-    # consumption back even if Spoolman reports an active spool (use only after
-    # disabling Moonraker's own Spoolman decrement). Off by default so the guard
-    # protects users who never open the settings card.
+    # Legacy value retained for upgrade compatibility. It confers no authority.
     spoolman_write_force: bool = Field(default=False)
 
     # MakerWorld session token (a Bambu account JWT) obtained via the in-app
@@ -244,9 +267,9 @@ class SystemConfig(SQLModel, table=True):
     makerworld_token: Optional[str] = Field(
         default=None, sa_column=Column(EncryptedText(), nullable=True)
     )
-    makerworld_token_updated_at: Optional[datetime] = Field(default=None)
+    makerworld_token_updated_at: Optional[NaiveDatetime] = Field(default=None)
 
-    configured_at: Optional[datetime] = Field(default=None, index=True)
+    configured_at: Optional[NaiveDatetime] = Field(default=None, index=True)
     samples_initialized: bool = Field(
         default=False, sa_column=Column(Boolean, nullable=False, server_default="0")
     )
@@ -254,8 +277,8 @@ class SystemConfig(SQLModel, table=True):
         default=False, sa_column=Column(Boolean, nullable=False, server_default="0")
     )
 
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class VaultAuditPolicy(SQLModel, table=True):
@@ -288,8 +311,8 @@ class VaultAuditPolicy(SQLModel, table=True):
     notification_cooldown_minutes: int = Field(
         default=60, sa_column=Column(Integer, nullable=False, server_default="60")
     )
-    last_notified_at: Optional[datetime] = None
-    retry_after: Optional[datetime] = None
+    last_notified_at: Optional[NaiveDatetime] = None
+    retry_after: Optional[NaiveDatetime] = None
     launch_failures: int = Field(
         default=0, sa_column=Column(Integer, nullable=False, server_default="0")
     )
@@ -302,11 +325,11 @@ class VaultAuditPolicy(SQLModel, table=True):
     full_cost_acknowledged: bool = Field(default=False)
     requested_by: Optional[int] = Field(default=None, foreign_key="users.id")
     revision: int = Field(default=1)
-    next_due_at: Optional[datetime] = Field(default=None, index=True)
-    last_attempt_at: Optional[datetime] = None
-    last_success_at: Optional[datetime] = None
+    next_due_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    last_attempt_at: Optional[NaiveDatetime] = None
+    last_success_at: Optional[NaiveDatetime] = None
     deferred_reason: Optional[str] = Field(default=None, max_length=64)
-    updated_at: datetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class VaultAuditEvent(SQLModel, table=True):
@@ -321,7 +344,7 @@ class VaultAuditEvent(SQLModel, table=True):
     dedup_key: str = Field(max_length=128, unique=True)
     event_type: str = Field(max_length=32)
     summary_json: str = Field(default="{}", sa_column=Column(Text, nullable=False))
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class VaultAuditRun(SQLModel, table=True):
@@ -339,8 +362,8 @@ class VaultAuditRun(SQLModel, table=True):
     )
     trigger_key: Optional[str] = Field(default=None, max_length=128, unique=True)
     policy_revision: Optional[int] = None
-    scheduled_for: Optional[datetime] = None
-    deadline_at: Optional[datetime] = None
+    scheduled_for: Optional[NaiveDatetime] = None
+    deadline_at: Optional[NaiveDatetime] = None
     bytes_per_second: Optional[int] = None
     planned_bytes: int = Field(
         default=0, sa_column=Column(BigInteger, nullable=False, server_default="0")
@@ -381,9 +404,9 @@ class VaultAuditRun(SQLModel, table=True):
     current_phase: Optional[str] = Field(default=None, max_length=64)
     cancel_requested: bool = Field(default=False)
     error_code: Optional[str] = Field(default=None, max_length=128)
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
-    created_at: datetime = Field(default_factory=utcnow, index=True)
+    started_at: Optional[NaiveDatetime] = None
+    finished_at: Optional[NaiveDatetime] = None
+    created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
 
 
 class VaultAuditFinding(SQLModel, table=True):
@@ -402,8 +425,8 @@ class VaultAuditFinding(SQLModel, table=True):
         default=VaultAuditFindingState.OPEN, index=True
     )
     details_json: str = Field(default="{}", sa_column=Column(Text, nullable=False))
-    created_at: datetime = Field(default_factory=utcnow, index=True)
-    resolved_at: Optional[datetime] = None
+    created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    resolved_at: Optional[NaiveDatetime] = None
     resolved_by: Optional[int] = Field(default=None, foreign_key="users.id")
 
 
@@ -412,9 +435,10 @@ class AuditLog(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     actor_id: Optional[int] = Field(default=None, foreign_key="users.id", index=True)
-    action: str = Field(max_length=32, index=True)
+    # "vault.migration.recovery_required" is 33 characters.
+    action: str = Field(max_length=64, index=True)
     resource_type: str = Field(max_length=64, index=True)
     resource_id: Optional[int] = Field(default=None, index=True)
     diff_json: str = Field(default="{}")
     ip: Optional[str] = Field(default=None, max_length=64)
-    created_at: datetime = Field(default_factory=utcnow, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)

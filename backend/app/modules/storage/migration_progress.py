@@ -7,7 +7,7 @@ from collections import defaultdict
 from datetime import datetime
 
 from prometheus_client import Counter, Histogram
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.metrics import registry
 from app.core.time import ensure_utc, utcnow
@@ -141,7 +141,11 @@ def audit_projection(session: Session, audit_id: int | None) -> dict | None:
 
 def health(session: Session) -> dict[str, object]:
     run = session.exec(
-        select(VaultMigrationRun).order_by(VaultMigrationRun.created_at.desc()).limit(1)
+        select(VaultMigrationRun)
+        .order_by(
+            col(VaultMigrationRun.created_at).desc(), col(VaultMigrationRun.id).desc()
+        )
+        .limit(1)
     ).first()
     recovery = restore_in_progress()
     state = "recovery_required" if recovery else run.state if run else "idle"

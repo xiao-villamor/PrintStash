@@ -26,6 +26,7 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from paho.mqtt import client as mqtt
 from paho.mqtt.packettypes import PacketTypes
@@ -57,26 +58,23 @@ class TestCapabilities:
         caps = capabilities_for_provider(PrinterProvider.MOONRAKER)
         assert caps.can_upload is True
         assert caps.can_pause is True
-        assert caps.support_level == "stable"
 
     def test_bambu_capabilities(self):
         caps = capabilities_for_provider(PrinterProvider.BAMBU_LAN)
         assert caps.can_upload is True
         assert caps.can_start is True
         assert caps.can_pause is True
-        assert caps.support_level == "beta"
         assert caps.can_list_files
 
-    def test_prusalink_declares_its_beta_capability_set(self):
+    def test_prusalink_declares_its_capability_set(self):
         caps = PrusaLinkProvider.capabilities
         assert caps.can_upload is True
         assert caps.can_start is True
         assert caps.can_list_files is True
         assert caps.can_send_gcode is False
         assert caps.can_measure_consumption is False
-        assert caps.support_level == "beta"
 
-    def test_centauri_declares_its_beta_capability_set(self):
+    def test_centauri_declares_its_capability_set(self):
         caps = ElegooCentauriProvider.capabilities
         assert caps.can_live_status is True
         assert caps.can_start is True
@@ -84,27 +82,25 @@ class TestCapabilities:
         assert caps.can_upload is True
         assert caps.can_list_files is False
         assert caps.can_send_gcode is False
-        assert caps.support_level == "beta"
 
-    def test_octoprint_declares_its_beta_capability_set(self):
+    def test_octoprint_declares_its_capability_set(self):
         caps = OctoPrintProvider.capabilities
         assert caps.can_upload is True
         assert caps.can_start is True
         assert caps.can_list_files is True
         assert caps.can_send_gcode is False
         assert caps.can_measure_consumption is False
-        assert caps.support_level == "beta"
 
 
 class TestDetectPrinterModel:
     def test_detects_bambu_model_from_serial_prefix(self):
         p = printer_config(
-            "X1C",
+            "P1S",
             credentials=False,
             provider=PrinterProvider.BAMBU_LAN,
             bambu_serial="01P00A123456",
         )
-        assert detect_printer_model(p) == "Bambu Lab X1 Carbon"
+        assert detect_printer_model(p) == "Bambu Lab P1S"
 
     def test_unknown_bambu_serial_prefix_returns_none(self):
         p = printer_config(
@@ -169,57 +165,9 @@ class TestProviderFactory:
         assert config.base_url == "http://10.0.0.1:7125"
         assert config.api_key == "secret"
 
-    def test_get_provider_uses_injected_registry(self):
-        p = printer_config(
-            "mk",
-            credentials=False,
-            provider=PrinterProvider.MOONRAKER,
-            moonraker_url="http://10.0.0.1:7125",
-        )
-
-        client = get_provider_client(p, registry=build_provider_registry())
-
-        assert isinstance(client, MoonrakerProvider)
-
     @pytest.fixture(autouse=True)
     def _registry(self):
         self.registry = build_provider_registry()
-
-    def test_get_moonraker_provider(self):
-        p = printer_config(
-            "mk",
-            credentials=False,
-            provider=PrinterProvider.MOONRAKER,
-            moonraker_url="http://10.0.0.1:7125",
-        )
-        client = get_provider_client(p, registry=self.registry)
-        assert isinstance(client, MoonrakerProvider)
-
-    def test_get_bambu_provider(self):
-        p = printer_config(
-            "bambu",
-            credentials=False,
-            provider=PrinterProvider.BAMBU_LAN,
-            moonraker_url="",
-            bambu_host="192.168.1.50",
-            bambu_serial="SN123",
-            bambu_access_code="acc",
-        )
-        client = get_provider_client(p, registry=self.registry)
-        assert isinstance(client, BambuLanProvider)
-
-    def test_get_prusalink_digest_provider(self):
-        p = printer_config(
-            "mk4",
-            credentials=False,
-            provider=PrinterProvider.PRUSALINK,
-            prusalink_url="http://mk4.local",
-            prusalink_auth_mode="digest",
-            prusalink_username="maker",
-            prusalink_password="secret",
-        )
-        client = get_provider_client(p, registry=self.registry)
-        assert isinstance(client, PrusaLinkProvider)
 
     def test_prusalink_missing_credentials_rejected(self):
         p = printer_config(
@@ -234,18 +182,6 @@ class TestProviderFactory:
             get_provider_client(p, registry=self.registry)
         assert exc.value.code == "provider_credentials_missing"
 
-    def test_get_centauri_carbon_provider(self):
-        p = printer_config(
-            "CC1",
-            credentials=False,
-            provider=PrinterProvider.ELEGOO_CENTAURI,
-            provider_variant="elegoo_centauri_carbon",
-            elegoo_centauri_host="192.168.1.50",
-        )
-        assert isinstance(
-            get_provider_client(p, registry=self.registry), ElegooCentauriProvider
-        )
-
     def test_centauri_carbon_2_requires_access_code(self):
         p = printer_config(
             "CC2",
@@ -257,27 +193,6 @@ class TestProviderFactory:
         with pytest.raises(ProviderError) as exc:
             get_provider_client(p, registry=self.registry)
         assert exc.value.code == "provider_credentials_missing"
-
-    def test_missing_bambu_creds_raises(self):
-        p = printer_config(
-            "bambu",
-            credentials=False,
-            provider=PrinterProvider.BAMBU_LAN,
-            moonraker_url="",
-        )
-        with pytest.raises(ProviderError, match="provider_credentials_missing"):
-            get_provider_client(p, registry=self.registry)
-
-    def test_get_octoprint_provider(self):
-        p = printer_config(
-            "octopi",
-            credentials=False,
-            provider=PrinterProvider.OCTOPRINT,
-            octoprint_url="http://octopi.local",
-            octoprint_api_key="key-123",
-        )
-        client = get_provider_client(p, registry=self.registry)
-        assert isinstance(client, OctoPrintProvider)
 
     def test_octoprint_missing_credentials_rejected(self):
         p = printer_config(
@@ -317,7 +232,7 @@ class TestBambuLanProvider:
     def test_mqtt_client_pins_the_bambu_ca_without_hostname_checks(self):
         client = MagicMock()
         provider = BambuLanProvider(
-            "192.168.1.50", "SN123", "acc", mqtt_client_factory=lambda: client
+            "192.168.1.50", "01P00A000000123", "acc", mqtt_client_factory=lambda: client
         )
 
         assert provider._mqtt_client() is client
@@ -325,7 +240,7 @@ class TestBambuLanProvider:
         client.tls_insecure_set.assert_called_once_with(True)
 
     def test_bambu_mqtt_rejects_certificate_for_another_printer(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = MagicMock()
         client.socket.return_value.getpeercert.return_value = {
             "subject": ((("commonName", "other-printer"),),)
@@ -335,7 +250,7 @@ class TestBambuLanProvider:
             provider._validate_mqtt_peer(client)
 
     def test_normalize_status_maps_expected_shape(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         out = provider._normalize_status(
             {
                 "print": {
@@ -359,18 +274,18 @@ class TestBambuLanProvider:
             ("FAILED", "error"),
             ("IDLE", "standby"),
             ("PREPARE", "printing"),  # Preparation occupies the printer for routing.
-            ("SLICING", "standby"),
+            ("SLICING", "printing"),
         ],
     )
     def test_normalize_status_translates_bambu_vocabulary(
         self, bambu_state, moonraker_state
     ):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         out = provider._normalize_status({"print": {"gcode_state": bambu_state}})
         assert out["print_stats"]["state"] == moonraker_state
 
     def test_normalize_status_progress_is_clamped(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         # Out-of-range mc_percent must not escape the 0..1 progress band.
         assert (
             provider._normalize_status({"print": {"mc_percent": 150}})[
@@ -380,37 +295,30 @@ class TestBambuLanProvider:
         )
 
     def test_normalize_status_does_not_erase_fields_missing_from_partial_report(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
 
         assert provider._normalize_status({"print": {"mc_percent": 50}}) == {
             "virtual_sdcard": {"progress": 0.5}
         }
-        assert provider._normalize_status({"print": {"wifi_signal": "-45dBm"}}) == {}
+        assert provider._normalize_status({"print": {"wifi_signal": "-45dBm"}}) == {
+            "device": {"wifi_dbm": -45}
+        }
         assert provider._normalize_status({"print": {"mc_percent": None}}) == {}
 
     def test_normalized_bambu_states_are_known_to_status_map(self):
         # Every translated state must resolve to a concrete (non-UNKNOWN)
         # PrinterStatus, proving the provider and hub vocabularies agree.
         from app.db.models import PrinterStatus
-        from app.modules.printing.printer_hub import _derive_printer_status
+        from app.modules.printing.printer_reports import derive_printer_status
 
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         for bambu_state in ("RUNNING", "PAUSE", "FINISH", "FAILED", "IDLE"):
             snap = provider._normalize_status({"print": {"gcode_state": bambu_state}})
-            _, vault_status = _derive_printer_status(snap)
+            _, vault_status = derive_printer_status(snap)
             assert vault_status != PrinterStatus.UNKNOWN, bambu_state
 
-    def test_pause_resume_cancel_commands(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
-        with patch.object(provider, "_send_command", new_callable=AsyncMock) as send:
-            send.return_value = {"ok": True}
-            asyncio.run(provider.pause())
-            asyncio.run(provider.resume())
-            asyncio.run(provider.cancel())
-            assert send.await_count == 3
-
     def test_start_sends_cached_gcode_command(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         with patch.object(provider, "_send_command", new_callable=AsyncMock) as send:
             send.return_value = {"ok": True}
             assert asyncio.run(provider.start("file.gcode")) == {"ok": True}
@@ -420,7 +328,7 @@ class TestBambuLanProvider:
         assert payload["print"]["sequence_id"]
 
     def test_upload_uses_ftps_adapter(self, tmp_path: Path):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         source = tmp_path / "cube.gcode"
         source.write_text("G28\n")
         with patch.object(provider, "_upload_via_ftps") as upload:
@@ -431,14 +339,14 @@ class TestBambuLanProvider:
         upload.assert_called_once_with(source, "cube.gcode")
 
     def test_upload_rejects_nested_remote_name(self, tmp_path: Path):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         source = tmp_path / "cube.gcode"
         source.write_text("G28\n")
         with pytest.raises(ProviderError, match="invalid_bambu_remote_filename"):
             provider._upload_via_ftps(source, "nested/cube.gcode")
 
     def test_ftps_upload_publishes_through_a_temporary_name(self, tmp_path: Path):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         source = tmp_path / "cube.gcode"
         source.write_bytes(b"G28\n")
         ftp = MagicMock()
@@ -458,7 +366,7 @@ class TestBambuLanProvider:
         ftp.quit.assert_called_once_with()
 
     def test_ftps_upload_falls_back_to_close_when_quit_fails(self, tmp_path: Path):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         source = tmp_path / "cube.gcode"
         source.write_bytes(b"G28\n")
         ftp = MagicMock()
@@ -469,7 +377,7 @@ class TestBambuLanProvider:
         ftp.close.assert_called_once_with()
 
     def test_ftps_upload_size_mismatch_raises(self, tmp_path: Path):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         source = tmp_path / "cube.gcode"
         source.write_bytes(b"G28\n")
         ftp = MagicMock()
@@ -479,7 +387,7 @@ class TestBambuLanProvider:
                 provider._upload_via_ftps(source, "cube.gcode")
 
     def test_ftps_download_retrieves_only_bounded_cache_artifacts(self, tmp_path: Path):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         destination = tmp_path / "cube.gcode"
         ftp = MagicMock()
         ftp.size.return_value = 4
@@ -510,14 +418,14 @@ class TestBambuLanProvider:
     def test_ftps_download_rejects_untrusted_paths(
         self, tmp_path: Path, remote_path: str
     ):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         with pytest.raises(ProviderError):
             provider._download_via_ftps(
                 remote_path, tmp_path / "capture.gcode", max_bytes=1024
             )
 
     def test_upload_wraps_ftps_provider_error(self, tmp_path: Path):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         source = tmp_path / "cube.gcode"
         source.write_text("G28\n")
         with patch.object(
@@ -529,7 +437,7 @@ class TestBambuLanProvider:
                 asyncio.run(provider.upload(source, "cube.gcode"))
 
     def test_upload_wraps_unexpected_exception(self, tmp_path: Path):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         source = tmp_path / "cube.gcode"
         source.write_text("G28\n")
         with patch.object(
@@ -540,14 +448,14 @@ class TestBambuLanProvider:
         assert exc.value.code == "provider_transport_error"
 
     def test_validate_mqtt_peer_raises_when_socket_unavailable(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = MagicMock()
         client.socket.return_value = None
         with pytest.raises(ProviderError, match="TLS socket unavailable"):
             provider._validate_mqtt_peer(client)
 
     def test_mqtt_request_connection_refused_raises_auth_error(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = _fake_mqtt_client()
 
         def fake_connect(host, port, keepalive=30):
@@ -562,7 +470,7 @@ class TestBambuLanProvider:
         assert exc.value.code == "provider_authentication_failed"
 
     def test_mqtt_request_connect_timeout(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = _fake_mqtt_client()
         # connect() never invokes on_connect, so `connected` is never set.
         with patch.object(provider, "_mqtt_client", return_value=client):
@@ -574,7 +482,7 @@ class TestBambuLanProvider:
         assert "connect_timeout" in exc.value.detail
 
     def test_mqtt_request_not_published_raises(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = _fake_mqtt_client()
 
         def fake_connect(host, port, keepalive=30):
@@ -592,7 +500,7 @@ class TestBambuLanProvider:
         assert "not_published" in exc.value.detail
 
     def test_mqtt_request_accepts_a_paho_v2_response_before_puback(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = _fake_mqtt_client()
         publish_info = MagicMock()
         publish_info.rc = mqtt.MQTT_ERR_SUCCESS
@@ -621,7 +529,7 @@ class TestBambuLanProvider:
         publish_info.wait_for_publish.assert_not_called()
 
     def test_mqtt_request_disconnects_before_stopping_network_loop(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = _fake_mqtt_client()
         cleanup: list[str] = []
 
@@ -648,7 +556,7 @@ class TestBambuLanProvider:
         assert cleanup == ["disconnect", "loop_stop"]
 
     def test_mqtt_request_response_timeout(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = _fake_mqtt_client()
 
         def fake_connect(host, port, keepalive=30):
@@ -667,7 +575,7 @@ class TestBambuLanProvider:
         assert "response_timeout" in exc.value.detail
 
     def test_mqtt_request_ignores_malformed_message_payload(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = _fake_mqtt_client()
 
         def fake_connect(host, port, keepalive=30):
@@ -694,22 +602,22 @@ class TestBambuLanProvider:
             )
         assert result == {"print": {"ok": True}}
 
-    def test_send_command_wraps_unexpected_exception(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+    def test_a_control_wraps_an_unexpected_exception(self):
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         with patch.object(provider, "_mqtt_request", side_effect=RuntimeError("boom")):
             with pytest.raises(ProviderError) as exc:
-                asyncio.run(provider._send_command({"print": {"command": "pause"}}))
+                asyncio.run(provider.pause())
         assert exc.value.code == "provider_transport_error"
 
     def test_query_status_wraps_unexpected_exception(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         with patch.object(provider, "_mqtt_request", side_effect=RuntimeError("boom")):
             with pytest.raises(ProviderError) as exc:
                 asyncio.run(provider.query_status())
         assert exc.value.code == "provider_transport_error"
 
     def test_query_status_passes_through_provider_error_unwrapped(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         with patch.object(
             provider,
             "_mqtt_request",
@@ -721,14 +629,10 @@ class TestBambuLanProvider:
                 asyncio.run(provider.query_status())
         assert exc.value.code == "provider_timeout"
 
-    def test_ftps_client_builds_implicit_tls_ftp(self):
-        client = BambuLanProvider._ftps_client()
-        assert client.__class__.__name__ == "_ImplicitFTP_TLS"
-
     def test_ftps_upload_swallows_close_failure_after_quit_failure(
         self, tmp_path: Path
     ):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         source = tmp_path / "cube.gcode"
         source.write_bytes(b"G28\n")
         ftp = MagicMock()
@@ -740,12 +644,12 @@ class TestBambuLanProvider:
             provider._upload_via_ftps(source, "cube.gcode")
 
     def test_start_rejects_dot_segments(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         with pytest.raises(ProviderError, match="invalid_bambu_remote_filename"):
             asyncio.run(provider.start("sub/../cube.gcode"))
 
     def test_subscribe_status_returns_immediately_when_stop_already_set(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         stop = asyncio.Event()
         stop.set()
 
@@ -758,7 +662,7 @@ class TestBambuLanProvider:
         mqtt_client.assert_not_called()
 
     def test_subscribe_status_raises_on_connection_refused(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = _fake_mqtt_client()
 
         def fake_connect(host, port, keepalive=30):
@@ -778,7 +682,7 @@ class TestBambuLanProvider:
         # Connection is accepted (reason_code=0) but the post-handshake
         # identity check in on_connect fails — a different failure path than
         # the connection-refused case above.
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = MagicMock()
         client.socket.return_value.getpeercert.return_value = {
             "subject": ((("commonName", "other-printer"),),)
@@ -795,11 +699,11 @@ class TestBambuLanProvider:
         with patch.object(provider, "_mqtt_client", return_value=client):
             with pytest.raises(ProviderError) as exc:
                 asyncio.run(provider.subscribe_status(on_status))
-        assert exc.value.code == "provider_authentication_failed"
+        assert exc.value.code == "bambu_serial_mismatch"
         assert "certificate identity mismatch" in exc.value.detail
 
     def test_subscribe_status_surfaces_only_well_formed_print_messages(self):
-        provider = BambuLanProvider("192.168.1.50", "SN123", "acc")
+        provider = BambuLanProvider("192.168.1.50", "01P00A000000123", "acc")
         client = _fake_mqtt_client()
         received: list = []
 
@@ -810,6 +714,8 @@ class TestBambuLanProvider:
             client.on_connect(client, None, {}, 0, None)
 
         def fake_publish(topic, payload, qos=1, retain=False):
+            if "pushing" not in json.loads(payload):
+                return
             bad = MagicMock()
             bad.payload = b"\xff\xfe not json"
             client.on_message(client, None, bad)
@@ -831,27 +737,31 @@ class TestBambuLanProvider:
 
 
 class TestMoonrakerProviderListFiles:
+    async def _list(self, status: int, payload: object):
+        def respond(request: httpx.Request) -> httpx.Response:
+            assert request.method == "GET"
+            assert request.url.raw_path == b"/server/files/list?root=gcodes"
+            return httpx.Response(status, json=payload)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            with patch(
+                "app.modules.printing.moonraker.get_http_client", return_value=http
+            ):
+                provider = MoonrakerProvider("http://printer.invalid:7125")
+                return await provider.list_files()
+
     def test_list_files_returns_result_list(self):
-        provider = MoonrakerProvider("http://10.0.0.1:7125")
-        with patch.object(
-            provider.client,
-            "list_gcode_files",
-            new_callable=AsyncMock,
-            return_value={"result": [{"path": "a.gcode"}]},
-        ):
-            files = asyncio.run(provider.list_files())
+        files = asyncio.run(self._list(200, {"result": [{"path": "a.gcode"}]}))
         assert files == [{"path": "a.gcode"}]
 
-    def test_list_files_tolerates_non_list_result(self):
-        provider = MoonrakerProvider("http://10.0.0.1:7125")
-        with patch.object(
-            provider.client,
-            "list_gcode_files",
-            new_callable=AsyncMock,
-            return_value={"result": {"unexpected": "shape"}},
-        ):
-            files = asyncio.run(provider.list_files())
-        assert files == []
+    @pytest.mark.parametrize(
+        ("status", "payload"),
+        [(200, {"result": {"unexpected": "shape"}}), (206, {"result": []})],
+    )
+    def test_rejects_an_invalid_file_list_before_sync(self, status, payload):
+        with pytest.raises(ProviderError) as failure:
+            asyncio.run(self._list(status, payload))
+        assert failure.value.code == "provider_invalid_response"
 
 
 class TestBaseProviderDefaults:

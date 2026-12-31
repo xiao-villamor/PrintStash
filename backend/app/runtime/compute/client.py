@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from app.core.cancellation import checkpoint as cancellation_checkpoint
 from app.core.native_settings import settings
+from app.core.private_directory import PrivateDirectoryError, open_private_directory
 
 from .contracts import (
     Capability,
@@ -101,7 +102,21 @@ def available(*, render: bool = False) -> bool:
             (root / "qualification.json").is_file()
             or (render and settings.compute_render_policy == "preview")
         )
+        and (not render or _gpu_supersample())
         and importlib.util.find_spec("wgpu") is not None
+    )
+
+
+def _gpu_supersample() -> bool:
+    """GPU renders reproduce only the profile's own supersampling (2x).
+
+    Other configured factors render on the CPU, which honours them exactly.
+    """
+    from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+    return (
+        ThumbnailSupersample(settings.model_thumbnail_supersample)
+        is ThumbnailSupersample.X2
     )
 
 
@@ -130,12 +145,10 @@ def _connect(
     if len(os.fsencode(address)) >= 104:
         raise ComputeUnavailable(Reason.BROKER_UNAVAILABLE)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if (
-        root.is_symlink()
-        or root.stat().st_uid != os.getuid()
-        or root.stat().st_mode & 0o077
-    ):
-        raise ComputeUnavailable(Reason.BROKER_UNAVAILABLE)
+    try:
+        os.close(open_private_directory(root, owner_uid=os.getuid()))
+    except PrivateDirectoryError as exc:
+        raise ComputeUnavailable(Reason.BROKER_UNAVAILABLE) from exc
 
     def checked(connection):
         try:

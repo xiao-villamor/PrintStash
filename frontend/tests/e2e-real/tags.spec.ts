@@ -6,28 +6,39 @@
  * edit form — so the flow asks first, and this test is what keeps it asking.
  */
 import { test, expect } from "./helpers";
-import { openModelPage, clickModelAction, modelCard, uploadModel } from "./util";
+import {
+  openModelPage,
+  clickModelAction,
+  ingestModelFixture,
+  modelCard,
+  uploadModel,
+} from "./util";
 
 test.describe("tags", () => {
   test("assigns a newly created tag from the model overview", async ({ page }) => {
     const tag = `e2e-quick-tag-${Date.now()}`;
     const model = `e2e-quick-tagged-${Date.now()}`;
 
-    await uploadModel(page, model);
+    await ingestModelFixture(page, model, "stl");
+    await page.goto("/");
     await openModelPage(page, model);
-    await page.getByRole("button", { name: `Add tags to ${model}` }).click();
+    const addTag = page.getByRole("button", { name: `Add tags to ${model}` });
+    await expect(addTag).toHaveCSS("border-top-style", "dotted");
+    await addTag.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Edit Model tags" });
     const search = dialog.getByRole("combobox", { name: "Find or create tag" });
     await expect(search).toBeFocused();
     await search.fill(tag);
     await search.press("Enter");
-    await dialog.getByRole("button", { name: "Save tags" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+    await search.press("Escape");
     await expect(dialog).toBeHidden();
 
     await page.reload();
     await expect(
-      page.getByRole("region", { name: "About this model" }).getByText(tag, { exact: true }),
+      page.getByRole("region", { name: "Model details" }).getByText(tag, { exact: true }),
     ).toBeVisible();
+    await expect(page.getByRole("button", { name: `Edit tags for ${model}` })).toBeVisible();
   });
 
   test("reviews a conflicting quick-tag draft before replacing current tags", async ({ page }) => {

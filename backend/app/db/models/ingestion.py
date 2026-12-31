@@ -1,8 +1,8 @@
 """Pending imports, accepted ingest requests and staged-upload ownership."""
 
-from datetime import datetime
 from typing import ClassVar, Optional
 
+from pydantic import NaiveDatetime
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -18,10 +18,12 @@ from sqlmodel import Field
 
 from app.core.time import utcnow
 from app.db.enum_columns import EnumText, enum_check
+from app.db.filesystem_identity import FilesystemIdentity
 
 from .base import SQLModel
 from .types import (
     CaptureUploadSlotState,
+    InboxGrouping,
     InboxImportIntent,
     InboxItemCompletion,
     InboxItemResultState,
@@ -92,8 +94,8 @@ class InboxItemResult(SQLModel, table=True):
     )
     error_code: Optional[str] = Field(default=None, max_length=128)
     retryable: bool = Field(default=False)
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class IngestRequest(SQLModel, table=True):
@@ -144,7 +146,7 @@ class IngestRequest(SQLModel, table=True):
     # page's files, a collection's members), read back by the selection that
     # follows it. Durable, so any process can serve the selection.
     manifest_json: str = Field(default="{}", sa_column=Column(Text, nullable=False))
-    created_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class StagingLease(SQLModel, table=True):
@@ -208,18 +210,18 @@ class StagingLease(SQLModel, table=True):
     size_bytes: int
     sha256: str = Field(max_length=64, index=True)
     device: Optional[int] = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     inode: Optional[int] = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     ctime_ns: Optional[int] = Field(
         default=None, sa_column=Column(BigInteger, nullable=True)
     )
     destination_key: Optional[str] = Field(default=None, max_length=2048)
     receipt_json: Optional[str] = Field(default=None, sa_column=Column(Text))
-    expires_at: datetime = Field(index=True)
-    created_at: datetime = Field(default_factory=utcnow, index=True)
+    expires_at: NaiveDatetime = Field(index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
 
 
 class InboxItem(SQLModel, table=True):
@@ -227,6 +229,7 @@ class InboxItem(SQLModel, table=True):
 
     __tablename__ = "inbox_items"
     __table_args__ = (
+        enum_check("grouping", InboxGrouping),
         enum_check("on_ready", InboxImportIntent),
         enum_check("review_reason", InboxReviewReason),
         UniqueConstraint(
@@ -240,6 +243,12 @@ class InboxItem(SQLModel, table=True):
         default=InboxImportIntent.REVIEW,
         sa_column=Column(
             EnumText(InboxImportIntent), nullable=False, server_default="review"
+        ),
+    )
+    grouping: InboxGrouping = Field(
+        default=InboxGrouping.SEPARATE,
+        sa_column=Column(
+            EnumText(InboxGrouping), nullable=False, server_default="separate"
         ),
     )
     review_reason: InboxReviewReason | None = Field(
@@ -279,12 +288,21 @@ class InboxItem(SQLModel, table=True):
     resulting_model_id: Optional[int] = Field(
         default=None, foreign_key="models.id", index=True
     )
+    resulting_multipart_model_id: Optional[int] = Field(
+        default=None,
+        sa_column=Column(
+            Integer,
+            ForeignKey("multipart_models.id", ondelete="SET NULL"),
+            nullable=True,
+            index=True,
+        ),
+    )
     error_code: Optional[str] = Field(default=None, max_length=128)
     retryable: bool = Field(default=False, index=True)
     attempt_count: int = Field(default=0)
-    created_at: datetime = Field(default_factory=utcnow, index=True)
-    updated_at: datetime = Field(default_factory=utcnow, index=True)
-    completed_at: Optional[datetime] = None
+    created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    completed_at: Optional[NaiveDatetime] = None
     completion: Optional[InboxItemCompletion] = Field(
         default=None, sa_column=Column(String(16), nullable=True)
     )
@@ -325,9 +343,9 @@ class CaptureUploadSlot(SQLModel, table=True):
     )
     storage_key: Optional[str] = Field(default=None, max_length=2048, unique=True)
     receipt_json: Optional[str] = Field(default=None, sa_column=Column(Text))
-    uploaded_at: Optional[datetime] = Field(default=None, index=True)
-    created_at: datetime = Field(default_factory=utcnow, index=True)
-    updated_at: datetime = Field(default_factory=utcnow, index=True)
+    uploaded_at: Optional[NaiveDatetime] = Field(default=None, index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow, index=True)
 
 
 class IngestionEntry(SQLModel, table=True):
@@ -407,5 +425,5 @@ class IngestionEntry(SQLModel, table=True):
     )
     error_code: Optional[str] = Field(default=None, max_length=128)
     retryable: bool = Field(default=False)
-    created_at: datetime = Field(default_factory=utcnow)
-    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)

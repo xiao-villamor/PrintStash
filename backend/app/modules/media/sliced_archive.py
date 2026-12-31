@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import warnings
@@ -9,7 +10,7 @@ import zipfile
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from app.core.native_settings import settings
 from app.modules.media import three_mf_package as package
@@ -43,11 +44,19 @@ class ArchiveImage:
         return PreviewImageKind.SLICER_RENDER
 
 
+type _Metadata = dict[str, int | float | str | None]
+
+
+class _PlateMetadata(TypedDict):
+    number: int
+    metadata: _Metadata
+
+
 @dataclass(frozen=True)
 class SlicedArchive:
     geometry: SlicedGeometry
-    metadata: dict[str, Any]
-    plate_metadata: list[dict[str, Any]]
+    metadata: _Metadata
+    plate_metadata: list[_PlateMetadata]
     images: tuple[ArchiveImage, ...]
 
 
@@ -84,6 +93,14 @@ def _number(value: str | None) -> float | None:
     return (
         number if number is not None and math.isfinite(number) and number >= 0 else None
     )
+
+
+def _estimated_seconds(prediction: str | None) -> int | None:
+    duration = _number(prediction)
+    if duration is None:
+        return None
+    seconds = round(duration)
+    return seconds if seconds < 2**31 else None
 
 
 def _pixel_area(
@@ -181,23 +198,22 @@ def inspect_sliced_archive(path: Path) -> SlicedArchive | None:
             ):
                 return None
         sliced = _xml(archive, "Metadata/slice_info.config")
-        fields = {}
+        fields: dict[str, dict[str, str]] = {}
         if sliced is not None:
             for plate in sliced.findall("plate"):
                 values = _fields(plate)
                 if values and (index := values.get("index")) is not None:
                     fields[index] = values
-        metadata = []
+        metadata: list[_PlateMetadata] = []
         for plate in plates:
             values = fields.get(str(plate), {})
-            duration = _number(values.get("prediction"))
             metadata.append(
                 {
                     "number": plate,
                     "metadata": {
-                        "estimated_time_s": round(duration)
-                        if duration is not None and duration < 2**31
-                        else None,
+                        "estimated_time_s": _estimated_seconds(
+                            values.get("prediction")
+                        ),
                         "filament_weight_g": _number(values.get("weight")),
                         "printer_model": values.get("printer_model_id"),
                         "nozzle_diameter_mm": _number(values.get("nozzle_diameters")),
@@ -225,3 +241,73 @@ def read_archive_image(path: Path, image: ArchiveImage) -> bytes:
             return archive.read(item)
         except (KeyError, RuntimeError, zipfile.BadZipFile) as exc:
             raise EmbeddedGcodeError("embedded_gcode_not_found") from exc
+
+
+def read_plate_filaments(
+    path: Path,
+) -> tuple[int | None, dict[int, list[dict[str, Any]]]]:
+    """Read project-wide cardinality and plate-local, zero-based filament slots."""
+    from app.modules.media.three_mf_profile import (
+        PROJECT_SETTINGS,
+        SLICE_INFO,
+        ProfileError,
+        _read,
+    )
+
+    with preview_capacity(), _archive(path) as archive:
+        settings = [
+            entry for entry in archive.infolist() if entry.filename == PROJECT_SETTINGS
+        ]
+        count = None
+        if len(settings) == 1:
+            try:
+                config = json.loads(_read(archive, settings[0]))
+            except ValueError, RecursionError, ProfileError:
+                config = None
+            if isinstance(config, dict):
+                filament_types = config.get("filament_type")
+                if isinstance(filament_types, list) and 0 < len(filament_types) <= 256:
+                    count = len(filament_types)
+        root = _xml(archive, SLICE_INFO)
+        if root is None:
+            return count, {}
+        requirements = {}
+        for plate in root.findall("plate"):
+            fields = _fields(plate)
+            if fields is None or not re.fullmatch(
+                r"[1-9][0-9]{0,8}", fields.get("index", "")
+            ):
+                continue
+            number = int(fields["index"])
+            if number in requirements:
+                requirements[number] = []
+                continue
+            entries = []
+            seen = set()
+            for filament in plate.findall("filament"):
+                if filament.get("directly_used") in {"0", "false"} and not _number(
+                    filament.get("used_g")
+                ):
+                    continue
+                identifier = filament.get("id", "")
+                if not re.fullmatch(r"[1-9][0-9]{0,2}", identifier):
+                    entries = []
+                    break
+                index = int(identifier) - 1
+                if index in seen or index >= (count or 256):
+                    entries = []
+                    break
+                seen.add(index)
+                color = filament.get("color", "").strip().upper()
+                entries.append(
+                    {
+                        "tool_index": index,
+                        "material_type": filament.get("type", "").strip()[:128] or None,
+                        "color_hex": color[:7]
+                        if re.fullmatch(r"#[0-9A-F]{6}(?:[0-9A-F]{2})?", color)
+                        else None,
+                        "used_g": _number(filament.get("used_g")),
+                    }
+                )
+            requirements[number] = entries
+        return count, requirements

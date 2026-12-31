@@ -1,6 +1,7 @@
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { getJson } from "@/lib/api/request";
 import { derivativeEvidenceKey, useDerivativeEvidenceUpdates } from "./derivative-evidence";
+import type { ProjectSlicer } from "@/lib/project-conversion";
 import type { DerivativeState } from "@/types";
 
 export interface ProjectProfile {
@@ -12,6 +13,8 @@ export interface ProjectProfile {
   wall_loops: number | null;
   infill_percent: number | null;
   plates: { number: number; estimated_seconds: number | null; filament_grams: number | null }[];
+  /** The slicer that saved the project, when PrintStash can convert its projects. */
+  slicer: ProjectSlicer | null;
 }
 export interface FileProjectProfile {
   state: DerivativeState;

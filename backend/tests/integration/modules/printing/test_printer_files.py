@@ -10,7 +10,9 @@ So the matching is a strict ladder, and this file pins the order:
 
 1. **Upload history** — we recorded sending this exact file. Strongest evidence.
 2. **A vault marker** embedded in the G-code. Ours by construction.
-3. **Filename**, last and weakest, because two models can produce `cube.gcode`.
+3. **Filename**, weaker, because two models can produce `cube.gcode`. The plain
+   `<stem>.gcode` of a stored `<stem>.gcode.3mf` counts only when one revision fits.
+4. **Size**, last and weakest: any two files can happen to weigh the same.
 
 The refusals matter as much as the ladder. A marker that is present but does not
 match reports a *mismatch* rather than falling through to filename — falling
@@ -35,6 +37,7 @@ from app.modules.printing.printer_files import (
     build_traceable_remote_filename,
     sync_printer_files,
 )
+from app.modules.printing.revision_names import VaultMarker
 from tests.factories import build_file, build_model, build_print_job, build_printer
 
 
@@ -63,17 +66,17 @@ class TestTraceableFilename:
     def test_marker_round_trips_through_regex(self) -> None:
         f = _FakeFile(42, "My Cool Part.gcode", "abcdef0123456789" * 4)
         name = build_traceable_remote_filename(f)
-        match = pf._VAULT_MARKER_RE.search(name)
-        assert match is not None
-        assert match.group("file_id") == "42"
-        assert f.sha256.lower().startswith(match.group("sha").lower())
+        marker = VaultMarker.read(name)
+        assert marker is not None
+        assert marker.file_id == 42
+        assert marker.names(f.sha256)
 
     def test_unsafe_characters_are_sanitised(self) -> None:
         f = _FakeFile(1, "../weird name!@#.gcode", "a" * 64)
         name = build_traceable_remote_filename(f)
         # Stem keeps only [A-Za-z0-9._-]; no path separators or specials survive.
         assert "/" not in name and "!" not in name and "@" not in name
-        assert pf._VAULT_MARKER_RE.search(name) is not None
+        assert VaultMarker.read(name) is not None
 
     def test_empty_stem_falls_back_to_print(self) -> None:
         f = _FakeFile(7, "....gcode", "deadbeef" * 8)
@@ -115,32 +118,32 @@ class TestTraceableFilename:
         f = _FakeFile(123, "x" * 1000 + ".gcode", "b" * 64)
         name = build_traceable_remote_filename(f)
         assert len(name) <= 512
-        assert pf._VAULT_MARKER_RE.search(name) is not None
+        assert VaultMarker.read(name) is not None
 
     def test_trailing_marker_wins_over_decoy_in_stem(self) -> None:
         # A user-chosen stem that itself looks like a marker must not be matched
         # ahead of the genuine trailing marker.
         spoof = "vault-f99-deadbeef12__vault-f42-abcdef012345.gcode"
-        match = pf._VAULT_MARKER_RE.search(spoof)
-        assert match is not None
-        assert match.group("file_id") == "42"
+        marker = VaultMarker.read(spoof)
+        assert marker is not None
+        assert marker.file_id == 42
 
     def test_bare_lookalike_without_delimiter_is_not_a_marker(self) -> None:
         # No "__" delimiter => not a vault-generated marker (e.g. an external
         # file a user happened to name this way).
-        assert pf._VAULT_MARKER_RE.search("vault-f99-deadbeef12.gcode") is None
+        assert VaultMarker.read("vault-f99-deadbeef12.gcode") is None
 
     def test_build_from_lookalike_stem_still_matches_real_id(self) -> None:
         f = _FakeFile(7, "vault-f99-deadbeef12.gcode", "cafe" * 16)
-        match = pf._VAULT_MARKER_RE.search(build_traceable_remote_filename(f))
-        assert match is not None and match.group("file_id") == "7"
+        marker = VaultMarker.read(build_traceable_remote_filename(f))
+        assert marker is not None and marker.file_id == 7
 
 
 class TestRemoteFieldParsers:
     def test_remote_name_prefers_the_path_with_no_leading_slash(self) -> None:
         assert pf._remote_name({"path": "/sub/a.gcode"}) == "sub/a.gcode"
         assert pf._remote_name({"filename": "b.gcode"}) == "b.gcode"
-        assert pf._remote_name({"name": "  c.gcode  "}) == "c.gcode"
+        assert pf._remote_name({"name": "  c.gcode  "}) == "  c.gcode  "
         assert pf._remote_name({}) is None
 
     def test_remote_size_coerces_whatever_the_printer_reported(self) -> None:
@@ -186,6 +189,194 @@ def _make_gcode(
 
 
 class TestSyncPrinterFiles:
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            pytest.param({"filename": "/valid-0.gcode", "size": 0}, id="conflict"),
+            pytest.param({"name": " "}, id="blank"),
+            pytest.param({"filename": 4}, id="wrong-type"),
+            pytest.param({"path": "bad", "size": -1}, id="negative"),
+            pytest.param({"path": "bad", "size": 0.5}, id="fraction"),
+            pytest.param({"path": "bad", "size": True}, id="boolean"),
+            pytest.param({"path": "bad", "size": "unknown"}, id="bad-size"),
+            pytest.param({"path": "bad", "hash": "x" * 65}, id="long-digest"),
+        ],
+    )
+    def test_refuses_partial_inventory_before_writing(
+        self, db_session, make_printer, sql_statements, invalid
+    ):
+        from printstash_core.printers import ProviderError
+
+        printer_id = make_printer().id
+        files = [{"path": f"valid-{i}.gcode"} for i in range(513)]
+        with sql_statements.recording(), pytest.raises(ProviderError) as failure:
+            sync_printer_files(
+                db_session, printer_id=printer_id, remote_files=[*files, invalid]
+            )
+
+        assert failure.value.code == "provider_invalid_response"
+        assert sql_statements.count == 0
+
+    def test_sync_keeps_one_file_per_normalized_path(self, db_session, make_printer):
+        rows = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[
+                {"path": "a/part.gcode", "size": 10, "sha256": "abc", "modified": 100},
+                {
+                    "filename": "/a/part.gcode",
+                    "size_bytes": "10",
+                    "hash": "abc",
+                    "modified_at": "100",
+                },
+                {"name": "b/part.gcode", "size": 20},
+            ],
+        )
+
+        assert [(row.remote_filename, row.size_bytes, row.sha256) for row in rows] == [
+            ("a/part.gcode", 10, "abc"),
+            ("b/part.gcode", 20, None),
+        ]
+
+    def test_inventory_audit_trail_scales_by_refresh(
+        self, db_session, make_printer, make_user, sql_statements
+    ):
+        import json
+
+        from app.db.models import AuditLog
+        from app.modules.administration import audit
+
+        audit.install_audit_listeners()
+        actor = make_user().id
+        counts = []
+        previous_actor = audit.current_audit_context()
+        try:
+            audit.set_audit_context(actor_id=actor, ip="127.0.0.1")
+            for size in (4, 64):
+                printer = make_printer()
+                rows = [{"path": f"test-{n}.gcode", "size": 20} for n in range(size)]
+                per_size = []
+                for action, value in (("create", 20), ("update", 35)):
+                    for row in rows:
+                        row["size"] = value
+                    with sql_statements.recording():
+                        saved = sync_printer_files(
+                            db_session, printer_id=printer.id, remote_files=rows
+                        )
+                    ids = {r.id for r in saved}
+                    entries = db_session.exec(
+                        select(AuditLog).where(
+                            AuditLog.resource_type == "printer_files",
+                            AuditLog.action == action,
+                        )
+                    ).all()
+                    entries = [r for r in entries if r.resource_id in ids]
+                    assert {r.resource_id for r in entries} == ids
+                    assert all(
+                        r.actor_id == actor
+                        and r.ip == "127.0.0.1"
+                        and json.loads(r.diff_json)["size_bytes"]["after"] == value
+                        for r in entries
+                    )
+                    per_size.append(sql_statements.count)
+                counts.append(per_size)
+        finally:
+            audit.set_audit_context(actor_id=previous_actor[0], ip=previous_actor[1])
+        assert counts[0] == counts[1], counts
+
+    def test_failed_inventory_refresh_can_be_retried(self, db_session, make_printer):
+        from sqlalchemy import event
+
+        printer_id = make_printer().id
+        initial = [{"path": "old.gcode", "size": 20}]
+        sync_printer_files(db_session, printer_id=printer_id, remote_files=initial)
+        # Flush existing changes before the simulated failure in inserting new rows.
+        updated = [{"path": "old.gcode", "size": 30}, {"path": "new.gcode"}]
+
+        def fail_insert(conn, cursor, statement, params, context, many):
+            if statement.lower().startswith("insert into printer_files"):
+                raise RuntimeError("interrupted inventory refresh")
+
+        engine = db_session.get_bind()
+        event.listen(engine, "before_cursor_execute", fail_insert)
+        try:
+            with pytest.raises(RuntimeError, match="interrupted inventory"):
+                sync_printer_files(
+                    db_session, printer_id=printer_id, remote_files=updated
+                )
+        finally:
+            event.remove(engine, "before_cursor_execute", fail_insert)
+            db_session.rollback()
+        assert [
+            (r.remote_filename, r.size_bytes)
+            for r in pf.list_printer_files(db_session, printer_id=printer_id)
+        ] == [("old.gcode", 20)]
+        rows = sync_printer_files(
+            db_session, printer_id=printer_id, remote_files=updated
+        )
+        assert [(r.remote_filename, r.size_bytes) for r in rows] == [
+            ("new.gcode", None),
+            ("old.gcode", 30),
+        ]
+
+    def test_inventory_refresh_scales_by_report_batch(
+        self,
+        db_session,
+        make_model,
+        make_file,
+        make_printer,
+        make_print_job,
+        sql_statements,
+    ):
+        printer = make_printer()
+        model = make_model("Machine fixtures")
+        known = make_file(
+            model, filename="known.gcode", file_type="gcode", size_bytes=1234
+        )
+        make_print_job(
+            known, printer_id=printer.id, remote_filename="sent.gcode", source="vault"
+        )
+        counts = []
+        for size in (8, 64, 260):
+            reported = [
+                {"path": f"machine-{i}.gcode", "size": 1234 if i % 4 == 2 else 20 + i}
+                for i in range(size)
+            ]
+            reported.extend(
+                [
+                    {"path": "sub/known.gcode"},
+                    {"path": "by-size.gcode", "size": 1234},
+                    {"path": "sent.gcode"},
+                    {"path": build_traceable_remote_filename(known)},
+                ]
+            )
+            counts_at_size = []
+            for _ in range(2):
+                with sql_statements.recording():
+                    rows = sync_printer_files(
+                        db_session, printer_id=printer.id, remote_files=reported
+                    )
+                assert [r.remote_filename for r in rows] == sorted(
+                    r["path"] for r in reported
+                )
+                assert {r.matched_by for r in rows if r.file_id == known.id} == {
+                    "vault_marker",
+                    "upload_history",
+                    "filename",
+                    "size",
+                }
+                assert sum(r.matched_by == "external" for r in rows) == size - size // 4
+                counts_at_size.append(sql_statements.count)
+            counts.append(counts_at_size)
+        # The expanded inventory also updates old rows and, when auditing is
+        # installed, records those updates as a second write batch.
+        assert counts[1][0] <= counts[0][0] + 2 and counts[1][1] <= counts[0][1], counts
+        # The last inventory crosses the 256-item match batch; each extra batch
+        # can read marker IDs, upload history, filenames and sizes once.
+        assert counts[2][0] <= counts[1][0] + 5 and counts[2][1] <= counts[1][1] + 5, (
+            counts
+        )
+
     @pytest.mark.parametrize("custom_name", [False, True])
     def test_sync_preserves_selected_plate(self, db_session: Session, custom_name):
         _, file = _make_gcode(db_session, name="part.gcode.3mf")
@@ -340,6 +531,22 @@ class TestSyncPrinterFiles:
         assert rows[0].file_id == marked.id
         assert rows[0].matched_by == "vault_marker"
 
+    def test_refuses_a_marker_outside_the_database_range(
+        self, db_session, make_printer
+    ):
+        printer = make_printer()
+        _, known = _make_gcode(db_session)
+        name = f"part__vault-f{2**75}-{known.sha256[:12]}.gcode"
+        rows = sync_printer_files(
+            db_session,
+            printer_id=printer.id,
+            remote_files=[{"path": name, "size": known.size_bytes}],
+        )
+
+        assert rows[0].file_id is None
+        assert rows[0].matched_by == "vault_marker_mismatch"
+        assert pf.confirmed_revision_id(db_session, rows[0]) is None
+
     def test_sync_reports_marker_mismatch_without_guessing(self, db_session: Session):
         _, f = _make_gcode(db_session)
         printer = build_printer(
@@ -401,6 +608,94 @@ class TestSyncPrinterFiles:
 
         rows = sync_printer_files(db_session, printer_id=printer.id, remote_files=[])
         assert rows[0].missing_since is not None
+        assert pf.list_printer_files(db_session, printer_id=printer.id) == []
+
+    @pytest.mark.parametrize(
+        ("stored", "remote", "matched_by"),
+        [
+            ("Part.gcode.3mf", "Part.gcode", "sliced_archive"),
+            ("Part.gcode.3mf", "sub/part.GCODE", "sliced_archive"),
+            ("Ñandú.gcode.3mf", "Ñandú.gcode", "sliced_archive"),
+            ("Part.gcode", "PART.gcode", "filename"),
+        ],
+    )
+    def test_matches_a_name_that_differs_from_the_stored_one(
+        self, db_session, make_printer, stored, remote, matched_by
+    ):
+        _, revision = _make_gcode(db_session, name=stored)
+        rows = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[{"path": remote, "size": 999}],
+        )
+
+        assert [(row.file_id, row.matched_by) for row in rows] == [
+            (revision.id, matched_by)
+        ]
+        assert pf.confirmed_revision_id(db_session, rows[0]) is None
+
+    def test_prefers_the_name_as_written_to_a_newer_one_in_another_case(
+        self, db_session, make_printer
+    ):
+        _, exact = _make_gcode(db_session, name="part.gcode")
+        _make_gcode(db_session, name="PART.gcode", model_slug="other")
+        [row] = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[{"path": "part.gcode"}],
+        )
+
+        assert row.file_id == exact.id
+
+    def test_prefers_the_archive_to_a_file_of_the_same_size(
+        self, db_session, make_printer
+    ):
+        _, archive = _make_gcode(db_session, name="part.gcode.3mf")
+        _make_gcode(db_session, name="unrelated.gcode", size=999, model_slug="other")
+        [row] = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[{"path": "part.gcode", "size": 999}],
+        )
+
+        assert (row.file_id, row.matched_by) == (archive.id, "sliced_archive")
+
+    def test_refuses_to_choose_between_archives(self, db_session, make_printer):
+        _make_gcode(db_session, name="part.gcode.3mf")
+        _make_gcode(db_session, name="PART.gcode.3mf", model_slug="other")
+        [row] = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[{"path": "part.gcode", "size": 999}],
+        )
+
+        assert (row.file_id, row.matched_by) == (None, "external")
+
+    def test_ignores_an_archive_in_the_trash(self, db_session, make_printer):
+        _, archive = _make_gcode(db_session, name="part.gcode.3mf")
+        archive.deleted_at = datetime.now(timezone.utc)
+        db_session.commit()
+        [row] = sync_printer_files(
+            db_session,
+            printer_id=make_printer().id,
+            remote_files=[{"path": "part.gcode", "size": 999}],
+        )
+
+        assert row.file_id is None
+
+    def test_reads_report_mappings_in_filename_order(self, db_session, make_printer):
+        from types import MappingProxyType
+
+        printer = make_printer()
+        names = ["last.gcode", "first.gcode"]
+        rows = sync_printer_files(
+            db_session,
+            printer_id=printer.id,
+            remote_files=tuple(MappingProxyType({"path": name}) for name in names),
+        )
+
+        assert [row.remote_filename for row in rows] == sorted(names)
+        assert pf.list_printer_files(db_session, printer_id=printer.id) == rows
 
     def test_sync_keeps_unmatched_external_file(self, db_session: Session):
         printer = build_printer(

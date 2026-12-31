@@ -3,16 +3,24 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from sqlalchemy import or_
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import class_mapper, lazyload
 from sqlmodel import Session, col, select
 
+import app.modules.backups.backup.blocked_deletions as backup_blocked_deletions
 import app.modules.backups.backup.targets as backup_targets
 import app.modules.backups.backup.verification as backup_verification
+from app.core.errors import ErrorKind, OperationError
 from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
+from app.db import revision_choices
 from app.db.models import (
     ACTIVE_JOB_STATES,
     SENTINEL_MODEL_HASH,
@@ -28,6 +36,7 @@ from app.db.models import (
     Model,
     OwnedStorageObject,
     StorageObjectState,
+    User,
     VaultAuditFinding,
     VaultAuditFindingState,
     VaultAuditMode,
@@ -35,9 +44,15 @@ from app.db.models import (
     VaultAuditRunState,
     VaultAuditSeverity,
 )
-from app.db.scopes import live
+from app.db.pending_import_lifecycle import PENDING_IMPORT
+from app.db.scopes import live, trashed
 from app.db.session import get_session_factory
+from app.db.stored_ids import stored_id
+from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.administration import audit
+from app.modules.administration.vault_audit_results import finding_details
+from app.modules.backups.backup.contracts import BackupOwnershipVerification
+from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_utils import OwnedBlob, ownership_snapshot
 from app.schemas.maintenance import VaultAuditFindingRead, VaultAuditRunRead
@@ -85,17 +100,21 @@ def _unowned_storage_details(key: str) -> dict[str, int | str]:
     return details
 
 
-def _details(row: VaultAuditFinding) -> dict:
-    try:
-        value = json.loads(row.details_json or "{}")
-    except (TypeError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
+_DETAILS_UNREADABLE = "audit_finding_details_unreadable"
+
+
+def _repair_target(details: dict[str, object] | None, key: str) -> int:
+    """The row id a repair acts on; damaged details refuse instead of guessing."""
+    value = None if details is None else details.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise OperationError(_DETAILS_UNREADABLE, kind=ErrorKind.UNPROCESSABLE)
+    return value
 
 
 def finding_read(row: VaultAuditFinding) -> VaultAuditFindingRead:
+    details = finding_details(row)
     return VaultAuditFindingRead(
-        id=row.id,
+        id=stored_id(row),
         run_id=row.run_id,
         code=row.code,
         severity=row.severity,
@@ -103,7 +122,8 @@ def finding_read(row: VaultAuditFinding) -> VaultAuditFindingRead:
         resource_identifier=row.resource_identifier,
         repair_action=row.repair_action,
         state=row.state,
-        details=_details(row),
+        details={} if details is None else details,
+        details_unreadable=details is None,
         created_at=row.created_at,
         resolved_at=row.resolved_at,
         resolved_by=row.resolved_by,
@@ -120,14 +140,17 @@ def read_run(
             session.exec(
                 select(VaultAuditFinding)
                 .where(VaultAuditFinding.run_id == row.id)
-                .order_by(VaultAuditFinding.severity.desc(), VaultAuditFinding.id.asc())  # type: ignore[attr-defined]
+                .order_by(
+                    col(VaultAuditFinding.severity).desc(),
+                    col(VaultAuditFinding.id).asc(),
+                )
             ).all()
         )
         severities = [finding.severity for finding in finding_rows]
     elif row.id is not None:
         severities = list(
             session.exec(
-                select(VaultAuditFinding.severity).where(
+                select(col(VaultAuditFinding.severity)).where(
                     VaultAuditFinding.run_id == row.id
                 )
             ).all()
@@ -170,7 +193,9 @@ def _sync_counts(session: Session, run: VaultAuditRun) -> None:
     session.flush()
     severities = list(
         session.exec(
-            select(VaultAuditFinding.severity).where(VaultAuditFinding.run_id == run.id)
+            select(col(VaultAuditFinding.severity)).where(
+                VaultAuditFinding.run_id == run.id
+            )
         ).all()
     )
     run.critical_count = severities.count(VaultAuditSeverity.CRITICAL)
@@ -189,7 +214,7 @@ def create_run(
 def list_runs(session: Session, limit: int = 25) -> list[VaultAuditRunRead]:
     rows = session.exec(
         select(VaultAuditRun)
-        .order_by(VaultAuditRun.created_at.desc())  # type: ignore[attr-defined]
+        .order_by(col(VaultAuditRun.created_at).desc(), col(VaultAuditRun.id).desc())
         .limit(limit)
     ).all()
     return [read_run(session, row, findings=False) for row in rows]
@@ -197,7 +222,9 @@ def list_runs(session: Session, limit: int = 25) -> list[VaultAuditRunRead]:
 
 def latest_run(session: Session) -> VaultAuditRun | None:
     return session.exec(
-        select(VaultAuditRun).order_by(VaultAuditRun.created_at.desc())  # type: ignore[attr-defined]
+        select(VaultAuditRun).order_by(
+            col(VaultAuditRun.created_at).desc(), col(VaultAuditRun.id).desc()
+        )
     ).first()
 
 
@@ -267,7 +294,7 @@ def _add(
 ) -> None:
     session.add(
         VaultAuditFinding(
-            run_id=run.id,
+            run_id=stored_id(run),
             code=code,
             severity=severity,
             resource_type=resource_type,
@@ -337,11 +364,48 @@ def _hash_blob(
     return digest.hexdigest()
 
 
+def _live_primary_blobs(session: Session, blobs: list[OwnedBlob]) -> list[OwnedBlob]:
+    file_ids = [blob.resource_id for blob in blobs if blob.resource_type == "file"]
+    document_ids = [
+        blob.resource_id for blob in blobs if blob.resource_type == "document"
+    ]
+    excluded_files = set()
+    excluded_documents = set()
+    if file_ids:
+        excluded_files = set(
+            session.exec(
+                select(col(File.id))
+                .outerjoin(Model, col(File.model_id) == col(Model.id))
+                .where(
+                    col(File.id).between(min(file_ids), max(file_ids)),
+                    or_(trashed(File), trashed(Model)),
+                )
+            )
+        )
+    if document_ids:
+        excluded_documents = set(
+            session.exec(
+                select(col(Document.id)).where(
+                    col(Document.id).between(min(document_ids), max(document_ids)),
+                    trashed(Document),
+                )
+            )
+        )
+    return [
+        blob
+        for blob in blobs
+        if not (blob.resource_type == "file" and blob.resource_id in excluded_files)
+        and not (
+            blob.resource_type == "document" and blob.resource_id in excluded_documents
+        )
+    ]
+
+
 def _check_primary(
     session: Session, run: VaultAuditRun, blobs: list[OwnedBlob]
 ) -> bool:
     backend = get_backend()
-    blobs = [blob for blob in blobs if _blob_is_live(session, blob)]
+    blobs = _live_primary_blobs(session, blobs)
     total = max(len(blobs), 1)
     for index, blob in enumerate(blobs):
         if _cancelled(session, run):
@@ -435,6 +499,52 @@ def _check_artifact_cache(session: Session, run: VaultAuditRun) -> None:
         )
 
 
+def _database_artifacts(session: Session):
+    """Load each audit page with its live Files, Metadata presence and cover paths."""
+    mapper = class_mapper(Model)
+    model_rows = session.exec(
+        select(Model)
+        .options(
+            lazyload(mapper.get_property("tags").class_attribute),
+            lazyload(mapper.get_property("collection_rel").class_attribute),
+        )
+        .where(live(Model), Model.hash != SENTINEL_MODEL_HASH)
+        .order_by(col(Model.id))
+    )
+    for page in batched(model_rows.yield_per(128), 128, strict=False):
+        files_by_model = defaultdict(list)
+        metadata_ids = set()
+        for file, metadata_id in session.exec(
+            select(File, col(Metadata.file_id))
+            .outerjoin(Metadata, col(Metadata.file_id) == col(File.id))
+            .where(col(File.model_id).in_([model.id for model in page]), live(File))
+        ):
+            files_by_model[file.model_id].append(file)
+            if metadata_id is not None:
+                metadata_ids.add(metadata_id)
+        thumbnail_ids = {
+            model.thumbnail_file_id for model in page if model.thumbnail_file_id
+        }
+        thumbnails = (
+            dict(
+                session.exec(
+                    select(col(File.id), col(File.thumbnail_path)).where(
+                        col(File.id).in_(thumbnail_ids)
+                    )
+                ).all()
+            )
+            if thumbnail_ids
+            else {}
+        )
+        for model in page:
+            yield (
+                model,
+                files_by_model[model.id],
+                metadata_ids,
+                thumbnails.get(model.thumbnail_file_id),
+            )
+
+
 def _check_database(session: Session, run: VaultAuditRun) -> None:
     backend = get_backend()
     run.current_phase = "database"
@@ -448,18 +558,9 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
             identifier=str(lifecycle.get("rule_id", "unnamed")),
             details=lifecycle,
         )
-    models = session.exec(select(Model).where(live(Model))).all()
-    for model in models:
-        # The reserved external-job placeholder is database compatibility
-        # state, not a Vault model. It owns no managed storage and must not
-        # make every otherwise-healthy migration preflight fail.
-        if model.hash == SENTINEL_MODEL_HASH:
-            continue
+    for model, files, metadata_ids, thumbnail_path in _database_artifacts(session):
         if _cancelled(session, run):
             return
-        files = session.exec(
-            select(File).where(File.model_id == model.id, live(File))
-        ).all()
         if not files:
             _add(
                 session,
@@ -471,37 +572,26 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                 details={"model_id": model.id},
             )
             continue
-        gcode = [item for item in files if item.file_type == FileType.GCODE]
-        recommended = [item for item in gcode if item.is_recommended]
-        if gcode and not recommended:
+        gcode_by_version: dict[int, list[File]] = {}
+        for item in files:
+            if item.file_type == FileType.GCODE:
+                gcode_by_version.setdefault(item.design_version_id, []).append(item)
+        for version_id, gcode in sorted(gcode_by_version.items()):
+            recommended = [item for item in gcode if item.is_recommended]
+            if len(recommended) == 1:
+                continue
             _add(
                 session,
                 run,
-                code="recommended_revision_missing",
+                code="recommended_revision_missing"
+                if not recommended
+                else "recommended_revision_duplicate",
                 severity=VaultAuditSeverity.WARNING,
                 resource_type="model",
                 identifier=model.name,
-                details={"model_id": model.id},
+                details={"model_id": model.id, "design_version_id": version_id},
                 repair_action="restore_recommended_revision",
             )
-        elif len(recommended) > 1:
-            _add(
-                session,
-                run,
-                code="recommended_revision_duplicate",
-                severity=VaultAuditSeverity.WARNING,
-                resource_type="model",
-                identifier=model.name,
-                details={"model_id": model.id},
-                repair_action="restore_recommended_revision",
-            )
-        metadata_ids = set(
-            session.exec(
-                select(Metadata.file_id).where(
-                    Metadata.file_id.in_([item.id for item in files])
-                )  # type: ignore[union-attr]
-            ).all()
-        )
         for item in files:
             if not item.is_external:
                 direct = backend.direct_path(item.path)
@@ -536,27 +626,33 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                     repair_action="reparse_metadata",
                 )
         if model.thumbnail_file_id:
-            thumbnail_file = session.get(File, model.thumbnail_file_id)
             current = (
                 model.thumbnail_path
-                or (
-                    thumbnail_file.thumbnail_path
-                    if thumbnail_file is not None
-                    else None
-                )
+                or thumbnail_path
                 or backend.thumbnail_key(model.thumbnail_file_id)
             )
             legacy = backend.legacy_thumbnail_key(model.thumbnail_file_id)
+            key: str | None
             try:
                 if backend.exists(current):
                     key = current
                 else:
                     compatibility = backend.thumbnail_key(model.thumbnail_file_id)
                     key = compatibility if backend.exists(compatibility) else legacy
-                present = backend.exists(key)
+                if not backend.exists(key):
+                    key = None
+                readable = True
             except Exception:
-                present = False
-            if not present:
+                # A failed probe cannot prove the thumbnail is absent; report
+                # it as unreadable so the finding names what was observed.
+                logger.warning(
+                    "vault audit could not probe thumbnail model_id=%s",
+                    model.id,
+                    exc_info=True,
+                )
+                key = None
+                readable = False
+            if key is None and readable:
                 _add(
                     session,
                     run,
@@ -567,26 +663,31 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
                     details={"model_id": model.id, "file_id": model.thumbnail_file_id},
                     repair_action="regenerate_thumbnail",
                 )
-            else:
-                try:
-                    from PIL import Image
+            elif key is None or not _thumbnail_verifies(backend, key):
+                _add(
+                    session,
+                    run,
+                    code="thumbnail_unreadable",
+                    severity=VaultAuditSeverity.WARNING,
+                    resource_type="model",
+                    identifier=model.name,
+                    details={
+                        "model_id": model.id,
+                        "file_id": model.thumbnail_file_id,
+                    },
+                    repair_action="regenerate_thumbnail",
+                )
 
-                    with backend.local_path(key) as path, Image.open(path) as image:
-                        image.verify()
-                except Exception:
-                    _add(
-                        session,
-                        run,
-                        code="thumbnail_unreadable",
-                        severity=VaultAuditSeverity.WARNING,
-                        resource_type="model",
-                        identifier=model.name,
-                        details={
-                            "model_id": model.id,
-                            "file_id": model.thumbnail_file_id,
-                        },
-                        repair_action="regenerate_thumbnail",
-                    )
+
+def _thumbnail_verifies(backend: StorageBackend, key: str) -> bool:
+    from PIL import Image
+
+    try:
+        with backend.local_path(key) as path, Image.open(path) as image:
+            image.verify()
+    except Exception:  # noqa: BLE001 - any decode or read failure is the finding
+        return False
+    return True
 
 
 def _check_external(
@@ -659,14 +760,14 @@ def _check_background_jobs(session: Session, run: VaultAuditRun) -> None:
     pending_imports = session.exec(
         select(InboxItem).where(
             (
-                InboxItem.state.in_(
+                col(InboxItem.state).in_(
                     (InboxItemState.RESOLVING, InboxItemState.IMPORTING)
-                )  # type: ignore[attr-defined]
+                )
                 & (InboxItem.updated_at < cutoff)
             )
             | (
-                (InboxItem.state == InboxItemState.FAILED)
-                & (InboxItem.retryable.is_(True))  # type: ignore[union-attr]
+                (col(InboxItem.state) == InboxItemState.FAILED)
+                & (col(InboxItem.retryable).is_(True))
             )
         )
     ).all()
@@ -685,6 +786,29 @@ def _check_background_jobs(session: Session, run: VaultAuditRun) -> None:
         )
 
 
+def _check_blocked_backup_deletions(session: Session, run: VaultAuditRun) -> None:
+    """Report deletions an earlier release stopped, from the database alone."""
+    for blocked in backup_blocked_deletions.blocked_backup_deletions(session):
+        _add(
+            session,
+            run,
+            code="backup_deletion_blocked",
+            severity=VaultAuditSeverity.WARNING,
+            resource_type="backup",
+            identifier=blocked.archive_name,
+            details={
+                "deletion_intent_id": blocked.intent_id,
+                "destination": blocked.destination,
+                "location": blocked.location,
+                "version_id": blocked.version_id,
+                "authorized_at": ensure_utc(blocked.authorized_at).isoformat(),
+                "backend": blocked.backend,
+                "provider_ref": blocked.provider_ref,
+            },
+            repair_action="retry_backup_deletion" if blocked.retryable else None,
+        )
+
+
 def _check_backups(
     session: Session,
     run: VaultAuditRun,
@@ -700,11 +824,11 @@ def _check_backups(
     rows = session.exec(
         select(OwnedStorageObject).where(
             (
-                OwnedStorageObject.backend.in_(("local", "backup-s3"))
-                | OwnedStorageObject.backend.startswith("backup-opendal-")
+                col(OwnedStorageObject.backend).in_(("local", "backup-s3"))
+                | col(OwnedStorageObject.backend).startswith("backup-opendal-")
             ),
-            OwnedStorageObject.object_kind.in_(("backup", "backup-legacy")),
-            OwnedStorageObject.state.in_(
+            col(OwnedStorageObject.object_kind).in_(("backup", "backup-legacy")),
+            col(OwnedStorageObject.state).in_(
                 (StorageObjectState.COMMITTED, StorageObjectState.BLOCKED)
             ),
         )
@@ -763,16 +887,31 @@ def _check_backups(
         # SQLite writer; result events still commit with record_success below.
         session.add(run)
         session.commit()
+        ownership_id = stored_id(row)
         try:
             result = (
                 backup_verification.verify_backup_ownership(
-                    int(row.id), progress=progress, fresh_remote=True, allocate=allocate
+                    ownership_id,
+                    progress=progress,
+                    fresh_remote=True,
+                    allocate=allocate,
                 )
                 if run.trigger == "scheduled"
-                else backup_verification.verify_backup_ownership(int(row.id))
+                else backup_verification.verify_backup_ownership(ownership_id)
             )
         except AuditWindowExpired:
             return
+        except OperationError, SQLAlchemyError:
+            raise
+        except Exception as exc:
+            if run.state == VaultAuditRunState.CANCELLED:
+                return
+            logger.exception("backup %s could not be audited", row.id)
+            result = BackupOwnershipVerification(
+                ownership_id=ownership_id,
+                status="inaccessible",
+                error=type(exc).__name__,
+            )
         if result.status == "valid":
             continue
         if result.status in {"missing", "inaccessible"}:
@@ -793,7 +932,7 @@ def _check_backups(
                 resource_type="backup",
                 identifier=source_ref,
                 details={
-                    "ownership_id": int(row.id),
+                    "ownership_id": ownership_id,
                     "location": location,
                     "provider_ref": row.provider_ref,
                     "error": result.error,
@@ -831,7 +970,7 @@ def _check_backups(
                 identifier=source_ref,
                 details={
                     "member": member,
-                    "ownership_id": int(row.id),
+                    "ownership_id": ownership_id,
                     "location": location,
                     "provider_ref": row.provider_ref,
                 },
@@ -951,6 +1090,7 @@ def _execute_run(
                     details=details,
                 )
             _check_background_jobs(session, run)
+            _check_blocked_backup_deletions(session, run)
             if run.mode == VaultAuditMode.FULL:
                 _check_backups(session, run, capacity=capacity)
                 if run.state == VaultAuditRunState.CANCELLED:
@@ -1023,22 +1163,16 @@ def ignore_finding(
     return row
 
 
-def _restore_recommended(session: Session, model_id: int) -> bool:
-    files = session.exec(
-        select(File)
-        .where(File.model_id == model_id, File.file_type == FileType.GCODE, live(File))
-        .order_by(File.version.desc(), File.id.desc())  # type: ignore[attr-defined]
-    ).all()
-    if not files:
+def _restore_recommended(session: Session, model_id: int, user_id: int) -> bool:
+    actor = session.get(User, user_id)
+    if revision_choices.lock_live_model(session, model_id) is None:
         return False
-    for row in files:
-        row.is_recommended = False
-        session.add(row)
-    session.flush()
-    files[0].is_recommended = True
-    session.add(files[0])
-    session.commit()
-    return True
+    current = (
+        revision_choices.current_actor(session, actor) if actor is not None else None
+    )
+    if current is None or not current.is_superuser:
+        raise OperationError("admin_required", kind=ErrorKind.FORBIDDEN)
+    return revision_choices.repair_recommendation(session, model_id)
 
 
 def _source_readable(row: File) -> bool:
@@ -1058,13 +1192,17 @@ def _source_readable(row: File) -> bool:
             close = getattr(chunks, "close", None)
             if close is not None:
                 close()
-    except (ArtifactContentError, OSError):
+    except ArtifactContentError, OSError:
         return False
     return True
 
 
 def _reparse_metadata(session: Session, file_id: int) -> bool:
-    """Queue the metadata derivative again; the Job re-derives it off the request."""
+    """Queue the metadata derivative again; the Job re-derives it off the request.
+
+    The source is read before the lock: a file of an external library reserves staging
+    space through its own session, which would wait for a writer held here.
+    """
     from app.db.models import DerivativeKind
     from app.modules.derivatives import policy, repair
     from app.modules.derivatives.kinds import groups_for
@@ -1072,6 +1210,7 @@ def _reparse_metadata(session: Session, file_id: int) -> bool:
     row = session.get(File, file_id)
     if row is None or row.deleted_at is not None:
         return False
+    readable = _source_readable(row)
     policy.lock(session)
     for group in groups_for(row):
         if DerivativeKind.METADATA in group.kinds:
@@ -1079,7 +1218,7 @@ def _reparse_metadata(session: Session, file_id: int) -> bool:
     if session.exec(select(Metadata).where(Metadata.file_id == file_id)).first():
         # Metadata arrived since the audit looked: nothing is missing any more.
         return True
-    if not _source_readable(row):
+    if not readable:
         return False
     return repair.request(session, row, [DerivativeKind.METADATA])
 
@@ -1098,56 +1237,79 @@ def _regenerate_thumbnail(session: Session, model_id: int) -> bool:
 def repair_finding(
     session: Session, finding_id: int, user_id: int
 ) -> VaultAuditFinding | None:
-    row = session.get(VaultAuditFinding, finding_id)
-    if row is None:
-        return None
-    if row.state == VaultAuditFindingState.RESOLVED:
+    with rollback_on_failure(session):
+        row = session.get(VaultAuditFinding, finding_id, populate_existing=True)
+        if row is None or row.state == VaultAuditFindingState.RESOLVED:
+            return row
+        reserve_writer = row.repair_action == "restore_recommended_revision"
+        if reserve_writer:
+            begin_write(session, immediate=True)
+            row = session.get(
+                VaultAuditFinding,
+                finding_id,
+                populate_existing=True,
+                with_for_update=True,
+            )
+        if (
+            row is None
+            or row.state == VaultAuditFindingState.RESOLVED
+            or not _apply_repair(session, row, user_id)
+        ):
+            if reserve_writer:
+                session.rollback()
+                if row is not None:
+                    session.refresh(row)
+            return row
+        row.state = VaultAuditFindingState.RESOLVED
+        row.resolved_at = utcnow()
+        row.resolved_by = user_id
+        session.add(row)
+        audit.record(
+            session,
+            action="audit.repair",
+            resource_type="vault_audit_finding",
+            resource_id=row.id,
+            actor_id=user_id,
+            diff={"code": row.code, "repair_action": row.repair_action},
+        )
+        session.refresh(row)
         return row
-    details = _details(row)
+
+
+def _apply_repair(session: Session, row: VaultAuditFinding, user_id: int) -> bool:
+    details = finding_details(row)
     ok = False
     if row.repair_action == "regenerate_thumbnail":
-        ok = _regenerate_thumbnail(session, int(details["model_id"]))
+        ok = _regenerate_thumbnail(session, _repair_target(details, "model_id"))
     elif row.repair_action == "restore_recommended_revision":
-        ok = _restore_recommended(session, int(details["model_id"]))
+        ok = _restore_recommended(session, _repair_target(details, "model_id"), user_id)
     elif row.repair_action == "reparse_metadata":
-        ok = _reparse_metadata(session, int(details["file_id"]))
+        ok = _reparse_metadata(session, _repair_target(details, "file_id"))
     elif row.repair_action == "retry_pending_import":
-        item = session.get(InboxItem, int(details["inbox_item_id"]))
+        item = session.get(InboxItem, _repair_target(details, "inbox_item_id"))
         if item is not None and item.state in {
             InboxItemState.FAILED,
             InboxItemState.RESOLVING,
             InboxItemState.IMPORTING,
         }:
-            item.state = (
+            PENDING_IMPORT.enter(
+                item,
                 InboxItemState.REVIEW
                 if item.manifest_json != "{}"
-                else InboxItemState.CAPTURED
+                else InboxItemState.CAPTURED,
             )
             item.error_code = None
             item.retryable = True
             item.updated_at = utcnow()
             session.add(item)
-            session.commit()
             ok = True
     elif row.repair_action == "rescan_external_library":
         from app.modules.sources.external_library import scan_library
 
-        summary = scan_library(int(details["library_id"]))
+        summary = scan_library(_repair_target(details, "library_id"))
         ok = not bool(summary.get("aborted_unmounted"))
-    if not ok:
-        return row
-    row.state = VaultAuditFindingState.RESOLVED
-    row.resolved_at = utcnow()
-    row.resolved_by = user_id
-    session.add(row)
-    session.commit()
-    session.refresh(row)
-    audit.record(
-        session,
-        action="audit.repair",
-        resource_type="vault_audit_finding",
-        resource_id=row.id,
-        actor_id=user_id,
-        diff={"code": row.code, "repair_action": row.repair_action},
-    )
-    return row
+    elif row.repair_action == "retry_backup_deletion":
+        ok = backup_blocked_deletions.retry_blocked_backup_deletion(
+            session, _repair_target(details, "deletion_intent_id")
+        )
+    return ok

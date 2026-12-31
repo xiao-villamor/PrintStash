@@ -156,7 +156,8 @@ describe("SimilarModelComparisonPage", () => {
     expect(dialog.getByRole("textbox")).toHaveValue("My proposed assembly");
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
   });
-  it("confirms evidence with a durable request identity", async () => {
+  it("confirms evidence with a durable request identity over plain HTTP", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
     const user = userEvent.setup();
     const rendered = renderComparison();
     await user.click(await screen.findByRole("button", { name: "Confirm match" }));
@@ -169,7 +170,7 @@ describe("SimilarModelComparisonPage", () => {
     expect(JSON.parse(rendered.requestsWithMethod("POST")[0].body)).toEqual({
       action: "confirm_evidence",
       version: 1,
-      request_id: expect.any(String),
+      request_id: expect.stringMatching(/^[a-f0-9]{32}$/),
     });
     expect(await screen.findByText("Resolution: evidence confirmed")).toBeVisible();
   });

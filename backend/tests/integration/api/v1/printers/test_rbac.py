@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.db.models import (
+    PrinterProvider,
     PrinterRole,
     User,
 )
@@ -31,6 +32,22 @@ from tests.integration.api.v1.printers._helpers import grant_printer, user_heade
 
 
 class TestPrinterRbac:
+    def test_hides_flashforge_connection_details(
+        self, client: TestClient, db_session: Session
+    ) -> None:
+        printer = build_printer(db_session, provider=PrinterProvider.FLASHFORGE)
+        headers = user_headers(db_session, "viewer")
+        grant_printer(db_session, "viewer", printer, PrinterRole.VIEW)
+
+        response = client.get(f"/api/v1/printers/{printer.id}", headers=headers)
+
+        assert response.status_code == 200
+        read = response.json()
+        assert read["flashforge_url"] is None
+        assert read["flashforge_serial"] is None
+        assert read["has_flashforge_check_code"] is False
+        assert "flashforge_check_code" not in read
+
     def test_a_granted_printer_is_listed_with_its_connection_redacted(
         self, client: TestClient, db_session: Session
     ) -> None:
@@ -179,6 +196,15 @@ class TestPrinterRbac:
             {"elegoo_centauri_mainboard_id": "board"},
             {"octoprint_url": "http://attacker.invalid"},
             {"octoprint_api_key": "replacement"},
+            {"flashforge_url": "http://other.invalid:8898"},
+            {"flashforge_serial": "changed"},
+            {"creality_url": "ws://printer.invalid:9999"},
+            {"duet_url": "http://printer.invalid"},
+            {"duet_password": "replacement"},
+            {"ultimaker_url": "http://printer.invalid"},
+            {"raise3d_url": "http://printer.invalid:10800"},
+            {"raise3d_password": "replacement"},
+            {"flashforge_check_code": "replacement"},
         ],
     )
     def test_printer_admin_cannot_change_connection_settings(

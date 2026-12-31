@@ -6,6 +6,7 @@ from fastapi import HTTPException, Response
 from fastapi.responses import JSONResponse
 from sqlmodel import Session, col, select
 
+from app.api.artifact_responses import render_delivery
 from app.core.config import settings
 from app.db.models import (
     ArtifactDerivative,
@@ -17,6 +18,7 @@ from app.db.models import (
 )
 from app.modules.derivatives import policy, records
 from app.modules.media import toolpath
+from app.modules.storage.artifact_delivery import DeliveryPlan
 from app.modules.storage.storage_backend.runtime import get_backend
 
 _HEADERS = {"Cache-Control": "private, no-store"}
@@ -32,8 +34,17 @@ def toolpath_response(session: Session, file: File) -> Response:
     if file.file_type != FileType.GCODE:
         raise HTTPException(status_code=404, detail="toolpath_not_gcode")
     if not toolpath.is_binary_gcode(file):
-        return Response(
-            content=toolpath.read_ascii(file), media_type="text/plain", headers=_HEADERS
+        content = toolpath.read_ascii(file)
+        if isinstance(content, bytes):
+            return Response(content=content, media_type="text/plain", headers=_HEADERS)
+        return render_delivery(
+            DeliveryPlan(
+                status=200,
+                media_type="text/plain",
+                headers={**_HEADERS, "Content-Length": str(content.size)},
+                chunks=content.chunks(),
+                close=content.stream.close,
+            )
         )
     ready = session.exec(
         select(ArtifactDerivative)

@@ -1,4 +1,5 @@
 /** Comparison uses one physical scale and a camera bus; compensation cannot silently rescale a model. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, PerspectiveCamera, Vector3 } from "three";
 import {

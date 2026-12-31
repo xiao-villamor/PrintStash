@@ -5,8 +5,17 @@ import { getModel } from "@/lib/api/models";
 import { ApiError } from "@/lib/errors";
 import { onAuthChange } from "@/lib/auth-store";
 import { getSessionVersion } from "@/lib/session-transport";
+import { libraryWrite, savedEntry } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
 import type { ModelRead } from "@/types";
+import type { EditingBase } from "@/types/editing";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+
+/**
+ * Publishes a confirmed cover with the base it was written against, so an
+ * owner holding its own draft base can tell its own write from a foreign one.
+ */
+export type PublishCover = (saved: ModelRead, base: EditingBase) => Promise<boolean>;
 
 type CoverState =
   | { phase: "ready"; base: ModelRead; rejected: boolean }
@@ -20,29 +29,24 @@ type CoverState =
     };
 
 /** The editor owns its original base and never replays an uncertain write automatically. */
-export function useModelCoverEditing(
-  model: ModelRead,
-  publish: (saved: ModelRead) => Promise<boolean>,
-  finish: () => void,
-) {
+export function useModelCoverEditing(model: ModelRead, publish: PublishCover, finish: () => void) {
   const client = useQueryClient();
   const [session] = useState(getSessionVersion);
   const currentSession = useSyncExternalStore(onAuthChange, getSessionVersion);
   const [state, setState] = useState<CoverState>({ phase: "ready", base: model, rejected: false });
   const [reviewing, setReviewing] = useState(false);
   const [reviewFailed, setReviewFailed] = useState(false);
-  const mounted = useRef(true);
+  const lifecycle = useCommandLifecycle();
   const working = useRef(false);
   const reviewRequest = useRef<AbortController | null>(null);
   const active = session === currentSession;
-  const current = () => mounted.current && session === getSessionVersion();
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  const current = () => lifecycle.isCurrent(session);
+  useEffect(
+    () => () => {
       reviewRequest.current?.abort();
-    };
-  }, []);
+    },
+    [],
+  );
 
   async function execute(command: ModelCoverCommand, base: ModelRead) {
     if (working.current || !current()) return;
@@ -54,9 +58,11 @@ export function useModelCoverEditing(
       refetchType: "none",
     });
     try {
-      const saved = await saveModelCover(model.id, command, base);
+      const saved = await libraryWrite(client, savedEntry(client, "model"), () =>
+        saveModelCover(model.id, command, base),
+      );
       if (!current()) return;
-      if (!(await publish(saved))) throw new Error("Model changed before cover publication");
+      if (!(await publish(saved, base))) throw new Error("Model changed before cover publication");
       if (current()) finish();
     } catch (error) {
       if (!current()) return;

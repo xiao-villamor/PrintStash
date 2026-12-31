@@ -2,6 +2,804 @@
 
 ## Unreleased
 
+### Added
+
+- **Shared guides.** Open a Collection’s instructions from each Model’s Documentation tab. Choose which guides also appear on Models in subcollections. [Collection documents](docs/vault-maintenance-and-capture.md#collection-documents-on-model-pages)
+
+- **Shared pages.** Switch between thumbnails and a list, then open a Model to see its size, files and available actions beside the 3D view. [Sharing](docs/sharing.md)
+
+- **Profile photos.** Add a photo in Settings → My profile. You and your administrators can see it. Remove it to use your initial again.
+- **Bambu timelapses.** Save a recording from the memory card with a completed print and download it later from history. [Printer guide](docs/provider-support.md#light-speed-start-options-and-memory-card)
+
+- **Send from your slicer.** The Upload button of OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer and Cura sends G-code to PrintStash. A printer's own address also queues the print, with a key that can only read, upload and print. [Connect a slicer](docs/slicers.md)
+- **Ready to print.** See the Models a free printer can start now with its loaded filament, in the Library, on Home and through assistants. [Ready to print](docs/ready-to-print.md)
+- **Scheduled start.** Queue a print for a set time, or for when electricity is cheapest before a time you choose. The printer is kept free for it. [Choose when a print starts](docs/scheduled-start.md)
+- **Finish photo.** PrintStash keeps a camera photo when a print ends, can send it with the notification, and asks whether the print came out well. [Finish photos](docs/cameras.md#photo-when-a-print-ends)
+- **Failure alerts.** Get an alert with a photo when a print may be failing. Turn it on in the first setup or in Settings: PrintStash downloads Obico's detection model (about 200 MB) and runs it itself, or asks your own Obico ML server. It never stops the printer. [Set up failure alerts](docs/failure-alerts.md)
+- **Share a collection.** Visitors browse it from a link without an account and, if you allow it, ask you for a print. Answer in **Requests**. A new notification event, off by default, tells you when a request arrives. [Sharing](docs/sharing.md)
+- **Printer needs you.** A new notification event, off by default, tells you when a print pauses by itself, when a full bed keeps the next print waiting, and when a queued print is put on hold. [Notifications](docs/known-limitations.md#notifications)
+- **Telegram bot.** Connect your Telegram with a QR code and get a photo when a print ends, fails or may be failing, with buttons to pause it, say how it came out, release the bed or print it again. Its keys show your printers with their cameras, the queue, past prints and charts of prints, filament, failures and costs. Each person sees and controls only their own printers, in the language they use in PrintStash. [Telegram bot](docs/notifications.md#telegram-bot)
+- **Bed label.** Print a QR code for a printer that waits for a clear bed. Whoever takes the part off scans it with a phone, says how it came out and confirms the bed, and the queue goes on. Choose who can open the label and, separately, who sees the finish photo until the bed is clear. Photos are hidden by default. [Bed label](docs/provider-support.md#bed-label)
+- **Backups from the start.** Home's setup list turns on nightly backups with one press.
+- **Printer discovery.** **Add printer** lists the printers on your network and asks only for the missing password or key. Docker's default network needs an address range or [host networking](docs/deployment.md#printer-discovery-and-host-networking). [Find printers](docs/printer-discovery.md)
+- **OctoPrint keys.** Add an OctoPrint by pressing **Allow** in OctoPrint instead of copying an API key.
+- **Printer condition.** The printer page shows the print stage, faults, finish time and AMS condition. **Diagnostics** explains why a printer does not connect and creates a report without its identity. [Condition and diagnostics](docs/provider-support.md#condition-and-diagnostics)
+- **Why a print stopped.** Elegoo Centauri and UltiMaker printers say what paused or stopped the print. Not tried on a printer.
+- **Prusa printers on your network.** **Add printer** finds them. Not tried on a printer.
+- **Creality prints made while PrintStash was off.** Stock Creality printers get them back with their result, duration and filament length. Not tried on a printer. [Creality history](docs/provider-support.md#creality)
+- **Bambu light, speed and memory card.** Turn the light on, change the print speed, choose bed leveling, timelapse and other start options, assign AMS 2 Pro feeds, and download or delete files on the card. Implemented, not tested on a printer. [Bambu controls](docs/provider-support.md#light-speed-start-options-and-memory-card)
+- **Bambu filament in Spoolman.** A print you send to a Bambu Lab printer deducts the slicer's weight from each spool you chose, and a stopped print deducts only what it used. If the AMS moves to a backup tray, PrintStash asks which spool was in it. If consumption write-back is already on, this starts with the update. Not tested on a printer. [How it is worked out](docs/provider-support.md#bambu-lab-printers)
+- **Bambu cameras and trays.** Bambu X1, H2, P2S and X2D cameras use the saved connection. They need the go2rtc gateway and LAN live view, and nobody has tried them on a real camera. AMS trays are named A1 to D4.
+- **Creality K2, QIDI and Anycubic with Rinkhals.** Add them by name. Change the setup of a Moonraker printer in its Settings and keep its history. Not tried on a printer. [Printer setups](docs/provider-support.md#creality-k2-family)
+- **Sending to printers PrintStash only watched.** Allow it in the settings of a Creality K1, Flashforge 5M or 5M Pro, Duet 3 or Raise3D Pro2. Not tried on a printer. [Allow sending](docs/provider-support.md#native-lan-queues)
+- **Skip an object.** Leave out one failed part of a Klipper print and finish the rest. Not tried on a printer.
+- **Bambu without Developer Mode.** Send a file and start it on the printer's screen. PrintStash links the print to the revision you sent. Not tried on a printer. [Send and start at the printer](docs/provider-support.md#send-a-file-and-start-it-at-the-printer)
+- **Bambu lights.** Switch both chamber lights, also without Developer Mode. Not tried on a printer.
+- **More material stations.** The printer page shows the slots of a QIDI Box, Creality CFS on stock firmware, Elegoo Canvas, Happy Hare or ACE unit, Snapmaker U1, Flashforge AD5X and Creator 5, and lanes written to Moonraker. Display only, not tried on a printer. [Material and tool state](docs/provider-support.md#material-and-tool-state)
+- **Bambu printers with two nozzles.** Both temperatures are shown, and upkeep requests appear under Maintenance instead of as faults. Not tried on a printer.
+- **Printer care.** **Maintenance** shows how many print hours are left until each printer needs lubrication, belts or a nozzle, with the most pressing first. You set the intervals. The page also shows what is planned and what was done. [Look after your printers](docs/printer-maintenance.md)
+- **`.local` names.** Reach a printer by its `.local` name when PrintStash runs directly on your network.
+- **Bark, WeCom, Feishu and DingTalk notifications.** Send print events to these apps besides Webhook, Discord, Telegram and ntfy. [Notifications](docs/notifications.md)
+- **MakerWorld China.** The browser extension saves designs from makerworld.com.cn. [Chinese guide](docs/zh-cn.md)
+- **Export a set as 3MF.** Export a Multipart Model as one file, with each part named and laid out on your bed ([#1072](https://github.com/xiao-villamor/PrintStash/issues/1072)). [Export a set](docs/multipart-builds.md#export-a-set-as-one-3mf)
+
+### Changed
+
+- **Library filters.** Find **Ready to print** in **Filters** alongside the other quick filters.
+- **Printer tabs.** Open **Energy** for meter readings, plugs, tariffs and alerts. The reminder to clear the bed is shorter.
+- **Telegram bot.** Set up the bot and connect chats in **Settings → Telegram bot**. Manage channels and deliveries in **Notifications**.
+
+- **Easier to read.** Text uses three weights and is never smaller than 12 px, words such as "Unavailable" no longer look like figures, and labels are no longer in capitals. Icons share one line thickness, each has one meaning, and those that only decorated a title are gone.
+- **Empty screens say what to do.** Builds, Materials, the queue, printers, documents and cost reports show what goes there and the button that starts it.
+- **Search.** One row holds the type, filters, sort and view. Choose one type at a time. Saved links with several types still work.
+- **Materials.** Spools show the name of their color, and **Running low** lists only the ones to buy.
+- **Settings.** Save has one name and one place, and a switch says when it has saved. Trash retention is a choice of 7, 30 or 90 days or Forever. Preview options use plain words.
+- **Selected items.** The background alone marks what is selected in the sidebar and in the revision list, without a bar at the side.
+- **Library bar.** A list beside the order says whether you see a folder with its subfolders or alone, and Ready and Needs test have the colors of their cards.
+- **New multipart set.** The description has room to grow, twelve parts fit at once, and the window keeps its size and its buttons however many you pick. It asks for a name and at least one model.
+- **Model activity.** Each print takes one line with how it ended, where and why, and opens the rest when you press it. A revision shows one line for each printer it was printed on.
+- **Design versions.** Only the newest version is called latest, and one button compares, naming both versions.
+- **Pending Imports.** A page that only the browser extension can save offers the extension instead of a retry that fails again.
+- **One window to print.** Sending and queueing use the same fields and the same size from a model, the Library and Printers, and **Add to queue** in Printers takes copies. It proposes a printer that is ready, shows its state, and says beside the button when the print goes or what is missing.
+- **Printer cards.** All have the same size and three parts: name, job and a foot with filaments, power and camera. Each state has its color. A printer that cannot be reached says so where its job was, with when it last answered and a button to check the connection.
+- **Printer page.** Emergency stop is red and stays on every tab, the heading says how old the last reading is, and the save bar appears only when you have changed something.
+- **Klipper dashboard.** Its panels line up and fit on one screen. **Pause** and **Cancel print…** sit at opposite ends, a material preset is marked only when the printer uses its temperatures, and during a print only `M600` can be chosen among the macros.
+- **Forms.** Every field name has the same size and the same distance to its box, and text fields and lists share one fill and one edge in the whole app.
+- **Queue map.** Names stay at reading size however many printers you have, each print goes by its Model, and a waiting one says which printer it waits for and why. The queue opens in the view you chose last, map or table.
+- **Printer history.** It asks how a print came out only for the latest one. Press any print to answer for it.
+- **Insights.** Each printer opens with what is wrong and what to do. Its findings are grouped by what they are compared with, and pressing one shows its prints day by day.
+- **Cost reports.** Summary, prints, trends and records sit in one row with lots, shipments and expenses, without opening and going back.
+- **One figure for each cost.** Filament cost is the same amount on Home, Statistics and Costs, and Total cost adds machine and power. The days start at your midnight on every screen, and money is written one way, such as $607.16.
+- **Home and navigation.** Home puts what needs you first, and Statistics is in the side menu. Sign-in errors say what to check.
+
+### Fixed
+
+- **Shared collections.** Open a Model and return to the collection without a page error in browsers that scroll asynchronously. The sharing dialog names the collection and keeps the switches aligned.
+- **Retry in your language.** The Retry button of a failed read is translated on every screen.
+- **Printer screens.** Fleet, Home and Status show the filament loaded in Klipper, Snapmaker, Creality and Elegoo stations. A failed print says why in the queue and the history. A printer that takes no jobs says the reason and what to do, and waiting jobs say what they wait for.
+- **Prints that end unseen.** A print whose end was missed is closed when the printer begins the next one. Sending the same file twice no longer skips the second print. An Elegoo Centauri print keeps its duration, its failure and a single record. Found with simulated printers of ten brands.
+- **Files sent without a start.** A file that was only sent to a printer, or whose upload failed, no longer counts as a print in statistics, filters and model pages. Reports are worked out again once after the update.
+- **Notifications after a network cut.** A notification sent while the network was down is tried again later. Before, PrintStash discarded it if it could not look up the address.
+- **Bambu Lab.** Model names are correct, a print that cannot start says why, and a cancelled print is recorded as cancelled instead of failed. Without Developer Mode a start is refused before the file is sent.
+- **Part fan of a Sovol SV08 or Zero.** PrintStash showed the fan and refused to change its speed.
+- **Bambu Lab readings.** The chamber shows its real temperature, or none on models without a sensor, instead of a constant 5 °C, and the upgrade removes that value from past prints. A cancellation that arrives seconds after the failure is no longer announced as a failure, so a failure without a code can take up to 20 seconds to appear. Normal AMS trays can be assigned while an AMS HT is connected. The notice of a paused print has the printer's error code, the A1 is photographed before it moves the bed, and an AMS lite on an A2L goes by its name. None of this has been tried on a printer.
+- **Files for another printer.** The queue sends a file only to a printer it was sliced for, and says so while it waits. If you choose another of your printers, PrintStash asks first.
+- **Prints started at the printer.** The queue waits for that part too before it starts the next print, when the printer waits for its bed. That includes a print made while PrintStash was off, if the printer keeps a history. Adding a printer now asks about this. [Waiting for the bed](docs/provider-support.md#waiting-for-the-bed)
+- **Creality CFS.** The queue no longer starts a file with several filaments on a printer with a CFS, where the wrong slot could feed it.
+- **Slow Klipper macros.** Pause, resume and cancel wait up to two minutes for the printer's macro instead of failing early. A second command is refused meanwhile, and a lost answer is shown as not confirmed. [Moonraker](docs/provider-support.md#moonraker--klipper)
+- **Starts that did not happen.** A Flashforge start counts only once the printer shows the file printing, an Elegoo start waits until the printer sees the file it just received, and stock Creality printers stay connected and list large file stores. A stock Creality printer with a CFS is never started, because PrintStash cannot choose its slot. None of this has been tried on a printer.
+- **Print results.** Each printer's client was checked against recordings that owners of these printers have published. None of these changes has been tried on a printer by us.
+  - **Bambu Lab.** A print just sent no longer closes with the result of the previous one, a start that fails before printing is no longer recorded as completed, and the queue keeps the printer reserved until the new print shows.
+  - **Bambu Lab after a power cut.** A print that goes on continues its job when the reports prove it is the same print. A print whose IDs arrive late stays one job, and a start the printer gives up on while idle is shown as failed.
+  - **Bambu Lab reports.** They take effect in the order the printer sent them, so an older state no longer replaces a newer one.
+  - **Klipper.** An emergency stop or heater fault ends the job with Klipper's reason, and nothing starts until Klipper is ready. Restarting Moonraker during a print no longer fails or duplicates the job. A print whose end G-code restarts the firmware is recorded as completed, and one that Moonraker 0.8 lost in a power cut no longer stays open. A print that Creality or Snapmaker firmware resumes after a power cut stays one job.
+  - **Prusa.** Prints on a MINI, MK4, XL or CORE One complete the job that started them, and file sync reads folders. Files are listed under their full names.
+  - **Prusa ends nobody saw.** A print that ends while PrintStash is disconnected keeps its result when the gap is short, and otherwise says that its outcome is unknown instead of failed. An error at the printer ends its print.
+  - **Queue after a failed Bambu print.** The queue goes on, and says when an error at the printer blocks it.
+  - **Notifications.** They use the name the queue shows, explain Bambu Lab and Elegoo error codes, and no longer call a print failed when nobody saw it end. [Webhook fields](docs/notifications.md#webhook-fields)
+  - **Cost of resumed prints.** A Klipper print that goes on after a power cut is charged once in cost reports and cost lots, with the energy of all its parts. A Bambu print is not charged for the hours it stood still.
+  - **Clock changes.** The printer page shows new readings at once after the server's clock is set back.
+  - **Silent Elegoo Centauri.** A command without an answer says that it is unconfirmed instead of asking you to repeat it. On a Carbon 2 at rest this takes about 25 seconds instead of 90.
+  - **Progress, reasons and names.** The queue and the printer page show the same progress. A failed print shows a readable reason or none, and Bambu prints show their name.
+  - **OctoPrint.** Queued jobs wait while its printer is off, and a print in a folder is recorded once.
+  - **Elegoo.** A failed print on a Centauri Carbon 2 is no longer recorded as cancelled, and a filament change no longer shows as a pause. A Centauri with too many connections says so.
+  - **Elegoo Centauri connections.** Pause, resume, cancel, status checks and most history reads use the connection PrintStash already has open, so they work when the printer accepts no more clients. A cancel the printer does not accept no longer closes the job.
+  - **Creality LAN and Duet.** A cancelled print stays one job and ends when the printer has stopped. Duet starts are confirmed and running prints can be cancelled.
+  - **UltiMaker.** Pause, resume and cancel work. A print that takes a while to stop is no longer recorded twice.
+  - **Raise3D.** A start waits, without uploading, until the printer leaves the screen of its last print.
+  - **Flashforge.** The printer stays online in states PrintStash does not know. A cancel is refused when nothing is printing.
+- **Printer controls.** Every control answers within 130 seconds, before a proxy with a limit of 150 seconds gives up.
+- **PrusaLink files.** Syncing many folders logs in once, and a sync that runs out of time says so.
+- **Printer clocks.** Prints are no longer hidden after a printer's clock that ran ahead is corrected. Correcting the clock of a Klipper printer no longer duplicates a print or distorts its duration.
+- **Printer cards.** The status stays in the top right corner whether or not the printer has a camera. A printer that reports no filament now says so beside printers that do, instead of leaving most of its card blank, and the filament areas of a row line up.
+- The counts above the printer cards sit on one line again, without a doubled border over the last two.
+- **Chinese.** Print terms use one word for each concept, and the delivery status of notifications is translated.
+- **Unfinished browser captures.** A capture whose review period ended while the server restarted, or whose partial upload was gone from disk, stayed in the Inbox for good: it could not be dismissed, and the files it had already uploaded were never removed from storage. It now expires, and one that was already stuck can be dismissed.
+- **Printables packs.** When Printables answers the pack download with an error, PrintStash now downloads the files one by one instead of failing the import.
+- **Damaged files.** G-code with an endless or absurd print time, weight or thumbnail size, or padded with zeros by a cut-off copy, no longer fails to read; the unusable figure is left out. The same goes for project files and GLB meshes with broken metadata, and a GLB can no longer declare a negative size to pass the memory limit. G-code metadata is read again in the background after the upgrade.
+- **Record result.** It lists the prints of that revision, so you can mark one as a success or a failure instead of adding it a second time. A print that failed or was cancelled after it started can be marked too, for a part that came out well anyway, and the history keeps what the printer reported. For a print that is not listed, your only printer is already chosen ([#1093](https://github.com/xiao-villamor/PrintStash/issues/1093)). [Did it come out well?](docs/cameras.md#did-it-come-out-well)
+- **Results written by hand.** A print you recorded as completed keeps that result. When its finish time was empty, a later report from the printer could change it.
+- **Comparing Revisions.** When the print results cannot be loaded, the comparison says so and offers to try again. Before, it looked as if neither file had been printed.
+- **Layers below zero.** The G-code preview dropped a layer printed below the bed's zero, and the layer slider then never reached the top of the print.
+- **Notification channels.** A channel that had already sent something could not be deleted.
+- **Browser extension.** Choosing a theme no longer pushes the popup's header out of view and leaves a blank area below. The same happened in the page panel.
+
+## 0.18.0
+
+**Verify a backup before upgrading.** This release migrates the application
+database and updates DBOS to 3.9.0. Stop all API and worker processes and
+restart them together on the same image. Going back to 0.17.1 requires the
+backup. The all-in-one image must now start as root unless you turn off its
+camera gateway. See the [0.18.0 upgrade notes](UPGRADE.md#0180-notes).
+
+### Security
+
+- **Printer file deletion.** An old confirmation could delete a different file if the printer inventory reused an ID. PrintStash now checks the selected file and its PrusaLink storage before deletion. API clients must [send the file's `delete_etag` in `If-Match`](docs/provider-support.md#printer-file-sync).
+- **Printer file names.** Sync, print and delete preserve spaces at the ends of file names. OctoPrint lists only files on local storage so an SD card entry cannot select a local file with the same name.
+- **Revision access.** An edit or deletion that waited for another change could still go through after an administrator disabled the account or removed its privileges. PrintStash now checks the account and its current access again before writing.
+- **Shared Revisions.** A link with a damaged list of selected Revisions could expose every Revision on the Model. These links now return 404. You can still revoke them in the Share dialog, where they appear as **Unavailable**.
+- **Open live connections.** Signing out, deactivating an account, resetting its password or removing a printer or collection grant now also ends the live status and event connections that were already open, within five seconds. Before, they kept receiving updates until the page was closed.
+- **Development server.** The app, browser extension and viewer pilot now resolve Vite 8.4.4. Reinstall dependencies before starting a development server. [GHSA-p4f5-76q4-ffq7](https://github.com/vitejs/vite/security/advisories/GHSA-p4f5-76q4-ffq7) affects Vite development servers exposed to the network. The static production build does not run that server.
+
+### Added
+
+- **Collapse sets.** A button above the collection tree lists each multipart set once, without repeating its Models beside it. The Library, the tree and its counts follow, and search still finds every part by name. [Multipart sets](docs/multipart-builds.md)
+- **[Assistant tools](docs/mcp.md).** Ask for Home’s totals, browse filtered Models and multipart projects, look up collections and Design Versions, or inspect a printer’s Jobs and compare planned and reported spools. An assistant can also prepare a link to change the startup page after you confirm in your browser.
+- **Portable dashboards.** Export a Statistics dashboard or your Home layout as a JSON file and import it in another vault. The import page previews the panels and asks which printer or collection to use when it finds no match. [Move a dashboard](docs/statistics.md#move-a-dashboard-to-another-vault)
+- **Model documentation you can browse.** Photos show as pictures and documents as a list. Open one and move through the rest with the arrows, the keyboard or the thumbnails beside it. Drop more files anywhere on the tab.
+- **Dashboards from an assistant.** Over MCP, an assistant can create and edit your Statistics dashboards, and prepare a Home layout that you preview and save yourself. Authorize the assistant again to grant dashboard access. [Build dashboards](docs/mcp.md#build-dashboards)
+- **LAN monitoring.** Add Flashforge, stock Creality, Duet 3 SBC, UltiMaker and Raise3D printers to Fleet to see live prints and record outcomes in Statistics. UltiMaker can also recover missed runs. Connections start in read-only mode. Operators can [enable text G-code queues](docs/provider-support.md#native-lan-queues-beta) for individual supported machines and confirm bed clearance between jobs. [See models and setup](docs/provider-support.md#read-only-lan-integrations).
+- **More printer readings.** See the print speed override beside the part cooling fan on the **Telemetry** tab. Bambu and PrusaLink now report this override. PrusaLink, OctoPrint and Elegoo Centauri report remaining time. Centauri also reports layers and part cooling. New Moonraker presets cover Sovol, Snapmaker U1, RatRig and Voron. The U1 follows the active nozzle through tool changes.
+- **Filament in Statistics.** Completed Bambu prints use the selected 3MF plate's weight and cost when available. PrusaLink prints can use the slicer's weight from the printer when the Library has none. Statistics counts both as estimates. [How filament totals work](docs/statistics.md#reading-counts-costs-and-missing-values)
+- **[Design Versions](docs/design-versions.md).** A Model keeps the history of its design. Upload changed geometry as a new version based on one or more earlier versions, with a name and notes about what changed. Design history shows branches and merges as a graph or a list, **Compare** reads two versions in one table, older first, or measures their geometry changes, with a deviation map in millimetres, a coloured side-by-side view with one camera, an overlay, automatic alignment of re-exported parts and pairing of multi-part versions, and `?version=` links open a specific version. Each version keeps its own Revisions, recommended G-code and print history. Adding a version never changes what the library prints; activating a version does, and a version without G-code is never printed with another version's G-code. Existing share links keep showing the version they were created with, and portable exports carry the whole history. Upgrading gives each existing Model one version holding all of its files. A version added by mistake can be removed while nothing depends on it, which releases its file for the Model it belongs to, and the Model page suggests activating a newer version once it has printed successfully.
+- **Charts that move with the time range.** Statistics charts stay on screen and slide to the new dates when the range or step changes, and ranking rows glide to their new place. Charts in Statistics, Home, cost reports and printer history draw themselves in when they first appear. Reduced motion turns all of it off.
+- **Assistants can file a sliced design.** Over MCP, an assistant can add G-code to a Model as a new revision and set the Model's source link. Those revisions start as **Needs test**, and only a signed-in person can mark one known good. API keys with **Upload** access can add revisions the same way. [Try it with your library](docs/mcp.md#try-it-with-your-library)
+- Dashboards such as Homarr can show how many Models and files are in the library. `GET /api/v1/models/stats/library` accepts a **Read library** API key and returns only the totals the key's account can view. See [Show library totals on a dashboard](docs/dashboards.md).
+- **Materials** shows how much filament each spool has left as a gauge beside its weight, with spools at 15% or less marked as low.
+- Printer cards show a **Filaments** strip with a tile for each loaded feed: its colour, material, spool and how much is left, with a detail panel to assign or change the spool. Levels come from Spoolman for anyone who can view the printer, or from the printer's own estimate.
+- Printer cards show the bound smart outlet under **Power** with its latest power reading.
+- **Prepare print** lists the filaments a plate or G-code file needs beside the slots of the chosen printer. It marks a material no slot reports, a different color and a material the printer cannot confirm. The printer's slots are now always visible there. The comparison never picks a slot or blocks a print. [Material and tool state](docs/provider-support.md#material-and-tool-state)
+- Creality K2 printers with a CFS show the material and color loaded in each slot. The printer's **Materials** tab and Prepare print list them by unit and position. A slot whose contents the printer cannot confirm reads as unknown. The readings are for reference and never block a print. [Material and tool state](docs/provider-support.md#material-and-tool-state)
+- Moonraker printers with a QIDI Box report whether each Box slot holds a spool. The printer's **Materials** tab and Prepare print show the slots. The Materials tab adds the spool number FilaMan recorded for a loaded slot as an unverified reference. [Material and tool state](docs/provider-support.md#material-and-tool-state)
+- **Edit connection** on a printer card now lets administrators assign, change or remove the printer's outlet. Saving waits for a valid reading from the last Shelly outlet selected.
+- Browser extension users can search files and print profiles, select matching items and see how many selected files are outside the search.
+- Choose **Use downloaded file** to attach a model or ZIP directly from the extension's review and keep the selected photos.
+- The browser extension previews local covers and keeps file and photo choices when the file picker needs its own window.
+- The browser extension can import free MyMiniFactory parts offered to guests and convert AVIF gallery photos to PNG before upload.
+- Browser extension: **Group into one multipart model** turns the files you select on a page into one multipart model, with a part for each file and the print profiles of a design as options of one part. It starts checked and remembers your choice. Clear it to import separate models as before. When a design uses its profiles for pieces you need together, such as a base and its lid, check **These profiles are different pieces** and each one becomes a part. The review page in PrintStash has the same option, and the API accepts it as `grouping` on a capture. See [Several files from one page](docs/vault-maintenance-and-capture.md#several-files-from-one-page).
+- Browser extension: an import now reads as one screen from the first byte to the end. It keeps the model's picture and name in view, counts the files as PrintStash adds them, and finishes by saying which collection they went to and how many models there are.
+- Browser extension: the review step is a one-screen summary with the cover, and **Files** and **Images** open their own pages. Each image has its own **Set cover** button.
+- Browser extension: the page panel has the same **Capture**, **History** and **Settings** tabs as the toolbar popup.
+- Browser extension: the page button lifts on hover and turns into a close button. The panel starts loading when the pointer reaches the button, so it opens with its content.
+- Browser extension: a **Theme** setting chooses System, Light or Dark for the popup and the page panel.
+- Browser extension: the popup has a visible edge and rounder corners, and capture history is one list with a status under each title.
+- Browser extension: the popup and the page panel keep one size on every tab.
+- Browser extension: while an import runs, a progress view replaces the form, with a link to open it in PrintStash without waiting.
+- Browser extension: **History** lists the last ten captures sent from this browser on any page and follows the ones still importing.
+- **Spool reservations.** Prepare print and the queue show the first plate that needs more filament, the available grams and compatible replacements. A stock hold pauses that job for review. PrintStash rechecks the roll before starting. Making a reservation leaves the Spoolman balance unchanged. [Review stock](docs/provider-support.md#reserve-filament-for-the-queue)
+- **[Stateless backend](docs/deployment.md#stateless-backend).** The full API uses durable sessions, request limits, printer observations and upload state. PostgreSQL deployments with shared storage can continue requests across process changes. SQLite keeps its single-process default.
+- **Materials.** Administrators can search the connected Spoolman inventory by spool number, material, color, manufacturer or location. Check remaining weight and the last successful read, then find the same spool in Prepare print. Recorded printer feeds appear separately. [Find a spool](docs/provider-support.md#find-a-spool)
+- **Printer electricity.** Link Home Assistant sensors to printers, review measured and estimated energy for each print attempt, and set local tariff schedules and optional alerts. Direct Shelly Gen2 and Tasmota MQTT connections are experimental.
+- **Production and delivery costs.** Save expense templates, track workshop expenses, and close production lots. Add packaging and postage once per shipment and see the share assigned to each piece. Administrators can review receipts, save dashboard panels and export the breakdown as CSV.
+- **Statistics time range.** One picker sets the range for every Statistics tab: last 7, 30, 90 or 365 days, this or last month, this quarter, this year, all history, or any span of days on a calendar. The range stays in the page address. **Time series** filters printers, materials and collections from searchable lists. `GET /api/v1/models/stats/prints` and the printer history routes accept `from` and `to` bounds.
+- **Home opens by default.** See prints and imports that need attention, follow running prints, and reopen a recent Model or collection. To start in the Library instead, choose **Library** under **On startup** during setup or in **Settings → Appearance**. Existing choices are preserved.
+- **Printer cameras.** Add multiple cameras per printer with a primary view, fresh camera tests, separate camera grants, and a go2rtc gateway for network video protocols and live feeds. The all-in-one image includes the gateway, and the advanced Compose stack runs it as a separate service.
+- French (**Français**) and Japanese (**日本語**) interface languages. Choose a language from the workspace menu, the sign-in screen or Settings.
+- **Bambu AMS feed assignments.** Choose the physical feeds for a sliced plate in Prepare print, Send, or printer Files. Queued prints stop for review if their assigned feeds change. The plate's filament weights are labeled as slicer estimates.
+
+### Changed
+
+- **A calmer Queue map.** An unassigned job no longer draws a line to every printer. Its rule says how many printers it can use, and selecting the job or a printer shows the possible routes. Lines turn at right angles in the space between columns, and the map fits again when a printer card grows.
+- **[Language settings](docs/first-run.md#change-the-language).** Search Settings for a language by its own name to find the language picker. Printer controls, multipart builds and file imports use clearer wording across the five translations. Simplified Chinese now distinguishes a G-code Revision from a Design Version. The spool calculator accepts decimal commas and points. Shorter time labels keep the layer height visible on German library cards.
+
+- **The Model header is quieter.** Favorite sits beside the Model's name, and Edit details moves into **More**, so the header keeps only text commands such as Compare and New version.
+- **Share links.** Choose **Load more** in the Share dialog to manage older links. The management API `GET /api/v1/models/{model_id}/shares` now returns the newest 100 links by default. Clients can request 1–200 links with `limit` and pass the last returned ID as `before_id` to continue. The response remains a JSON array.
+- **Settings** puts what you come to do first. Sections have plain names, related choices share one save bar, and the search opens the match.
+  - **Users** lists everyone with the collections and printers they can use. Open a person to add several collections at once and change what they can do with each collection, printer and camera. Every choice applies immediately.
+  - **API & assistants** holds API keys and assistant connections, also for members. Create a key in one dialog that explains each permission and copy it once.
+  - **Browser extension** starts with **Add to Chrome** and connects this browser in three steps. A pairing code connects another one, and the page shows when it arrives. The Provider connections and MakerWorld cards are gone; connections saved before keep working.
+  - **Backups** opens with the date of the last one, **Upload backup** and **Back up now**. The daily time uses your time zone, and restore, download and details are on each backup.
+  - **AI assistants** has a switch, **Let assistants connect**, so an administrator turns MCP on or off and changes its address without editing a server variable or restarting. `VAULT_MCP_PUBLIC_URL` still works until a choice is saved. [Enable MCP on your server](docs/mcp.md#enable-mcp-on-your-server)
+  - **Storage**, **Maintenance**, **GPU & rendering** and **Background work** say in everyday words what each option does and what happens to your files. **Background work** has one switch for each choice instead of ten, where seven changed the same setting. The results of a check name the problem and are translated.
+  - **Single sign-on** shows the redirect URL to copy, checks your provider before you save and previews the sign-in button.
+- **Pricing** moved from Settings to **Profiles**. Each template shows its price for an example cost, and one of them is the default for new estimates.
+- The MCP setup links in **Connect MCP** and **AI assistants**, and the guide that connected assistants are given, now open the [web documentation](https://www.printstash.org/en/docs/guides/mcp-clients/) instead of the file on GitHub.
+- **Printer integrations** no longer carry a Beta label. Printer pages and **Diagnostics** list what each integration cannot do, and the [compatibility table](README.md#printer-compatibility) names the printers each one works with. The API drops `support_level` from printer capabilities and diagnostics; read `support_notes`, `notes` and `unsupported_actions` instead. Storage providers keep their own label.
+- The background engine uses DBOS 3.9.0 (was 3.7.0). On first start it updates the disposable engine database schema, and queued Jobs resume. Stop every API and worker process and restart them together on the same image. DBOS 3.7.0 is not guaranteed to read the migrated engine database: to roll back, stop every process and discard the engine state (the `-dbos` SQLite sibling with its `-wal` and `-shm` files, or the PostgreSQL `dbos` schema) before starting the previous image; Jobs are recorded in the application database and are submitted again. The image's SQLite queue notification patch is regenerated for 3.9.0.
+- The full image builds Apache OpenDAL 0.60.0 (Python binding 0.48.0) with Rust 1.100. Building the image yourself needs no new steps.
+- The page where you allow an assistant to connect over MCP has a new design and follows your PrintStash language and theme. It shows who is asking, what they can do in your library and on your printers, and when access ends. Expired and blocked requests say what to do next.
+- The fleet routing map marks active prints with a stationary dashed line and a steady printer outline. Printing and assigned routes stay distinct with reduced motion enabled.
+- **The 3D preview opens sooner, most of all on phones.** Each mesh gets a compact viewer copy, about a tenth of its STL, that downloads alongside the viewer and stays cached until it changes. Shared links use it too. The original file is unchanged, and a server without the native kernels keeps sending the STL. The frontend's Content-Security-Policy now allows `'wasm-unsafe-eval'` so the viewer can decode it; copy that into any proxy that sets its own policy.
+- **Pages open sooner on a slow connection.** The browser now asks for the opened screen's code and its language as soon as the page arrives, instead of after the app's main code has downloaded and run. Opening a model from the library on a phone starts its 3D preview while the details panel slides in. The library's card pages, filter counts, model details, collection tree and tags now travel compressed. If your own reverse proxy compresses responses, see [Deployment](docs/deployment.md#https-and-reverse-proxies) for which API responses it may compress.
+- **Home** greets you by name with today's date and the size of your library. A new workshop gets a **Set up your workshop** checklist that ticks itself off as models, a printer, filament profiles, a first print and a second account arrive, with a button for each remaining step. A new member gets a short welcome listing the library, search, imports and printers they can reach, and is told when nothing is shared with them yet. Either guide can be put away. Below them, Home is a grid of widgets each account arranges for itself: **Customize** lets you drag a widget anywhere, resize it from its edges or corner, remove it, add others from a dialog that files them by topic and searches their names and descriptions, and restore the default, by pointer or arrow keys, and **Done** keeps the arrangement for your account on every device. Widgets cover recent models, the last collection, attention items, library figures with weekly growth, largest collections and models, pending imports, printers, a clock, the last 30 days of printing, printer utilization, most printed models, printer activity, storage use against free disk space, Spoolman spools drawn as spools in their filament colour and the server's live processor load and memory; the last seven are for administrators. The default arrangement leaves out what the workshop does not have yet, such as printers or recent prints. Rows scale with the page width, so a 2K monitor shows the same Home as a 1080p one, only larger, and each list ends on the last entry that fits instead of scrolling inside its widget.
+- **Files** lists the newest version of each source file first, and source file cards no longer repeat the notice that processing is turned off. [#756](https://github.com/xiao-villamor/PrintStash/issues/756)
+- **Prepare print** selects the only printer that can take the selected revision, for sending and for the queue, and follows the revision until you change the destination. With several eligible printers you still choose one. [#747](https://github.com/xiao-villamor/PrintStash/issues/747)
+- The printer's **Telemetry** tab places the temperature history across the top, then the outlet's power and energy beside its outlet, tariff and alert setup. Each reading shows its latest value above its chart, and charts pick their window from **1h / 24h / 7d** buttons.
+- Electricity reads one way everywhere: power in watts with one decimal and energy in kWh to the watt-hour, on the printer, in cost reports and in **Statistics**. Statistics and printer charts share one style, hover card and legend.
+- At startup, PrintStash removes access for other host users from its data directories. The `PGID` group keeps its access. The all-in-one image runs its camera gateway as the reserved user `10002`, which cannot read the data. That image must start as root, and `PUID`/`PGID` cannot be `10002`. To run the image as a non-root Docker user, set `VAULT_CAMERA_GATEWAY_URL=` to run without the gateway.
+- **Select all matching items** takes seconds instead of minutes in a large library. It shows how many items it has read, can be cancelled, and continues from where it stopped after a lost connection. Up to 250,000 items can be selected at once. If you already have folders selected, the Library spends less time checking which matches those folders cover.
+
+### Fixed
+
+- **Plates of a new 3MF.** The plates and file details of a 3MF you just uploaded no longer stay as pending until you reload when they become ready while the page is opening.
+- **Tags in any alphabet.** Tags such as 送人 and 实用 no longer merge into the first one created, and neither do `PLA` and `PLA+`. Before, tagging a Model with one of them added the other, and removing a tag from several Models could take off the wrong one. Names that differ only in case, spaces, hyphens or underscores are still one tag. Tags that already merged keep the name they have.
+- **Job names in the queue.** The queue, the Fleet table and map, printer cards and Home now call a print job by its file name in the Library. A name in Chinese, Cyrillic or another alphabet lost those characters, so many jobs read `0.2mm_PLA.gcode`. Printers still receive a plain name that their firmware can store. API clients can read the new `display_name` of a job. `current_job_name` and `next_job_name` in `/api/v1/fleet/summary` now carry this name instead of the delivery name.
+- **Smoother dialogs and menus.** Dialogs, menus and the selection bar grow and fade together instead of jumping to full size on the first frame. A photo or PDF attachment starts loading when you point at it and fades in, without a blank panel first.
+- Pending Imports keep working when a reboot or remount changes the device number of the staging volume, as ZFS can. Before, PrintStash refused the unchanged files, so they could be neither imported nor dismissed. Startup now proves each file by its SHA-256 and accepts it again. A replaced file is still refused. Deleting stored files and checking local backups no longer depend on that number either. [#1063](https://github.com/xiao-villamor/PrintStash/issues/1063)
+- With SQLite, searches find names in Cyrillic, Greek or accented letters in any case. The collection pickers in the app and the browser extension missed them even when the name was typed exactly. This covers collections, Models, multipart models, documents, the Library outliner and cost records. Document and multipart searches now treat `%` and `_` as ordinary characters. [#1064](https://github.com/xiao-villamor/PrintStash/issues/1064)
+- **Moonraker status after a Klipper restart.** The printer no longer stays frozen on its last print after Klipper restarts, for example after `FIRMWARE_RESTART` or on a Creality K1C, which restarts it after each print. PrintStash subscribes again as soon as Klipper is ready, and shows the printer as offline if Klipper stays away for a minute. [#1065](https://github.com/xiao-villamor/PrintStash/issues/1065)
+- **Prints sent from the slicer find their Revision.** `bracket.gcode` on a printer now matches a stored `bracket.gcode.3mf` when only one Revision has that name, both in the **Files** tab and in imported print history. History also recognizes files inside printer folders and files PrintStash uploaded, and the **Files** tab ignores letter case. [#1066](https://github.com/xiao-villamor/PrintStash/issues/1066)
+- **Last 30 days.** The full-width Home widget now fits all six readings and both trend lines without an internal scrollbar.
+- **Home.** Opening or closing the sidebar no longer makes widgets slide a second time. Lists adjust to the available space once the sidebar settles.
+- **Keyboard shortcuts.** The dialog now scales smoothly as it fades in and out. With reduced motion enabled, it stays at full size.
+- **Printer readings and history.** The telemetry chart and [series API](docs/statistics.md#printer-telemetry-series-api) now report half fan speed as 50%. Chamber temperature reaches the chart even when it comes from a chamber heater. The printer heading follows live pauses. Moonraker history sync keeps separate runs whose start times round to the same microsecond.
+- Deleting or dismissing a Pending Import no longer fails with `staging_cleanup_failed` on TrueNAS SCALE datasets whose NFSv4 ACL gives new folders group access. PrintStash now makes its private staging, scratch and compute folders owner-only itself instead of refusing them. [#836](https://github.com/xiao-villamor/PrintStash/issues/836)
+- **Uploads survive a lost connection.** Model and G-code uploads, one file or many, now wait when the connection drops or the server restarts, and then continue with the part that was in flight. Before, a short Wi-Fi drop failed the file and every file queued behind it. **Notifications** shows that the upload is waiting, and **Cancel upload** works meanwhile and for queued files. ZIP archives still start over. See [Interrupted connections](docs/artifact-uploads.md#interrupted-connections).
+- Cancelling an upload whose import had already started no longer deletes the file under that import.
+- In the **Library**, pressing **Done** while all matching items are being selected no longer brings the selection back afterwards, and opening another folder no longer leaves **Select all matching items** disabled.
+- **Library.** Filtering by print outcome or by similar Models no longer hangs when the library has thousands of Models and prints. The list, the filter counts and the folder tree answer about as fast as without the filter.
+- **Statistics → Rankings** and the **Never printed** panel load in libraries with more than 32,766 Models to list. They used to fail.
+- **Printer files.** If Moonraker, OctoPrint or PrusaLink returns an incomplete list or conflicting details for the same path, PrintStash keeps the last confirmed inventory and reports the sync failure. A confirmed empty list still clears missing files from the active list. Files with the same name in separate OctoPrint folders keep their distinct paths.
+- **Printer configuration.** If Moonraker returns an error or a malformed configuration document, PrintStash reports a failed read without displaying a partial configuration.
+- The printer monitor now marks an invalid initial status as offline and retries before showing new readings.
+- **Vault audits.** Repairing a missing recommendation now keeps the Revision you chose after the scan. If the repair cannot be recorded, the choice stays unchanged and you can retry the finding.
+- Choosing a Revision while someone deletes it now leaves a surviving G-code Revision recommended. If the deletion finishes first, the edit reports that the file is gone.
+- Similar Models ignores a cached vector when its Artifact has moved to another Model.
+- Sliced 3MF imports keep the other plate details when the estimated print time rounds beyond the supported range.
+- **Admin Trash.** Deleting the recommended Revision promotes the newest remaining one. Restoring a Revision keeps your current choice, even if the restored file was once recommended. Restoring the only Revision recommends it automatically.
+- **Revisions.** Saving a label, status or note with **Keep current recommendation** preserves the recommended G-code, even if someone chose a different Revision while the editor was open.
+- **Visual search.** Indexing now skips work that another worker has taken over and checks for removed or replaced meshes before preparing the encoder.
+- **Sharing a Model.** If the list of links fails to load, you can retry it in the dialog. A link you just created stays available to copy during the retry. Revoking that link or switching accounts clears it.
+- **Natural language filters.** If you withdraw consent or an administrator disables the feature while a search is waiting to start, PrintStash keeps the original query local.
+- **Shared links.** When two people open a link at the same time, both visits now count. Links and Model captures with identical timestamps appear in a consistent order, newest entry first.
+- **Similar Models** now checks the parts of each file pair even when other files on the same two Models are identical. Run detection again to check pairs skipped by earlier versions.
+- **Bambu LAN** keeps recording a print when the printer sends an invalid plate number, layer number or nozzle diameter. A new print no longer inherits the previous print's counters.
+- **Print history** uses the reported print duration when the total duration is invalid. Looking up an identified print in a long history now uses its run ID first.
+- When Moonraker identifies a print just after you cancel it, the run identity and filament usage are saved together. After a reconnect, a later start of the same file stays separate from the cancelled print.
+- On SQLite, rolling back a search index update now restores the index entries and their progress together, including interrupted rebuilds and cleanup.
+- If the GPU runs out of memory while preparing or resizing a preview, the next attempt rebuilds any missing textures and buffers. Incomplete frames stay out of the preview cache.
+- Printers with the same name now keep a consistent order. The printer dashboard counts active jobs in the database without loading the complete job history.
+- Restoring a local backup now preserves archive and cache receipt times without relying on Python’s deprecated SQLite date adapter.
+
+- **Printer service history.** Maintenance totals now count each displayed printer once, even when its service windows overlap. A retired printer no longer inflates the total. Equal timestamps have a stable order in the maintenance log and schedule.
+- **Service dates and manual prints.** New and edited maintenance records and newly logged prints keep the correct instant when the submitted time includes a UTC offset. Older records stay unchanged because their original offsets were lost. A maintenance category or note must contain more than whitespace.
+- **Document names.** Creating or renaming a Markdown document with only whitespace now returns 422. A rejected edit leaves the name and body intact.
+- **Collection moves.** A destination made of slashes and spaces is rejected before any changes are saved, both for individual Models and for batch moves. An empty destination still moves Models to the root.
+- **API clients.** OpenAPI describes validation errors, including the reduced details returned by sensitive settings, and conflicts when creating a print batch.
+- **Resumable uploads.** Cancelling an upload during finalization or ingestion now returns a conflict and leaves the staged files available to the active operation.
+- **Saved views** reject names made entirely of spaces. A rejected rename leaves the original name and filters intact.
+- **API timestamps.** Responses for Models, printers, jobs, saved views, resumable uploads and other resources now include the UTC offset on stored timestamps. Clients can read the original instant in any time zone.
+- **Printer history** now records chamber temperatures reported by Bambu LAN and Elegoo Centauri printers, including 0 °C. Earlier gaps remain empty.
+- **Printer progress.** Missing or invalid progress from Bambu LAN, Elegoo Centauri, OctoPrint and PrusaLink leaves a gap in history. An unreadable OctoPrint percentage no longer interrupts readings from other printers.
+- **Documents.** The list now shows the correct time since your last edit in any time zone, even when an older server omits the UTC offset.
+- When you review a conflicting Model edit, an older reply can no longer replace a newer version. A tag created after you close the editor no longer appears in a new draft.
+- Building the images from a checkout works again. `docker buildx bake` builds the single container, and [deployment](docs/deployment.md#images-from-a-fork-or-a-local-build) shows how to build every image for your own registry.
+- **Statistics → Time series** keeps days without prints on the axis, so the chart runs to the end of the chosen range.
+- The **Library** panel on Home draws the columns of earlier weeks, which were invisible.
+- **Backups** no longer offers your own backups as unknown files when the data folder is a relative path or a symbolic link.
+- **Run history**, notification deliveries, similar-model runs, file checks and storage measurements show your local time. They showed the server's UTC time as if it were yours.
+- Browser extension: double-clicking **Import** no longer cancels the import. **Cancel import** takes that button's place, and the second click used to land on it.
+- Browser extension: the highlight around **Import** and the other buttons is no longer cut off at the edge of the panel.
+- Browser extension: the review shows the whole **Collection** field above **Import** instead of cutting it in half. The rest of a longer form fades out at the edge.
+- Browser extension: when a site's files can't be read, the message points to **Choose file** in the same panel instead of Pending Imports.
+- Browser extension: popular MakerWorld designs import. The extension used to refuse a listing over 512 KB or with more than 64 profiles, and one with "<" in a profile title.
+- Browser extension: a MakerWorld profile titled "Grip v2.1" or "P1/X1 plate" keeps its name and downloads as a 3MF file. It used to lose its extension, or be saved under a number.
+- Browser extension: a design MakerWorld shows translated is saved with the title and profile names you see on the page, not the original ones.
+- Browser extension: when MakerWorld wants to check that you are human, the message says so. It used to say the download was not authorized.
+- Browser extension: MakerWorld imports keep the design's description, with its assembly and printing notes, like the other sites do.
+- 3MF project settings are read from MakerWorld files with a long description, or with attached pictures whose names differ only in capitals. PrintStash used to refuse them. Files already in your library are read again in the background after the update.
+- Browser extension: the list of print profiles leads with the printer and shows the print time in hours and minutes.
+- A model imported from a MakerWorld or Creality Cloud print profile takes the page's title instead of the profile's settings, such as "0.2mm layer, 3 walls". When you import several profiles, each adds its own name to the title. Models already in your library keep their names.
+- Browser extension: opening the panel no longer flashes the connection form or a form that disappears once PrintStash says it already has the model. Reviewing the files no longer moves the fields below them, and **Escape** on the files or images page returns to the summary instead of closing the panel.
+- **Creality Print plates.** Projects for printers such as the SPARKX i7, K1 and K2 can now show each plate when Creality Print saved them with wider spacing between plates. PrintStash used to mark those plates as not verified, or cut off part of the model on the lower rows. Files already in your library are read again in the background after the update.
+- **3MF plates.** Projects from Bambu Studio, OrcaSlicer and Creality Print whose objects stand away from their own origin or hang over a plate's edge now offer their plates. When PrintStash cannot confirm what is on each plate, it shows the slicer's saved previews as not verified and says what to check, instead of a generic failure. Unreadable plate or project data no longer offers a retry that cannot succeed. Existing 3MF files are read again in the background after the update, and their plates return as each one finishes. ([#901](https://github.com/xiao-villamor/PrintStash/issues/901))
+- **Moonraker printers.** Changing the active spool no longer marks a running print as failed or sends a failure notification. PrintStash now waits for the printer to report that it is idle; spool, temperature and history updates alone cannot end a print. ([#867](https://github.com/xiao-villamor/PrintStash/issues/867))
+- **Similar Models.** Opening the matches of a Model no longer fails after an update while an analysis started by the previous version is still pending.
+- **Elegoo Centauri Carbon and Carbon 2.** A lost start reply now keeps the printer reserved even after it becomes idle. Check the printer and resolve the outcome before retrying. This prevents a second start after a lost acknowledgement.
+- **OctoPrint and PrusaLink.** If the printer may have received a start command but its reply is lost, redirected or unreadable, PrintStash now keeps the printer reserved. Check the printer before resolving the outcome in the queue. Retrying an earlier transport failure could start the same print again.
+- **Trash.** Restoring a Model or document whose collection was deleted in the meantime now returns it to the library root, also when the same file is uploaded or imported again. Previously, it stayed attached to the deleted collection, and that collection could no longer be purged.
+- **Fleet queue.** When a printer goes idle and its running print has disappeared, the next queued job is now checked at once. Previously, it could wait up to 30 seconds. The lost print stays failed, and held jobs stay on hold.
+- **Fleet queue.** A queued job no longer goes to a printer that was just sent a print directly and has not reported it yet. The printer counts as busy during the upload and for one minute after it accepts the start.
+- **Send to printer.** If a revision is deleted while PrintStash checks its file, the send now answers that the revision is no longer available. Nothing reaches the printer and no job is recorded. Previously, a permanent deletion at that moment ended in a server error.
+- **Fleet queue.** If the printer accepts a start but PrintStash cannot save the confirmation, the queue keeps the printer reserved and blocks retries until the outcome is resolved. Previously, retrying could start a second print.
+- **Backups.** New backups record the size and digest of their database, so a copy whose database was replaced is refused even where no receipt exists. Older backups stay valid. Verification also refuses telemetry that a restore could not read, and no longer leaves temporary database files behind.
+- Vault cleanup now leaves pending remote backup deletions for the backup service to retry. Previously, cleanup could block a retry by checking the backup against the Vault’s storage provider.
+- Vault audits list remote backup deletions that 0.15.0 to 0.17.1 stopped by mistake. An administrator can retry each one; PrintStash shows which copy it is, deletes only the exact version it can still prove, and keeps it if another backup may use it. [Recover a stopped deletion](docs/disaster-recovery.md#backup-deletions-stopped-by-an-earlier-release)
+- **Recreate all images** in Settings stops submitting requests when the account changes. Late notifications stay out of the next session. Background work refreshes even if the server accepts the angle views and then rejects the thumbnail request.
+- **Tags.** Deleting a tag now needs edit access to everything that uses it, including items in Trash, or an administrator. Creating one needs edit access to at least one collection. Previously, any signed-in account could delete a tag from the whole library. The page says why a tag was refused.
+- **Collection tags.** The first click after adding a tag to a collection is no longer lost. The hint of the **New tag** field now stands beside it, and leaving the empty field no longer moves the page under the pointer.
+- **Model tags.** A Model page now lists only its saved tags. If adding or removing a tag was refused or could not be confirmed, the page names the unsaved change and offers **Retry** and **Use saved tags**. Previously, it showed the change as if it had been saved until the page was loaded again.
+- **Similar Models.** On SQLite, a decision about two similar Models by anyone but an administrator is now saved with its record and confirmed. Previously it was saved but answered that the Models had changed.
+- **Multipart models.** A part that lists a Model with a zero or negative number is refused as an invalid request instead of ending in a server error.
+- **Start a print.** When the start of a file stored only on the printer is refused because of its filament assignment, PrintStash no longer leaves an empty placeholder Model and file behind.
+- **API description.** The published OpenAPI document now states the real answers of permanently deleting an item as an administrator (204) and of the single sign-on redirects (302).
+- Rotating a phone while the library is still scrolling keeps the focused card on screen.
+- A swipe over a 3D preview scrolls the page while the model is still loading. Previously the preview captured the swipe until it finished.
+- **Backups.** Restoring on a server that does not have the encryption key of the backup no longer leaves a server that cannot start. Library data and the files in the backup come back, and PrintStash lists the credentials to enter again. With or without the key, a restore no longer sends secrets from environment variables to an address that only the backup names: the service stays disconnected and is in the list. Settings now says how to keep the key.
+- Destructive confirmation buttons are high-contrast again in both themes, including on hover.
+- Backup verification, upload, adoption and restore now refuse the same damaged archives. A wrong checksum, a cut-off end or extra data after the archive used to pass, and some damage stopped a Vault audit before it reached the remaining backups.
+- Uploading a damaged backup, or one from an installation that keeps its files somewhere else, now explains why it was refused instead of showing an error code.
+- A backup that changed after PrintStash took ownership of it now fails verification, and its last verified time stays at the last good check.
+- Backup archives that contain printer telemetry can now be uploaded.
+- **Fleet queue.** If the reply to **Add to queue** is lost, choosing it again no longer adds the job or the batch twice. `POST /api/v1/fleet/batches` accepts an `Idempotency-Key`, like the single job.
+- **Library tree.** Renaming, moving, deleting, restoring or importing a Model from any page now updates the tree at once, also in other open tabs. Before, it could keep the old name or a deleted Model until you reloaded the page.
+- If the reply to a change of a Model's name, description, tags, collection or favorite is lost, the page now shows what PrintStash stored and says that the save was not confirmed. Before, it kept the old values until you reloaded it.
+- **Documents.** Adding, editing or deleting a document now also updates its lists in other open tabs, and a change whose reply is lost shows what PrintStash stored.
+- **Local HTTP installations.** Confirming a physical build result and comparing similar Models relied on a browser feature that is missing when PrintStash is opened over plain HTTP by its network address. They no longer need it.
+- Backup verification now flags incomplete storage metadata, duplicate destination keys and undeclared files before recovery. Restore now also rejects version 3 entries missing `provider` and version 2 manifests missing `file_count`. PrintStash still reads numeric and text version numbers.
+- **WebDAV.** Concurrent uploads from the same PrintStash installation now take turns publishing to the same destination. The second upload reports a conflict when the first one succeeds.
+- **Browser extension.** A paired browser can send a downloaded file to PrintStash again. On installations that use SQLite, the default, the upload failed with a server error in 0.14.0 to 0.17.1.
+- **Vault audits.** Repairing the missing metadata of a file in an external library works again on installations that use SQLite. In 0.15.0 to 0.17.1 the repair failed with a server error after holding up other changes for 30 seconds.
+- **Local storage.** Cleanup and replacement now check file contents even when a rewrite leaves the size and timestamp unchanged. Older files without a recorded content hash are kept if ownership cannot be verified.
+- **Collections.** Two people editing the same Collection no longer overwrite each other. If its name, description or tags changed after you started editing, PrintStash refuses the save, keeps your draft and lets you review the latest version first. API clients can send the Collection's `ETag` as `If-Match`; requests without it still work as before.
+- **Emergency stop.** The printer page now always sends a stop you confirm, also when it has lost its live connection. If the stop is not confirmed within ten seconds, the error stays open until you close it or choose **Retry**. Previously, the stop could be dropped without a word. When the connection is lost, controls that depend on the state of the printer are withheld until it reports again.
+- **Printer files.** Starting a known upload now checks its linked Revision even when the request omits the Revision ID. A conflicting ID can no longer attribute the print to another Revision.
+- **Moonraker.** When the printer may have received a start command but its reply was lost or the server returned an error, PrintStash keeps the printer reserved until the outcome is known. This also protects jobs without a verified spool selection.
+- **Library.** If the browser saved a collection path with invalid Unicode, the PrintStash logo now opens the Library root and keeps your last tab.
+- **3D viewer.** If you close or replace the preview while a screenshot is being encoded, PrintStash now discards the old image.
+- **Preview G-code** no longer shows an old toolpath when you switch Revisions and quickly return. A change to processing settings also cancels pending work before the viewer reloads.
+- Restoring a backup no longer starts prints that may already have finished. Queued jobs come back on hold until an operator chooses **Release**, and an upload the backup caught halfway asks for its outcome. [The restored print queue](docs/disaster-recovery.md#the-restored-print-queue-is-held)
+- If PrintStash stops during a restore, or the disk fills up, you can now repeat the restore of the same backup once it runs again or has room. If a full disk stopped it before its first file, another backup works too. Previously the installation could stay in restore maintenance and refuse every retry. A recovery record with damaged contents still needs manual attention. [Restore from a backup](docs/disaster-recovery.md#restore-from-a-backup)
+- **Installations from source.** With an older SQLite, such as 3.45 or 3.46, a new installation no longer risks a **Home** page that reads every failed print. The order in which the database indexes were created decided it, and that order is now always the same. The Docker images were not affected.
+- PrintStash now removes the temporary copy of the library that an interrupted restore left in the backup folder when it starts again.
+- Retrying an interrupted restore now removes the partial file the first attempt left in the library folder.
+- The audit log now records a restore as complete when only its recovery record was left to remove.
+- A restore can be finished when SQLite reported an error although the restored database was already in place, and PrintStash stopped before removing the restore record. Restores left that way by 0.17.1 or earlier can be finished too.
+- **Manage saved views** now opens the menu when you return to the Library from another page. Going back and forward leaves it closed.
+- **Library.** Opening a New collection link now focuses the name field and keeps the selected filters as the collection loads. Closing the dialog and returning through browser history leaves it closed.
+- Restoring a backup no longer brings back access that was taken away after it was made. Everyone signs in again, and API keys, paired browsers, MCP assistants and share links survive only if they still worked just before the restore. On a new installation they all have to be created again. [Everyone signs in again](docs/disaster-recovery.md#everyone-signs-in-again) lists what to review.
+- **Print queue.** When a printer repeats the result of an earlier print of the same file, the job you just sent stays open and keeps its printer reserved. PrintStash now asks the printer for its last print before each start. Moonraker, Bambu, PrusaLink and Elegoo Centauri identify that print, so a wrong printer clock does not matter. OctoPrint only gives its state and file name, so PrintStash ignores a repeated result only until OctoPrint accepts the start.
+- **Multipart models.** Any part of a set can now be removed. Before, removing a part that was not the last one, or merging it into an earlier part, ended in a server error and saved nothing.
+- **Documents.** If the reply to saving a new document is lost, saving it again no longer creates a second one. `POST /api/v1/documents` accepts an `Idempotency-Key`, like the print queue.
+- **Print history.** A print whose start reply was lost is no longer also recorded as a print started outside PrintStash, so it counts once. A result that follows a job you closed by hand is now recorded.
+- **Printer history sync.** Importing an earlier print of the same file no longer completes a job whose start has no answer yet or frees its printer. A Moonraker print with a verified spool now gets its outcome when the printer's clock is wrong, and a clock ahead of the print no longer stops the history of that printer from being read.
+- **Resolve in the print queue.** A job whose start the printer has not answered can no longer be closed by hand, because that let a second print go to the same printer. The message says what to do: check the printer and, if no answer arrives within 30 minutes, use **Resolve print outcome** in **Recent**. An administrator can close a job whose printer was deleted through the API.
+- **Long uploads to a printer.** An upload that outlives its 30-minute reservation and then fails no longer closes the retry you started in the meantime.
+- **HTTPS reverse proxies.** PrintStash now recognises an HTTPS visit when a chain of proxies sends `X-Forwarded-Proto: https, http`, and on image searches. Unknown values fall back to the scheme of the direct connection.
+- Revoking access while PrintStash checks a printer or uploads a file now stops the next command even without a verified spool selection. Files already uploaded remain in the printer inventory.
+- Moving a Revision to the trash during a printer status check now stops the pending upload or start. If the printer has already accepted the file, PrintStash keeps it in the printer inventory and checks the Revision again before starting the print.
+- PrintStash now refuses to start a file on the printer when the selected library Revision is already in the trash.
+- **Prepare print** keeps your chosen Revision, plate and printer when the library refreshes. If the Revision disappears, you must choose another before sending or queueing the job.
+- Sending a Revision already in the trash now stops before contacting the printer, even when the Model is still active and the Revision’s bytes remain in storage.
+- The G-code preview now reports a loading error if the parser sends an unreadable reply, so the preview can leave the loading state.
+- The OpenAPI document now describes the public Model and file fields returned by `GET /api/v1/share/{token}`, including when the compact mesh URL can be omitted.
+- OpenAPI now describes the Similar Models candidate list and detail responses, including the alignment matrix and how a missing source appears in a comparison.
+- Importing a Printables ZIP through the browser extension keeps its STL files together on one Model with a shared publication gallery. Each STL remains available to download.
+- **Starting a print.** A start no longer replaces a print that is paused on a Moonraker printer, and Elegoo printers get the same protection. On OctoPrint and PrusaLink, which refuse such a start themselves, the job no longer fails. **Send now** and **Files** say why the start is not offered, and queued jobs wait for the current print and show the reason. A Moonraker or Elegoo printer that does not answer receives no start. PrusaLink printers that need attention and Elegoo printers that are preparing a print also count as busy. See [Starting while a print is running or paused](docs/provider-support.md#starting-while-a-print-is-running-or-paused).
+- Photos saved by the browser extension appear again on Model cards, in the expanded gallery and in the inspector’s Images tab.
+- **Phones and tablets** keep navigation, search and page actions within reach, even in landscape or with the library tree open. Home, model details, printer history and reports adapt to the space available. On phones, **Home** is first in the bottom bar, **Search** is available from the top bar and administrators can open **Materials** from **More**.
+- **3D and G-code previews** load when the bundled stylesheet uses shorthand colours. On shared models, long filenames sit below the preview so you can still rotate the model and switch layers.
+- **Upgrades from v0.12.** **Home** now says when new uploads are blocked because a storage folder is waiting for confirmation, links administrators to **Settings → Storage**, and asks for the restart afterwards. A refused upload names the storage as the cause. Previously, Home said nothing needed attention and the upload failed with an internal code.
+- **Print history.** Permanently deleting a finished print's file, or removing the print from history, while the printer still shows it as complete no longer brings the print back or stops PrintStash from following that printer for up to five minutes. Reading a printer's own history no longer gets stuck on such a print, so later prints are recorded.
+- **Moonraker queue.** When the printer turns out to be running a different print from the one PrintStash sent, the sent print now always returns to waiting for its start. In some cases it stayed shown as printing.
+- **Cancelling a print.** A print you cancel in PrintStash now keeps the filament and the time it had used, and its cost follows them. Previously PrintStash closed the print before the printer reported them. No spool is charged for a cancelled print, as before.
+- **Known good.** A print sent from the Library that ends well now marks its revision even when PrintStash learns the end from the printer's history, for example because the reply to the start was lost. An open Model page shows the mark without being loaded again. A print that PrintStash did not send no longer marks a revision when it is read from the printer's history. Revisions marked that way before keep their mark.
+- **Moonraker.** Starting the same file again at the printer no longer records the new print as completed, with the time of the one before it, while it is still running. Each print keeps its own outcome, time and filament.
+- **Require operator release.** The next queued print now also waits for the bed release when you resolve an uncertain start as **Printed**, when PrintStash learns from the printer's history that a print finished, when a running print vanishes, for example after a power cut, and when a print fails or is cancelled. Retrying a print waits for the release too. Previously the next print could start on a bed that was still occupied.
+- **Statistics** keeps the cost report period separate from the dashboard date range. You can open the affected records from the cost checklist and tap a failure day or an hourly utilization cell to see the details.
+- **Library export.** The archive of a library can now be imported when a Model has only some of the files of its source page, for example because you did not import them all or moved one to Trash. Previously, the import refused the whole archive. Libraries with resin print files (`.ctb`, `.goo`) can be imported too. If you keep an archive as a backup, export it again.
+- **Library import.** Importing a library archive on SQLite no longer fails with "database is locked" when it brings several source images, or a source image together with print history. If an earlier import stopped this way, import the same archive again to complete the library.
+- **Source images.** If a source image failed while it was being saved, you can now import the archive again or upload a new cover. Previously, every new attempt could be refused.
+- **Library import.** Importing an archive again no longer stops halfway when one of its captured files is in Trash or already belongs to another Model. The file is imported, and the source record you already have stays where it is.
+- **Library import.** Importing an archive whose Model is in Trash restores that Model, as uploading the same file does. It keeps your name, description and collection, and takes the source images and part options from the archive. Previously, the import stopped halfway.
+- **Library import.** An archive in which one Model has the same page captured twice, with and without its item number, no longer stops at the source images. The two sources become one and keep their images.
+- **Uploads.** An upload that fails, for example because the disk is full, no longer leaves a Model without files in the library.
+- **Interrupted uploads.** An upload or import whose server stopped just as its file entered the library now finishes after the restart. Before, it could fail for good and leave a Model without files.
+- **Previews and metadata.** If the server stops while it is producing a preview or reading a file, it now finishes that work as soon as it starts again. Before, the Model page could say it was still preparing them for an hour.
+- **Background work.** Work that a stopped server was starting no longer waits several minutes, or without end, to run after the restart.
+- **Print settings.** While a new G-code file is still being read, the Model page says so instead of saying that its settings are not in the file.
+- **Library import.** An archive from an old release no longer replaces the parts of a multipart model you made yourself under the name PrintStash reserves for imported parts. The imported parts get their own multipart model.
+- A collection tree that cannot load says so in one quiet line inside the tree, followed by a **Retry** link that shows a spinner while it runs.
+- Materials opens immediately after first-run account creation without requiring an account verification retry.
+- Choosing a cover from **Edit Model details** and then pressing **Save changes** saves the draft instead of reporting that the Model changed elsewhere. The drawer now says that a cover change is saved right away. An edit made by someone else before the cover change is still reported. [#816](https://github.com/xiao-villamor/PrintStash/issues/816)
+- Collections whose different names share a URL segment, such as Cyrillic or Chinese names, can be created, renamed and moved beside each other. This includes a typed path such as `Workshop/工具`. Creating a collection no longer restores a trashed collection with a different name, and moving a collection keeps its URL when it is free. Imports, model edits and uploads that name a collection by path find it by name or by URL segment, so they no longer file a model into a different collection that shares the segment. [#785](https://github.com/xiao-villamor/PrintStash/issues/785)
+- Renaming or moving a collection onto a name or path that a trashed collection still holds, directly or through one of its subfolders, is refused with an explanation instead of failing with a server error, and nothing changes. Renaming and moving folders, alone or several at once, now say why the server refused them. [#809](https://github.com/xiao-villamor/PrintStash/issues/809)
+- Deleted collections appear in **Trash** for the people who administer them, with **Restore** and **Delete**. Restoring brings back the subfolders deleted with it. A restore is refused while its parent folder is in Trash or a folder beside it has the same name. Permanently deleting a collection no longer fails with a server error when a dismissed or finished Pending Import targeted it. While an active import, a model, a document or an External Library still uses the collection, the deletion is refused and says why. Automatic cleanup skips such a collection instead of stopping. Deleting a folder no longer strands its documents where no list shows them: a plain delete is refused while the folder holds a document, and deleting a folder with its contents moves its documents to Trash along with its models. [#815](https://github.com/xiao-villamor/PrintStash/issues/815)
+- Connecting an MCP client such as Claude Code now reaches the sign-in and consent pages in a browser that has opened PrintStash before. Pages the server redirects or answers with an error now appear as sent instead of as "Page not found". [#810](https://github.com/xiao-villamor/PrintStash/issues/810)
+- With the bundled frontend image, one click on **Allow access** now returns MCP clients that sign in on `localhost`, such as Claude Code and Codex, to the client. Previously the browser blocked the redirect and a second click reported an expired request. [#812](https://github.com/xiao-villamor/PrintStash/issues/812)
+- On a phone-width screen, a long translated action in a Settings card, such as the French backup actions, wraps inside the card instead of spilling past its edge.
+- The printer page reconnects its live updates after the server was briefly unreachable, instead of staying on **Reconnecting…**.
+- After a restart, PrintStash reuses printer readings it already saved. Missed intervals stay empty so a later reading cannot appear at the wrong time.
+- Signing in and out in Chrome on Android no longer waits about a minute. The browser keeps library thumbnails for a day for each account, so the next person on a shared browser never sees your pictures and removed access takes effect within a day.
+- The browser extension follows the selected print profile when you switch profiles on a model page. It asks you to choose if the requested file is unavailable.
+- The extension finds additional print settings on Creality Cloud, recognizes Cults links with underscores and lists printable files alongside source projects on Thingiverse and MyMiniFactory.
+- The extension recognizes translated Cults pages, keeps the displayed title and finds earlier imports across languages. For a Cults model that requires manual attachment, you can choose which photos to include.
+- Thangs models with a display title for the part now show the original filename. The image picker excludes unrelated photos on Thangs, includes more photos from Cults and Creality Cloud and removes duplicate sizes on MyMiniFactory.
+- Attaching a downloaded file after an automatic download fails keeps the selected photos and cover. Collection suggestions stay visible above the action button.
+- Declining photo access keeps your attached file and photo selections ready to retry. The extension points to the available action when a browser permission is missing.
+- Enabling the panel for one site now works when Chrome closes the popup to ask for permission. Model titles keep words such as “Support Free” and omit marketplace slogans.
+- The extension shows which model needs review and opens its existing Pending Import. Changing **Review before importing** updates other open panels.
+- When you import from the toolbar or a separate window, an open panel for the same model shows the result. **Import again** starts a fresh review.
+- Returning to a model page after finishing a review in PrintStash refreshes the panel and its open history.
+- Browser extension: moving to another model without reloading the page opens a fresh panel. The panel used to keep the previous model, and an attached file was saved under it.
+- Browser extension: files the server received are no longer discarded when its reply gets lost.
+- Replacing or removing the browser extension's connection clears its local history and stops other windows from using the old connection. Reopening a model's panel picks up the new connection.
+- The browser extension can list up to 5,000 files on a Printables publication, 100 at a time. You can choose up to 64 files or use a ZIP when available. Above 500 files the extension asks you to check the server's archive limit before choosing the ZIP.
+- Browser extension: the cross on the page button is centred.
+- Browser extension: when the server is down or silent, the popup stops after 10 seconds and offers **Try again** instead of loading for minutes.
+- Browser extension: **Stop waiting** during an import no longer reports it as cancelled, and a server that never answers no longer leaves **Import** disabled.
+- **Moonraker spool numbers.** A reported number can refer to a different Spoolman server. PrintStash now shows it as an unverified reference in printer details, Activity and Queue again. Material checks and automatic routing no longer infer a physical spool from that number.
+- **Printer feeds.** Changing one feed preserves other tool assignments and manual records hidden by a current printer report. An unchanged heartbeat no longer interrupts edits. PrintStash still warns you about concurrent edits and changes reported by the printer. Switching Spoolman servers preserves recorded spool details even when the new server reuses a number.
+- On Linux, PrintStash no longer rejects a mesh job at startup when the first memory reading belongs to the parent process.
+- **Spoolman consumption.** PrintStash now checks the individual Moonraker printer before deducting material. A missing setting or a timeout can no longer authorize a second deduction. Administrators can check tracking under **Materials & maintenance** and reconcile uncertain records in **Settings → Spoolman**. The old force override no longer applies. [Configuration and recovery](docs/provider-support.md#spoolman-consumption)
+- Statistics now averages filament cost over completed prints with a recorded cost in both the Overview and the printer table. Dashboard panels label filament costs explicitly and distinguish missing costs from zero.
+- Printer telemetry shows the time covered in each chart interval when you zoom in or change the sampling rate.
+- A Bambu start uses fresh printer status, refuses to start while slicing, and avoids replaying a start if the MQTT connection drops. The queue keeps an uncertain start visible for operator resolution.
+- 3MF conversions identify the slicer that saved a project and refuse conflicting signatures. Review what the target slicer may change before downloading a conversion or opening it in a slicer.
+- Multipart Model details are beside the parts list when the editor has room, and long part lists stay within the editor's scroll area. ([#784](https://github.com/xiao-villamor/PrintStash/issues/784))
+- Tag suggestions include Multipart Models in their counts, and searching for a Multipart Model's tag finds the set. ([#783](https://github.com/xiao-villamor/PrintStash/issues/783))
+- **Storage migration.** Trying to recover a migration that does not exist, or while files are still being read, no longer leaves the library read-only.
+- **Spoolman.** An address with an invalid port is refused before it is saved. If one was already saved, you can open the settings and correct it.
+- A printer address with an invalid port now shows as a printer connection error instead of a server error. A print whose request could not be sent is no longer held as an unknown outcome.
+- **Maintenance.** You can change only the start or the end of a maintenance window. Clearing the date, category or note of a maintenance record is refused with a clear reason.
+- Backup storage connections that hold no backups can be deleted on the lite image, which does not include OpenDAL.
+- **Collections.** A collection can no longer be created in or moved into one that is in the trash, which blocked emptying it. The same applies to new documents. Collection previews also work for deeply nested folders.
+- API requests with a number wider than 64 bits now get a 422 response instead of a server error.
+
+### Performance
+
+- **Print queue.** A queue with hundreds of waiting jobs stays responsive while active prints report progress. On SQLite, members with access to several printers load the queue faster when the print history is long.
+- **Long Pending Imports lists.** Typing a source URL or selecting a file no longer redraws every item in the list.
+- **Many user accounts.** Typing a new user's details or a replacement password no longer redraws the whole list of people.
+- **Comparing Revisions.** Print results for the compared files use less memory when a Model has thousands of prints.
+- **Large G-code previews.** PrintStash sends plain-text G-code to the viewer in small chunks, so a slow connection no longer keeps the whole file in memory.
+- **Design Versions.** Comparing meshes is faster on flat faces and uses fewer temporary objects when splitting long edges. The bundled proxy compresses long design histories for faster downloads. Activating a version with many Revisions uses less memory to choose its thumbnail. Importing a portable archive checks long histories faster.
+- **Library filters.** Administrators can find Models with a rare Revision status faster when filtering the whole Library by that status alone.
+- **G-code preview.** When you select an earlier layer, the viewer skips drawing extrusions above it. This saves the most work near the start of a large print.
+- **Trash.** Creating a preview is faster when many Models have expired. PrintStash counts every eligible item but checks file sizes and storage keys only for Models it reaches while filling the batch. It also uses less memory, because it no longer loads every expired Model.
+- **Filters with thousands of tags.** Opening Tags in the Library filter picker, searching it and clearing the search no longer freeze the page. The picker draws only the values around the visible part of a long list. Every tag is still there when you scroll or use the keyboard. The browser's own page search finds only the drawn values, so use the picker's search box. The list loads when you point to **Filters**, focus it or open it, so the Library itself has less to download. On a phone, a category now starts at its first value after you scroll down to reach it.
+- **Library cards.** Cards that show G-code read their revision and print results together, in one request for the cards that come into view instead of two for every card. The print results on a card now count every print of its revision; before, they missed prints older than the Model's 50 most recent ones and could say **Not printed yet**. An open Library also shows a print that just ended without a reload.
+- **Tagging, moving and deleting many Models.** A bulk edit is now written as one set instead of Model by Model, so a selection of 500 saves in well under a second and other saves wait much less behind it. Deleting or restoring a folder with thousands of Models is several times faster. A Model that someone else changed in the meantime is still reported on its own and left as it was.
+- **Sliced 3MF files.** PrintStash uses less memory when reading plate metadata or sending a plate to a printer. It copies the selected G-code to a temporary file in small chunks and releases the memory before the transfer starts.
+- **Pending Imports.** The navigation badge now requests just the total from `GET /api/v1/inbox/count` every 30 seconds. This saves bandwidth on large queues.
+- **Undo after deleting many Models.** Undo now restores the whole selection at once instead of one Model at a time, so 200 Models come back in about the time it took to delete them. A Model that cannot be restored no longer holds back the display of the others. The API has the same operation as `POST /api/v1/models/batch/restore`.
+- **One-word searches.** Searching for a single word of five letters or more no longer checks every Model you can open before looking at the word, so results in a large library arrive several times sooner. Near spellings are now found even when thousands of other words start the same way. Every search also loads the names on a results page together instead of one by one.
+- **Storage inventory.** Opening Settings > Storage, the hourly storage sample and the start of a backup use about a tenth of the processor time for the inventory. With 20,000 files that is 3 seconds instead of 33. The figures are the same.
+- **Costs after a print.** Finishing a print, issuing a receipt, closing a lot, updating a shipment or compacting a power meter now updates only that record in the analytics database. Before, each one read every receipt, lot, shipment and meter total again, which kept background work busy for seconds in a large workshop. The first start after the update reads everything once.
+- **Vault audits.** Quick and Full audits start checking files sooner in large libraries, especially when many Models are in the Trash.
+- **Statistics rankings in large libraries.** **Most printed Models** and **Top collections** read the first rows instead of every Model and collection, and totals and shares still count all of them. Sorting by another column asks the server for that order when the library has more than 50 rows. Scripts can do the same with [`limit`](docs/statistics.md).
+- **Background Jobs.** With a long Job history, SQLite can now check for duplicate work without reading finished Jobs of the same kind.
+- **Sending large files.** Sending a G-code file from an external library or remote storage no longer stops PrintStash for everyone while the file is read. The same applies when you queue a sliced 3MF.
+- **Printer history on a slow connection.** A printer's job history, the print queue, the fleet summary and the Models in the Library sidebar now travel compressed, about a tenth of their size or less. The Jobs list and **Background work** stay uncompressed, because an error there can quote a private address. [Which API responses are compressed](docs/adr/0022-compressed-api-reads.md)
+- **Large Library pages.** Opening the Library, a folder or the next page no longer reads and sorts every card first. With 100,000 Models on SQLite, pages in date order take about a tenth of the time, and scrolling is as fast at the end as at the start. On PostgreSQL the next page and filters such as **Untagged** are faster too. Sorting by name, cost or print results still reads every matching card. The one-time index update takes a few seconds and pauses writes on SQLite.
+- **Searches on PostgreSQL.** Searching for a common word no longer reads the whole library again for every match. In a library of a few thousand Models the results took several seconds, and in a very large one they did not arrive. They now take a fraction of a second with a few thousand Models and about a second with 100,000. Installations on SQLite were not affected.
+- **Tasks.** On SQLite, the task list loads faster for administrators with a long history of system Jobs.
+- **Printer telemetry and disk wear.** Saving a telemetry sample no longer rewrites megabytes of the analytics database. With one printer sampled every 30 seconds, PrintStash writes about 0.2 GB a day for telemetry instead of about 10 GB.
+- **Statistics after a restart.** PrintStash keeps the analytics database's write log short and folds a log left by an earlier run into the file the first time it opens. The first Home or Statistics read after a restart no longer waits several seconds while that log is replayed.
+- **ZIP imports.** PrintStash can unpack the next file while saving the current one. It still confirms each file in order and checks that there is space for both. Import workers skip redundant queue checks as they finish batches. Advanced Compose forwards both [batch limits](docs/deployment.md) to the API.
+- **Large libraries.** Saving a file looks up its storage key directly, even with a long history of deleted files. The one-time index update pauses writes on SQLite. On PostgreSQL, reads and writes to the two storage tables can wait for the update to finish.
+- **Local storage upgrades.** When checking an older library at startup, PrintStash now verifies large files in chunks to keep memory use low.
+- **Search indexing.** PrintStash uses less memory when turning SPLADE model output into weighted search terms, especially for longer documents.
+- **Model geometry.** The bundled CPU extension groups connected faces for volume measurements. Closed meshes need less work, and STL previews reuse measurements after checking that the vertices match. Large STL previews can go straight to WebP. The renderer adapts to the processor and also works on CPUs without AVX2.
+- **3MF imports.** The isolated geometry worker reuses the package check that admission already made while sizing its memory, instead of reading the 3MF's model parts again before lib3mf loads them. A package that changed since then, or that admission could not check with certainty, is checked again as before. The bundled CPU extension converts each mesh's coordinates and triangles into the scene in one pass, with less temporary memory.
+- **OBJ thumbnails.** The bundled CPU extension reads common OBJ files for thumbnails, including files with stored normals. The thumbnails, size and time limits and refusals are unchanged, and other OBJ syntax still uses the existing reader.
+- **Costs of past prints.** After an upgrade or a printer history import, PrintStash works out the costs of past prints in pages instead of queueing one background job per print. A thousand prints now take under a minute, and other maintenance runs between pages. Under **Background work**, cancelling or retrying one of these jobs applies to its whole page. A print that fails gets its own job with its own error.
+- **Background work on SQLite.** PrintStash spends less time checking which Jobs need to wait before running again when the Job history is long.
+- **Finished prints.** A printer that keeps showing its last print as complete no longer makes PrintStash read that printer's whole print history every five seconds. With tens of thousands of prints this held up everyone else's saves.
+- **External libraries.** Rescanning a folder in which nothing changed no longer reads the database once per file or per archive folder. With 2,000 files it needs about a twentieth of the processor time, so backups and other maintenance wait less.
+- **Printer history.** Recording readings updates only the affected time ranges. Idle printers need fewer background writes at the same sampling rate.
+- Large Library grids keep Model cards and thumbnails in place when the sidebar changes the column count. Scrolling and selecting more Models update fewer cards, and each card loads its menu on first use. Upload loads when you point to it, focus it or open it.
+- Library card images and previews read only the requested Models and their files. On SQLite they no longer check sliced-archive metadata across the whole catalog first, so card images stay fast as the library grows.
+- **3D preview.** The viewer spends less time checking large STL files before displaying them.
+- **Similar Models.** Scans reuse prepared geometry for fingerprints and views. The bundled CPU extension computes geometry hashes in small blocks, skips hidden faces when shading fingerprint views and speeds up surface comparisons. Existing fingerprints and review decisions remain valid.
+- **Model imports.** The bundled CPU extension speeds up STL volume checks and smooths thumbnail surfaces in small groups of neighboring faces. Measuring closed meshes skips unused mass calculations. CPU thumbnail rendering skips corner normals for hidden faces and uses less temporary memory when shading the final image.
+- A collapsed sidebar loads the collection tree when you first open it. Settings loads library totals only on Overview.
+- **Printer pictures.** The drawing shown for a printer without its own picture is 39 KB instead of 872 KB, and the browser keeps it. Before, Printers and each printer page downloaded it again on every visit.
+- Printer pages keep form fields and job history stable during temperature updates. Configuration and diagnostics load when you open their tabs.
+
+## 0.17.1
+
+### Added
+
+- German (**Deutsch**) and Simplified Chinese (**简体中文**) interface languages. Choose one from the workspace menu, the sign-in screen or Settings; the browser remembers it.
+- Browser extension: **Cancel import** stops a running import.
+- Browser extension: the in-page panel grows out of its button and closes along the same path, tabs and review steps fade in with the app's section timing, buttons respond to presses, gallery images fade in as they load, and the chosen gallery cover is marked **Cover** on its image. Reduced motion shows every change at once.
+
+### Fixed
+
+- A 3MF's plates appear without reloading the page when they are ready before the page starts listening for them.
+- Validation messages in Chinese show their reason instead of "This request could not be completed".
+- Cost and nozzle-diameter fields accept a decimal comma as well as a point.
+- Dates, sorting, similarity scores and file counts follow the app language instead of the browser language, and backup summaries use the singular for one file.
+- Switching language updates text already on screen: background tasks, upload progress, printer command results, form errors, queue names and job titles.
+- Settings tiles, storage location labels, drain reasons, Vault Audit findings, failure codes and screen-reader drag instructions are translated instead of staying in English.
+- Quickly changing language no longer leaves the page language or install manifest on an earlier choice, and the installed app caches every language's manifest.
+- Browser extension: Printables imports request download links with the visitor's Printables session, and a signed-out visit asks to sign in or attach a downloaded file instead of reporting that Printables changed its file response. ([#767](https://github.com/xiao-villamor/PrintStash/issues/767))
+- Attaching a downloaded file after a failed browser import, or importing the publication again, replaces the abandoned import instead of failing because a capture is already pending. ([#768](https://github.com/xiao-villamor/PrintStash/issues/768))
+- Browser extension: a large file on a slow connection is no longer cut off by a total time limit; a transfer stops only after 60 seconds without progress. Dropped connections and busy servers are retried, an expired provider link is requested again once, and an import that received no files is released when it fails. Thangs and Creality Cloud download hosts are requested with the marketplace's other hosts, so no second permission prompt appears mid-transfer.
+- Browser extension: recoverable uploads follow the PrintStash account, so reconnecting with a new API-key session resumes them.
+- Browser extension: on Linux, macOS and Firefox, **Choose file** and **Add cover image** in the toolbar popup open the import in a small PrintStash window, because the browser closes the popup when its file dialog opens and the chosen file was lost. The window keeps the attach step and the collection and tag suggestions.
+- Browser extension: Thingiverse imports keep every gallery image instead of one, and wait for the Files view on a slow page. A slow page reports a timeout instead of a block.
+- Importing a publication again into a Model that already has its gallery cover no longer fails with `storage_ownership_unverified` on storage without file identity (FUSE shares such as Unraid, NFS, SMB).
+- Importing a publication again with fewer images no longer keeps the earlier capture's extra images, so the gallery shows only the images you chose, each once.
+- Browser extension: Printables imports keep the gallery of newer publications, which store each image in its own folder, instead of showing **Gallery unavailable**.
+- Browser extension: when the server no longer knows this browser, for example after a reset or a fresh data directory, the popup asks to pair again as soon as it opens instead of showing **Connected** until **Import** fails.
+- Browser extension: a long import shows a progress bar for the whole selection and keeps naming the file in flight; the byte count no longer replaces the step. The bar clears while PrintStash imports the files.
+- Browser extension: the on-page **Import to PrintStash** button opens again on Cults3D, whose page stopped every click before it reached the button.
+- PrintStash no longer restarts in a loop on x86-64 CPUs older than Haswell, such as Sandy Bridge and Ivy Bridge Xeons. DuckDB 2.0 publishes its x86-64 builds for newer CPUs only, so the analytics projection crashed the whole process with `Illegal instruction`. The amd64 image now also carries a DuckDB build for any x86-64 CPU and uses it automatically on an older one. Analytics keeps working there, slightly slower than on a newer CPU. An installation that runs from source on such a CPU pauses analytics instead of crashing.
+- Discarding staged ZIP input from Notifications works again. The confirmation used to close the Notifications panel as it opened, which removed it before the input could be discarded.
+- The Preparing previews notification counts only the previews of the current run. An import used to show every preview in the library as if all of them were being generated again.
+
+## 0.17.0
+
+**Back up before upgrading.** This release migrates the application database,
+including the Statistics catalog, print failure categories and Library source
+settings. Stop all API and worker processes and restart them together on the
+same image. Printer telemetry now samples every 30 seconds by default, and
+PrintStash is now licensed under the Elastic License 2.0. See the
+[0.17.0 upgrade notes](UPGRADE.md#0170-notes).
+
+**Development builds with ClickHouse analytics require a telemetry backup before
+upgrading.** See the [DuckDB upgrade guide](UPGRADE.md#switching-from-clickhouse-to-duckdb).
+
+### Added
+
+- Statistics opens on a redesigned overview read from the analytics catalog: the period against the one before it, daily completed prints against the previous period, failure causes split by printer, and each printer against the fleet success rate. Members see the collections they can view. Without the analytics projection the previous overview remains.
+- Statistics Insights list the printers and Models with findings, most striking first and searchable, beside the selected one's findings. Each finding reads as a sentence with both sides' rates and counts, and the headline says how much more often the printer fails and against what. Failure causes say where each cause comes from instead of colouring a bar per printer, and every ranking and table can be sorted by any column, either way.
+- Insights flag a printer that fails more often than the rest of the fleet over the last 30 days, and headline the printer with that comparison. Fleet analytics fits the page at any width: utilization is a heatmap with a legend, and state history names its colours.
+- The Statistics overview is each user's own dashboard: it starts from the period summary, daily prints, failure causes and printers against the fleet, and can be rearranged like any dashboard or reset to the default.
+- Each user can build their own Statistics dashboards. Add panels from a gallery previewed with the selected period, then change what each one shows, how it groups and which printer it covers from its header, reorder panels by dragging and set their width. Dashboards are private to their owner and read the catalog with the viewer's permissions. Every catalog metric can be a panel, including library, fleet, accuracy and temperature measures, and any panel can be narrowed to a printer, collection or material its metric supports.
+- Statistics rankings read the analytics catalog, so they follow collection permissions and name Models, printers and collections as they are now. Catalog reports return those names alongside their rows.
+- Statistics rankings, time series, insights and printer history use the same framed panels as the overview. Rankings are sorted tables with each entry's share; time series show totals in each panel header and failures in red. Insights group by printer, so a printer that fails on every setting reads as one problem with its settings as evidence, with snooze, dismiss and feedback in a row menu. Printer history opens on a printer with its weakest G-code revisions first, its failure causes against the fleet, and its jobs listed below.
+- Add monthly print aggregates, bounded printer temperature series, editable telemetry retention, and projection health in embedded DuckDB.
+- Statistics now lets administrators inspect outcomes by printer and G-code revision, see frozen filament costs and their coverage, and open the jobs behind the totals.
+- Administrators can classify a failed print when recording it and correct the category from the Model or printer history. PrintStash recognizes supported Bambu filament runout codes and Klipper heater errors.
+- Printer Telemetry reads live and historical temperatures, heater targets, fan readings and state coverage. Share a selected range or open telemetry and its thermal summary from a print run.
+- Statistics includes local business time series, and Fleet analytics shows utilization and state history across printers.
+- The analytics API returns bounded printer and print telemetry with explicit coverage gaps, alongside local calendar series for print outcomes, success rates, cost and filament.
+- The analytics catalog measures printer utilization from recorded states and maintenance windows, with separate totals for known offline time and gaps in coverage.
+- An optional DuckDB command exports monthly print outcomes, filament usage, and recorded cost by printer.
+- Administrators can choose the supersampling of generated Model images (1×, 1.5× or 2×) in Settings → Previews to trade edge smoothness for render time.
+- Statistics surfaces print insights with sample counts, confidence intervals, daily charts for the exact print cohort and personal feedback. Administrators can confirm duration corrections and maintenance windows, subscribe to insights and see matching failure history before queueing.
+- Mounted Library sources are read-only by default. Adding and scanning a folder writes nothing into it, so it works on a `:ro` mount, and new revisions of its Models are saved to the vault; the revision dialog says so. Write-back into the folder is now a per-source switch in Settings. Sources enrolled by an earlier release keep write-back on.
+- A scan that finds many indexed files missing, on a mounted or remote source, now stops and lists them in Settings. Approve that exact number to remove them; files moved to another folder of the source keep their Model and history.
+- Archive imports open archives inside the uploaded archive, such as a ZIP of per-part RAR or 7z files, as folders of the review, up to three layers by default (`VAULT_MAX_ARCHIVE_LAYERS`). Their models import into collections named after each archive. An inner archive that is password-protected, damaged, nested too deep, over a limit or in an unsupported format is listed with its reason while the rest stays importable.
+- Library sources can list the ZIP, 7z, RAR and tar files they hold. Choose **List archives for download** for a source in Settings; each folder then shows its archives, which download straight from the source without being copied into the vault.
+- **Download an STL or 3MF as a compact 3MF.** The file's menu in a Model's Files tab offers *Download compact 3MF*: a geometry-only package in millimetres with one object per unique mesh and one build item per placement, without slicer settings, thumbnails or metadata. An STL usually shrinks to a fifth of its size (3DBenchy: 11.3 MB → 2.2 MB) and keeps its float32 coordinates exactly. The original is never changed. Scripts use `GET /api/v1/files/{id}/canonical-3mf`, which answers 202 while a background Job prepares the package. See [3MF capabilities](docs/3mf-capabilities.md#compact-3mf-downloads).
+- **Move projects between OrcaSlicer and Bambu Studio.** PrintStash now knows which slicer saved a 3MF project. *Open in slicer* converts an OrcaSlicer project before opening it in Bambu Studio, and a Bambu Studio project before opening it in OrcaSlicer; the file's menu also offers *Download for Bambu Studio* or *Download for OrcaSlicer*. The conversion keeps plates, profiles and settings, rewrites the settings the two slicers save differently (infill line widths, paint penetration layers, the vertical shell rule), and refuses sliced, signed or ambiguous projects with the reason. The original is never changed. See [3MF capabilities](docs/3mf-capabilities.md#converting-projects-between-orcaslicer-and-bambu-studio).
+- Library sources can index the models inside their archives, and inside the archives those hold, without extracting anything into the source. Choose **Index models inside archives** for a mounted or remote source in Settings; each archive and its folders become collections, and a model opens or downloads by extracting just that file on demand. Unchanged archives are not read again, moved archives keep their Artifacts, and parts that cannot be opened (password-protected, damaged, too deep, over a limit) are listed with their reason in the scan summary.
+- **Prints a printer finished while PrintStash was away still count.** Moonraker, OctoPrint and Elegoo Centauri printers are read for the runs in their own history when they come online, when one of their prints ends, and hourly. Each run PrintStash missed becomes an attempt, on its G-code revision when exactly one Library file has its name and unattributed otherwise; a run PrintStash saw start but not end takes the printer's outcome. The first read starts when the printer was added. See [Printer history](docs/provider-support.md#printer-history).
+- A run's production cost uses the energy the printer host measured, where a Moonraker power sensor records it, in place of the estimate from the printer's power rating.
+- **Import from printer** on a Model works for OctoPrint and Elegoo Centauri printers as well as Moonraker.
+- **Repeat a print with the spools it used.** Each print attempt records its planned spools, per G-code tool or for the whole print, apart from the spools the printer reported. Moonraker print-history import reads the `spool_ids` that Spoolman and other providers add to a run. A Model's Activity shows both, and **Queue again** is offered there as well as in printer Jobs, for failed and cancelled prints too. It starts from the previous plan, or from the one Spoolman spool the printer reported, and warns about a spool that is gone or not loaded. Scripts send a per-tool `spool_plan` when queueing, sending or logging a print, and read an attempt's spools from `GET /api/v1/fleet/queue/{job_id}/spools`. Existing prints keep their spool as a whole-print plan.
+
+### Changed
+
+- The default `docker-compose.yml` rotates the container's logs, keeping three files of 10 MB, so a long-running install no longer grows its log without limit. Docker applies it when the container is recreated (`docker compose up -d`).
+- Statistics catches up with a large print history several times faster. Each batch of prints passed its ids to the analytics database in a form that took ten times longer to read than the lookup itself.
+- Search indexing after a library scan does a fraction of the work. A scan indexed each Model once for every folder above it, because each folder it created asked for its whole contents to be indexed again; a new collection now indexes only itself. Each indexing page also reuses its prepared queries instead of building them again, which halves its cost when Models change one at a time.
+- An open Tasks panel downloads less while imports and scans run. `GET /api/v1/jobs` lists an archive, page or collection review manifest without its entries, files or members; `GET /api/v1/jobs/{job_id}` still returns the whole result. A library scan reports its progress once a second instead of four times.
+- **Printer telemetry is sampled every 30 seconds by default, instead of every 5.** The first-run wizard has a **Telemetry** step between Appearance and Review, and Settings → Maintenance → **Printer telemetry sampling**, to turn telemetry off or sample every 5, 15, 30 or 60 seconds (`VAULT_ANALYTICS_TELEMETRY_INTERVAL`). A longer interval stores a sixth of the readings and runs a sixth of the background Jobs; charts, coverage and thermal summaries account for the interval each reading was taken at, so earlier 5-second history reads as before. Without a printer that reports live status, sampling stops and only retention runs, hourly. See [UPGRADE.md](UPGRADE.md#printer-telemetry-interval).
+- **PrintStash is now licensed under the Elastic License 2.0** instead of the GNU AGPL-3.0. Self-hosting, including inside a business, and modifying PrintStash stay allowed; offering it to others as a hosted or managed service does not. Earlier releases keep the AGPL-3.0 they were published under. Pull requests now require an issue a maintainer has accepted; see [CONTRIBUTING.md](CONTRIBUTING.md#pull-request-policy).
+- The browser extension's Settings tab groups its preferences like PrintStash Settings. The page button's style and corner sit beside a live preview and dim while the button is off. Its switches match the app's.
+
+### Fixed
+
+- Resizing the window or the inspector keeps the card you were reading in view. After the column count changed, the grid could land about two thousand pixels away from it.
+- A server error no longer shows the server's own error text. The message names the error only when it is a code, such as `index_rebuild_unavailable`, and keeps its Reference; free text from the server could include file paths or a provider's response.
+- The library scrolls smoothly while printers are connected. Printer heartbeats, print progress, file sync and sign-ins counted as library changes, so open views refreshed their pages every few seconds; now only changes a card or filter shows do. A background refresh keeps the cards already loaded and your position instead of dropping the grid back to its first page, and it waits until you stop scrolling.
+- Scrolling a large collection no longer stutters, jumps or bounces. Cards keep one height, so a row no longer moves when its revision details or a long title arrive, and scrolling back to the top no longer overshoots and springs back. The grid reads up to 100 cards per page, and opening a folder draws the cards it shows first and the rows below once their thumbnails are in. It then loads thumbnails a screen ahead so they are there when you reach them, and shows them without a fade when they arrive off screen. Thumbnails load as ordinary images the browser schedules and decodes itself, so the cards a fast scroll lands on fill in sooner and scrolling does less work. Cards that slide under a resting pointer while you scroll no longer light up, show their view controls or reflow their footer; hover returns once the grid is still. On a display at 100% or 125% scaling the grid now scrolls on the compositor instead of waiting for each wheel step to be drawn. Each card does much less work as it scrolls into view: a Model without G-code reads no print history, the gallery opens on demand, and cards whose data did not change are not drawn again.
+- An installation upgraded to 0.16.0 on SQLite lost three sets of database triggers when migrations rebuilt their tables: two people editing the same printer or library source could overwrite each other without a conflict, and library views did not refresh after a printer or a Model's source covers changed. Upgrading restores them; a new installation always had them.
+- Background work that found its lane busy with other kinds of work looks again a few seconds later, instead of waiting up to five minutes for the next sweep. Statistics could stop catching up with print history for minutes after a couple of short maintenance Jobs queued behind its projection.
+- Printer telemetry keeps sampling during a long library scan, backup or audit, and background-work housekeeping keeps its schedule. Short scheduled upkeep now runs on its own `periodic` lane (`VAULT_JOBS_PERIODIC_CONCURRENCY`) instead of waiting behind the maintenance lane's one slot, where a one-hour scan cancelled every telemetry sample.
+- Failed imports no longer block uploads. A failed import keeps its staged input for a retry, and it used to count toward the four uploads in flight a user may have, so four ordinary failures (for example archives over `VAULT_MAX_ARCHIVE_ENTRIES`) refused every upload by that user for 24 hours. Only uploads being received, queued or running now count toward `VAULT_STAGING_MAX_ACTIVE_PER_USER` and `VAULT_STAGING_MAX_PENDING`. Failed imports and Pending Imports awaiting review still count toward `VAULT_STAGING_MAX_GB`.
+- Restarting with background work pending no longer logs `KeyError: <LaneName…>` tracebacks. Work the engine recovers while it starts now waits for its lane to be registered instead of failing.
+- Uploading several files into the same new collection at once no longer fails one of them with `UNIQUE constraint failed: collections.path`. An import that finds the collection or tag another import just created uses it.
+- A reprint finished while PrintStash was disconnected is recorded as its own attempt instead of being taken for the previous run of the same file, using PrusaLink's job ID, the Centauri task ID, the Moonraker history job and the run start Bambu and Moonraker report. A print just sent to a printer is no longer closed by the previous run's report of the same file.
+- OctoPrint status follows OctoPrint's push socket where it is available, so a cancelled print is recorded as cancelled instead of as a failed print that disappeared.
+- The library grid and collection covers load while a large library is being scanned or imported, on SQLite and PostgreSQL. Each page is now read from one consistent snapshot, so catalog changes committed during the read no longer reject it and leave the grid on placeholders; on PostgreSQL every page was rejected while a scan ran, so folders stayed empty until it finished. A permission change during the read still requires a refresh.
+- The library stays scrollable while a newly added library's meshes are being measured, which takes hours for a large one. Each measured size used to count as a library change, so open views kept reloading their pages and refused to load more. Measurements now only refresh views filtered by size, and cards on screen pick up their size as it arrives, like thumbnails.
+- Scrolling the library keeps loading more cards while a scan or import changes it. Each next page now continues after the last card shown instead of at a fixed count, so changes elsewhere in the library no longer stop it with a refresh. Cards added above your position appear at the next background refresh, which slows down to once every 32 seconds while the library keeps changing. A search ordered by relevance and a permission change still refresh the list first. A page link issued by an earlier release asks the open view to reload once.
+- The task list asks the server for a running job's progress at most every 2 seconds instead of several times a second, so a long library scan no longer keeps every open tab polling. A job that starts, finishes or fails still updates within a quarter second.
+- Scrolling a large folder does less work per page. Once the first row's thumbnails have loaded, the library stops measuring every card each time an image arrives, and loading another page no longer re-measures every card to remember your place.
+- Opening a folder in a deep library no longer reloads the whole folder tree. The tree used to fetch every open level again and pause while it did, which slowed each click during a scan; now only the newly opened level is read. A folder reached from a link with its id also lists its subfolders without first waiting for the folder itself to load.
+- Loading more cards or hovering folders during a scan no longer sends an extra revision check for every page. Each page already names the library state it was read from, and the view uses that to decide whether to refresh.
+- Scrolling the library with the mouse wheel no longer loads the details of whichever card or folder stops under the cursor. Cards and folders now get ready to open only when you move the pointer onto them or focus them.
+- Background work no longer stalls when two workers look for new work at the same moment. If the other worker released its claim just then, the search failed with an error instead of stepping aside, and the next search for that kind of work waited up to five minutes for the periodic check.
+- Scrolling a large folder pauses less. The library now windows its grid after 60 cards instead of 120; laying out the extra cards natively made each page that loaded take up to ~400 ms of the browser's time.
+- Moonraker history import records each run of a G-code file as its own attempt, so reprints appear on the Model and count in Statistics. Importing again, or importing a run PrintStash already tracked, no longer adds a duplicate. An unattributed live capture of the run moves onto the Model instead. Runs still in progress wait for a later import, and Klipper shutdowns or disconnects record as failures instead of completions.
+- The container image runs SQLite 3.54.1 on amd64 and arm64 instead of Debian's 3.46.1, which carries the WAL-reset corruption race fixed upstream in 3.51.3. The build keeps Debian's compile options and connection defaults and refuses to build if Python would load any other SQLite.
+- Exclude prints from Statistics while their printer, Model, Artifact, or collection is in Trash. Restoring those records restores their contribution to the totals.
+- Fix browser-extension uploads returning a server error on filesystems that use unsigned 64-bit inode numbers.
+- Fix importing a reviewed browser capture into the library on those filesystems. The upload reached review, then the import failed with `Python int too large to convert to SQLite INTEGER`.
+- Fix deleting, cancelling or expiring a browser capture in Pending Imports when the data volume cannot keep a file's identity: a FUSE volume such as an Unraid user share or mergerfs, Docker Desktop's virtiofs, or an NFS or SMB mount. Each attempt failed with `staging_cleanup_failed`, and an imported capture left its uploaded files behind. PrintStash now removes those files only while their size and the SHA-256 checked at upload still match, and keeps changed files. A refused cleanup logs its reason.
+- Keep MakerWorld packages selectable when a print profile name contains a greater-than sign.
+- Fix the thermal deviation calendar series in the analytics API, which returned a server error.
+- **Scan large NAS libraries on PostgreSQL.** Folder names up to 255 characters, deep folder trees, long file paths and long slicer header values no longer fail with `value too long for type character varying`. A file that does fail no longer stops the rest of the scan. Very long folder names get a shortened, unique collection slug.
+- Workers started together with a fresh API wait for first-run setup instead of running Jobs with the settings they found before it, which made library scans fail with `root_marker_mismatch` until the workers restarted.
+- Workers deriving G-code at the same time no longer fail when they detect the same printer or filament profile.
+- Vault migrations on PostgreSQL can record entering recovery; the audit entry no longer exceeds its column.
+- The share dialog says when copying the new link failed instead of reporting it as copied. Copy buttons for pairing codes, printer details and file hashes also work on installs served over plain HTTP.
+- A Model's source details, saved search views and per-collection storage show an error with Retry when they cannot load, instead of looking empty or unrecorded.
+- Removing a custom header row from an inference endpoint no longer moves the remaining headers' values into the wrong inputs.
+- A vault audit reports a cover image it could not read as unreadable instead of missing.
+- Failed backup downloads and restores return a stable error code instead of the internal error text.
+- The audit log, Jobs, notification deliveries, vault audit runs, backups and storage history keep a stable order when several entries share a timestamp, so paging no longer repeats or skips entries.
+- When Spoolman is enabled but unreachable, the spool list answers 503 `spoolman_unavailable` instead of an empty list. Spool, printer file, cost source, scope and suggested folder pickers show an error with Retry, and saving a printer's materials keeps its stored spool.
+- Spoolman and notification failures record a fixed reason and HTTP status instead of the provider's response text, which could repeat tokens or webhook URLs. Notification channels and deliveries return `last_failure` and `last_failure_http_status` in place of `last_error`; upgrading converts the stored text.
+- Damaged stored data is reported instead of read as empty. A damaged storage provider configuration keeps storage offline and is explained in Settings, an audit finding with damaged details can only be marked reviewed, a capacity reservation shows "size unreadable", and a damaged Pending Import cannot be imported or retried. The rest of each list still loads.
+- On S3, WebDAV and SFTP storage, an object that no longer exists is recognized from the provider's error type, so reading it reports it as missing instead of as a storage failure.
+- An unexpected server error tells you more than "something went wrong". The message adds a **Reference** to quote in a bug report, and the API log records the full traceback under `request_id=` with that same reference at every log level, not only `DEBUG`. A failure the app has no sentence for names its code or recorded reason, for example `Error: backup_retry_target_changed`. Printer settings, sending or queueing to a printer, telemetry history and revision uploads show this message instead of the raw `[502] printer_unreachable`.
+- Recovery steps that used to give up silently now log a warning naming the record and the failure: deferred source cover recovery, backup ownership probes, backup retry copies that could not seed a retry, and S3 upload completion probes. Backup and provider warnings name only the error type, never its text.
+
+### Removed
+
+- Remove the `VAULT_PORTABLE_MANIFEST_MAX_MB` and `VAULT_MEDIA_WORKER_TIMEOUT_SECONDS` settings. No release ever read them, so setting them had no effect; existing values are ignored as before.
+
+### Performance
+
+- Speed up long printer telemetry ranges and fleet state history by reusing derived state intervals and complete measurement rollups.
+- Statistics time series for users with shared collections answer in about a quarter of a second at 100,000 prints and 25,000 collections, instead of more than a minute.
+- Daily, weekly and monthly Statistics series in a local time zone are about twice as fast, because only bucket boundaries are converted to local time.
+- Reduce the work needed to generate CPU thumbnails by reusing WebP setup across workers and finding duplicate triangles faster.
+- Let large binary STL covers rendered by streaming share the worker memory budget with other thumbnails.
+- Reduce temporary geometry copies when computing normals for CPU thumbnails.
+- Read ASCII STL sources with the native reader when the image includes it, with the same facets, limits and errors as the Python reader, which remains the fallback.
+- Render CPU covers with native kernels for the floor grid, hit ordering, normals and studio shading when the image includes them. Covers stay byte-identical, and the renderer falls back to NumPy when the module is missing or incompatible.
+- Reduce database work when listing Documents and profile usage, exporting assemblies and provenance, and preparing search index batches. Printer inventory sync now matches files in batches and commits a complete refresh together.
+- Scan libraries where many files share a name, such as `Base.stl` in every folder, without slowing down as the library grows. On a 16,000-file test library the previous code indexed 5,020 files in 20 minutes; the whole library now scans in 4 to 8 minutes. Scans also resolve each folder's collection once and write each new file in one commit, which makes a 16,000-file scan on PostgreSQL 20% faster (527 s to 423 s) with 23% fewer database statements.
+- The Printers page no longer reads the whole print history for its fleet summary, so it stays fast as history grows. With 100,000 recorded prints the summary takes about 12 ms to compute instead of about 9 s. Failed prints still count as needing attention.
+
+## 0.16.0
+
+**Back up before upgrading.** This release updates the application database and
+the DBOS engine. Stop all API and worker processes and restart them together on
+the same image. See the [0.16.0 upgrade notes](UPGRADE.md#0160-notes), including the
+[intermittent DBOS restart error](UPGRADE.md#intermittent-dbos-error-on-restart).
+
+### Fixed
+
+- Retry discovery of pending background work when another source holds the shared lane, so new model covers can start before the next periodic scan.
+- Keep the Library reading position when a resize changes the number of columns while the viewport starts between two card rows.
+- Keep Connect MCP aligned beside the workspace menu when it opens during the parent menu's animation.
+- Return the OAuth `invalid_grant` error when a remote MCP authorization code or refresh token can no longer be exchanged.
+- Restore browser extension uploads from MakerWorld and other supported marketplaces on PrintStash v0.15.1. Older servers receive file captures for review in Pending Imports.
+
+- Mark Moonraker printers offline when their status connection drops, so queued prints wait for the printer to reconnect.
+- Report storage cleanup for the files in the requested purge, including any still pending, and retry authorized deletions hourly even with Trash expiry disabled.
+- Keep Model descriptions readable as the 3D preview resizes by giving them the full inspector width and limiting line length.
+- Give attachments a larger reading area, add fit-to-page and fit-to-width controls for PDFs, and use the standard field and tabs in the Markdown editor.
+- Keep the server responsive when removing a printer during a concurrent database write.
+- Keep keyboard focus out of action menus as they close.
+- Let keyboard users close a read-only Model actions menu with Escape.
+- Show a new capture in Pending Imports as soon as the server confirms it.
+- Put the calculated geometric SHA-256 in the source file facts.
+- Keep Library filters, sorting, and More on the same row at phone widths.
+- Preserve the Library reading position after removing a favorite from the card menu.
+- Show saved 3MF project settings before the first sliced G-code revision is added.
+- Keep collection search and the collection cover picker working on older SQLite versions.
+- Keep archive review compact by separating optional Documents from omitted files and aligning file details beside long names.
+- Label the header breadcrumb Library, matching the collection sidebar, and show it once on Model and document detail pages.
+- Round the chosen segment of the two-state filter controls (Printed: Any, Printed, Not printed) instead of showing square corners inside the rounded border.
+- Give multipart set cards the same right-click and keyboard context menu as Models and collections (open, favorite, edit tags).
+- Keep Model details usable when its preview fails, and put the explanation and filled Retry button inside the preview pane. Keep multipart selections during library refreshes, and avoid refreshing the Library when a source scan only records new timestamps or storage markers ([#668](https://github.com/xiao-villamor/PrintStash/issues/668)).
+
+- Keep one primary action on Pending Imports, Backups and the printer queue, align the Library title with other pages, use Library for its browsing controls, show failed import details inline, and skip unavailable Trash thumbnails and disabled external library reads.
+
+- Close the seventh audit pass: the dark sign-in panel follows the theme, disabled primary buttons stay readable, the collections filter has an accessible name, Refresh has its icon on Builds, Backups, Background work and Storage, Pending Imports and Build history use one name in the top bar, "Vault only" becomes "Not on a printer" or "No collection", and the Search header and multipart content line up with the other pages.
+- Align the Trash, Search and multipart headers with every other page, give Refresh and Retry their icon, tie every field error to its control, name the printer and channel fields in their errors, fill the Revision picker like the other pickers, keep disabled buttons readable, demote a "# Title" inside Markdown to a section heading, and give small text buttons a 24px target.
+- Close the third audit pass: Add library source and Edit details explain what is missing instead of a toast or a silent disabled button, Move here says a destination is needed, pricing percentages mark the invalid field, Selection mode has one exit, breadcrumb links are 24px tall, and Search uses the standard page title size.
+- State why a primary action is unavailable (upload, tag, access grant, spool cost, Spoolman), explain invalid pricing percentages, show Pending Imports rows with the same status chip and delete icon as their detail page, raise one toast for a ZIP, say "The server had a problem" for 5xx errors, name the field in required errors, and use one focus ring on tree rows and resize handles.
+- Report two more invalid values beside the field: a Spoolman base URL that is not a full URL, and a negative Trash retention. Breadcrumb links are 24px tall.
+- Close the second audit pass: a server error while confirming the stored login keeps you signed in, failed Pending Imports put the message and Retry in one padded block with the item title as heading and a status chip, new collection and Add source and Add revision explain what is wrong beside the field, ZIP files chosen in the Files tab point to the Bulk tab, toast descriptions and secondary text on selected rows meet 4.5:1, the rail hover is visible, checkboxes and switches have a 24px target, and header actions carry their icon.
+- Finish the audit follow-ups: filament, printer, capture and channel forms report errors beside the field, Share rejects an expiry outside 1–365 days (also on the API), a failed Printers load shows one error with Retry, the pairing code has a Copy button, the library has one name and icon in every navigation, the Fleet summary reflows at narrow widths, offline printers no longer request heater history, and the task panel closes when focus leaves it. The login page no longer stacks an expiry notice, a connection error and a provider error for one outage.
+- Make the interface consistent after a UI audit. Failed reads show one error block with Retry, forms report missing or invalid fields under the field instead of the browser bubble, optional fields say "(optional)", password fields share one reveal button, and tabs, selected states, field heights and focus rings share one look. Destructive actions use the danger button, settings toggles are switches, Retry is always an outline button, and header actions such as Upload, New collection, New multipart set, Add printer and Refresh carry an icon. Disclosure triangles became visible sections. Phones keep the collection title readable, stack the Add printer model row, fade clipped tab strips, use a two-column KPI grid and no longer leave a gap above the bottom navigation. Panels, cards, dialogs and boxes all use the same rounded corners, hovering a card no longer looks like the open one, status toasts use the status colour, and the notification bell shows how many tasks are running.
+- Suggest IP addresses when adding a printer and explain that `.local` names usually can't be resolved from the container. Printer diagnostics now check the address first and name an unresolvable `.local` or other hostname instead of reporting a generic connection failure.
+- Open Trash from one workspace with an aligned selection header and a clearer review of expired items.
+- Keep the Model details title and actions clear while scrolling past the image preview. Show G-code in the full Model page and give its toolbar and layer controls dedicated space.
+- Open the Library details preview without briefly showing the cover during loading.
+- Round sidebar highlights, workspace menu highlights, and image preview indicators. Soften preview arrows with a filled background. Match Library loading cards to the current card design.
+- Keep the Settings header in place. Scroll the sidebar options and the current panel independently. Use a shorter, inset scrollbar and align the paired Overview cards.
+- Group identical confirmation notices, dismiss them sooner, and provide a visible close button.
+- Focus the collection tree when opening it by shortcut. Use arrows or W/A/S/D to move between folders and Models, with a rounded focus outline on the whole row.
+- Use the keyboard in filtered collections. Press G to focus Library results, then use the arrow keys to move between them.
+- Keep keyboard focus in Collections when opening or closing Model details from the tree.
+- Let each browser show or hide the view name and position on Model cards.
+- Show a compact status label when AI Search is on. Use a neutral Library search focus border and consistent filled dropdowns with rounded menus.
+- Anchor dropdowns below their controls when there is room, with upward placement near the viewport edge.
+- Use cards for the Library gallery and simplify its More menu.
+- Center first-run setup and let the administrator choose the preview color, floor grid, and number of views before reviewing the account and storage choices.
+- Give sign-in and first-run setup a print illustration with a soft white background and a clearer grid in dark mode.
+- Use the Encaje logo in the app and its icons, with graphite in light mode and soft white in dark mode.
+- Keep reusable pricing templates in Profiles and show the rates applied to each Model revision. Use a separate editing view for one-off estimate inputs.
+- Let cost estimates use printers with a linked cost profile. Prefer the printer recorded for that revision or an unambiguous match from the G-code.
+- Select catalog printer models and common nozzle sizes in Profiles. Operating costs offer editable lifetime and published power defaults.
+- Link printer profiles to assigned machines and filament profiles to printers with matching loaded material.
+- Set default margin and tax in Settings → Pricing. Model estimates show their pricing breakdown with two decimal places.
+- Give dark Library cards a neutral hover border and a shadow that follows the rounded corners. Use the same tighter corners on Models, Multipart Models, and their loading cards.
+- Show all AI Search preparation steps with the current step highlighted. Put location choices in view when changing setup and use the shared Settings layout for readiness, index checks, and actions. Open search types, servers, and technical settings as dedicated views.
+- Give the multi-plate tray its own row and keep the selected plate visible when switching views. Improve lighting on dark filament.
+- Align the model's Print actions and add space to attachment rows.
+
+- Upgrades from 0.13 or earlier preserve legacy `generic` background job records and translate them to the current upload job kind before installing the job-kind constraint.
+
+- Bambu LAN connects on Python 3.14 with bundled Bambu CA certificates that lack the Key Usage extension.
+
+- PostgreSQL library browsing works when none of the requested Models have an automatic thumbnail.
+
+- “Preparing previews” completes after a successful rebuild even when older library failures remain, and gives a specific reason when new preview work fails.
+
+- A card whose published views cannot be read now offers a compact retry icon that asks the server to recreate the Model's views (`POST /api/v1/models/{id}/previews/regenerate`), then looks again. The request is refused while multi-angle views are switched off.
+
+- Library card controls stay visible over any cover. The selection box, the previous and next arrows and the view label are outlined chips with their own fill, so they no longer disappear into the dark area around a photo or render.
+
+- Model details lead with the next print action, group revisions and production costs under Print, and keep source files, publication data, and recorded results in their own sections. Opening a source or profile preserves the return to the original library view. Overview shows the current revision, the estimate source, and the next print action. Tags save from the inline picker, and Prepare print carries over the selected preview plate.
+
+- Printer errors appear in red on the farm routing map, and the fleet summary uses color to distinguish ready printers from those needing attention. The printer file explorer keeps file facts and actions closer together on wide screens.
+- The Add printer dialog groups connection fields and labels optional model information. Account creation marks email optional, requires matching passwords, and lets administrators reveal both entries.
+- Vault administrators can delete accounts while preserving their activity history. Disabled accounts can also be deleted.
+- Browser extension setup explains how to finish connecting. Storage shows measurement details directly and gives the usage breakdown and history chart separate space.
+- Maintenance explains each check, shows what a running check is doing, and loads the findings behind the latest result.
+
+- Storage shows verification badges and a compact control for measurement details. Imports puts browser pairing beside extension setup and keeps upload capacity checks in the upload flow.
+- Model screenshots offer resolution in the viewer. Generated Model images have three additional colour choices, and Settings is available from the workspace menu.
+- Saved views actions open beside the sidebar's three-dot button. An empty list offers the action to save the current view.
+- Fleet cards use the latest print status automatically. The routing map animates active prints alongside queued routes.
+- Fleet cards keep their height when a print starts or finishes.
+- Text fields, textareas and selectors use the same field surface throughout the app in both themes.
+- Change Model card metrics directly on the example card and see the new sample value immediately.
+
+### Performance
+
+- Load and restore the library sidebar faster for users with access to shared collections.
+
+- Model details shows the selected cover during opening and initializes the interactive body after the pane docks.
+- The Library filter picker opens and closes immediately without rerendering the gallery for the toggle.
+
+### Changed
+
+- Move a multipart set between collections by dragging it in the collection tree, like a Model or a folder. Drop it on All Models to take it out of every collection.
+- Make multipart sets easier to find and create. **New multipart set** is now a visible button in the Library header, and selecting Models offers **Group as multipart set**. The creation dialog puts the collection beside the name, lists the chosen Models with their previews above the browser, and lets you remove one without leaving the dialog. A multipart set page opens with its cover, counts and how many parts are ready to print, and each part shows whether it is ready, needs G-code, needs a variant choice, or has lost its Model.
+- Collections moves the workspace as one surface and fits the grid after the slide. Model details reflows nearby and wrapping cards without a second layout change when the pane docks. Closing Model details returns focus to a card or control in the library.
+
+- The Trash page uses rounded surfaces and icons on its actions, shows how many days each deleted item has left (the last three days in the destructive tone), and has an illustrated empty state.
+
+- An empty collection now shows an illustration, one Upload files action and a drop hint, instead of also offering Import from URL and Connect folder or NAS, which add to the library rather than to that collection.
+
+- Printers: each printer card now has a right-click menu (or Shift+F10) with Open page, Edit connection, Set model and Remove printer, replacing the card footer and the Manage printers tab. The fleet summary sits under the tabs, jobs that are printing animate on the routing graph, the Profiles page, slicer configurations and their dialogs follow the new surface style, and the printer detail page shows the printer photo and its status in the header, uses status pills in Files, Jobs and Diagnostics, and groups Settings into section cards with a section list, switches and a sticky save bar. The dark theme uses a softer destructive red.
+
+- Library cards are 280 px wide and show the revision status as one badge beside the revision, with time, weight and layer height on one line. The model panel shows the same badge in its header, labelled key figures for the recommended revision, and the collection, creation date and source link under the description.
+
+### Added
+
+- View printers and manage the print queue over MCP. Compare tested G-code by estimated run cost, read saved production estimates, and review print statistics.
+
+- Open Claude setup, ChatGPT's manual setup instructions, or the MCP guide from **Connect MCP** in the workspace menu.
+
+- Start common MCP workflows with prompts for library organization, part search, design reuse, multipart projects, remote libraries, and upgrades.
+
+- MCP clients receive setup documentation and workflow guidance when connecting to PrintStash.
+
+- Connect assistants to PrintStash over HTTPS with OAuth. Users & Access has a prefilled web connector for Claude and links to the setup guide for Claude Code and Codex.
+
+- Grant a user access to all collections at once, or choose whether an individual collection grant includes sub-collections.
+
+- Download original designs from the MCP, preview bulk library changes, link printable variants, search by function or measured dimensions, and create multipart projects with assembly guides.
+
+- Create API keys with a scheduled expiry and library permissions for reading, uploading, or editing Models.
+
+- Play supported video attachments in the document viewer, with native playback controls.
+- Set a printer failure rate to include expected reprints in production estimates.
+- Fleet can show printer cards inside dotted frames labelled by their configured groups. The browser remembers the layout.
+- Model guides and attachments have their own Documentation tab.
+- Model attachments accept file drops and clicks on the empty upload area, and the Markdown editor shows a live preview beside the draft.
+- Model attachments open in an in-app reader. Write Markdown directly on a model and export it using the browser’s Save as PDF dialog.
+
+- The 3D viewer uses the saved material color of single-color 3MF projects when the file provides one.
+
+- Press Ctrl+F (⌘F on Mac) in a collection to open an editor-style find bar. It counts the matching models, steps through them with Enter and Shift+Enter, rings the current one, and closes with Esc.
+
+- Assign a printer cost profile to a connected printer. Prints launched from PrintStash show an estimated production cost, then record the cost of the completed, failed, or stopped run using available measurements. History identifies estimates and partial costs.
+
+- G-code costing fills draft prices from matching saved presets or the embedded slicer cost and previews the selling price, profit, and a stacked per-piece cost breakdown as you edit.
+- Model costing saves per-piece production estimates for STL and G-code Artifacts. Use filament presets or individual Spoolman spools, enter print time or copy it from measured print history, and include printer amortization, maintenance, electricity, and other hourly costs. Apply reusable profit margin and tax templates to calculate a price.
+- Filament presets can calculate cost per kilogram from a spool's purchase price and net filament weight. Printer presets can store operating costs for reuse in estimates.
+- Add optional Statistics panels for print outcomes, failures by printer, filament use by printer, and coverage of recorded measurements, slicer estimates, and material costs.
+
+### Security
+
+- Updated image decoding and outbound TLS dependencies, along with Python and uv in the backend image.
+
 ### Performance
 
 - Search indexing can start while the final cover thumbnails are still rendering after an import. Cover generation also does less database work per thumbnail.
@@ -9,6 +807,31 @@
 - Cover and plate work refills in batches during imports. When a GPU is ready to render covers, discovery can start one large cover early in each batch.
 
 ### Changed
+
+- The backend uses SQLModel 0.0.50 and SQLAlchemy 2.1.9. Application timestamps retain their existing storage format on SQLite and PostgreSQL.
+
+- Controls use 6px corners, floating menus and dialogs use 8px corners, and cards and panels stay square.
+
+- Model preview places its controls inside the viewer and uses an icon button for screenshots.
+
+- Print history separates the model and printer from the recorded result. Queue dialogs opened from a model or printer share dispatch details, searchable selectors, and the add action. Print forms and printer material presets share visible radio controls.
+
+- Print History uses centered dialogs for manual records and printer imports. Printer Jobs and Model History use the same reproducibility badges. Profiles aligns with other pages, and the maintenance log action has the same label in the fleet and on a printer.
+
+- The Add to queue compatibility option uses the shared checkbox with a clear checkmark, keyboard focus, and a clickable label.
+
+- Edit connections and remove printers from the Manage printers tab. Warning dialogs share a compact layout, accessible consequence text, and high-contrast destructive actions.
+
+- Printers and Model print controls share a 3D printer icon with a nozzle and build plate.
+- Filament presets, Model costing, and Spoolman settings use a filament spool icon.
+
+- Profiles shows material cost, a breakdown of the hourly machine rate, and the printers assigned to the selected preset. Printer settings show existing presets with their cost setup status and link to the selected profile.
+
+- Costing shows the final price and the production cost side by side, with proportional bars for each expense. Statistics groups period totals above the activity chart and brings the first visible ranking alongside it on wide displays.
+
+- The full image builds Apache OpenDAL 0.59.5 (Python binding 0.47.12) for S3, WebDAV and Google Drive Library sources and backup replicas. Image builds now fail if a supported remote storage service is missing from the OpenDAL build.
+
+- Right-click a collection card to recreate thumbnails for the models directly in that collection.
 
 - Model details are in Overview and mesh measurements and checks are in Source info, freeing the full preview pane for the viewer.
 - Model Overview uses larger text and a readable Collection path. File and Revision navigation stays in the inspector tabs.
@@ -19,6 +842,8 @@
 - The Model tag editor opens with the tag field focused. Edit details starts at the Name field, aligns the Collection picker, and keeps tag suggestions inside the scrollable editor.
 
 - The Revisions tab shows print results and time in the list. Notes and actions follow the selected Revision, with print setup and G-code file details available on demand.
+
+- Printer artwork cards use a dark background in dark mode.
 
 - Klipper Status now includes an administrator console with printer replies and loaded macros. Select a macro to supply its parameters before sending.
 
@@ -46,11 +871,12 @@
 - Connecting the extension can grant the server and every supported marketplace in one Chrome prompt, so imports and the on-page button never ask again. With that switch off, each marketplace asks once, at its first import click, for all of its hosts together. Reopening the popup after choosing Allow finishes the connection that Chrome interrupted to show the prompt.
 - The extension reaches more servers: `.lan`, `.home`, `.home.arpa`, `.internal`, `.intranet` and `.localdomain` names and Tailscale `100.64.0.0/10` addresses count as LAN and try HTTP, then HTTPS. A redirect to HTTPS on the same host is followed. Servers behind sign-in proxies such as Cloudflare Access or Authelia work after signing in once in a tab, and the popup offers that sign-in page or the server tab for accepting a self-signed certificate. Plain HTTP to a server outside the LAN needs explicit confirmation.
 - Browser uploads go to PrintStash in parts, so a reverse proxy's request-size limit (nginx's 1 MiB default, Cloudflare's 100 MB) no longer caps model size. The extension halves the part size when a proxy refuses one.
-- The extension imports the default files with one Import click. Change the selection inline, choose a cover from the gallery thumbnails, or exclude the whole gallery. The Import button and status stay visible while the options scroll.
+- The browser extension previews marketplace files and images before importing. Choose which photos to keep and which one to use as the gallery cover. The floating panel stays focused on import, with History and Settings available from the browser toolbar.
+- The floating import button no longer shows a label on hover. The icon-and-label style still displays its label.
 - Opening Search keeps the collection and grid you were browsing. The Search sidebar searches the current collection and offers a switch to search the whole library and back. Recent searches can be removed one by one or cleared, and the AI Search status sits in one compact note. Switching sidebar tools no longer stalls the page and settles in 150 ms.
 - The Filters picker leads with quick toggles for Favorites, Printed and similar candidates, then groups the remaining filters into Files and library and Printing with a distinct icon per filter and a summary of each active selection. A filter page can be cleared on its own.
 - Model views fills the dialog with the selected image, separates renders from photos in the thumbnail strip, keeps the selected thumbnail in view, shows full view names and supports the arrow keys. Image controls in dark mode let the image show through.
-- Library cards move to their new places on the details panel's own motion when it opens or closes, the same way they follow the Collections sidebar, instead of jumping ahead of it. A card that moves to another row now slides in from the edge of that row instead of crossing the others.
+- Library cards ease into new positions as Model Details opens or closes. Cards entering the viewport or changing rows on close move into their new cells alongside the departing panel.
 - G-code previews colour each line by what the slicer says it prints (outer and inner walls, infill, top and bottom, bridges, support, skirt and brim) instead of a rainbow by height. A legend under Layers hides or shows each feature. G-code without slicer feature markers is shaded in one hue by height.
 - G-code previews draw each printed line as a shaded tube as wide as the line itself, so a print reads as a solid object with visible layers instead of faint one-pixel lines.
 - Favorites leaves the navigation rail: it is a Library filter, at the top of the Filters picker, and Collections no longer clears it.
@@ -110,11 +936,9 @@
 - Sign-in and first-run setup share one frame and one field style. On the Storage step, Continue runs the storage check itself and moves on when it passes; Check storage remains for checking without leaving the step. The Account step reports every invalid field at once, Review labels Email plainly, lists the previews folder and offers Edit account and Edit storage, and the final button reads Create account. A refused sign-in no longer marks both fields invalid, and the sign-in page explains that another administrator resets a forgotten password in Settings → Users.
 - Storage folders use one name everywhere: "Your files" and "Previews" in setup, its review and Settings, with a note that Docker installs enter the path inside the container. A failed storage check shows "Needs attention" like a passed one shows "Storage ready" and marks the folder it names. Remote providers explain their deletion behaviour in one plain sentence instead of tier names, and beta connections say so. Setup marks completed steps clearly, and the sign-in recovery hint sits below single sign-on.
 - Library motion flows instead of cutting: the details panel eases in from its edge and leaves the same way, pointing it at another Model swaps its contents in place, opening the collections pane eases it in, and a filter, sort, layout or pane change settles the results in place. Cards no longer slide in again when the grid reflows or scrolls them back into view. Opening a folder from the tree, a breadcrumb or a folder card resolves it in one lookup instead of two.
-- The background engine uses DBOS 3.5.0 (was 3.3.0). Its first start adds indexes, a column and a table to the disposable engine database; queued Jobs resume. Stop every API and worker process and restart them together on the same image. DBOS 3.3.0 is not guaranteed to read the migrated engine database: to roll back, stop every process and discard the engine state (the `-dbos` SQLite sibling with its `-wal` and `-shm` files, or the PostgreSQL `dbos` schema) before starting the previous image; Jobs are recorded in the application database and are submitted again.
+- The background engine uses DBOS 3.7.0 (was 3.3.0). On first start it updates the disposable engine database schema, and queued Jobs resume. Stop every API and worker process and restart them together on the same image. DBOS 3.3.0 is not guaranteed to read the migrated engine database: to roll back, stop every process and discard the engine state (the `-dbos` SQLite sibling with its `-wal` and `-shm` files, or the PostgreSQL `dbos` schema) before starting the previous image; Jobs are recorded in the application database and are submitted again.
 
 ### Added
-
-- **Native OrcaSlicer 2.5 plugin.** Install a wheel and configure PrintStash inside Orca to upload exported G-code without an external post-processing command. The settings screen follows Orca's theme, distinguishes global settings from preset overrides, and groups optional revision defaults. The plugin preserves source-model matching and retry deduplication, leaves G-code unchanged, and lets export continue when PrintStash is unavailable. Available printer, filament and process settings are captured from exported G-code in Profiles. The API keys panel aligns Generate with the key name field and shows a simpler receipt with Copy API key.
 
 - Attach guides, photos and videos to individual Models under Files → Attachments. Preview PDFs and images, and download videos and other files. Documents follow the Model when it moves Collections or goes to Trash. Multipart Guides also accept MP4 and MOV.
 
@@ -153,6 +977,20 @@
 - The default number of simultaneous mesh jobs is now one per usable CPU (it was one more). With admission no longer stalling, the extra job only competed for the CPU: on a 3-CPU, 8 GB install a 60-file archive's thumbnails finish in 38.7 s instead of 44.9 s, at the same CPU cost. `VAULT_MAX_RENDER_JOBS` and *Models processed at once* still override it.
 
 ### Fixed
+
+- Search groups filters and print history in one draft with an explicit Apply action. Library and Search use the same native sort control.
+- Settings shows the active section in the fixed navigation bar while its content scrolls.
+- Background work identifies the Model and Artifact behind recent derivative failures, including older jobs, and shows when each attempt failed.
+
+- Desktop Search keeps the global header and filters visible while results scroll.
+- Statistics, printer settings, and notification forms use the shared selection controls. Notifications and Spoolman use the standard settings switches.
+- Remote storage, notification channel, and production estimate forms keep Cancel and their primary action in a consistent footer.
+
+- Statistics excludes the internal `__external__` model from rankings while keeping its jobs in the totals. All-time activity charts handle monthly data.
+
+- Background mesh thumbnail generation uses temporary space on the PrintStash data volume, so a full system temp directory no longer blocks it.
+
+- The browser extension launcher can connect to HTTP PrintStash servers on marketplace pages that upgrade insecure requests to HTTPS.
 
 - The desktop Pending Imports sidebar links to the full inbox, including when the queue is empty.
 

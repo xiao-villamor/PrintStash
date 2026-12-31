@@ -6,6 +6,7 @@ from sqlmodel import Session
 from app.core.security import require_superuser
 from app.db.models import JobKind, User, VaultAuditMode, VaultAuditRun
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
 from app.modules.administration import vault_audit, vault_audit_policy
 from app.modules.work import nudge
 from app.schemas.audit_policy import AuditPolicyRead, AuditPolicyUpdate, policy_read
@@ -26,7 +27,9 @@ def start_audit(
     current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> VaultAuditRunRead:
-    row, created = vault_audit.create_run(session, current_user.id, payload.mode)
+    row, created = vault_audit.create_run(
+        session, stored_id(current_user), payload.mode
+    )
     if created:
         # The PENDING run is the intent; the audit source finds it.
         nudge(JobKind.ADMINISTRATION_AUDIT)
@@ -83,7 +86,7 @@ def repair_finding(
     current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> VaultAuditFindingRead:
-    row = vault_audit.repair_finding(session, finding_id, current_user.id)
+    row = vault_audit.repair_finding(session, finding_id, stored_id(current_user))
     if row is None:
         raise HTTPException(status_code=404, detail="audit_finding_not_found")
     if row.state.value != "resolved":
@@ -97,7 +100,7 @@ def ignore_finding(
     current_user: User = Depends(require_superuser),
     session: Session = Depends(get_session),
 ) -> VaultAuditFindingRead:
-    row = vault_audit.ignore_finding(session, finding_id, current_user.id)
+    row = vault_audit.ignore_finding(session, finding_id, stored_id(current_user))
     if row is None:
         raise HTTPException(status_code=404, detail="audit_finding_not_found")
     return vault_audit.finding_read(row)
@@ -126,7 +129,7 @@ def save_audit_policy(
     session: Session = Depends(get_session),
 ) -> AuditPolicyRead:
     policy = vault_audit_policy.update_policy(
-        session, mode, payload.model_dump(exclude_unset=True), user.id
+        session, mode, payload.model_dump(exclude_unset=True), stored_id(user)
     )
     # A new schedule moves the next slot; the pass re-arms its delayed nudge.
     nudge(JobKind.ADMINISTRATION_AUDIT)

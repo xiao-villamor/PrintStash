@@ -26,7 +26,8 @@ from app.core.browser_device_auth import (
 )
 from app.core.time import utcnow
 from app.db.models import BrowserDevice
-from app.modules.ingestion import inbox
+from app.modules.ingestion import importer
+from app.modules.ingestion.inbox import resolution
 
 
 @pytest.fixture
@@ -48,12 +49,12 @@ def paired(client: TestClient, user_headers):
 @pytest.fixture
 def importable(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let an inbox capture land without reaching out to the source URL."""
-    monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+    monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
 
     async def no_resolve(_item_id: int) -> None:
         return None
 
-    monkeypatch.setattr(inbox, "resolve", no_resolve)
+    monkeypatch.setattr(resolution, "resolve", no_resolve)
 
 
 class TestRequireBrowserImportUser:
@@ -72,6 +73,16 @@ class TestRequireBrowserImportUser:
         credential = paired("device-last-used")
 
         require_browser_import_user(credential, db_session)
+
+        assert db_session.exec(select(BrowserDevice)).one().last_used_at is not None
+
+    def test_leaves_no_write_open_for_the_caller(
+        self, db_session: Session, paired
+    ) -> None:
+        credential = paired("device-committed-use")
+
+        require_browser_import_user(credential, db_session)
+        db_session.rollback()
 
         assert db_session.exec(select(BrowserDevice)).one().last_used_at is not None
 

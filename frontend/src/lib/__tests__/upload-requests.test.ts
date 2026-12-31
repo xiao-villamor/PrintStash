@@ -1,4 +1,5 @@
 /** Upload requests reach a mounted Library, and report when none can take them. */
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { requestUpload, subscribeUploadRequests } from "../upload-requests";
 

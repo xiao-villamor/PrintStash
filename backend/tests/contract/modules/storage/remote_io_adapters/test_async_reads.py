@@ -111,9 +111,8 @@ class TestOpenDALRemoteIO:
 
     def test_preserves_absence(self, remote):
         assert remote.object_info("source/missing") is None
-        with pytest.raises(
-            StorageConfigurationError, match="remote_storage_read_failed"
-        ):
+        # The reader opens lazily, so absence surfaces on the first read.
+        with pytest.raises(FileNotFoundError):
             with remote.open_reader("source/missing") as reader:
                 reader.read(1)
 

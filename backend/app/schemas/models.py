@@ -1,24 +1,41 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import List, Literal, Optional
 from urllib.parse import urlparse
 
+from printstash_core.printers.faults import FaultCause, FaultPart
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.time import ensure_utc
-from app.db.models import CollectionRole, FileRevisionStatus, FileType, PrintJobState
+from app.db.models import (
+    Collection,
+    CollectionRole,
+    FailureCategory,
+    FileRevisionStatus,
+    FileType,
+    PrintJobState,
+)
+from app.db.text_bounds import column_length
 from app.modules.media.sliced_archive import SlicedGeometry
 from app.schemas.editing import EditingBase
+from app.schemas.instants import InputInstant, UtcInstant
 from app.schemas.mesh_measurements import VolumeMeasurementRead
-from app.schemas.orca import OrcaNativeContext
+from app.schemas.orca import StoredNativeContext
 from app.schemas.previews import ModelPreviewRead
+from app.schemas.print_reviews import PrintReviewRead
+from app.schemas.print_spools import (
+    PlannedSpoolRead,
+    ReportedSpoolRead,
+    SpoolPlanRequest,
+)
 from app.schemas.printers import (
     PrintJobIdentityRead,
     PrintJobReportedMetadataRead,
     PrintJobReproducibilityRead,
 )
+from app.schemas.production_costing import JobProductionCost, PrinterExpenses
 
 
 class MetadataRead(BaseModel):
@@ -46,7 +63,7 @@ class MetadataRead(BaseModel):
     filament_cost: Optional[float] = None
     material_type: Optional[str] = None
     material_brand: Optional[str] = None
-    native_context: Optional[OrcaNativeContext] = None
+    native_context: Optional[StoredNativeContext] = None
 
     bbox_x_mm: Optional[float] = Field(
         default=None, strict=True, allow_inf_nan=False, ge=0
@@ -74,6 +91,7 @@ class FileRead(BaseModel):
     )
     id: int
     model_id: int
+    design_version_id: int
     original_filename: str
     file_type: FileType
     version: int
@@ -87,9 +105,14 @@ class FileRead(BaseModel):
     revision_notes: Optional[str] = None
     is_recommended: bool = False
     is_external: bool = False
-    uploaded_at: datetime
+    uploaded_at: UtcInstant
     tags: List[str] = []
     metadata: Optional[MetadataRead] = None
+    # The compact mesh the 3D viewer downloads, once derived. Without it the
+    # viewer reads ``/files/{id}/stl``.
+    viewer_mesh_url: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class TrashedSourceFileRead(BaseModel):
@@ -151,15 +174,20 @@ class PartGroupWrite(BaseModel):
     options: List[PartOptionWrite] = Field(min_length=1, max_length=100)
 
 
-class PartGroupsReplace(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    groups: List[PartGroupWrite] = Field(max_length=50)
-
-
 class ModelSimilarityRead(BaseModel):
     open_candidates: int = 0
     confirmed: int = 0
+
+
+class ModelLibrarySourceRead(BaseModel):
+    """The Library source a Model's files are indexed from.
+
+    ``writeback_enabled`` false means new revisions and files of the Model are
+    stored in the vault, because the source is read-only.
+    """
+
+    name: str
+    writeback_enabled: bool
 
 
 class ModelRead(EditingBase):
@@ -178,10 +206,15 @@ class ModelRead(EditingBase):
     effective_role: Optional[CollectionRole] = None
     tags: List[str] = []
     thumbnail_url: Optional[str] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
     files: List[FileRead] = []
+    active_design_version_id: Optional[int] = None
+    design_version_count: int = 0
     trashed_source_files: List[TrashedSourceFileRead] = []
+    # Set on the detail read while Library sources are on and the Model has an
+    # indexed file; None for a vault-only Model and in list reads.
+    library_source: Optional[ModelLibrarySourceRead] = None
     starred: bool = False
     # Opaque; equal to the `revision` of a later `subscribed` acknowledgement on
     # this Model's channel when no derivative changed in between.
@@ -194,14 +227,24 @@ class ModelPrinterFileRead(BaseModel):
     printer_name: str
     remote_filename: str
     matched_by: str
-    last_seen_at: datetime
-    missing_since: Optional[datetime] = None
+    last_seen_at: UtcInstant
+    missing_since: Optional[UtcInstant] = None
 
 
 class ModelPrinterPresenceRead(BaseModel):
     printer_id: int
     printer_name: str
     file_count: int
+
+
+class PrintJobFaultRead(BaseModel):
+    """A maker's code for what stopped a print, with its meaning when known."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    part: FaultPart | None
+    cause: FaultCause | None
 
 
 class ModelPrintJobRead(BaseModel):
@@ -233,15 +276,30 @@ class ModelPrintJobRead(BaseModel):
     state: PrintJobState
     material_type: Optional[str] = None
     error: Optional[str] = None
+    fault: PrintJobFaultRead | None = None
+    failure_category: FailureCategory | None = None
     # Measured outcome captured from the printer (null when unknown).
     filament_used_g: Optional[float] = None
     actual_duration_s: Optional[int] = None
     filament_cost: Optional[float] = None
+    production_cost: JobProductionCost | None = None
     spool_id: Optional[int] = None
     spool_name: Optional[str] = None
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
-    created_at: datetime
+    # The operator's plan and the printer's report for this attempt.
+    planned_spools: list[PlannedSpoolRead]
+    reported_spools: list[ReportedSpoolRead]
+    plate_index: int | None
+    batch_id: int | None
+    finish_photo_id: int | None = None
+    review: PrintReviewRead | None = None
+    can_review: bool = False
+    is_print: bool = Field(
+        description="Whether a start was requested or observed. A job whose file was "
+        "only sent, or whose upload failed, is not a print.",
+    )
+    started_at: Optional[UtcInstant] = None
+    finished_at: Optional[UtcInstant] = None
+    created_at: UtcInstant
 
 
 class ArtifactOutcomeRead(BaseModel):
@@ -265,7 +323,7 @@ class PrintSummaryRead(BaseModel):
     material_type: Optional[str] = None
     slicer_name: Optional[str] = None
     success_rate: Optional[float] = None
-    last_printed_at: Optional[datetime] = None
+    last_printed_at: Optional[UtcInstant] = None
     average_duration_s: Optional[float] = None
     total_cost: Optional[float] = None
 
@@ -301,7 +359,7 @@ class ModelListItem(EditingBase):
     # Live G-code revisions; a card reads the Model detail only when it has one.
     gcode_file_count: int = 0
     printer_presence: List[ModelPrinterPresenceRead] = []
-    updated_at: datetime
+    updated_at: UtcInstant
     print_summary: Optional[PrintSummaryRead] = None
     recommended_revision_status: Optional[FileRevisionStatus] = None
     recommended_revision_label: Optional[str] = None
@@ -340,12 +398,32 @@ class OutlinerModelRead(OutlinerItemRead, EditingBase):
     pass
 
 
+class ModelDimensionRange(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    min_mm: float | None = Field(default=None, ge=0)
+    max_mm: float | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.min_mm is None and self.max_mm is None:
+            raise ValueError("dimension_bound_required")
+        if (
+            self.min_mm is not None
+            and self.max_mm is not None
+            and self.min_mm > self.max_mm
+        ):
+            raise ValueError("dimension_range_invalid")
+        return self
+
+
 class ModelFilters(BaseModel):
     """Canonical additive filter contract shared by browse, facets, and views."""
 
     model_config = ConfigDict(extra="forbid")
 
-    collection: Optional[str] = Field(default=None, max_length=512)
+    collection: Optional[str] = Field(
+        default=None, max_length=column_length(Collection.path)
+    )
     direct: bool = False
     tag: list[str] = Field(default_factory=list, max_length=64)
     q: Optional[str] = Field(default=None, max_length=512)
@@ -382,6 +460,10 @@ class ModelFilters(BaseModel):
         description="Exclusive actual PrintJob duration: under three hours is 10800.",
     )
     has_similar_candidates: Optional[bool] = None
+    untagged: bool = False
+    extent_x: ModelDimensionRange | None = None
+    extent_y: ModelDimensionRange | None = None
+    extent_z: ModelDimensionRange | None = None
 
     @field_validator("printed_after", "printed_before")
     @classmethod
@@ -430,8 +512,8 @@ class TrashedModelRead(BaseModel):
     thumbnail_url: Optional[str] = None
     file_count: int
     size_bytes: int
-    deleted_at: datetime
-    expires_at: Optional[datetime] = None
+    deleted_at: UtcInstant
+    expires_at: Optional[UtcInstant] = None
 
 
 class TrashPurgeRead(BaseModel):
@@ -444,6 +526,24 @@ class TrashPurgeRead(BaseModel):
         "completed"
     )
     resources_blocked: int = 0
+
+
+class TrashedCollectionRead(BaseModel):
+    """A trashed collection whose parent is live, with the trashed tree below it."""
+
+    id: int
+    name: str
+    path: str
+    # Where a restore puts it back: the live parent's path, or None at the root.
+    parent_path: Optional[str] = None
+    # Trashed collections below it, purged with it.
+    descendant_count: int
+    deleted_at: UtcInstant
+    expires_at: Optional[UtcInstant] = None
+
+
+class CollectionTrashPurgeRead(TrashPurgeRead):
+    purged_collection_ids: List[int]
 
 
 class ModelBatchFailure(BaseModel):
@@ -472,6 +572,7 @@ class ModelBatchMove(BaseModel):
     )
     # Same semantics as ModelUpdate.collection: "" (or missing) means root.
     collection: str = Field(default="", max_length=1024)
+    expected_collection_id: int | None = Field(default=None, gt=0)
 
 
 class ModelBatchTags(BaseModel):
@@ -503,6 +604,12 @@ class ModelBatchDelete(BaseModel):
     model_ids: List[int] = Field(min_length=1, max_length=500)
 
 
+class ModelBatchRestore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_ids: List[int] = Field(min_length=1, max_length=500)
+
+
 class StorageUsageRead(BaseModel):
     backend: str
     prefix: Optional[str] = None
@@ -523,6 +630,45 @@ class VaultStatsRead(BaseModel):
     printer_count: int = 0
     indexed_size_bytes: int = 0
     storage: StorageUsageRead
+
+
+class LibraryCountsRead(BaseModel):
+    """Model and file totals for a dashboard, scoped to the caller's model access."""
+
+    model_count: int
+    file_count: int
+
+
+class HeaviestModelRead(BaseModel):
+    """A Model and the bytes its live files take."""
+
+    model_id: int
+    name: str
+    size_bytes: int
+    file_count: int
+
+
+class LibraryGrowthWeek(BaseModel):
+    starts_on: date
+    added: int
+
+
+class LibraryGrowthRead(BaseModel):
+    """What the caller can view, and how many Models arrived each week."""
+
+    model_count: int
+    file_count: int
+    collection_count: int
+    weeks: list[LibraryGrowthWeek]
+
+
+class CollectionSizeRead(BaseModel):
+    """A collection and how many viewable Models it holds directly."""
+
+    collection_id: int
+    name: str
+    path: str
+    model_count: int
 
 
 class CollectionStatRead(BaseModel):
@@ -562,6 +708,35 @@ class PrinterStatRead(BaseModel):
     print_time_s: int = 0
 
 
+class PrintOutcomesRead(BaseModel):
+    failed: int
+    cancelled: int
+
+
+class PrinterFailuresRead(BaseModel):
+    printer_id: int | None
+    name: str | None
+    failed: int
+    completed: int
+
+
+class PrintDataCoverageRead(BaseModel):
+    recorded_time: int
+    slicer_time: int
+    recorded_filament: int
+    slicer_filament: int
+    known_cost: int
+
+
+class PrinterFilamentStatRead(BaseModel):
+    printer_id: int | None
+    printer_name: str | None
+    material_type: str | None
+    material_brand: str | None
+    print_count: int
+    total_g: float
+
+
 class PrintStatisticsRead(BaseModel):
     period: str
     start_at: Optional[datetime] = None
@@ -576,6 +751,10 @@ class PrintStatisticsRead(BaseModel):
     top_models: List[ModelStatRead] = []
     top_printers: List[PrinterStatRead] = []
     cost_over_time: List[TimeBucketRead] = []
+    outcomes: PrintOutcomesRead
+    printer_failures: list[PrinterFailuresRead]
+    data_coverage: PrintDataCoverageRead
+    printer_filaments: list[PrinterFilamentStatRead]
 
 
 class ModelCoverSource(BaseModel):
@@ -608,7 +787,7 @@ class ModelUpdate(BaseModel):
         return stripped
 
 
-class ManualPrintJobCreate(BaseModel):
+class ManualPrintJobCreate(SpoolPlanRequest):
     model_config = ConfigDict(extra="forbid")
 
     # Either reference a registered printer (`printer_id`) or pass a free-text
@@ -617,12 +796,16 @@ class ManualPrintJobCreate(BaseModel):
     printer_name: Optional[str] = Field(default=None, max_length=128)
     file_id: int
     state: PrintJobState = PrintJobState.COMPLETED
-    spool_id: Optional[int] = None
-    spool_name: Optional[str] = Field(default=None, max_length=256)
-    spool_filament_id: Optional[int] = None
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
+    started_at: Optional[InputInstant] = None
+    finished_at: Optional[InputInstant] = None
     error: Optional[str] = Field(default=None, max_length=1024)
+    failure_category: FailureCategory | None = None
+
+    @model_validator(mode="after")
+    def require_failed_job_for_category(self) -> "ManualPrintJobCreate":
+        if self.failure_category is not None and self.state != PrintJobState.FAILED:
+            raise ValueError("failure_category_requires_failed_print")
+        return self
 
     @field_validator("printer_name")
     @classmethod
@@ -631,6 +814,12 @@ class ManualPrintJobCreate(BaseModel):
             return None
         v = v.strip()
         return v or None
+
+
+class PrintFailureCategoryEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    failure_category: FailureCategory
 
 
 class ImportedPrintJobRead(BaseModel):
@@ -643,7 +832,7 @@ class ImportedPrintJobRead(BaseModel):
     imported: bool = False
 
 
-class CollectionRead(BaseModel):
+class CollectionRead(EditingBase):
     id: int
     name: str
     slug: str
@@ -694,7 +883,7 @@ class CollectionCreate(BaseModel):
     parent_id: Optional[int] = None
 
 
-class CollectionReadmeRead(BaseModel):
+class CollectionReadmeRead(EditingBase):
     readme: Optional[str] = None
 
 
@@ -715,10 +904,36 @@ class CollectionMove(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
 
 
-class CollectionPermissionUpdate(BaseModel):
+class CollectionPermissionBulkGrant(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role: CollectionRole
+
+
+class CollectionPermissionUpdate(CollectionPermissionBulkGrant):
+    include_descendants: bool = True
+
+
+class CollectionGrantRead(BaseModel):
+    """A collection shared directly with one person, and how much it opens."""
+
+    collection_id: int
+    name: str
+    display_path: str
+    role: CollectionRole
+    include_descendants: bool
+    model_count: int
+
+
+class CollectionGrantPage(BaseModel):
+    """A page of one person's collections; ``next_cursor`` is ``None`` at the end."""
+
+    items: List[CollectionGrantRead]
+    next_cursor: Optional[str]
+
+
+class CollectionGrantCreate(CollectionPermissionUpdate):
+    collection_ids: List[int] = Field(min_length=1, max_length=500)
 
 
 class CollectionPermissionRead(BaseModel):
@@ -727,6 +942,7 @@ class CollectionPermissionRead(BaseModel):
     collection_id: int
     role: CollectionRole
     inherited: bool = False
+    include_descendants: bool
 
 
 class TagCreate(BaseModel):
@@ -779,8 +995,8 @@ class FilamentProfileRead(FilamentProfileBase, EditingBase):
     spoolman_filament_id: Optional[int] = None
     density_g_cm3: Optional[float] = None
     diameter_mm: Optional[float] = None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant
 
 
 class PrinterProfileBase(BaseModel):
@@ -789,6 +1005,7 @@ class PrinterProfileBase(BaseModel):
     slicer_name: Optional[str] = Field(default=None, max_length=64)
     nozzle_diameter_mm: Optional[float] = Field(default=None, ge=0)
     notes: Optional[str] = Field(default=None, max_length=4096)
+    expenses: PrinterExpenses | None = None
 
 
 class PrinterProfileCreate(PrinterProfileBase):
@@ -803,10 +1020,11 @@ class PrinterProfileUpdate(BaseModel):
     slicer_name: Optional[str] = Field(default=None, max_length=64)
     nozzle_diameter_mm: Optional[float] = Field(default=None, ge=0)
     notes: Optional[str] = Field(default=None, max_length=4096)
+    expenses: PrinterExpenses | None = None
 
 
 class PrinterProfileRead(PrinterProfileBase, EditingBase):
     id: int
     usage_count: int = 0
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcInstant
+    updated_at: UtcInstant

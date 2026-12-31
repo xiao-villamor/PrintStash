@@ -8,10 +8,10 @@ from sqlmodel import Session, create_engine
 
 from alembic import command
 from app.db.migrate import _alembic_config, run_migrations
-from app.db.models import ExternalLibrary, File
+from app.db.models import ExternalLibrary
 from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
-from tests.factories import build_external_library, build_file, build_model
+from tests.factories.migration_rows import seed_schema_row
 
 PREVIOUS = "46d9d9f875bc"
 REVISION = "5291a5f0231c"
@@ -26,25 +26,43 @@ def legacy_source_url(request, tmp_path):
         if request.param == "postgresql"
         else f"sqlite:///{tmp_path / 'source-edit.sqlite'}"
     )
-    run_migrations(url)
+    root_path = str(tmp_path / "source")
+    config = _alembic_config(url)
+    if request.param == "postgresql":
+        run_migrations(url)
+        command.downgrade(config, PREVIOUS)
+    else:
+        command.upgrade(config, PREVIOUS)
     engine = create_engine(normalize_database_url(url))
     try:
-        with Session(engine) as session:
-            row = build_external_library(
-                session,
-                tmp_path / "source",
+        with engine.begin() as connection:
+            seed_schema_row(
+                connection,
+                "external_libraries",
+                id=1,
                 name="Preserved",
+                root_path=root_path,
+                source_kind="MOUNTED",
+                watch_mode="AUTO",
+                collection_mode="MIRROR",
+                enabled=True,
                 scan_schedule="0 2 * * *",
             )
-            build_file(
-                session, build_model(session), external=True, external_library_id=row.id
+            seed_schema_row(connection, "models", id=1, name="Linked", slug="linked")
+            seed_schema_row(
+                connection,
+                "files",
+                id=1,
+                model_id=1,
+                original_filename="linked.stl",
+                file_type="STL",
+                version=1,
+                is_external=True,
+                external_library_id=1,
             )
-            original_config = row.root_path
-            original_secrets = row.scan_schedule
     finally:
         engine.dispose()
-    command.downgrade(_alembic_config(url), PREVIOUS)
-    return url, original_config, original_secrets
+    return url, root_path, "0 2 * * *"
 
 
 class TestSourceEditMigration:
@@ -68,7 +86,8 @@ class TestSourceEditMigration:
                     == 2
                 )
             command.downgrade(config, PREVIOUS)
-            command.upgrade(config, REVISION)
+            # The ORM reads the current table, so read it back at head.
+            command.upgrade(config, "head")
             with Session(engine) as session:
                 row = session.get(ExternalLibrary, 1)
                 assert row is not None
@@ -76,9 +95,10 @@ class TestSourceEditMigration:
                 assert row.scan_schedule == original_secrets
                 assert row.enabled is False
                 assert row.edit_version == 1
-                child = session.get(File, 1)
-                assert child is not None
-                assert child.external_library_id == row.id
+                source_id = session.execute(
+                    text("SELECT external_library_id FROM files WHERE id=1")
+                ).scalar_one()
+                assert source_id == row.id
         finally:
             engine.dispose()
 

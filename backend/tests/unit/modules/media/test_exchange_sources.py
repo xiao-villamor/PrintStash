@@ -100,6 +100,40 @@ class TestRhino:
 
         assert mesh_loading.load_mesh(path) is None
 
+    @pytest.mark.parametrize("surface", ["extrusion", "brep"])
+    def test_reads_the_render_mesh_saved_with_a_surface(
+        self, tmp_path, surface
+    ) -> None:
+        import rhino3dm
+
+        render = rhino3dm.Mesh()
+        for corner in ((0, 0, 0), (2, 0, 0), (2, 3, 0), (0, 3, 0)):
+            render.Vertices.Add(*map(float, corner))
+        render.Faces.AddFace(0, 1, 2, 3)
+        model = rhino3dm.File3dm()
+        if surface == "extrusion":
+            circle = rhino3dm.Circle(rhino3dm.Point3d(0, 0, 0), 5).ToNurbsCurve()
+            extrusion = rhino3dm.Extrusion.Create(circle, 10, True)
+            assert extrusion.SetMesh(render, rhino3dm.MeshType.Render)
+            model.Objects.AddExtrusion(extrusion)
+        else:
+            box = rhino3dm.Box(
+                rhino3dm.BoundingBox(
+                    rhino3dm.Point3d(0, 0, 0), rhino3dm.Point3d(1, 1, 1)
+                )
+            )
+            brep = rhino3dm.Brep.CreateFromBox(box)
+            assert brep.Faces[0].SetMesh(rhino3dm.MeshType.Render, render)
+            model.Objects.AddBrep(brep)
+        path = tmp_path / "render.3dm"
+        model.Write(str(path), 8)
+
+        mesh = mesh_loading.load_mesh(path)
+
+        assert mesh is not None
+        assert len(mesh.faces) == 2
+        np.testing.assert_allclose(mesh.bounds, [[0, 0, 0], [2, 3, 0]])
+
     def test_skips_a_mesh_without_faces(self, tmp_path) -> None:
         import rhino3dm
 

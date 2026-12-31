@@ -218,6 +218,18 @@ class TestKlipperConsole:
         )
         assert result.json() == ["LOAD", "PARK"]
 
+    def test_a_malformed_printer_address_is_a_provider_failure(
+        self, client, auth_headers, make_printer
+    ):
+        printer = make_printer(moonraker_url="http://printer:71z5")
+
+        result = client.get(
+            f"/api/v1/printers/{printer.id}/macros", headers=auth_headers
+        )
+
+        assert result.status_code == 502, result.text
+        assert result.json()["detail"] == "printer_inspection_unreachable"
+
     @pytest.mark.parametrize("command", ["", " ", "M105\nM114", "A" * 2049])
     def test_invalid_command_never_reaches_device(
         self, command, client, auth_headers, make_printer, controller

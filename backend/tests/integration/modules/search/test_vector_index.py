@@ -14,7 +14,7 @@ from sqlmodel import Session, create_engine, select
 from app.core.config import _overlay
 from app.db.derived_objects import managed_names
 from app.db.models import PassageVector
-from app.modules.search import vector_index, vector_store
+from app.modules.search import code_index, vector_index, vector_store
 
 
 @pytest.fixture(
@@ -90,6 +90,48 @@ def native_units(
 
 
 class TestVectorIndex:
+    @pytest.mark.parametrize("backend", ["numpy", "sqlite_vec"])
+    def test_rolls_back_an_interrupted_rebuild_page(
+        self,
+        db_session,
+        monkeypatch,
+        make_embedding_space,
+        make_index_generation,
+        make_passage_vector,
+        make_model,
+        make_file,
+        backend,
+    ):
+        monkeypatch.setitem(_overlay, "search_native_vectors_enabled", True)
+        transform = IndexTransform.approved(8, 8, "int8")
+        generation = make_index_generation(
+            make_embedding_space(native_dimension=8),
+            index_backend=backend,
+            quantization="int8",
+            transform_json=transform.metadata(),
+        )
+        vector = make_passage_vector(generation, make_file(make_model()))
+        assert vector_index.prepare(db_session, generation)
+        db_session.commit()
+        table = generation.vector_table_name
+        count = text(f"SELECT count(*) FROM {table}")
+        try:
+            assert vector_index.rebuild_partition(db_session, generation, limit=1) == 1
+            assert db_session.exec(count).scalar_one() == 1
+            db_session.rollback()
+            assert generation.indexed_after_id == 0
+            assert db_session.exec(count).scalar_one() == 0
+
+            assert vector_index.rebuild_partition(db_session, generation, limit=1) == 1
+            db_session.commit()
+            assert generation.indexed_after_id == vector.id
+            assert db_session.exec(count).scalar_one() == 1
+        finally:
+            db_session.rollback()
+            generation.state = "retired"
+            vector_index.drop(db_session, generation)
+            db_session.commit()
+
     def test_avoids_rescanning_a_full_native_shortlist(
         self,
         db_session,
@@ -236,7 +278,6 @@ class TestVectorIndex:
     def test_degrades_a_lost_portable_index_during_writes(
         self, db_session, compressed_native_units
     ):
-        from app.modules.search import code_index
 
         generation, _, first, _, _ = compressed_native_units
         generation.index_backend = "numpy"
@@ -504,7 +545,25 @@ class TestVectorIndex:
             == 2
         )
 
-    @pytest.mark.parametrize("id", [0, -1, True, "1; DROP TABLE models", 2**63])
+    def test_rolls_back_native_retirement(self, db_session, native_units):
+        generation, *_ = native_units
+        generation.state = "retired"
+        db_session.commit()
+        original = generation.vector_table_name
+
+        vector_index.drop(db_session, generation)
+        db_session.rollback()
+
+        assert generation.vector_table_name == original
+        assert generation.index_state == "ready"
+        assert (
+            db_session.connection().scalar(text(f"SELECT count(*) FROM {original}"))
+            == 2
+        )
+
+    @pytest.mark.parametrize("id", [None, 0, -1, True, "1; DROP TABLE models", 2**63])
     def test_refuses_untrusted_generation_identifiers(self, id):
         with pytest.raises(EmbeddingError, match="generation_invalid"):
             vector_index.table_name(id, "sqlite")
+        with pytest.raises(EmbeddingError, match="generation_invalid"):
+            code_index.table_name(id)

@@ -97,6 +97,10 @@ def main(argv: list[str]) -> int:
     with open(os.devnull, "wb") as sink:
         os.dup2(sink.fileno(), sys.stdout.fileno())
     spec = read_spec(argv)
+
+    def report_progress(done: int, total: int) -> None:
+        output.write(f"P:{done}:{total}\n".encode())
+
     try:
         with worker_appearance(spec):
             payload = produce(
@@ -104,9 +108,7 @@ def main(argv: list[str]) -> int:
                 spec["file_type"],
                 spec["expected_sha256"],
                 Path(spec["output_directory"]),
-                progress=lambda done, total: output.write(
-                    f"P:{done}:{total}\n".encode()
-                ),
+                progress=report_progress,
                 width=spec["width"],
                 recipe=spec["recipe"],
                 include_poles=spec["include_poles"],

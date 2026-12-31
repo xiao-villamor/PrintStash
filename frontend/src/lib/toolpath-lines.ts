@@ -122,6 +122,8 @@ export function createToolpathLines(data: ToolpathData): ToolpathLines {
   return {
     lines,
     showSegments(start, end) {
+      const drawEnd = Math.min(end, segments);
+      geometry.instanceCount = Math.max(0, start) < drawEnd ? Math.ceil(drawEnd) : 0;
       uniforms.segmentRange.value.set(start, end);
     },
     hideFeatures(hidden) {

@@ -12,6 +12,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 
 from printstash_core.search.passages import (
     MAX_FIELD_ITEMS,
@@ -19,8 +20,10 @@ from printstash_core.search.passages import (
     SearchSubject,
     SubjectType,
 )
-from sqlalchemy import func
+from sqlalchemy import bindparam, func
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import Select
 
 from app.db.models import (
     SENTINEL_MODEL_HASH,
@@ -34,6 +37,7 @@ from app.db.models import (
     ModelProvenanceSource,
     MultipartModel,
     MultipartModelChoice,
+    MultipartModelTagLink,
     MultipartPart,
     Tag,
 )
@@ -53,6 +57,7 @@ class PassageSegment:
 class SubjectProjection:
     segments: tuple[PassageSegment, ...]
     source_updated_at: datetime
+    tag_ids: tuple[int, ...] = ()
 
 
 def _collection_path(session: Session, collection_id: int | None) -> str:
@@ -96,33 +101,50 @@ class ModelProjection:
     tag_ids: tuple[int, ...]
 
 
-def project_models(
-    session: Session, model_ids: tuple[int, ...]
-) -> dict[int, ModelProjection]:
-    """Read a bounded page of Models and the contributors to their text."""
-    if not model_ids:
-        return {}
+@dataclass(frozen=True)
+class _ModelReads:
+    """The page reads of ``project_models``, bound to one expanding id list."""
+
+    models: Select[Model, str | None]
+    tags: Select[int, int, str]
+    files: Select[int, int, str, FileType, str | None, str | None]
+    sources: Select[int, int, str]
+    fields: Select[int, ModelProvenanceField]
+
+
+_MODEL_IDS = "projection_model_ids"
+
+
+@cache
+def _model_reads() -> _ModelReads:
+    """Build the page reads once; every page only binds its Model ids.
+
+    Building these statements costs far more than running them on a small
+    page (milliseconds of statement construction per call, against a fraction
+    of that to execute), and projection runs a page per library change.
+    """
     # Preparation already resolved a bounded, deduplicated keyset page across
     # sources. Reuse the same keys in each query and rank contributors per Model
     # so even one unusually large Model cannot expand the page arbitrarily.
     models = (
         select(col(Model.id).label("id"))
         .where(
-            col(Model.id).in_(model_ids), live(Model), Model.hash != SENTINEL_MODEL_HASH
+            col(Model.id).in_(bindparam(_MODEL_IDS, expanding=True)),
+            live(Model),
+            Model.hash != SENTINEL_MODEL_HASH,
         )
         .cte("projection_models")
     )
     scope = select(models.c.id)
-    model_rows = session.exec(
-        select(Model, col(Collection.path))
+    model_rows = (
+        Select[Model, str | None](Model, col(Collection.path))
         .outerjoin(
             Collection,
             (col(Collection.id) == col(Model.collection_id)) & live(Collection),
         )
         .where(col(Model.id).in_(scope))
-    ).all()
-    if not model_rows:
-        return {}
+    )
+
     pairs = effective_tag_pairs(model_scope=scope).subquery()
     distinct_tags = (
         select(pairs.c.model_id, col(Tag.id).label("id"), col(Tag.name).label("name"))
@@ -134,36 +156,31 @@ def project_models(
         partition_by=distinct_tags.c.model_id,
         order_by=(distinct_tags.c.name, distinct_tags.c.id),
     )
-    ranked_tags = select(distinct_tags, tag_rank.label("rank")).subquery()
-    tags: dict[int, list[tuple[int, str]]] = defaultdict(list)
-    for model_id, tag_id, name in session.exec(
+    ranked_tags = sa_select(distinct_tags, tag_rank.label("rank")).subquery()
+    tags = (
         select(ranked_tags.c.model_id, ranked_tags.c.id, ranked_tags.c.name)
         .where(ranked_tags.c.rank <= MAX_FIELD_ITEMS + 1)
         .order_by(ranked_tags.c.model_id, ranked_tags.c.rank)
-    ):
-        tags[model_id].append((tag_id, name))
+    )
 
     file_rank = func.row_number().over(
         partition_by=col(File.model_id), order_by=(col(File.version), col(File.id))
     )
     ranked_files = (
-        select(
-            File.model_id,
-            File.id,
-            File.original_filename,
-            File.file_type,
-            File.revision_label,
-            File.revision_notes,
+        sa_select(
+            col(File.model_id),
+            col(File.id),
+            col(File.original_filename),
+            col(File.file_type),
+            col(File.revision_label),
+            col(File.revision_notes),
             file_rank.label("rank"),
         )
         .where(col(File.model_id).in_(scope), live(File))
         .subquery()
     )
-    filenames: dict[int, list[str]] = defaultdict(list)
-    revisions: dict[int, list[str]] = defaultdict(list)
-    file_ids: dict[int, list[int]] = defaultdict(list)
-    for model_id, file_id, filename, file_type, label, notes in session.exec(
-        select(
+    files = (
+        Select[int, int, str, FileType, str | None, str | None](
             ranked_files.c.model_id,
             ranked_files.c.id,
             ranked_files.c.original_filename,
@@ -173,13 +190,7 @@ def project_models(
         )
         .where(ranked_files.c.rank <= MAX_FIELD_ITEMS + 1)
         .order_by(ranked_files.c.model_id, ranked_files.c.rank)
-    ):
-        file_ids[model_id].append(file_id)
-        filenames[model_id].append(filename)
-        if file_type == FileType.GCODE:
-            revisions[model_id].append(
-                "\n".join(value for value in (label, notes) if value)
-            )
+    )
 
     source_rank = func.row_number().over(
         partition_by=col(ModelProvenanceSource.model_id),
@@ -195,17 +206,13 @@ def project_models(
         .where(col(ModelProvenanceSource.model_id).in_(scope))
         .subquery()
     )
-    source_ids: dict[int, list[int]] = defaultdict(list)
-    source_tags: dict[int, list[str]] = defaultdict(list)
-    for model_id, source_id, tags_json in session.exec(
+    sources = (
         select(
             ranked_sources.c.model_id, ranked_sources.c.id, ranked_sources.c.tags_json
         )
         .where(ranked_sources.c.rank <= MAX_FIELD_ITEMS + 1)
         .order_by(ranked_sources.c.model_id, ranked_sources.c.rank)
-    ):
-        source_ids[model_id].append(source_id)
-        source_tags[model_id].append(tags_json)
+    )
 
     field_rank = func.row_number().over(
         partition_by=col(ModelProvenanceSource.model_id),
@@ -230,13 +237,51 @@ def project_models(
         )
         .subquery()
     )
-    fields: dict[int, list[ModelProvenanceField]] = defaultdict(list)
-    for model_id, field in session.exec(
+    fields = (
         select(ranked_fields.c.model_id, ModelProvenanceField)
         .join(ModelProvenanceField, col(ModelProvenanceField.id) == ranked_fields.c.id)
         .where(ranked_fields.c.rank <= MAX_FIELD_ITEMS + 1)
         .order_by(ranked_fields.c.model_id, ranked_fields.c.rank)
+    )
+    return _ModelReads(model_rows, tags, files, sources, fields)
+
+
+def project_models(
+    session: Session, model_ids: tuple[int, ...]
+) -> dict[int, ModelProjection]:
+    """Read a bounded page of Models and the contributors to their text."""
+    if not model_ids:
+        return {}
+    reads = _model_reads()
+    params = {_MODEL_IDS: list(model_ids)}
+    model_rows = session.exec(reads.models, params=params).all()
+    if not model_rows:
+        return {}
+    tags: dict[int, list[tuple[int, str]]] = defaultdict(list)
+    for model_id, tag_id, name in session.exec(reads.tags, params=params):
+        tags[model_id].append((tag_id, name))
+
+    filenames: dict[int, list[str]] = defaultdict(list)
+    revisions: dict[int, list[str]] = defaultdict(list)
+    file_ids: dict[int, list[int]] = defaultdict(list)
+    for model_id, file_id, filename, file_type, label, notes in session.exec(
+        reads.files, params=params
     ):
+        file_ids[model_id].append(file_id)
+        filenames[model_id].append(filename)
+        if file_type == FileType.GCODE:
+            revisions[model_id].append(
+                "\n".join(value for value in (label, notes) if value)
+            )
+
+    source_ids: dict[int, list[int]] = defaultdict(list)
+    source_tags: dict[int, list[str]] = defaultdict(list)
+    for model_id, source_id, tags_json in session.exec(reads.sources, params=params):
+        source_ids[model_id].append(source_id)
+        source_tags[model_id].append(tags_json)
+
+    fields: dict[int, list[ModelProvenanceField]] = defaultdict(list)
+    for model_id, field in session.exec(reads.fields, params=params):
         fields[model_id].append(field)
 
     results = {}
@@ -302,24 +347,35 @@ def _multipart(session: Session, subject_id: int) -> SubjectProjection | None:
     ).first()
     if multipart is None:
         return None
+    tags = session.exec(
+        select(col(Tag.id), Tag.name)
+        .join(MultipartModelTagLink, col(MultipartModelTagLink.tag_id) == col(Tag.id))
+        .where(MultipartModelTagLink.multipart_model_id == subject_id, live(Tag))
+        .order_by(col(Tag.name), col(Tag.id))
+        .limit(MAX_FIELD_ITEMS + 1)
+    ).all()
+    tag_ids: list[int] = []
+    for tag_id, _ in tags:
+        assert tag_id is not None
+        tag_ids.append(tag_id)
     parts = session.exec(
         select(MultipartPart.name)
         .where(MultipartPart.multipart_model_id == subject_id)
-        .order_by(MultipartPart.sort_order, MultipartPart.id)
+        .order_by(col(MultipartPart.sort_order), col(MultipartPart.id))
         .limit(MAX_FIELD_ITEMS + 1)
     ).all()
     choices = session.exec(
         select(Model.id, Model.name, MultipartModelChoice.label)
-        .join(MultipartModelChoice, MultipartModelChoice.model_id == Model.id)
+        .join(MultipartModelChoice, col(MultipartModelChoice.model_id) == col(Model.id))
         .where(
             MultipartModelChoice.multipart_model_id == subject_id,
             live(Model),
             Model.hash != SENTINEL_MODEL_HASH,
         )
         .order_by(
-            MultipartModelChoice.multipart_part_id,
-            MultipartModelChoice.sort_order,
-            MultipartModelChoice.id,
+            col(MultipartModelChoice.multipart_part_id),
+            col(MultipartModelChoice.sort_order),
+            col(MultipartModelChoice.id),
         )
         .limit(MAX_FIELD_ITEMS + 1)
     ).all()
@@ -330,6 +386,7 @@ def _multipart(session: Session, subject_id: int) -> SubjectProjection | None:
                 collection=_collection_path(session, multipart.collection_id),
                 description=multipart.description or "",
                 parts=tuple(parts),
+                tags=tuple(name for _, name in tags),
             ),
             truncated=len(choices) > MAX_FIELD_ITEMS,
         )
@@ -349,7 +406,9 @@ def _multipart(session: Session, subject_id: int) -> SubjectProjection | None:
                 (SearchSubject(SubjectType.MODEL, model_id),),
             )
         )
-    return SubjectProjection(tuple(segments), multipart.updated_at)
+    return SubjectProjection(
+        tuple(segments), multipart.updated_at, tag_ids=tuple(tag_ids)
+    )
 
 
 def _document(session: Session, subject_id: int) -> SubjectProjection | None:

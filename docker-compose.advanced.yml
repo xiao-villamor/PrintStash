@@ -14,6 +14,10 @@
 #                        PostgreSQL, VAULT_PROCESS_ROLE=api and
 #                        VAULT_SHARED_STORAGE=true (docs/deployment.md#background-work-and-workers)
 #
+# The go2rtc camera gateway runs by default, as the all-in-one image bundles it.
+# Without cameras, set VAULT_CAMERA_GATEWAY_URL= and add
+# `--scale camera-gateway=0` (docs/cameras.md).
+#
 # Behind a TLS reverse proxy: bind the web port to 127.0.0.1 (see frontend
 # ports), set VAULT_SESSION_COOKIE_SECURE=true, a strong VAULT_JWT_SECRET, and
 # FORWARDED_ALLOW_IPS to the proxy's address. See docs/deployment.md.
@@ -134,6 +138,7 @@ services:
 
       # --- Backups ---
       VAULT_BACKUP_RETENTION_DAYS: ${VAULT_BACKUP_RETENTION_DAYS:-30}
+      VAULT_PRINT_REQUEST_RETENTION_DAYS: ${VAULT_PRINT_REQUEST_RETENTION_DAYS:-90}
       VAULT_BACKUP_S3_BUCKET: ${VAULT_BACKUP_S3_BUCKET:-}
       VAULT_BACKUP_S3_ENDPOINT_URL: ${VAULT_BACKUP_S3_ENDPOINT_URL:-}
       VAULT_BACKUP_S3_REGION: ${VAULT_BACKUP_S3_REGION:-auto}
@@ -161,6 +166,7 @@ services:
       VAULT_SECRETS_KEY: ${VAULT_SECRETS_KEY:-}
       # Set true when PrintStash is served over HTTPS.
       VAULT_SESSION_COOKIE_SECURE: ${VAULT_SESSION_COOKIE_SECURE:-false}
+      VAULT_PRINTER_DISCOVERY_NETWORK: ${VAULT_PRINTER_DISCOVERY_NETWORK:-auto}
       VAULT_ACCESS_TOKEN_EXPIRE_MINUTES: ${VAULT_ACCESS_TOKEN_EXPIRE_MINUTES:-60}
       VAULT_REMEMBER_ME_DAYS: ${VAULT_REMEMBER_ME_DAYS:-2}
 
@@ -176,17 +182,27 @@ services:
       VAULT_OIDC_DISPLAY_NAME: ${VAULT_OIDC_DISPLAY_NAME:-Single sign-on}
       VAULT_OIDC_REDIRECT_URI: ${VAULT_OIDC_REDIRECT_URI:-}
       VAULT_OIDC_ALLOW_INSECURE_HTTP: ${VAULT_OIDC_ALLOW_INSECURE_HTTP:-false}
+      VAULT_MCP_PUBLIC_URL: ${VAULT_MCP_PUBLIC_URL:-}
 
       # --- Imports and capacity ---
       # Per-file cap. Raising it? Also raise VAULT_MAX_REQUEST_MB (frontend) to
       # at least this value + 16.
       VAULT_MAX_UPLOAD_MB: ${VAULT_MAX_UPLOAD_MB:-512}
-      VAULT_PORTABLE_MANIFEST_MAX_MB: ${VAULT_PORTABLE_MANIFEST_MAX_MB:-128}
       VAULT_STAGING_MAX_PENDING: ${VAULT_STAGING_MAX_PENDING:-32}
       VAULT_STAGING_MAX_ACTIVE_PER_USER: ${VAULT_STAGING_MAX_ACTIVE_PER_USER:-4}
       VAULT_STAGING_MAX_GB: ${VAULT_STAGING_MAX_GB:-4}
       VAULT_STAGING_MIN_FREE_GB: ${VAULT_STAGING_MIN_FREE_GB:-1}
-      VAULT_MEDIA_WORKER_TIMEOUT_SECONDS: ${VAULT_MEDIA_WORKER_TIMEOUT_SECONDS:-180}
+      VAULT_INGESTION_BATCH_MAX_FILES: ${VAULT_INGESTION_BATCH_MAX_FILES:-4}
+      VAULT_INGESTION_BATCH_MAX_MB: ${VAULT_INGESTION_BATCH_MAX_MB:-512}
+      # Archive imports open archives inside the upload up to this many layers
+      # (the upload is layer 1). Entry and size limits cover every layer.
+      VAULT_MAX_ARCHIVE_ENTRIES: ${VAULT_MAX_ARCHIVE_ENTRIES:-500}
+      VAULT_MAX_ARCHIVE_ENTRY_MB: ${VAULT_MAX_ARCHIVE_ENTRY_MB:-512}
+      VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB: ${VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB:-2048}
+      VAULT_MAX_ARCHIVE_DEPTH: ${VAULT_MAX_ARCHIVE_DEPTH:-32}
+      VAULT_MAX_ARCHIVE_PATH_BYTES: ${VAULT_MAX_ARCHIVE_PATH_BYTES:-1024}
+      VAULT_MAX_ARCHIVE_LAYERS: ${VAULT_MAX_ARCHIVE_LAYERS:-3}
+      VAULT_MAX_ARCHIVE_COMPRESSION_RATIO: ${VAULT_MAX_ARCHIVE_COMPRESSION_RATIO:-200}
 
       # --- Background work ---
       # SQLite queue wake-ups; published images carry the required DBOS patch.
@@ -198,6 +214,12 @@ services:
       VAULT_PROCESS_ROLE: ${VAULT_PROCESS_ROLE:-all}
       VAULT_API_RUNS_JOBS: ${VAULT_API_RUNS_JOBS:-true}
       VAULT_SHARED_STORAGE: ${VAULT_SHARED_STORAGE:-false}
+      # Analytics uses a local DuckDB file in the unified process. Leave empty with workers.
+      VAULT_NATIVE_PRINTER_QUEUES:
+      VAULT_ANALYTICS_URL: ${VAULT_ANALYTICS_URL:-}
+      VAULT_ANALYTICS_TELEMETRY_ENABLED: ${VAULT_ANALYTICS_TELEMETRY_ENABLED:-false}
+      VAULT_ANALYTICS_TELEMETRY_INTERVAL: ${VAULT_ANALYTICS_TELEMETRY_INTERVAL:-30s}
+      VAULT_ANALYTICS_TELEMETRY_RETENTION: ${VAULT_ANALYTICS_TELEMETRY_RETENTION:-${VAULT_ANALYTICS_TELEMETRY_RETENTION_DAYS:-90}d}
       # Native mesh slots across processes sharing the local data root (unset:
       # one per two usable CPUs, 1 to 4; fractional quotas round up). Memory
       # admission can hold back large models. Settings → Background work
@@ -224,6 +246,14 @@ services:
       VAULT_DERIVATIVES_PREVIEWS_ENABLED: ${VAULT_DERIVATIVES_PREVIEWS_ENABLED:-false}
       VAULT_DERIVATIVES_PREVIEWS_INCLUDE_POLES: ${VAULT_DERIVATIVES_PREVIEWS_INCLUDE_POLES:-false}
       VAULT_JOBS_INGEST_CONCURRENCY: ${VAULT_JOBS_INGEST_CONCURRENCY:-2}
+      VAULT_JOBS_PERIODIC_CONCURRENCY: ${VAULT_JOBS_PERIODIC_CONCURRENCY:-1}
+
+      # --- Printer cameras ---
+      # The camera-gateway service below. Empty: no network video protocols
+      # or transcoding; built-in camera sources keep working.
+      VAULT_CAMERA_GATEWAY_URL: ${VAULT_CAMERA_GATEWAY_URL-http://camera-gateway:1984}
+      VAULT_CAMERA_ALLOWED_NETWORKS: ${VAULT_CAMERA_ALLOWED_NETWORKS-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
+      VAULT_FAILURE_DETECTOR_ALLOWED_NETWORKS: ${VAULT_FAILURE_DETECTOR_ALLOWED_NETWORKS-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
 
       # --- Runtime ---
       VAULT_LOG_LEVEL: ${VAULT_LOG_LEVEL:-INFO}
@@ -245,6 +275,7 @@ services:
     volumes: *vault-volumes
     networks:
       - printstash_net
+      - camera_net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/v1/health"]
       interval: 30s
@@ -326,7 +357,35 @@ services:
       retries: 5
       start_period: 15s
 
+  camera-gateway:
+    # The same pinned go2rtc release the all-in-one image bundles. It keeps no
+    # state: the API registers streams in memory and proxies every request.
+    image: alexxit/go2rtc:1.9.15@sha256:e098de5c2f8040dc3d4784ed2d5cfdac3b0979f9349afe587ef6a670a14b9f4d
+    restart: unless-stopped
+    logging: *default-logging
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    # A read-only container cannot take a Compose config file, so go2rtc reads
+    # its settings from this argument. They match backend/unified/go2rtc.yaml,
+    # except the API listener, which the PrintStash API reaches over camera_net.
+    # Logging stays disabled: source URLs can contain credentials.
+    command:
+      - go2rtc
+      - -config
+      - >-
+        {api: {listen: ":1984", allow_paths: [/api/streams, /api/frame.jpeg, /api/stream.mjpeg]},
+        rtsp: {listen: "127.0.0.1:8554"}, webrtc: {listen: ""}, log: {level: disabled},
+        ffmpeg: {h264/qsv: "-c:v h264_qsv -g 50 -bf 0", mjpeg/qsv: "-c:v mjpeg_qsv"}}
+    # Outbound LAN access only: no published ports, and only the API shares
+    # its network. Hardware transcoding: docs/cameras.md.
+    networks:
+      - camera_net
+
 networks:
+  camera_net:
+    driver: bridge
   printstash_net:
     driver: bridge
 

@@ -1,4 +1,5 @@
 /** Ordinary action cursors have one policy; component overrides cannot drift. */
+// @vitest-environment node
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";

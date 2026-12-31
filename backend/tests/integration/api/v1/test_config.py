@@ -203,6 +203,13 @@ class TestGetConfig:
 
         assert body["currency"] == "USD"
 
+    def test_defaults_pricing_rates_to_zero(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        body = client.get("/api/v1/config", headers=auth_headers).json()
+
+        assert body["pricing_defaults"] == {"margin_percent": 0, "tax_percent": 0}
+
     def test_rejects_an_unauthenticated_caller(self, client: TestClient) -> None:
         assert client.get("/api/v1/config").status_code == 401
 
@@ -215,6 +222,43 @@ class TestGetConfig:
 
 
 class TestUpdateConfig:
+    def test_persists_vault_pricing_defaults(
+        self, client, auth_headers, make_model, make_file
+    ):
+        config_url = "/api/v1/config"
+        rates = {"margin_percent": 18.5, "tax_percent": 7.25}
+        artifact = make_file(make_model(), file_type=FileType.STL)
+
+        response = client.put(
+            config_url, headers=auth_headers, json={"pricing_defaults": rates}
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["pricing_defaults"] == rates
+        assert (
+            client.get(config_url, headers=auth_headers).json()["pricing_defaults"]
+            == rates
+        )
+        receipt = client.get(
+            f"/api/v1/files/{artifact.id}/production-cost", headers=auth_headers
+        )
+        assert receipt.json()["pricing_defaults"] == rates
+        assert receipt.json()["estimate"] is None
+
+    @pytest.mark.parametrize(
+        "rates",
+        [
+            {"margin_percent": 100, "tax_percent": 0},
+            {"margin_percent": 5, "tax_percent": -1},
+        ],
+    )
+    def test_rejects_invalid_vault_pricing_defaults(self, client, auth_headers, rates):
+        response = client.put(
+            "/api/v1/config", headers=auth_headers, json={"pricing_defaults": rates}
+        )
+
+        assert response.status_code == 422
+
     def test_persists_the_automatic_backup_schedule(
         self, client: TestClient, auth_headers: dict[str, str]
     ) -> None:
@@ -330,6 +374,48 @@ class TestUpdateConfig:
         )
 
         assert response.status_code == 200, response.text
+
+    def test_reports_the_default_supersample(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        response = client.get("/api/v1/config", headers=auth_headers)
+
+        assert response.json()["model_thumbnail_supersample"] == "2x"
+
+    @pytest.mark.parametrize("supersample", ["1x", "1.5x", "2x"])
+    def test_saves_the_supersample_for_new_covers(
+        self, client: TestClient, auth_headers: dict[str, str], supersample: str
+    ) -> None:
+        from printstash_core.mesh.preview_profile import ThumbnailSupersample
+
+        from app.core.config import settings
+
+        response = client.put(
+            "/api/v1/config",
+            json={"model_thumbnail_supersample": supersample},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 200, response.text
+        assert (
+            client.get("/api/v1/config", headers=auth_headers).json()[
+                "model_thumbnail_supersample"
+            ]
+            == supersample
+        )
+        assert settings.model_thumbnail_supersample == ThumbnailSupersample(supersample)
+
+    @pytest.mark.parametrize("supersample", ["3x", 1.5, "1.5"])
+    def test_rejects_an_unknown_supersample(
+        self, client: TestClient, auth_headers: dict[str, str], supersample: object
+    ) -> None:
+        response = client.put(
+            "/api/v1/config",
+            json={"model_thumbnail_supersample": supersample},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 422, response.text
 
     def test_toggles_auto_mark_known_good(
         self, client: TestClient, auth_headers: dict[str, str]
@@ -525,6 +611,84 @@ class TestUpdateConfig:
         assert provider["host"] == "nas.example.test"
         assert provider["host_key"] == "nas.example.test ssh-ed25519 AAAA"
         assert provider["secret_fields_set"] == ["password"]
+
+    @staticmethod
+    def _corrupt_sftp_secrets(db_session: Session) -> SystemConfig:
+        config = runtime_config.get_or_create(db_session)
+        config.storage_provider = "sftp"
+        config.storage_provider_config_json = json.dumps(
+            {
+                "provider": "sftp",
+                "host": "nas.example.test",
+                "username": "printstash",
+                "root": "models",
+            }
+        )
+        config.storage_provider_secret_json = '{"password": '
+        db_session.add(config)
+        db_session.commit()
+        return config
+
+    def test_flags_an_unreadable_stored_provider_on_read(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        self._corrupt_sftp_secrets(db_session)
+
+        response = client.get("/api/v1/config", headers=auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["storage_provider"] == "sftp"
+        assert response.json()["storage_provider_unreadable"] is True
+        assert response.json()["storage_provider_config"] == {}
+
+    def test_refuses_an_edit_that_would_merge_into_an_unreadable_provider(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        config = self._corrupt_sftp_secrets(db_session)
+
+        response = client.put(
+            "/api/v1/config",
+            headers=auth_headers,
+            json={
+                "storage_provider": "sftp",
+                "storage_provider_config": {
+                    "provider": "sftp",
+                    "host_key": "nas.example.test ssh-ed25519 AAAA",
+                },
+            },
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "stored_provider_configuration_invalid"
+        db_session.refresh(config)
+        assert config.storage_provider_secret_json == '{"password": '
+
+    def test_refuses_a_complete_reentry_over_an_unreadable_provider(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        # The damaged row cannot show whether the re-entry keeps the vault's root.
+        config = self._corrupt_sftp_secrets(db_session)
+
+        response = client.put(
+            "/api/v1/config",
+            headers=auth_headers,
+            json={
+                "storage_provider": "sftp",
+                "storage_provider_config": {
+                    "provider": "sftp",
+                    "host": "nas.example.test",
+                    "username": "printstash",
+                    "password": "fake-password",
+                    "host_key": "nas.example.test ssh-ed25519 AAAA",
+                    "root": "models",
+                },
+            },
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "stored_provider_configuration_invalid"
+        db_session.refresh(config)
+        assert config.storage_provider_secret_json == '{"password": '
 
     def test_rejects_a_new_sftp_config_without_a_host_key(
         self, client: TestClient, auth_headers: dict[str, str]
@@ -1037,6 +1201,16 @@ class TestConfigurationTransaction:
 
 
 class TestPreviewControl:
+    def test_operator_can_fetch_the_configured_example(self, client, auth_headers):
+        response = client.get(
+            "/api/v1/config/preview-example",
+            headers=auth_headers,
+            params={"look": "sage", "floor_grid": False},
+        )
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "image/webp"
+        assert response.content.startswith(b"RIFF")
+
     def test_saves_previews_apart_from_mesh_processing(
         self, client: TestClient, auth_headers: dict[str, str], db_session: Session
     ) -> None:

@@ -155,17 +155,10 @@ class TestAccessibleCollectionIds:
         directly: going through the taxonomy helper would silently sanitise the
         metacharacter and leave the escaping untested.
         """
-        granted = build_collection(db_session, name="a_b", slug="a_b", path="a_b")
-        sibling_child = build_collection(
-            db_session, name="inner", slug="inner", path="axb/inner"
-        )
-        granted_child = build_collection(
-            db_session, name="inner", slug="inner", path="a_b/inner"
-        )
-        db_session.add_all([granted, sibling_child, granted_child])
-        db_session.commit()
-        for c in (granted, sibling_child, granted_child):
-            db_session.refresh(c)
+        granted = build_collection(db_session, name="a_b", slug="a_b")
+        sibling = build_collection(db_session, name="axb")
+        sibling_child = build_collection(db_session, name="inner", parent=sibling)
+        granted_child = build_collection(db_session, name="inner", parent=granted)
 
         user = build_user(db_session, "erin")
         _grant(db_session, user, granted.id, CollectionRole.VIEW)

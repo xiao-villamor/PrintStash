@@ -1,28 +1,31 @@
 "use client";
 
+import { MultipartExportDownload } from "@/components/multipart-export-download";
+import { Button } from "@/components/ui/button";
+import { JobRetry } from "@/components/job-retry";
 import { StagedInputRecovery } from "@/components/staged-input-recovery";
 
-import { ApiError, getErrorMessage } from "@/lib/errors";
+import { getErrorMessage } from "@/lib/errors";
 import { formatBytes, formatDuration } from "@/lib/format";
 import { cancelArchiveTransfer, isArchiveTransferActive } from "@/lib/archive-upload";
-import { uiText } from "@/lib/locale";
+import { uiMessage, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
+import { toast } from "@/lib/toast";
 import {
-  cancelArtifactUpload,
   isArtifactUploadActive,
+  isTaskUploadRunning,
   pauseArtifactUpload,
-  resumeArtifactUpload,
-  type ArtifactUploadProgress,
-} from "@/lib/artifact-upload";
+} from "@/lib/upload-activity";
 
-import { CheckCircle2, ChevronDown, Loader2, XCircle, MinusCircle } from "lucide-react";
+import { CheckCircle2, Loader2, XCircle, MinusCircle, WifiOff } from "lucide-react";
 import { Link } from "@/lib/link";
 import { useAuth } from "@/lib/auth-context";
 
 import type { TaskItem } from "@/lib/task-center";
 import {
-  linkTaskToJob,
   needsArchiveReview,
+  resumeRetriedJob,
+  retriesInPlace,
   taskTitle,
   taskDetail,
   updateTask,
@@ -44,16 +47,15 @@ export function TaskList({
   useUiLocale();
   return (
     <div
+      data-task-panel
       className={
         compact
           ? "w-full"
-          : "w-[360px] max-w-[calc(100vw-2rem)] rounded border border-border bg-popover shadow-lg"
+          : "w-[360px] max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-popover shadow-lg"
       }
     >
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
-        <span className="font-mono text-2xs uppercase tracking-wider text-muted-foreground">
-          {uiText("Tasks")}
-        </span>
+        <span className="text-sm font-semibold text-foreground">{uiText("Notifications")}</span>
         {tasks.some(
           (task) =>
             (task.status === "completed" || task.status === "failed") && !needsArchiveReview(task),
@@ -61,14 +63,14 @@ export function TaskList({
           <button
             type="button"
             onClick={onClear}
-            className="rounded font-mono text-3xs uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="rounded px-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {uiText("Clear done")}
           </button>
         )}
       </div>
       {tasks.length === 0 ? (
-        <div className="px-4 py-8 text-center font-mono text-xs text-muted-foreground">
+        <div className="px-4 py-8 text-center text-sm text-muted-foreground">
           {uiText("No active tasks")}
         </div>
       ) : (
@@ -86,6 +88,14 @@ export function TaskList({
   );
 }
 
+function withoutProgress(task: TaskItem): boolean {
+  return (
+    task.jobKind === "backups.create" ||
+    task.jobKind === "backups.automatic" ||
+    task.jobKind === "library.multipart_export"
+  );
+}
+
 function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void }) {
   useUiLocale();
   const { user } = useAuth();
@@ -94,7 +104,9 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
     <div className="px-4 py-3">
       <div className="flex items-start gap-3">
         <div className="mt-0.5">
-          {active ? (
+          {active && task.uploadWaiting ? (
+            <WifiOff className="h-4 w-4 text-warning" aria-hidden />
+          ) : active ? (
             <Loader2 className="h-4 w-4 animate-spin text-primary" />
           ) : task.jobReason === "derivative_group_disabled" ? (
             <MinusCircle className="h-4 w-4 text-muted-foreground" />
@@ -107,14 +119,16 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-3">
             <p className="truncate text-sm font-medium text-foreground">{taskTitle(task)}</p>
-            <span className="font-mono text-3xs uppercase tracking-wider text-muted-foreground">
+            <span className="shrink-0 text-xs capitalize text-muted-foreground">
               {task.jobReason === "derivative_group_disabled"
                 ? uiText("Processing disabled")
                 : task.uploadPaused
                   ? uiText("Paused")
-                  : needsArchiveReview(task)
-                    ? uiText("Ready")
-                    : knownUiText(task.status)}
+                  : active && task.uploadWaiting
+                    ? uiText("uploads.waiting")
+                    : needsArchiveReview(task)
+                      ? uiText("Ready")
+                      : knownUiText(task.status)}
             </span>
           </div>
           {(task.detail || task.stage) && (
@@ -150,6 +164,9 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
             >
               {uiText("Open Multipart Model")}
             </Link>
+          )}
+          {task.status === "completed" && task.multipartExport && (
+            <MultipartExportDownload file={task.multipartExport} />
           )}
           {task.importedDocuments?.map((document) => (
             <Link
@@ -203,8 +220,7 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
             task.total == null &&
             !task.archiveUploading &&
             task.similarityRunId === undefined &&
-            task.jobKind !== "backups.create" &&
-            task.jobKind !== "backups.automatic" && (
+            !withoutProgress(task) && (
               <p className="mt-1 text-xs text-muted-foreground">
                 {task.jobId || task.jobIds?.length
                   ? uiText("Discovering total… Safe to close this view.")
@@ -213,8 +229,7 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
             )}
           {task.jobReason !== "derivative_group_disabled" &&
             (task.similarityRunId === undefined || task.status === "completed") &&
-            task.jobKind !== "backups.create" &&
-            task.jobKind !== "backups.automatic" && (
+            !withoutProgress(task) && (
               <div
                 role="progressbar"
                 aria-label={uiText("Progress")}
@@ -230,11 +245,8 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
               </div>
             )}
           {!!task.failedItems?.length && (
-            <details className="mt-2 text-xs text-muted-foreground">
-              <summary className="flex cursor-action list-none items-center gap-1 font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                <ChevronDown className="h-3.5 w-3.5" />
-                {uiText(" Failed item details")}
-              </summary>
+            <section className="mt-2 text-xs text-muted-foreground">
+              <h4 className="font-medium text-foreground">{uiText("Failed item details")}</h4>
               <ul className="mt-2 space-y-1">
                 {task.failedItems.map((item, index) => (
                   <li key={`${item.name}-${index}`} className="break-words">
@@ -243,7 +255,7 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
                   </li>
                 ))}
               </ul>
-            </details>
+            </section>
           )}
           {task.jobId && task.staging && (
             <StagedInputRecovery
@@ -252,7 +264,10 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
               onDiscard={() => updateTask(task.id, { staging: null, retryable: false })}
             />
           )}
-          {task.retryable && !active && !task.uploadSessionId && (
+          {task.jobId && retriesInPlace(task) && (
+            <JobRetry jobId={task.jobId} onRetried={(job) => resumeRetriedJob(task.id, job)} />
+          )}
+          {task.retryable && !active && !task.uploadSessionId && !retriesInPlace(task) && (
             <Link
               href="/inbox"
               onClick={onNavigate}
@@ -261,7 +276,7 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
               {uiText("Review and retry")}
             </Link>
           )}
-          {task.uploadSessionId && task.status !== "completed" && <UploadControls task={task} />}
+          {task.status !== "completed" && <UploadControls task={task} />}
           {isArchiveTransferActive(task.id) && (
             <button
               type="button"
@@ -272,15 +287,16 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
             </button>
           )}
           {needsArchiveReview(task) && (
-            <button
+            <Button
               type="button"
+              size="xs"
+              className="mt-2"
               onClick={() => {
                 if (task.jobId) requestArchiveReview(task.jobId);
               }}
-              className="mt-2 rounded border border-border px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {uiText("Choose ZIP files")}
-            </button>
+            </Button>
           )}
           {task.similarityRunId !== undefined && (
             <Link
@@ -306,90 +322,44 @@ function TaskRow({ task, onNavigate }: { task: TaskItem; onNavigate?: () => void
   );
 }
 
-function uploadProgress(taskId: string, progress: ArtifactUploadProgress): void {
-  const ratio = progress.totalBytes ? progress.transferredBytes / progress.totalBytes : 0;
-  const phase = {
-    hashing: { detail: uiText("Hashing file"), progress: 8 },
-    transferring: { detail: uiText("Transferring file"), progress: 10 + Math.round(ratio * 55) },
-    verifying: { detail: uiText("Verifying upload"), progress: 72 },
-    ingesting: { detail: uiText("Processing upload"), progress: 80 },
-    completed: { detail: uiText("Upload processed"), progress: 100 },
-  }[progress.phase];
-  updateTask(taskId, {
-    ...phase,
-    status: phase.progress === 100 ? "completed" : "running",
-    uploadPaused: false,
-  });
-}
+const uploadWorkflow = () => import("@/lib/model-upload-workflow");
 
 function UploadControls({ task }: { task: TaskItem }) {
   const sessionId = task.uploadSessionId;
-  if (!sessionId) return null;
-  const active = isArtifactUploadActive(sessionId) && !task.uploadPaused;
+  const transferring =
+    sessionId !== undefined && isArtifactUploadActive(sessionId) && !task.uploadPaused;
+  const resumable =
+    sessionId !== undefined &&
+    !transferring &&
+    (task.uploadPaused === true || task.status === "failed");
+  const withoutSession =
+    sessionId === undefined &&
+    isTaskUploadRunning(task.id) &&
+    (task.uploadWaiting === true || !task.jobIds?.length);
+  if (!transferring && !resumable && !withoutSession) return null;
 
   const pause = () => {
-    if (!pauseArtifactUpload(sessionId)) return;
+    if (sessionId === undefined || !pauseArtifactUpload(sessionId)) return;
     updateTask(task.id, {
       uploadPaused: true,
-      detail: uiText("Paused"),
+      uploadWaiting: false,
+      detail: uiMessage("Paused"),
       retryable: true,
     });
   };
-  const cancel = async () => {
-    try {
-      await cancelArtifactUpload(sessionId);
-      updateTask(task.id, {
-        status: "failed",
-        progress: 100,
-        detail: uiText("Upload cancelled"),
-        retryable: false,
-        uploadPaused: false,
-        uploadSessionId: undefined,
-      });
-    } catch (error) {
-      updateTask(task.id, {
-        status: "failed",
-        detail:
-          error instanceof ApiError
-            ? error.code
-            : error instanceof Error
-              ? error.message
-              : String(error),
-        retryable: true,
-      });
-    }
+
+  const resume = async (file: File, uploadSessionId: string) => {
+    const { resumeModelUpload } = await uploadWorkflow();
+    await resumeModelUpload({ id: task.id, uploadSessionId }, file);
   };
-  const resume = async (file: File) => {
-    updateTask(task.id, {
-      status: "running",
-      detail: uiText("Transferring file"),
-      uploadPaused: false,
-    });
-    try {
-      const result = await resumeArtifactUpload(sessionId, file, {
-        onProgress: (progress) => uploadProgress(task.id, progress),
-      });
-      if (result.job_id) linkTaskToJob(task.id, result.job_id);
-    } catch (error) {
-      const paused = error instanceof DOMException && error.name === "AbortError";
-      updateTask(task.id, {
-        status: paused ? "running" : "failed",
-        detail: paused
-          ? uiText("Paused")
-          : error instanceof ApiError
-            ? error.code
-            : error instanceof Error
-              ? error.message
-              : String(error),
-        uploadPaused: paused,
-        retryable: true,
-      });
-    }
+  const cancel = async () => {
+    const { cancelModelUpload } = await uploadWorkflow();
+    await cancelModelUpload(task);
   };
 
   return (
     <div className="mt-2 flex flex-wrap gap-2">
-      {active ? (
+      {transferring && (
         <button
           type="button"
           onClick={pause}
@@ -397,7 +367,8 @@ function UploadControls({ task }: { task: TaskItem }) {
         >
           {uiText("Pause upload")}
         </button>
-      ) : (
+      )}
+      {resumable && (
         <label className="cursor-action rounded border border-border px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-within:outline-none focus-within:ring-2 focus-within:ring-ring">
           {uiText("Resume upload")}
           <input
@@ -405,7 +376,7 @@ function UploadControls({ task }: { task: TaskItem }) {
             className="sr-only"
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file) void resume(file);
+              if (file) resume(file, sessionId).catch(toast.error);
               event.target.value = "";
             }}
           />
@@ -413,7 +384,7 @@ function UploadControls({ task }: { task: TaskItem }) {
       )}
       <button
         type="button"
-        onClick={() => void cancel()}
+        onClick={() => void cancel().catch(toast.error)}
         className="rounded border border-border px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {uiText("Cancel upload")}

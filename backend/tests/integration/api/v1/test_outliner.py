@@ -2,10 +2,18 @@
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.core.time import utcnow
 from app.db.models import CollectionRole, FileType
+from app.modules.library import outliner
+from app.schemas.outliner import OutlinerQuery
+from tests._grouped_library import build_grouped_library, counted_in, shown_in
+from tests.factories import build_model, build_user
+from tests.factories.library_scale import build_library_at_scale
+from tests.factories.manufacturing import build_multipart_set
 from tests.factories.protocols import MakeCollection, MakeModel
+from tests.fakes.sqlite_work import sqlite_work
 
 ENTRIES = "/api/v1/outliner/entries"
 
@@ -22,6 +30,48 @@ def _read(client, headers, path=ENTRIES, **params):
 
 
 class TestOutliner:
+    @pytest.mark.parametrize(
+        "endpoint", [COLLECTIONS, RESTORE], ids=["page", "restore"]
+    )
+    def test_counts_only_the_descendants_visible_to_a_direct_grantee(
+        self,
+        client,
+        make_collection,
+        make_model,
+        make_multipart_model,
+        make_user,
+        grant_role,
+        headers_for,
+        endpoint,
+    ):
+        root = make_collection("Shared")
+        allowed = make_collection("Allowed", parent=root)
+        private = make_collection("Private", parent=root)
+        make_model("Root model", collection=root)
+        make_model("Nested model", collection=allowed)
+        make_multipart_model("Assembly", collection=allowed)
+        make_model("Trashed model", collection=allowed, trashed=True)
+        make_model("Hidden model", collection=private)
+        viewer = make_user("direct-viewer")
+        grant_role(viewer, root, CollectionRole.VIEW, include_descendants=False)
+        grant_role(viewer, allowed, CollectionRole.VIEW)
+        headers = headers_for(viewer)
+
+        if endpoint == RESTORE:
+            response = client.post(endpoint, headers=headers, json={"view": "all"})
+        else:
+            response = client.get(endpoint, headers=headers, params={"view": "all"})
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        page = body["collections"][0]["page"] if endpoint == RESTORE else body
+        (node,) = page["items"]
+        assert node["id"] == root.id
+        assert node["model_count"] == 2
+        assert node["descendant_count"] == 1
+        assert node["subtree_entry_count"] == 3
+        assert node["visible_child_count"] == 1
+
     def test_reaches_a_model_beyond_the_former_global_limit(
         self,
         client: TestClient,
@@ -250,11 +300,12 @@ class TestOutliner:
         "view,expected",
         [
             ("all", ["model", "multipart"]),
+            ("grouped", ["multipart"]),
             ("organized", ["multipart"]),
             ("components", ["model"]),
             ("multipart", ["multipart"]),
         ],
-        ids=["all", "organized", "components", "multipart"],
+        ids=["all", "grouped", "organized", "components", "multipart"],
     )
     def test_applies_the_view_before_pagination(
         self, client, auth_headers, make_model, make_multipart_model, view, expected
@@ -564,6 +615,22 @@ class TestOutliner:
         last = _read(client, auth_headers, COLLECTIONS, cursor=first["next_cursor"])
         assert [r["id"] for r in first["items"] + last["items"]] == expected
         assert last["next_cursor"] is None
+
+
+class TestOutlinerSearchText:
+    def test_ignores_case_outside_ascii(
+        self, client, auth_headers, make_collection, make_model
+    ):
+        folder = make_collection("Шестерня корпуса")
+        wheel = make_model("Большая Шестерня")
+        make_model("Крышка")
+
+        page = _read(client, auth_headers, SEARCH, q="шестерня")
+
+        assert {(row["kind"], row["id"]) for row in page["items"]} == {
+            ("collection", folder.id),
+            ("model", wheel.id),
+        }
 
 
 class TestOutlinerQueryAuthority:
@@ -1049,11 +1116,12 @@ class TestRestore:
         "view,expected",
         [
             ("all", ["model", "multipart"]),
+            ("grouped", ["multipart"]),
             ("organized", ["multipart"]),
             ("components", ["model"]),
             ("multipart", ["multipart"]),
         ],
-        ids=["all", "organized", "components", "multipart"],
+        ids=["all", "grouped", "organized", "components", "multipart"],
     )
     def test_applies_the_library_view_to_restored_entries(
         self,
@@ -1247,3 +1315,96 @@ class TestRestoredMixedCounts:
             assert "Private ancestor" not in response.text
             assert "Hidden sibling" not in response.text
             assert "Private model" not in response.text
+
+
+class TestGroupedCounts:
+    """A folder's number is the number of cards it opens, whoever is counting."""
+
+    @pytest.mark.parametrize(
+        "viewer", [False, True], ids=["administrator", "granted-viewer"]
+    )
+    @pytest.mark.parametrize(
+        "filters", [{}, {"tag": ["metric"]}], ids=["unfiltered", "tagged"]
+    )
+    def test_matches_the_cards_of_each_folder(self, db_session, viewer, filters):
+        library = build_grouped_library(db_session)
+        user = library.reader if viewer else build_user(db_session, superuser=True)
+        cards = {
+            name: len(shown_in(db_session, user, folder, **filters))
+            for name, folder in library.folders.items()
+        }
+
+        paged, restored = counted_in(db_session, user, library, **filters)
+
+        expected = {name: count for name, count in cards.items() if count}
+        assert {name: paged[name] for name in expected} == expected
+        assert {name: restored[name] for name in expected} == expected
+
+    def test_counts_only_the_rows_a_folder_lists(self, client, db_session, headers_for):
+        library = build_grouped_library(db_session)
+        headers = headers_for(library.reader)
+        tools, leaves, kits = library.folders.values()
+
+        page = _read(client, headers, COLLECTIONS, view="grouped", parent_id=tools.id)
+        listed = {
+            folder.id: len(
+                _read(client, headers, view="grouped", collection_id=folder.id)["items"]
+            )
+            for folder in (tools, leaves, kits)
+        }
+
+        counted = {node["id"]: node["direct_entry_count"] for node in page["items"]}
+        counted[tools.id] = page["parent_direct_entry_count"]
+        assert counted == listed == {tools.id: 2, leaves.id: 2, kits.id: 2}
+
+    def test_keeps_the_raw_model_count(self, client, db_session, headers_for):
+        library = build_grouped_library(db_session)
+
+        page = _read(client, headers_for(library.reader), COLLECTIONS, view="grouped")
+
+        assert [node["model_count"] for node in page["items"]] == [5]
+
+    @pytest.mark.parametrize("folders", [0, 1], ids=["no-folders", "beside-a-folder"])
+    @pytest.mark.parametrize("endpoint", [COLLECTIONS, RESTORE])
+    def test_counts_an_unfiled_set_once(
+        self, client, db_session, auth_headers, make_collection, folders, endpoint
+    ):
+        build_multipart_set(
+            db_session, "Gauge", build_model(db_session), build_model(db_session)
+        )
+        build_model(db_session, "Caliper")
+        [make_collection(f"Empty {n}") for n in range(folders)]
+
+        response = client.request(
+            "POST" if endpoint == RESTORE else "GET",
+            endpoint,
+            headers=auth_headers,
+            **{"json" if endpoint == RESTORE else "params": {"view": "grouped"}},
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        page = body["collections"][0]["page"] if endpoint == RESTORE else body
+        assert page["parent_direct_entry_count"] == 2
+
+    def test_costs_nothing_for_models_outside_sets(
+        self, db_session, no_planner_statistics
+    ):
+        library = build_grouped_library(db_session)
+        user = library.reader
+        tools = library.folders["tools"]
+        query = OutlinerQuery(view="grouped")
+        visible = select(outliner._visible(db_session, user).cte("visible").c.id)
+
+        def work() -> int:
+            with sqlite_work(db_session) as counted:
+                outliner._set_member_counts(
+                    db_session, user, query, visible, [tools.id], None
+                )
+            return counted.instructions
+
+        before = work()
+        for _ in range(4):
+            build_library_at_scale(db_session, under=tools, collections=1, models=500)
+
+        assert work() <= before * 2

@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
+import { Input, inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
@@ -24,6 +24,7 @@ import { parseApiError } from "@/lib/errors";
 import { Link } from "@/lib/link";
 import { evidenceDescription, evidenceLabel } from "@/lib/similarity";
 import { toast } from "@/lib/toast";
+import { requestKey } from "@/lib/request-key";
 import type { SimilarityAction, SimilarityCandidate, SimilarityDecision } from "@/types/similarity";
 
 function CandidateReview({
@@ -76,7 +77,7 @@ function CandidateReview({
   const request = (action: SimilarityAction): SimilarityDecision => {
     const proposal: SimilarityDecision = {
       action,
-      request_id: crypto.randomUUID(),
+      request_id: requestKey(),
       version: candidate.version,
     };
     if (action === "create_multipart")
@@ -246,10 +247,8 @@ function CandidateReview({
                     {t("similarity.incompleteMeasurements")}
                   </p>
                 ) : null}
-                <details className="border-t border-border pt-3 text-xs">
-                  <summary className="cursor-action font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    {t("similarity.lineage")}
-                  </summary>
+                <section className="border-t border-border pt-3 text-xs">
+                  <h4 className="text-sm font-medium text-foreground">{t("similarity.lineage")}</h4>
                   <p className="mt-3 text-muted-foreground">{candidate.algorithm_version}</p>
                   <ul className="mt-2 space-y-2">
                     {candidate.observations?.map((item) => (
@@ -261,7 +260,7 @@ function CandidateReview({
                   {candidate.observations_truncated && (
                     <p className="mt-2 text-muted-foreground">{t("similarity.lineageTruncated")}</p>
                   )}
-                </details>
+                </section>
               </section>
             }
           />
@@ -354,7 +353,7 @@ function CandidateReview({
               </li>
             ))}
           </ul>
-          <label className="block space-y-1 text-sm">
+          <label className="field-label">
             {t("similarity.searchMultipart")}
             <Input
               type="search"
@@ -363,17 +362,17 @@ function CandidateReview({
               onChange={(event) => setTargetSearch(event.target.value)}
             />
           </label>
-          <label className="block space-y-1 text-sm">
+          <label className="field-label">
             {t("similarity.multipartTarget")}
             <select
-              className="block w-full rounded-md border border-input bg-background p-2 text-sm"
+              className={inputClasses}
               disabled={decision.isPending || readOnly}
               value={targetId ?? ""}
               onChange={(event) => {
                 setTargetId(event.target.value ? Number(event.target.value) : undefined);
                 setTargetName(event.target.selectedOptions[0].text);
                 setConfirmation(
-                  confirmation ? { ...confirmation, request_id: crypto.randomUUID() } : null,
+                  confirmation ? { ...confirmation, request_id: requestKey() } : null,
                 );
               }}
             >
@@ -408,7 +407,7 @@ function CandidateReview({
               {t("similarity.destinationsFailed")}
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 onClick={() =>
                   void (targets.isFetchNextPageError ? targets.fetchNextPage() : targets.refetch())
@@ -422,7 +421,7 @@ function CandidateReview({
             <p className="text-sm text-muted-foreground">{t("similarity.multipartAppendHelp")}</p>
           )}
           {targetId === undefined && (
-            <label className="block space-y-1 text-sm">
+            <label className="field-label">
               {t("similarity.multipartName")}
               <Input
                 autoFocus
@@ -433,7 +432,7 @@ function CandidateReview({
                 onChange={(event) => {
                   setMultipartName(event.target.value);
                   setConfirmation(
-                    confirmation ? { ...confirmation, request_id: crypto.randomUUID() } : null,
+                    confirmation ? { ...confirmation, request_id: requestKey() } : null,
                   );
                 }}
               />

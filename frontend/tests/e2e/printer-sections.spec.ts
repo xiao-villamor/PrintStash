@@ -25,7 +25,6 @@ test.describe("Bambu workspace", () => {
             ...data.capabilities,
             can_list_files: false,
             can_send_gcode: false,
-            support_level: "beta",
           },
         },
       });
@@ -47,7 +46,7 @@ test.describe("Bambu workspace", () => {
           ],
           slots: ["PLA", "PETG", null, null].map((material, index) => ({
             slot_key: `ams:0:${index}`,
-            label: `AMS 0 tray ${index}`,
+            label: `A${index + 1}`,
             source: "bambu_ams",
             confidence: "provider_reported",
             state: material ? "loaded" : "empty",
@@ -66,7 +65,6 @@ test.describe("Bambu workspace", () => {
         json: {
           printer_id: 3,
           provider: "bambu_lan",
-          support_level: "beta",
           ok: false,
           checks: [
             { name: "Provider connection", ok: true, detail: "LAN host reachable" },
@@ -95,13 +93,20 @@ test.describe("Bambu workspace", () => {
     const sidebar = page.getByRole("button", { name: "Toggle sidebar" });
     if ((await sidebar.getAttribute("aria-expanded")) === "true") await sidebar.click();
     await expect(sidebar).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByRole("region", { name: "AMS 0" }).getByRole("listitem")).toHaveCount(4);
+    await expect(page.getByRole("region", { name: "AMS A" }).getByRole("listitem")).toHaveCount(4);
     await expect(
       page
         .getByRole("region", { name: "Maintenance", exact: true })
-        .getByRole("button", { name: "Schedule window" }),
+        .getByRole("button", { name: "Plan maintenance" }),
     ).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("bambu-materials-maintenance-dark.png") });
+    await page
+      .getByRole("region", { name: "Maintenance", exact: true })
+      .getByRole("button", { name: "Log service", exact: true })
+      .click();
+    await expect(page.getByRole("dialog", { name: "Log service" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Log service" })).toHaveCount(0);
 
     await page.getByRole("tab", { name: "Settings", exact: true }).click();
     const secret = page.getByLabel("LAN access code", { exact: false });

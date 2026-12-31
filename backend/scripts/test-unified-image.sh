@@ -3,5 +3,6 @@
 set -euo pipefail
 image=${1:?usage: test-unified-image.sh IMAGE}
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
-PRINTSTASH_TEST_IMAGE="$image" python3 -m unittest discover -s "$repo_root/backend/unified/tests" -v
-bash "$repo_root/backend/unified/tests/test-runtime.sh" "$image"
+cd "$repo_root/backend"
+PRINTSTASH_TEST_IMAGE="$image" uv run pytest -n 4 --dist worksteal -v unified/tests
+bash unified/tests/test-runtime.sh "$image"

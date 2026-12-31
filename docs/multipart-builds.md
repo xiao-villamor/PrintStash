@@ -13,9 +13,45 @@ when changing folders or pages. A folder checkbox selects or deselects its Model
 including subfolders; its counter shows the selection within that folder. A folder
 that exceeds the remaining space is left unselected so you can browse into it.
 **Select this page** selects the visible Models,
-up to 100 per set. Choose the destination collection separately, then create the
-set. Each selected Model starts as one Part with quantity one, and remains
-independently reusable. The set and its initial Parts are saved together.
+up to 100 per set. The models you picked stay in one row above the list, where
+you can remove them. Choose the destination collection separately, then create the
+set. It needs a name and at least one Model. Each selected Model starts as one
+Part with quantity one, and remains independently reusable. The set and its initial Parts are saved together.
+
+Choose **Collapse sets** in the bar above the collection tree to list a set once
+instead of repeating the Models inside it. On a phone the button is in the
+collections drawer. The library, the tree and its counts follow the same choice.
+A text search still finds each part by name, and a Model appears again when its
+set is deleted or is not in the open collection. Choose it again to list every
+Model.
+
+## Export a set as one 3MF
+
+Choose **Export 3MF** on a Multipart Model to get one file to slice yourself.
+Every piece is a separate object named after its part, at its original size, laid
+out on your bed without overlaps. The file holds geometry only: no slicer
+settings, supports or colours. Your original files are not changed.
+
+Pick the parts and how many copies of each. A part with several files lets you
+choose which one to use. Then pick a printer whose bed size PrintStash knows, or
+type the width and depth. The spacing between pieces starts at 4 mm. This browser
+remembers the last bed you used.
+
+One export is one bed. Copies that do not fit are named before you export and
+left out of the file; lower the quantities, or export them separately. Pieces are
+turned by up to 90 degrees to fit, and never tipped over: they keep the
+orientation of the file. A part whose size is not known yet is measured during the
+export, so the result can leave out more than the preview did.
+
+You can close the dialog while the file is written. The download stays in
+**Notifications** for 24 hours, and the ten newest exports of each person are kept.
+Exports are not added to the library or to backups.
+
+STL and 3MF files can be exported; a part that has neither says so. From a 3MF file
+all its objects are exported together as one piece. Anyone who can see the set can
+export the files they can see. One export holds up to 100 parts and 1,000 copies.
+
+## Describe a set and create a build
 
 A Multipart Model describes a composition. Give each Part its quantity per
 object, then choose **Create build** to record a particular manufacturing run.

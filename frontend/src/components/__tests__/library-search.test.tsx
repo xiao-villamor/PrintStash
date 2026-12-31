@@ -17,7 +17,7 @@ function Location() {
     </output>
   );
 }
-function searchBox(options: RenderAppOptions = {}, placement: "header" | "sidebar" = "header") {
+function searchBox(options: RenderAppOptions = {}, placement: "page" | "sidebar" = "page") {
   return renderApp(
     <>
       <LibrarySearch placement={placement} />
@@ -69,25 +69,19 @@ describe("LibrarySearch", () => {
   it("discards a late response after clearing search", async () => {
     const user = userEvent.setup();
     const pending = Promise.withResolvers<Response>();
-    const app = renderApp(
-      <>
-        <LibrarySearch />
-        <Outlet />
-      </>,
-      {
-        at: "/search?q=bracket",
-        routerRoutes: [
-          { path: "/", element: <h1>Library</h1> },
-          { path: "/search", element: <SearchPage /> },
-        ],
-        routes: {
-          "GET /api/v1/search?": () => pending.promise.then((response) => response.clone()),
-          "GET /api/v1/search/status": json(searchStatus()),
-          "GET /api/v1/saved-views": json([]),
-          "GET /api/v1/search/availability": json({ available: false, nl_filters_enabled: false }),
-        },
+    const app = renderApp(<Outlet />, {
+      at: "/search?q=bracket",
+      routerRoutes: [
+        { path: "/", element: <h1>Library</h1> },
+        { path: "/search", element: <SearchPage /> },
+      ],
+      routes: {
+        "GET /api/v1/search?": () => pending.promise.then((response) => response.clone()),
+        "GET /api/v1/search/status": json(searchStatus()),
+        "GET /api/v1/saved-views": json([]),
+        "GET /api/v1/search/availability": json({ available: false, nl_filters_enabled: false }),
       },
-    );
+    });
     await user.type(screen.getByRole("searchbox"), " new{Enter}");
     await waitFor(() =>
       expect(app.requests().some((request) => request.url.includes("/search?"))).toBe(true),
@@ -131,7 +125,7 @@ describe("LibrarySearch", () => {
     await user.type(screen.getByRole("searchbox"), "small boat");
     const ai = await screen.findByRole("button", { name: "AI Search" });
     expect(ai).toHaveAttribute("aria-pressed", "false");
-    expect(ai.textContent).toBe("");
+    expect(ai).toHaveTextContent("AI Search");
     await user.click(ai);
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/search?q=small+boat&mode=hybrid&parse=1",
@@ -157,7 +151,10 @@ describe("LibrarySearch", () => {
       },
     });
     await userEvent.setup().type(screen.getByRole("searchbox"), "bracket");
-    expect(await screen.findByRole("button", { name: "AI Search" })).toBeDisabled();
+    const ai = await screen.findByRole("button", { name: "AI Search" });
+    expect(ai).toBeDisabled();
+    expect(ai).toHaveAttribute("aria-pressed", "false");
+    expect(ai.textContent).toBe("AI Search");
   });
   it("disables cached capabilities after a failed refresh", async () => {
     const app = searchBox({
@@ -196,10 +193,9 @@ describe("LibrarySearch", () => {
     expect(ai).toHaveAttribute("aria-pressed", "true");
     await user.click(ai);
     expect(screen.getByTestId("location")).toHaveTextContent("/search?q=bracket&mode=lexical");
-    expect(screen.getByRole("button", { name: "AI Search" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
+    const keywordToggle = screen.getByRole("button", { name: "AI Search" });
+    expect(keywordToggle).toHaveAttribute("aria-pressed", "false");
+    expect(keywordToggle.textContent).toBe("AI Search");
   });
   it("switches keyword results back to AI", async () => {
     const user = userEvent.setup();

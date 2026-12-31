@@ -21,6 +21,7 @@ mkdir -p \
 
 unset VAULT_DB_URL VAULT_DATA_DIR VAULT_THUMB_DIR VAULT_STAGING_DIR VAULT_BACKUP_DIR
 export VAULT_DATA_ROOT="$DATA_ROOT"
+export VAULT_PRINTER_DISCOVERY_NETWORK=off
 export VAULT_JWT_SECRET="e2e-storage-secret-at-least-32-bytes"
 export VAULT_SECRETS_KEY="e2e-storage-provider-secrets"
 export VAULT_STORAGE_ALLOW_UNVERIFIED="true"

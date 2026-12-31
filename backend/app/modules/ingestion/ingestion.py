@@ -12,9 +12,10 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
-from functools import wraps
+from functools import lru_cache, wraps
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -26,14 +27,16 @@ from typing import (
     TypeVar,
 )
 
-from sqlalchemy import case, func, update
+from sqlalchemy import BigInteger, String, bindparam, case, cast, exists, func, update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.cancellation import OperationCancelled, checkpoint
+from app.core.errors import OperationError
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import (
+    ArchiveMember,
     ArtifactMaterialRequirement,
     Collection,
     CollectionRole,
@@ -42,6 +45,8 @@ from app.db.models import (
     File,
     FileRevisionStatus,
     FileType,
+    InboxItemResult,
+    LibrarySourceKind,
     Metadata,
     Model,
     ModelTagLink,
@@ -52,9 +57,20 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
+from app.db.text_bounds import column_length, fits
+from app.db.volume_metadata import apply_volume
 from app.modules.identity import rbac
-from app.modules.library import taxonomy
-from app.modules.library.volume_metadata import apply_volume, incoming_volume
+from app.modules.ingestion.commit_outcome import (
+    CommitOutcome,
+    resumed_outcome,
+    settle_committed,
+)
+from app.modules.ingestion.profile_names import profile_model_name
+from app.modules.ingestion.unused_models import withdrawn_on_failure
+from app.modules.library import design_versions, taxonomy
+from app.modules.library.design_versions import SourceDesign
+from app.modules.library.restore_destination import restore_destination
+from app.modules.library.volume_metadata import incoming_volume
 from app.modules.storage import storage
 from app.modules.storage.hashing import sha256_file
 from app.modules.storage.storage_backend.contracts import (
@@ -97,10 +113,6 @@ _R = TypeVar("_R")
 _ARTIFACT_LOCKS = tuple(threading.RLock() for _ in range(256))
 
 
-def _noop_progress(_label: str) -> None:
-    return None
-
-
 class ArtifactDurabilityError(RuntimeError):
     """A committed artifact cannot be used from a fresh session/storage view."""
 
@@ -125,14 +137,16 @@ def _resolve_committed_artifact(
     with get_session_factory().session() as verification:
         namespace = backend.namespace_for(key)
         provider_ref = provider_ref_for_backend(backend, namespace=namespace)
-        provider_scope = OwnedStorageObject.provider_ref == provider_ref
+        provider_scope = col(OwnedStorageObject.provider_ref) == provider_ref
         # Local receipts written before provider_ref was introduced are safe
         # to resolve only within the current backend namespace. Remote legacy
         # NULL receipts intentionally have no compatibility path: their
         # destination cannot be proven and destructive recovery must fail
         # closed.
         if backend.backend_name == "local":
-            provider_scope = provider_scope | OwnedStorageObject.provider_ref.is_(None)  # type: ignore[union-attr]
+            provider_scope = provider_scope | col(OwnedStorageObject.provider_ref).is_(
+                None
+            )
         ownership = verification.exec(
             select(OwnedStorageObject).where(
                 OwnedStorageObject.backend == backend.backend_name,
@@ -183,20 +197,17 @@ def verify_durable_artifact(
 ) -> None:
     """Verify rows and the blob from a new transaction before publishing terminal."""
     with session_factory.scoped_session() as verification_session:
-        model = verification_session.get(Model, model_id)
-        artifact = verification_session.get(File, file_id)
-        metadata = verification_session.exec(
-            select(Metadata).where(Metadata.file_id == file_id)
-        ).first()
-        if (
-            model is None
-            or artifact is None
-            or artifact.model_id != model_id
-            or metadata is None
-        ):
+        # Check the committed relationship in one snapshot. This proves
+        # persistence even if the Model has since moved to the trash.
+        publication = verification_session.exec(
+            select(File.path, File.is_external)
+            .join(Model, col(Model.id) == col(File.model_id))
+            .join(Metadata, col(Metadata.file_id) == col(File.id))
+            .where(File.id == file_id, Model.id == model_id)
+        ).one_or_none()
+        if publication is None:
             raise ArtifactDurabilityError("artifact_rows_not_durable")
-        primary_key = artifact.path
-        external = artifact.is_external
+        primary_key, external = publication
 
     if external:
         # A linked NAS Artifact is owned by its library, not the vault backend,
@@ -206,9 +217,60 @@ def verify_durable_artifact(
         raise ArtifactDurabilityError("artifact_blob_not_durable")
 
 
-def _model_exists_with_slug(session: Session, slug: str) -> bool:
-    stmt = select(Model).where(Model.slug == slug)
-    return session.exec(stmt).first() is not None
+@lru_cache(maxsize=1)
+def _occupied_slug_run():
+    """Count consecutive occupied slots with an indexed lookup per candidate.
+
+    The base is slot 1. Each matching row advances the search by one and the
+    first gap stops it. A prefix scan would also read unrelated names such as
+    base-plate and materialize the whole family in Python. Cache only the SQL.
+    """
+    occupied = (
+        select(cast(bindparam("first_slot"), BigInteger).label("slot"))
+        .select_from(Model)
+        .where(Model.slug == bindparam("first_slug"))
+        .cte("occupied", recursive=True)
+    )
+    following = occupied.c.slot + 1
+    candidate = bindparam("prefix", type_=String) + cast(following, String)
+    occupied = occupied.union_all(
+        select(following)
+        .select_from(occupied)
+        .join(Model, col(Model.slug) == candidate)
+    )
+    return select(func.count()).select_from(occupied)
+
+
+def unique_model_slug(session: Session, name: str) -> str:
+    """Find the first free Model slug, including names reserved by trash."""
+    limit = column_length(Model.slug)
+    base = storage.slugify(name)
+    first = 1
+    while True:
+        # The prefix stays the same until another suffix digit forces a
+        # shorter base. At that boundary resume with the new bounded prefix.
+        prefix = storage.bounded_slug(base, limit - len(str(first)) - 1) + "-"
+        digits = limit - len(prefix)
+        initial = (
+            storage.bounded_slug(base, limit) if first == 1 else f"{prefix}{first}"
+        )
+        count = session.exec(
+            _occupied_slug_run(),
+            params={"first_slot": first, "first_slug": initial, "prefix": prefix},
+        ).one()
+        if not count:
+            return initial
+        free = first + count
+        if len(str(free)) <= digits:
+            return f"{prefix}{free}"
+        first = 10**digits
+
+
+def checked_model_name(name: str) -> str:
+    """Return *name* when the Model name column holds it."""
+    if not fits(Model.name, name):
+        raise OperationError("model_name_too_long")
+    return name
 
 
 def _reserve_next_version(session: Session, model_id: int) -> int:
@@ -231,10 +293,10 @@ def _reserve_next_version(session: Session, model_id: int) -> int:
         else_=Model.next_file_version,
     )
     statement = (
-        update(Model)  # pyright: ignore[reportCallIssue]
-        .where(Model.id == model_id)  # pyright: ignore[reportArgumentType]
+        update(Model)
+        .where(col(Model.id) == model_id)
         .values(next_file_version=reserved + 1)
-        .returning(Model.next_file_version)  # pyright: ignore[reportArgumentType]
+        .returning(col(Model.next_file_version))
     )
     next_value = session.execute(statement).scalar_one_or_none()
     if next_value is None:
@@ -332,7 +394,8 @@ def resolve_or_create_model(
 ) -> tuple[Model, bool]:
     """Look up a Model by content hash, creating one when absent.
 
-    Returns ``(model, created)``. On a dedup hit the model is un-trashed and,
+    Returns ``(model, created)``. On a dedup hit the model is un-trashed, at the
+    root when its collection was deleted, and,
     when *actor* is supplied, the caller's EDIT permission on its collection is
     enforced (system callers such as the library scanner pass ``actor=None``).
     Shared by the upload pipeline and the external-library scan engine so both
@@ -343,15 +406,13 @@ def resolve_or_create_model(
     created changes who may see it: it is briefly visible at the root, and
     every open library view must assume its access changed and start over.
     """
-    existing = session.exec(select(Model).where(Model.hash == dedup_hash)).first()
+    existing = design_versions.model_for_source(session, dedup_hash)
     if existing is None:
+        name = checked_model_name(model_name)
         home = collection() if collection is not None else None
-        base_slug = storage.slugify(model_name)
-        slug = storage.ensure_unique_slug(
-            base_slug, lambda s: _model_exists_with_slug(session, s)
-        )
+        slug = unique_model_slug(session, name)
         model = Model(
-            name=model_name,
+            name=name,
             slug=slug,
             hash=dedup_hash,
             source_url=source_url,
@@ -359,28 +420,26 @@ def resolve_or_create_model(
         )
         session.add(model)
         try:
+            session.flush()
+            design_versions.record_model_source(session, model)
             content_changed(session, "model", (row.id for row in (model,)))
             session.commit()
         except IntegrityError:
             # Another upload of the same bytes won the race between the SELECT
-            # above and this INSERT (Model.hash is unique). Dedup onto theirs
-            # rather than failing the second uploader's request.
             session.rollback()
-            existing = session.exec(
-                select(Model).where(Model.hash == dedup_hash)
-            ).first()
+            existing = design_versions.model_for_source(session, dedup_hash)
             if existing is None:
                 raise
         else:
             session.refresh(model)
             return model, True
 
+    home_id = restore_destination(session, existing)
     if actor is not None:
-        rbac.require_model_collection_role(
-            session, actor, existing.collection_id, CollectionRole.EDIT
-        )
+        rbac.require_model_collection_role(session, actor, home_id, CollectionRole.EDIT)
     if existing.purge_token is not None:
         raise RuntimeError("resource_purge_in_progress")
+    existing.collection_id = home_id
     existing.deleted_at = None
     existing.deleted_by = None
     existing.updated_at = utcnow()
@@ -418,7 +477,32 @@ class ExternalIndexed:
 
     path: str
     library_id: int
+    # Where the library knows the file: a path relative to its root, or a
+    # remote source's key. Written with the row, so indexing one file is one
+    # commit rather than an insert and a follow-up update.
+    source_key: str
+    verified_at: datetime
     source_mtime: float | None = None
+    source_etag: str | None = None
+    source_version_id: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExternalArchived(ExternalIndexed):
+    """A model file inside an archive of an external library, indexed in place.
+
+    ``path`` and ``source_key`` name it with each archive as a folder. The
+    member is never extracted to be indexed: the scan streamed it through its
+    digest, so ``size`` is given here and the command's staged path is not
+    read. The Artifact's ``ArchiveMember`` row commits with it.
+    """
+
+    size: int
+    archive_key: str
+    chain: tuple[str, ...]
+    archive_size: int
+    archive_mtime: float | None = None
+    archive_etag: str | None = None
 
 
 Destination = VaultDestination | ExternalWriteback | ExternalIndexed
@@ -453,6 +537,7 @@ class ArtifactCommand:
     original_filename: str
     file_type: FileType
     blob_hash: str
+    design: design_versions.DesignTarget
     destination: Destination = VaultDestination()
     revision: Revision = Revision()
     meta: dict[str, Any] | None = None
@@ -460,6 +545,7 @@ class ArtifactCommand:
     provenance_context: ProvenanceContext | None = None
     staged_origin: StagedRemoteObject | None = None
     batch_commit: BatchCommitReference | None = None
+    on_reserved: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -505,8 +591,9 @@ def _bound_library(
     """The external library a destination writes into, proven still bound.
 
     External roots are independently owned from the active vault backend.
-    Revalidate the durable marker before reserving a version or publishing
-    bytes so a remount/replacement cannot receive a write.
+    A write-back revalidates the durable marker before reserving a version or
+    publishing bytes so a remount/replacement cannot receive a write. Indexing
+    in place writes nothing into the source: its scan pins the root itself.
     """
     if isinstance(destination, VaultDestination):
         return None
@@ -518,13 +605,15 @@ def _bound_library(
     library = session.get(ExternalLibrary, destination.library_id)
     if library is None:
         raise ExternalRootBindingError("unbound", "external_library_missing")
-    if library.source_kind.value == "mounted":
+    if isinstance(destination, ExternalWriteback):
+        if library.source_kind != LibrarySourceKind.MOUNTED:
+            # Remote sources are intentionally read-only. A future writeback
+            # capability must prove atomic create/replace per protocol before
+            # it can cross this boundary.
+            raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
         assert_root_binding(library)
-    elif isinstance(destination, ExternalWriteback) or library.writeback_enabled:
-        # Remote sources are intentionally read-only. A future writeback
-        # capability must prove atomic create/replace per protocol before
-        # it can cross this boundary.
-        raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
+    elif library.writeback_enabled:
+        assert_root_binding(library)
     return library
 
 
@@ -549,7 +638,15 @@ def _reserve(
     model = command.model
     assert model.id is not None
     destination = command.destination
-    version = _reserve_version_before_publication(session, model)
+    if isinstance(destination, ExternalIndexed):
+        # Indexed in place: no bytes move, so there is no publication to keep
+        # the writer free for. The version rides the transaction that records
+        # the row, and a row that fails to record consumes none. A scan pays
+        # one write transaction per file instead of two.
+        version = _reserve_next_version(session, model.id)
+        session.expire(model, ["next_file_version"])
+    else:
+        version = _reserve_version_before_publication(session, model)
     key = (
         _available_vault_key(
             backend,
@@ -593,7 +690,9 @@ def _publish(
         # NAS path, not a key in the active vault backend (which may be
         # S3/WebDAV), so never ask that backend to stat it.
         return _Published(
-            command.staged_path.stat().st_size,
+            destination.size
+            if isinstance(destination, ExternalArchived)
+            else command.staged_path.stat().st_size,
             destination.source_mtime
             if destination.source_mtime is not None
             else _mtime(reserved.key),
@@ -617,7 +716,9 @@ def _publish(
         # the backend's atomic create-only primitive. Linked NAS bytes remain
         # user-owned: publish add-only and do not create a vault
         # ownership-ledger row or delete intent.
-        receipt = external_backend.move_in(command.staged_path, reserved.key)
+        receipt = external_backend.move_in(
+            command.staged_path, reserved.key, expected_sha256=command.blob_hash
+        )
         # Capture the on-disk mtime of the file just written so the next scan
         # recognises it as unchanged (no re-import).
         return _Published(
@@ -661,10 +762,14 @@ def _record(
     external = not isinstance(destination, VaultDestination)
     revision = command.revision
     is_recommended = revision.is_recommended
+    design_version = design_versions.place_artifact(
+        session, model_id, command.design, command.file_type
+    )
+    assert design_version.id is not None
     if command.file_type == FileType.GCODE:
         recommended_rows = session.exec(
             select(File).where(
-                File.model_id == model_id,
+                File.design_version_id == design_version.id,
                 File.file_type == FileType.GCODE,
                 File.is_recommended == True,  # noqa: E712
                 live(File),
@@ -679,13 +784,13 @@ def _record(
             if recommended_rows:
                 session.flush()
         else:
-            # A Model's first live G-code claims the recommendation marker.
             is_recommended = (
                 revision.auto_recommend_first_gcode and not recommended_rows
             )
 
     file_row = File(
         model_id=model_id,
+        design_version_id=design_version.id,
         path=reserved.key,
         original_filename=command.original_filename,
         file_type=command.file_type,
@@ -703,10 +808,27 @@ def _record(
         source_mtime=published.source_mtime,
         ingestion_key=command.ingestion_key,
     )
+    if isinstance(destination, ExternalIndexed):
+        file_row.source_key = destination.source_key
+        file_row.source_etag = destination.source_etag
+        file_row.source_version_id = destination.source_version_id
+        file_row.source_verified_at = destination.verified_at
     # flush() allocates the id provenance needs without ending the transaction.
     session.add(file_row)
     session.flush()
     assert file_row.id is not None
+    if isinstance(destination, ExternalArchived):
+        session.add(
+            ArchiveMember(
+                file_id=file_row.id,
+                library_id=destination.library_id,
+                archive_key=destination.archive_key,
+                chain=list(destination.chain),
+                archive_size=destination.archive_size,
+                archive_mtime=destination.archive_mtime,
+                archive_etag=destination.archive_etag,
+            )
+        )
     retirements: tuple[Any, ...] = ()
     if command.provenance_context is not None:
         # The File id exists, but the Artifact has not yet become visible.
@@ -759,7 +881,13 @@ def _record(
     # sources find this Artifact by themselves; the nudge only makes that
     # happen now rather than at the next tick, and its dirty marks ride on
     # this commit instead of taking the writer again after it.
-    nudge_with_commit(session, file_row)
+    nudge_with_commit(
+        session,
+        file_row,
+        project_absence=command.batch_commit.project_absence
+        if command.batch_commit is not None
+        else None,
+    )
     return file_row
 
 
@@ -811,6 +939,13 @@ def persist_artifact(
     commit_started = False
     commit_resolved = False
     try:
+        # A speculative scratch allocation must never displace this
+        # Artifact's destination claim. The writer is free at this point.
+        if command.on_reserved is not None:
+            command.on_reserved()
+            # Opening the next window can block on storage. A withdrawal
+            # during that wait must precede even an add-only NAS write.
+            checkpoint(force=True)
         published = _publish(session, command, reserved, backend, library)
         file_row = _record(session, command, reserved, published, volume)
         # A driver may acknowledge a committed transaction as an exception
@@ -877,30 +1012,6 @@ def persist_artifact(
     return file_row
 
 
-@dataclass
-class WriteTarget:
-    """Resolved destination for a blob about to be persisted.
-
-    ``dest_key=None`` means the default vault location (``blob_key``); a non-None
-    value is an absolute path under a NAS library root (write-back).
-    """
-
-    dest_key: str | None
-    is_external: bool
-    external_library_id: int | None
-    source_mtime: float | None
-
-    def destination(self) -> Destination:
-        """Where ``persist_artifact`` writes for this target."""
-        if not self.is_external:
-            return VaultDestination()
-        if self.dest_key is None or self.external_library_id is None:
-            raise RuntimeError("external_write_target_incomplete")
-        return ExternalWriteback(
-            self.dest_key, self.external_library_id, self.source_mtime
-        )
-
-
 def _collision_safe_path(directory: Path, filename: str) -> Path:
     """Return a path in *directory* for *filename* that does not clobber an
     existing file (append -2, -3, ...). We never overwrite bytes on the NAS."""
@@ -916,19 +1027,6 @@ def _collision_safe_path(directory: Path, filename: str) -> Path:
         n += 1
 
 
-def _has_live_vault_artifact(session: Session, model: Model) -> bool:
-    return (
-        session.exec(
-            select(File.id).where(
-                File.model_id == model.id,
-                File.is_external == False,  # noqa: E712
-                live(File),
-            )
-        ).first()
-        is not None
-    )
-
-
 def resolve_write_target(
     session: Session,
     *,
@@ -936,23 +1034,24 @@ def resolve_write_target(
     original_filename: str,
     collection: Optional[str],
     target_library_id: int | None,
-) -> WriteTarget:
+) -> VaultDestination | ExternalWriteback:
     """Decide whether a new blob is written back into a NAS library or vault.
 
-    Rules: a model that already has external (NAS-linked) files keeps new
-    files/revisions in that same library (write-back follows the model), except
-    that a remote source is read-only, so a model the vault also holds keeps
-    them in the vault and a model only a remote source holds is refused; a
-    brand-new model uses the upload's chosen ``target_library_id``; otherwise the
-    blob goes to vault storage. When the feature is disabled everything is vault.
+    Rules: a model that already has external (source-linked) files keeps new
+    files/revisions in that same library when write-back is on for it
+    (write-back follows the model); when that source is read-only (every
+    remote source, and a mounted one without write-back) they go to the
+    vault. A brand-new model uses the upload's chosen ``target_library_id``,
+    which must be a source with write-back on; otherwise the blob goes to
+    vault storage. When the feature is disabled everything is vault.
     """
-    from app.modules.administration.runtime_config import external_libraries_enabled
+    from app.db.setup_state import external_libraries_enabled
     from app.modules.sources.root_binding import (
         ExternalRootBindingError,
         assert_root_binding,
     )
 
-    vault = WriteTarget(None, False, None, None)
+    vault = VaultDestination()
     # The external-library toggle is a deployment-wide policy switch.  Keep
     # the historical vault behavior while it is off, including when callers
     # still send a stale/explicit target_library_id from an older client.
@@ -960,15 +1059,23 @@ def resolve_write_target(
         return vault
 
     library_id: int | None = None
+    archived = exists().where(col(ArchiveMember.file_id) == col(File.id))
     existing_ext = session.exec(
         select(File).where(
             File.model_id == model.id,
             File.is_external == True,  # noqa: E712
             live(File),
+            ~archived,
         )
     ).first()
     if existing_ext is not None and existing_ext.external_library_id is not None:
         library_id = existing_ext.external_library_id
+    elif session.exec(
+        select(File.id).where(File.model_id == model.id, live(File), archived)
+    ).first():
+        # A Model found inside a source's archive keeps that archive as it
+        # is: what is added to it lives in the vault.
+        return vault
     elif target_library_id is not None:
         library_id = target_library_id
 
@@ -979,12 +1086,14 @@ def resolve_write_target(
     if library is None:
         raise ExternalRootBindingError("missing", "external_library_missing")
 
-    if library.source_kind.value != "mounted":
-        # A remote source only references a model the vault also holds (it
-        # indexed bytes that were uploaded here), so the vault stays its home.
-        if existing_ext is not None and _has_live_vault_artifact(session, model):
+    if not library.writeback_enabled:
+        if existing_ext is not None:
+            # A read-only source keeps the files it indexed; what is added to
+            # its Models lives in the vault.
             return vault
-        raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
+        # An explicit destination that cannot be written is refused rather
+        # than silently stored somewhere the caller did not choose.
+        raise ExternalRootBindingError("read_only", "library_source_read_only")
 
     # An explicitly selected library, or a model already linked to one, must
     # fail closed. Falling back to vault storage would make the UI appear to
@@ -1034,7 +1143,7 @@ def resolve_write_target(
     # descriptor-pinned publication primitive.  Calling Path.mkdir here would
     # recreate a missing mount (or create descendants through a replacement
     # pathname) after the binding check above.
-    return WriteTarget(str(canonical_target), True, library_id, None)
+    return ExternalWriteback(str(canonical_target), library_id)
 
 
 @dataclass(frozen=True)
@@ -1061,16 +1170,8 @@ class StagedArtifact:
     # proof the staged file is still that one (``staging_leases.received_digest``).
     # Without it the commit hashes the file.
     received_sha256: str | None = None
-
-
-@dataclass(frozen=True)
-class CommitOutcome:
-    model_id: int
-    file_id: int
-    created: bool
-    deduplicated: bool
-    committed_at: datetime
-    resumed: bool = False
+    on_reserved: Callable[[], None] | None = None
+    design_version_id: int | None = None
 
 
 Report = Callable[..., None]
@@ -1078,6 +1179,52 @@ Report = Callable[..., None]
 
 def _no_report(**_fields: Any) -> None:
     return None
+
+
+def _model_identity(
+    session: Session,
+    artifact: StagedArtifact,
+    blob_hash: str,
+    context: ProvenanceContext | None,
+) -> tuple[str, str]:
+    """Keep the first committed mesh as the Model identity for this ZIP.
+
+    Inbox acknowledges each member before committing the next one. Its receipts
+    survive retries and are scoped to one selection, unlike a publication URL
+    which can cover several independent archives. Each File keeps its own hash.
+    """
+    if artifact.file_type == FileType.GCODE and artifact.source_hash:
+        return artifact.source_hash.lower(), artifact.model_name
+    if (
+        artifact.file_type != FileType.STL
+        or context is None
+        or context.manifest.source.provider != "printables"
+        or context.container_entry_path is None
+        or context.inbox_item_id is None
+        or context.source_selection_id is None
+    ):
+        return blob_hash, artifact.model_name
+    first = session.exec(
+        select(Model.hash)
+        .select_from(InboxItemResult)
+        .join(File, col(File.id) == col(InboxItemResult.file_id))
+        .join(Model, col(Model.id) == col(File.model_id))
+        .where(
+            InboxItemResult.inbox_item_id == context.inbox_item_id,
+            InboxItemResult.source_selection_id == context.source_selection_id,
+            InboxItemResult.model_id == File.model_id,
+            File.file_type == FileType.STL,
+            live(File),
+            live(Model),
+        )
+        .order_by(col(InboxItemResult.id))
+        .limit(1)
+    ).first()
+    title = context.manifest.source.fields.get("title")
+    name = title.value.strip() if title else ""
+    if not name or not fits(Model.name, name):
+        name = artifact.model_name
+    return first or blob_hash, name
 
 
 def commit_staged_artifact(
@@ -1106,20 +1253,12 @@ def commit_staged_artifact(
             select(File).where(File.ingestion_key == ingestion_key)
         ).first()
         if committed is not None:
-            assert committed.id is not None
             if batch_commit is not None:
                 from .batch_store import record_committed
 
                 record_committed(recovery, batch_commit, committed, deduplicated=False)
                 recovery.commit()
-            return CommitOutcome(
-                model_id=committed.model_id,
-                file_id=committed.id,
-                created=False,
-                deduplicated=False,
-                committed_at=committed.uploaded_at,
-                resumed=True,
-            )
+            return resumed_outcome(committed)
 
     if artifact.received_sha256 is not None:
         # Hashed as the bytes arrived, and proven to be the same file since.
@@ -1171,11 +1310,6 @@ def commit_staged_artifact(
         if preflight.status == "trashed":
             raise RuntimeError("captured_artifact_trashed")
 
-    dedup_hash = (
-        artifact.source_hash.lower()
-        if artifact.file_type == FileType.GCODE and artifact.source_hash
-        else blob_hash
-    )
     report(stage="ingesting", label="persisting", step=2, total_steps=2, progress=50)
     with session_factory.scoped_session() as session:
         actor = session.get(User, actor_user_id) if actor_user_id is not None else None
@@ -1184,58 +1318,76 @@ def commit_staged_artifact(
             if not artifact.collection
             else _resolved_once(session, artifact.collection)
         )
+        dedup_hash, model_name = _model_identity(
+            session, artifact, blob_hash, provenance_context
+        )
+        model_name = (
+            profile_model_name(session, provenance_context, collection) or model_name
+        )
         model, created = resolve_or_create_model(
             session,
             dedup_hash=dedup_hash,
-            model_name=artifact.model_name,
+            model_name=model_name,
             source_url=artifact.source_url,
             actor=actor,
             collection=collection,
         )
         assert model.id is not None
-        _apply_taxonomy(session, model, collection, artifact.tags)
-        dest = resolve_write_target(
-            session,
-            model=model,
-            original_filename=artifact.original_filename,
-            collection=artifact.collection,
-            target_library_id=artifact.target_library_id,
-        )
-        _fault_injection_checkpoint("before_commit", ingestion_key)
-        file_row = persist_artifact(
-            session,
-            ArtifactCommand(
+        model_id = model.id
+        with (
+            withdrawn_on_failure(
+                session, session_factory, model, keep_on=ArtifactCommitUncertain
+            )
+            if created
+            else nullcontext()
+        ):
+            _apply_taxonomy(session, model, collection, artifact.tags)
+            dest = resolve_write_target(
+                session,
                 model=model,
-                staged_path=artifact.staged_path,
                 original_filename=artifact.original_filename,
-                file_type=artifact.file_type,
-                blob_hash=blob_hash,
-                destination=dest.destination(),
-                revision=Revision(
-                    label=artifact.revision_label,
-                    status=artifact.revision_status,
-                    notes=artifact.revision_notes,
-                    is_recommended=artifact.is_recommended,
-                    auto_recommend_first_gcode=artifact.auto_recommend_first_gcode,
+                collection=artifact.collection,
+                target_library_id=artifact.target_library_id,
+            )
+            _fault_injection_checkpoint("before_commit", ingestion_key)
+            file_row = persist_artifact(
+                session,
+                ArtifactCommand(
+                    model=model,
+                    staged_path=artifact.staged_path,
+                    original_filename=artifact.original_filename,
+                    file_type=artifact.file_type,
+                    blob_hash=blob_hash,
+                    design=SourceDesign(dedup_hash)
+                    if artifact.design_version_id is None
+                    else design_versions.ExistingDesign(artifact.design_version_id),
+                    destination=dest,
+                    revision=Revision(
+                        label=artifact.revision_label,
+                        status=artifact.revision_status,
+                        notes=artifact.revision_notes,
+                        is_recommended=artifact.is_recommended,
+                        auto_recommend_first_gcode=artifact.auto_recommend_first_gcode,
+                    ),
+                    meta={
+                        "native_context_json": json.dumps(
+                            artifact.native_context,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        )
+                    }
+                    if artifact.native_context is not None
+                    else None,
+                    ingestion_key=ingestion_key,
+                    provenance_context=provenance_context,
+                    staged_origin=artifact.staged_origin,
+                    batch_commit=batch_commit,
+                    on_reserved=artifact.on_reserved,
                 ),
-                meta={
-                    "native_context_json": json.dumps(
-                        artifact.native_context,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    )
-                }
-                if artifact.native_context is not None
-                else None,
-                ingestion_key=ingestion_key,
-                provenance_context=provenance_context,
-                staged_origin=artifact.staged_origin,
-                batch_commit=batch_commit,
-            ),
-            session_factory=session_factory,
-        )
+                session_factory=session_factory,
+            )
         assert file_row.id is not None
-        model_id, file_id = model.id, file_row.id
+        file_id = file_row.id
     _fault_injection_checkpoint("after_commit", ingestion_key)
     verify_durable_artifact(session_factory, model_id=model_id, file_id=file_id)
     return CommitOutcome(
@@ -1333,23 +1485,7 @@ def ingest_staged_file(
         )
         return None
     _fault_injection_checkpoint("before_terminal", job_id)
-    job_context.settle(
-        JobOutcome.COMPLETED,
-        completion="complete",
-        model_id=outcome.model_id,
-        file_id=outcome.file_id,
-        committed_at=outcome.committed_at,
-        processed=1,
-        total=1,
-        succeeded=1,
-        deduplicated=1 if outcome.deduplicated else 0,
-        result={
-            "created": outcome.created,
-            "name": artifact.original_filename,
-            **({"resumed": True} if outcome.resumed else {}),
-            **({"deduplicated": True} if outcome.deduplicated else {}),
-        },
-    )
+    settle_committed(job_context, outcome, artifact.original_filename)
     return outcome
 
 
@@ -1363,13 +1499,16 @@ def add_gcode_revision_to_model(
     revision_status: FileRevisionStatus | None,
     revision_notes: str | None,
     is_recommended: bool,
+    design: design_versions.DesignTarget,
     staged_origin: StagedRemoteObject | None = None,
+    ingestion_key: str | None = None,
 ) -> File:
-    """Attach a staged G-code file as a new revision of an existing model.
+    """Attach a staged G-code file as a new revision of one Design Version.
 
     Synchronous and cheap: hash, publish, commit. The revision's slicer
     metadata, detected profiles and thumbnail are derivatives, so the request
-    returns as soon as the bytes are durable.
+    returns as soon as the bytes are durable. A Job passes its ``ingestion_key``
+    so that its next attempt finds the revision this one committed.
     """
     assert model.id is not None
     blob_hash = sha256_file(staged_path, on_chunk=checkpoint)
@@ -1391,7 +1530,8 @@ def add_gcode_revision_to_model(
             original_filename=original_filename,
             file_type=FileType.GCODE,
             blob_hash=blob_hash,
-            destination=dest.destination(),
+            design=design,
+            destination=dest,
             revision=Revision(
                 label=revision_label.strip()
                 if revision_label and revision_label.strip()
@@ -1403,6 +1543,7 @@ def add_gcode_revision_to_model(
                 is_recommended=is_recommended,
             ),
             staged_origin=staged_origin,
+            ingestion_key=ingestion_key,
         ),
     )
     assert file_row.id is not None

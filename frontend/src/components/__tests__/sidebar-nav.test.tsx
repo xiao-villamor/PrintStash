@@ -29,11 +29,6 @@ import {
   type RenderAppOptions,
 } from "@/test-support/render";
 
-/** One queued import, trimmed to the fields the badge counts. */
-function anInboxItem(state = "review") {
-  return { id: 1, state, source_kind: "url", display_title: "Benchy", results: [] };
-}
-
 function CurrentLocation() {
   const pathname = usePathname();
   const search = useSearchParams().toString();
@@ -45,8 +40,8 @@ function CurrentLocation() {
   );
 }
 
-function renderNav(options: RenderAppOptions & { pending?: unknown[] } = {}) {
-  const { pending = [], routes = {}, ...rest } = options;
+function renderNav(options: RenderAppOptions & { pending?: number } = {}) {
+  const { pending = 0, routes = {}, ...rest } = options;
   return renderApp(
     <>
       <SidebarNav />
@@ -54,7 +49,7 @@ function renderNav(options: RenderAppOptions & { pending?: unknown[] } = {}) {
       <CurrentLocation />
     </>,
     {
-      routes: { "GET /api/v1/inbox": json(pending), ...routes },
+      routes: { "GET /api/v1/inbox/count": json(pending), ...routes },
       ...rest,
     },
   );
@@ -79,7 +74,7 @@ describe("SidebarNav", () => {
     it("links to the vault", () => {
       renderNav();
 
-      expect(screen.getByRole("link", { name: "Collections" })).toHaveAttribute("href", "/");
+      expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("href", "/");
     });
 
     it("leaves Favorites to the Library filters", () => {
@@ -91,7 +86,7 @@ describe("SidebarNav", () => {
 
     it("leaves modified link clicks to the browser", () => {
       renderNav({ at: "/inbox" });
-      const link = screen.getByRole("link", { name: "Collections" });
+      const link = screen.getByRole("link", { name: "Library" });
       let intercepted: boolean | undefined;
       document.addEventListener(
         "click",
@@ -115,6 +110,21 @@ describe("SidebarNav", () => {
       );
     });
 
+    it("marks Statistics as the current page once opened from the rail", () => {
+      renderNav({ at: "/statistics", auth: adminSession() });
+
+      const link = screen.getByRole("link", { name: "Statistics" });
+      expect(link).toHaveAttribute("href", "/statistics");
+      expect(link).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("link", { name: "Printers" })).not.toHaveAttribute("aria-current");
+    });
+
+    it("leaves Statistics out of a member's rail", () => {
+      renderNav({ auth: memberSession() });
+
+      expect(screen.queryByRole("link", { name: "Statistics" })).not.toBeInTheDocument();
+    });
+
     it("links to the inbox", () => {
       renderNav();
 
@@ -135,18 +145,15 @@ describe("SidebarNav", () => {
     it.each([
       { account: "admin", auth: adminSession() },
       { account: "member", auth: memberSession() },
-    ])("keeps Settings directly reachable for a $account", async ({ auth }) => {
+    ])("opens Settings from the workspace menu for a $account", async ({ auth }) => {
       const user = userEvent.setup();
       renderNav({ at: "/search", auth });
 
-      await user.click(screen.getByRole("link", { name: "Settings" }));
-
+      expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "My workspace" }));
+      await user.click(screen.getByRole("menuitem", { name: "Settings" }));
       await waitFor(() =>
         expect(screen.getByTestId("rail-location")).toHaveTextContent("/settings"),
-      );
-      expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
-        "aria-current",
-        "page",
       );
     });
 
@@ -163,10 +170,12 @@ describe("SidebarNav", () => {
   });
 
   describe("what a member may reach", () => {
-    it("offers printers to an admin", () => {
+    it("shows the 3D printer icon on the admin's Printers link", () => {
       renderNav({ auth: adminSession() });
 
-      expect(screen.getByRole("link", { name: /Printers/i })).toBeInTheDocument();
+      const link = screen.getByRole("link", { name: "Printers" });
+      expect(link).toHaveAttribute("href", "/printers");
+      expect(link.querySelector("svg")).toHaveClass("lucide-printer-3d");
     });
 
     it("leaves printers out for a member", () => {
@@ -188,17 +197,35 @@ describe("SidebarNav", () => {
     it("does not mark the vault on a different route", () => {
       renderNav({ at: "/inbox" });
 
-      expect(screen.getByRole("link", { name: "Collections" })).not.toHaveAttribute("aria-current");
+      expect(screen.getByRole("link", { name: "Library" })).not.toHaveAttribute("aria-current");
     });
 
     it("returns the brand link to the remembered collection", () => {
-      localStorage.setItem("printstash.last.collection", "Calibration/Boats");
-      renderNav({ at: "/settings" });
+      localStorage.setItem("printstash.last.collection.1", "Calibration/Boats");
+      renderNav({ at: "/settings", auth: adminSession({ verified: true }) });
 
       expect(screen.getByRole("link", { name: "PrintStash" })).toHaveAttribute(
         "href",
         "/?c=Calibration%2FBoats",
       );
+    });
+
+    it("does not expose another account's saved collection or an unowned legacy hint", () => {
+      localStorage.setItem("printstash.last.collection.1", "Calibration/Boats");
+      localStorage.setItem("printstash.last.collection", "Old private folder");
+      renderNav({ at: "/settings", auth: memberSession({ verified: true }) });
+
+      expect(screen.getByRole("link", { name: "PrintStash" })).toHaveAttribute(
+        "href",
+        "/?type=all",
+      );
+    });
+
+    it("does not expose a stored path for an unverified account", () => {
+      localStorage.setItem("printstash.last.collection.1", "Calibration/Boats");
+      renderNav({ at: "/settings", auth: adminSession({ verified: false }) });
+
+      expect(screen.getByRole("link", { name: "PrintStash" })).toHaveAttribute("href", "/");
     });
 
     it("returns focus to the account button after Escape", async () => {
@@ -229,17 +256,9 @@ describe("SidebarNav", () => {
 
   describe("the pending-imports badge", () => {
     it("counts what is waiting", async () => {
-      renderNav({ pending: [anInboxItem(), anInboxItem()] });
+      renderNav({ pending: 2 });
 
       expect(await screen.findByText("2")).toBeInTheDocument();
-    });
-
-    it("leaves out imports the user already dismissed", async () => {
-      // A dismissed import is done with; counting it keeps a badge on screen
-      // over work nobody is going to do.
-      renderNav({ pending: [anInboxItem(), anInboxItem("dismissed")] });
-
-      expect(await screen.findByText("1")).toBeInTheDocument();
     });
 
     it("shows no badge when nothing is waiting", async () => {
@@ -253,12 +272,38 @@ describe("SidebarNav", () => {
       // else's.
       const { requests } = renderNav({
         auth: adminSession({ user: null }),
-        pending: [anInboxItem()],
+        pending: 1,
       });
 
       await waitFor(() =>
         expect(requests().some((call) => call.url.includes("inbox"))).toBe(false),
       );
+    });
+  });
+
+  describe("the print requests entry", () => {
+    const summary = "GET /api/v1/print-requests/summary";
+
+    it("counts the open requests", async () => {
+      renderNav({ routes: { [summary]: json({ visible: true, open: 4 }) } });
+      const entry = await screen.findByRole("link", { name: /Requests/ });
+      expect(entry).toHaveAttribute("href", "/requests");
+      expect(entry).toHaveTextContent("4");
+    });
+
+    it("caps a count that would not fit", async () => {
+      renderNav({ routes: { [summary]: json({ visible: true, open: 120 }) } });
+      expect(await screen.findByText("99+")).toBeInTheDocument();
+    });
+
+    it("stays away from an account that never shared", async () => {
+      const { requests } = renderNav({
+        routes: { [summary]: json({ visible: false, open: 0 }) },
+      });
+      await waitFor(() =>
+        expect(requests().map(({ url }) => url)).toContain("/api/v1/print-requests/summary"),
+      );
+      expect(screen.queryByRole("link", { name: /Requests/ })).toBeNull();
     });
   });
 

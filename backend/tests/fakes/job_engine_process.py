@@ -19,6 +19,11 @@ and prints one JSON line the parent reads:
     Boot as a build whose mesh thumbnail recipe is one version newer, record
     the thumbnail the Artifact showed while the new one was being derived,
     and wait for the new recipe to settle.
+``stall_unrecorded``
+    Hold an import the engine has just started and its Job has not recorded.
+    Prints ``{"job_id": ...}``.
+``finish_import``
+    Boot on such a vault, wait for that Job to end, and print its state.
 ``stall_backup``
     Like ``stall``, and take a backup while the derivative is held, so the
     archive's database records it running. Prints the backup's locator.
@@ -116,6 +121,76 @@ def stall(marker: Path) -> None:
         _emit(file_id=int(marker.read_text()))
         while True:
             time.sleep(1)
+
+
+def stall_unrecorded() -> None:
+    """Hold an import the engine started before its Job recorded the attempt.
+
+    The parent kills this process there.
+    """
+    from app.core.config import ensure_dirs
+    from app.db.models import JobKind
+    from app.main import app
+    from app.modules.work import runner
+    from app.modules.work.contracts import JobSubmission
+    from app.runtime.engine.dbos_engine import DbosJobEngine
+
+    begin, submit = runner._begin, DbosJobEngine.submit
+    imports: set[str] = set()
+
+    def hold() -> None:
+        while True:
+            time.sleep(1)
+
+    def held_begin(job_id: str, attempt: int, execution_epoch: str):
+        if job_id in imports:
+            _emit(job_id=job_id)
+            hold()
+        return begin(job_id, attempt, execution_epoch)
+
+    def held_submit(engine, submission):
+        held = (
+            isinstance(submission, JobSubmission)
+            and submission.definition is JobKind.INGESTION_UPLOAD
+        )
+        if held:
+            imports.add(submission.job_id)
+        outcome = submit(engine, submission)
+        if held:
+            hold()
+        return outcome
+
+    runner._begin = held_begin
+    DbosJobEngine.submit = held_submit
+    ensure_dirs()
+    with TestClient(app) as client:
+        _set_up(client)
+        client.post(
+            "/api/v1/ingest/model",
+            files={"file": ("crash.stl", _STL, "application/sla")},
+        )
+        hold()
+
+
+def finish_import(job_id: str) -> None:
+    """Boot on the vault another process left, and wait for its import to end."""
+    from app.core.config import ensure_dirs
+    from app.db.models import Job
+    from app.db.session import get_session_factory
+    from app.main import app
+    from app.modules.work.jobs import TERMINAL_STATES
+
+    ensure_dirs()
+    deadline = time.monotonic() + _DEADLINE_S
+    with TestClient(app):
+        while True:
+            with get_session_factory().scoped_session() as session:
+                job = session.get(Job, job_id)
+                state = job.state if job is not None else None
+            if state in TERMINAL_STATES or time.monotonic() > deadline:
+                break
+            time.sleep(0.25)
+        _emit(state=str(state), jobs=_jobs())
 
 
 def _follow(client: TestClient, job_id: str) -> dict:
@@ -440,6 +515,10 @@ if __name__ == "__main__":
     role = sys.argv[1]
     if role == "stall":
         stall(Path(sys.argv[2]))
+    elif role == "stall_unrecorded":
+        stall_unrecorded()
+    elif role == "finish_import":
+        finish_import(sys.argv[2])
     elif role == "converge":
         converge(int(sys.argv[2]))
     elif role == "upload":

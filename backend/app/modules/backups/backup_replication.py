@@ -77,17 +77,8 @@ def prepare_destinations(selected):
     target = None
     if selected.s3_result_id is not None:
         try:
-            if backup_targets._stable_backup_s3_config() != selected.s3_configuration:
-                raise RuntimeError("backup_target_changed")
-            target = backup_targets._get_backup_s3_target()
-            if (
-                target is None
-                or target.signature
-                != backup_targets._backup_s3_signature(selected.s3_configuration)
-            ):
-                raise RuntimeError("backup_target_unavailable")
+            target = backup_targets.s3_target_for(selected.s3_configuration)
         except Exception:
-            target = None
             backup_runs.update_result(
                 selected.s3_result_id,
                 outcome="failed",
@@ -121,12 +112,8 @@ def publish_archive(
     remote_destinations,
     progress: BackupProgress | None = None,
 ):
-    from app.modules.backups.backup.contracts import _BACKUP_S3_PREFIX, BackupMeta
-    from app.modules.backups.backup.targets import (
-        _backup_s3_key,
-        _require_remote_identity,
-        source_reference,
-    )
+    from app.modules.backups.backup.contracts import BackupMeta
+    from app.modules.backups.backup.targets import source_reference
 
     keep_local = selected.local_result_id is not None
     created_sources: list[BackupMeta] = []
@@ -206,8 +193,8 @@ def publish_archive(
         s3 = target.client
         bucket = target.bucket
         try:
-            s3_key = _backup_s3_key(archive_name)
-            namespace = f"{bucket}/{_BACKUP_S3_PREFIX}"
+            s3_key = backup_targets.s3_key(archive_name)
+            namespace = target.namespace
             backup_runs.publication_started(
                 selected.s3_result_id,
                 key=s3_key,
@@ -241,8 +228,7 @@ def publish_archive(
             # compatible services omit VersionId or return a non-content
             # ETag). Capture the object identity from HEAD before committing
             # the ledger row, and ensure the create token/size still match.
-            response = s3.head_object(Bucket=bucket, Key=s3_key)
-            _require_remote_identity(response)
+            response = target.observe(s3_key)
             if (
                 int(response.get("ContentLength", -1)) != final_size
                 or response.get("Metadata", {}).get("printstash-create-token") != token

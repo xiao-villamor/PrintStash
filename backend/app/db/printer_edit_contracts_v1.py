@@ -95,4 +95,9 @@ def _fresh_contract(metadata, connection: Connection, **_kwargs) -> None:
         install(connection)
 
 
+def unregister_create_listener() -> None:
+    """Let a newer revision own fresh installations without changing v1 migrations."""
+    event.remove(SQLModel.metadata, "after_create", _fresh_contract)
+
+
 event.listen(SQLModel.metadata, "after_create", _fresh_contract)

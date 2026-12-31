@@ -261,7 +261,9 @@ questions:
         - variable: host_network
           label: Host Network
           description: |
-            Bind to the host network. It's recommended to keep this disabled.
+            Bind to the host network. Enable it so PrintStash hears printers announce
+            themselves and can use their .local names. Without it, PrintStash finds
+            printers by asking each address of a range you allow.
           schema:
             type: boolean
             default: false

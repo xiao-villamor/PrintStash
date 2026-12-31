@@ -2,9 +2,13 @@
 
 For a new installation, use [docker-compose.yml](../docker-compose.yml). It runs
 PrintStash as one container — web UI and full API, with SQLite and local
-storage. The short file uses the image's built-in defaults; you only add
-settings you need. For every setting, PostgreSQL or S3, see
+storage. The short file uses the image's built-in defaults and rotates the
+container's logs (three files of 10 MB); you only add settings you need. For every setting, PostgreSQL or S3, see
 [Advanced deployment](#advanced-deployment-every-setting-postgresql-and-s3).
+
+Configure [printer cameras](cameras.md) for LAN snapshots and live views. The
+container includes a go2rtc camera gateway for network video protocols and
+hardware transcoding.
 
 ## Install
 
@@ -21,9 +25,45 @@ to complete setup. Database migrations run automatically at startup.
 From a repository checkout, `docker compose up -d` in the repository root uses
 the same file. The commands below work in either place.
 
-The container runs nginx and the API side by side. `PUID`/`PGID`, automatic
-migrations and the Settings restart button work through the API entrypoint. If
-either process exits, the container exits and Compose restarts it.
+The container runs nginx, the API and the camera gateway side by side. `PUID`/`PGID`, automatic
+migrations and the Settings restart button work through the API entrypoint. The
+gateway runs as its own reserved user (`10002`), which cannot read `/data`, so
+`PUID` and `PGID` cannot be `10002`, and the container must start as root.
+If any process exits, the container exits and Compose restarts it.
+
+## Download through a mirror
+
+The image is published only on `ghcr.io`, which is slow or unreachable from some
+networks. Docker's `registry-mirrors` setting does not help: it applies only to
+Docker Hub. If you have a mirror of GHCR that you trust, put its address in front
+of the image name in `.env`:
+
+```dotenv
+PRINTSTASH_IMAGE=<mirror-host>/xiao-villamor/printstash
+```
+
+A mirror can serve a different image than the one published. To make Docker
+refuse it, add the digest to the version. Copy it from the
+[package page](https://github.com/xiao-villamor/PrintStash/pkgs/container/printstash)
+on GitHub, not from the mirror:
+
+```dotenv
+PRINTSTASH_VERSION=<version>@sha256:<digest>
+```
+
+Then run `docker compose pull && docker compose up -d`. PrintStash does not run or
+recommend any mirror.
+
+Without a mirror, download the image on a computer that reaches GHCR and copy it
+over. Both computers need the same processor type, or name the server's type with
+`--platform linux/amd64` or `--platform linux/arm64`:
+
+```bash
+docker pull ghcr.io/xiao-villamor/printstash:<version>
+docker save -o printstash.tar ghcr.io/xiao-villamor/printstash:<version>
+# on the server
+docker load -i printstash.tar
+```
 
 ## Images from a fork or a local build
 
@@ -39,8 +79,16 @@ Build from a checkout with Docker Buildx (the API and frontend both come from
 that checkout; no published PrintStash base image is required):
 
 ```bash
-docker buildx bake -f docker-bake.hcl unified --load
+docker buildx bake
 PRINTSTASH_IMAGE=printstash PRINTSTASH_VERSION=local docker compose up -d
+```
+
+[docker-bake.hcl](../docker-bake.hcl) declares every image. `docker buildx bake
+--list=targets` shows them and `--list=variables` shows what you can set. To
+build all four for your own registry and push them:
+
+```bash
+REGISTRY=registry.example.com/printstash TAG=1.2.3 docker buildx bake publish --push
 ```
 
 The **GHCR Release Images** workflow publishes native AMD64 and ARM64 images
@@ -58,9 +106,16 @@ It publishes `nightly` plus a `nightly-<commit>` tag for each image without
 changing `latest`.
 For the single-container deployment, set `PRINTSTASH_VERSION=nightly` in `.env`.
 Pin `nightly-<commit>` to test a specific build after later nightly runs.
-Pull-request CI validates the application without building container images.
-The publication workflow builds all four images once per native architecture,
+A pull request that changes the frontend also builds the web image. The API
+images are built only for a release, a manual publication or Deep CI.
+The publication workflow builds every image once per native architecture,
 smokes each digest, then promotes only the tested digests to shared tags.
+
+The **Image layers** workflow compiles DuckDB, OpenDAL, SQLite and the Rust
+kernels on `main` when one of them changes, and saves them to the
+`printstash-cache` package. The publication workflows download them. Make that
+package public too if other machines should read it without signing in. For a
+local build of a fork, set `CACHE` to the fork's own package.
 
 On a fork, enable Actions before running the manual workflow. After the first
 publish, open the `printstash` package's settings and change visibility to
@@ -161,7 +216,7 @@ These are the only optional variables already wired into the default `docker-com
 | --- | --- | --- |
 | `PRINTSTASH_HTTP_PORT` | `3000` | Web port on the Docker host. |
 | `PRINTSTASH_VERSION` | `latest` | Image tag. |
-| `PRINTSTASH_IMAGE` | `ghcr.io/xiao-villamor/printstash` | Image name, for a fork or a local build. |
+| `PRINTSTASH_IMAGE` | `ghcr.io/xiao-villamor/printstash` | Image name, for a fork, a local build or [a mirror](#download-through-a-mirror). |
 
 For example, put this in `.env` beside the downloaded Compose file:
 
@@ -188,9 +243,11 @@ the default `docker-compose.yml` mounts one named volume, `printstash`, there:
 | `/data/backups` | Local backup archives |
 | `/data/artifact-cache` | Optional local cache for remote storage |
 | `/data/ai-models` | Downloaded AI search models |
+| `/data/failure-model` | [Failure detection model](failure-alerts.md), if you install it |
 
 At startup, PrintStash repairs ownership of `/data` itself and the app-owned
-paths in the table (or their configured overrides). Other directories beneath
+paths in the table (or their configured overrides), and removes access for
+other users from those directories. The `PGID` group keeps its access. Other directories beneath
 `/data`, such as a mounted Library source at `/data/library`, are left untouched
 and can be read-only. Keep source mounts separate from the app-owned paths above;
 those paths must remain writable by PrintStash.
@@ -239,6 +296,7 @@ at it; `docker-compose.advanced.yml` shows each one, commented out.
 | `VAULT_BACKUP_DIR` | `/data/backups` |
 | `VAULT_ARTIFACT_CACHE_ROOT` | `/data/artifact-cache` |
 | `VAULT_EMBEDDING_CACHE_DIR` | `/data/ai-models` |
+| `VAULT_FAILURE_MODEL_DIR` | `/data/failure-model` |
 | `VAULT_DB_URL` | `sqlite:////data/db/printstash.sqlite`, or a PostgreSQL URL |
 | `VAULT_SECRETS_KEY_FILE` | `/data/db/.printstash-secrets-key` |
 
@@ -250,9 +308,9 @@ An empty value means the default. **Move `VAULT_DATA_DIR` and
 Every upload, URL import, library-transfer archive and printer capture is first
 written to the staging directory. When the filesystem supports it, publication
 into the local library uses a **hard link**: the staged file *becomes* the
-library file. Publishing takes the same fraction of a millisecond at any size (a 2 GiB file that took about 7 s to copy
-publishes in under 1 ms), and the file never occupies disk twice, not even
-briefly.
+library file. The link avoids a second copy, regardless of file size.
+Saving a local original still waits for the file and its destination directory
+to sync. Slow storage can delay the import even when hard links work.
 
 A hard link works only **within one mount**. Linux refuses one between two
 mounts even when both sit on the same disk. PrintStash then copies the file
@@ -318,8 +376,9 @@ Also good to know:
 
 To index an existing library folder, add a mount such as
 `/path/to/library:/library:ro` to the service's existing volume list, then add
-`/library` as a Library source in the app. Remove `:ro` only if you want the app
-to write into that folder.
+`/library` as a Library source in the app. A new source is read-only and writes
+nothing into the folder, so `:ro` is enough. Remove `:ro` only for a source whose
+write-back you switch on, so new revisions are created inside that folder.
 
 ## Upload limits
 
@@ -353,6 +412,12 @@ These defaults apply when the setting is omitted.
 | --- | --- | --- |
 | `VAULT_SETUP_MODE` | `disabled` in the API; `trusted_network` in Compose | How an unconfigured installation gets its first administrator. `trusted_network`: browser registration from the local network. `environment`: created at startup from `VAULT_SETUP_ADMIN_*`; the browser cannot register. `disabled`: no first-run path; use it for an internet-facing installation once set up. Contradicting combinations (credentials without `environment`, or `environment` without valid credentials) keep setup closed and the setup page names the variables to fix. |
 | `VAULT_SETUP_ALLOWED_HOSTS` | Empty | Extra comma-separated hostnames allowed for initial registration. Localhost, private addresses, `.local`, `.localhost`, and `.home.arpa` are already allowed. Tailscale names (`*.ts.net`) and `100.x` addresses must be listed here. |
+| `VAULT_PRINTER_DISCOVERY_NETWORK` | `auto` | How [printer discovery](printer-discovery.md) sees the network. `auto` looks at the interfaces. `local` and `bridge` correct a wrong guess. `off` stops looking for printers. |
+| `VAULT_NATIVE_PRINTER_QUEUES` | Unset | Allow sending to individual [LAN printers](provider-support.md#native-lan-queues) from the server. Only UltiMaker needs it; the others can be allowed in the printer's settings. Treat the JSON object as a secret when using UltiMaker pairing. |
+| `VAULT_ANALYTICS_URL` | `duckdb:///analytics/prints.duckdb` in the image and basic Compose, empty in advanced Compose and from-source installs | Enable the local projection with a DuckDB file inside `VAULT_DATA_ROOT`. Use one process with `VAULT_PROCESS_ROLE=all` and `VAULT_API_RUNS_JOBS=true`. From-source installs also need `uv sync --extra analytics`. Leave the URL empty for shared deployments. Inspect projection status in `/api/v1/health/details`. DuckDB publishes its x86-64 builds for x86-64-v3 CPUs (Haswell or newer); the amd64 image also carries a build for older CPUs and selects it at startup. A from-source install on an older CPU pauses analytics with the reason `unsupported_cpu`. Statistics uses the current DuckDB projection and reads the transactional vault while the projection is disabled, pending, or unavailable. |
+| `VAULT_ANALYTICS_TELEMETRY_ENABLED` | `true` in basic Compose, `false` elsewhere | Record printer telemetry into the DuckDB projection. An administrator can override it in first-run setup (**Save printer readings**) or under **Settings → Maintenance → Printer readings**. |
+| `VAULT_ANALYTICS_TELEMETRY_INTERVAL` | `30s` | How often each printer with live status is sampled: `5s`, `15s`, `30s` or `60s`. Each sample is one background Job and one row per printer, so a longer interval stores less and does less idle work. Charts never offer a step shorter than the interval. Overridden by the Settings choice. |
+| `VAULT_ANALYTICS_TELEMETRY_RETENTION` | `90d` | Default retention for printer telemetry. Use `forever` or a duration between `1d` and `3650d`. An administrator can override or restore the default under **Settings → Maintenance → How long to keep printer readings**. Shortening deletes expired readings in the background. |
 | `VAULT_SETUP_ADMIN_USERNAME` | Empty | With `VAULT_SETUP_MODE=environment`, creates the first administrator at startup when the installation has no owner. The administrator then signs in and chooses storage. Used once: it never changes an existing account. See [first use](first-run.md#an-administrator-from-the-deployment). |
 | `VAULT_SETUP_ADMIN_PASSWORD` | Empty | Password for that administrator, at least 8 characters. Required in `environment` mode. Changing it later does not change the account's password. |
 | `VAULT_SETUP_ADMIN_EMAIL` | Empty | Optional email for that administrator. |
@@ -381,32 +446,83 @@ on the API for your provider:
 | `VAULT_OIDC_DISPLAY_NAME` | `Single sign-on` | Login button text. |
 | `VAULT_OIDC_ALLOW_INSECURE_HTTP` | `false` | Allow HTTP provider endpoints for local testing only. |
 
+### Remote MCP
+
+An administrator turns remote MCP on or off under **Settings → API &
+assistants → Let assistants connect**, without a restart. To start with it on,
+set `VAULT_MCP_PUBLIC_URL` to the exact HTTPS URL of your vault ending in
+`/mcp`, for example `https://vault.example.com/mcp`. The variable applies until
+someone saves a choice in Settings. PrintStash serves both the MCP resource and its OAuth authorization
+server. People can approve access with their PrintStash password or the vault's
+optional single sign-on.
+
+The proxy must preserve the configured public host and pass through bearer
+authorization. The bundled frontend proxy routes `/mcp`, the consent path under
+it, the OAuth endpoints and both metadata documents. For an external proxy,
+forward `/mcp`, `/mcp/consent/`, `/authorize`, `/token`, `/register`,
+`/revoke`, `/.well-known/oauth-authorization-server` and
+`/.well-known/oauth-protected-resource/mcp` to the API.
+
+PrintStash supports authorization code with S256 PKCE, client ID metadata
+documents and dynamic client registration. An approved scope grants access only
+within the user's role and collection permissions. See
+[how to connect a client](mcp.md#connect-from-printstash).
+
 ### Imports, capacity, and diagnostics
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VAULT_MAX_UPLOAD_MB` | `512` | Per-file upload cap; also adjust `NGINX_CLIENT_MAX_BODY_SIZE` as above. |
-| `VAULT_PORTABLE_MANIFEST_MAX_MB` | `128` | Portable archive manifest cap. |
-| `VAULT_STAGING_MAX_PENDING` | `32` | Pending staging capacity. |
-| `VAULT_STAGING_MAX_ACTIVE_PER_USER` | `4` | Concurrent active staging operations per user. |
+| `VAULT_MAX_ARCHIVE_ENTRIES` | `500` | Files an archive import may hold, counting every opened inner archive. |
+| `VAULT_MAX_ARCHIVE_ENTRY_MB` | `512` | Largest single file inside an archive. |
+| `VAULT_MAX_ARCHIVE_UNCOMPRESSED_MB` | `2048` | Uncompressed size of an archive import, counting every opened inner archive. |
+| `VAULT_MAX_ARCHIVE_DEPTH` | `32` | Folder depth of a path inside an archive, through its inner archives. |
+| `VAULT_MAX_ARCHIVE_PATH_BYTES` | `1024` | Length of a path inside an archive, through its inner archives. |
+| `VAULT_MAX_ARCHIVE_LAYERS` | `3` | Archive layers an archive import opens. The uploaded archive is layer 1 and an archive inside it is layer 2; `1` opens only the upload. From 1 to 8. Raising it never lifts the other archive limits. |
+| `VAULT_MAX_ARCHIVE_COMPRESSION_RATIO` | `200` | An archive inside an upload that expands to more than this many times its own size is skipped, once it holds over 1 MiB. |
+| `VAULT_STAGING_MAX_PENDING` | `32` | Uploads and imports in flight across the instance. A failed or finished import and a Pending Import awaiting review count only toward `VAULT_STAGING_MAX_GB`. |
+| `VAULT_STAGING_MAX_ACTIVE_PER_USER` | `4` | Uploads and imports in flight for one user: being received, queued or running. Failed imports kept for a retry and Pending Imports awaiting review do not count. |
 | `VAULT_STAGING_MAX_GB` | `4` | Staging disk budget. |
 | `VAULT_STAGING_MIN_FREE_GB` | `1` | Minimum free disk space for staging. |
-| `VAULT_MEDIA_WORKER_TIMEOUT_SECONDS` | `180` | Media worker timeout. |
 | `VAULT_SQLITE_SYNCHRONOUS` | `NORMAL` | SQLite durability mode. |
 | `VAULT_SQLITE_POOL_SIZE` | `24` | SQLite connections kept open. Each holds a parsed schema and page cache (a few MiB); one reopened under load costs a schema parse per use. |
 | `VAULT_LOG_LEVEL` | `INFO` | API logging level. |
 | `VAULT_SLOW_REQUEST_MS` | `1000` | Log a warning for requests at or above this duration in milliseconds. Response `Server-Timing` reports total and SQL time plus SQL statement count; pair it with `X-Request-ID` when diagnosing latency. |
 | `VAULT_BACKUP_RETENTION_DAYS` | `30` | Local backup retention in days. |
+| `VAULT_PRINT_REQUEST_RETENTION_DAYS` | `90` | Days a declined or finished [print request](sharing.md#personal-data) is kept. From 1 to 3650. |
 | `VAULT_RESTART_ENABLED` | `true` in Compose | Enables supervised restart from Settings; the app default outside Compose is `false`. |
 
 Storage paths all default under the `/data` volume; see
 [Data and host folders](#data-and-host-folders) before moving one. A database
 path outside a persistent mount loses state on container replacement.
 
+### ZIP import progress and temporary space
+
+When you select files from a ZIP, PrintStash can unpack one file ahead
+while it saves the current original. It reserves space for both files and
+publishes them in order. If the second reservation would exceed the available
+space, the import continues one file at a time. If a single file cannot fit,
+the import still reports the error. A retry checks which originals were
+already saved before unpacking any remaining files.
+
+| Setting | Default | Effect on selected ZIP files |
+| --- | --- | --- |
+| `VAULT_INGESTION_BATCH_MAX_FILES` | `4` | Set to `1` to unpack one file at a time. Values of `2` or more allow at most one extra file. |
+| `VAULT_INGESTION_BATCH_MAX_MB` | `512` | Maximum combined size in MiB of the unpacked files held at once. A larger pair runs in sequence. A single file over this limit is refused. |
+
+The uploaded ZIP also uses staging space. See [Storage capacity](storage-capacity.md#admission-policy)
+for the free space that PrintStash keeps in reserve.
+
+To diagnose a slow import, check when the archive selection Job finishes
+and when the last thumbnails and search results appear. These can be minutes
+apart. If the originals are already saved, compare CPU and memory use during
+thumbnail generation before changing the worker count. More mesh workers
+cannot shorten a wait for a file to sync.
+
 ### Background work
 
 The image's SQLite notification adapter is on by default. The image build
-applies an exact-source-checked patch to the locked DBOS 3.5.0 SDK and sets
+applies an exact-source-checked patch to the locked DBOS 3.9.0 SDK and sets
 `VAULT_JOBS_SQLITE_QUEUE_NOTIFICATIONS=true`; startup verifies the patch's
 manifest and adapter hash, and an incompatible or missing patch refuses to
 start. A build with `--build-arg PRINTSTASH_DBOS_NOTIFICATIONS=false` keeps the
@@ -432,11 +548,12 @@ to 2% of a core.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `VAULT_PROCESS_ROLE` | `all` | `all` runs HTTP and every background Job; `api` is the one HTTP process of a deployment with [workers](#background-work-and-workers). |
+| `VAULT_PROCESS_ROLE` | `all` | `all` runs HTTP and every background Job; `api` serves the complete HTTP application with optional [workers](#background-work-and-workers). |
 | `VAULT_API_RUNS_JOBS` | `true` | With `api`, whether the API also runs Jobs; `false` leaves them to the workers. |
-| `VAULT_SHARED_STORAGE` | `false` | Declares that every process mounts the same volumes; required with workers. |
-| `VAULT_MAX_RENDER_JOBS` | one per usable CPU, no more than fit the native memory pool (640 MiB each), 1–8 | Native mesh job slots across processes sharing a local data root. Usable CPUs include the container's CPU limit (`--cpus`, `cpus:`), with positive fractional quotas rounded up to whole CPUs; the pool is `VAULT_MESH_MEMORY_BUDGET_FRACTION` of the detected memory limit. Full-pool memory claims run alone; other claims may overlap within the same budget. It is also the default number of similarity pairs verified at once (one slot shortlisting), unless `VAULT_JOBS_SIMILARITY_CONCURRENCY` is set. An explicit value also limits local AI inference in each process, which otherwise runs one per two CPUs (1–4). Set `1` to render strictly one at a time. Settings → Background work → Worker settings → *Models processed at once* overrides it from the UI, up to what the pool fits, and applies at once; separate worker processes apply it when they restart. |
+| `VAULT_SHARED_STORAGE` | `false` | Confirms that all processes use the same volumes and file locks. Required for [shared deployments](#stateless-backend). |
+| `VAULT_MAX_RENDER_JOBS` | one per usable CPU, no more than fit the native memory pool (640 MiB each), 1–8 | Native mesh job slots across processes sharing a local data root. Usable CPUs include the container's CPU limit (`--cpus`, `cpus:`), with positive fractional quotas rounded up to whole CPUs; the pool is `VAULT_MESH_MEMORY_BUDGET_FRACTION` of the detected memory limit. Full-pool memory claims run alone; other claims may overlap within the same budget. It is also the default number of similarity pairs verified at once (one slot shortlisting), unless `VAULT_JOBS_SIMILARITY_CONCURRENCY` is set. An explicit value also limits local AI inference in each process, which otherwise runs one per two CPUs (1–4). Set `1` to render strictly one at a time. Settings → Background work → Speed → *Models processed at once* overrides it from the UI, up to what the pool fits, and applies at once; separate worker processes apply it when they restart. |
 | `VAULT_JOBS_INGEST_CONCURRENCY` | `2` | Uploads and imports committed at once. |
+| `VAULT_JOBS_PERIODIC_CONCURRENCY` | `1` | Short scheduled upkeep at once: printer telemetry samples and summaries, and background-work housekeeping. They have their own lane, `periodic`, so a long library scan, backup or audit on the `maintenance` lane does not hold them back. |
 
 Settings → Background work overrides each kind of work's concurrency at runtime,
 for every process. The other `VAULT_JOBS_*` defaults are in
@@ -468,6 +585,21 @@ for HTTPS. Only the web port is published; nginx inside the container proxies AP
 requests and WebSockets. If configuring `FORWARDED_ALLOW_IPS`, trust only your
 controlled proxy peers; see [Known limitations](./known-limitations.md).
 
+The bundled nginx gzips static files and a short list of Library reads: the card
+pages and their G-code revisions, the list behind **Select all matching items**,
+filter counts, a Model's details, its paginated Design Version list, the
+collection tree and tags. Compressing a response that holds a secret
+next to text an attacker can choose lets them guess the secret from response
+sizes (the BREACH attack). Those reads name no secret, and the session cookie is
+`SameSite=Strict`, so another site cannot send them as a signed-in user. If your
+reverse proxy compresses too, apply the same rule and leave the rest of `/api/`
+alone.
+
+That list also holds a printer's job history, the print queue, the fleet summary
+and the Models in the Library sidebar. The Jobs list and **Background work** are
+not on it: a failed import can quote the address it was given. See
+[how a response joins the list](adr/0022-compressed-api-reads.md).
+
 For an internet-facing installation, also set your own `VAULT_JWT_SECRET`
 (`openssl rand -hex 32`) and `VAULT_SETUP_MODE: "disabled"` once setup is
 complete. [docker-compose.advanced.yml](../docker-compose.advanced.yml) has all of
@@ -493,12 +625,80 @@ docker compose pull && docker compose up -d
 Read [UPGRADE.md](../UPGRADE.md) and make a backup before updating. Check health
 at `http://localhost:3000/api/v1/health` (use your chosen host/port).
 
+### Reporting an error
+
+When the app reports an unexpected server error, the message ends with
+**Reference: …**. The API log keeps the full traceback under that reference.
+Include the matching entry in a bug report:
+
+```bash
+docker compose logs printstash | grep -A40 'request_id=<reference>'
+```
+
+A message ending in **Error: …** names the code or recorded reason the app has
+no sentence for; quote it as shown.
+
+### Connecting to printers
+
+The default bridge network reaches printers on your LAN without extra
+configuration. PrintStash opens each printer connection itself, and Docker
+forwards it through the host, so any printer the host can reach, the container
+can reach too. Host networking is not needed.
+
+If a printer shows as offline, open it and run **Diagnostics**:
+
+- **Use the printer's IP address**, for example `http://192.168.1.50:7125`.
+  Names ending in `.local` (`mk4.local`, `octopi.local`) are resolved with
+  multicast DNS, which does not cross Docker's bridge. They work with
+  [host networking](#printer-discovery-and-host-networking) or without Docker.
+  The **Printer address** check names this case. Give the printer a fixed address
+  with a DHCP reservation in your router so the IP does not change.
+- **Turn on the printer's local network access.** Bambu printers need LAN-only
+  mode, plus developer mode on recent firmware; Elegoo Centauri Carbon 2 needs
+  **LAN Only**. See
+  [provider support](provider-support.md) for each printer.
+- **Check the route from the host.** If the printer is on another VLAN or
+  subnet, or a host firewall filters forwarded traffic, test from the host
+  first (`curl http://<printer-ip>:7125/server/info` for Moonraker). If the
+  host cannot reach it, the container cannot either.
+- **Check for a subnet clash.** Docker's networks use `172.17.0.0/16` and nearby
+  ranges by default. If your LAN uses the same range, set `default-address-pools`
+  in Docker's `daemon.json` to a range your LAN does not use.
+
+### Printer discovery and host networking
+
+PrintStash can [find printers on your network](printer-discovery.md). Docker's
+default bridge network hides the announcements printers send, so there it finds
+them by asking each address of a range you allow. This needs no change to your
+deployment.
+
+To hear announcements and reach printers by their `.local` names, run the
+container on the host's network. This works
+on Linux with the one-container `docker-compose.yml`:
+
+1. Under `services.printstash`, add `network_mode: host` and remove the `ports`
+   block.
+2. Run `docker compose up -d`.
+3. Open PrintStash on port `3000`. `PRINTSTASH_HTTP_PORT` no longer applies.
+
+Host networking removes the network isolation between the container and the
+host. Ports `3000`, `8000` and `1984` must be free on the host. Only `3000`
+listens beyond the host itself.
+
+Keep the bridge and allow a range when you use Docker Desktop or
+`docker-compose.advanced.yml`. The services of the advanced file reach each other
+through their own network, which a container on the host network leaves.
+
+A container on a `macvlan` or `ipvlan` network sits on your LAN and hears
+announcements as well.
+
 ## Advanced deployment: every setting, PostgreSQL and S3
 
 [docker-compose.advanced.yml](../docker-compose.advanced.yml) is the reference
 deployment. It runs the web UI and API as separate containers (the API image can
 be swapped for the smaller `printstash-api-lite`), wires every setting on this page to a `${VARIABLE}` with its default, rotates
-container logs, and has opt-in PostgreSQL and SeaweedFS (S3) services. Put your
+container logs, runs the go2rtc camera gateway as its own service, and has
+opt-in PostgreSQL and SeaweedFS (S3) services. Put your
 values in a `.env` file next to it (start from [.env.example](../.env.example)):
 
 ```bash
@@ -557,12 +757,47 @@ same `/data` volume, so the worker that commits an upload reads what the API
 staged, and local AI Search models (`/data/ai-models`) are there for workers
 embedding while indexing and for a download wherever its Job runs. A worker
 refuses to start on SQLite or without `VAULT_SHARED_STORAGE=true`, saying why.
-Keep exactly one API container per vault.
+
+A worker waits until the API has finished first-run setup before it binds the
+vault, so workers can be started together with a fresh API.
 
 The engine keeps its own state beside the vault database (SQLite) or in the
 `dbos` schema (PostgreSQL). It is disposable, not part of a backup, and rebuilt
 after a restore. Tuning settings are listed in
 [configuration defaults](../backend/app/core/config.py).
+
+## Stateless backend
+
+Every HTTP process serves the same routes. A client can sign in, send upload
+chunks and finish an upload across process restarts without session affinity.
+The database holds revocations, one-use socket tickets, rate limits, setup
+and upload records, Jobs and printer observations. During restore, recovery
+login keeps a separate attempt window in staging so the vault stays read-only.
+Use the ETag returned by a read in `If-Match` on edits that support it. On
+HTTP 412, fetch the current version before retrying.
+
+The default SQLite installation keeps its exclusive process lock. Preserve
+the database and data root when replacing the process. For overlapping HTTP
+processes, use PostgreSQL, `VAULT_PROCESS_ROLE=api` and
+`VAULT_SHARED_STORAGE=true`. Keep background work enabled unless workers run
+it. Leave `VAULT_ANALYTICS_URL` empty. Run the same build with matching
+settings, signing and encryption keys. Mount the same persistent data root,
+staging, backup and Library paths everywhere, including when S3 holds the
+managed files. The filesystem must support cross-host POSIX file locking
+(`flock`) and atomic rename. The storage flag declares that guarantee.
+
+Open camera streams, WebSockets and printer connections last for the life of
+the connection. WebSockets confirm their access against the database every two
+seconds, so a sign-out or a removed grant in one process ends them in all.
+Reconnect and refresh after a disconnect. Supervisors reclaim
+released subscriptions on reconciliation. Fleet ignores observations older
+than two minutes or from an earlier printer configuration.
+
+Schedule upgrades, restores and storage cutovers in a maintenance window.
+Drain traffic and stop other processes before replacing the database or
+changing the schema. A busy vault can return HTTP 503 with `Retry-After`.
+All accounts still belong to one vault. Use separate databases, keys and
+storage roots for independent customer vaults.
 
 ## Other Compose files
 
@@ -590,12 +825,12 @@ toolpaths. Optional multi-angle previews default to disabled; ordinary thumbnail
 
 Settings → Previews offers one thumbnail (the default), four consistent oblique
 views, or oblique views plus top and bottom. Multi-angle views render in the
-same pass as the cover, at the Model image quality setting, and need mesh
+same pass as the cover, at the Image quality setting, and need mesh
 processing enabled. Changing the angle selection
 regenerates existing view sets in the background. Single-thumbnail mode hides
 existing extra views without deleting them.
 
-A saved Boolean overrides the environment; **Use deployment default** clears it.
+A saved Boolean overrides the environment; **Use the server's default** clears it.
 The controls persist in the application database and take effect in running API
 and worker processes without restarting. Configure matching deployment defaults
 on every process. The advanced Compose file shares these variables with workers.

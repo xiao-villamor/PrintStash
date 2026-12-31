@@ -41,16 +41,17 @@ from tests.factories.migration_rows import (
 PREVIOUS = RELEASED_V0121_REVISION
 REVISION = "head"
 
-# Tables the migration rebuilds that hold rows a user would notice losing.
-SEEDED_TABLES = (
-    "collections",
-    "files",
-    "metadata",
-    "models",
-    "owned_storage_objects",
-    "storage_delete_intents",
-    "tags",
-)
+# Compare the released values that must survive a table rebuild. A replacement
+# row or a lost user edit would leave COUNT(*) unchanged.
+PRESERVED_COLUMNS = {
+    "collections": "id, name, slug, path",
+    "files": "id, model_id, original_filename, sha256, file_type, revision_status",
+    "metadata": "id, file_id, slicer_name, slicer_version, layer_height_mm, estimated_time_s, filament_weight_g",
+    "models": "id, name, slug, hash, collection_id",
+    "owned_storage_objects": "id, namespace, key, token",
+    "storage_delete_intents": "id, namespace, key, token",
+    "tags": "id, name, slug",
+}
 
 
 @pytest.fixture
@@ -68,11 +69,19 @@ def released_sqlite(tmp_path: Path) -> str:
     return url
 
 
-def _count(url: str, table: str) -> int:
+def _released_rows(url: str) -> dict[str, list[tuple]]:
     engine = create_engine(url)
     try:
         with engine.connect() as conn:
-            return conn.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar_one()  # noqa: S608
+            return {
+                table: [
+                    tuple(row)
+                    for row in conn.exec_driver_sql(
+                        f"SELECT {columns} FROM {table} ORDER BY id"  # noqa: S608
+                    )
+                ]
+                for table, columns in PRESERVED_COLUMNS.items()
+            }
     finally:
         engine.dispose()
 
@@ -94,50 +103,22 @@ class TestUpgrade:
             f"installations are not the same product: {issues}"
         )
 
-    @pytest.mark.parametrize("table", SEEDED_TABLES)
-    def test_the_rebuild_keeps_every_row(
-        self, released_sqlite: str, table: str
-    ) -> None:
-        before = _count(released_sqlite, table)
-
-        command.upgrade(migrate_mod._alembic_config(released_sqlite), REVISION)  # noqa: SLF001
-
-        assert _count(released_sqlite, table) == before
-
-    def test_an_existing_enum_value_survives_the_converged_check_constraint(
+    def test_preserves_released_data_through_a_round_trip(
         self, released_sqlite: str
     ) -> None:
-        # The models declare `file_type` as an enum; the chain stored it as plain text.
-        # A converged enum column on SQLite is a VARCHAR with a CHECK, so the rebuild
-        # re-inserts every existing value through that constraint.
-        command.upgrade(migrate_mod._alembic_config(released_sqlite), REVISION)  # noqa: SLF001
+        cfg = migrate_mod._alembic_config(released_sqlite)  # noqa: SLF001
+        before = _released_rows(released_sqlite)
+        assert all(before.values())
+        assert (2, "GCODE", "KNOWN_GOOD") in [
+            (row[0], row[-2], row[-1]) for row in before["files"]
+        ]
+        assert before["metadata"] == [(1, 2, "PrusaSlicer", "2.8.1", 0.2, 3600, 12.5)]
 
-        engine = create_engine(released_sqlite)
-        try:
-            with engine.connect() as conn:
-                stored = conn.execute(
-                    text("SELECT file_type, revision_status FROM files WHERE id = 2")
-                ).one()
-        finally:
-            engine.dispose()
-        assert stored == ("GCODE", "KNOWN_GOOD")
+        command.upgrade(cfg, REVISION)
+        assert _released_rows(released_sqlite) == before
 
-    def test_released_content_metadata_survives(self, released_sqlite: str) -> None:
-        command.upgrade(migrate_mod._alembic_config(released_sqlite), REVISION)  # noqa: SLF001
-
-        engine = create_engine(released_sqlite)
-        try:
-            with engine.connect() as conn:
-                stored = conn.execute(
-                    text(
-                        "SELECT slicer_name, slicer_version, layer_height_mm, "
-                        "estimated_time_s, filament_weight_g FROM metadata WHERE id = 1"
-                    )
-                ).one()
-        finally:
-            engine.dispose()
-
-        assert stored == ("PrusaSlicer", "2.8.1", 0.2, 3600, 12.5)
+        command.downgrade(cfg, PREVIOUS)
+        assert _released_rows(released_sqlite) == before
 
     def test_records_the_current_head(self, released_sqlite: str) -> None:
         command.upgrade(migrate_mod._alembic_config(released_sqlite), REVISION)  # noqa: SLF001
@@ -187,20 +168,6 @@ class TestUpgrade:
         finally:
             engine.dispose()
         assert stamped is not None
-
-
-class TestDowngrade:
-    @pytest.mark.parametrize("table", SEEDED_TABLES)
-    def test_the_downgrade_rebuild_keeps_every_row(
-        self, released_sqlite: str, table: str
-    ) -> None:
-        cfg = migrate_mod._alembic_config(released_sqlite)  # noqa: SLF001
-        command.upgrade(cfg, REVISION)
-        before = _count(released_sqlite, table)
-
-        command.downgrade(cfg, PREVIOUS)
-
-        assert _count(released_sqlite, table) == before
 
 
 class TestGeneratedMigrations:

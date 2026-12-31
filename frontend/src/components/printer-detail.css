@@ -2,6 +2,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+  overflow: hidden;
   background: var(--card);
 }
 
@@ -11,8 +13,14 @@
 
 .printer-desk-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 18px 20px;
+}
+
+.printer-desk-fill {
+  display: flex;
+  flex-direction: column;
 }
 
 .printer-desk-heading {
@@ -25,7 +33,7 @@
 
 .printer-desk-heading h2 {
   font-size: 0.875rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .printer-desk-heading > span,
@@ -36,6 +44,7 @@
 
 .printer-machine-identity {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
 }
@@ -48,7 +57,12 @@
   height: 88px;
   padding: 6px;
   border: 1px solid var(--border);
+  border-radius: var(--radius);
   background: var(--preview-image-matte);
+}
+
+.dark .printer-machine-portrait {
+  background: var(--muted);
 }
 
 .printer-machine-portrait img {
@@ -65,84 +79,26 @@
   border-top: 1px solid var(--border);
 }
 
+.printer-desk-heading + .printer-machine-facts > :first-child {
+  border-top: 0;
+}
+
 .printer-machine-facts dd {
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: right;
   font-size: 0.75rem;
-  font-weight: 550;
+  font-weight: 500;
 }
 
-.printer-settings-desk {
-  align-items: start;
-  gap: 14px;
-  border: 0;
-  background: transparent;
-}
-
-.printer-settings-desk > aside,
-.printer-settings-desk > form {
-  border: 1px solid var(--border);
-  background: var(--card);
-}
-
-.printer-settings-desk .printer-desk-section {
-  gap: 12px;
-  padding: 14px 18px;
-}
-
-.printer-settings-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 12px 18px;
-}
-
-.printer-settings-fields > :not(.printer-settings-field),
-.printer-settings-field:has(textarea) {
-  grid-column: 1 / -1;
-}
-
-.printer-settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 20px;
-}
-
-@media (min-width: 1024px) {
+@container page (min-width: 1024px) {
   .printer-desk {
     grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-  }
-
-  .printer-settings-desk {
-    grid-template-columns: 292px minmax(0, 1fr);
   }
 
   .printer-desk > * + * {
     border-top: 0;
     border-inline-start: 1px solid var(--border);
-  }
-
-  .printer-settings-desk > form {
-    border-top: 1px solid var(--border);
-  }
-}
-
-@media (min-width: 1280px) {
-  .printer-settings-fields {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .printer-settings-fields > label:not(.printer-settings-field) {
-    grid-column: span 1;
-  }
-}
-
-@media (max-width: 639px) {
-  .printer-settings-fields {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -191,6 +147,8 @@
   gap: 9px;
   padding: 12px 16px;
   border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+  overflow: hidden;
   background: var(--card);
 }
 
@@ -201,26 +159,40 @@
   border-bottom: 1px solid var(--border);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"]) .printer-workbench-column {
+.printer-workbench:is([data-layout="bambu"], [data-layout="telemetry"], [data-layout="energy"])
+  .printer-workbench-column {
   gap: 0;
   border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+  overflow: hidden;
   background: var(--card);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"]) .printer-desk-section {
+.printer-workbench:is([data-layout="bambu"], [data-layout="telemetry"], [data-layout="energy"])
+  .printer-desk-section {
   border: 0;
   background: transparent;
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"])
+.printer-workbench:is([data-layout="bambu"], [data-layout="telemetry"], [data-layout="energy"])
   .printer-desk-section
   + .printer-desk-section {
   border-top: 1px solid var(--border);
 }
 
-.printer-workbench:is([data-layout="klipper"], [data-layout="bambu"]) .printer-desk-heading {
+.printer-workbench:is(
+    [data-layout="klipper"],
+    [data-layout="bambu"],
+    [data-layout="telemetry"],
+    [data-layout="energy"]
+  )
+  .printer-desk-heading {
   min-height: 42px;
   background: color-mix(in srgb, var(--muted) 45%, var(--card));
+}
+
+.printer-workbench[data-layout="klipper"] .printer-desk-heading {
+  padding-block: 4px;
 }
 
 .printer-tuning-row {
@@ -242,6 +214,41 @@
   text-align: end;
 }
 
+@container page (width < 64rem) {
+  .printer-workbench :is(button, a) {
+    min-width: 2.75rem;
+    max-width: 100%;
+    min-height: 2.75rem;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .printer-workbench label:has(> input[type="radio"]) {
+    min-height: 2.75rem;
+    align-items: center;
+  }
+
+  .printer-workbench input:not([type="radio"], [type="checkbox"]) {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+}
+
+@container page (width < 30rem) {
+  /* Keep the current reading beside its label, above the new target and its action. */
+  .printer-tuning-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+    padding-block: 0.5rem;
+  }
+
+  .printer-tuning-fields {
+    display: contents;
+  }
+}
+
 .printer-workbench .printer-machine-portrait {
   flex-basis: 72px;
   width: 72px;
@@ -261,34 +268,98 @@
   align-items: stretch;
 }
 
-@media (min-width: 640px) {
+@container page (min-width: 640px) {
   .printer-heater-lane {
     grid-template-columns: minmax(0, 9rem) minmax(0, 1fr);
   }
 }
 
-@media (min-width: 1024px) {
+@container page (min-width: 1024px) {
   .printer-workbench {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   }
 
-  .printer-workbench[data-layout="klipper"] > :last-child {
-    grid-column: 1 / -1;
+  .printer-workbench[data-layout="klipper"] {
+    align-items: stretch;
+    grid-template-areas:
+      "job toolhead"
+      "temperatures tuning"
+      "temperatures filament"
+      "machine machine";
+  }
+
+  .printer-workbench[data-layout="klipper"]:has(> [data-panel="macros"]) {
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-areas:
+      "job toolhead"
+      "temperatures tuning"
+      "temperatures filament"
+      "temperatures macros"
+      "console machine";
+  }
+
+  .printer-workbench > [data-panel="job"] {
+    grid-area: job;
+  }
+
+  .printer-workbench > [data-panel="toolhead"] {
+    grid-area: toolhead;
+  }
+
+  .printer-workbench > [data-panel="temperatures"] {
+    grid-area: temperatures;
+  }
+
+  .printer-workbench > [data-panel="tuning"] {
+    grid-area: tuning;
+  }
+
+  .printer-workbench > [data-panel="filament"] {
+    grid-area: filament;
+  }
+
+  .printer-workbench > [data-panel="macros"] {
+    grid-area: macros;
+  }
+
+  .printer-workbench > [data-panel="console"] {
+    grid-area: console;
+  }
+
+  .printer-workbench > [data-panel="machine"] {
+    grid-area: machine;
   }
 }
 
-@media (min-width: 1440px) {
+@container page (min-width: 1440px) {
   .printer-workbench[data-layout="klipper"] {
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.67fr);
+    grid-template-areas:
+      "job toolhead machine"
+      "temperatures tuning machine"
+      "temperatures filament machine";
   }
 
-  .printer-workbench[data-layout="klipper"] > :last-child {
-    grid-column: auto;
-    grid-template-columns: minmax(0, 1fr);
+  .printer-workbench[data-layout="klipper"]:has(> [data-panel="macros"]) {
+    grid-template-areas:
+      "job toolhead machine"
+      "temperatures tuning console"
+      "temperatures filament console"
+      "temperatures macros console";
   }
 
   .printer-workbench[data-layout="overview"] {
     grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
+  }
+}
+
+.printer-workbench:is([data-layout="telemetry"], [data-layout="energy"]) > :only-child {
+  grid-column: 1 / -1;
+}
+
+@container page (min-width: 1024px) {
+  .printer-workbench[data-layout="energy"] {
+    grid-template-columns: minmax(0, 1.6fr) minmax(20rem, 1fr);
   }
 }
 
@@ -322,7 +393,7 @@
   font-size: 0.8125rem;
 }
 
-@media (min-width: 1024px) {
+@container page (min-width: 1024px) {
   .printer-workbench[data-layout="bambu"] {
     grid-template-columns: clamp(21rem, 28%, 27rem) minmax(0, 1fr);
   }

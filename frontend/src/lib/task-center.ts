@@ -2,7 +2,8 @@
 
 import { uploadedModelForJobs, type UploadedModelResult } from "@/lib/model-upload-result";
 
-import { getErrorMessage } from "./errors";
+import { isEarlierApiInstant, parseApiInstant } from "./format";
+import { getErrorMessage, isConnectionFailure } from "./errors";
 import { getUser, isLoggedIn, onAuthChange } from "./auth-store";
 import { getSessionVersion, requireSessionVersion, withSessionRequest } from "./session-transport";
 
@@ -10,6 +11,7 @@ import { listJobs } from "@/lib/api/jobs";
 import { getSimilarityRun } from "@/lib/api/similarity";
 import { isEventSocketOpen, subscribeEvents } from "@/lib/events";
 import type { JobState, JobStatus } from "@/types";
+import type { LeftOutPieces } from "@/types/multipart-exports";
 import type { SimilarityRun } from "@/types/similarity";
 import { uiText, knownUiText, uiMessage, type MessageDescriptor } from "./locale";
 
@@ -55,12 +57,50 @@ export function taskStatusOf(state: JobState): TaskStatus {
   }
 }
 
+/**
+ * A remote listing reports `<folder> · <n> folders` as one server string. The
+ * count is ours to translate; the folder is the user's and stays as written.
+ */
+export function listingLocation(currentItem: string): string {
+  const match = /^(.*) · (\d+) folders$/.exec(currentItem);
+  if (!match) return currentItem;
+  const [, folder, count] = match;
+  return `${folder} · ${uiText("counts.listedFolders", { count: Number(count) })}`;
+}
+
+export function multipartExportTitle(name: string): MessageDescriptor {
+  return uiMessage("multipart.export.task", { name });
+}
+
+function multipartExportOf(job: JobStatus): MultipartExportFile | undefined {
+  const { export_id: id, filename, size_bytes: sizeBytes, left_out: leftOut } = job.result ?? {};
+  if (id === undefined || filename === undefined || sizeBytes === undefined) return undefined;
+  return { id, filename, sizeBytes, leftOut: leftOut ?? [] };
+}
+
 function titleForJob(job: JobStatus): MessageDescriptor | string {
+  if (job.kind === "library.multipart_export") {
+    return job.current_item
+      ? multipartExportTitle(job.current_item)
+      : uiMessage("multipart.export.action");
+  }
   if (job.kind === "ingestion.archive_inspect") return uiMessage("Prepare archive");
+  if (job.kind === "printing.slicer_queue") {
+    return job.current_item
+      ? uiMessage("slicer.taskTitle", { name: job.current_item })
+      : uiMessage("slicer.jobLabel");
+  }
   if (job.kind.startsWith("ingestion.") && job.kind !== "ingestion.scratch_cleanup") {
     return uiMessage("Import");
   }
   return job.label ?? job.kind;
+}
+
+export interface MultipartExportFile {
+  id: string;
+  filename: string;
+  sizeBytes: number;
+  leftOut: LeftOutPieces[];
 }
 
 export interface TaskItem {
@@ -75,6 +115,7 @@ export interface TaskItem {
   updatedAt: number;
   uploadedModel?: UploadedModelResult;
   multipartModelId?: number;
+  multipartExport?: MultipartExportFile;
   importedDocuments?: { name: string; document_id: number }[];
   jobId?: string;
   jobKind?: JobStatus["kind"];
@@ -98,6 +139,7 @@ export interface TaskItem {
   retryable?: boolean;
   uploadSessionId?: string;
   uploadPaused?: boolean;
+  uploadWaiting?: boolean;
   staging?: JobStatus["staging"];
   failedItems?: Array<{ name: string; reason: string; retryable: boolean }>;
   archiveCollection?: string | null;
@@ -121,13 +163,20 @@ export function needsArchiveReview(task: TaskItem): boolean {
   );
 }
 
+/** A failed Job that runs again from its own row; an import goes through Pending Imports. */
+export function retriesInPlace(task: TaskItem): boolean {
+  return (
+    task.jobKind === "printing.slicer_queue" && task.status === "failed" && task.retryable === true
+  );
+}
+
 const TASK_EVENT = "printstash:tasks-changed";
 const OWNER_KEY = "printstash:task-owner:v1";
 const STORAGE_KEY = "printstash:import-tasks:v1";
 const DISMISSED_JOBS_KEY = "printstash:dismissed-import-jobs:v1";
 const TERMINAL_EVENT = "printstash:import-job-terminal";
 const EMITTED_TERMINALS_KEY = "printstash:emitted-import-terminals:v1";
-const SCHEDULED_BACKUP_NOTICE_MS = 24 * 60 * 60 * 1000;
+const UNSEEN_JOB_NOTICE_MS = 24 * 60 * 60 * 1000;
 
 declare global {
   interface WindowEventMap {
@@ -147,6 +196,8 @@ let tasks: TaskItem[] = loadTasks();
 const dismissedJobIds = loadDismissedJobIds();
 const emittedTerminalJobIds = loadIdSet(EMITTED_TERMINALS_KEY);
 const terminalJobs = new Map<string, JobStatus>();
+let jobsEndedBeforePageOpened: ReadonlySet<string> | null = null;
+let pageOpenedAt = Date.now();
 interface TerminalWaiter {
   resolve: (job: JobStatus) => void;
   reject: (error: Error) => void;
@@ -161,6 +212,10 @@ export class JobStatusUnavailableError extends Error {
   }
 }
 const JOB_NOTICE_BATCH_MS = 250;
+// A running Job reports progress several times a second (a library scan does
+// for hours). Its row's counts refresh at this pace; a new Job or a change of
+// state still refreshes within the batch window.
+const JOB_PROGRESS_SNAPSHOT_MS = 2_000;
 const CONNECTED_JOB_POLL_MS = 10_000;
 const DISCONNECTED_JOB_POLL_MS = 1_000;
 
@@ -169,7 +224,9 @@ let syncDueAt: number | null = null;
 let syncRetryAt: number | null = null;
 let syncSubscribers = 0;
 let syncFailures = 0;
+let serverUnreachable = false;
 let syncInFlight = false;
+let lastSnapshotAt: number | null = null;
 let syncWakePending: number | null = null;
 let taskStoreEpoch = 0;
 let syncFlight: { epoch: number; promise: Promise<boolean> } | null = null;
@@ -259,6 +316,7 @@ function recoverTaskAfterReload(task: TaskItem): TaskItem {
     progress: 100,
     retryable: resumable,
     uploadPaused: resumable,
+    uploadWaiting: false,
   };
 }
 
@@ -308,9 +366,13 @@ function clampProgress(progress: number): number {
   return Math.max(0, Math.min(100, Math.round(progress)));
 }
 
-/** Summaries remain until explicit clearing; reading the store never expires work. */
+let newestFirst: { of: TaskItem[]; list: TaskItem[] } | null = null;
+
+/** The tasks, newest first. Every read returns the same list until one changes. */
 export function listTasks(): TaskItem[] {
-  return [...tasks].sort((a, b) => b.updatedAt - a.updatedAt);
+  if (newestFirst?.of !== tasks)
+    newestFirst = { of: tasks, list: tasks.toSorted((a, b) => b.updatedAt - a.updatedAt) };
+  return newestFirst.list;
 }
 
 type TaskText = string | MessageDescriptor;
@@ -345,7 +407,11 @@ export function taskDetail(task: TaskItem): string | undefined {
   if (task.detailMessage) return uiText(task.detailMessage.key, task.detailMessage.values);
   if (task.archiveReviewDone) return uiText("Files selected for import");
   if (task.status === "failed" && task.error) return getErrorMessage(task.error);
-  if ((task.jobId || task.jobIds?.length) && task.stage && task.status !== "failed") {
+  if (
+    (task.jobId || task.jobIds?.length) &&
+    (task.stage || task.jobState) &&
+    task.status !== "failed"
+  ) {
     return detailForJob({
       job_id: task.jobId,
       kind: task.jobKind,
@@ -428,10 +494,11 @@ export function attachTaskToImportJob(taskId: string, jobId: string): void {
     archiveSpeedBytesPerSecond: undefined,
     archiveEtaSeconds: undefined,
     status: "pending",
-    detail: uiText("Queued · continues in background"),
+    detail: uiMessage("Queued · continues in background"),
   });
   const terminal = terminalJobs.get(jobId);
-  if (terminal) applyJob(terminal, null, { epoch: taskStoreEpoch, version: getSessionVersion() });
+  if (terminal)
+    applyJob(terminal, new Set(), { epoch: taskStoreEpoch, version: getSessionVersion() });
   wakeImportJobSync();
 }
 
@@ -457,12 +524,15 @@ function retireTasks(errorForWaiter: (jobId: string) => Error): void {
   syncInFlight = false;
   syncWakePending = null;
   syncFailures = 0;
+  serverUnreachable = false;
   syncRetryAt = null;
   clearSyncTimer();
   tasks = [];
   dismissedJobIds.clear();
   emittedTerminalJobIds.clear();
   terminalJobs.clear();
+  jobsEndedBeforePageOpened = null;
+  pageOpenedAt = Date.now();
   const waiters = [...terminalWaiters.entries()];
   terminalWaiters.clear();
   for (const [jobId, entries] of waiters)
@@ -513,7 +583,7 @@ function detailForJob(job: Pick<JobStatus, "state"> & Partial<JobStatus>): strin
       case "publishing":
         return job.current_item
           ? uiText("Publishing backup to {destination} · continues in background", {
-              destination: knownUiText(job.current_item),
+              destination: job.current_item,
             })
           : uiText("Publishing backup · continues in background");
       case "finalizing":
@@ -523,12 +593,22 @@ function detailForJob(job: Pick<JobStatus, "state"> & Partial<JobStatus>): strin
     }
   }
   if (job.kind === "sources.scan" && job.stage === "discovering") {
+    const found = job.processed ?? 0;
+    const where = job.current_item ? listingLocation(job.current_item) : null;
+    return where
+      ? uiText(
+          "Listing the remote source · {found} files found · {where} · continues in background",
+          { found, where },
+        )
+      : uiText("Listing the remote source · {found} files found · continues in background", {
+          found,
+        });
+  }
+  if (job.kind === "library.multipart_export" && job.state === "queued")
+    return uiText("Waiting to start");
+  if (job.kind === "library.multipart_export" && job.state === "running") {
     return uiText(
-      "Listing the remote source · {found} files found · {where} · continues in background",
-      {
-        found: job.processed ?? 0,
-        where: job.current_item ?? "",
-      },
+      job.stage === "archiving" ? "multipart.export.writing" : "multipart.export.measuring",
     );
   }
   const stage = knownUiText(job.stage ?? (job.state === "queued" ? "pending" : job.state));
@@ -536,6 +616,11 @@ function detailForJob(job: Pick<JobStatus, "state"> & Partial<JobStatus>): strin
   const item = job.current_item ? ` · ${job.current_item}` : "";
   if (job.state === "completed") {
     if (job.kind === "ingestion.archive_inspect") return uiText("Ready to choose ZIP files");
+    if (job.kind === "library.multipart_export") {
+      return uiText(
+        job.completion === "partial" ? "multipart.export.readyPartial" : "multipart.export.ready",
+      );
+    }
     if (job.completion === "partial") {
       return uiText("{succeeded} succeeded · {failed} failed", {
         succeeded: job.succeeded ?? 0,
@@ -601,11 +686,31 @@ function rejectLostJob(jobId: string): void {
   terminalWaiters.delete(jobId);
 }
 
-function applyJob(
-  job: JobStatus,
-  recentScheduledTerminalId: string | null,
-  scope: TaskScope,
-): void {
+/** Follows a failed task's Job again after the server accepted its retry. */
+export function resumeRetriedJob(taskId: string, job: JobStatus): void {
+  updateTask(taskId, {
+    status: taskStatusOf(job.state),
+    jobState: job.state,
+    jobReason: job.error,
+    detail: detailForJob(job),
+    progress: 0,
+    retryable: job.retryable,
+    error: job.error,
+    serverUpdatedAt: job.updated_at,
+  });
+  wakeImportJobSync();
+}
+
+function isRefusedSlicerPrint(job: JobStatus): boolean {
+  return job.kind === "printing.slicer_queue" && job.state === "failed";
+}
+
+function endedRecently(job: JobStatus): boolean {
+  const endedAt = parseApiInstant(job.updated_at);
+  return endedAt !== null && Date.now() - endedAt.getTime() <= UNSEEN_JOB_NOTICE_MS;
+}
+
+function applyJob(job: JobStatus, unseenNoticeIds: ReadonlySet<string>, scope: TaskScope): void {
   assertTaskScope(scope);
   if (dismissedJobIds.has(job.job_id)) return;
   const existing = tasks.find(
@@ -615,9 +720,10 @@ function applyJob(
   // tracked job can still observe completion after a reload. Do not turn that
   // history into new Task Center rows: repeated syncs could otherwise evict
   // freshly queued browser-local uploads before they receive their job IDs.
-  // The latest recent scheduled backup is the exception: it may have finished
-  // before this browser saw it running.
-  if (!existing && isTerminal(job) && job.job_id !== recentScheduledTerminalId) return;
+  if (!existing && isTerminal(job) && !unseenNoticeIds.has(job.job_id)) {
+    if (!jobsEndedBeforePageOpened?.has(job.job_id)) publishTerminal(job, scope);
+    return;
+  }
   if (existing?.status === "completed" || existing?.status === "failed") {
     if (isTerminal(job)) publishTerminal(job, scope);
     return;
@@ -630,7 +736,7 @@ function applyJob(
     !isTerminal(job) &&
     existing?.serverUpdatedAt &&
     job.updated_at &&
-    Date.parse(job.updated_at) < Date.parse(existing.serverUpdatedAt)
+    isEarlierApiInstant(job.updated_at, existing.serverUpdatedAt)
   )
     return;
   const status =
@@ -640,6 +746,7 @@ function applyJob(
   const patch = {
     uploadedModel: uploadedModelForJobs([job]),
     multipartModelId: job.result?.multipart_model_id,
+    multipartExport: multipartExportOf(job),
     importedDocuments: job.result?.documents,
     jobId: job.job_id,
     jobKind: job.kind,
@@ -720,7 +827,8 @@ function applyGroupedJobs(task: TaskItem, jobs: JobStatus[], scope: TaskScope): 
       ? "running"
       : "pending",
     progress: completedProgress / expected,
-    detail: current ? detailForJob(current) : task.detail,
+    detail: current ? detailForJob(current) : (task.detailMessage ?? task.detail),
+    jobState: current?.state,
     stage: current?.stage,
     currentItem: current?.current_item,
     processed: current?.processed,
@@ -733,7 +841,7 @@ export function trackImportJob(jobId: string, title: TaskText): string {
   if (existing) return existing.id;
   const taskId = createTask({
     title,
-    detail: "Queued · continues in background",
+    detail: uiMessage("Queued · continues in background"),
     status: "pending",
     progress: 0,
     jobId,
@@ -836,11 +944,16 @@ export function waitForImportJob(
           reject(error);
         },
       };
-      const timeout = setTimeout(() => {
+      const expire = () => {
+        if (serverUnreachable) {
+          timeout = setTimeout(expire, timeoutMs);
+          return;
+        }
         terminalWaiters.get(jobId)?.delete(waiter);
         stopSync();
         reject(new Error("Timed out waiting for ingestion to complete"));
-      }, timeoutMs);
+      };
+      let timeout = setTimeout(expire, timeoutMs);
       const waiters = terminalWaiters.get(jobId) ?? new Set();
       waiters.add(waiter);
       terminalWaiters.set(jobId, waiters);
@@ -926,16 +1039,26 @@ async function readSnapshot(
     .filter((job) => job.kind === "backups.automatic" && isTerminal(job))
     .reduce<JobStatus | null>(
       (latest, job) =>
-        latest === null || Date.parse(job.updated_at) > Date.parse(latest.updated_at)
-          ? job
-          : latest,
+        latest === null || isEarlierApiInstant(latest.updated_at, job.updated_at) ? job : latest,
       null,
     );
-  const recentScheduledTerminalId =
-    latestScheduledTerminal !== null &&
-    Date.now() - Date.parse(latestScheduledTerminal.updated_at) <= SCHEDULED_BACKUP_NOTICE_MS
-      ? latestScheduledTerminal.job_id
-      : null;
+  const unseenNoticeIds = new Set(
+    response
+      .filter(
+        (job) =>
+          (job === latestScheduledTerminal || isRefusedSlicerPrint(job)) && endedRecently(job),
+      )
+      .map((job) => job.job_id),
+  );
+  jobsEndedBeforePageOpened ??= new Set(
+    response
+      .filter((job) => {
+        if (!isTerminal(job)) return false;
+        const endedAt = parseApiInstant(job.updated_at);
+        return endedAt !== null && endedAt.getTime() < pageOpenedAt;
+      })
+      .map((job) => job.job_id),
+  );
   const jobs = response.filter((job) => !dismissedJobIds.has(job.job_id));
   const jobsById = new Map(jobs.map((job) => [job.job_id, job]));
   const claimedJobIds = new Set<string>();
@@ -952,7 +1075,7 @@ async function readSnapshot(
 
   jobs
     .filter((job) => !claimedJobIds.has(job.job_id))
-    .forEach((job) => applyJob(job, recentScheduledTerminalId, scope));
+    .forEach((job) => applyJob(job, unseenNoticeIds, scope));
 
   const unavailableDetail =
     "Task status is no longer available. It may have finished while this browser was disconnected.";
@@ -1029,18 +1152,21 @@ async function pollImportJobs(): Promise<void> {
     return;
   }
   syncInFlight = true;
+  lastSnapshotAt = Date.now();
   const scope = { epoch: taskStoreEpoch, version: getSessionVersion() };
   try {
     const serverHasActiveJobs = await syncImportJobs();
     if (!isCurrentScope(scope)) return;
     syncFailures = 0;
+    serverUnreachable = false;
     syncRetryAt = null;
     if (serverHasActiveJobs || hasTrackedActiveJobs()) {
       scheduleImportJobSync(isEventSocketOpen() ? CONNECTED_JOB_POLL_MS : DISCONNECTED_JOB_POLL_MS);
     }
-  } catch {
+  } catch (cause) {
     if (!isCurrentScope(scope)) return;
     syncFailures += 1;
+    serverUnreachable = isConnectionFailure(cause);
     // We could not learn whether the server has active work. Retry at a
     // bounded backoff even when this browser has no local task record.
     const delay = Math.min(30_000, 1_000 * 2 ** Math.max(0, syncFailures - 1));
@@ -1068,6 +1194,19 @@ function wakeImportJobSync(delay = 0): void {
   scheduleImportJobSync(delay);
 }
 
+/** How soon a visible Job notice needs a snapshot. */
+function jobNoticeDelay(notice: { job_id: string; state: JobState }): number {
+  const progressOnly =
+    notice.state === "running" &&
+    tasks.some(
+      (task) =>
+        task.status === "running" &&
+        (task.jobId === notice.job_id || task.jobIds?.includes(notice.job_id)),
+    );
+  if (!progressOnly || lastSnapshotAt === null) return JOB_NOTICE_BATCH_MS;
+  return Math.max(JOB_NOTICE_BATCH_MS, lastSnapshotAt + JOB_PROGRESS_SNAPSHOT_MS - Date.now());
+}
+
 function onVisibilityChange(): void {
   if (document.visibilityState === "hidden") clearSyncTimer();
   else scheduleImportJobSync(0);
@@ -1082,7 +1221,8 @@ let stopEvents: (() => void) | null = null;
 
 /**
  * Keep the Task Center in step with the server while anyone shows it. The
- * events socket batches Job notices into a snapshot within 250 ms. Active
+ * events socket batches Job notices into a snapshot within 250 ms, and the
+ * progress of a Job already shown running into one every 2 s. Active
  * work has a 10s recovery poll for missed notices, or 1s without a connection.
  * Reconnects and locally tracked work request an immediate snapshot.
  */
@@ -1099,7 +1239,7 @@ export function startImportJobSync(): () => void {
         syncRetryAt = null;
         wakeImportJobSync();
       } else if (notice.type === "job" && notice.task_visible !== false) {
-        wakeImportJobSync(JOB_NOTICE_BATCH_MS);
+        wakeImportJobSync(jobNoticeDelay(notice));
       }
     });
     // The server's first resync owns the first snapshot. If no socket notice
@@ -1120,6 +1260,15 @@ export function startImportJobSync(): () => void {
       window.removeEventListener("online", onConnectivityRestored);
     }
   };
+}
+
+/** Show a new Job under a title this browser knows, also when it was cleared before. */
+export function followJob(jobId: string, title: TaskText): void {
+  attachTaskToImportJob(createTask({ title }), jobId);
+}
+
+export function taskForJob(jobId: string): TaskItem | undefined {
+  return tasks.find((task) => task.jobId === jobId);
 }
 
 export function subscribeTasks(callback: () => void): () => void {

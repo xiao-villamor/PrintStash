@@ -21,7 +21,7 @@ from app.db.models import (
     User,
 )
 from app.db.session import SessionFactory
-from app.modules.media import mesh_isolation, verification_isolation
+from app.modules.media import mesh_isolation, native_proximity, verification_isolation
 from app.modules.media.fingerprints import FingerprintResult, FingerprintResultState
 from app.modules.media.mesh_contracts import ThumbnailRequest
 from app.modules.media.mesh_facts import FingerprintFailureCode
@@ -80,9 +80,7 @@ class SimilarityProcessor:
                 )
                 return True
             try:
-                runs.normalize_scope(
-                    session, actor, run.scope, json.loads(run.scope_ids_json)
-                )
+                runs.revalidate_scope(session, actor, run)
             except OperationError:
                 runs.checkpoint(
                     session,
@@ -391,9 +389,7 @@ class SimilarityProcessor:
                 return False
             config = SimilaritySettings.model_validate_json(run.settings_json)
             try:
-                runs.normalize_scope(
-                    session, actor, run.scope, json.loads(run.scope_ids_json)
-                )
+                runs.revalidate_scope(session, actor, run)
                 with self._retain_storage():
                     return self._verify_next(session, run, actor, config)
             except OperationError:
@@ -456,7 +452,9 @@ class SimilarityProcessor:
             runs.normalize_scope(session, actor, "models", [file.model_id])
         # Neither shortcut publishes evidence, so neither needs source bytes.
         if (first.component_index or second.component_index) and (
-            verification_cache.proven_exact_files(session, fa, fb)
+            verification_cache.proven_exact_files(
+                session, fa, fb, sample_points=config.sample_points
+            )
         ):
             return Outcome.IMPLIED_BY_WHOLE
         if verification_cache.known_empty(
@@ -475,6 +473,7 @@ class SimilarityProcessor:
             and cloud.rejects(
                 cloud.SurfaceCloud.decode(first.cloud_blob),
                 cloud.SurfaceCloud.decode(second.cloud_blob),
+                index_factory=native_proximity.cloud_index_factory(),
             )
         ):
             return Outcome.REJECTED_BY_CLOUD

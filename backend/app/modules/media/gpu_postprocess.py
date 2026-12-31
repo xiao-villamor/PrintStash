@@ -6,6 +6,7 @@ once per resolution; pixels never cross to the CPU for this operation.
 """
 
 import math
+from contextlib import ExitStack
 
 import numpy as np
 
@@ -101,7 +102,7 @@ class Postprocessor:
     def __init__(self, device):
         self.device = device
         self.buffers = []
-        self.size = None
+        self.size: tuple[int, int, int] | None = None
         shader = device.create_shader_module(code=SHADER)
         self.xpipeline = device.create_compute_pipeline(
             layout="auto", compute={"module": shader, "entry_point": "xpass"}
@@ -112,11 +113,11 @@ class Postprocessor:
 
     def prepare(self, width, height, factor):
         import wgpu
+        from printstash_core.mesh.rasterizer import vignette_weights
 
         if self.size == (width, height, factor):
             return
         self.close()
-        self.size = width, height, factor
 
         def buffer(data=None, size=None, usage=wgpu.BufferUsage.STORAGE):
             if data is None:
@@ -126,25 +127,27 @@ class Postprocessor:
             self.buffers.append(item)
             return item
 
-        self.horizontal = buffer(size=width * height * factor * 4)
-        self.output = buffer(
-            size=width * height * 4,
-            usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC,
-        )
-        self.xfilters = buffer(coefficients(width, factor))
-        self.yfilters = buffer(coefficients(height, factor))
-        # Same float32 expression as core; uploaded once, with no per-image CPU work.
-        x, y = np.meshgrid(
-            np.linspace(-1, 1, width, dtype=np.float32),
-            np.linspace(-1, 1, height, dtype=np.float32),
-        )
-        self.vignette = buffer(1.0 - 0.18 * np.clip(x**2 + y**2, 0, 1))
-        self.uniform = buffer(
-            np.asarray([width, height, height * factor, factor], dtype="<u4"),
-            usage=wgpu.BufferUsage.UNIFORM,
-        )
+        try:
+            self.horizontal = buffer(size=width * height * factor * 4)
+            self.output = buffer(
+                size=width * height * 4,
+                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC,
+            )
+            self.xfilters = buffer(coefficients(width, factor))
+            self.yfilters = buffer(coefficients(height, factor))
+            self.vignette = buffer(vignette_weights(width, height))
+            self.uniform = buffer(
+                np.asarray([width, height, height * factor, factor], dtype="<u4"),
+                usage=wgpu.BufferUsage.UNIFORM,
+            )
+        except BaseException:
+            self.close()
+            raise
+        self.size = width, height, factor
 
     def encode(self, encoder, source, destination, offset):
+        if self.size is None:
+            raise RuntimeError("compute_postprocess_unprepared")
         width, height, factor = self.size
         xentries = [
             {"binding": 0, "resource": source.create_view()},
@@ -184,16 +187,19 @@ class Postprocessor:
             pixels = np.random.default_rng(0).integers(
                 0, 256, (height * factor, width * factor, 4), dtype=np.uint8
             )
-            source = self.device.create_texture(
-                size=(width * factor, height * factor, 1),
-                format="rgba8unorm",
-                usage=wgpu.TextureUsage.COPY_DST | wgpu.TextureUsage.TEXTURE_BINDING,
-            )
-            output = self.device.create_buffer(
-                size=width * height * 4,
-                usage=wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.MAP_READ,
-            )
-            try:
+            with ExitStack() as resources:
+                source = self.device.create_texture(
+                    size=(width * factor, height * factor, 1),
+                    format="rgba8unorm",
+                    usage=wgpu.TextureUsage.COPY_DST
+                    | wgpu.TextureUsage.TEXTURE_BINDING,
+                )
+                resources.callback(source.destroy)
+                output = self.device.create_buffer(
+                    size=width * height * 4,
+                    usage=wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.MAP_READ,
+                )
+                resources.callback(output.destroy)
                 self.device.queue.write_texture(
                     {"texture": source},
                     pixels,
@@ -211,13 +217,10 @@ class Postprocessor:
                 expected = postprocess_rgba(pixels.tobytes(), width, height).rgba
                 if actual != expected:
                     raise ValueError("compute_postprocess_canary")
-            finally:
-                source.destroy()
-                output.destroy()
         self.close()
 
     def close(self):
+        self.size = None
         for buffer in self.buffers:
             buffer.destroy()
         self.buffers.clear()
-        self.size = None

@@ -12,6 +12,47 @@ export const FIRST_PART_BYTES = 8 * 1024 * 1024;
 export const SMALLEST_PART_BYTES = 256 * 1024;
 /** Restarts tolerated after the server reports fewer stored bytes than sent. */
 const MAX_RESUMES = 3;
+/** Waits before resending bytes after a dropped connection or a busy server. */
+export const RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+    };
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+
+/**
+ * Send bytes again after a transient failure.
+ *
+ * Resending is safe: a slot accepts the same bytes twice and a part replaces
+ * the bytes from its offset. A part the server stored only partly is answered
+ * with the offset to resume from, which the caller handles.
+ */
+async function sendWithRetry(
+  send: () => Promise<Response>,
+  signal: AbortSignal | undefined,
+  delays: readonly number[],
+): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await send();
+      if (!RETRYABLE_STATUSES.has(response.status) || attempt >= delays.length) return response;
+    } catch (error) {
+      if (!(error instanceof TypeError) || attempt >= delays.length) throw error;
+    }
+    await sleep(delays[attempt], signal);
+  }
+}
 
 const learnedPartBytes = new Map<string, number>();
 
@@ -49,6 +90,8 @@ export async function uploadSlotBytes({
   mediaType,
   parts,
   progress,
+  signal,
+  retryDelaysMs = RETRY_DELAYS_MS,
 }: {
   /** Sends a request relative to the server's `/api/v1/inbox`, with its credential. */
   send(path: string, init: RequestInit): Promise<Response>;
@@ -60,15 +103,23 @@ export async function uploadSlotBytes({
   /** The server advertises `upload_parts`. */
   parts: boolean;
   progress?: ByteProgress;
+  /** Cancels a wait between retries. */
+  signal?: AbortSignal;
+  retryDelaysMs?: readonly number[];
 }): Promise<Response> {
   const slot = `/capture-upload-slots/${encodeURIComponent(slotId)}`;
   let size = learnedPartBytes.get(server) ?? FIRST_PART_BYTES;
   if (!parts || file.size <= size) {
-    const whole = await send(slot, {
-      method: "PUT",
-      headers: { "Content-Type": mediaType },
-      body: file,
-    });
+    const whole = await sendWithRetry(
+      () =>
+        send(slot, {
+          method: "PUT",
+          headers: { "Content-Type": mediaType },
+          body: file,
+        }),
+      signal,
+      retryDelaysMs,
+    );
     if (!(await refusedByProxy(whole))) return whole;
     if (!parts) throw new UploadTooLargeError(false);
     size = Math.max(SMALLEST_PART_BYTES, Math.min(size, Math.ceil(file.size / 2)));
@@ -78,11 +129,18 @@ export async function uploadSlotBytes({
   while (offset < file.size) {
     const part = file.slice(offset, offset + size);
     // An ArrayBuffer body goes through fetch; progress is reported per part.
-    const response = await send(`${slot}/parts/${offset}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: await part.arrayBuffer(),
-    });
+    const bytes = await part.arrayBuffer();
+    const partOffset = offset;
+    const response = await sendWithRetry(
+      () =>
+        send(`${slot}/parts/${partOffset}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: bytes,
+        }),
+      signal,
+      retryDelaysMs,
+    );
     if (await refusedByProxy(response)) {
       if (size <= SMALLEST_PART_BYTES) throw new UploadTooLargeError(true);
       size = Math.max(SMALLEST_PART_BYTES, Math.floor(size / 2));

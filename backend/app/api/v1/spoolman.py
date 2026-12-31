@@ -2,9 +2,8 @@
 
 The connection config carries an optional secret (API key); reads mask it and
 updates preserve a stored secret when re-sent blank, mirroring the S3/MakerWorld
-secret handling in :mod:`app.api.v1.config`. Every read endpoint is gated on the
-master switch and degrades gracefully — a disabled or unreachable Spoolman never
-errors the request hard.
+secret handling in :mod:`app.api.v1.config`. Inventory reads use the saved
+connection and report provider failures without exposing provider response text.
 """
 
 from __future__ import annotations
@@ -12,26 +11,33 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session
 
 from app.api.edit_preconditions import edit_precondition
+from app.api.v1 import spoolman_consumption
 from app.core.logging import get_logger
 from app.core.security import require_superuser
 from app.db.models import User
 from app.db.session import get_session
 from app.modules.administration import config_repository, runtime_config
-from app.modules.printing import filament_sync, spoolman_editing
+from app.modules.printing import (
+    filament_sync,
+    spool_consumption_admin,
+    spoolman_editing,
+)
 from app.modules.printing.spoolman import (
     SpoolmanClient,
     SpoolmanError,
-    get_spoolman_client,
+    SpoolmanFailure,
+    require_spoolman_address,
 )
 from app.schemas.editing import EditingBase, EditPrecondition
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/spoolman", tags=["spoolman"])
+router.include_router(spoolman_consumption.router)
 
 # Placeholder the UI sends back for an unchanged secret (matches config.py).
 _SECRET_MASK = "********"
@@ -45,17 +51,13 @@ class SpoolmanStatus(EditingBase):
     base_url: Optional[str] = None
     has_api_key: bool = False
     write_enabled: bool = False
-    # Override the native-hook double-count guard (write back even when Spoolman
-    # reports an active spool). Off by default.
-    write_force: bool = False
+    write_force: bool = Field(default=False, deprecated=True)
     # Filled in by a live probe when enabled + configured.
     connected: bool = False
     version: Optional[str] = None
-    error: Optional[str] = None
-    # True when Moonraker's native Spoolman hook is already decrementing the
-    # active spool; the write path skips its own decrement (unless write_force)
-    # and the UI warns about it.
-    native_hook_detected: bool = False
+    error: Optional[SpoolmanFailure] = None
+    http_status: Optional[int] = None
+    native_hook_detected: bool = Field(default=False, deprecated=True)
 
 
 class SpoolmanUpdate(BaseModel):
@@ -65,7 +67,7 @@ class SpoolmanUpdate(BaseModel):
     base_url: Optional[str] = None
     api_key: Optional[str] = None
     write_enabled: Optional[bool] = None
-    write_force: Optional[bool] = None
+    write_force: Optional[bool] = Field(default=None, deprecated=True)
 
 
 class SpoolmanTestRequest(BaseModel):
@@ -85,9 +87,11 @@ class SpoolRead(BaseModel):
     vendor_name: Optional[str] = None
     material: Optional[str] = None
     color_hex: Optional[str] = None
+    cost_per_kg: Optional[float] = None
     remaining_weight: Optional[float] = None
     used_weight: Optional[float] = None
     archived: bool = False
+    selection_target: str | None = None
     # Spoolman's free-text slot/bin label — the only thing that distinguishes
     # otherwise-identical spools (same vendor/material/color) in a multi-slot
     # changer (AMS, CANVAS, MMU).
@@ -97,7 +101,9 @@ class SpoolRead(BaseModel):
 # --------------------------------------------------------------------------- #
 # helpers
 # --------------------------------------------------------------------------- #
-def _spool_from_spoolman(raw: Dict[str, Any]) -> SpoolRead:
+def _spool_from_spoolman(
+    raw: Dict[str, Any], selection_target: str | None
+) -> SpoolRead:
     """Flatten a Spoolman spool record into our display schema.
 
     Spoolman nests filament → vendor; we surface the few fields the UI shows.
@@ -105,35 +111,39 @@ def _spool_from_spoolman(raw: Dict[str, Any]) -> SpoolRead:
     filament = raw.get("filament") or {}
     vendor = filament.get("vendor") or {}
     return SpoolRead(
-        id=int(raw.get("id")),
+        id=raw["id"],
         filament_id=filament.get("id"),
         name=filament.get("name") or raw.get("name"),
         filament_name=filament.get("name"),
         vendor_name=vendor.get("name"),
         material=filament.get("material"),
         color_hex=filament.get("color_hex"),
+        cost_per_kg=filament_sync.cost_per_kg_from_spool(raw, filament),
         remaining_weight=raw.get("remaining_weight"),
         used_weight=raw.get("used_weight"),
-        archived=bool(raw.get("archived", False)),
+        archived=raw.get("archived", False),
+        selection_target=selection_target,
         location=raw.get("location"),
     )
 
 
 async def _probe(client: SpoolmanClient) -> Dict[str, Any]:
-    """Reachability + native-hook probe. Never raises."""
+    """Report health for this Spoolman connection."""
     out: Dict[str, Any] = {
         "connected": False,
         "version": None,
         "error": None,
+        "http_status": None,
         "native_hook_detected": False,
     }
     try:
         info = await client.health_check()
         out["connected"] = True
         out["version"] = info.get("version") if isinstance(info, dict) else None
-        out["native_hook_detected"] = await client.active_spool() is not None
     except SpoolmanError as exc:
-        out["error"] = str(exc)
+        logger.info("Spoolman probe failed: %s", exc)
+        out["error"] = exc.code
+        out["http_status"] = exc.http_status
     return out
 
 
@@ -161,7 +171,6 @@ def _status_snapshot(session: Session) -> tuple[SpoolmanStatus, str | None]:
         base_url=None if config is None else config.spoolman_base_url,
         has_api_key=bool(config and config.spoolman_api_key),
         write_enabled=False if config is None else config.spoolman_write_enabled,
-        write_force=False if config is None else config.spoolman_write_force,
     )
     return result, None if config is None else config.spoolman_api_key
 
@@ -172,7 +181,7 @@ async def _probe_status(result: SpoolmanStatus, key: str | None) -> SpoolmanStat
         result.connected = probe["connected"]
         result.version = probe["version"]
         result.error = probe["error"]
-        result.native_hook_detected = probe["native_hook_detected"]
+        result.http_status = probe["http_status"]
     return result
 
 
@@ -188,6 +197,13 @@ async def update_status(
     actor: User = Depends(require_superuser),
     precondition: EditPrecondition = Depends(edit_precondition),
 ) -> SpoolmanStatus:
+    if body.base_url is not None:
+        try:
+            require_spoolman_address(body.base_url.strip())
+        except SpoolmanError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=exc.public_detail()
+            ) from exc
     base = spoolman_editing.expected_base(precondition)
     config = config_repository.get_or_create(session, commit=False)
     session.flush()
@@ -204,8 +220,6 @@ async def update_status(
         runtime_config.set_spoolman_write_enabled(
             session, body.write_enabled, commit=False
         )
-    if body.write_force is not None:
-        runtime_config.set_spoolman_write_force(session, body.write_force, commit=False)
     if body.enabled is not None:
         runtime_config.set_spoolman_enabled(session, body.enabled, commit=False)
     result, key = _status_snapshot(session)
@@ -229,8 +243,16 @@ async def sync_filaments(session: Session = Depends(get_session)) -> Dict[str, A
     try:
         result = await filament_sync.sync_from_spoolman(session)
     except SpoolmanError as exc:
+        logger.warning("Spoolman filament sync failed: %s", exc)
+        switched_off = exc.code in (
+            SpoolmanFailure.DISABLED,
+            SpoolmanFailure.NOT_CONFIGURED,
+        )
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+            status_code=status.HTTP_400_BAD_REQUEST
+            if switched_off
+            else status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=exc.public_detail(),
         ) from exc
     return result.as_dict()
 
@@ -265,21 +287,58 @@ async def test_connection(
 # --------------------------------------------------------------------------- #
 # inventory (read-only proxy)
 # --------------------------------------------------------------------------- #
+def _require_inventory_base(expected: EditingBase | None, current: EditingBase) -> None:
+    if expected is not None and current != expected:
+        raise HTTPException(
+            status_code=status.HTTP_412_PRECONDITION_FAILED, detail="edit_conflict"
+        )
+
+
 @router.get(
     "/spools",
     dependencies=[Depends(require_superuser)],
     summary="Spoolman spool inventory",
 )
 async def list_spools(
-    include_archived: bool = False, session: Session = Depends(get_session)
+    include_archived: bool = False,
+    actor: User = Depends(require_superuser),
+    session: Session = Depends(get_session),
+    precondition: EditPrecondition = Depends(edit_precondition),
 ) -> List[SpoolRead]:
-    if not runtime_config.spoolman_enabled(session):
+    assert actor.id is not None
+    actor_id, auth_version = actor.id, actor.auth_version
+    expected = spoolman_editing.expected_base(precondition)
+    edit, config = spoolman_editing.read(session)
+    _require_inventory_base(expected, edit)
+    if config is None or not config.spoolman_enabled:
         return []
+    target = spoolman_editing.inventory_target(edit, config)
     try:
-        client = get_spoolman_client(session)
-        spools = await client.list_spools(include_archived=include_archived)
+        # Capture the token and request connection from the same DB snapshot.
+        # A configuration edit during the request cannot relabel its rows.
+        if not config.spoolman_base_url:
+            raise SpoolmanError(
+                "Spoolman base URL is not configured",
+                code=SpoolmanFailure.NOT_CONFIGURED,
+            )
+        client = SpoolmanClient(config.spoolman_base_url, config.spoolman_api_key)
+        session.rollback()
+        result: list[dict[str, Any]] | SpoolmanError = await client.list_spools(
+            include_archived=include_archived
+        )
     except SpoolmanError as exc:
-        # Graceful degradation: a Spoolman outage yields an empty list, not a 500.
-        logger.warning("Spoolman spool list unavailable: %s", exc)
-        return []
-    return [_spool_from_spoolman(s) for s in spools if s.get("id") is not None]
+        result = exc
+    # A provider failure can belong to a superseded administrator or connection.
+    spool_consumption_admin.require_current_admin(session, actor_id, auth_version)
+    current, _ = spoolman_editing.read(session)
+    if current.edit_epoch != edit.edit_epoch:
+        raise HTTPException(status_code=412, detail="spool_selection_target_changed")
+    _require_inventory_base(expected, current)
+    if isinstance(result, SpoolmanError):
+        # An outage is not an empty inventory: say so, so pickers can offer Retry.
+        logger.warning("Spoolman spool list unavailable (%s)", result.code)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=result.public_detail(),
+        ) from result
+    return [_spool_from_spoolman(spool, target) for spool in result]

@@ -70,6 +70,21 @@ describe("MarkdownView", () => {
     });
   });
 
+  describe("an image on a page without a session", () => {
+    it("loads by its own address", () => {
+      render(
+        <MarkdownView
+          source="![Shelf](/api/v1/shared-collections/tok/images/shelf.png)"
+          publicImages
+        />,
+      );
+      expect(screen.getByRole("img", { name: "Shelf" })).toHaveAttribute(
+        "src",
+        "/api/v1/shared-collections/tok/images/shelf.png",
+      );
+    });
+  });
+
   describe("a link the user pasted", () => {
     it("keeps the href it was given", () => {
       render(<MarkdownView source="Read the [assembly guide](https://example.test/guide)." />);
@@ -115,6 +130,15 @@ describe("MarkdownView", () => {
       render(<MarkdownView source={'<script>alert("unsafe")</script>\n\nSafe text'} />);
 
       expect(screen.getByText("Safe text")).toBeInTheDocument();
+    });
+  });
+
+  describe("headings", () => {
+    it("never adds a second page title", () => {
+      render(<MarkdownView source={"# Notes\n\nBody"} />);
+
+      expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+      expect(screen.getByRole("heading", { name: "Notes", level: 2 })).toBeInTheDocument();
     });
   });
 });

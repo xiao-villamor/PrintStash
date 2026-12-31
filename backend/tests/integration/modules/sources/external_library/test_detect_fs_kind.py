@@ -22,6 +22,7 @@ import pytest
 
 from app.db.models import ExternalLibrary, ExternalLibraryWatchMode
 from app.modules.sources import external_library
+from app.modules.storage.filesystem import detect_fs_kind
 
 
 def _library(root: Path, mode: ExternalLibraryWatchMode) -> ExternalLibrary:
@@ -38,7 +39,7 @@ class TestDetectFsKind:
         # Windows and network filesystems, so pinning the value would fail on the
         # very platforms the network branch exists for. What must hold is that
         # the result is always a kind `should_watch` has a rule for.
-        assert external_library.detect_fs_kind(tmp_path) in {
+        assert detect_fs_kind(tmp_path) in {
             "local",
             "network",
             "unknown",

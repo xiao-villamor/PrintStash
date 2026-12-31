@@ -3,7 +3,7 @@
  * It translates controlled task state, recovery copy, and message descriptors while
  * preserving filenames and other user-owned values exactly as they were supplied.
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TestRouter } from "@/test-support/router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TaskList } from "@/components/task-list";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { setLocale, uiMessage } from "@/lib/locale";
-import type { TaskItem } from "@/lib/task-center";
+import { clearCompletedTasks, createTask, listTasks, type TaskItem } from "@/lib/task-center";
+import { aJob } from "@/test-support/factories";
+import { watchDownloads } from "@/test-support/downloads";
+import { json, renderApp, type RouteTable } from "@/test-support/render";
 
 function task(overrides: Partial<TaskItem> = {}): TaskItem {
   return {
@@ -33,6 +36,7 @@ function renderTaskList(tasks: TaskItem[], user: AuthState["user"] = null) {
           user,
           loading: false,
           login: async () => {},
+          establishVerifiedSession: () => {},
           logout: async () => {},
           refresh: async () => {},
         }}
@@ -158,6 +162,57 @@ describe("TaskList", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
+  it("names the step of an export instead of a made-up percentage", () => {
+    renderTaskList([
+      task({
+        status: "running",
+        jobKind: "library.multipart_export",
+        jobId: "export-1",
+        stage: "archiving",
+      }),
+    ]);
+
+    expect(screen.getByText("Writing the 3MF…")).toBeVisible();
+    expect(screen.queryByText("Discovering total… Safe to close this view.")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  describe("a finished 3MF export", () => {
+    const finished = task({
+      status: "completed",
+      jobKind: "library.multipart_export",
+      multipartExport: { id: "abc", filename: "Rover.3mf", sizeBytes: 2048, leftOut: [] },
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    function download(answer: Response) {
+      renderApp(<TaskList tasks={[finished]} onClear={() => {}} />, {
+        routes: { "GET /api/v1/multipart-exports/abc/file": answer },
+      });
+      return userEvent.click(screen.getByRole("button", { name: "Download Rover.3mf" }));
+    }
+
+    it("downloads from the list", async () => {
+      const saved = watchDownloads();
+      await download(new Response("3mf"));
+
+      await waitFor(() => expect(saved.map(({ name }) => name)).toEqual(["Rover.3mf"]));
+    });
+
+    it("says when the file is no longer kept", async () => {
+      await download(json({ detail: "multipart_export_expired" }, 410));
+
+      expect(
+        await screen.findByText("This export is no longer kept. Export the set again."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Download Rover.3mf" })).toBeEnabled();
+    });
+  });
+
   it("exposes the ZIP import percentage on its progress bar", () => {
     renderTaskList([
       task({
@@ -271,7 +326,7 @@ describe("TaskList", () => {
       }),
     ]);
 
-    expect(screen.getByText("Cargar Cube {count}")).toBeVisible();
+    expect(screen.getByText("Subir Cube {count}")).toBeVisible();
     expect(screen.getByText("En cola")).toBeVisible();
     expect(screen.getByText("Completado")).toBeVisible();
     expect(screen.getByRole("button", { name: "Borrar completadas" })).toBeVisible();
@@ -346,6 +401,34 @@ describe("TaskList", () => {
     expect(screen.queryByRole("button", { name: "Review and retry" })).toBeNull();
   });
 
+  it("shows that an upload waits for the connection", () => {
+    renderTaskList([
+      task({
+        status: "running",
+        progress: 38,
+        uploadWaiting: true,
+        detail: "Waiting",
+        detailMessage: uiMessage("uploads.waitingForConnection"),
+      }),
+    ]);
+
+    expect(screen.getByText("Waiting")).toBeVisible();
+    expect(
+      screen.getByText("Waiting for the connection. The upload continues by itself."),
+    ).toBeVisible();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "38");
+    expect(screen.queryByText("Running")).toBeNull();
+  });
+
+  it("offers no upload controls while the server imports the file", () => {
+    renderTaskList([
+      task({ status: "running", jobIds: ["job-1"], uploadSessionId: "finished-transfer" }),
+    ]);
+
+    expect(screen.queryByText("Resume upload")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel upload" })).toBeNull();
+  });
+
   it("clears an empty resume selection", () => {
     renderTaskList([
       task({
@@ -379,6 +462,112 @@ describe("policy-cancelled Tasks", () => {
     expect(screen.queryByText("Completed")).toBeNull();
     expect(screen.queryByText("Failed")).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+});
+
+describe("interrupted upload controls", () => {
+  const sessionId = "resumable-test-upload";
+  const uploadPath = `/api/v1/artifact-uploads/${sessionId}`;
+
+  function renderInterruptedUpload(routes: RouteTable) {
+    const id = createTask({
+      title: "Upload bracket.stl",
+      status: "failed",
+      uploadPaused: true,
+      uploadSessionId: sessionId,
+      retryable: true,
+    });
+    const savedTask = () => listTasks().find((item) => item.id === id);
+    const initial = savedTask();
+    if (!initial) throw new Error("Missing interrupted upload task");
+    const view = renderApp(<TaskList tasks={[initial]} onClear={clearCompletedTasks} />, {
+      routes,
+    });
+    return { savedTask, view };
+  }
+
+  afterEach(clearCompletedTasks);
+
+  it("clears the resumable session after cancellation succeeds", async () => {
+    const user = userEvent.setup();
+    const { savedTask, view } = renderInterruptedUpload({
+      [`DELETE ${uploadPath}`]: json({ id: sessionId, state: "aborted" }),
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel upload" }));
+
+    await waitFor(() => {
+      expect(savedTask()).toMatchObject({
+        status: "failed",
+        retryable: false,
+        uploadPaused: false,
+      });
+      expect(savedTask()?.uploadSessionId).toBeUndefined();
+    });
+    expect(view.requestsWithMethod("DELETE")).toEqual([
+      { method: "DELETE", url: uploadPath, body: "" },
+    ]);
+  });
+
+  it("keeps the session recoverable when cancellation fails", async () => {
+    const user = userEvent.setup();
+    const { savedTask } = renderInterruptedUpload({
+      [`DELETE ${uploadPath}`]: json({ detail: "temporarily_unavailable" }, 503),
+    });
+    await user.click(screen.getByRole("button", { name: "Cancel upload" }));
+
+    await waitFor(() =>
+      expect(savedTask()).toMatchObject({
+        status: "failed",
+        detail: "temporarily_unavailable",
+        retryable: true,
+        uploadSessionId: sessionId,
+      }),
+    );
+  });
+});
+
+describe("a refused print from a slicer", () => {
+  const retryPath = "/api/v1/jobs/slicer-print/retry";
+
+  function renderRefusedPrint(retry: Response) {
+    const id = createTask({
+      title: "Print of bracket.gcode",
+      status: "failed",
+      jobId: "slicer-print",
+      jobKind: "printing.slicer_queue",
+      retryable: true,
+    });
+    const savedTask = () => listTasks().find((item) => item.id === id);
+    const initial = savedTask();
+    if (!initial) throw new Error("Missing refused print task");
+    renderApp(<TaskList tasks={[initial]} onClear={clearCompletedTasks} />, {
+      routes: { [`POST ${retryPath}`]: retry },
+    });
+    return savedTask;
+  }
+
+  afterEach(clearCompletedTasks);
+
+  it("retries in place", async () => {
+    const savedTask = renderRefusedPrint(
+      json(aJob({ job_id: "slicer-print", kind: "printing.slicer_queue", state: "queued" })),
+    );
+    expect(screen.queryByRole("link", { name: "Review and retry" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(savedTask()?.status).toBe("pending"));
+  });
+
+  it("stays refused when the server cannot retry it", async () => {
+    const savedTask = renderRefusedPrint(json({ detail: "job_subject_gone" }, 410));
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This request could not be completed",
+    );
+    expect(savedTask()?.status).toBe("failed");
   });
 });
 

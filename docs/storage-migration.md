@@ -1,6 +1,6 @@
 # Move Vault storage
 
-The **Settings → Storage → Move Vault storage** workflow copies the existing
+The **Settings → Storage → Move your files to another place** workflow copies the existing
 Vault, verifies its contents, and switches its active storage configuration.
 Changing a location is a migration; editing credentials for the same location
 does not copy data. Only an administrator can operate the migration workflow.
@@ -36,7 +36,7 @@ native staging objects are copied with their ownership receipts.
 
 1. Select the destination and exact backup source. Choose retention days,
    concurrent copies and an optional aggregate transfer bandwidth limit.
-2. Select **Check migration plan**. Preflight checks source health with a Quick
+2. Select **Check the plan**. Preflight checks source health with a Quick
    audit, destination identity and isolation, collisions, limits and capacity.
    The approval digest is configuration-bound and expires; rerun a stale plan.
 3. Start the verified copy. Reads and ordinary ingestion continue on the source.
@@ -75,7 +75,7 @@ objects to force recovery.
 
 Startup inspects the journal before ordinary mutations. Incomplete or malformed
 evidence leaves the instance in maintenance. An administrator can sign in and
-use **Recover migration** in the existing workflow:
+use **Continue the interrupted move** in the existing workflow:
 
 - If the source configuration and source epoch are still committed, recovery
   leaves copying paused. Explicitly resume to revalidate receipts and continue.
@@ -97,7 +97,7 @@ back can discard newer data.
 
 Activation does not delete the source. After the selected grace period:
 
-1. Run the migration's **Full audit** on the active destination.
+1. Use the migration's **Run full check** on the active destination.
 2. Create a **new destination backup after activation**. The preflight backup
    cannot authorize source cleanup.
 3. Select that exact backup and confirm source cleanup for this migration ID.
@@ -108,8 +108,8 @@ match, recording every deletion in the audit log. Replaced, unowned or otherwise
 unproven bytes are retained and reported; directory contents are never blanket
 deleted. A discarded candidate is also cleaned only by exact recorded receipts.
 
-Alternatively, **Keep source indefinitely** records retention without deleting
-bytes. **Remove source credentials / manual cleanup** records the manual outcome
+Alternatively, **Keep the old files for good** records retention without deleting
+bytes. **Remove access and delete them myself** records the manual outcome
 and drops the migration's stored source configuration; it does not erase the
 source. Save any configuration needed for later manual work before choosing it.
 

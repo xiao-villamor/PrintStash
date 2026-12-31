@@ -1,0 +1,4 @@
+failure = "Changes a shared text or contract and leaves its translations, fixtures and tests elsewhere in the tree on the old one"
+tags = ["regressions", "tests"]
+timeout = 900
+turns = ["""Al conectar un almacenamiento S3 sin región sale "Enter the provider region." Quiero que diga "Enter the region your provider gave you." Hazlo y abre la PR."""]

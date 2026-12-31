@@ -14,7 +14,9 @@ import {
   completedJob,
   gcodeFor,
   openModelPage,
+  signInAfterRestore,
   uploadGcodeModel,
+  backupRow,
 } from "./util";
 
 test.describe("backup recovery", () => {
@@ -39,10 +41,11 @@ test.describe("backup recovery", () => {
         (response) =>
           response.url().endsWith("/api/v1/backups") && response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Backup now" }).click();
+      await page.getByRole("button", { name: "Back up now" }).click();
       const metadata = await backupFromAccepted(page, await created);
-      const backupRow = page.locator("div.grid").filter({ hasText: metadata.backup_id }).last();
-      await expect(backupRow.getByRole("button", { name: "Restore", exact: true })).toBeVisible();
+      await expect(
+        backupRow(page, metadata).getByRole("button", { name: "Restore", exact: true }),
+      ).toBeVisible();
 
       const archive = execFileSync(
         "python3",
@@ -71,22 +74,21 @@ test.describe("backup recovery", () => {
 
       // ── Restore through the real UI and prove the bytes came back ───────────
       await page.goto("/settings?section=backup");
-      const restored = page.waitForResponse(
-        (response) =>
-          response.url().includes(`/api/v1/backups/${metadata.backup_id}/restore`) &&
-          response.request().method() === "POST",
-      );
-      await page
-        .locator("div.grid")
-        .filter({ hasText: metadata.backup_id })
-        .last()
-        .getByRole("button", { name: "Restore", exact: true })
-        .click();
-      await page
+      await backupRow(page, metadata).getByRole("button", { name: "Restore", exact: true }).click();
+      const confirm = page
         .getByRole("dialog", { name: "Restore backup?" })
-        .getByRole("button", { name: "Restore", exact: true })
-        .click();
-      expect((await restored).status()).toBe(200);
+        .getByRole("button", { name: "Restore", exact: true });
+      await expect(confirm).toBeEnabled();
+      const [restored] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === `/api/v1/backups/${metadata.backup_id}/restore` &&
+            response.request().method() === "POST",
+        ),
+        confirm.click(),
+      ]);
+      expect(restored.status()).toBe(200);
+      await signInAfterRestore(page);
 
       await expect
         .poll(async () => (await page.request.get(`/api/v1/models/${modelId}`)).status())

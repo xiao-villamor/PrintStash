@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FilesTab } from "@/components/model-detail/files-tab";
+import { aProjectProfile } from "@/test-support/factories";
 import { json, renderApp } from "@/test-support/render";
 import type { FileRead, ModelRead } from "@/types";
 
@@ -22,6 +23,7 @@ const artifact: FileRead = {
   original_filename: "bracket.stl",
   file_type: "stl",
   version: 1,
+  design_version_id: 1,
   gcode_revision_number: null,
   size_bytes: 1024,
   sha256: "b".repeat(64),
@@ -57,9 +59,35 @@ const updatedModel: ModelRead = {
   files: [{ ...artifact, tags: ["Existing", "Workshop"] }],
   starred: false,
   derivatives_revision: "0",
+  active_design_version_id: 1,
+  design_version_count: 1,
 };
 
 describe("FilesTab", () => {
+  it("shows upload dates in the app locale", () => {
+    renderApp(
+      <FilesTab modelId={1} sourceFiles={[artifact]} canEdit={false} onModel={() => {}} />,
+      {
+        locale: "de",
+        routes: { "GET /api/v1/files/7/derivatives": json([]) },
+      },
+    );
+    expect(screen.getByRole("article", { name: "bracket.stl" })).toHaveTextContent(
+      new Date(artifact.uploaded_at).toLocaleDateString("de"),
+    );
+  });
+  it("never shows a file's storage number where a design version tag belongs", () => {
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, version: 9 }]}
+        canEdit={false}
+        onModel={() => {}}
+      />,
+      { routes: { "GET /api/v1/files/7/derivatives": json([]) } },
+    );
+    expect(screen.getByRole("article", { name: "bracket.stl" })).not.toHaveTextContent(/\bv9\b/);
+  });
   it("associates the current preview failure with its source file", async () => {
     renderApp(
       <FilesTab
@@ -117,7 +145,8 @@ describe("FilesTab", () => {
       },
     );
 
-    await userEvent.click(await screen.findByRole("button", { name: "Edit tags" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Actions for / }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^(Edit|Add) tags$/ }));
     await userEvent.click(await screen.findByRole("button", { name: "Workshop" }));
     await userEvent.click(screen.getByRole("button", { name: "Save tags" }));
 
@@ -125,6 +154,28 @@ describe("FilesTab", () => {
     expect(JSON.parse(view.requestsWithMethod("PUT")[0]?.body ?? "{}")).toEqual({
       tags: ["Existing", "Workshop"],
     });
+  });
+
+  it("lists the newest source version first, keeping equal versions in Model order", () => {
+    const sources = [
+      { ...artifact, id: 7, original_filename: "bracket-v1.3mf", version: 1 },
+      { ...artifact, id: 8, original_filename: "clip-v1.stl", version: 1 },
+      { ...artifact, id: 9, original_filename: "bracket-v3.3mf", version: 3 },
+      { ...artifact, id: 10, original_filename: "bracket-v2.3mf", version: 2 },
+    ];
+    renderApp(<FilesTab modelId={1} sourceFiles={sources} canEdit={false} onModel={() => {}} />, {
+      routes: Object.fromEntries(
+        sources.map((file) => [`GET /api/v1/files/${file.id}/derivatives`, json([])]),
+      ),
+    });
+
+    expect(screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"))).toEqual([
+      "bracket-v3.3mf",
+      "bracket-v2.3mf",
+      "bracket-v1.3mf",
+      "clip-v1.stl",
+    ]);
+    expect(sources.map((file) => file.id)).toEqual([7, 8, 9, 10]);
   });
 
   it("explains an empty source-file list", () => {
@@ -226,7 +277,8 @@ describe("FilesTab", () => {
       },
     );
 
-    await userEvent.click(await screen.findByRole("button", { name: "Edit tags" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Actions for / }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^(Edit|Add) tags$/ }));
     await userEvent.click(screen.getByRole("button", { name: "Save tags" }));
 
     await waitFor(() => expect(view.requestsWithMethod("PUT")).toHaveLength(1));
@@ -259,7 +311,7 @@ describe("FilesTab", () => {
       },
     );
 
-    await userEvent.click(screen.getByTitle("Download"));
+    await userEvent.click(screen.getByRole("button", { name: "Download" }));
 
     await waitFor(() =>
       expect(
@@ -271,10 +323,205 @@ describe("FilesTab", () => {
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Linked")).toBeVisible();
   });
+
+  it("downloads an STL as a compact 3MF once it is prepared", async () => {
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn<(_blob: Blob) => string>(() => "blob:compact"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: vi.fn<() => void>(),
+    });
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+      function (this: HTMLAnchorElement) {
+        saved.push(this.download);
+      },
+    );
+    const view = renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[artifact]}
+        canEdit={false}
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      {
+        routes: {
+          "GET /api/v1/tags": json([]),
+          "GET /api/v1/files/7/derivatives": json([]),
+          "GET /api/v1/files/7/canonical-3mf": new Response("PK"),
+        },
+      },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for bracket.stl" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Download compact 3MF" }));
+
+    await waitFor(() => expect(saved).toEqual(["bracket.3mf"]));
+    expect(
+      view.requestsWithMethod("GET").some((request) => request.url.endsWith("/download")),
+    ).toBe(false);
+  });
+
+  it("downloads an OrcaSlicer project converted for Bambu Studio", async () => {
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn<(_blob: Blob) => string>(() => "blob:converted"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: vi.fn<() => void>(),
+    });
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+      function (this: HTMLAnchorElement) {
+        saved.push(this.download);
+      },
+    );
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, original_filename: "bracket.3mf", file_type: "3mf" }]}
+        canEdit={false}
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      {
+        routes: {
+          "GET /api/v1/tags": json([]),
+          "GET /api/v1/files/7/derivatives": json([]),
+          "GET /api/v1/files/7/project-profile": json({
+            state: "ready",
+            profile: aProjectProfile({ slicer: "orca_slicer" }),
+            failure_reason: null,
+          }),
+          "GET /api/v1/files/7/project-conversion": (request) =>
+            request.includes("acknowledged_report=digest")
+              ? new Response("PK")
+              : json({
+                  target: "bambu_studio",
+                  digest: "digest",
+                  report: {
+                    direction: "orca_to_bambu",
+                    properties: [
+                      {
+                        scope: "painting",
+                        member: "3D/3dmodel.model",
+                        key: "seam",
+                        status: "unverified",
+                      },
+                    ],
+                  },
+                }),
+        },
+      },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for bracket.3mf" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Download for Bambu Studio" }),
+    );
+
+    const action = await screen.findByRole("button", { name: "Download converted project" });
+    expect(action).toBeDisabled();
+    expect(saved).toEqual([]);
+    await userEvent.click(screen.getByRole("checkbox", { name: /I understand/ }));
+    await userEvent.click(action);
+
+    await waitFor(() => expect(saved).toEqual(["bracket (Converted for Bambu Studio).3mf"]));
+  });
+
+  it("offers a Bambu Studio project for OrcaSlicer", async () => {
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, original_filename: "shelf.3mf", file_type: "3mf" }]}
+        canEdit={false}
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      {
+        routes: {
+          "GET /api/v1/tags": json([]),
+          "GET /api/v1/files/7/project-profile": json({
+            state: "ready",
+            profile: aProjectProfile({ slicer: "bambu_studio" }),
+            failure_reason: null,
+          }),
+        },
+      },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for shelf.3mf" }));
+
+    expect(await screen.findByRole("menuitem", { name: "Download for OrcaSlicer" })).toBeVisible();
+  });
+
+  it("offers no conversion for a project whose slicer is not known", async () => {
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, original_filename: "prusa.3mf", file_type: "3mf" }]}
+        canEdit={false}
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      {
+        routes: {
+          "GET /api/v1/tags": json([]),
+          "GET /api/v1/files/7/project-profile": json({
+            state: "ready",
+            profile: aProjectProfile({ slicer: null }),
+            failure_reason: null,
+          }),
+        },
+      },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for prusa.3mf" }));
+
+    expect(await screen.findByRole("menuitem", { name: "Download compact 3MF" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: /^Download for / })).not.toBeInTheDocument();
+  });
+
+  it("offers a compact 3MF only for formats the writer reads", async () => {
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, original_filename: "bracket.obj", file_type: "obj" }]}
+        canEdit
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      { routes: { "GET /api/v1/tags": json([]) } },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for bracket.obj" }));
+
+    expect(screen.getByRole("menuitem", { name: /tags$/ })).toBeVisible();
+    expect(
+      screen.queryByRole("menuitem", { name: "Download compact 3MF" }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe("FilesTab recorded identity", () => {
-  it("copies the source hash from the owning file menu", async () => {
+  it("copies the calculated geometry hash from the file facts", async () => {
+    const user = userEvent.setup();
+    const geometry = "c".repeat(64);
+    renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[{ ...artifact, geometric_sha256: geometry }]}
+        canEdit={false}
+        onModel={() => {}}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Copy Geometric SHA-256 for bracket.stl" }),
+    );
+    expect(await navigator.clipboard.readText()).toBe(geometry);
+  });
+
+  it("copies the full source hash from the file facts", async () => {
     const user = userEvent.setup();
     renderApp(
       <FilesTab
@@ -287,8 +534,7 @@ describe("FilesTab recorded identity", () => {
 
     const file = within(screen.getByRole("article", { name: "bracket.stl" }));
     expect(file.queryByTitle(artifact.sha256)).not.toBeInTheDocument();
-    await user.click(file.getByRole("button", { name: "Actions for bracket.stl" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Copy SHA-256" }));
+    await user.click(file.getByRole("button", { name: "Copy SHA-256" }));
     expect(await navigator.clipboard.readText()).toBe(artifact.sha256);
   });
   it("offers comparison through the existing owner callback", async () => {
@@ -296,7 +542,7 @@ describe("FilesTab recorded identity", () => {
     renderApp(
       <FilesTab
         modelId={1}
-        sourceFiles={[artifact]}
+        sourceFiles={[artifact, { ...artifact, id: 2 }]}
         canEdit={false}
         onModel={() => {}}
         onCompare={() => {
@@ -305,7 +551,7 @@ describe("FilesTab recorded identity", () => {
       />,
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Compare" }));
+    await userEvent.click(screen.getByRole("button", { name: "Compare source files" }));
 
     expect(comparing).toBe(true);
   });

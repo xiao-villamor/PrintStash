@@ -1,534 +1,393 @@
 # PrintStash — design system
 
-Binding rules for the frontend's visual and motion language. Read this before
-adding or restyling UI. Terms here are as binding as the domain language in
-`CONTEXT.md`.
+These rules bind the frontend. Use the names in `CONTEXT.md`. Start with the
+operator’s next decision. Show the fact that drives it, what that fact covers
+and the action available here.
 
-The system exists to stop drift: before it, the same button lived in a dozen
-hand-typed variants and the same easing curve was retyped five slightly
-different ways. **Reach for an existing token or primitive first; add a new one
-only when nothing fits, and add it as a token, never as a one-off value.**
+PrintStash is a compact workspace for a print library and a fleet. Use neutral
+surfaces, fine dividers, modest corners and blue for the primary command.
+Keep routine navigation immediate.
 
-## Personality
+## Shared owners
 
-PrintStash is a **productivity app** for working with a print library. Its
-OpenDesign language is compact and technical: neutral surfaces, fine dividers,
-square controls, and restrained blue for actions. Inter carries interface text;
-JetBrains Mono is reserved for compact technical values and labels. Motion is
-subtle, fast, and functional. It explains a change or confirms an action; it
-never turns routine navigation into a performance.
+Paths below start in `frontend/`. Compose `src/components/ui/` first. Many
+entries re-export `@printstash/ui`. Change their shared implementation in
+`packages/ui/src/components/`. Keep feature meaning, data and permissions with
+the feature. Add a reusable token or primitive only when none fits.
 
-## Tokens
+- Use named utilities from `src/globals.css`, `tailwind.config.cjs`,
+  `packages/ui/src/motion.css`, `packages/ui/src/cursors.css` and the UI preset.
+  Define both themes at the owner. Never copy a palette value into a screen.
+- Tierra is the only palette. `src/globals.css` defines its `--tierra-*`
+  primitives once, and each role picks a step per theme or names another
+  role. Screens use roles only: no hex, `rgb()`, `bg-white`, `bg-black` or
+  primitive. Colours that are data stay with their owner and are listed in
+  the design guard: filament swatches, slicer feature colours and the
+  generated thumbnail looks.
+- `primary` is ink, near-black in light and near-white in dark. `ring` and
+  `chart-1` share the Tierra blue. `chart-5` is the destructive terracotta,
+  so a failure reads alike everywhere. Name chart colours by slot
+  (`bg-chart-1`…`bg-chart-5`), never by hue.
+- A renderer that cannot read CSS takes roles through
+  `src/lib/theme-tokens.ts`: `--scene-*` colours 3D scenes and the toolpath
+  height ramp. A nested theme preview sets `data-preview-theme`.
+- Pair `background`, `card`, `popover`, `muted`, `primary`, `accent` and
+  `destructive-action` with their foregrounds. Use `surface-*`, `on-surface*`
+  and `outline*` for layers. Reserve `brand` and `brand-fold` for the mark. Keep
+  `preview-image-matte` neutral across themes.
+- Text and choice fields look alike everywhere: `field-surface` fills them and
+  `field-edge` draws their edge. Take both from `inputClasses` or
+  `dropdown-field`. An input inside a composite field stays transparent.
+- The queue map keeps its text at reading size. It grows with the printers up to
+  a limit and scrolls after that. It never shrinks to fit them.
+- Hover uses `bg-muted`, a text lift on tabs or `bg-popover-hover` in a menu.
+  Selection uses
+  `bg-accent text-accent-foreground`. Keep selected controls free of colored
+  outlines. Keyboard focus stays visible over hover and selection with
+  `ring-ring`. Keep the inspected Model distinguishable from bulk selection.
+- Never put a thick bar on one side of a card, row or icon. The background
+  marks what is selected, and a dot with its word marks a state.
+- Separate two regions once. A bordered tab bar needs no rule under it.
+- Use `success`, `warning` and `destructive` for meaning. Always give the
+  meaning in words. Check text, marks, focus and disabled states in both themes.
+- Round every bordered box. Controls and Library cards use `rounded-md`
+  (6px), panels and floating surfaces `rounded-lg` (8px). The floating
+  primitive owns its corners. Keep dots, avatars, tracks and count pills round.
+  Use `z-floating`, `z-nav`, `z-dropdown` and `z-overlay` for shared layers.
+- Ordinary actions and unavailable controls keep the arrow. Use
+  `cursor-action` and `cursor-disabled` on custom surfaces. Never override
+  them with pointer, default, not-allowed or inline cursors. Reserve text,
+  grab, grabbing and resize for those operations.
 
-Theme and motion tokens are CSS custom properties in `frontend/src/globals.css`,
-mapped into Tailwind in `frontend/tailwind.config.cjs`. Shared depth and spring
-curve tokens live in `frontend/packages/ui/src/motion.css` and its UI preset. Cursor tokens and their
-named utilities share `frontend/packages/ui/src/cursors.css` (see Cursors below).
-**Use the Tailwind class, not the raw
-variable** — `bg-primary`, not `bg-[var(--primary)]`.
+## Pages and navigation
 
-### Color
+Keep the desktop rail, global header and resizable workbench sidebar in the
+shell. Preserve the sidebar’s width, open state and scroll position across
+local changes. On narrow screens use the bottom navigation and More drawer.
+Give every icon-only control an accessible name.
 
-Interface colors have light and dark values; the image matte stays neutral in both themes so dark transparent previews remain visible. The base palette is `#F6F7F9` /
-`#0C0F14`, panels are `#FFFFFF` / `#13171E`, and primary actions use
-`#4D6F9B` in both themes. Neutral selection uses `#EEF0F3` in light and a
-translucent white fill in dark. Use semantic tokens instead of hand-encoding a
-theme swap so colors remain consistent throughout the application.
+A document uses `PageContainer` for scrolling, full width, desktop padding and
+bottom clearance. Use `width="prose"` for long reading. Library, search results,
+split Model detail and public share own the available viewport. Keep a browsing
+grid at work-area width with its filters and view controls beside the results.
 
-| Token | Use |
+Give each page one `h1` naming its subject. Start documents with `PageHeader`
+and put page actions on the right. Put identifying metadata in its description.
+Use a custom heading only when a full-viewport surface or specialized detail
+layout owns the title. Give sections meaningful headings in reading order.
+
+### Choose the level before the control
+
+1. **Page tabs** switch peer views of the page. Put one `TabBar variant="framed"`
+   below the page heading. Use its neutral fill, arrow keys, roving focus and
+   clipped-edge cues. Pass layout classes only.
+2. **Section switchers** replace one region inside that page. Put the control
+   against that region’s heading or top rule. For peer panels use
+   `TabBar variant="section"`: plain labels on the region’s top rule with an
+   underline under the active one, never a second framed tab row. Costs
+   sections and dashboard names use it. Pass `label` so each tab list has a
+   distinct accessible name. Keep shared actions outside the changing body.
+3. **Drill-down** opens one item or breakdown. Use a named row or link with
+   a trailing chevron. Replace the local body, show Back with the parent name
+   and focus the detail heading. Restore the originating row on return.
+   Preserve filters, period, currency and list position. Keep addressable
+   report state in the URL. Views someone moves between belong side by side in
+   the section switcher, as Prints, Trends and Records do in Costs.
+   A short inspection of one source record can use a Modal over that list.
+
+A choice that changes the data in place is a filter. Use `RangeSegments` for a
+short time window, a select for an indicator and a picker for a long list.
+Keep the selected value visible. Give single-choice groups a label, checked
+state and keyboard selection. Never use another tab row for a filter.
+
+## Sections and records
+
+One boundary groups one task. Keep the heading, controls, content and read
+states together. Use a divider to separate related rows. Add a frame for an
+independent task, table or editable group. Never wrap each row in a shadowed
+`Card` or put a second card around an already framed panel.
+
+- **Queue.** Keep filters and batch actions with the list. Use one `Card`
+  when the toolbar and rows work together, as in Pending Imports. Add a
+  description or icon only when it helps identify the task.
+- **List and detail.** When comparing records, keep the selection visible
+  beside its detail, as in Profiles and Shipments. Let a short list end at
+  its last row. Put the selected name, state and actions together.
+- **Data panel.** Use `StatsPanel` for a named region. Put scope, freshness or
+  a local control in its header. Align content to the title’s 16px inset.
+  A joined strip spans the body with one inset per figure and fine dividers.
+  Use `SummaryStrip framed={false}` inside a panel.
+- **Printer workbench.** Use `printer-desk-section` and `printer-desk-heading`
+  in `src/components/printer-detail.css`. Keep the reading or job next to the
+  relevant controls. Give sibling sections equal treatment. Keep live state
+  visible while changing the time window.
+  The Klipper layout gives each section a `data-panel` area, so sections in a
+  row start and end on the same lines. Mark the one that takes the spare height
+  with `printer-desk-fill`.
+- **Inspector.** Use `InspectorSection` and `PropertyList` from
+  `src/components/model-detail/inspector-section.tsx`. Align labels and values.
+  Keep a missing editable property in place with the action that fills it.
+  Give long descriptions the full row and a readable measure. Keep Favorite
+  and Recommended distinct.
+
+Keep enablement, safety state and actionable records visible. Reserve disclosure
+for optional detail. Never use native `details` or `summary`. Let long names
+wrap or truncate before counts or actions disappear. On narrow rows separate
+the content and action bands. Keep actions reachable without horizontal scroll.
+Confine a wide table’s scrolling to the table.
+
+## Type and figures
+
+Use Inter and sentence case for names, headings, labels, table headers, state
+words and prose. Use `text-sm` or larger for decisions, instructions, errors
+and reasons. Use `text-field` for compact controls. Reserve `text-xs` for
+supporting detail such as timestamps, counts, unit suffixes, chart ticks,
+compact headers and short Chip labels. It is the smallest size: 12px.
+
+Use three weights: 400 for prose, 500 for labels, controls and state words, and
+600 for titles, names and headline figures. Size and color carry the rest of
+the hierarchy, so never reach for bold.
+
+Use JetBrains Mono for figures that line up or change in place, identifiers and
+technical keys. Words stay in Inter, also inside a mono reading: use
+`MissingReading` for "not reported". Write labels in sentence case. Capitals are
+for initials and for codes the user types, such as a currency.
+
+### Lead with the answer
+
+Use `src/components/statistics/figure.tsx`. Put the answer before the evidence.
+
+- Give a headline a short `text-sm` label. Use `Figure` or `Reading` with
+  proportional Inter semibold, `lg` (3xl) for the result and `md` (2xl) for
+  its parts or peer figures in a strip. Keep the unit smaller and quieter.
+  In a dispatch receipt, the shipment total outranks its two addends.
+- Put change against a named comparison period on the next line. State coverage,
+  denominator, source or time when it affects interpretation. Distinguish a
+  recorded subtotal from a complete total and current availability from a
+  historical quantity. Never imply a complete average from partial pricing.
+- Follow with a trend, breakdown or supporting count. Use `TrendChart` with
+  `height="fill"` for a calendar series that fills a panel, or a sparkline in
+  a compact strip. A live metric names the series, latest value and time.
+  Keep comparable readings aligned as they change.
+- Use `RankingList` and `RankBand` for size relative to the leader. Put an
+  unnamed group last in neutral. Use `MeasureBar` for a fraction of a known
+  whole and print the counts or percentage alongside it. State the denominator.
+  Neither length nor color can stand alone.
+
+### Tables, money and units
+
+Lead with the record name. Use real headers with row and column scope. Align
+names to the start, numeric headings and values to the end. Use `tabular-nums`
+and compact mono for columns of readings. Keep signs, number and unit together.
+Use consistent precision within a measure. Label the sort and expose its state.
+
+- Use `src/lib/currency.ts`. Pass decimal amounts to `formatMoney` and posted
+  minor units to `formatMinorMoney` with their currency and supplied exponent.
+  Preserve currency-specific precision, nonzero amounts below a minor unit and
+  the extra digits of rates. Include the basis of a rate. Never total rounded
+  display strings or combine currencies into one sum.
+- `formatMoney` writes every amount with its currency's sign where the reader's
+  language puts it, `$607.16` or `607,16 €`. In a single-currency table put the
+  code once in a visible heading or caption that clearly covers the values and
+  use `formatAmount` for the cells. Repeat the sign when that context is lost.
+- Two costs, two names. **Filament cost** is the filament of completed prints
+  and is the same figure on Home, Statistics and Costs for the same days.
+  **Total cost** adds machine, power and extras. Never call either one "Cost"
+  where both can be read.
+  Use `Money` in `src/features/printers/cost-lots/presentation.tsx` for priced
+  lot and ledger amounts. Its missing label means unpriced. Use
+  `exactMoneyTitle` for supplementary precision only.
+- Use `src/lib/format.ts` for numbers, durations and bytes. Format dates
+  in the active locale and state the time zone when it affects the period. Use human storage units, hours and minutes in summaries
+  and explicit input units. Keep conversions out of labels.
+- Use `src/lib/electricity.ts` for readings, units and conversions everywhere.
+  Show watts to one decimal and kWh to three, including trailing zeros and
+  the formatter’s below-resolution indication. A total of 1 kWh or more in a
+  report takes one decimal (`formatEnergyTotal`). Never append units in a screen
+  or translation or convert mW or mWh locally.
+
+### Missing readings and panel states
+
+A measured zero is a value. A missing reading is a muted “—” **with a visible
+reason**, or the reason alone when clearer. Supply `Figure.note`, a row message
+or a clearly associated column note. “No accepted pieces” explains why a unit
+cost cannot be computed. “Not priced” means something different. Use a shared
+note only when it explains every affected value. Never rely on a tooltip,
+color, a blank cell or “Unknown” alone. If the cause is unavailable, state what
+was not recorded without guessing. Offer a permitted remedy when one exists.
+
+Keep the smallest independently useful region mounted through these states.
+Use `PanelStatus` for supported dashboard reads and the same distinctions
+elsewhere.
+
+| State | Show |
 | --- | --- |
-| `background` / `foreground` | Page base |
-| `card` / `card-foreground` | Raised content surfaces |
-| `popover` / `popover-foreground` | Floating panels: menus, pickers |
-| `popover-hover` | Perceptible hover/focus fill for items inside floating panels |
-| `muted` / `muted-foreground` | Recessed fills, secondary text |
-| `primary` / `primary-foreground` | Primary action only. `primary-hover` for hover, `primary-soft` for focus/selection rings |
-| `accent` / `accent-foreground` | Neutral hover/selected controls; use together without a colored border or ring |
-| `destructive` / `destructive-foreground` | Delete and other irreversible actions |
-| `success`, `warning` | Status only — never as decoration |
-| `border`, `input`, `ring` | Edges and focus rings |
-| `surface-*`, `on-surface*`, `outline*` | The elevation scale, for multi-layer panels |
-| `preview-image-matte` | A theme-independent neutral backing for transparent slicer preview images |
+| First read | Stable heading and controls with a matching `Skeleton` or a compact status for a short wait. Reserve the body. Wait for dependent fields before revealing a form. |
+| Refresh | Keep valid same-scope content visible and mark it busy. Never carry old facts across identity, scope or permission changes. |
+| Successful, empty | Name what is absent and the relevant period, date basis or filter. Use `EmptyState` for a page, card or list: its icon, one sentence, what the place is for and the button that starts it. A page whose header already holds that button may leave it out. A filter that matches nothing offers to clear it. A small region inside a panel takes one inline sentence. |
+| Partial | Show known facts with coverage and reasons for gaps. Isolate a failed supporting read and its recovery. |
+| Unavailable or denied | Name the missing setup or access. Hide restricted data and offer only actions the operator can take. |
+| Failed read | Use `ErrorState` with a useful message and local Retry when retryable. Keep unrelated work available. Never show an empty result or duplicate the error in a toast. |
 
-**Pair a background with its `-foreground`.** `bg-primary` takes
-`text-primary-foreground`, which is white in both themes. Keep using the paired
-token rather than hardcoding `text-white`, so future palette changes remain
-safe.
+### Charts
 
-Focus rings are `ring-ring`. A hardcoded `focus:ring-orange-500` is a bug: it
-stays orange in the light theme.
+Change the shared owners for Statistics, cost reports and printer telemetry.
 
-### Action and selection colors
+- `src/lib/chart-style.ts` owns `CHART_GRID`, `CHART_TICK`, `valueAxis`,
+  strokes, cursors, references, `activeDot`, column caps, widths and gaps.
+  Use round ticks from zero, a fitted gutter and a unit on the top tick.
+  Keep baseline corners square. Label peak and latest columns only.
+- `src/components/ui/chart.tsx` owns `ChartFill` for one series,
+  `ChartColumnFill` for columns, `ChartHatch` for a running bucket,
+  `SeriesKey`, `ChartLegend`, `ChartTooltipCard` and `ChartTooltipRow`. Keep overlapping series as lines. Give each a named key,
+  latest reading and tooltip row. Identify totals so far. A missing period
+  breaks the line. Never bridge it or substitute zero.
+- `src/components/statistics/plot.tsx` owns the axes, cursor, keyboard reading
+  and range motion of `TrendChart`, `BarsChart` and `OutcomesChart`. Give it
+  every bucket of the range, recorded or not. Keep a chart mounted across
+  ranges with `Held`, keyed by what it is about.
+- Use the theme’s chart palette and neutral slot. Check 3:1 against the card
+  and distinguish series under color-vision loss in both themes. Make values
+  available beyond hover. Use `RevealMore` for long dashboards.
 
-Primary actions and selected controls are deliberately different:
+## Actions and state
 
-- A command that starts work (`Upload`, `Save`, `Send`) uses
-  `bg-primary text-primary-foreground hover:bg-primary-hover` or the default
-  `Button` variant.
-- A control that represents current state (segmented option, view mode, active
-  filter or selected tab) uses neutral `bg-accent text-accent-foreground`.
-- Do not put `bg-primary text-primary-foreground` on selected controls. It gives
-  navigation the same weight as a primary action.
-- Do not add a colored border or ring to a filled selected control. Its neutral
-  fill is the state indicator; outlines are reserved for keyboard focus via
-  `focus-visible:ring-ring`.
-- Orange belongs to `warning` or explicitly tertiary/status content. It is not
-  an action or selection color.
+Use `Button` and `buttonVariants`. Set size through `size` only. Choose at
+most one filled primary per task. As the next step changes, keep the controls
+in place and change emphasis. A disabled primary stays a grey button, and the
+words beside it say what is missing.
 
-### Radius, type, elevation
+- Use `default` for the next command, `outline` for secondary commands,
+  Refresh, Retry and Cancel, and `ghost` for quiet actions such as Back.
+  A blocking `ReadFailure` can make Retry the sole primary.
+- Keep at most two visible secondary actions per object. Move the rest to a
+  named `DropdownMenu`. Put destructive actions last after a separator.
+  Use `danger` before confirmation and filled `destructive` only to confirm.
+  The printer's Emergency stop is the one exception: filled, on every tab.
+- Use sentence-case verbs. Give success feedback a useful next action when
+  there is one.
+- Keep an icon only where it is scanned faster than its label: navigation,
+  toolbars, state and icon-only controls. Titles and most buttons carry none.
+  Draw it at 12, 16 or 20px. `globals.css` gives every Lucide icon the same
+  line at each size, so never pass `strokeWidth`. Larger drawings only stand in
+  for a missing picture or head an `EmptyState`.
+- Give each meaning one icon. A down chevron opens choices, a trailing right
+  chevron opens something inside PrintStash, `ArrowUpRight` leaves the app,
+  `RefreshCw` reads again and `Power` restarts a machine.
+- Use a neutral `Badge` for a count or kind. Use `Chip` for state on a row or
+  card, with a colored dot or icon and readable words. Use a dot and plain
+  text in a section heading. `PrinterStatusBadge` gives each printer state one
+  color: green ready, blue printing, amber paused, amber text offline and red
+  text error, so the two that need someone stand out. A numerical change uses `ChangeChip`.
 
-- Standard control and panel radii derive from `--radius` (zero):
-  `rounded-sm|md|DEFAULT|lg`. Circular avatars, status dots and count badges
-  remain circular where their shape communicates their role.
-- Type ramp adds `text-2xs` (0.6875rem) and `text-3xs` (0.625rem) for the mono
-  label style. No `text-[11px]`.
-- Layering uses the named scale: `z-dropdown` (50) for menus and popovers,
-  `z-overlay` (100) for modals and drawers. No arbitrary `z-[60]`.
+## Forms and overlays
 
-## Layout
+- Every way into a print is one dialog of one size, `printDialogSize`: what to
+  print at the left, where it goes at the right. `PrintDialogFooter` says what the
+  command will do or what it still needs. Propose a printer that is ready.
+- Use `FormField`, `Input`, `PasswordToggle`, `FieldErrors` and
+  `useFormValidation`. Mark optional fields. Use `noValidate`, identify the
+  invalid control and associate the error beneath it. Preserve drafts on
+  failure. Show pending submission and prevent duplicate commands.
+- A label over its control is `text-field`, medium, 6px above it. `FormField` does
+  that. Give a label that wraps its control by hand the `field-label` class.
+- Show a page's save bar only while something is unsaved.
+- Use `Switch` for an on/off setting, `Checkbox` for independent options
+  and `RadioOption` for visible single choices. Use `Segmented` to switch
+  between two to five short, exclusive views of the same list, with the count
+  beside the name when it helps. Make the label clickable.
+  Keep On/Off readable and check keyboard behavior.
+- Use native `select` for a plain list. Keep the shared customizable select
+  and native fallback. Use `OptionPicker` for searchable, growing choices. Give
+  an option its state as a `badge`, so the chosen one shows it too.
+  Use `dropdown-field` on custom triggers and `useComboboxNav` for listbox
+  navigation. Open below when possible, above when needed.
+- Use `DropdownMenu` for actions and rich rows. Support arrow keys, outside
+  dismissal and Escape back to the trigger. Use `ModalShell`, `Modal` or
+  `Drawer` for modal work. Trap focus, lock scroll and restore focus on close.
+  Never build a private overlay or call browser dialogs.
+- Use `ConfirmModal` for approval. State the consequence, focus Cancel first
+  and name the action. Keep the dialog open while busy. Confirm removal,
+  loss of work or a safety override with `destructive`. Use `default` for
+  ordinary approval. Use the confirmation layout of `Modal` for multiple
+  outcomes.
 
-On desktop, a 53px rail keeps primary destinations visible beside the work
-area. A compact header carries search and global actions; the library retains
-its resizable collection panel. On narrow screens a bottom navigation and its
-More drawer replace the rail. Labels remain available to assistive technology
-for icon-only destinations, and keyboard focus is always visible. Settings has a
-permanent rail shortcut. On an open Settings page it restores the Settings sidebar
-without changing the selected subsection; on another page it opens Settings.
-Collections leaves the Favorites filter before displaying the Library.
+## Settings
 
-A page is either a **document** or a **surface**, and the choice is not a matter
-of taste.
+Compose `src/components/settings-card.tsx` and `settings-controls.ts`.
+Use `SettingsNav` once, in the sidebar or the page rail, and `SettingsToc`
+for three or more groups on wide screens. Keep the compact tab navigation
+on phones. Preserve the selected section when restoring the sidebar.
 
-- **Documents** — a heading plus cards, forms, or charts: Printers, Statistics,
-  Profiles, Settings, printer detail. These compose
-  `PageContainer` (`components/ui/page-container.tsx`), which owns the scroll
-  container, the padding, the mobile bottom-nav clearance, and **one** content
-  width: the full available work area, with 24px desktop padding. There is no second width to choose from, and no
-  page may hand-roll its own scroll container. The approved workbench keeps
-  document pages aligned to the same full-width frame on large monitors.
-- **Surfaces** — the vault grid, model detail's split pane, the public share
-  page. These own the whole viewport and do not use `PageContainer`. A grid of
-  print models *should* use every pixel of a farm monitor.
-- **Search results** are a browsing surface too. Keep the result grid at the
-  surface width, put everyday filters and view controls beside the results, and
-  let each result carry its own visual boundary. Do not wrap the grid in a
-  document-width card or hide result-type controls behind a disclosure.
-- **Prose** — long-form reading (document detail) uses
-  `<PageContainer width="prose">` (`max-w-4xl`), a reading measure.
+Put `SettingsGroupHead` above the group box. In `SettingsCard` keep label
+and help together opposite the control. Use `SettingsSwitch`,
+`SettingsSegmented` for short choices and `SettingsChoiceCards` for choices
+with detail. Dim and disable dependent controls when their parent is off.
+Use one visible outline action per row and `SettingsRowMenu` for the rest.
+Keep irreversible actions in the danger group.
 
-Adding a page means picking one of these three. If a new page seems to need a
-fourth width, it doesn't — pick the closest and move on.
+Use `SettingsStatus` for a dot and state word, `SettingsScope` for the neutral
+browser or Vault scope, `SettingsNotice` for a consequence and
+`SettingsEmptyRow` for an empty list. Keep safety warnings and recovery actions
+visible above routine configuration.
 
-A document page opens with `PageHeader` (`components/ui/page-header.tsx`):
-title, optional description, optional actions on the right. Do not hand-write
-that row.
+Order a section by what people come to do. Put its state and main action first in
+`SettingsBanner`, then the lists, then routine and advanced options. A page that
+saves several fields together uses one `SettingsSaveBar`, shown only while
+something differs. A card that is a form of its own, such as a connection, ends in
+`settings-card-foot`: one button named **Save** at the right, checks such as Test
+before it and Remove at the far left. A control that saves itself has no button and
+confirms with the toast "Saved.". Dialogs and lists that write one thing at once
+have no save bar.
 
-**Every page has exactly one `<h1>`, and it is the thing the page is about** —
-the collection name on the vault, the printer's name on printer detail, the
-page title elsewhere. `PageHeader` provides it. The two detail views whose
-title carries inline metadata (printer detail's provider/beta badges, model
-detail) render their own `<h1>` instead of composing `PageHeader`; that is the
-only sanctioned exception, and it does not license a third heading style.
-
-### Framed work surfaces
-
-Primary settings sections and the current state needed to use them stay visible.
-Do not put a whole feature, its enable control, or its safety status inside a
-`details` dropdown. Use disclosure only for genuinely optional supporting
-information; when several technical views need separation, use the existing
-`TabBar` and keep the everyday controls outside the tabs. Prefer aligned text
-for a small set of related status values instead of a row of decorative badges.
-For current storage, lead with the provider and one active safety state. Keep
-paths readable but secondary; explain migration in its workflow, not in the
-status card. Similar candidates belong in each Model's Similar tab. The library-wide Similar
-models page, New collection and Select actions stay visible beside Filters in
-the library toolbar. On narrow panes, the actions wrap within the same toolbar.
-Keep these actions out of the sidebar and global header. Keep Model detail
-tabs in one row, with horizontal scrolling only when their labels cannot fit.
-Async settings cards keep their header and reserve the shape of their content
-with skeletons until initial reads settle. Do not expose a partial form whose
-provider fields appear later. Remote storage uses the same visible category and
-provider choices as Move Vault storage; keep selected state and field framing
-consistent between the two flows.
-Collection tree counts describe the whole branch, including child collections.
-Keep count badges visible at the default sidebar width and truncate long names
-before allowing a badge to slide outside the viewport.
-Show storage capacity summaries and editable limits in human units such as MB
-or GB. Convert edits to bytes at the API boundary. Keep precise B/KB values
-only where a small file's exact size helps a technical task.
-Format stored durations as hours and minutes in filter summaries; keep the input
-unit explicit wherever users enter a number.
-
-Dense document workflows such as Profiles, Settings, and Pending Imports use a
-shared visual grammar: **one framed work surface**, not a collection of loose
-status cards. The frame keeps controls, context, rows, loading, and empty states
-visually attached to the same task.
-
-Compose the pattern from existing primitives:
-
-1. Start with `Card className="overflow-hidden"` below the `PageHeader`.
-2. Put local tabs, filters, and batch actions in a compact toolbar using
-   `border-b bg-muted/30 p-3`. `TabBar` uses an inset background frame and
-   neutral `accent` for the active state; commands remain regular `Button` variants.
-3. Introduce the current section with `border-b px-4 py-4 sm:px-5`, a square
-   `h-8 w-8 rounded-md bg-muted` icon anchor, a `text-sm font-semibold` title,
-   and a `text-xs text-muted-foreground` description.
-4. Render related records as dense rows inside that frame, separated by
-   `divide-y divide-border`. A row may use a small state icon, primary text,
-   compact metadata, a status badge, and contextual actions aligned right.
-5. Keep loading skeletons and empty states inside the same frame. The surface
-   must not disappear or change width when its data state changes.
-
-The frame is the main elevation boundary. Do not wrap every queue row, setting,
-or result in another shadowed `Card`; that creates a generic card feed and loses
-the app's compact tool-panel hierarchy. Nested bordered groups are appropriate
-only when they represent a real sub-form, table, or independently editable
-unit.
-
-Use mono uppercase micro-labels for technical fields and table-like headers,
-not for primary titles or prose. Keep primary blue for actions that start work;
-status and selection use their semantic tokens. On narrow screens, rows stack
-into a readable content band and a separate action band. Text gets `min-w-0`
-and may wrap; actions must remain reachable without horizontal scrolling.
-
-## Cursors
-
-Ordinary web actions and unavailable controls use the arrow cursor.
-The shared policy in `frontend/packages/ui/src/cursors.css` owns
-`--cursor-action` and `--cursor-disabled`, and is imported by both the app and
-the UI package's stylesheet. Native buttons, links, disclosure controls and ARIA
-widgets receive it automatically, including their icon and label content.
-
-Use `cursor-action` for clickable labels or cards that need an explicit
-affordance and `cursor-disabled` for unavailable custom surfaces. Never add
-`cursor-pointer`, `cursor-default`, `cursor-not-allowed`, or inline equivalents
-in a component. Disabled labels follow their contained control. Keep text
-editing, drag (`cursor-grab`/`cursor-grabbing`) and resize cursors where those
-operations actually apply. The source guard and browser hover suite prevent
-ordinary action cursors from drifting between components.
+Show lists of people, keys, backups and destinations as `settings-table` with a
+labelled header row. Below 48rem each row stacks. Choose access where it is shown,
+with `AccessMenu`, which explains each level and writes the choice immediately.
+Show a sequence that a person follows, such as connecting the browser extension,
+as numbered `settings-step` items and mark the finished ones.
 
 ## Motion
 
-### Curves and durations — the only ones that exist
+Route navigation never animates. Keep the shell stationary. Never add a
+page transition, bounce, cascade or text crossfade. Typing, refreshes,
+selection counts and dialog-only URL changes never replay an entrance.
 
-```css
---ease-out:    cubic-bezier(0.16, 1, 0.3, 1);     /* the house curve */
---ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);   /* on-screen movement only */
---duration-press: 150ms;
---duration-fast:  200ms;
---duration-slow:  300ms;
-/* Loading preview handoffs preserve the existing card surface. */
---ease-library-enter: cubic-bezier(0.2, 0.6, 0.35, 1);
---duration-library-enter: 240ms;
---scale-content-enter: 0.98;
-/* --ease-content-settle is the sampled curve in packages/ui/src/motion.css. */
-```
+- Use named timings only. `duration-press` (150ms) for press and hover,
+  `duration-fast` (200ms) for modal motion and `duration-slow` (300ms) for
+  drawers. Use `ease-out` for entrances and exits, `ease-in-out` for movement
+  on screen and `ease-settle` for shared depth. Nothing over 300ms.
+- Animate movement with transform and opacity. List properties explicitly
+  for color and border changes. Scale progress fills from the start edge.
+  Never animate layout per frame in a feature. Keep the existing sidebar
+  resize and clipped collection reveal isolated in their shared owners.
+- Keep press feedback local. Floating menus enter from the trigger and modals
+  from the center, using the shared depth token. Never scale from zero.
+  Keep exits mounted with `useMountTransition` and match `DURATION` in
+  `src/lib/overlay.ts` to the actual CSS timing. Retarget from visible position,
+  velocity or opacity. Keep input responsive.
+- Use `useContentReveal` for local section handoffs at natural size. Keep its
+  library timing in the hook. Never layer an entrance class on the same
+  content. Use `useEntranceWindow` for virtualized entrances. Preserve decoded
+  previews and placeholder geometry. Never replay a reveal on scroll or reflow.
+- Use `useChartEntrance` when a chart first appears: a line follows its days,
+  a column rises from the baseline, a bar grows from its start edge and a ring
+  closes. It plays once. A new range moves the marks instead of replaying it.
+- Keep the nonmodal Library inspector docked on the right. Let
+  `useInspectorMotion` own its entire trip. Swap Models in place, make closed
+  content inert immediately and return focus to the opener.
+- Respect reduced motion in CSS at matching specificity and in script.
+  Settle spatial movement immediately. Preserve visible focus, state and
+  feedback. Gate hover motion on hover support.
 
-Use related behaviors: edge movement for drawers, stationary opacity handoffs
-for section changes and loading surfaces, and a clipped row reveal when
-child-collection space changes. Do not invent
-new directions, bounce, cascades, or text crossfades for individual features.
+## Before shipping
 
-Collections, Search, Pending, Saved views and Settings use one shell
-sidebar and one persisted width (`--workbench-sidebar-width`, 320px by default,
-resizable down to the measured Collections header width and up to 520px).
-The model inspector has its own width and preview-height preferences.
-Section navigation preserves the sidebar's open state, boundary and workspace
-position. Settings navigation occupies this frame rather than adding another column.
-The border and background belong to the stationary shell, outside animated content.
+Check the real desktop flow at 1920×1080 with the main sidebar collapsed in
+light and dark. Follow the next action by pointer and keyboard, including
+Back, dismissal, focus return and reduced motion. Check long labels, zero,
+partial data, empty, pending, denied and failed reads. Verify a saved change
+after reload when the workflow writes.
 
-Model detail tabs, Settings sections and Upload modes share
-`useContentReveal`: content commits at its natural size with one visible, stationary opacity
-0.55→1 handoff over the library timing (240ms). No zoom, slide or spring changes
-text or card size. Rapid selections inherit the current opacity. Initial mount
-and data refreshes do not replay section motion. The frame remains mounted;
-reduced motion makes selection immediate and static. Tab press feedback begins
-on pointer-down and underline feedback stays local.
-
-Library, advanced Search, Pending and Settings main destinations use this
-same stationary reveal. Sidebar mode changes reveal their inner content, leaving
-the boundary and width stationary. The route outlet waits for its lazy content.
-Ordinary Search opens the sidebar and filters the displayed Library in place:
-opening it never changes the collection or grid being shown. The current
-collection is the search scope, and a two-way scope switch in the sidebar widens
-it to the whole library and back. On phones its field appears above the same
-results. Favorites is a reversible Library
-filter that preserves the query, sidebar, toolbar and card layout, not another
-sidebar mode or main destination. AI and image search retain their explicit tools.
-
-Library Filters uses an anchored, nonmodal picker beside the toolbar. Search
-matches category names and values; categories lead to selectable values in the
-same panel. The category list opens with quick filters that toggle in place
-(Favorites as a `Switch`, two-state filters as Any/Yes/No toggles), then groups
-the remaining categories under mono micro-labels with one icon per category and
-a summary of what each is set to. Selections update the URL and results immediately, remain visible as
-removable chips, and survive reloads. Reset in the picker preserves the folder,
-keyword query and view. Keep loading, retry and empty states inside the picker;
-Escape and the close button return focus to Filters.
-
-A plain click on a Library card opens the inspector. The card's hover or focus
-corner action and the inspector header share one expand icon for the full page.
-Card overlays stay compact so the Model remains visible; touch enlarges their hit
-area without enlarging the mark.
-
-Model context menus show the Model name once above concise, icon-led actions:
-Open page, Model details, Favorites and tags. Details uses the existing inspector;
-tags respects edit permissions. Pointer menus anchor at the click and keyboard
-menus anchor to the card; Escape returns focus to its link.
-
-URL parameters that only open a dialog over the Library (`upload`,
-`newCollection`) are not part of the displayed destination: opening or closing
-those dialogs never replays card or thumbnail entrances.
-
-Library cards use a stationary opacity 0.2→1 reveal over
-`--duration-library-enter` (240ms). The actual card owns this entrance after it
-mounts, including first load and cached navigation; an animated placeholder or
-ancestor is not proof that the card entered. Reused cards reveal when their
-displayed canonical destination changes. Lists reveal together. Back/Forward and
-filters follow the same behavior. There is no scale, spring or cascade.
-Interruptions continue from the visible opacity, including development effect
-replays; at 99% opacity the next destination starts a fresh entrance. Pane reflow,
-background refreshes and virtual rows mounted after the entrance window do not
-replay navigation. Newly decoded images crossfade inside fixed preview frames;
-cached images stay decoded. Reduced motion keeps cards opaque and immediate.
-Readiness holds the starting opacity for a painted frame before fading, so a
-cached render cannot consume the entrance before displaying its cards. There is
-no cover waiting for all sibling images and controls remain interactive.
-Loading cards and populated cards share geometry. Reserve a subcollection strip
-only for known children on initial load. During navigation, the displayed
-snapshot retains its layout until the destination commits; a pending lookup
-never borrows the root collection count or inserts space above existing cards.
-When a committed collection changes whether child collections exist,
-`LibraryCollectionsRegion` commits the new layout once, translates the following
-Model content from its previous position, and clips the child row over the library
-timing. Child-grid column measurements settle before the motion starts on the
-next frame. No per-frame height or grid-track layout runs while new cards render.
-The Model grid follows that row rather than jumping to its final position. The outgoing row stays clipped and inert until the transition ends;
-reversals retarget from its visible height. Initial loading and reduced motion
-remain immediate. The disclosure never scales the cards or duplicates the
-outgoing Model grid.
-If collection
-metadata moves the destination grid, cards continue from visible placeholder
-positions; reduced motion omits that translation. Missing-preview icons appear
-only for missing or failed assets. Counts update in place without motion.
-
-The Library model inspector is a solid, non-modal surface docked to the right.
-It enters from beyond that edge and returns along the same path, including on
-mobile. It moves on the same dock curve and slow timing as the Collections pane,
-sampled into compositor keyframes so preview initialization does not drive its
-frame loop; reversing open/close preserves its current displacement and velocity.
-Hide only when the motion reaches the closed position, never on a fixed exit timer. When the docked
-inspector reserves or releases its column, the Library grid reflows exactly as
-it does for the Collections pane: it commits its resting columns once and carries
-each card from its painted position along the inspector's own progress, so cards
-and panel share one timeline, and cards move identically beside either panel. A card that wraps to the next or
-previous row never crosses the grid: it rides its new row like a conveyor,
-entering from the grid edge right behind the neighbour it follows, so no cell
-empties mid-motion. Cards entering view fade in on the same progress; reduced motion keeps the reflow immediate. Switching Models
-keeps the panel stationary. Closed panels become inert immediately. Reduced motion
-uses immediate visibility changes and retains the existing focus handoff.
-
-The left Collections pane uses a smooth cubic ease into rest over the slow timing,
-with zero starting/ending velocity at rest and inherited velocity on interruption.
-It has no spring response or oscillation. Its shell column releases and restores space continuously; the inner outliner keeps its intrinsic width,
-clipped and anchored to the moving right boundary. This deliberately animates one
-layout width so the sidebar and workspace cannot drift onto separate timelines.
-Retain the outliner DOM, filter, expansion and scroll state while closed; make it
-inert immediately and hide its contents only at rest. Drag resizing remains 1:1,
-initial page layout does not replay entry, and reduced motion settles immediately.
-Local sidebar tool changes use `useContentReveal` with the press timing: stationary
-geometry with opacity 0.55→1 over 150ms, so switching tools feels immediate.
-Cross-route navigation keeps the sidebar static.
-Reduced motion makes these reveals immediate.
-
-Source, History and Similar loading states use quiet row placeholders aligned to
-their content. Delay placeholders by 200 ms to avoid flashing on fast reads; cached
-content remains visible during background reads. Real content appears fully opaque
-as soon as it is ready; only the placeholder cover clears over the 150 ms press
-timing. Reserve the section footprint, and omit pulse or spatial movement.
-
-Mobile drawers use the same sampled settle profile over the slow timing token;
-their presence timer matches that timing. Floating menus and modals use the same
-0.98 depth range with a brief opacity handoff.
-
-In Tailwind: `ease-out`, `ease-in-out`, `ease-settle`, `duration-press|fast|slow`.
-
-**Never type a raw duration or cubic-bezier into a component.** `duration-200`
-is a finding — it is `duration-fast`. This is the single rule that keeps the
-system from re-fragmenting.
-
-Choosing:
-
-| Situation | Curve | Duration |
-| --- | --- | --- |
-| Entering or exiting (modal, menu, panel, toast) | `ease-out` | `fast` |
-| Content/section handoff | `ease-library-enter` | `duration-library-enter` (240ms) |
-| Press feedback | `ease-out` | `press` |
-| Hover, color change | default | `press` |
-| Constant motion (progress fill) | `linear` | n/a |
-| Image/content fade-in | `ease-out` | `slow` |
-
-`ease-in` is never correct on UI — it starts slow, delaying exactly the moment
-the user is watching. **Nothing in the app may exceed 300ms.**
-The decorative sign-in build-plate print is the duration exception. It plays
-once over 18.95 seconds, is non-interactive, and shows the filled layers,
-top infill, and parked nozzle under
-reduced motion.
-
-### Rules
-
-1. **Animate `transform` and `opacity` only.** Animating `width`, `height`,
-   `top`, or `margin` triggers layout on every frame. Progress bars use
-   `transform: scaleX()`, not `width`. The docked sidebar is an explicit exception:
-   one width animation keeps its boundary and the workspace on the same timeline.
-   Child-collection disclosure uses a bounded clip-path for the row and a
-   compositor translation for the Model content, with one layout commit. The
-   sign-in build-plate print updates the active SVG path geometry so the tip
-   and nozzle share the same endpoint.
-2. **`transition-all` is banned.** It animates properties you did not intend,
-   off the GPU. List them: `transition-[background-color,border-color,transform]`.
-   The count in `frontend/src/` must stay at zero.
-3. **Never scale from 0.** Nothing in the real world appears from nothing.
-   Floating entrances start at `scale-content-enter` + `opacity: 0`; section
-   content retains its natural size and reveals from `opacity-content-enter`.
-4. **Floating panels scale from their trigger**, not their center — a menu opened
-   from the top-right corner grows out of that corner
-   (`transform-origin: top right`). Modals are the exception: they are centered,
-   so `transform-origin: center` is correct there.
-5. **Retarget from the current presentation.** Interactive drawer
-   springs preserve both position and velocity. Section reveals preserve opacity.
-   Never restart a spring from its
-   initial state or lock input while it runs. Non-gesture CSS transitions retarget
-   from the current computed value.
-6. **Enter and exit are symmetric.** An overlay that keyframes in and then
-   vanishes in one frame on close is a bug (`useMountTransition` exists to
-   prevent exactly this).
-
-   Its `exitMs` argument and the panel's `duration-*` class are two halves of
-   one animation living in two languages, and nothing type-checks them against
-   each other. **If the timer is shorter than the transition, the panel is torn
-   out of the DOM mid-animation and the close visibly snaps** — the exact bug the
-   primitive exists to prevent. Always pass a `DURATION` constant from
-   `lib/overlay.ts` and match it to the class the panel actually uses:
-   `DURATION.press` ↔ `duration-press`, `DURATION.fast` ↔ `duration-fast`.
-7. **High-frequency actions do not replay page motion.** Library, Search, Pending, Favorites and
-   Settings destination changes are the scoped workbench exception described
-   above. Other route navigation stays immediate. Typing, query changes and data
-   updates never animate the whole page.
-   Commit a folder's description with its browsing result, so it cannot arrive
-   afterward and push the cards down. Clamp long descriptions before the first
-   paint. Cached library thumbnails stay visible when their cards remount.
-8. **Press feedback on anything pressable**: `active:scale-[0.98]` (cards use
-   `0.99`) over `duration-press`. `Button` already does this.
-
-### Reduced motion
-
-`@media (prefers-reduced-motion: reduce)` in `globals.css` removes section and
-card movement. Native spring hooks settle immediately. Loading surfaces may retain
-brief opacity feedback; selection, focus and active states remain immediate.
-Match the full animation selector's specificity, and gate hover-only motion behind
-`@media (hover: hover)`.
-
-### Entrance utilities
-
-| Class | Use |
-| --- | --- |
-| `animate-card-in`, `animate-card-arrive`, `folder-in-forward`, `folder-in-back` | Stationary opacity-only card/result entrance over `press` |
-| `animate-panel-in` | Shared opaque depth settle for newly inserted section content; use the hook for persistent, interruptible section bodies |
-| `pop-in` | Floating panels, from the shared 0.98 scale with brief opacity feedback |
-| `slide-up`, `slide-in-left`, `pane-in` | Compatibility names for the same content settle; no directional movement |
-| `animate-count-up`, `animate-count-down` | Compatibility names; counts update without animation |
-| `stagger-children` | Compatibility name; children now arrive together without delay |
-
-Do not combine a section hook with entrance utilities on its nested content.
-Actual drawers use the shared edge motion, not an entrance utility.
-
-**Entrance classes live only for their entrance.** The Library grid is
-virtualized: rows and cards mount again whenever the grid reflows (the pane or
-a column count changes) or scrolls back into view. An `animate-card-arrive`
-class left in place replays on each mount. Apply it through `useEntranceWindow`
-(`lib/entrance-window.ts`), which releases the class once its entrance has played.
-Navigation uses the persistent surface reveal instead of child entrance classes.
-
-The Library details panel (`.library-model-inspector`) is one panel for every
-Model it shows: it eases in 12px from its edge on open (`fast`), leaves the
-same way on close (`press`, kept mounted by `useMountTransition`), and swaps
-its contents in place with a `fade-in` when pointed at another Model.
-
-## Primitives
-
-In `frontend/src/components/ui/`. **Compose these — do not rebuild them.** Every
-bespoke overlay reintroduces the same four bugs (no focus trap, no Escape, no
-scroll lock, no exit animation).
-
-**Browser-native dialogs are banned.** Never call `window.prompt`,
-`window.alert`, or `window.confirm`. They bypass PrintStash styling, focus,
-motion, accessibility, and error handling. Compose `Modal`, `ConfirmModal`, or
-another `components/ui/` primitive instead. CI scans frontend source and keeps
-these calls at zero.
-
-| Primitive | Gives you |
-| --- | --- |
-| `PageContainer` | The standard page frame: scroll container, padding, bottom-nav clearance, the one content width |
-| `PageHeader` | The page's heading row: the single `<h1>`, description, right-aligned actions. Stacks on mobile |
-| `Button` | All variants/sizes, press feedback, `loading` state. Style buttons *only* through `buttonVariants` |
-| `ModalShell` / `Modal` | Portal, focus trap + restore, Escape, scroll lock, symmetric enter/exit |
-| `Drawer` | The above, sliding from an edge, interruptible mid-flight |
-| `DropdownMenu` | Origin-aware scale/fade, outside-`pointerdown` dismiss, Escape refocuses trigger, arrow-key roving |
-| `TabBar` | ARIA `tablist`, arrow-key nav, sliding indicator |
-| `Switch` | The one binary toggle: square 36×20 track, On/Off written as text |
-| `Input`, `Checkbox`, `Badge`, `Spinner`, `EmptyState`, `Card`, `Skeleton` | Token-correct defaults |
-
-`Button` variants: `default` is the one filled primary action of a group,
-`outline` every other action, and `danger` an irreversible action offered
-beside ordinary ones (neutral outline, label in `destructive`). The filled
-`destructive` variant is reserved for the confirm button inside a destructive
-dialog. Buttons carry text, not decorative leading icons, and are never
-uppercase.
-
-**Settings** composes one more layer from `frontend/src/components/`:
-`settings-card.tsx` (`SettingsCard`, `SettingsGroupHead`, `SettingsSwitch`,
-`SettingsNotice`, `SettingsStatus`) and `settings-controls.ts`
-(`SETTINGS_BUTTON_PRIMARY`, `SETTINGS_BUTTON`, `SETTINGS_BUTTON_DANGER`,
-`SETTINGS_FIELD`). A Settings panel uses these instead of its own header,
-toggle, callout, status chip or button classes: every button is 34px/13px,
-statuses are aligned text, and notices are neutral panels whose tone is only a
-small icon. Rows place label and help on the left and the control on the
-right (`settings-preference-row`); lists use `settings-list-row`.
-
-**Single-choice dropdowns are native `<select>`.** `globals.css` gives every
-`<select>` without `multiple`/`size` the customizable-select menu (`appearance:
-base-select`): the same square popover, 12px rows, neutral hover and trailing
-check as `DropdownMenu`, plus a muted chevron on the trigger. Style the trigger
-with size and border classes only; do not add `appearance: none`, a hand-drawn
-chevron or a custom listbox. Browsers without customizable select show their
-native list. Use `DropdownMenu` for actions or rich rows, not to re-implement a
-plain value choice.
-
-Supporting hooks in `frontend/src/lib/`:
-
-- `useMountTransition(open, exitMs)` — keeps a node mounted through its exit
-  animation. This is what makes close animations possible at all.
-- `useOverlayBehavior(...)` — focus trap, Escape, scroll lock, focus restore.
-- `useComboboxNav(...)` — listbox ARIA + arrow-key highlight for tag and
-  category pickers.
-
-## Checklist for new UI
-
-0. A new page composes `PageContainer` unless it is a full-bleed surface. No
-   hand-rolled scroll container, no new content width.
-1. Semantic color tokens, paired with their `-foreground`. No `dark:` color
-   hand-encoding, no arbitrary `[var(--…)]`.
-2. Durations and curves from the token scale. No raw `duration-200`, no
-   hand-typed cubic-bezier.
-3. Transform/opacity only. No `transition-all`. Explicit property lists.
-4. Overlays compose `Modal`/`Drawer`/`DropdownMenu` — never hand-rolled.
-   Browser-native `prompt`/`alert`/`confirm` calls also stay at zero.
-5. Pressable things have press feedback; focusable things have a `ring-ring`
-   focus ring.
-6. New movement is registered in the reduced-motion block, at matching
-   specificity.
-7. Nothing over 300ms. Nothing bounces.
-8. Dense workflows use one framed work surface. Related rows share its frame,
-   and loading and empty states remain inside it instead of becoming loose page
-   content.
+Keep all five counts at zero. No `transition-all`, no `ease-in`, no raw
+durations or cubic-beziers, no arbitrary `[var(--…)]` colors and no native
+`prompt`, `alert` or `confirm` calls, including their `window` forms.
+Keep the design, cursor, native-dialog, chart and electricity guards intact.

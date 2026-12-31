@@ -72,6 +72,10 @@ export function collectionCombobox(
         feedback.textContent = error instanceof Error ? error.message : "Collection search failed.";
         feedback.hidden = false;
       }
+      // On a review with a cover and gallery the input can be the last
+      // visible row. Bring the answer above the fixed import action.
+      const answer = feedback.hidden ? list : feedback;
+      answer.scrollIntoView?.({ block: "nearest" });
     }, COLLECTION_SEARCH_DELAY_MS);
   }
 

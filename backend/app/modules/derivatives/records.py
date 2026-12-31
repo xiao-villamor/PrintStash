@@ -47,7 +47,7 @@ from app.modules.work.contracts import JobExecution
 from app.schemas.jobs import DerivativeRead, DerivativeStatus
 
 from . import policy
-from .kinds import groups_for, recipes_for
+from .kinds import group, groups_for, recipes_for
 
 STALE_IN_FLIGHT = timedelta(hours=1)
 _SATISFIED = {DerivativeState.READY, DerivativeState.SKIPPED}
@@ -71,7 +71,7 @@ def regenerations(
         else kind_wide
     )
     result: dict[DerivativeKind, datetime] = {}
-    for kind, requested_at in session.execute(requests).tuples():
+    for kind, requested_at in session.execute(requests):
         requested = ensure_utc(requested_at)
         if kind not in result or requested > result[kind]:
             result[kind] = requested
@@ -124,8 +124,13 @@ def model_revision(session: Session, model_id: int) -> str:
 
 def rows_for(session: Session, file: File) -> dict[DerivativeKind, ArtifactDerivative]:
     """This Artifact's rows at the current recipe of each applicable kind."""
+    return _rows_at(session, file, recipes_for(file))
+
+
+def _rows_at(
+    session: Session, file: File, recipes: dict[DerivativeKind, int]
+) -> dict[DerivativeKind, ArtifactDerivative]:
     assert file.id is not None
-    recipes = recipes_for(file)
     rows = session.exec(
         select(ArtifactDerivative).where(ArtifactDerivative.file_id == file.id)
     ).all()
@@ -152,16 +157,11 @@ def needed(
 def begin(
     session: Session, file: File, kind: DerivativeKind, recipe: int, *, now: datetime
 ) -> ArtifactDerivative:
-    assert file.id is not None
-    row = session.exec(
-        select(ArtifactDerivative).where(
-            ArtifactDerivative.file_id == file.id,
-            ArtifactDerivative.kind == kind,
-            ArtifactDerivative.recipe_version == recipe,
-        )
-    ).first()
-    if row is None:
-        row = ArtifactDerivative(file_id=file.id, kind=kind, recipe_version=recipe)
+    row, _ = begin_reversible(session, file, kind, recipe, now=now)
+    return row
+
+
+def _start(session: Session, row: ArtifactDerivative, *, now: datetime) -> None:
     row.state = DerivativeState.RUNNING
     row.attempt_token = str(uuid4())
     row.attempts += 1
@@ -169,8 +169,6 @@ def begin(
     row.failure_reason = None
     row.updated_at = now
     session.add(row)
-    session.flush()
-    return row
 
 
 @dataclass(frozen=True)
@@ -209,7 +207,12 @@ def begin_reversible(
             existing.updated_at,
         )
     )
-    return begin(session, file, kind, recipe, now=now), prior
+    row = existing or ArtifactDerivative(
+        file_id=file.id, kind=kind, recipe_version=recipe
+    )
+    _start(session, row, now=now)
+    session.flush()
+    return row, prior
 
 
 def release(
@@ -269,15 +272,13 @@ class ArtifactSource:
 def require_execution(session: Session, execution: JobExecution) -> None:
     from app.modules.work.jobs import jobs
 
-    if (
-        jobs.lock_execution(
-            session,
-            execution.job_id,
-            epoch=execution.execution_epoch,
-            attempt=execution.attempt,
-            states=(JobState.RUNNING,),
-        )
-        is None
+    if not jobs.owns_execution(
+        session,
+        execution.job_id,
+        epoch=execution.execution_epoch,
+        attempt=execution.attempt,
+        state=JobState.RUNNING,
+        for_update=True,
     ):
         raise AttemptSuperseded()
 
@@ -291,6 +292,9 @@ class DerivativeAttempt:
     source: ArtifactSource
     regenerated_at: datetime | None
     execution: JobExecution | None
+    # Another producer may use the same inspection to prove its input absent.
+    # Retain the generations already read under admission, never wall time.
+    other_generations: tuple[tuple[DerivativeKind, datetime], ...] = ()
 
 
 class AttemptSuperseded(Exception):
@@ -305,22 +309,70 @@ def attempt(
     execution: JobExecution | None = None,
 ) -> DerivativeAttempt:
     """Capture immutable publication authority immediately after ``begin``."""
+    regen = regenerations(session, definitions=[g.definition for g in groups_for(file)])
+    return _capture(file, row, regen, execution)
+
+
+def _capture(
+    file: File,
+    row: ArtifactDerivative,
+    generations: dict[DerivativeKind, datetime],
+    execution: JobExecution | None,
+) -> DerivativeAttempt:
     if (
         file.id is None
         or row.attempt_token is None
         or row.state is not DerivativeState.RUNNING
     ):
         raise ValueError("derivative_attempt_not_running")
-    regen = regenerations(session, definitions=[g.definition for g in groups_for(file)])
     return DerivativeAttempt(
         file.id,
         row.kind,
         row.recipe_version,
         row.attempt_token,
         ArtifactSource.of(file),
-        regen.get(row.kind),
+        generations.get(row.kind),
         execution,
+        tuple((kind, value) for kind, value in generations.items() if kind != row.kind),
     )
+
+
+def begin_group(
+    session: Session,
+    file: File,
+    definition: JobKind,
+    *,
+    now: datetime,
+    execution: JobExecution | None,
+) -> dict[DerivativeKind, DerivativeAttempt]:
+    """Claim the outputs still owed under the producer's admission lock.
+
+    The lock also serializes regeneration. The same generation that made an
+    output eligible must be the one its publication will check.
+
+    Replaying a Job after process death fences its stranded token, even while
+    that attempt still counts as recent.
+    """
+    assert file.id is not None
+    recipes = group(definition).recipes_for(file.file_type)
+    current = _rows_at(session, file, recipes)
+    regen = regenerations(session, definitions=[g.definition for g in groups_for(file)])
+    attempts = {}
+    for kind, recipe in recipes.items():
+        row = current.get(kind)
+        replay = (
+            execution is not None
+            and row is not None
+            and row.state is DerivativeState.RUNNING
+        )
+        if not replay and satisfied(row, now=now, regenerated_at=regen.get(kind)):
+            continue
+        if row is None:
+            row = ArtifactDerivative(file_id=file.id, kind=kind, recipe_version=recipe)
+        _start(session, row, now=now)
+        attempts[kind] = _capture(file, row, regen, execution)
+    session.flush()
+    return attempts
 
 
 def require_context(session: Session, attempt: DerivativeAttempt) -> File:
@@ -371,8 +423,9 @@ def claim_running(
     """Require current input authority and the exact RUNNING derivative token."""
     file = require_context(session, attempt)
     with session.no_autoflush:
-        changed = affected(
-            session,
+        # Return the row protected by the conditional write, including any
+        # changes since it was loaded in this session's identity map.
+        row = session.execute(
             update(ArtifactDerivative)
             .where(
                 col(ArtifactDerivative.file_id) == attempt.file_id,
@@ -382,19 +435,11 @@ def claim_running(
                 col(ArtifactDerivative.attempt_token) == attempt.token,
             )
             .values(attempt_token=attempt.token)
-            .execution_options(synchronize_session=False),
-        )
-        if changed != 1:
+            .returning(ArtifactDerivative)
+            .execution_options(synchronize_session=False, populate_existing=True)
+        ).scalar_one_or_none()
+        if row is None:
             raise AttemptSuperseded()
-        row = session.exec(
-            select(ArtifactDerivative)
-            .where(
-                ArtifactDerivative.file_id == attempt.file_id,
-                ArtifactDerivative.kind == attempt.kind,
-                ArtifactDerivative.recipe_version == attempt.recipe,
-            )
-            .execution_options(populate_existing=True)
-        ).one()
     return file, row
 
 
@@ -710,6 +755,9 @@ def read(
         for g in groups_for(file)
         for kind in g.kinds
     }
+    final_failures = {
+        kind: g.final_failures for g in groups_for(file) for kind in g.kinds
+    }
     reads: list[DerivativeRead] = []
     for kind, recipe in sorted(recipes_for(file).items()):
         row = current.get(kind)
@@ -751,7 +799,8 @@ def read(
                 failure_reason=row.failure_reason,
                 updated_at=row.updated_at,
                 retryable=enabled[kind]
-                and row.state in {DerivativeState.FAILED, DerivativeState.CANCELLED},
+                and row.state in {DerivativeState.FAILED, DerivativeState.CANCELLED}
+                and row.failure_reason not in final_failures[kind],
             )
         )
     return reads

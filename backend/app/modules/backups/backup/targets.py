@@ -5,19 +5,32 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-import app.modules.backups.backup.contracts as _contracts_module
-from app.core.config import _overlay, settings
+from app.core.config import overlay_snapshot, settings
 from app.core.logging import get_logger
 from app.db.models import (
     OwnedStorageObject,
 )
+from app.modules.backups.backup.archive_names import has_archive_prefix
+from app.modules.backups.backup.contracts import BackupOwnershipError
 
 logger = get_logger(__name__)
+
+_KEY_PREFIX = "printstash-backups/"
+
+_LEGACY_KEY_PREFIX = "nexus3d-backups/"
+
+_KEY_PREFIXES = (_KEY_PREFIX, _LEGACY_KEY_PREFIX)
+
+S3Configuration = tuple[str, str, str, str, str]
+
+
+class BackupConfigUnstableError(RuntimeError):
+    """Settings changed during a target snapshot; retry the next operation."""
 
 
 # ---------------------------------------------------------------------------
@@ -26,7 +39,23 @@ logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
-class _BackupS3Target:
+class BucketArchive:
+    """One object of the bucket that is named like an archive. Nothing is proven."""
+
+    key: str
+    name: str
+    prefix: str
+    namespace: str
+
+
+@dataclass(frozen=True)
+class BackupS3Target:
+    """The bucket one operation works on, with the client that reaches it.
+
+    An owned object is always addressed by its immutable identity, so no method
+    here can read an object that took the place of the recorded one.
+    """
+
     client: Any
     bucket: str
     signature: str
@@ -41,23 +70,91 @@ class _BackupS3Target:
             return None
         return s3_target(endpoint=self.endpoint, bucket=self.bucket)
 
+    @property
+    def namespace(self) -> str:
+        """The ledger namespace new archives are published under."""
+        return f"{self.bucket}/{_KEY_PREFIX}"
+
+    def namespace_for(self, key: str) -> str | None:
+        """The ledger namespace of an archive key, if it is one."""
+        prefix = s3_key_prefix(key)
+        return None if prefix is None else f"{self.bucket}/{prefix}"
+
+    def listed_archives(self) -> Iterator[BucketArchive]:
+        """List the bucket page by page, as the caller consumes it."""
+        paginator = self.client.get_paginator("list_objects_v2")
+        for prefix in _KEY_PREFIXES:
+            for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix):
+                for obj in page.get("Contents", []):
+                    key = str(obj.get("Key", ""))
+                    name = key.rsplit("/", 1)[-1]
+                    if has_archive_prefix(name):
+                        yield BucketArchive(
+                            key=key,
+                            name=name,
+                            prefix=prefix,
+                            namespace=f"{self.bucket}/{prefix}",
+                        )
+
+    def head_owned(self, row: OwnedStorageObject) -> dict:
+        return self.client.head_object(
+            **_s3_object_kwargs(bucket=self.bucket, key=row.key, row=row)
+        )
+
+    def get_owned(self, row: OwnedStorageObject) -> dict:
+        return self.client.get_object(
+            **_s3_object_kwargs(bucket=self.bucket, key=row.key, row=row)
+        )
+
+    def confirm_owned(self, row: OwnedStorageObject) -> None:
+        """Ask again, after a read, whether the object is still the recorded one."""
+        require_owned_identity(self.head_owned(row), row)
+
+    def holds(self, row: OwnedStorageObject) -> bool:
+        """Whether the bucket still has the exact archive this row accounts for.
+
+        An archive this product created also carries the row's creation token. An
+        adopted one never had a token.
+        """
+        head = self.head_owned(row)
+        return (
+            int(head.get("ContentLength", -1)) == row.size_bytes
+            and (not row.etag or str(head.get("ETag", "")) == row.etag)
+            and (not row.version_id or str(head.get("VersionId", "")) == row.version_id)
+            and (
+                row.object_kind == "backup-legacy"
+                or head.get("Metadata", {}).get("printstash-create-token") == row.token
+            )
+        )
+
+    def observe(self, key: str) -> dict:
+        """Read what is at a key now. It must have an identity to pin later reads."""
+        head = self.client.head_object(Bucket=self.bucket, Key=key)
+        _require_remote_identity(head)
+        return head
+
+    def confirm_observed(self, key: str, observed: dict) -> None:
+        """Require the object at a key to be the one an earlier response described."""
+        _assert_same_s3_identity(
+            self.client.head_object(
+                **_s3_identity_kwargs(bucket=self.bucket, key=key, response=observed)
+            ),
+            observed,
+        )
+
 
 _backup_s3: Any = None  # compatibility seam used by existing tests
 
-_backup_s3_target: _BackupS3Target | None = None
+_backup_s3_target: BackupS3Target | None = None
 
 _backup_s3_lock = threading.RLock()
 
 _backup_s3_last_signature: str | None = None
 
 
-def _backup_s3_config() -> tuple[str, str, str, str, str]:
-    # Runtime configuration is applied to ``_overlay`` in one ``dict.update``
-    # operation.  Snapshot that mapping once, rather than resolving five
-    # attributes independently: a concurrent admin update must yield either
-    # the old complete target or the new complete target, never a bucket from
-    # one credential set combined with a secret from another.
-    snapshot = dict(_overlay)
+def _backup_s3_config() -> S3Configuration:
+    """Read the five values from one snapshot, so none comes from another target."""
+    snapshot = overlay_snapshot()
     frozen = settings._frozen  # type: ignore[attr-defined]
 
     def value(name: str, default: str) -> str:
@@ -75,7 +172,7 @@ def _backup_s3_config() -> tuple[str, str, str, str, str]:
     )
 
 
-def _stable_backup_s3_config() -> tuple[str, str, str, str, str]:
+def s3_configuration() -> S3Configuration:
     """Read the complete target tuple atomically enough for env/admin flips.
 
     Runtime settings are ordinary attributes and an admin update changes more
@@ -88,11 +185,11 @@ def _stable_backup_s3_config() -> tuple[str, str, str, str, str]:
         if current == previous:
             return current
         previous = current
-    raise _contracts_module._BackupConfigUnstableError("backup_s3_config_changed")
+    raise BackupConfigUnstableError("backup_s3_config_changed")
 
 
 def _backup_s3_signature(
-    config: tuple[str, str, str, str, str] | None = None,
+    config: S3Configuration | None = None,
 ) -> str:
     """Return a non-secret fingerprint of the effective S3 target."""
     values = config or _backup_s3_config()
@@ -127,7 +224,7 @@ def _normalize_provider_endpoint(value: str) -> str:
     return urlunsplit((parsed.scheme.lower(), netloc, parsed.path.rstrip("/"), "", ""))
 
 
-def _backup_provider_ref(config: tuple[str, str, str, str, str]) -> str:
+def _backup_provider_ref(config: S3Configuration) -> str:
     _, endpoint, region, _, _ = config
     payload = {
         "backend": "backup-s3",
@@ -147,8 +244,8 @@ def _get_backup_s3() -> Any:
     global _backup_s3, _backup_s3_target, _backup_s3_last_signature
     with _backup_s3_lock:
         try:
-            config = _stable_backup_s3_config()
-        except _contracts_module._BackupConfigUnstableError:
+            config = s3_configuration()
+        except BackupConfigUnstableError:
             # Fail closed rather than constructing a client from a mixed
             # bucket/endpoint/credential tuple. A later operation retries.
             _backup_s3 = False
@@ -184,7 +281,7 @@ def _get_backup_s3() -> Any:
             if endpoint:
                 kwargs["endpoint_url"] = endpoint
             _backup_s3 = boto3.client(**kwargs)
-            _backup_s3_target = _BackupS3Target(
+            _backup_s3_target = BackupS3Target(
                 client=_backup_s3,
                 bucket=bucket,
                 signature=signature,
@@ -203,7 +300,7 @@ def _get_backup_s3() -> Any:
             return None
 
 
-def _get_backup_s3_target() -> _BackupS3Target | None:
+def configured_s3_target() -> BackupS3Target | None:
     """Capture client and bucket atomically for one backup operation."""
     with _backup_s3_lock:
         client = _get_backup_s3()
@@ -215,10 +312,10 @@ def _get_backup_s3_target() -> _BackupS3Target | None:
         # Tests and integrations replace _get_backup_s3 with a fake. Keep that
         # seam safe while still snapshotting the bucket for the operation.
         try:
-            config = _stable_backup_s3_config()
-        except _contracts_module._BackupConfigUnstableError:
+            config = s3_configuration()
+        except BackupConfigUnstableError:
             return None
-        return _BackupS3Target(
+        return BackupS3Target(
             client,
             config[0],
             _backup_s3_signature(config),
@@ -227,8 +324,19 @@ def _get_backup_s3_target() -> _BackupS3Target | None:
         )
 
 
-def _backup_s3_key(archive_name: str) -> str:
-    return f"{_contracts_module._BACKUP_S3_PREFIX}{archive_name}"
+def s3_target_for(selected: S3Configuration) -> BackupS3Target:
+    """The target a run selected, or a refusal if the settings moved on since."""
+    if s3_configuration() != selected:
+        raise RuntimeError("backup_target_changed")
+    target = configured_s3_target()
+    if target is None or target.signature != _backup_s3_signature(selected):
+        raise RuntimeError("backup_target_unavailable")
+    return target
+
+
+def s3_key(archive_name: str) -> str:
+    """Where the bucket keeps a new archive."""
+    return f"{_KEY_PREFIX}{archive_name}"
 
 
 def source_reference(
@@ -239,33 +347,12 @@ def source_reference(
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _s3_prefix_for_key(key: str) -> str | None:
-    for prefix in (
-        _contracts_module._BACKUP_S3_PREFIX,
-        _contracts_module._LEGACY_BACKUP_S3_PREFIX,
-    ):
+def s3_key_prefix(key: str) -> str | None:
+    """The reserved prefix an S3 key is under, or ``None`` when it is elsewhere."""
+    for prefix in _KEY_PREFIXES:
         if key.startswith(prefix):
             return prefix
     return None
-
-
-def _backup_id_from_archive_name(name: str) -> str:
-    if not name.endswith(".tar.gz"):
-        raise ValueError("backup_key_invalid")
-    stem = name.removesuffix(".tar.gz")
-    backup_id = stem.rsplit("-", 1)[-1]
-    if not backup_id:
-        raise ValueError("backup_key_invalid")
-    return backup_id
-
-
-def _is_direct_remote_backup_key(key: str, prefix: str) -> bool:
-    """Accept only a portable archive name directly under the reserved prefix."""
-    if not key or "\\" in key:
-        return False
-    path = PurePosixPath(key)
-    root = PurePosixPath(prefix.rstrip("/"))
-    return not path.is_absolute() and ".." not in path.parts and path.parent == root
 
 
 def _s3_object_kwargs(
@@ -288,34 +375,24 @@ def _s3_object_kwargs(
         # cannot be bound to an immutable locator can restore the wrong bytes.
         # Require a VersionId or conditional ETag for every remote operation,
         # not only DELETE.
-        raise _contracts_module.BackupOwnershipError(
-            "backup_remote_identity_unavailable"
-        )
+        raise BackupOwnershipError("backup_remote_identity_unavailable")
     return kwargs
 
 
-def _s3_head_owned(target: _BackupS3Target, row: OwnedStorageObject) -> dict:
-    return target.client.head_object(
-        **_s3_object_kwargs(bucket=target.bucket, key=row.key, row=row)
-    )
-
-
-def _s3_get_owned(target: _BackupS3Target, row: OwnedStorageObject) -> dict:
-    return target.client.get_object(
-        **_s3_object_kwargs(bucket=target.bucket, key=row.key, row=row)
-    )
-
-
-def _assert_s3_identity(
-    response: dict, *, size_bytes: int | None, etag: str | None, version_id: str | None
-) -> None:
+def require_owned_identity(response: dict, row: OwnedStorageObject) -> None:
     """Require a response to describe the exact object selected by the ledger."""
-    if size_bytes is not None and int(response.get("ContentLength", -1)) != size_bytes:
-        raise _contracts_module.BackupOwnershipError("backup_remote_size_changed")
-    if etag is not None and str(response.get("ETag", "")) != etag:
-        raise _contracts_module.BackupOwnershipError("backup_remote_etag_changed")
-    if version_id is not None and str(response.get("VersionId", "")) != version_id:
-        raise _contracts_module.BackupOwnershipError("backup_remote_version_changed")
+    if (
+        row.size_bytes is not None
+        and int(response.get("ContentLength", -1)) != row.size_bytes
+    ):
+        raise BackupOwnershipError("backup_remote_size_changed")
+    if row.etag is not None and str(response.get("ETag", "")) != row.etag:
+        raise BackupOwnershipError("backup_remote_etag_changed")
+    if (
+        row.version_id is not None
+        and str(response.get("VersionId", "")) != row.version_id
+    ):
+        raise BackupOwnershipError("backup_remote_version_changed")
 
 
 def _s3_identity_kwargs(*, bucket: str, key: str, response: dict) -> dict[str, str]:
@@ -326,7 +403,15 @@ def _s3_identity_kwargs(*, bucket: str, key: str, response: dict) -> dict[str, s
         return {"Bucket": bucket, "Key": key, "VersionId": str(version_id)}
     if etag:
         return {"Bucket": bucket, "Key": key, "IfMatch": str(etag)}
-    raise _contracts_module.BackupOwnershipError("backup_remote_identity_unavailable")
+    raise BackupOwnershipError("backup_remote_identity_unavailable")
+
+
+def require_unchanged_object(actual: dict, observed: dict) -> None:
+    """Require a download to be the object observed before it, whole."""
+    _require_remote_identity(actual)
+    if int(actual.get("ContentLength", -1)) != int(observed.get("ContentLength", -1)):
+        raise RuntimeError("backup_remote_changed")
+    _assert_same_s3_identity(actual, observed)
 
 
 def _assert_same_s3_identity(actual: dict, expected: dict) -> None:
@@ -334,9 +419,9 @@ def _assert_same_s3_identity(actual: dict, expected: dict) -> None:
     _require_remote_identity(expected)
     _require_remote_identity(actual)
     if actual.get("VersionId") != expected.get("VersionId"):
-        raise _contracts_module.BackupOwnershipError("backup_remote_version_changed")
+        raise BackupOwnershipError("backup_remote_version_changed")
     if actual.get("ETag") != expected.get("ETag"):
-        raise _contracts_module.BackupOwnershipError("backup_remote_etag_changed")
+        raise BackupOwnershipError("backup_remote_etag_changed")
 
 
 def _require_remote_identity(response: dict) -> None:
@@ -349,7 +434,7 @@ def configured_backup_storage_targets():
     from app.modules.backups.backup_destination import configured_destinations
 
     targets = []
-    legacy = _get_backup_s3_target()
+    legacy = configured_s3_target()
     if legacy is not None:
         targets.append(("backup", "S3 backup", legacy.storage_target))
     targets.extend(

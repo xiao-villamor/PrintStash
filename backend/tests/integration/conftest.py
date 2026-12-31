@@ -13,7 +13,7 @@ reach — another fixture, a `conftest.py`, a test with its own engine — and w
 in one is documented in `tests/factories/__init__.py`.
 
 Adding a table to the app means adding its builder in the same PR: see
-`.agents/skills/printstash/references/tests/fixtures.md`.
+`.agents/skills/create-tests/references/tests/fixtures.md`.
 """
 
 from __future__ import annotations
@@ -23,26 +23,38 @@ from functools import partial
 from typing import Any, Callable
 
 import pytest
+from printstash_core.printers import LastRun
 from sqlmodel import Session
 
+from app.modules.printing.printer_provider import MoonrakerProvider
 from tests import factories
 from tests._guards import block_real_network  # noqa: F401 — autouse
+from tests.factories.credentials import build_printer_camera
 from tests.factories.protocols import (
     AGcodeArtifact,
     APrinterWithAQueue,
+    GrantCameraRole,
     GrantRole,
     HeadersFor,
+    MakeApiKey,
     MakeArtifactLink,
     MakeCapture,
     MakeCaptureSlot,
     MakeCollection,
+    MakeCollectionShareLink,
     MakeCover,
+    MakeCoverLease,
     MakeDerivative,
     MakeDerivativeGroupRegeneration,
     MakeDerivativeRegeneration,
+    MakeDiscoveredPrinter,
     MakeDocument,
     MakeEmbeddingSpace,
     MakeExternalLibrary,
+    MakeFailureAlert,
+    MakeFailureDetector,
+    MakeFailureSettings,
+    MakeFailureWatch,
     MakeFilamentProfile,
     MakeFile,
     MakeGeometryFingerprint,
@@ -64,14 +76,22 @@ from tests.factories.protocols import (
     MakeMultipartModelStar,
     MakeMultipartPart,
     MakeNotificationDelivery,
+    MakeOctoPrintKeyRequest,
     MakeOwnedStorageObject,
     MakePassageVector,
     MakePrinter,
+    MakePrinterBedLabel,
+    MakePrinterCamera,
+    MakePrinterDispatchGrant,
     MakePrinterFile,
     MakePrinterMaintenanceLog,
     MakePrinterMaintenanceWindow,
     MakePrinterProfile,
     MakePrintJob,
+    MakePrintPhoto,
+    MakePrintRequest,
+    MakePrintRequestJob,
+    MakePrintReview,
     MakeProvenanceSource,
     MakeSearchDependency,
     MakeSearchExpansion,
@@ -89,10 +109,15 @@ from tests.factories.protocols import (
     MakeSimilarityDecision,
     MakeSimilarityObservation,
     MakeSimilarityRun,
+    MakeSourceArchive,
     MakeStorageConnection,
     MakeStoragePublicationLocator,
     MakeSubjectCaption,
     MakeSystemConfig,
+    MakeTelegramBot,
+    MakeTelegramButton,
+    MakeTelegramChat,
+    MakeTelegramPairing,
     MakeUser,
     MakeUserSearchPreferences,
     MakeVaultGeneration,
@@ -130,6 +155,12 @@ def make_user(db_session: Session) -> MakeUser:
     any endpoint's contract, so every access-control row needs one of these.
     """
     return _bound(factories.build_user, db_session)
+
+
+@pytest.fixture
+def make_api_key(db_session: Session) -> MakeApiKey:
+    """A key and the secret a client sends with it."""
+    return _bound(factories.build_api_key, db_session)
 
 
 @pytest.fixture
@@ -258,6 +289,30 @@ def make_printer(db_session: Session) -> MakePrinter:
 
 
 @pytest.fixture
+def make_printer_dispatch_grant(db_session: Session) -> MakePrinterDispatchGrant:
+    """Permission to send to a printer at the connection it has now."""
+    return _bound(factories.build_printer_dispatch_grant, db_session)
+
+
+@pytest.fixture
+def make_discovered_printer(db_session: Session) -> MakeDiscoveredPrinter:
+    """A printer found on the network that nobody has added."""
+    return _bound(factories.build_discovered_printer, db_session)
+
+
+@pytest.fixture
+def make_printer_bed_label(db_session: Session) -> MakePrinterBedLabel:
+    """The label that works on a printer."""
+    return _bound(factories.build_printer_bed_label, db_session)
+
+
+@pytest.fixture
+def make_octoprint_key_request(db_session: Session) -> MakeOctoPrintKeyRequest:
+    """A key somebody asked OctoPrint for while adding a printer."""
+    return _bound(factories.build_octoprint_key_request, db_session)
+
+
+@pytest.fixture
 def make_printer_file(db_session: Session) -> MakePrinterFile:
     """A file the printer reports having on its own storage."""
     return _bound(factories.build_printer_file, db_session)
@@ -267,6 +322,54 @@ def make_printer_file(db_session: Session) -> MakePrinterFile:
 def make_print_job(db_session: Session) -> MakePrintJob:
     """A print job for an artifact; its model is derived from the artifact."""
     return _bound(factories.build_print_job, db_session)
+
+
+@pytest.fixture
+def make_failure_detector(db_session: Session) -> MakeFailureDetector:
+    """The vault's failure detector, at an address that does not resolve."""
+    return _bound(factories.build_failure_detector, db_session)
+
+
+@pytest.fixture
+def make_failure_settings(db_session: Session) -> MakeFailureSettings:
+    """The failure-alert switch of a printer."""
+    return _bound(factories.build_failure_settings, db_session)
+
+
+@pytest.fixture
+def make_failure_watch(db_session: Session) -> MakeFailureWatch:
+    """What has been seen so far of one watched print."""
+    return _bound(factories.build_failure_watch, db_session)
+
+
+@pytest.fixture
+def make_failure_alert(db_session: Session) -> MakeFailureAlert:
+    """An open alert about a print."""
+    return _bound(factories.build_failure_alert, db_session)
+
+
+@pytest.fixture
+def make_print_photo(db_session: Session) -> MakePrintPhoto:
+    """The record of one camera photo of an attempt, without its bytes."""
+    return _bound(factories.build_print_photo, db_session)
+
+
+@pytest.fixture
+def make_print_review(db_session: Session) -> MakePrintReview:
+    """What a person said about a completed print."""
+    return _bound(factories.build_print_review, db_session)
+
+
+@pytest.fixture
+def make_printer_camera(db_session: Session) -> MakePrinterCamera:
+    """An enabled camera on a printer."""
+    return _bound(build_printer_camera, db_session)
+
+
+@pytest.fixture
+def grant_camera_role(db_session: Session) -> GrantCameraRole:
+    """Let a user see a printer's camera — separate from any printer role."""
+    return _bound(factories.grant_camera_role, db_session)
 
 
 # --------------------------------------------------------------------------- #
@@ -296,6 +399,12 @@ def make_artifact_link(db_session: Session) -> MakeArtifactLink:
 def make_cover(db_session: Session) -> MakeCover:
     """A source's cover row, without publishing its bytes."""
     return _bound(factories.build_cover, db_session)
+
+
+@pytest.fixture
+def make_cover_lease(db_session: Session) -> MakeCoverLease:
+    """The lease of a cover an earlier release never finished publishing."""
+    return _bound(factories.build_cover_lease, db_session)
 
 
 # --------------------------------------------------------------------------- #
@@ -333,6 +442,12 @@ def make_external_library(db_session: Session) -> MakeExternalLibrary:
 
 
 @pytest.fixture
+def make_source_archive(db_session: Session) -> MakeSourceArchive:
+    """An archive a scan listed; no *collection* files it at the root."""
+    return _bound(factories.build_source_archive, db_session)
+
+
+@pytest.fixture
 def make_document(db_session: Session) -> MakeDocument:
     """A document; the builder fills the field set matching its `kind`."""
     return _bound(factories.build_document, db_session)
@@ -350,6 +465,12 @@ def make_storage_publication_locator(
 def make_owned_storage_object(db_session: Session) -> MakeOwnedStorageObject:
     """An ownership ledger row with an explicit proof state and identity."""
     return _bound(factories.build_owned_storage_object, db_session)
+
+
+@pytest.fixture
+def make_blocked_backup_deletion(db_session: Session) -> Any:
+    """A remote backup deletion an earlier release stopped by mistake."""
+    return _bound(factories.build_blocked_backup_deletion, db_session)
 
 
 @pytest.fixture
@@ -454,6 +575,22 @@ def make_share_link(db_session: Session) -> MakeShareLink:
 
 
 @pytest.fixture
+def make_collection_share_link(db_session: Session) -> MakeCollectionShareLink:
+    """A public Collection link. Give the user whose view it shows."""
+    return _bound(factories.build_collection_share_link, db_session)
+
+
+@pytest.fixture
+def make_print_request(db_session: Session) -> MakePrintRequest:
+    return _bound(factories.build_print_request, db_session)
+
+
+@pytest.fixture
+def make_print_request_job(db_session: Session) -> MakePrintRequestJob:
+    return _bound(factories.build_print_request_job, db_session)
+
+
+@pytest.fixture
 def make_printer_profile(db_session: Session) -> MakePrinterProfile:
     return _bound(factories.build_printer_profile, db_session)
 
@@ -522,6 +659,7 @@ __all__ = [
     "MakeCaptureSlot",
     "MakeCollection",
     "MakeCover",
+    "MakeCoverLease",
     "MakeDocument",
     "MakeExternalLibrary",
     "MakeFile",
@@ -533,10 +671,27 @@ __all__ = [
     "MakeMultipartModelStar",
     "MakeOwnedStorageObject",
     "MakeStoragePublicationLocator",
+    "GrantCameraRole",
     "MakePrintJob",
+    "MakePrintPhoto",
+    "MakePrintReview",
+    "MakeFailureAlert",
+    "MakeFailureDetector",
+    "MakeFailureSettings",
+    "MakeFailureWatch",
+    "MakeTelegramBot",
+    "MakeTelegramButton",
+    "MakeTelegramChat",
+    "MakeTelegramPairing",
+    "MakePrinterCamera",
     "MakePrinter",
+    "MakePrinterDispatchGrant",
+    "MakeDiscoveredPrinter",
     "MakePrinterFile",
     "MakeProvenanceSource",
+    "MakeCollectionShareLink",
+    "MakePrintRequest",
+    "MakePrintRequestJob",
     "MakeShareLink",
     "MakeSystemConfig",
     "MakeStorageConnection",
@@ -569,6 +724,7 @@ __all__ = [
     "make_capture_slot",
     "make_collection",
     "make_cover",
+    "make_cover_lease",
     "make_document",
     "make_external_library",
     "make_file",
@@ -584,8 +740,20 @@ __all__ = [
     "make_notification_channel",
     "make_owned_storage_object",
     "make_storage_publication_locator",
+    "grant_camera_role",
+    "make_failure_alert",
+    "make_failure_detector",
+    "make_failure_settings",
+    "make_failure_watch",
+    "make_telegram_bot",
+    "make_telegram_button",
+    "make_telegram_chat",
+    "make_telegram_pairing",
     "make_print_job",
+    "make_print_photo",
+    "make_printer_camera",
     "make_printer",
+    "make_printer_dispatch_grant",
     "make_printer_file",
     "make_provenance_source",
     "make_share_link",
@@ -828,3 +996,77 @@ def make_printer_maintenance_log(db_session: Session) -> MakePrinterMaintenanceL
 @pytest.fixture
 def make_notification_delivery(db_session: Session) -> MakeNotificationDelivery:
     return _bound(factories.build_notification_delivery, db_session)
+
+
+@pytest.fixture
+def make_telegram_bot(db_session: Session) -> MakeTelegramBot:
+    """The vault's Telegram bot."""
+    return _bound(factories.build_telegram_bot, db_session)
+
+
+@pytest.fixture
+def make_telegram_chat(db_session: Session) -> MakeTelegramChat:
+    """A linked chat with its channel: somebody's private one, or a group."""
+    return _bound(factories.build_telegram_chat, db_session)
+
+
+@pytest.fixture
+def make_telegram_button(db_session: Session) -> MakeTelegramButton:
+    """A button on a message of the bot."""
+    return _bound(factories.build_telegram_button, db_session)
+
+
+@pytest.fixture
+def make_telegram_pairing(db_session: Session) -> MakeTelegramPairing:
+    """An unused invitation to link a chat."""
+    return _bound(factories.build_telegram_pairing, db_session)
+
+
+def _drop_planner_statistics(session: Session) -> None:
+    """Delete the statistics and make the connection read its schema again.
+
+    ``ANALYZE sqlite_schema`` is not enough: older releases, 3.46 for one, forget
+    the index statistics but keep the row count they estimated for each table.
+    """
+    connection = session.connection()
+    if connection.exec_driver_sql(
+        "SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'"
+    ).first():
+        connection.exec_driver_sql("DELETE FROM sqlite_stat1")
+        session.commit()
+        session.connection().exec_driver_sql("PRAGMA writable_schema=RESET")
+    session.commit()
+
+
+@pytest.fixture
+def no_planner_statistics(db_session: Session) -> Iterator[None]:
+    """Start from an installed vault's planner, which has no statistics.
+
+    Other tests ANALYZE the shared database and the per-test wipe keeps
+    ``sqlite_stat1``, so their estimates for empty tables would pick this plan.
+    """
+    _drop_planner_statistics(db_session)
+    yield
+    _drop_planner_statistics(db_session)
+
+
+@pytest.fixture
+def bound_similarity() -> Iterator[None]:
+    """Let library filters see Similar Models, as the composed application does."""
+    from app.modules.library.model_views import extensions
+    from app.modules.similarity import projections
+
+    previous = extensions._annotations
+    extensions.bind_annotations(projections)
+    yield
+    extensions.bind_annotations(previous)
+
+
+@pytest.fixture
+def moonraker_that_has_not_printed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer the question asked before each start, as a new printer would."""
+
+    async def last_run(_provider: MoonrakerProvider) -> LastRun:
+        return LastRun(state="standby", filename=None, history_empty=True)
+
+    monkeypatch.setattr(MoonrakerProvider, "last_run", last_run)

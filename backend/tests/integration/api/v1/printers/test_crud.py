@@ -13,14 +13,22 @@ someone tries to print.
 
 from __future__ import annotations
 
+import asyncio
+
+import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlmodel import Session
 
 from app.db.models import (
+    PrinterProvider,
     PrinterStatus,
 )
-from tests.factories import build_printer
+from app.db.transactions import begin_write
+from tests._statements import StatementLog
+from tests.factories import build_printer, build_printer_profile
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +41,26 @@ def _use_threaded_db(threaded_hub_db: None) -> None:
 
 
 class TestListPrinters:
+    def test_breaks_name_ties_by_printer_id(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        sql_statements: StatementLog,
+    ):
+        build_printer(db_session, "Delta", id=9)
+        build_printer(db_session, "Delta", id=3)
+        build_printer(db_session, "Alpha", id=7)
+        with sql_statements.recording():
+            response = client.get("/api/v1/printers", headers=auth_headers)
+
+        assert response.status_code == 200
+        assert [printer["id"] for printer in response.json()] == [7, 3, 9]
+        assert any(
+            "ORDER BY printers.name, printers.id" in stmt.sql
+            for stmt in sql_statements.statements
+        )
+
     def test_list_empty(self, client: TestClient, auth_headers):
         resp = client.get("/api/v1/printers", headers=auth_headers)
         assert resp.status_code == 200
@@ -191,6 +219,20 @@ class TestUpdatePrinter:
             headers=auth_headers,
         )
         assert resp.status_code == 404
+
+    def test_a_printer_saved_with_a_wrong_model_shows_the_right_one(
+        self, client: TestClient, auth_headers, db_session: Session
+    ):
+        p = build_printer(
+            db_session,
+            provider=PrinterProvider.BAMBU_LAN,
+            bambu_serial="00M00A000000000",
+            detected_model="Bambu Lab P1P",
+        )
+
+        resp = client.get(f"/api/v1/printers/{p.id}", headers=auth_headers)
+
+        assert resp.json()["detected_model"] == "Bambu Lab X1 Carbon"
 
     def test_update_manual_model_name_overrides_display(
         self, client: TestClient, auth_headers, db_session: Session
@@ -398,6 +440,45 @@ class TestDeletePrinter:
         resp = client.delete("/api/v1/printers/99999", headers=auth_headers)
         assert resp.status_code == 404
 
+    @pytest.mark.asyncio
+    async def test_delete_allows_a_contending_sqlite_writer_to_finish(
+        self, app: FastAPI, auth_headers: dict[str, str], db_session: Session
+    ):
+        printer = build_printer(db_session)
+        path = f"/api/v1/printers/{printer.id}"
+        engine = db_session.get_bind()
+        loop = asyncio.get_running_loop()
+        delete_started_writing = asyncio.Event()
+
+        def watch_write(_connection, cursor, statement, _parameters, _context, _many):
+            if statement == "BEGIN IMMEDIATE" or statement.startswith(
+                "UPDATE printers SET"
+            ):
+                cursor.execute("PRAGMA busy_timeout=3000")
+                loop.call_soon_threadsafe(delete_started_writing.set)
+
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            with Session(engine) as writer:
+                begin_write(writer, immediate=True)
+                event.listen(engine, "before_cursor_execute", watch_write)
+                try:
+                    request = asyncio.create_task(
+                        client.delete(path, headers=auth_headers)
+                    )
+                    try:
+                        await asyncio.wait_for(delete_started_writing.wait(), timeout=5)
+                    finally:
+                        writer.rollback()
+                    response = await request
+                finally:
+                    event.remove(engine, "before_cursor_execute", watch_write)
+
+            assert response.status_code == 204, response.text
+            assert (await client.get(path, headers=auth_headers)).status_code == 404
+
 
 class TestGroupFilter:
     def test_filter_by_group(
@@ -453,3 +534,51 @@ class TestGroupFilter:
         )
         assert resp.status_code == 200
         assert resp.json()["group"] == "workshop"
+
+
+class TestPrinterCostProfile:
+    def test_saves_the_cost_profile_on_a_connected_printer(
+        self, client, auth_headers, db_session
+    ):
+        profile = build_printer_profile(db_session)
+        printer = build_printer(db_session)
+        url = f"/api/v1/printers/{printer.id}"
+        response = client.patch(
+            url, headers=auth_headers, json={"cost_profile_id": profile.id}
+        )
+        assert response.status_code == 200, response.text
+        assert (
+            client.get(url, headers=auth_headers).json()["cost_profile_id"]
+            == profile.id
+        )
+
+    def test_clears_cost_profile_assignment(self, client, auth_headers, db_session):
+        profile = build_printer_profile(db_session)
+        printer = build_printer(db_session, cost_profile_id=profile.id)
+        url = f"/api/v1/printers/{printer.id}"
+        response = client.patch(
+            url, headers=auth_headers, json={"cost_profile_id": None}
+        )
+        assert response.status_code == 200, response.text
+        assert client.get(url, headers=auth_headers).json()["cost_profile_id"] is None
+
+    def test_rejects_a_missing_cost_profile(self, client, auth_headers, db_session):
+        printer = build_printer(db_session)
+        response = client.patch(
+            f"/api/v1/printers/{printer.id}",
+            headers=auth_headers,
+            json={"cost_profile_id": 12354},
+        )
+        assert response.status_code == 404, response.text
+
+    def test_deleting_a_profile_unlinks_its_printers(
+        self, client, auth_headers, db_session
+    ):
+        profile = build_printer_profile(db_session)
+        printer = build_printer(db_session, cost_profile_id=profile.id)
+        response = client.delete(
+            f"/api/v1/printer-profiles/{profile.id}", headers=auth_headers
+        )
+        assert response.status_code == 204, response.text
+        db_session.refresh(printer)
+        assert printer.cost_profile_id is None

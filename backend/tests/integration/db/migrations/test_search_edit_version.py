@@ -12,6 +12,7 @@ from app.db.migrate import _alembic_config, run_migrations
 from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database
 from tests.factories import build_system_config
+from tests.factories.migration_rows import orm_writable
 
 PREVIOUS = "09232f601ed9"
 REVISION = "0a76fbca8438"
@@ -30,10 +31,15 @@ def legacy_search_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
         else f"sqlite:///{tmp_path / 'search-edit.sqlite'}"
     )
     # Fresh schema then downgrade also handles the historical PostgreSQL FK cycle.
-    run_migrations(url)
+    config = _alembic_config(url)
+    if request.param == "postgresql":
+        run_migrations(url)
+        command.downgrade(config, PREVIOUS)
+    else:
+        command.upgrade(config, PREVIOUS)
     engine = create_engine(normalize_database_url(url))
     try:
-        with Session(engine) as session:
+        with orm_writable(engine), Session(engine) as session:
             build_system_config(
                 session,
                 currency="EUR",
@@ -41,7 +47,6 @@ def legacy_search_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
             )
     finally:
         engine.dispose()
-    command.downgrade(_alembic_config(url), PREVIOUS)
     return url
 
 

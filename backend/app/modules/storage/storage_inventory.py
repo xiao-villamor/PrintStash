@@ -10,16 +10,19 @@ import json
 import os
 import threading
 import time
+from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import median
 
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func
+from sqlalchemy import ColumnElement, Row, case, func
 from sqlalchemy import select as sa_select
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     SENTINEL_FILE_HASH,
@@ -41,14 +44,16 @@ from app.db.models import (
     VaultAuditRun,
     VaultAuditRunState,
 )
-from app.db.scopes import live
-from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.db.scopes import live, trashed
+from app.modules.identity.rbac import accessible_live_model_ids_stmt
 from app.modules.storage.capacity import CapacityResource
 from app.modules.storage.capacity_policy import CapacityPolicy
 from app.modules.storage.storage_backend.contracts import StorageCollisionError
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import provider_ref_for_backend
 from app.modules.storage.storage_utils import ownership_snapshot
+
+logger = get_logger(__name__)
 
 
 class InventoryBucket(BaseModel):
@@ -201,7 +206,7 @@ def _latest_audit_observation(session: Session) -> AuditObservation | None:
     run = session.exec(
         select(VaultAuditRun)
         .where(VaultAuditRun.state == VaultAuditRunState.COMPLETED)
-        .order_by(col(VaultAuditRun.finished_at).desc())
+        .order_by(col(VaultAuditRun.finished_at).desc(), col(VaultAuditRun.id).desc())
         .limit(1)
     ).first()
     if run is None or run.id is None or run.finished_at is None:
@@ -233,25 +238,47 @@ def capacity_activity(session: Session) -> CapacityActivity:
     active = []
     for row in session.exec(
         select(CapacityReservation)
-        .order_by(col(CapacityReservation.created_at).desc())
+        .order_by(
+            col(CapacityReservation.created_at).desc(),
+            col(CapacityReservation.operation_id).desc(),
+        )
         .limit(100)
     ):
+        evidence = {
+            "operation_kind": _safe_operation_kind(row.operation_id),
+            "created_at": ensure_utc(row.created_at).isoformat(),
+            "expires_at": ensure_utc(row.expires_at).isoformat(),
+        }
         try:
             resources = [
                 CapacityResource(**item) for item in json.loads(row.resources_json)
             ]
             identity = json.loads(row.owner_identity_json or "{}")
-        except TypeError, ValueError:
-            resources = []
-            identity = {}
+            durable = identity.get("lifetime") == "workflow"
+        except TypeError, ValueError, AttributeError:
+            # Admission decodes strictly and fails closed; this operator view
+            # names the damaged row instead of reporting it as zero bytes.
+            logger.error(
+                "capacity reservation %s has unreadable evidence",
+                _safe_operation_kind(row.operation_id),
+            )
+            active.append(
+                {
+                    **evidence,
+                    "unreadable": True,
+                    "required_bytes": None,
+                    "roles": [],
+                    "durable": None,
+                }
+            )
+            continue
         active.append(
             {
-                "operation_kind": _safe_operation_kind(row.operation_id),
+                **evidence,
+                "unreadable": False,
                 "required_bytes": sum(item.required_bytes for item in resources),
                 "roles": sorted({item.role for item in resources})[:8],
-                "durable": identity.get("lifetime") == "workflow",
-                "created_at": ensure_utc(row.created_at).isoformat(),
-                "expires_at": ensure_utc(row.expires_at).isoformat(),
+                "durable": durable,
             }
         )
     denials = [
@@ -267,7 +294,10 @@ def capacity_activity(session: Session) -> CapacityActivity:
         for row in session.exec(
             select(CapacityAdmissionEvent)
             .where(CapacityAdmissionEvent.decision == "deny")
-            .order_by(col(CapacityAdmissionEvent.occurred_at).desc())
+            .order_by(
+                col(CapacityAdmissionEvent.occurred_at).desc(),
+                col(CapacityAdmissionEvent.id).desc(),
+            )
             .limit(25)
         )
     ]
@@ -297,7 +327,7 @@ def cleanup_opportunities(session: Session) -> list[dict]:
             )
             .join(File, col(File.model_id) == col(Model.id))
             .where(
-                col(Model.deleted_at).is_not(None),
+                trashed(Model),
                 Model.deleted_at <= trash_cutoff,  # pyright: ignore[reportOptionalOperand]
             )
         ).one()
@@ -457,6 +487,22 @@ def _locations(
     return locations
 
 
+def _size_evidence(
+    session: Session,
+    ledger: type[OwnedStorageObject] | type[StorageDeleteIntent],
+    current: ColumnElement[bool],
+) -> Sequence[Row[tuple[str | None, str, str, int | None, str]]]:
+    return session.execute(
+        sa_select(
+            col(ledger.provider_ref),
+            col(ledger.namespace),
+            col(ledger.key),
+            col(ledger.size_bytes),
+            col(ledger.object_kind),
+        ).where(current)
+    ).all()
+
+
 def inventory(
     session: Session,
     *,
@@ -494,50 +540,54 @@ def inventory(
     snapshot = ownership_snapshot(session, discover=False)
     objects: dict[tuple[str, str, str], int | None] = {}
     current_provider = provider_ref_for_backend(backend)
-    receipts = list(
-        session.exec(
-            select(OwnedStorageObject).where(
-                OwnedStorageObject.state != StorageObjectState.RETIRING
-            )
-        )
-    )
-    pending_deletions = list(
-        session.exec(
-            select(StorageDeleteIntent).where(StorageDeleteIntent.status != "completed")
-        )
-    )
-    owned_evidence = [*receipts, *pending_deletions]
+    owned_evidence = [
+        *_size_evidence(
+            session,
+            OwnedStorageObject,
+            col(OwnedStorageObject.state) != StorageObjectState.RETIRING,
+        ),
+        *_size_evidence(
+            session, StorageDeleteIntent, col(StorageDeleteIntent.status) != "completed"
+        ),
+    ]
     receipt_sizes = {
         (row.provider_ref or "legacy", row.namespace, row.key): row.size_bytes
         for row in owned_evidence
     }
+    namespace_for = backend.namespace_resolver()
+    provider_refs: dict[str, str] = {}
+    owned_counts: Counter[str] = Counter()
+    owned_bytes: Counter[str] = Counter()
     for blob in snapshot.primary + snapshot.derived + snapshot.embedded:
         try:
-            namespace = backend.namespace_for(blob.key)
+            namespace = namespace_for(blob.key)
         except StorageCollisionError:
             # A legacy invalid locator is evidence of an unknown object, not
             # authority to stat or claim bytes outside the managed roots.
             objects[(current_provider, "unresolved", blob.key)] = None
             continue
-        identity = (
-            provider_ref_for_backend(backend, namespace=namespace),
-            namespace,
-            blob.key,
-        )
+        if namespace not in provider_refs:
+            provider_refs[namespace] = provider_ref_for_backend(
+                backend, namespace=namespace
+            )
+        identity = (provider_refs[namespace], namespace, blob.key)
         known_size = blob.expected_size
         if known_size is None:
             known_size = receipt_sizes.get(identity)
         if identity not in objects or objects[identity] is None:
             objects[identity] = known_size
         if blob.resource_type != "file":
-            buckets.append(
-                InventoryBucket(
-                    category=blob.resource_type,
-                    lifecycle="owned",
-                    count=1,
-                    logical_bytes=known_size or 0,
-                )
-            )
+            owned_counts[blob.resource_type] += 1
+            owned_bytes[blob.resource_type] += known_size or 0
+    buckets.extend(
+        InventoryBucket(
+            category=category,
+            lifecycle="owned",
+            count=count,
+            logical_bytes=owned_bytes[category],
+        )
+        for category, count in owned_counts.items()
+    )
     backup_bytes = 0
     backup_count = 0
     for row in owned_evidence:
@@ -584,7 +634,10 @@ def inventory(
     latest = session.exec(
         select(StorageInventorySample)
         .where(col(StorageInventorySample.target_ref) == target_ref)
-        .order_by(col(StorageInventorySample.sampled_at).desc())
+        .order_by(
+            col(StorageInventorySample.sampled_at).desc(),
+            col(StorageInventorySample.id).desc(),
+        )
         .limit(1)
     ).first()
     provider_capacity = _stored_provider_capacity(latest)
@@ -757,22 +810,24 @@ def history(session: Session, target_ref: str) -> list[dict]:
     rows = session.exec(
         select(StorageInventorySample)
         .where(col(StorageInventorySample.target_ref) == target_ref)
-        .order_by(col(StorageInventorySample.sampled_at).desc())
+        .order_by(
+            col(StorageInventorySample.sampled_at).desc(),
+            col(StorageInventorySample.id).desc(),
+        )
         .limit(24 * 14 + 366)
     )
     result = []
     for row in rows:
-        categories = {
-            "live_originals": row.owned_bytes,
-            "trash": 0,
-            "derived_cache": 0,
-            "backups": 0,
-        }
+        # Categories come only from the sample's evidence; a damaged sample
+        # keeps its owned total and reports no breakdown rather than a guess.
+        categories: dict[str, int] | None
         try:
             evidence = StorageInventory.model_validate_json(row.evidence_json)
+        except ValueError:
+            logger.error("storage inventory sample %s has unreadable evidence", row.id)
+            categories = None
+        else:
             categories = _history_categories(evidence)
-        except TypeError, ValueError:
-            pass
         result.append(
             {
                 "sampled_at": ensure_utc(row.sampled_at).isoformat(),
@@ -858,31 +913,6 @@ def logical_drilldown(
         {"model_id": identity, "name": name, "logical_bytes": size}
         for identity, name, size in rows
     ]
-
-
-def cleanup_expired_staging(session: Session, actor: User) -> dict:
-    """Explicit cleanup delegates receipt validation to the existing owner."""
-    from app.modules.administration import audit
-    from app.modules.ingestion.staging_cleanup import prune_expired
-    from app.modules.storage.capacity_observability import record_cleanup
-
-    try:
-        removed, unlinked = prune_expired(session, backend=get_backend())
-    except Exception:
-        record_cleanup("staging", "error")
-        raise
-    session.commit()
-    audit.record(
-        session,
-        action="storage.cleanup_expired_staging",
-        resource_type="storage",
-        actor_id=actor.id,
-        diff={"leases_removed": removed, "files_removed": unlinked},
-    )
-    current = inventory(session)
-    record_sample(session, current)
-    record_cleanup("staging", "success")
-    return {"leases_removed": removed, "files_removed": unlinked, "inventory": current}
 
 
 def cleanup_derived_cache(session: Session, actor: User) -> dict:

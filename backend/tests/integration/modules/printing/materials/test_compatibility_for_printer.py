@@ -22,9 +22,16 @@ case- and whitespace-insensitive, because " pla " out of a slicer comment and
 from __future__ import annotations
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from app.db.models import File, MaterialSource, Printer, PrinterStatus, User
+from app.db.models import (
+    File,
+    MaterialSource,
+    Printer,
+    PrinterStatus,
+    PrinterTool,
+    User,
+)
 from app.modules.printing import materials
 from app.schemas.materials import (
     ManualMaterialStateUpdate,
@@ -36,9 +43,11 @@ from tests.factories import (
     build_material_requirement,
     build_material_slot,
     build_metadata,
+    build_model,
     build_printer,
     build_printer_tool,
 )
+from tests.factories.printable import build_free_printer, build_printable
 from tests.integration.modules.printing.materials.conftest import (
     load_manual_state,
     requiring,
@@ -80,7 +89,35 @@ def declare_feeds(
     )
 
 
+_STATIONS = [
+    (MaterialSource.QIDI_BOX, "qidi_box:0:1"),
+    (MaterialSource.CREALITY_CFS, "creality_cfs:1:A"),
+    (MaterialSource.SNAPMAKER_U1, "snapmaker_u1:0:1"),
+    (MaterialSource.HAPPY_HARE, "happy_hare:0:0"),
+    (MaterialSource.MOONRAKER_LANES, "moonraker_lanes:0:0"),
+    (MaterialSource.FLASHFORGE_STATION, "flashforge_station:0:1"),
+    (MaterialSource.ELEGOO_CANVAS, "elegoo_canvas:0:1"),
+]
+
+
 class TestCompatibilityForPrinter:
+    def test_compatibility_leaves_an_unconfigured_printer_unknown(
+        self, db_session: Session, printer: Printer, pla_artifact: File
+    ) -> None:
+        printer_id = int(printer.id)
+        result = materials.compatibility_for_printer(
+            db_session, int(pla_artifact.id), printer_id
+        )
+
+        assert result.verdict == "unknown"
+        assert result.reasons == ("printer_material_unknown",)
+        assert (
+            db_session.exec(
+                select(PrinterTool).where(PrinterTool.printer_id == printer_id)
+            ).all()
+            == []
+        )
+
     def test_reports_a_fully_matching_printer_as_compatible(
         self,
         db_session: Session,
@@ -206,30 +243,141 @@ class TestCompatibilityForPrinter:
         # stale reading is unproven rather than wrong.
         assert result.verdict == "unknown"
 
-    def test_reports_a_tracked_spool_it_cannot_resolve_as_unknown(
+    @pytest.mark.parametrize(
+        ("loaded", "verdict"), [("PLA", "compatible"), ("ABS", "mismatch")]
+    )
+    def test_qidi_box_occupancy_leaves_the_operators_feed_decisive(
+        self,
+        db_session: Session,
+        printer: Printer,
+        operator: User,
+        pla_artifact: File,
+        loaded: str,
+        verdict: str,
+    ) -> None:
+        load_manual_state(db_session, printer, operator, material=loaded)
+        for position in (1, 2):
+            build_material_slot(
+                db_session,
+                printer,
+                source=MaterialSource.QIDI_BOX,
+                slot_key=f"qidi_box:0:{position}",
+                material_type=None,
+                spool_id=40 + position,
+            )
+
+        result = materials.compatibility_for_printer(
+            db_session, int(pla_artifact.id), int(printer.id)
+        )
+
+        # The Box proves a spool is present, not what it holds.
+        assert result.verdict == verdict
+
+    def test_qidi_box_occupancy_alone_leaves_material_unknown(
         self, db_session: Session, printer: Printer, pla_artifact: File
     ) -> None:
-        build_printer_tool(
-            db_session, printer, source=MaterialSource.MOONRAKER_SPOOLMAN
-        )
         build_material_slot(
             db_session,
             printer,
-            label="Moonraker active spool",
-            source=MaterialSource.MOONRAKER_SPOOLMAN,
+            source=MaterialSource.QIDI_BOX,
+            slot_key="qidi_box:0:1",
             material_type=None,
-            spool_id=42,
         )
 
         result = materials.compatibility_for_printer(
             db_session, int(pla_artifact.id), int(printer.id)
         )
 
-        # Moonraker names a spool id but not what is on it. That is the single
-        # most common real state, and calling it a mismatch would block most
-        # Moonraker fleets outright.
+        assert (result.verdict, result.reasons) == (
+            "unknown",
+            ("printer_material_unknown",),
+        )
+
+    @pytest.mark.parametrize(("source", "slot_key"), _STATIONS)
+    @pytest.mark.parametrize("reported", ["PLA", "ABS"])
+    @pytest.mark.parametrize(
+        ("loaded", "verdict"), [("PLA", "compatible"), ("ABS", "mismatch")]
+    )
+    def test_station_material_leaves_the_operators_feed_decisive(
+        self,
+        db_session: Session,
+        printer: Printer,
+        operator: User,
+        pla_artifact: File,
+        loaded: str,
+        verdict: str,
+        reported: str,
+        source: MaterialSource,
+        slot_key: str,
+    ) -> None:
+        load_manual_state(db_session, printer, operator, material=loaded)
+        build_material_slot(
+            db_session,
+            printer,
+            source=source,
+            slot_key=slot_key,
+            material_type=reported,
+        )
+
+        result = materials.compatibility_for_printer(
+            db_session, int(pla_artifact.id), int(printer.id)
+        )
+
+        assert result.verdict == verdict
+
+    @pytest.mark.parametrize(("source", "slot_key"), _STATIONS)
+    @pytest.mark.parametrize("reported", ["PLA", "ABS"])
+    def test_station_material_alone_neither_confirms_nor_blocks_a_print(
+        self,
+        db_session: Session,
+        printer: Printer,
+        pla_artifact: File,
+        reported: str,
+        source: MaterialSource,
+        slot_key: str,
+    ) -> None:
+        build_material_slot(
+            db_session,
+            printer,
+            source=source,
+            slot_key=slot_key,
+            material_type=reported,
+        )
+
+        result = materials.compatibility_for_printer(
+            db_session, int(pla_artifact.id), int(printer.id)
+        )
+
+        assert (result.verdict, result.reasons) == (
+            "unknown",
+            ("printer_material_unknown",),
+        )
+
+    @pytest.mark.parametrize("material", [None, "PLA", "ABS"])
+    def test_reports_a_tracked_spool_it_cannot_resolve_as_unknown(
+        self,
+        db_session: Session,
+        printer: Printer,
+        pla_artifact: File,
+        material: str | None,
+    ) -> None:
+        build_printer_tool(db_session, printer)
+        build_material_slot(
+            db_session,
+            printer,
+            label="Moonraker active spool",
+            source=MaterialSource.MOONRAKER_SPOOLMAN,
+            material_type=material,
+            spool_id=42,
+            color_hex="#0000FF",
+        )
+
+        result = materials.compatibility_for_printer(
+            db_session, int(pla_artifact.id), int(printer.id)
+        )
+
         assert result.verdict == "unknown"
-        assert result.missing_materials == ("pla",)
+        assert result.color_advisories == ()
 
     def test_places_a_multi_material_job_on_a_shared_tool_by_material(
         self, db_session: Session, printer: Printer, operator: User
@@ -441,3 +589,85 @@ class TestCompatibilityForPrinter:
             materials.compatibility_for_printer(
                 db_session, int(pla_artifact.id), 999_999
             )
+
+
+class TestFileOfAnotherMachine:
+    @pytest.fixture
+    def mk4(self, db_session: Session) -> Printer:
+        return build_free_printer(db_session)
+
+    @pytest.fixture
+    def voron(self, db_session: Session) -> Printer:
+        return build_free_printer(db_session, "Voron", machine="Voron 2.4")
+
+    @pytest.mark.parametrize(
+        ("facts", "reasons"),
+        [
+            pytest.param({}, ("sliced_for_other_machine",), id="material-fits"),
+            pytest.param(
+                {"materials": (), "nozzle_mm": None},
+                ("sliced_for_other_machine",),
+                id="nothing-else-recorded",
+            ),
+            pytest.param(
+                {"materials": ("PETG",)},
+                ("sliced_for_other_machine", "material_type_mismatch"),
+                id="material-differs-too",
+            ),
+        ],
+    )
+    def test_is_a_mismatch_that_can_be_confirmed(
+        self, db_session: Session, mk4: Printer, voron: Printer, facts, reasons
+    ) -> None:
+        file = build_printable(
+            db_session, build_model(db_session), machine="Voron 2.4", **facts
+        )
+
+        result = materials.compatibility_for_printer(
+            db_session, int(file.id), int(mk4.id)
+        )
+
+        assert (result.verdict, result.reasons) == ("mismatch", reasons)
+        assert result.compatibility_confirmation is not None
+
+    @pytest.mark.parametrize(
+        ("change", "void"),
+        [
+            pytest.param({"model_name": "MINI"}, True, id="another-machine"),
+            pytest.param({"name": "Renamed"}, False, id="another-label"),
+        ],
+    )
+    def test_a_confirmation_covers_the_machine_it_was_given_for(
+        self, db_session: Session, mk4: Printer, voron: Printer, change, void: bool
+    ) -> None:
+        file = build_printable(db_session, build_model(db_session), machine="Voron 2.4")
+
+        def evidence() -> str | None:
+            return materials.compatibility_for_printer(
+                db_session, int(file.id), int(mk4.id)
+            ).compatibility_confirmation
+
+        before = evidence()
+        for field, value in change.items():
+            setattr(mk4, field, value)
+        db_session.commit()
+
+        assert (evidence() != before) is void
+
+    def test_the_machine_adds_nothing_to_a_material_confirmation(
+        self, db_session: Session, mk4: Printer
+    ) -> None:
+        """An answer saved before this rule existed has to stay valid."""
+        model = build_model(db_session)
+        file = build_printable(db_session, model, materials=("PETG",), machine="MK4")
+
+        def evidence() -> str | None:
+            return materials.compatibility_for_printer(
+                db_session, int(file.id), int(mk4.id)
+            ).compatibility_confirmation
+
+        before = evidence()
+        build_free_printer(db_session, "Voron", machine="Voron 2.4")
+
+        assert before is not None
+        assert evidence() == before

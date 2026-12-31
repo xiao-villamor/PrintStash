@@ -36,7 +36,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy import event
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, create_engine
 
 import app.modules.storage.storage_backend.runtime as storage_runtime
 import app.runtime.maintenance as backup_maintenance
@@ -51,6 +51,7 @@ from app.modules.notifications import notification_renderers as renderers
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import bind_backend
 from tests._env import use_local_storage
+from tests._vault_database import create_vault_database
 from tests.fakes.provider_targets import build_provider_app
 from tests.fakes.recorder import Recorder
 from tests.fakes.server import RunningServer, start_server
@@ -73,6 +74,13 @@ class Fakes:
         return f"{self.base_url}/ntfy"
 
     @property
+    def bark_server(self) -> str:
+        return f"{self.base_url}/bark"
+
+    def robot_url(self, target: str) -> str:
+        return f"{self.base_url}/robot/{target}"
+
+    @property
     def webhook_url(self) -> str:
         return f"{self.base_url}/webhook"
 
@@ -91,13 +99,11 @@ def e2e_db(tmp_path: Path) -> Iterator[Session]:
     the test read/write the same database.
     """
     db_file = tmp_path / "e2e.sqlite"
+    create_vault_database(db_file)
     engine = create_engine(
         f"sqlite:///{db_file}", connect_args={"check_same_thread": False}
     )
-    # Configure the first connection before schema creation or concurrent reads.
-    # Switching DELETE journals to WAL after work starts can fail immediately.
     event.listen(engine, "connect", _set_sqlite_pragmas)
-    SQLModel.metadata.create_all(engine)
     override_session_factory(SQLiteSessionFactory(engine))
     _overlay["db_url"] = f"sqlite:///{db_file}"
     # Keep credential encryption stable when setup-driven tests apply the
@@ -171,6 +177,7 @@ async def api(e2e_db: Session) -> "httpx.AsyncClient":
     from app.core.http_client import close_http_client
     from app.db.session import get_session_factory
     from app.main import app
+    from app.modules.printing import moonraker
     from app.modules.printing.printer_hub import PrinterHub
     from app.modules.printing.printer_provider import (
         build_provider_registry,
@@ -193,6 +200,7 @@ async def api(e2e_db: Session) -> "httpx.AsyncClient":
     )
 
     await close_http_client()
+    await moonraker.close_http_client()
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://app") as client:
         client.headers["Origin"] = "http://app"
@@ -203,6 +211,7 @@ async def api(e2e_db: Session) -> "httpx.AsyncClient":
             client.headers["X-PrintStash-Setup-CSRF"] = preparation.json()["csrf"]
         yield client
     await close_http_client()
+    await moonraker.close_http_client()
 
 
 @pytest.fixture

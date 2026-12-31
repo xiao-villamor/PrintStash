@@ -7,9 +7,10 @@ import hashlib
 import json
 from datetime import datetime
 
-from sqlalchemy import Float, case, cast, func
-from sqlalchemy.orm import lazyload
-from sqlmodel import Session, select
+from sqlalchemy import Float, Select, SQLColumnExpression, case, cast, func
+from sqlalchemy import select as sa_select
+from sqlalchemy.orm import Session as SASession
+from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc
 from app.db.models import (
@@ -22,6 +23,8 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.modules.analytics.print_facts import print_outcome
+from app.modules.printing.sent_files import is_print
 from app.schemas.models import (
     ModelFilters,
     ModelPageRead,
@@ -29,30 +32,34 @@ from app.schemas.models import (
 )
 
 from .filters import filtered_with_rank
-from .projections import _hydrate_list_rows
+from .projections import hydrate_list_rows, lazy_model_tags
 
 
-def _job_sort_stats():
-    completed = func.sum(case((PrintJob.state == PrintJobState.COMPLETED, 1), else_=0))
+def _success_rate():
+    completed = func.sum(case((print_outcome() == PrintJobState.COMPLETED, 1), else_=0))
     decided = func.sum(
         case(
             (
-                PrintJob.state.in_([PrintJobState.COMPLETED, PrintJobState.FAILED]),
+                print_outcome().in_([PrintJobState.COMPLETED, PrintJobState.FAILED]),
                 1,
             ),
             else_=0,
         )
     )
+    return cast(completed, Float) / func.nullif(decided, 0)
+
+
+def _job_sort_stats():
     return (
-        select(
-            PrintJob.model_id.label("model_id"),
-            (cast(completed, Float) / func.nullif(decided, 0)).label("success_rate"),
+        sa_select(
+            col(PrintJob.model_id).label("model_id"),
+            _success_rate().label("success_rate"),
             func.max(PrintJob.finished_at).label("last_printed_at"),
             func.avg(PrintJob.actual_duration_s).label("average_duration_s"),
             func.sum(PrintJob.cost).label("total_cost"),
         )
-        .where(live(PrintJob))
-        .group_by(PrintJob.model_id)
+        .where(live(PrintJob), is_print())
+        .group_by(col(PrintJob.model_id))
         .subquery("browse_job_stats")
     )
 
@@ -60,17 +67,17 @@ def _job_sort_stats():
 def _latest_gcode_metadata():
     ranked = (
         select(
-            File.model_id.label("model_id"),
-            Metadata.estimated_time_s.label("estimated_time_s"),
-            Metadata.filament_weight_g.label("filament_weight_g"),
+            col(File.model_id).label("model_id"),
+            col(Metadata.estimated_time_s).label("estimated_time_s"),
+            col(Metadata.filament_weight_g).label("filament_weight_g"),
             func.row_number()
             .over(
-                partition_by=File.model_id,
-                order_by=(File.uploaded_at.desc(), File.id.desc()),  # type: ignore[attr-defined]
+                partition_by=col(File.model_id),
+                order_by=(col(File.uploaded_at).desc(), col(File.id).desc()),
             )
             .label("row_number"),
         )
-        .join(Metadata, Metadata.file_id == File.id)
+        .join(Metadata, col(Metadata.file_id) == col(File.id))
         .where(File.file_type == FileType.GCODE, live(File))
         .subquery("ranked_gcode_metadata")
     )
@@ -87,9 +94,9 @@ def _latest_gcode_metadata():
 
 def _sort_value_and_statement(stmt, sort: ModelSort, rank=None):
     if sort == ModelSort.RELEVANCE:
-        return stmt, rank if rank is not None else Model.updated_at
+        return stmt, rank if rank is not None else col(Model.updated_at)
     if sort in (ModelSort.DATE_DESC, ModelSort.DATE_ASC):
-        return stmt, Model.updated_at
+        return stmt, col(Model.updated_at)
     if sort in (ModelSort.NAME_ASC, ModelSort.NAME_DESC):
         return stmt, func.lower(Model.name)
     if sort == ModelSort.FILAMENT_ASC:
@@ -117,7 +124,55 @@ def _sort_value_and_statement(stmt, sort: ModelSort, rank=None):
     raise ValueError(f"unsupported_model_sort:{sort}")
 
 
-def _encode_model_cursor(
+def narrowed_sort_value(sort: ModelSort, rank=None):
+    """The same order, for a statement that already keeps few Models.
+
+    Each value is looked up for the rows that are left, where joining a summary
+    of every G-code or print Job would read the whole catalog again.
+    """
+
+    def of_jobs(value):
+        return (
+            sa_select(value)
+            .where(live(PrintJob), col(PrintJob.model_id) == col(Model.id), is_print())
+            .correlate(Model)
+            .scalar_subquery()
+        )
+
+    def of_latest_gcode(value):
+        return (
+            sa_select(value)
+            .join(File, col(File.id) == col(Metadata.file_id))
+            .where(
+                col(File.model_id) == col(Model.id),
+                col(File.file_type) == FileType.GCODE,
+                live(File),
+            )
+            .order_by(col(File.uploaded_at).desc(), col(File.id).desc())
+            .limit(1)
+            .correlate(Model)
+            .scalar_subquery()
+        )
+
+    match sort:
+        case ModelSort.FILAMENT_ASC:
+            return of_latest_gcode(col(Metadata.filament_weight_g))
+        case ModelSort.DURATION_ASC:
+            return func.coalesce(
+                of_jobs(func.avg(PrintJob.actual_duration_s)),
+                of_latest_gcode(col(Metadata.estimated_time_s)),
+            )
+        case ModelSort.SUCCESS_DESC:
+            return of_jobs(_success_rate())
+        case ModelSort.PRINTED_DESC:
+            return of_jobs(func.max(PrintJob.finished_at))
+        case ModelSort.COST_ASC:
+            return of_jobs(func.sum(PrintJob.cost))
+        case _:
+            return _sort_value_and_statement(sa_select(Model), sort, rank)[1]
+
+
+def encode_model_cursor(
     sort: ModelSort,
     value: object,
     model_id: int,
@@ -140,12 +195,14 @@ def _encode_model_cursor(
     return base64.urlsafe_b64encode(payload).decode().rstrip("=")
 
 
-def _decode_model_cursor(
+def decode_model_cursor(
     cursor: str, sort: ModelSort, filter_key: str
 ) -> tuple[object, int, int]:
     try:
         padding = "=" * (-len(cursor) % 4)
         payload = json.loads(base64.urlsafe_b64decode(cursor + padding))
+        if not isinstance(payload, dict):
+            raise TypeError
         if payload.get("sort") != sort.value or payload.get("filters") != filter_key:
             raise ValueError
         value = payload["value"]
@@ -164,8 +221,10 @@ def _decode_model_cursor(
             ModelSort.NAME_DESC,
         ):
             value = float(value)
+        elif value is not None and not isinstance(value, str):
+            raise TypeError
         return value, model_id, total
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError("invalid_model_cursor") from exc
 
 
@@ -181,7 +240,7 @@ def _model_filter_key(filters: ModelFilters, user: User) -> str:
     return hashlib.sha256(payload).hexdigest()[:16]
 
 
-def _apply_model_cursor(
+def apply_model_cursor(
     stmt,
     expression,
     sort: ModelSort,
@@ -196,7 +255,7 @@ def _apply_model_cursor(
     )
     if cursor:
         value, model_id, _total = cursor
-        id_after = Model.id < model_id if descending else Model.id > model_id
+        id_after = col(Model.id) < model_id if descending else col(Model.id) > model_id
         if value is None:
             stmt = stmt.where(expression.is_(None), id_after)
         else:
@@ -206,8 +265,19 @@ def _apply_model_cursor(
             )
     null_rank = case((expression.is_(None), 1), else_=0)
     order_value = expression.desc() if descending else expression.asc()
-    order_id = Model.id.desc() if descending else Model.id.asc()  # type: ignore[attr-defined]
+    order_id = col(Model.id).desc() if descending else col(Model.id).asc()
     return stmt.order_by(null_rank.asc(), order_value, order_id)
+
+
+def _page_rows(
+    session: SASession,
+    stmt: Select[Model],
+    sort_value: SQLColumnExpression[datetime | str | float | None],
+    limit: int,
+):
+    return session.execute(
+        stmt.options(lazy_model_tags()).add_columns(sort_value).limit(limit + 1)
+    ).all()
 
 
 def page_items(
@@ -226,7 +296,7 @@ def page_items(
     elif rank is None and sort == ModelSort.RELEVANCE:
         sort = ModelSort.DATE_DESC
     filter_key = _model_filter_key(filters, user)
-    decoded_cursor = _decode_model_cursor(cursor, sort, filter_key) if cursor else None
+    decoded_cursor = decode_model_cursor(cursor, sort, filter_key) if cursor else None
     if decoded_cursor is None:
         total = int(
             session.exec(
@@ -238,21 +308,19 @@ def page_items(
     else:
         total = decoded_cursor[2]
     stmt, sort_value = _sort_value_and_statement(filtered, sort, rank)
-    stmt = _apply_model_cursor(stmt, sort_value, sort, decoded_cursor)
-    raw_rows = session.execute(
-        stmt.options(lazyload(Model.tags)).add_columns(sort_value).limit(limit + 1)
-    ).all()
+    stmt = apply_model_cursor(stmt, sort_value, sort, decoded_cursor)
+    raw_rows = _page_rows(session, stmt, sort_value, limit)
     has_more = len(raw_rows) > limit
     page_rows = raw_rows[:limit]
     models = [row[0] for row in page_rows]
     next_cursor = None
     if has_more and page_rows:
         last_model, last_value = page_rows[-1]
-        next_cursor = _encode_model_cursor(
+        next_cursor = encode_model_cursor(
             sort, last_value, last_model.id, total, filter_key
         )
     return ModelPageRead(
-        items=_hydrate_list_rows(session, user, models),
+        items=hydrate_list_rows(session, user, models),
         next_cursor=next_cursor,
         total=total,
     )
@@ -272,7 +340,7 @@ def ordered_ids(
     if ids is not None:
         if len(ids) > 2048:
             raise ValueError("model_projection_limit")
-        filtered = filtered.where(Model.id.in_(ids))
+        filtered = filtered.where(col(Model.id).in_(ids))
     statement, expression = _sort_value_and_statement(filtered, sort, rank)
-    statement = _apply_model_cursor(statement, expression, sort, None)
+    statement = apply_model_cursor(statement, expression, sort, None)
     return list(session.exec(statement.with_only_columns(Model.id).limit(limit)).all())

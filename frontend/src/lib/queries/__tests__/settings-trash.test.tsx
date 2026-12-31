@@ -14,13 +14,20 @@ import {
   type TrashCommand,
   type TrashRow,
 } from "@/lib/queries/settings-trash";
-import { aTrashedModel, aTrashedMultipartModel, aGcPlan } from "@/test-support/factories";
+import {
+  aTrashedCollection,
+  aTrashedModel,
+  aTrashedMultipartModel,
+  aGcPlan,
+} from "@/test-support/factories";
+import { queryKeys } from "@/lib/query-client";
 import { json, renderApp, memberSession } from "@/test-support/render";
 
 const row = { ...aTrashedModel(), kind: "model" as const };
 const plan = aGcPlan();
 const reads = {
   "GET /api/v1/multipart-models/trash": json([]),
+  "GET /api/v1/collections/trash": json([]),
   "GET /api/v1/models/trash": json([row]),
   "GET /api/v1/admin/gc": json(plan),
 };
@@ -84,7 +91,7 @@ describe("Trash command ownership", () => {
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       await screen.findByText("Saved");
       expect(app.client.getQueryData(settingsTrashKeys.rows)).toEqual([]);
-      expect(app.requestsWithMethod("GET")).toHaveLength(3);
+      expect(app.requestsWithMethod("GET")).toHaveLength(4);
     },
   );
   it("prevents a held trash read from resurrecting a restored row", async () => {
@@ -133,6 +140,42 @@ describe("Trash command ownership", () => {
     await act(async () => replacement.resolve(json([current])));
     await expect(reading).resolves.toEqual([current]);
     expect(app.client.getQueryData(settingsTrashKeys.rows)).toEqual([current]);
+  });
+  it("refreshes the tree for a restore whose view has closed", async () => {
+    const held = Promise.withResolvers<Response>();
+    const app = renderApp(<Editor />, {
+      seed: [[queryKeys.outliner, []]],
+      routes: { ...reads, "POST /api/v1/models/7/restore": () => held.promise },
+    });
+    await screen.findByText("Old bracket");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+
+    app.unmount();
+    await act(async () => held.resolve(json({ id: 7 })));
+
+    await waitFor(() =>
+      expect(app.client.getQueryState(queryKeys.outliner)?.isInvalidated).toBe(true),
+    );
+  });
+  it("lists the trash again after a restore whose answer is lost", async () => {
+    let listed = [row];
+    renderApp(<Editor />, {
+      routes: {
+        ...reads,
+        "GET /api/v1/models/trash": () => json(listed),
+        "POST /api/v1/models/7/restore": () => {
+          listed = [];
+          throw new TypeError("Failed to fetch");
+        },
+      },
+    });
+    await screen.findByText("Old bracket");
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await screen.findByText("Failed");
+    await waitFor(() => expect(screen.queryByText("Old bracket")).toBeNull());
   });
   it("refuses a stale gesture after permissions retire its scope", async () => {
     const app = renderApp(<Editor kind="abort" />, { routes: reads });
@@ -204,6 +247,43 @@ describe("Multipart Trash identity", () => {
         },
       });
       await screen.findByText(/Deleted kit/);
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByText("Saved");
+      expect(app.client.getQueryData(settingsTrashKeys.rows)).toEqual([row]);
+      expect(
+        app
+          .requestsWithMethod(kind === "restore" ? "POST" : "DELETE")
+          .map((request) => request.url),
+      ).toEqual([endpoint.slice(endpoint.indexOf(" ") + 1)]);
+    },
+  );
+});
+
+describe("Collection Trash identity", () => {
+  it.each(["restore", "purge"] as const)(
+    "%s preserves a model with the same numeric ID",
+    async (kind) => {
+      const target: TrashRow = { ...aTrashedCollection(), kind: "collection" };
+      const endpoint =
+        kind === "restore"
+          ? "POST /api/v1/collections/7/restore"
+          : "DELETE /api/v1/collections/7/purge?confirm_storage_risk=true";
+      const app = renderApp(<Editor kind={kind} target={target} />, {
+        routes: {
+          ...reads,
+          "GET /api/v1/collections/trash": json([target]),
+          [endpoint]:
+            kind === "restore"
+              ? json(null, 204)
+              : json({
+                  purged_model_ids: [],
+                  purged_collection_ids: [7],
+                  purged_count: 1,
+                  storage_cleanup_status: "completed",
+                }),
+        },
+      });
+      await screen.findByText(/Old prints/);
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       await screen.findByText("Saved");
       expect(app.client.getQueryData(settingsTrashKeys.rows)).toEqual([row]);

@@ -33,7 +33,6 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import (
     dispatch_next,
     reconcile_stranded_dispatches,
@@ -44,11 +43,13 @@ from app.modules.printing.printer_provider import (
 )
 from tests.factories import (
     a_gcode_artifact,
+    build_metadata,
     build_print_job,
     build_printer,
     printer_config,
 )
 from tests.fakes.mock_printer import create_app
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 REGISTRY = build_provider_registry()
@@ -215,7 +216,7 @@ class TestFleetOverRealApi:
                 dispatched_2 = await dispatch_next(_provider_builder)
                 assert {dispatched_1, dispatched_2} == {job1["id"], job2["id"]}
 
-            hub = PrinterHub(provider_builder=_provider_builder)
+            hub = build_hub(provider_builder=_provider_builder)
             stop = asyncio.Event()
             tasks = [
                 asyncio.create_task(hub._run_printer(printer_a.id, stop)),
@@ -252,6 +253,83 @@ class TestFleetOverRealApi:
         finally:
             running_a.stop()
             running_b.stop()
+
+    @pytest.mark.asyncio
+    async def test_a_batch_prints_only_where_its_file_was_sliced_for(
+        self, api, superuser_headers, e2e_db
+    ):
+        """Two idle printers of different models, and a file made for one."""
+        apps = [create_app(print_seconds=600) for _ in range(2)]
+        servers = [start_server(app) for app, _device in apps]
+        mk4_device, voron_device = (device for _app, device in apps)
+        try:
+            mk4, voron = (
+                build_printer(
+                    e2e_db,
+                    model,
+                    model_name=model,
+                    moonraker_url=server.base_url,
+                    status=PrinterStatus.READY,
+                )
+                for model, server in zip(("MK4", "Voron 2.4"), servers, strict=True)
+            )
+            artifact = a_gcode_artifact(e2e_db, "corner")
+            build_metadata(e2e_db, artifact, printer_model="Voron 2.4")
+            file = {"file_id": artifact.id}
+
+            batch = await api.post(
+                "/api/v1/fleet/batches",
+                headers=superuser_headers,
+                json={**file, "quantity": 2, "strategy": "least_busy"},
+            )
+            assert batch.status_code == 201, batch.text
+            first, _second = batch.json()["jobs"]
+            with patch(
+                "app.modules.printing.printer_jobs.get_backend", return_value=_Backend()
+            ):
+                assert await dispatch_next(_provider_builder) == first["id"]
+                assert await dispatch_next(_provider_builder) is None
+            assert voron_device.sim.state == "printing"
+            assert mk4_device.sim.state == "standby"
+
+            by_hand = {**file, "strategy": "manual", "printer_id": mk4.id}
+            refused = await api.post(
+                "/api/v1/fleet/queue",
+                headers=superuser_headers,
+                json={**by_hand, "compatibility_policy": "allow_mismatch"},
+            )
+            assert refused.status_code == 409, refused.text
+            report = await api.post(
+                "/api/v1/fleet/compatibility",
+                headers=superuser_headers,
+                json={**file, "printer_ids": [mk4.id, voron.id]},
+            )
+            assert report.status_code == 200, report.text
+            [mismatch, match] = report.json()["printers"]
+            assert report.json()["sliced_for"] == "Voron 2.4"
+            assert mismatch["reasons"] == ["sliced_for_other_machine"]
+            assert match["verdict"] != "mismatch"
+
+            accepted = await api.post(
+                "/api/v1/fleet/queue",
+                headers=superuser_headers,
+                json={
+                    **by_hand,
+                    "compatibility_policy": "allow_mismatch",
+                    "compatibility_confirmation": mismatch[
+                        "compatibility_confirmation"
+                    ],
+                },
+            )
+            assert accepted.status_code == 201, accepted.text
+            with patch(
+                "app.modules.printing.printer_jobs.get_backend", return_value=_Backend()
+            ):
+                assert await dispatch_next(_provider_builder) == accepted.json()["id"]
+            assert mk4_device.sim.state == "printing"
+        finally:
+            for server in servers:
+                server.stop()
 
     @pytest.mark.asyncio
     async def test_drain_mode_blocks_routing_via_api(
@@ -368,6 +446,46 @@ class TestFleetOverRealApi:
             await api.get("/api/v1/fleet/summary", headers=superuser_headers)
         ).json()
         assert summary["maintenance_printers"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_print_waits_for_its_time_before_it_reaches_the_printer(
+        self, api, superuser_headers, e2e_db
+    ):
+        emulator, _ = create_app(total_mm=500.0, total_seconds=6.0, print_seconds=1.0)
+        running = start_server(emulator)
+        try:
+            printer = build_printer(
+                e2e_db,
+                name="Night shift",
+                moonraker_url=running.base_url,
+                status=PrinterStatus.READY,
+            )
+            artifact = a_gcode_artifact(e2e_db, "nightcube")
+            start = utcnow() + timedelta(seconds=2)
+            queued = await api.post(
+                "/api/v1/fleet/queue",
+                headers=superuser_headers,
+                json={
+                    "file_id": artifact.id,
+                    "printer_id": printer.id,
+                    "start": {"mode": "at_time", "at": start.isoformat()},
+                },
+            )
+            assert queued.status_code == 201, queued.text
+
+            with patch(
+                "app.modules.printing.printer_jobs.get_backend", return_value=_Backend()
+            ):
+                assert await dispatch_next(_provider_builder) is None
+                await asyncio.sleep(max(0.0, (start - utcnow()).total_seconds()))
+                assert await dispatch_next(_provider_builder) == queued.json()["id"]
+
+            [row] = (
+                await api.get("/api/v1/fleet/queue", headers=superuser_headers)
+            ).json()
+            assert row["state"] in {"started", "printing"}
+        finally:
+            running.stop()
 
     @pytest.mark.asyncio
     async def test_a_restart_reconciles_a_stranded_dispatch(

@@ -13,11 +13,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { librarySourcesOptions } from "@/lib/queries/settings-library-sources";
-import { ChevronDown, File as FileIcon, Loader2, Plus, Upload, X } from "lucide-react";
+import { ChevronDown, File as FileIcon, Loader2, Plus, Upload, X, RefreshCw } from "lucide-react";
 import { useCollectionLookup, useCollectionSearch, useTags } from "@/lib/queries";
 import { CollectionPicker } from "@/components/collection-picker";
 import { toast } from "@/lib/toast";
 import { createTask } from "@/lib/task-center";
+import { tagKey } from "@/lib/tag-names";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
 import { formatBytes } from "@/lib/format";
@@ -144,9 +145,11 @@ export function UploadModal({
   // ingest task. No mesh+G-code linking (that stays on the "Files" tab).
   // Picking/dropping a folder mirrors its subfolders into nested collections.
   const [bulkSelection, setBulkSelection] = useState<BulkSelection>(EMPTY_BULK);
+  const [archiveInFiles, setArchiveInFiles] = useState(false);
   const bulkFiles = bulkSelection.kind === "bulk" ? bulkSelection.items : [];
   const zipFile = bulkSelection.kind === "zip" ? bulkSelection.file : null;
   const submissionKind = mode === "files" ? "files" : bulkSelection.kind;
+
   const [folderReview, setFolderReview] = useState(true);
   const folderPreparation = useRef<AbortController | null>(null);
   useEffect(() => () => folderPreparation.current?.abort(), []);
@@ -155,6 +158,12 @@ export function UploadModal({
   }, [open]);
   const hasFolder = bulkFiles.some((item) => item.relPath !== "");
   const modelFiles = bulkFiles.filter(isBulkModel);
+  const nothingToUpload =
+    submissionKind === "files"
+      ? !meshFile && !gcodeFile
+      : submissionKind === "bulk"
+        ? modelFiles.length === 0
+        : !zipFile;
   const bulkRef = useRef<HTMLInputElement>(null);
   const bulkFolderRef = useRef<HTMLInputElement>(null);
   const [modelName, setModelName] = useState("");
@@ -165,8 +174,8 @@ export function UploadModal({
   const tagScope = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   // Mounted-source write-back: when library sources are enabled, new uploads can target a
-  // writable mounted source.
-  // instead of vault storage. Empty string = vault.
+  // mounted source whose write-back is switched on instead of vault storage. Read-only
+  // sources are never offered. Empty string = vault.
   const config = useQuery({
     ...vaultConfigOptions(),
     enabled: open && !!user?.is_superuser,
@@ -187,6 +196,7 @@ export function UploadModal({
       ? sources.data.items.filter(
           (library) =>
             library.enabled &&
+            library.writeback_enabled &&
             library.binding_state === "bound" &&
             (library.source_kind ?? "mounted") === "mounted",
         )
@@ -283,13 +293,11 @@ export function UploadModal({
 
   const trimmedTagInput = tagInput.trim();
   const tagQuery = trimmedTagInput.toLowerCase();
-  const matchingTag = tags.find(
-    (tag) => tag.name.toLowerCase() === tagQuery || tag.slug === trimmedTagInput,
-  );
+  const matchingTag = tags.find((tag) => tagKey(tag.name) === tagKey(trimmedTagInput));
   const filteredTags = tags.filter(
     (tag) =>
-      !selectedTags.includes(tag.slug) &&
-      (tag.name.toLowerCase().includes(tagQuery) || tag.slug === trimmedTagInput),
+      !selectedTags.includes(tag.name) &&
+      (tag.name.toLowerCase().includes(tagQuery) || tag === matchingTag),
   );
 
   const canCreateNewTag = trimmedTagInput.length > 0 && !matchingTag;
@@ -300,15 +308,15 @@ export function UploadModal({
     onClose: () => setTagSuggestionsOpen(false),
     onSelect: (i) => {
       if (i < shownTags.length) {
-        toggleTag(shownTags[i].slug);
+        toggleTag(shownTags[i].name);
       } else {
-        doCreateTag();
+        void doCreateTag();
       }
       setTagInput("");
     },
     onCommitInput: () => {
       if (tagInput.trim()) {
-        doCreateTag();
+        void doCreateTag();
         setTagInput("");
       }
     },
@@ -515,7 +523,7 @@ export function UploadModal({
   async function doCreateTag() {
     if (!trimmedTagInput) return;
     if (matchingTag) {
-      if (!selectedTags.includes(matchingTag.slug)) toggleTag(matchingTag.slug);
+      if (!selectedTags.includes(matchingTag.name)) toggleTag(matchingTag.name);
       return;
     }
     const scope = tagScope.current;
@@ -525,7 +533,7 @@ export function UploadModal({
       if (scope !== tagScope.current) return;
       // createTag invalidates the query cache → useTags() refetches the new
       // tag; we just select it here.
-      setSelectedTags((p) => [...p, t.slug]);
+      setSelectedTags((p) => [...p, t.name]);
     } catch (err) {
       if (scope !== tagScope.current) return;
       // 401 is surfaced by AuthBanner; duplicate slug is harmless.
@@ -536,8 +544,8 @@ export function UploadModal({
     }
   }
 
-  function toggleTag(slug: string) {
-    setSelectedTags((p) => (p.includes(slug) ? p.filter((s) => s !== slug) : [...p, slug]));
+  function toggleTag(name: string) {
+    setSelectedTags((p) => (p.includes(name) ? p.filter((n) => n !== name) : [...p, name]));
   }
 
   return (
@@ -545,7 +553,7 @@ export function UploadModal({
       open={open}
       onClose={close}
       labelledBy="upload-modal-title"
-      className={`upload-dialog border border-border bg-card shadow-lg ${onboarding ? "upload-dialog-onboarding" : "upload-dialog-standard"}`}
+      className={`upload-dialog overflow-hidden rounded-lg border border-border bg-card shadow-dialog ${onboarding ? "upload-dialog-onboarding" : "upload-dialog-standard"}`}
     >
       <>
         <div className="upload-dialog-heading flex items-start justify-between gap-4 border-b border-border px-6 py-6">
@@ -581,7 +589,7 @@ export function UploadModal({
         </div>
 
         {!auth.isAuthenticated && (
-          <div className="mx-6 mt-4 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-200 font-mono">
+          <div className="mx-6 mt-4 rounded border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
             {uiText("Sign in before uploading.")}{" "}
             <a href="/login" className="underline">
               {uiText("Open login")}
@@ -621,14 +629,14 @@ export function UploadModal({
             <div ref={modeMotion} className={onboarding ? undefined : "upload-source-region"}>
               {onboarding ? (
                 <div className="space-y-3">
-                  <label htmlFor="setup-upload-file" className="block text-sm font-medium">
+                  <label htmlFor="setup-upload-file" className="block text-field font-medium">
                     {t("setup.chooseFile")}
                   </label>
                   <label
                     htmlFor="setup-upload-file"
                     className="flex min-h-32 cursor-action flex-col items-center justify-center gap-3 rounded-md border border-dashed border-outline-variant bg-surface-container-low p-5 text-center hover:bg-surface-container focus-within:ring-2 focus-within:ring-ring"
                   >
-                    <Upload className="h-6 w-6 text-muted-foreground" aria-hidden />
+                    <Upload className="h-5 w-5 text-muted-foreground" aria-hidden />
                     <span className="max-w-full break-all text-sm font-medium">
                       {meshFile?.name || gcodeFile?.name || t("setup.chooseFileAction")}
                     </span>
@@ -663,6 +671,12 @@ export function UploadModal({
                     accept={SOURCE_ACCEPT}
                     file={meshFile}
                     setFile={(f) => {
+                      if (f && isArchiveFile(f.name)) {
+                        setMeshFile(null);
+                        setArchiveInFiles(true);
+                        return;
+                      }
+                      setArchiveInFiles(false);
                       setMeshFile(f);
                       if (f) autoName(f);
                     }}
@@ -684,6 +698,27 @@ export function UploadModal({
                     dropLabel={uiText("Drop G-code or")}
                     inputRef={gcodeRef}
                   />
+                  {archiveInFiles && (
+                    <div
+                      role="alert"
+                      className="col-span-full flex flex-wrap items-center gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                    >
+                      <span className="min-w-0 flex-1">
+                        {uiText("ZIP archives are uploaded from the Bulk tab.")}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => {
+                          setArchiveInFiles(false);
+                          setMode("bulk");
+                        }}
+                      >
+                        {uiText("Open Bulk tab")}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <>
@@ -761,7 +796,7 @@ export function UploadModal({
                 <div>
                   <label
                     htmlFor="upload-model-name"
-                    className="upload-field-label block text-sm font-medium text-on-surface mb-2"
+                    className="upload-field-label block text-field font-medium text-on-surface mb-2"
                   >
                     {uiText("Model name")}
                   </label>
@@ -771,18 +806,17 @@ export function UploadModal({
                     onChange={(e) => setModelName(e.target.value)}
                     className={
                       onboarding
-                        ? "upload-field h-10 w-full border border-input bg-card px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                        ? "upload-field h-10 w-full rounded-md border border-field-edge bg-field-surface px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                         : "upload-field"
                     }
-                    placeholder={
-                      onboarding ? uiText("e.g. Bracket v2") : uiText("Uses the filename if blank")
-                    }
+                    placeholder={uiText("e.g. Bracket v2")}
+                    aria-describedby="upload-name-hint"
                   />
-                  {onboarding && (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {uiText("Optional. Uses the selected filename when left blank.")}
-                    </p>
-                  )}
+                  <p id="upload-name-hint" className="mt-1 text-xs text-muted-foreground">
+                    {onboarding
+                      ? uiText("Optional. Uses the selected filename when left blank.")
+                      : uiText("Uses the filename if blank")}
+                  </p>
                 </div>
               )}
 
@@ -813,14 +847,14 @@ export function UploadModal({
                           aria-haspopup="dialog"
                           aria-expanded={catOpen}
                           title={selectedCollectionLabel || undefined}
-                          className="upload-field flex items-center gap-2"
+                          className="upload-field dropdown-field flex items-center gap-2"
                         >
                           <span className="min-w-0 flex-1 truncate text-left">
                             {selectedCollectionLabel ||
                               (user?.is_superuser ? uiText("None") : uiText("Choose collection"))}
                           </span>
                           <ChevronDown
-                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                            className="h-4 w-4 shrink-0 text-muted-foreground"
                             aria-hidden
                           />
                         </button>
@@ -902,11 +936,10 @@ export function UploadModal({
                             if (event.target === event.currentTarget) tagField.current?.focus();
                           }}
                         >
-                          {selectedTags.map((slug) => {
-                            const name = tags.find((tag) => tag.slug === slug)?.name ?? slug;
+                          {selectedTags.map((name) => {
                             return (
                               <span
-                                key={slug}
+                                key={name}
                                 className="inline-flex min-w-0 max-w-full items-center gap-1 bg-accent py-0.5 pl-1.5 pr-1 text-xs text-accent-foreground"
                               >
                                 <span className="truncate" title={name}>
@@ -914,7 +947,7 @@ export function UploadModal({
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() => toggleTag(slug)}
+                                  onClick={() => toggleTag(name)}
                                   aria-label={uiText("Remove {value1}", { value1: name })}
                                   className="flex h-4 w-4 shrink-0 items-center justify-center hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 >
@@ -959,7 +992,7 @@ export function UploadModal({
                             type="button"
                             onMouseDown={(event) => event.preventDefault()}
                             onClick={() => {
-                              toggleTag(tag.slug);
+                              toggleTag(tag.name);
                               setTagInput("");
                               tagField.current?.focus();
                             }}
@@ -986,7 +1019,7 @@ export function UploadModal({
                             }}
                             className="field-option"
                           >
-                            <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                            <Plus className="h-4 w-4 shrink-0" aria-hidden />
                             <span className="truncate">
                               {uiText('Create "{value1}"', { value1: tagInput.trim() })}
                             </span>
@@ -1001,7 +1034,7 @@ export function UploadModal({
             {!onboarding && sourceMode && (libraries.length > 0 || sourceSelected) && (
               <p className="mt-2 text-xs text-muted-foreground">
                 {uiText(
-                  "Eligible mounted sources use create-only write-back. Revisions to a linked model follow that source automatically.",
+                  "Only mounted sources with write-back on are listed; files are created, never overwritten. Revisions of a model in a read-only source are saved to the vault.",
                 )}
               </p>
             )}
@@ -1020,6 +1053,7 @@ export function UploadModal({
                       else void sources.refetch();
                     }}
                   >
+                    <RefreshCw className="h-4 w-4" aria-hidden />
                     {uiText("Retry")}
                   </Button>
                 )}
@@ -1034,11 +1068,21 @@ export function UploadModal({
                 )}
               </p>
             )}
+            {nothingToUpload && !submitting && (
+              <p id="upload-submit-reason" className="self-center text-xs text-muted-foreground">
+                {submissionKind === "bulk"
+                  ? uiText("Add a model file to upload.")
+                  : submissionKind === "zip"
+                    ? uiText("Choose a ZIP archive to prepare.")
+                    : uiText("Choose a model or G-code file to upload.")}
+              </p>
+            )}
             <Button type="button" variant="outline" onClick={close}>
               {uiText("Cancel")}
             </Button>
             <Button
               type="submit"
+              aria-describedby={nothingToUpload && !submitting ? "upload-submit-reason" : undefined}
               aria-busy={pendingTagCount > 0}
               disabled={
                 submitting ||
@@ -1047,11 +1091,7 @@ export function UploadModal({
                 (!user?.is_superuser && !collectionPath) ||
                 // A destination that has not resolved yet would land at the root.
                 (collectionPath !== "" && chosenCollection === null) ||
-                (submissionKind === "files"
-                  ? !meshFile && !gcodeFile
-                  : submissionKind === "bulk"
-                    ? modelFiles.length === 0
-                    : !zipFile)
+                nothingToUpload
               }
             >
               {submitting ? (
@@ -1065,14 +1105,14 @@ export function UploadModal({
                 ) : modelFiles.length > 0 ? (
                   uiText("counts.uploadModels", { count: modelFiles.length })
                 ) : (
-                  uiText("Upload to vault")
+                  uiText("Upload to Library")
                 )
               ) : submissionKind === "zip" ? (
                 uiText("Prepare archive")
               ) : onboarding ? (
                 t("setup.addModel")
               ) : (
-                uiText("Upload to vault")
+                uiText("Upload to Library")
               )}
             </Button>
           </div>
@@ -1154,7 +1194,7 @@ function FileSlot({
               <span className="min-w-0 flex-1 wrap-anywhere text-left text-xs font-medium">
                 {file.name}
               </span>
-              <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">
                 {formatBytes(file.size)}
               </span>
               <button
@@ -1166,7 +1206,7 @@ function FileSlot({
                 aria-label={uiText("Remove {value1}", { value1: label })}
                 className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
           ) : (
@@ -1186,7 +1226,7 @@ function FileSlot({
                   {uiText("choose a file")}
                 </button>
               </p>
-              <p className="text-2xs text-muted-foreground">{placeholder}</p>
+              <p className="text-xs text-muted-foreground">{placeholder}</p>
             </>
           )}
         </div>
@@ -1332,7 +1372,7 @@ export function BulkFiles({
           </button>
         </div>
         {!compact && (
-          <p className="text-2xs text-muted-foreground">{bulkAccept.replaceAll(",", " ")}</p>
+          <p className="text-xs text-muted-foreground">{bulkAccept.replaceAll(",", " ")}</p>
         )}
       </div>
       {!archive && (
@@ -1361,11 +1401,11 @@ export function BulkFiles({
       {archive && (
         <div
           key={`${archive.name}:${archive.size}:${archive.lastModified}`}
-          className={`flex items-center gap-2 border border-border bg-muted px-3 py-2 ${archive === initialQueue.archive ? "" : "animate-card-arrive"}`}
+          className={`flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 ${archive === initialQueue.archive ? "" : "animate-card-arrive"}`}
         >
           <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate text-xs">{archive.name}</span>
-          <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+          <span className="shrink-0 font-mono text-xs text-muted-foreground">
             {formatBytes(archive.size)}
           </span>
           <Button
@@ -1375,7 +1415,7 @@ export function BulkFiles({
             onClick={onRemoveArchive}
             aria-label={uiText("Remove {value1}", { value1: archive.name })}
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </Button>
         </div>
       )}
@@ -1404,7 +1444,7 @@ export function BulkFiles({
                   {it.relPath && <span className="text-on-surface-variant/60">{it.relPath}/</span>}
                   {it.file.name}
                 </span>
-                <span className="font-mono text-3xs text-on-surface-variant flex-shrink-0">
+                <span className="font-mono text-xs text-on-surface-variant flex-shrink-0">
                   {formatBytes(it.file.size)}
                 </span>
                 <button
@@ -1413,7 +1453,7 @@ export function BulkFiles({
                   aria-label={uiText("Remove {value1}", { value1: String(it.file.name) })}
                   className="h-5 w-5 rounded hover:bg-surface-container flex items-center justify-center text-on-surface-variant flex-shrink-0"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4" />
                 </button>
               </div>
             ))}

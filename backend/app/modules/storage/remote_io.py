@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import BinaryIO, Iterator, Protocol
 
 from app.modules.storage.storage_backend.contracts import (
+    ByteSource,
     CreationReceipt,
     StorageObjectInfo,
 )
@@ -50,7 +51,7 @@ class ManagedCreation(Protocol):
     @property
     def atomic_visibility(self) -> bool: ...
 
-    def create_stream(self, source: BinaryIO, key: str) -> CreationReceipt: ...
+    def create_stream(self, source: ByteSource, key: str) -> CreationReceipt: ...
 
 
 class IdentityDeletion(Protocol):
@@ -89,4 +90,4 @@ class RemoteIO(Protocol):
     def iter_directory(
         self, relative: str
     ) -> AbstractContextManager[Iterator[RemoteEntry]]: ...
-    def publish_replica(self, source: BinaryIO, key: str) -> CreationReceipt: ...
+    def publish_replica(self, source: ByteSource, key: str) -> CreationReceipt: ...

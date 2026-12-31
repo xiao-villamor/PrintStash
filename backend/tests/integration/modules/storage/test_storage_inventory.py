@@ -18,6 +18,7 @@ from app.db.models import (
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_inventory import (
     capacity_activity,
+    collection_drilldown,
     history,
     inventory,
     logical_drilldown,
@@ -240,6 +241,46 @@ class TestInventory:
         assert observation.unknown_size_count == 1
         assert "secret-object-name" not in observation.model_dump_json()
 
+    def test_reports_the_highest_id_among_audits_finished_together(
+        self, db_session, make_user
+    ):
+        user: User = make_user(superuser=True)
+        assert user.id is not None
+        finished = utcnow()
+        runs = [
+            VaultAuditRun(
+                requested_by=user.id,
+                mode=VaultAuditMode.QUICK,
+                state=VaultAuditRunState.COMPLETED,
+                finished_at=finished,
+                unclaimed_bytes=index,
+            )
+            for index in range(3)
+        ]
+        db_session.add_all(runs)
+        db_session.commit()
+
+        observation = inventory(db_session).latest_audit
+
+        assert observation is not None
+        assert observation.run_id == max(run.id for run in runs if run.id is not None)
+
+    @pytest.mark.parametrize("newest_is_damaged", [True, False])
+    def test_reads_provider_capacity_from_the_newest_of_tied_samples(
+        self, db_session, make_storage_inventory_sample, newest_is_damaged
+    ):
+        current = inventory(db_session)
+        valid = current.model_dump_json()
+        tied = utcnow()
+        for evidence in ["{}", valid] if not newest_is_damaged else [valid, "{}"]:
+            make_storage_inventory_sample(
+                target_ref=current.target_ref, sampled_at=tied, evidence_json=evidence
+            )
+
+        capacity = inventory(db_session).provider_capacity
+
+        assert (capacity.error == "invalid_stored_evidence") is newest_is_damaged
+
     def test_counts_documents(self, db_session, make_document):
         make_document(filename="guide.pdf", size_bytes=43)
         current = inventory(db_session)
@@ -285,6 +326,36 @@ class TestInventory:
 
         assert len(history(db_session, current.target_ref)) == 2
 
+    def test_history_lists_tied_samples_newest_id_first(
+        self, db_session, make_storage_inventory_sample
+    ):
+        tied = utcnow() - timedelta(days=1)
+        samples = [
+            make_storage_inventory_sample(
+                target_ref="tied-target", sampled_at=tied, owned_bytes=index
+            )
+            for index in range(3)
+        ]
+
+        rows = history(db_session, "tied-target")
+
+        assert [row["owned_bytes"] for row in rows] == [
+            sample.owned_bytes for sample in reversed(samples)
+        ]
+
+    @pytest.mark.parametrize("evidence_json", ["{not json", "{}"])
+    def test_history_marks_unreadable_evidence_without_inventing_categories(
+        self, db_session, make_storage_inventory_sample, evidence_json
+    ):
+        make_storage_inventory_sample(
+            target_ref="damaged-target", owned_bytes=50, evidence_json=evidence_json
+        )
+
+        (row,) = history(db_session, "damaged-target")
+
+        assert row["owned_bytes"] == 50
+        assert row["categories"] is None
+
     def test_history_separates_growth_categories(
         self, db_session, make_model, make_file, make_owned_storage_object
     ):
@@ -317,20 +388,66 @@ class TestInventory:
         categories = history(db_session, current.target_ref)[0]["categories"]
         assert categories["live_originals"] == 11
 
-    def test_hides_inaccessible_model_drilldowns(
+    def test_counts_only_live_artifacts_in_inherited_scope(
+        self, db_session, make_user, make_collection, grant_role, make_model, make_file
+    ):
+        reader = make_user(superuser=False)
+        parent = make_collection("Root")
+        child = make_collection("Child", parent=parent)
+        grant_role(reader, parent)
+        model = make_model(collection=child)
+        make_file(model, size_bytes=20)
+        make_file(model, size_bytes=10, external=True)
+        make_file(model, size_bytes=40, trashed=True)
+        make_file(make_model(collection=child, trashed=True), size_bytes=80)
+
+        collections = collection_drilldown(db_session, reader)
+        models = logical_drilldown(db_session, reader, collection_id=child.id)
+
+        assert collections == [
+            {
+                "collection_id": child.id,
+                "name": child.name,
+                "logical_bytes": 30,
+                "external_bytes": 10,
+                "model_count": 1,
+            }
+        ]
+        assert models == [
+            {"model_id": model.id, "name": model.name, "logical_bytes": 30}
+        ]
+
+    def test_includes_uncollected_models_for_superusers(
         self, db_session, make_user, make_model, make_file
     ):
+        admin = make_user(superuser=True)
+        model = make_model()
+        make_file(model, size_bytes=50)
+        make_file(make_model(trashed=True), size_bytes=100)
+
+        rows = logical_drilldown(db_session, admin, collection_id=0)
+
+        assert rows == [{"model_id": model.id, "name": model.name, "logical_bytes": 50}]
+
+    def test_hides_inaccessible_model_drilldowns(
+        self, db_session, make_user, make_collection, make_model, make_file
+    ):
         user = make_user(superuser=False)
+        private = make_collection()
+        make_file(make_model(collection=private), size_bytes=500)
         make_file(make_model(), size_bytes=400)
+
         assert logical_drilldown(db_session, user) == []
+        assert logical_drilldown(db_session, user, collection_id=private.id) == []
+        assert collection_drilldown(db_session, user) == []
 
     def test_cleanup_reclaims_verified_expired_staging(
         self, db_session, make_user, make_inbox_item, tmp_path
     ):
         import hashlib
 
+        from app.modules.ingestion.staging_cleanup import cleanup_expired_staging
         from app.modules.ingestion.staging_leases import create_review_lease
-        from app.modules.storage.storage_inventory import cleanup_expired_staging
 
         user = make_user(superuser=True)
         item = make_inbox_item(user)
@@ -348,6 +465,7 @@ class TestInventory:
         db_session.commit()
         assert inventory(db_session).temporary_bytes == 11
         result = cleanup_expired_staging(db_session, user)
+        assert result["leases_removed"] == 1
         assert result["files_removed"] == 1
         assert result["inventory"].temporary_bytes == 0
         assert not staged.exists()
@@ -427,6 +545,77 @@ class TestInventory:
 
         assert payload["active_reservations"][0]["operation_kind"] == "artifact-upload"
         assert "private-session-id" not in str(payload)
+
+    def test_capacity_activity_breaks_tied_reservations_by_operation_id(
+        self, db_session, make_capacity_reservation
+    ):
+        tied = utcnow()
+        for index in range(3):
+            make_capacity_reservation(
+                operation_id=f"artifact-upload:tied-{index}",
+                resources_json=(
+                    f'[{{"domain_id":"quota:test","required_bytes":{index + 1},'
+                    '"available_bytes":100,"role":"test","path":null}]'
+                ),
+                created_at=tied,
+            )
+
+        payload = capacity_activity(db_session).model_dump()
+
+        assert [row["required_bytes"] for row in payload["active_reservations"]] == [
+            3,
+            2,
+            1,
+        ]
+
+    @pytest.mark.parametrize(
+        "resources_json", ["{not json", '[{"domain_id": "quota:test"}]']
+    )
+    def test_capacity_activity_marks_an_unreadable_reservation(
+        self, db_session, make_capacity_reservation, resources_json
+    ):
+        make_capacity_reservation(operation_id="artifact-upload:ok")
+        make_capacity_reservation(
+            operation_id="artifact-upload:damaged",
+            resources_json=resources_json,
+            created_at=utcnow() + timedelta(seconds=1),
+        )
+
+        damaged, readable = capacity_activity(db_session).model_dump()[
+            "active_reservations"
+        ]
+
+        assert damaged["unreadable"] is True
+        assert damaged["required_bytes"] is None
+        assert damaged["durable"] is None
+        assert readable["unreadable"] is False
+        assert readable["required_bytes"] == 10
+
+    def test_capacity_activity_lists_tied_denials_newest_id_first(self, db_session):
+        from app.db.models import CapacityAdmissionEvent
+
+        tied = utcnow()
+        for index in range(3):
+            db_session.add(
+                CapacityAdmissionEvent(
+                    occurred_at=tied,
+                    operation_kind="artifact-upload",
+                    decision="deny",
+                    reason="insufficient_capacity",
+                    required_bytes=index + 1,
+                    reserved_bytes=0,
+                    headroom_bytes=0,
+                )
+            )
+        db_session.commit()
+
+        payload = capacity_activity(db_session).model_dump()
+
+        assert [row["required_bytes"] for row in payload["recent_denials"]] == [
+            3,
+            2,
+            1,
+        ]
 
 
 class TestRetiredPublicationInventory:

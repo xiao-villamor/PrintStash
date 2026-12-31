@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from croniter import croniter
+from sqlalchemy import update
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc, utcnow
@@ -26,6 +27,8 @@ from app.db.models import (
     WorkPriority,
 )
 from app.db.session import get_session_factory
+from app.db.setup_state import is_configured
+from app.db.transactions import begin_write
 
 from .contracts import JobContext, JobDefinition, SkipReason, Step, WorkItem
 
@@ -34,7 +37,9 @@ CronFn = Callable[[Session], str | None]
 
 def latest_occurrence(expression: str, *, now: datetime) -> datetime:
     """The newest instant at or before ``now`` that ``expression`` fires on."""
-    now = ensure_utc(now)
+    # Cron fires on whole seconds. Keeping the fraction when advancing the
+    # exclusive upper bound would offer the next alarm up to a second early.
+    now = ensure_utc(now).replace(microsecond=0)
     probe = croniter(expression, now + timedelta(seconds=1))
     return ensure_utc(probe.get_prev(datetime))
 
@@ -71,6 +76,12 @@ class ScheduleSource:
     definition: JobKind
     cron: CronFn
     priority: WorkPriority = WorkPriority.BACKFILL
+    # Only frequent schedules with a vault-only cadence can check it while
+    # holding the settlement writer. Discovery may depend on external state.
+    settlement_cron: CronFn | None = None
+    # A job can snapshot cadence-dependent intent from the expression that
+    # actually selected its occurrence.
+    occurrence_subject: Callable[[str, datetime], str] | None = None
 
     def pending(
         self, session: Session, *, now: datetime, limit: int
@@ -91,15 +102,33 @@ class ScheduleSource:
                 Job.kind == self.definition, col(Job.state).in_(ACTIVE_JOB_STATES)
             )
         ).first()
-        at = occurrence.astimezone(timezone.utc).isoformat()
+        if self.occurrence_subject is None:
+            at = occurrence.astimezone(timezone.utc).isoformat()
+            subject = f"{self.definition.value}@{at}"
+        else:
+            subject = self.occurrence_subject(expression, occurrence)
         return [
             WorkItem(
-                subject_key=f"{self.definition.value}@{at}",
+                subject_key=subject,
                 priority=self.priority,
                 occurrence_at=occurrence,
                 skip=SkipReason.PREVIOUS_STILL_RUNNING if running else None,
             )
         ]
+
+    def covered_until(self, session: Session, *, now: datetime) -> datetime | None:
+        """Next alarm only if this cursor has consumed every occurrence due now."""
+        cursor = session.get(ReconcileCursor, self.definition)
+        if cursor is None or cursor.last_occurrence_at is None:
+            return None
+        last = ensure_utc(cursor.last_occurrence_at)
+        if last > now or self.settlement_cron is None:
+            return None
+        expression = self.settlement_cron(session)
+        if expression is None:
+            return None
+        due = next_occurrence(expression, now=last)
+        return due if due > now else None
 
     def next_due(self, session: Session, *, now: datetime) -> datetime | None:
         expression = self.cron(session)
@@ -119,15 +148,63 @@ def mark_idle(
     this gate a no-progress drain would resubmit itself in a tight loop. The
     source stays quiet until ``seconds`` pass or genuinely new work arrives.
     """
-    now = now or utcnow()
     with get_session_factory().scoped_session() as session:
         cursor = session.get(ReconcileCursor, definition) or ReconcileCursor(
             source=definition
         )
-        cursor.idle_since = now
-        cursor.idle_until = now + timedelta(seconds=seconds)
-        session.add(cursor)
-        session.commit()
+        _park(session, cursor, seconds, now or utcnow())
+
+
+def _park(
+    session: Session, cursor: ReconcileCursor, seconds: float, now: datetime
+) -> None:
+    cursor.idle_since = now
+    cursor.idle_until = now + timedelta(seconds=seconds)
+    session.add(cursor)
+    session.commit()
+
+
+def idle_mark(definition: JobKind) -> datetime | None:
+    """What a pass reads before it looks for work, to park with afterwards."""
+    with get_session_factory().scoped_session() as session:
+        cursor = session.get(ReconcileCursor, definition)
+        return cursor.idle_until if cursor is not None else None
+
+
+def park_unless_woken(
+    definition: JobKind, *, seconds: float, mark: datetime | None
+) -> bool:
+    """``mark_idle`` for a pass that ``wake`` may have overtaken.
+
+    The pass read the queue before the change that woke the source, so parking
+    now would hide that change until the window ends. ``mark`` is the
+    ``idle_mark`` the pass started from; the source stays awake if it moved.
+    """
+    with get_session_factory().scoped_session() as session:
+        begin_write(session, immediate=True)
+        cursor = session.get(
+            ReconcileCursor, definition, with_for_update=True
+        ) or ReconcileCursor(source=definition)
+        if cursor.idle_until != mark:
+            return False
+        _park(session, cursor, seconds, utcnow())
+        return True
+
+
+def wake(session: Session, definition: JobKind) -> None:
+    """Unpark a source in the caller's transaction; a rollback keeps it parked.
+
+    The window ends now rather than being cleared, so that a pass already
+    running can tell it was overtaken (``park_unless_woken``). A source with no
+    cursor has never run a pass, and has nothing to wake from.
+    """
+    now = utcnow()
+    session.execute(
+        update(ReconcileCursor)
+        .where(col(ReconcileCursor.source) == definition)
+        .values(idle_since=now, idle_until=now)
+        .execution_options(synchronize_session=False)
+    )
 
 
 def clear_idle(definition: JobKind) -> None:
@@ -163,8 +240,6 @@ def when_configured(expression: str) -> CronFn:
     """A schedule that runs only once first-run setup has configured the vault."""
 
     def cron(session: Session) -> str | None:
-        from app.modules.administration.runtime_config import is_configured
-
         return expression if is_configured(session) else None
 
     return cron

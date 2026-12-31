@@ -7,14 +7,24 @@ import { useUiLocale } from "@/lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { loginProvidersOptions } from "@/features/auth/entry";
-import { Navigate } from "@tanstack/react-router";
+import { useLocation } from "@tanstack/react-router";
+import {
+  clearOidcReturn,
+  landingAfterSignIn,
+  readOidcReturn,
+  signInReturn,
+  stageOidcReturn,
+} from "@/features/auth/return-destination";
 import { useRouter } from "@/lib/navigation";
-import { AlertCircle, Eye, EyeOff, Info } from "lucide-react";
+import { Info } from "lucide-react";
+import { PasswordToggle } from "@/components/ui/password-toggle";
+import { ErrorState } from "@/components/ui/error-state";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth-context";
 import { AuthFrame } from "@/components/auth-frame";
+import { ExternalSessionRecovery } from "@/components/external-session-recovery";
 import { authFieldInput, authFieldLabel } from "@/components/auth-field-classes";
 import { consumeSessionExpired } from "@/lib/auth";
 import { oidcLoginUrl } from "@/lib/api";
@@ -34,18 +44,37 @@ function readOidcCallback(): OidcCallback {
   return "none";
 }
 
+const MCP_REQUEST_KEY = "printstash.mcp-request";
+
+function readMcpRequest(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  const request =
+    params.get("mcp_request") ??
+    (params.has("oidc") || params.has("oidc_error")
+      ? sessionStorage.getItem(MCP_REQUEST_KEY)
+      : null);
+  return request && /^[A-Za-z0-9_-]{43}$/.test(request) ? request : null;
+}
+
 export default function LoginPage() {
   useUiLocale();
-  const { login, refresh, user } = useAuth();
+  const { login, refresh, user, verified, externalSessionCheck } = useAuth();
   const { t } = useI18n();
   const router = useRouter();
+  const location = useLocation();
+  const historyReturn = location.state.signInReturn;
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [remember_me, setremember_me] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const providerRead = useQuery(loginProvidersOptions());
+  const [missing, setMissing] = useState({ username: false, password: false });
+  const [credentialsRefused, setCredentialsRefused] = useState(false);
+  const providerRead = useQuery({
+    ...loginProvidersOptions(),
+    enabled: !user && !externalSessionCheck,
+  });
   const providers = providerRead.data;
   const view = useRef<AbortController | null>(null);
   const submitting = useRef(false);
@@ -53,6 +82,10 @@ export default function LoginPage() {
   // The redirect outcome is fixed by the URL we mounted on, so it is read once
   // rather than re-derived (router.replace below rewrites the query string).
   const [oidcCallback] = useState(readOidcCallback);
+  const [mcpRequest] = useState(readMcpRequest);
+  const [returnHref] = useState(
+    () => signInReturn(historyReturn ?? null) ?? readOidcReturn(oidcCallback !== "none"),
+  );
   const [ssoFailed, setSsoFailed] = useState(oidcCallback === "failed");
   // A "?oidc=success" landing is already mid-exchange: the session refresh below
   // starts on mount, so the form is busy from the very first paint.
@@ -61,22 +94,37 @@ export default function LoginPage() {
   // Kept out of state so the message follows the locale toggle on this page.
   const error = formError ?? (ssoFailed ? t("auth.ssoFailed") : null);
   const fieldDescription =
-    [sessionExpired && "login-session-expired", error && "login-error"].filter(Boolean).join(" ") ||
-    undefined;
+    [sessionExpired && !error && "login-session-expired", error && "login-error"]
+      .filter(Boolean)
+      .join(" ") || undefined;
 
   useEffect(() => {
     const controller = new AbortController();
     view.current = controller;
+    clearOidcReturn();
     return () => controller.abort(new DOMException("login_entry_disposed", "AbortError"));
   }, []);
+
+  useEffect(() => {
+    if (!user && historyReturn) {
+      // The active form captured the return. Going Back and Forward to this
+      // login entry cannot revive an abandoned request.
+      router.replace(location.href, { state: { signInReturn: undefined }, resetScroll: false });
+    }
+  }, [historyReturn, location.href, router, user]);
+
+  useEffect(() => {
+    if (mcpRequest) sessionStorage.setItem(MCP_REQUEST_KEY, mcpRequest);
+    if (user && mcpRequest) {
+      sessionStorage.removeItem(MCP_REQUEST_KEY);
+      window.location.replace(`/mcp/consent/${mcpRequest}`);
+    }
+  }, [mcpRequest, user]);
 
   useEffect(() => {
     if (oidcCallback !== "success") return;
     const controller = new AbortController();
     void refresh(controller.signal)
-      .then(() => {
-        if (!controller.signal.aborted) router.replace("/");
-      })
       .catch(() => {
         if (!controller.signal.aborted) setSsoFailed(true);
       })
@@ -84,27 +132,42 @@ export default function LoginPage() {
         if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort(new DOMException("oidc_entry_disposed", "AbortError"));
-  }, [oidcCallback, refresh, router]);
+  }, [oidcCallback, refresh]);
 
-  if (user) {
-    return <Navigate to="/" replace />;
-  }
+  useEffect(() => {
+    if (user && !mcpRequest)
+      router.replace(verified === false ? "/" : landingAfterSignIn(user.id, returnHref));
+  }, [mcpRequest, returnHref, router, user, verified]);
+
+  // Keep the entry mounted while its session changes. It owns the one-shot
+  // destination captured from history, as well as an outstanding MCP or OIDC flow.
+  if (externalSessionCheck) return <ExternalSessionRecovery check={externalSessionCheck} />;
+  if (user) return null;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const controller = view.current;
     if (!controller || controller.signal.aborted || submitting.current || busy) return;
+    const nextMissing = { username: !username.trim(), password: !password };
+    setMissing(nextMissing);
+    if (nextMissing.username || nextMissing.password) {
+      // A new field problem replaces the previous server answer instead of sitting beside it.
+      setFormError(null);
+      document.getElementById(nextMissing.username ? "username" : "password")?.focus();
+      return;
+    }
     submitting.current = true;
     setFormError(null);
+    setCredentialsRefused(false);
     setSsoFailed(false);
     setBusy(true);
     try {
       await login(username, password, remember_me, controller.signal);
-      if (!controller.signal.aborted) router.replace("/");
     } catch (err) {
       if (controller.signal.aborted) return;
       if (err instanceof Error && err.message.includes("401")) {
         setFormError(t("auth.invalid"));
+        setCredentialsRefused(true);
       } else {
         setFormError(userMessage(err));
       }
@@ -115,18 +178,18 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthFrame layout="split" note={t("auth.local")}>
-      <h1 className="text-xl font-semibold tracking-tight text-foreground">{t("auth.welcome")}</h1>
-      <p className="mt-1 text-field leading-relaxed text-muted-foreground">
+    <AuthFrame layout="signin" note={t("auth.local")}>
+      <h1 className="text-2xl font-semibold tracking-tight text-foreground">{t("auth.welcome")}</h1>
+      <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
         {t("auth.description")}
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-5 grid gap-4">
-        {sessionExpired && (
+      <form onSubmit={handleSubmit} noValidate className="mt-6 grid gap-4">
+        {sessionExpired && !error && (
           <div
             id="login-session-expired"
             role="status"
-            className="flex items-start gap-2.5 border border-border bg-muted/50 px-3 py-2.5 text-[13px] font-medium text-foreground"
+            className="flex items-start gap-2.5 rounded-md border border-border bg-muted/50 px-3 py-2.5 text-sm font-medium text-foreground"
           >
             <Info className="mt-px h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             <p>{t("auth.expired")}</p>
@@ -134,13 +197,8 @@ export default function LoginPage() {
         )}
 
         {error && (
-          <div
-            id="login-error"
-            role="alert"
-            className="flex items-start gap-2.5 border border-destructive/25 bg-destructive/10 px-3 py-2.5 text-[13px] font-medium text-foreground"
-          >
-            <AlertCircle className="mt-px h-4 w-4 shrink-0 text-destructive" aria-hidden />
-            <p>{error}</p>
+          <div id="login-error">
+            <ErrorState message={error} className="border-destructive/40 bg-destructive/10" />
           </div>
         )}
 
@@ -152,8 +210,17 @@ export default function LoginPage() {
             id="username"
             type="text"
             value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            aria-describedby={fieldDescription}
+            onChange={(e) => {
+              setUsername(e.target.value);
+              setCredentialsRefused(false);
+              setMissing((current) => ({ ...current, username: false }));
+            }}
+            aria-invalid={missing.username || credentialsRefused ? true : undefined}
+            aria-describedby={
+              [fieldDescription, missing.username && "login-username-error"]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}
@@ -161,6 +228,11 @@ export default function LoginPage() {
             required
             className={authFieldInput}
           />
+          {missing.username && (
+            <p id="login-username-error" role="alert" className="text-xs text-destructive">
+              {t("auth.usernameRequired")}
+            </p>
+          )}
         </div>
 
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5">
@@ -172,41 +244,49 @@ export default function LoginPage() {
               id="password"
               type={passwordVisible ? "text" : "password"}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              aria-describedby={fieldDescription}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setCredentialsRefused(false);
+                setMissing((current) => ({ ...current, password: false }));
+              }}
+              aria-invalid={missing.password || credentialsRefused ? true : undefined}
+              aria-describedby={
+                [fieldDescription, missing.password && "login-password-error"]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
               autoComplete="current-password"
               required
               className={`${authFieldInput} pr-10`}
             />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="absolute inset-y-0 right-0 h-full w-10 text-muted-foreground"
-              aria-label={t(passwordVisible ? "setup.hideField" : "setup.showField", {
+            <PasswordToggle
+              visible={passwordVisible}
+              onToggle={() => setPasswordVisible((visible) => !visible)}
+              label={t(passwordVisible ? "setup.hideField" : "setup.showField", {
                 field: t("auth.password"),
               })}
-              aria-controls="password"
-              aria-pressed={passwordVisible}
-              onClick={() => setPasswordVisible((visible) => !visible)}
-            >
-              {passwordVisible ? (
-                <EyeOff className="h-4 w-4" aria-hidden />
-              ) : (
-                <Eye className="h-4 w-4" aria-hidden />
-              )}
-            </Button>
+              controls="password"
+            />
           </div>
           <Button
             type="button"
             variant="ghost"
-            className="col-start-2 row-start-1 h-auto p-0 text-xs font-normal text-muted-foreground underline-offset-2 hover:bg-transparent hover:underline"
+            className="col-start-2 row-start-1 h-auto min-h-6 p-0 text-xs font-normal text-muted-foreground underline-offset-2 hover:bg-transparent hover:underline"
             aria-expanded={recoveryOpen}
             aria-controls="login-password-recovery"
             onClick={() => setRecoveryOpen((open) => !open)}
           >
             {t("auth.forgotAction")}
           </Button>
+          {missing.password && (
+            <p
+              id="login-password-error"
+              role="alert"
+              className="col-span-2 text-xs text-destructive"
+            >
+              {t("auth.passwordRequired")}
+            </p>
+          )}
           <p
             id="login-password-recovery"
             hidden={!recoveryOpen}
@@ -225,7 +305,7 @@ export default function LoginPage() {
         </div>
 
         {/* The whole row toggles the box, as a native checkbox label would. */}
-        <label className="flex min-h-6 w-fit cursor-action items-center gap-2.5 text-[13px] text-on-surface-variant">
+        <label className="flex min-h-6 w-fit cursor-action items-center gap-2.5 text-field text-foreground">
           <Checkbox
             checked={remember_me}
             onChange={setremember_me}
@@ -239,16 +319,6 @@ export default function LoginPage() {
         </Button>
       </form>
 
-      {providerRead.error && (
-        <div className="mt-5 space-y-3">
-          <p role="alert" className="text-sm text-destructive">
-            {userMessage(providerRead.error)}
-          </p>
-          <Button type="button" variant="outline" onClick={() => void providerRead.refetch()}>
-            {uiText("Retry")}
-          </Button>
-        </div>
-      )}
       {providers?.oidc_enabled && (
         <>
           <div
@@ -264,7 +334,10 @@ export default function LoginPage() {
             variant="outline"
             className="w-full"
             disabled={busy}
-            onClick={() => window.location.assign(oidcLoginUrl())}
+            onClick={() => {
+              if (!mcpRequest) stageOidcReturn(returnHref);
+              window.location.assign(oidcLoginUrl());
+            }}
           >
             {t("auth.signInWith", { provider: providers.oidc_display_name })}
           </Button>

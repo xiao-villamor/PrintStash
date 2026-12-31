@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import importlib
 import mmap
 import os
 import posixpath
 import tempfile
+import time
 import uuid
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
@@ -15,11 +18,16 @@ from io import BufferedReader, RawIOBase
 from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Awaitable, BinaryIO, Iterator, TypeVar
+from typing import Any, Awaitable, BinaryIO, Callable, Iterator, TypeVar
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from app.core.topology import try_lease
 from app.modules.storage.access_errors import raise_storage_access_error
-from app.modules.storage.remote_deadline import operation_timeout
+from app.modules.storage.remote_deadline import (
+    operation_timeout,
+    paced_sleep,
+    remote_budget,
+)
 from app.modules.storage.remote_io import (
     IdentityDeletion,
     ManagedCreation,
@@ -28,31 +36,55 @@ from app.modules.storage.remote_io import (
     RemoteIO,
 )
 from app.modules.storage.storage_backend.contracts import (
+    ByteSource,
     CreationReceipt,
     StorageCollisionError,
     StorageConfigurationError,
     StorageObjectInfo,
 )
-from app.modules.storage.storage_identity import (
-    StorageTargetIdentity,
-    target_for_transport,
+from app.modules.storage.storage_identity import StorageTargetIdentity
+from app.modules.storage.target_identity import locator_endpoint
+from app.modules.storage.transports import remote_transport
+from app.modules.storage.transports.base import (
+    AsyncSSHRuntime,
+    CreateStrategy,
+    ListingStrategy,
+    RemoteTransport,
+    TransportKind,
+    TransportSpec,
 )
-from app.modules.storage.storage_providers import TransportKind, TransportSpec
 
 _Result = TypeVar("_Result")
+
+
+@contextmanager
+def _webdav_publication(destination_url: str) -> Iterator[float]:
+    """Share a bounded set of MOVE locks across processes on the vault volume."""
+    location = locator_endpoint(destination_url)
+    slot = hashlib.sha256(location.encode()).hexdigest()[:2]
+    with remote_budget(deadline=time.monotonic() + operation_timeout()):
+        while True:
+            try:
+                lease = try_lease(f"webdav-{slot}")
+            except OSError as exc:
+                raise StorageConfigurationError(
+                    "webdav_publication_lock_unavailable"
+                ) from exc
+            if lease is not None:
+                break
+            paced_sleep(0.01)
+        with lease:
+            yield operation_timeout()
 
 
 class _RemoteAdapter:
     """Shared key and transport mechanics, independent of managed Vault storage."""
 
     def __init__(self, spec: TransportSpec, *, operator=None) -> None:
-        if spec.kind not in {
-            TransportKind.S3,
-            TransportKind.WEBDAV,
-            TransportKind.SFTP,
-            TransportKind.GDRIVE,
-        }:
-            raise StorageConfigurationError("unsupported remote transport")
+        try:
+            self._transport: RemoteTransport = remote_transport(spec.kind)
+        except ValueError as exc:
+            raise StorageConfigurationError("unsupported remote transport") from exc
         self._spec = spec
         self.backend_name = spec.provider
         self.provider_id = spec.provider
@@ -69,7 +101,7 @@ class _RemoteAdapter:
     def _io_operator(self):
         timeout = operation_timeout()
         layer = getattr(self._operator, "layer", None)
-        if layer is None or self._spec.kind is TransportKind.SFTP:
+        if layer is None or self._transport.opendal_service is None:
             return self._operator
         import opendal
 
@@ -83,9 +115,15 @@ class _RemoteAdapter:
 
         return AsyncReadOperator(to_async())
 
+    def _generation(self, metadata: Any) -> str | None:
+        """The object generation, where this transport can read one back by name."""
+        if not self._transport.names_generations:
+            return None
+        return getattr(metadata, "version", None) or None
+
     @property
     def storage_target(self) -> StorageTargetIdentity | None:
-        return target_for_transport(self._spec.kind.value, self._spec.options)
+        return self._transport.target(self._spec.options)
 
     def _key(self, suffix: str) -> str:
         return f"{self._namespace}/{suffix.lstrip('/')}"
@@ -124,39 +162,44 @@ class _RemoteAdapter:
     def _webdav_move_create_only(self, temporary: str, destination: str) -> None:
         """Publish a staged object with WebDAV MOVE ``Overwrite: F``.
 
-        OpenDAL 0.47 exposes common IO ``rename`` but not rename options, and
-        its WebDAV implementation may overwrite a destination.  The protocol
-        itself has the required atomic primitive, so issue that one request
-        after OpenDAL has staged the bytes.  A server's 412 is a collision,
-        never a generic publication failure.
+        Some servers check for an existing destination before a separate
+        filesystem rename. Serialize the final request among vault writers
+        and retain the server precondition for independent clients.
         """
 
         options = self._spec.options
-        response = self._webdav_request(
-            "MOVE",
-            self._webdav_url(temporary),
-            headers={
-                "Destination": self._webdav_url(destination),
-                "Overwrite": "F",
-            },
-            auth=(
-                str(options.get("username") or ""),
-                str(options.get("password") or ""),
-            ),
-            timeout=60.0,
-        )
-        if response.status_code == 412:
-            raise StorageCollisionError(destination)
-        if response.status_code not in {201, 204}:
-            # Nextcloud can answer 500 instead of the WebDAV-required 412 when
-            # two Overwrite:F MOVE requests race. Do not broadly translate
-            # server errors: only classify the failure as a collision after
-            # confirming that the destination now exists.
-            if self._operator.exists(destination):
+        destination_url = self._webdav_url(destination)
+        with _webdav_publication(destination_url) as timeout:
+            response = self._webdav_request(
+                "MOVE",
+                self._webdav_url(temporary),
+                headers={"Destination": destination_url, "Overwrite": "F"},
+                auth=(
+                    str(options.get("username") or ""),
+                    str(options.get("password") or ""),
+                ),
+                timeout=timeout,
+            )
+            if response.status_code in {201, 204}:
+                return
+            if response.status_code == 412 or self._io_operator.exists(destination):
                 raise StorageCollisionError(destination)
             raise StorageConfigurationError(
                 f"webdav_move_failed:{response.status_code}"
             )
+
+    def _webdav_write_temporary(self, temporary: str, data: bytes | memoryview) -> None:
+        try:
+            self._operator.write(temporary, data)
+        except Exception as exc:
+            raise_storage_access_error(exc)
+            # OpenDAL creates the root collection on a first write, and WsgiDAV
+            # answers 500 to the loser of two racing MKCOLs although the
+            # collection now exists. The temporary key belongs to this call, so
+            # confirm the root and write it once more.
+            if not self._operator.exists("/"):
+                raise
+            self._operator.write(temporary, data)
 
     def _webdav_ensure_parent(self, relative: str) -> None:
         """Create destination collections before the atomic MOVE."""
@@ -172,7 +215,7 @@ class _RemoteAdapter:
                     str(options.get("username") or ""),
                     str(options.get("password") or ""),
                 ),
-                timeout=60.0,
+                timeout=operation_timeout(),
             )
             if response.status_code in {201, 405}:
                 continue
@@ -196,13 +239,14 @@ class _RemoteAdapter:
             raise_storage_access_error(exc)
             raise
 
-    def publish_replica(self, source: BinaryIO, key: str) -> CreationReceipt:
+    def publish_replica(self, source: ByteSource, key: str) -> CreationReceipt:
         if self._read_only:
             raise StorageConfigurationError("remote_storage_read_only")
         destination = self._relative(key)
+        strategy = self._transport.create_strategy
         try:
             if (
-                self._spec.kind is TransportKind.WEBDAV
+                strategy is CreateStrategy.WEBDAV_MOVE
                 and self._webdav_endpoint.startswith(("http://", "https://"))
             ):
                 temporary = f".printstash-tmp-{uuid.uuid4().hex}"
@@ -219,12 +263,12 @@ class _RemoteAdapter:
                             )
                             view = memoryview(mapped)
                             try:
-                                self._operator.write(temporary, view)
+                                self._webdav_write_temporary(temporary, view)
                             finally:
                                 view.release()
                                 mapped.close()
                         else:
-                            self._operator.write(temporary, b"")
+                            self._webdav_write_temporary(temporary, b"")
                     self._webdav_ensure_parent(destination)
                     self._webdav_move_create_only(temporary, destination)
                 finally:
@@ -234,15 +278,15 @@ class _RemoteAdapter:
                         self._operator.delete(temporary)
                     except Exception:
                         pass
-            elif self._spec.kind is TransportKind.SFTP:
+            elif strategy is CreateStrategy.EXCLUSIVE_OPEN:
                 # AsyncSSH maps ``x`` to O_EXCL on the server.  This is the
                 # SFTP equivalent of WebDAV's If-None-Match: * and closes the
                 # check-then-write race.
                 if not hasattr(self._operator, "write_exclusive"):
                     raise StorageConfigurationError("sftp_exclusive_create_unavailable")
                 self._operator.write_exclusive(destination, source)
-            elif self._spec.kind is TransportKind.GDRIVE:
-                # OpenDAL's Google Drive service uses a OneShotWriter: a second
+            elif strategy is CreateStrategy.CHECKED_ONE_SHOT:
+                # A OneShotWriter (OpenDAL's Google Drive service): a second
                 # ``writer.write`` fails even though the first chunk was
                 # accepted. Stage to a temporary file, then hand the binding
                 # one contiguous buffer without loading a large backup into
@@ -264,7 +308,7 @@ class _RemoteAdapter:
                             mapped.close()
                     else:
                         self._operator.write(destination, b"")
-            elif self._spec.kind is TransportKind.S3:
+            elif strategy is CreateStrategy.CONDITIONAL_WRITE:
                 capabilities = self._operator.capability()
                 create_only = bool(
                     getattr(capabilities, "write_with_if_not_exists", False)
@@ -294,7 +338,7 @@ class _RemoteAdapter:
             backend=self.backend_name,
             namespace=self._namespace,
             etag=getattr(metadata, "etag", None),
-            version_id=getattr(metadata, "version", None),
+            version_id=self._generation(metadata),
         )
 
     def stat_size(self, key: str) -> int:
@@ -324,9 +368,17 @@ class _RemoteAdapter:
         return StorageObjectInfo(
             size=int(metadata.content_length),
             etag=getattr(metadata, "etag", None),
-            version_id=getattr(metadata, "version", None),
+            version_id=self._generation(metadata),
             modified_at=getattr(metadata, "last_modified", None),
         )
+
+    def _confirmed_absent(self, relative: str) -> bool:
+        """Whether a typed stat reports ``relative`` absent after an untyped failure."""
+        try:
+            self._io_operator.stat(relative)
+        except Exception as exc:
+            return _is_not_found(exc)
+        return False
 
     def read_bytes(self, key: str) -> bytes:
         try:
@@ -375,17 +427,15 @@ class _RemoteAdapter:
     @property
     def operations(self) -> RemoteCapabilities:
         raw = self.operator_capabilities
-        conditional = self._spec.kind is TransportKind.WEBDAV or bool(
-            getattr(raw, "write_with_if_not_exists", False)
+        conditional = self._transport.conditional_create(
+            bool(getattr(raw, "write_with_if_not_exists", False))
         )
         return RemoteCapabilities(
             read=bool(getattr(raw, "read", False)),
             write=bool(getattr(raw, "write", False)),
             list=bool(getattr(raw, "list", False)),
-            conditional_create=conditional
-            and self._spec.kind is not TransportKind.GDRIVE,
-            atomic_visibility=conditional
-            and self._spec.kind in {TransportKind.S3, TransportKind.WEBDAV},
+            conditional_create=conditional,
+            atomic_visibility=conditional and self._transport.atomic_publication,
             versioned_delete=bool(getattr(raw, "delete_with_version", False)),
         )
 
@@ -428,10 +478,17 @@ class _RemoteAdapter:
             except Exception as exc:
                 operation_timeout()
                 raise_storage_access_error(exc)
-                if _is_not_found(exc):
+                if _is_not_found(exc) or self._confirmed_absent(self._relative(key)):
                     raise FileNotFoundError(key) from exc
                 raise StorageConfigurationError("remote_storage_read_failed") from exc
-            normalized = resources.enter_context(BufferedReader(_RemoteReader(reader)))
+            relative = self._relative(key)
+            normalized = resources.enter_context(
+                BufferedReader(
+                    _RemoteReader(
+                        reader, key, absent=lambda: self._confirmed_absent(relative)
+                    )
+                )
+            )
             yield normalized
 
     def stream_chunks(
@@ -462,7 +519,7 @@ class _RemoteAdapter:
         def observations():
             listing = None
             try:
-                if self._spec.kind is TransportKind.WEBDAV:
+                if self._transport.listing is ListingStrategy.WEBDAV_PROPFIND:
                     with self._webdav_listing(directory) as entries:
                         for entry in entries:
                             if entry.key != directory:
@@ -482,7 +539,10 @@ class _RemoteAdapter:
                         continue
                     metadata = entry.metadata
                     modified_at = getattr(metadata, "last_modified", None)
-                    if self._spec.kind is TransportKind.S3 and modified_at is not None:
+                    if (
+                        self._transport.listed_mtime_whole_seconds
+                        and modified_at is not None
+                    ):
                         # S3 list XML can include fractions, but HEAD's HTTP date
                         # has whole-second precision. Keep both observations in
                         # that common precision; ETag/version still fence reads.
@@ -493,7 +553,7 @@ class _RemoteAdapter:
                         is_dir=bool(getattr(metadata, "is_dir", False)),
                         modified_at=modified_at,
                         etag=getattr(metadata, "etag", None) or None,
-                        version_id=getattr(metadata, "version", None) or None,
+                        version_id=self._generation(metadata),
                     )
             except StorageConfigurationError:
                 raise
@@ -529,11 +589,17 @@ class _RemoteAdapter:
 
 
 class _RemoteReader(RawIOBase):
-    """Normalize transport reads without intercepting exceptions from the consumer."""
+    """Normalize transport reads without intercepting exceptions from the consumer.
 
-    def __init__(self, reader) -> None:
+    OpenDAL opens readers lazily, so a missing object fails on the first read
+    as a bare ``OSError``; ``absent`` confirms that with a typed stat.
+    """
+
+    def __init__(self, reader, key: str, *, absent: Callable[[], bool]) -> None:
         super().__init__()
         self.reader = reader
+        self.key = key
+        self.absent = absent
 
     def readable(self) -> bool:
         return True
@@ -548,6 +614,8 @@ class _RemoteReader(RawIOBase):
         except Exception as exc:
             operation_timeout()
             raise_storage_access_error(exc)
+            if _is_not_found(exc) or self.absent():
+                raise FileNotFoundError(self.key) from exc
             raise StorageConfigurationError("remote_storage_read_failed") from exc
         buffer[: len(chunk)] = chunk
         return len(chunk)
@@ -561,7 +629,7 @@ class _ManagedCreation:
     def atomic_visibility(self) -> bool:
         return self.remote.operations.atomic_visibility
 
-    def create_stream(self, source: BinaryIO, key: str) -> CreationReceipt:
+    def create_stream(self, source: ByteSource, key: str) -> CreationReceipt:
         return self.remote.publish_replica(source, key)
 
 
@@ -573,12 +641,19 @@ class _IdentityDeletion:
         self.remote._delete_versioned(key, version_id)
 
 
+def _uses_asyncssh(kind: TransportKind) -> bool:
+    try:
+        return isinstance(remote_transport(kind).remote_runtime, AsyncSSHRuntime)
+    except ValueError as exc:
+        raise StorageConfigurationError("unsupported remote transport") from exc
+
+
 class OpenDALRemoteIO(_RemoteAdapter):
     """OpenDAL remote bytes; no implicit managed-storage contract."""
 
     def __init__(self, spec: TransportSpec, *, operator=None) -> None:
-        if spec.kind is TransportKind.SFTP:
-            raise StorageConfigurationError("sftp_requires_asyncssh")
+        if _uses_asyncssh(spec.kind):
+            raise StorageConfigurationError(f"{spec.kind.value}_requires_asyncssh")
         super().__init__(spec, operator=operator)
 
 
@@ -586,13 +661,13 @@ class AsyncSSHRemoteIO(_RemoteAdapter):
     """Incremental SFTP operations with explicit host verification."""
 
     def __init__(self, spec: TransportSpec, *, operator=None) -> None:
-        if spec.kind is not TransportKind.SFTP:
+        if not _uses_asyncssh(spec.kind):
             raise StorageConfigurationError("asyncssh_requires_sftp")
         super().__init__(spec, operator=operator)
 
 
 def remote_io_for(spec: TransportSpec, *, operator=None) -> RemoteIO:
-    adapter = AsyncSSHRemoteIO if spec.kind is TransportKind.SFTP else OpenDALRemoteIO
+    adapter = AsyncSSHRemoteIO if _uses_asyncssh(spec.kind) else OpenDALRemoteIO
     return adapter(spec, operator=operator)
 
 
@@ -606,7 +681,7 @@ def opendal_available() -> bool:
 
 
 def opendal_transport_available(kind: TransportKind) -> bool:
-    if kind is TransportKind.SFTP:
+    if _uses_asyncssh(kind):
         try:
             import asyncssh  # noqa: F401
         except ImportError:
@@ -615,88 +690,74 @@ def opendal_transport_available(kind: TransportKind) -> bool:
     return opendal_available()
 
 
+def _binding_errors(module: str, *names: str) -> tuple[type[BaseException], ...]:
+    """Exception types from an optional binding, or none when it is not installed."""
+    try:
+        imported = importlib.import_module(module)
+    except ImportError:
+        return ()
+    return tuple(getattr(imported, name) for name in names)
+
+
 def _is_collision(exc: Exception) -> bool:
-    """Recognize protocol precondition failures without masking transport errors."""
-    text = str(exc).lower()
-    return isinstance(exc, FileExistsError) or any(
-        marker in text
-        for marker in ("412", "precondition", "already exists", "file exists")
+    """A create-only write the provider refused because the target exists.
+
+    Classified by type only: a provider message can quote "412" or "already
+    exists" from a proxy or path, and reading that as a collision would hide a
+    transport failure. Real S3 refusals arrive as ``ConditionNotMatch``.
+    """
+    return isinstance(
+        exc,
+        (
+            FileExistsError,
+            *_binding_errors(
+                "opendal.exceptions", "AlreadyExists", "ConditionNotMatch"
+            ),
+        ),
     )
 
 
 def _is_not_found(exc: Exception) -> bool:
-    """Normalize provider-specific absence into the StorageBackend contract."""
-    text = str(exc).lower()
-    return (
-        isinstance(exc, (FileNotFoundError, KeyError))
-        or exc.__class__.__name__ == "NotFound"
-        or "404 not found" in text
+    """Provider absence as the StorageBackend contract's ``FileNotFoundError``.
+
+    OpenDAL's operator calls raise a typed ``NotFound`` and AsyncSSH raises
+    ``SFTPNoSuchFile``. OpenDAL's file API raises a bare ``OSError`` instead;
+    ``_RemoteAdapter._confirmed_absent`` covers that case with a typed stat.
+    """
+    return isinstance(
+        exc,
+        (
+            FileNotFoundError,
+            *_binding_errors("opendal.exceptions", "NotFound"),
+            *_binding_errors("asyncssh", "SFTPNoSuchFile"),
+        ),
     )
 
 
 def _operator_for(spec: TransportSpec) -> Any:
-    options = spec.options
-    if spec.kind is TransportKind.S3:
-        try:
-            import opendal
-        except ImportError as exc:
-            raise StorageConfigurationError("Requires the full image") from exc
-        kwargs = {
-            "bucket": str(options["bucket"]),
-            "root": str(options["root"]),
-            "access_key_id": str(options["access_key"]),
-            "secret_access_key": str(options["secret_key"]),
-            "disable_config_load": "true",
-            "disable_ec2_metadata": "true",
-        }
-        addressing_style = str(options.get("addressing_style") or "auto")
-        if addressing_style != "auto":
-            kwargs["enable_virtual_host_style"] = str(
-                addressing_style == "virtual"
-            ).lower()
-        endpoint = str(options.get("endpoint_url") or "")
-        if endpoint:
-            kwargs["endpoint"] = endpoint
-        # The pinned Python binding requires an explicit signing region. R2's
-        # literal "auto" is a valid region, not a request for network discovery.
-        kwargs["region"] = str(options.get("region") or "auto")
-        return opendal.Operator("s3", **kwargs)
-    if spec.kind is TransportKind.WEBDAV:
-        try:
-            import opendal
-        except ImportError as exc:
-            raise StorageConfigurationError("Requires the full image") from exc
-        return opendal.Operator(
-            "webdav",
-            endpoint=str(options["endpoint_url"]),
-            root=str(options["root"]),
-            username=str(options["username"]),
-            password=str(options["password"]),
-        )
-    if spec.kind is TransportKind.GDRIVE:
-        try:
-            import opendal
-        except ImportError as exc:
-            raise StorageConfigurationError("Requires the full image") from exc
-        try:
-            return opendal.Operator(
-                "gdrive",
-                root=str(options["root"]),
-                client_id=str(options["client_id"]),
-                client_secret=str(options["client_secret"]),
-                refresh_token=str(options["refresh_token"]),
-            )
-        except opendal.exceptions.Unsupported as exc:
-            raise StorageConfigurationError("gdrive_transport_unavailable") from exc
-    if spec.kind is TransportKind.SFTP:
+    try:
+        registered = remote_transport(spec.kind)
+    except ValueError as exc:
+        raise StorageConfigurationError("unsupported remote transport") from exc
+    if isinstance(registered.remote_runtime, AsyncSSHRuntime):
         # The OpenDAL SFTP service only accepts a strategy (and uses the
         # process-wide OpenSSH catalogue), while PrintStash accepts a mounted
         # file or explicit known-host entry.  AsyncSSH gives both auth modes
         # the same explicit verification contract and exclusive-create seam.
-        if not str(options.get("host_key") or "").strip():
+        if not str(spec.options.get("host_key") or "").strip():
             raise StorageConfigurationError("sftp_host_key_required")
-        return _AsyncSSHSFTPOperator(options)
-    raise StorageConfigurationError("unsupported remote transport")
+        return _AsyncSSHSFTPOperator(spec.options)
+    try:
+        import opendal
+    except ImportError as exc:
+        raise StorageConfigurationError("Requires the full image") from exc
+    service = registered.remote_runtime
+    try:
+        return opendal.Operator(service.scheme, **registered.operator_options(spec))
+    except opendal.exceptions.Unsupported as exc:
+        raise StorageConfigurationError(
+            f"{spec.kind.value}_transport_unavailable"
+        ) from exc
 
 
 @dataclass(frozen=True)
@@ -747,6 +808,8 @@ class _ChunkReader(RawIOBase):
             except Exception as exc:
                 operation_timeout()
                 raise_storage_access_error(exc)
+                if _is_not_found(exc):
+                    raise FileNotFoundError(str(exc)) from exc
                 raise StorageConfigurationError("remote_storage_read_failed") from exc
         count = min(len(buffer), len(self._pending))
         buffer[:count] = self._pending[:count]
@@ -874,7 +937,7 @@ class _AsyncSSHSFTPOperator:
 
         return bool(self._run(operation))
 
-    def write_stream(self, relative: str, source: BinaryIO) -> None:
+    def write_stream(self, relative: str, source: ByteSource) -> None:
         async def operation(client) -> None:
             # Never recreate an enrolled root after a mount disappears.  Only
             # the explicit first-run ``provision_root`` seam may create it.
@@ -889,7 +952,7 @@ class _AsyncSSHSFTPOperator:
 
         self._run(operation)
 
-    def write_exclusive(self, relative: str, source: BinaryIO) -> None:
+    def write_exclusive(self, relative: str, source: ByteSource) -> None:
         """Write using SFTP's server-side O_EXCL (AsyncSSH ``x`` mode)."""
         import asyncssh
 
@@ -955,7 +1018,13 @@ class _AsyncSSHSFTPOperator:
             try:
                 await client.stat(current)
             except asyncssh.SFTPNoSuchFile:
-                await client.mkdir(current)
+                try:
+                    await client.mkdir(current)
+                except asyncssh.SFTPFailure, asyncssh.SFTPFileAlreadyExists:
+                    # Another publisher can create it between the stat and the
+                    # mkdir, which SFTPv3 servers report as a bare failure.
+                    if not await client.isdir(current):
+                        raise
 
     def rename(self, source: str, destination: str) -> None:
         async def operation(client) -> None:

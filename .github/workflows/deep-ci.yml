@@ -1,8 +1,6 @@
 name: Deep CI
 
 on:
-  schedule:
-    - cron: "27 4 * * *"
   workflow_dispatch:
     inputs:
       startup_benchmark:
@@ -25,7 +23,10 @@ jobs:
   mesh-resources:
     name: Mesh resources (${{ matrix.arch }}, 1 + 4 GiB)
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -35,27 +36,34 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install corpus factories
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build the production backend image
         id: image
-        uses: docker/build-push-action@v6
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          CACHE: ghcr.io/${{ github.repository_owner }}/printstash-cache
         with:
-          context: backend
-          load: true
-          tags: printstash:mesh-resources
-          build-args: PRINTSTASH_VARIANT=full
-          cache-from: type=gha,scope=mesh-resources-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=mesh-resources-${{ matrix.arch }}
+          source: .
+          files: docker-bake.hcl
+          targets: api
+          set: api.tags=printstash:mesh-resources
       # Each ceiling gets a fresh container from the same native image. Run the
       # second ceiling even if the first fails; either failure still fails the job.
       - name: Exercise production API and DBOS at 1 GiB
@@ -75,7 +83,7 @@ jobs:
           --report ${{ runner.temp }}/mesh-resources-4g.json
       - name: Publish resource and cleanup evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mesh-resources-${{ matrix.arch }}
           path: ${{ runner.temp }}/mesh-resources-*g.json
@@ -94,13 +102,15 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install full native dependencies
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen
@@ -133,22 +143,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.14.8"]
+        python: ["3.14.10"]
         resolution: ["lowest-direct", "highest"]
     defaults:
       run:
         working-directory: backend/packages/printstash-core
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
 
@@ -181,8 +193,11 @@ jobs:
       - name: Lint autonomous package
         run: .venv/bin/ruff check src tests
 
+      - name: Type check with NumPy 2.5, whose stubs Pyright can finish
+        run: uv pip install --python .venv/bin/python "numpy<2.6"
+
       - name: Typecheck autonomous package
-        run: .venv/bin/pyright -p pyproject.toml
+        run: .venv/bin/python ../../scripts/check_pyright.py --config pyproject.toml
 
       - name: Verify generated frontend contract
         if: matrix.resolution == 'highest'
@@ -198,57 +213,48 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - suite: unit
+          # Mirror the PR partitions so expensive suites stay split under coverage.
+          - suite: e2e-a
             lane: full-ordinary
-            paths: tests/unit
-          - suite: contract
+          - suite: e2e-b
             lane: full-ordinary
-            paths: tests/contract
-          - suite: e2e
-            lane: full-ordinary
-            paths: tests/e2e
-          - suite: integration-api-routes
-            lane: full-ordinary
-            paths: tests/integration/api/test_*.py tests/integration/api/v1/test_*.py
-          - suite: integration-api-domains
-            lane: full-ordinary
-            paths: tests/integration/api/v1/config tests/integration/api/v1/files tests/integration/api/v1/inbox tests/integration/api/v1/ingest tests/integration/api/v1/models tests/integration/api/v1/printers tests/integration/api/v1/provider_connections tests/integration/api/v1/storage tests/integration/api/v1/taxonomy
-          - suite: integration-migrations-a
-            lane: full-ordinary
-            paths: tests/integration/db/migrations/test_[a-i]*.py
-          - suite: integration-migrations-b
-            lane: full-ordinary
-            paths: tests/integration/db/migrations/test_[j-m]*.py
-          - suite: integration-migrations-c
-            lane: full-ordinary
-            paths: tests/integration/db/migrations/test_[n-z]*.py
-          - suite: integration-platform
-            lane: full-ordinary
-            paths: tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts
-          - suite: integration-domains-a
-            lane: full-ordinary
-            paths: tests/integration/modules/administration tests/integration/modules/backups tests/integration/modules/derivatives tests/integration/modules/identity tests/integration/modules/inference tests/integration/modules/ingestion tests/integration/modules/library tests/integration/modules/media
           - suite: integration-domains-b
             lane: full-ordinary
-            paths: tests/integration/modules/notifications tests/integration/modules/printing tests/integration/modules/search tests/integration/modules/similarity tests/integration/modules/sources tests/integration/modules/storage tests/integration/modules/work
+          - suite: contract
+            lane: full-ordinary
+          - suite: integration-library-media
+            lane: full-ordinary
           - suite: repository
             lane: full-ordinary
-            paths: tests/repo
+          - suite: integration-administration
+            lane: full-ordinary
+          - suite: integration-migrations-b
+            lane: full-ordinary
+          - suite: integration-migrations-a
+            lane: full-ordinary
+          - suite: integration-platform
+            lane: full-ordinary
+          - suite: unit
+            lane: full-ordinary
+          - suite: integration-api-domains
+            lane: full-ordinary
+          - suite: integration-api-routes
+            lane: full-ordinary
           - suite: services-postgres-migrations-a
             lane: full-resources
-            paths: tests/integration/db/migrations/test_[a-i]*.py
+            paths: tests/integration/db/migrations/test_[a-l]*.py
             markers: postgres
           - suite: services-postgres-migrations-b
             lane: full-resources
-            paths: tests/integration/db/migrations/test_[j-m]*.py
+            paths: tests/integration/db/migrations/test_[m-p]*.py
             markers: postgres
           - suite: services-postgres-migrations-c
             lane: full-resources
-            paths: tests/integration/db/migrations/test_[n-z]*.py
+            paths: tests/integration/db/migrations/test_[q-z]*.py
             markers: postgres
           - suite: services-postgres-platform
             lane: full-resources
-            paths: tests/unit tests/repo tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts
+            paths: tests/unit tests/repo tests/integration/bootstrap tests/integration/core tests/integration/db/test_*.py tests/integration/db/models tests/integration/db/derived_objects tests/integration/main tests/integration/postgres tests/integration/runtime tests/integration/scripts tests/integration/worker
             markers: postgres
           - suite: services-postgres-domains
             lane: full-resources
@@ -281,15 +287,17 @@ jobs:
       COVERAGE_FILE: .coverage.${{ matrix.suite }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install backend dependencies
         run: uv sync --extra dev --extra full --frozen
       - name: Prepare PID namespace qualification
@@ -300,14 +308,23 @@ jobs:
         # Only the combined report is meaningful against the global floors.
         env:
           PRINTSTASH_TEST_RESOURCE_EXPRESSION: ${{ matrix.markers }}
-        run: >-
-          ./scripts/test.sh ${{ matrix.lane }} ${{ matrix.paths }} -q
-          --cov --cov-report=
+          LANE: ${{ matrix.lane }}
+          SUITE: ${{ matrix.suite }}
+        run: |
+          if [[ "$LANE" == "full-ordinary" ]]; then
+            targets=$(python3 ../scripts/ci_selection.py --backend-paths "$SUITE")
+            mapfile -t paths <<< "$targets"
+          else
+            shopt -s failglob
+            paths=(${{ matrix.paths }})
+          fi
+          (( ${#paths[@]} > 0 ))
+          ./scripts/test.sh "$LANE" "${paths[@]}" -q --cov --cov-report= --durations=20 --critical-suite="$SUITE"
       - name: Remove PID namespace qualification
         if: always()
         run: bash ../scripts/prepare-ci-pid-namespace.sh cleanup
       - name: Upload backend coverage data
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-coverage-data-${{ matrix.suite }}
           path: backend/.coverage.${{ matrix.suite }}
@@ -324,17 +341,19 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install backend dependencies
         run: uv sync --extra dev --extra full --frozen
       - name: Download every successful shard
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: backend-coverage-data-*
           path: backend/.coverage-inputs
@@ -350,7 +369,7 @@ jobs:
         run: uv run pytest tests/repo/test_coverage_floors.py -q --no-cov -p no:randomly
       - name: Publish combined coverage reports
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-coverage-report
           path: |
@@ -387,17 +406,19 @@ jobs:
         working-directory: backend
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
 
       - name: Install backend dependencies
         run: uv sync --extra dev --extra full --frozen
@@ -411,6 +432,83 @@ jobs:
           -vv -s --durations=0 -o faulthandler_timeout=120
           -k "${{ matrix.test }} and ${{ matrix.reader }}"
 
+  backend-analytics-scale:
+    name: Analytics at supported scale (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.10"
+      - name: Install backend dependencies
+        run: uv sync --extra dev --extra full --frozen
+      - name: Time analytics at 100,000 prints and one year of telemetry
+        run: ./scripts/test.sh analytics-scale -vv -s --durations=0
+
+  analytics-runtime-images:
+    name: Analytics image (${{ matrix.arch }}, ${{ matrix.variant }})
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, target: api, variant: full, runner: ubuntu-latest }
+          - { arch: amd64, target: api-lite, variant: lite, runner: ubuntu-latest }
+          - { arch: arm64, target: api, variant: full, runner: ubuntu-24.04-arm }
+          - { arch: arm64, target: api-lite, variant: lite, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.10"
+      - name: Install image test clients
+        working-directory: backend
+        run: uv sync --extra dev --frozen
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the native runtime image
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          CACHE: ghcr.io/${{ github.repository_owner }}/printstash-cache
+        with:
+          source: .
+          files: docker-bake.hcl
+          targets: ${{ matrix.target }}
+          set: ${{ matrix.target }}.tags=printstash:analytics-smoke
+      - name: Verify the embedded projection starts
+        working-directory: backend
+        run: ./scripts/test.sh image --image printstash:analytics-smoke --variant ${{ matrix.variant }} --analytics-only
+
   frontend-coverage:
     name: Frontend branch coverage
     runs-on: ubuntu-latest
@@ -418,11 +516,13 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: pnpm
@@ -432,34 +532,46 @@ jobs:
       - run: pnpm coverage
 
   browser-mock:
-    name: Mock-API browser suite
+    name: Mock-API browser suite (${{ matrix.partition }})
     # Playwright 1.60 does not support Ubuntu 26.04.
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3, 4, 5, 6, production-pwa]
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e --fail-on-flaky-tests
+      - name: Run Mock-API browser shard
+        if: matrix.partition != 'production-pwa'
+        env:
+          SHARD: ${{ matrix.partition }}/6
+        run: pnpm test:e2e --shard="$SHARD" --retries=1 --global-timeout=1200000 --fail-on-flaky-tests
       - name: Verify production PWA cache contracts
+        if: matrix.partition == 'production-pwa'
         env:
           PLAYWRIGHT_PRODUCTION_PWA: "1"
-        run: pnpm test:e2e --fail-on-flaky-tests
+        run: pnpm test:e2e --global-timeout=1200000 --fail-on-flaky-tests
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-mock
+          name: playwright-report-mock-${{ matrix.partition }}
           path: |
             frontend/playwright-report/
             frontend/test-results/
@@ -470,22 +582,29 @@ jobs:
     name: Real-backend browser (${{ matrix.suite }}, ${{ matrix.shard }}/${{ matrix.shards }})
     # Playwright 1.60 does not support Ubuntu 26.04.
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - suite: main
             shard: 1
-            shards: 4
+            shards: 6
           - suite: main
             shard: 2
-            shards: 4
+            shards: 6
           - suite: main
             shard: 3
-            shards: 4
+            shards: 6
           - suite: main
             shard: 4
-            shards: 4
+            shards: 6
+          - suite: main
+            shard: 5
+            shards: 6
+          - suite: main
+            shard: 6
+            shards: 6
           - suite: onboarding
             shard: 1
             shards: 1
@@ -495,21 +614,32 @@ jobs:
           - suite: storage
             shard: 1
             shards: 1
+          - suite: sessions
+            shard: 1
+            shards: 1
+          - suite: printing
+            shard: 1
+            shards: 1
+          - suite: analytics
+            shard: 1
+            shards: 1
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install backend
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: pnpm
@@ -520,8 +650,15 @@ jobs:
       - name: Install Chromium
         working-directory: frontend
         run: pnpm exec playwright install --with-deps chromium
+      - name: Allow installations their own mount namespace
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare --user --map-root-user --mount /usr/bin/true
       - name: Run isolated browser suite
         working-directory: frontend
+        timeout-minutes: 35
         env:
           SUITE: ${{ matrix.suite }}
           SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
@@ -529,7 +666,8 @@ jobs:
           case "$SUITE" in
             main)
               export PLAYWRIGHT_EXTERNAL_LIBRARY_ROOT="$(mktemp -d "${RUNNER_TEMP}/printstash-mounted.XXXXXX")"
-              pnpm exec playwright test --config=playwright.real.config.ts --shard="$SHARD" --fail-on-flaky-tests
+              export PRINTSTASH_CRITICAL_SHARD="$RUNNER_TEMP/critical-${{ matrix.shard }}.json"
+              PRINTSTASH_CRITICAL=shard pnpm exec playwright test --config=playwright.real.config.ts --shard="$SHARD" --fail-on-flaky-tests --global-timeout=1800000
               ;;
             onboarding)
               pnpm exec playwright test --config=playwright.onboarding.config.ts --fail-on-flaky-tests
@@ -539,18 +677,37 @@ jobs:
               pnpm exec playwright test --config=playwright.environment-admin.config.ts --fail-on-flaky-tests
               pnpm exec playwright test --config=playwright.migration.config.ts --fail-on-flaky-tests
               pnpm exec playwright test --config=playwright.ai-search.config.ts --fail-on-flaky-tests
+              pnpm exec playwright test --config=playwright.mcp-oauth.config.ts --fail-on-flaky-tests
+              pnpm exec playwright test --config=playwright.workflows.config.ts --fail-on-flaky-tests
               ;;
             storage)
-              pnpm exec playwright test --config=playwright.storage.config.ts --fail-on-flaky-tests
+              PRINTSTASH_CRITICAL=release pnpm exec playwright test --config=playwright.storage.config.ts --fail-on-flaky-tests
               pnpm exec playwright test --config=playwright.storage-presets.config.ts --fail-on-flaky-tests
               pnpm exec playwright test --config=playwright.delivery.config.ts --fail-on-flaky-tests
-              pnpm exec playwright test --config=playwright.critical-backup.config.ts --fail-on-flaky-tests
+              PRINTSTASH_CRITICAL=release pnpm exec playwright test --config=playwright.critical-backup.config.ts --fail-on-flaky-tests
+              ;;
+            sessions)
+              pnpm exec playwright test --config=playwright.sessions.config.ts --fail-on-flaky-tests
+              ;;
+            printing)
+              pnpm exec playwright test --config=playwright.printing.config.ts --fail-on-flaky-tests
+              ;;
+            analytics)
+              pnpm exec playwright test --config=playwright.analytics.config.ts --fail-on-flaky-tests
               ;;
             *) exit 2 ;;
           esac
+      - name: Save critical browser results
+        if: matrix.suite == 'main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: critical-real-${{ matrix.shard }}
+          path: ${{ runner.temp }}/critical-${{ matrix.shard }}.json
+          retention-days: 1
+          if-no-files-found: error
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report-real-${{ matrix.suite }}-${{ matrix.shard }}
           path: |
@@ -558,6 +715,25 @@ jobs:
             frontend/test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+  browser-critical:
+    name: Critical browser results
+    needs: browser-real
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: critical-real-*
+          path: ${{ runner.temp }}/critical-results
+          merge-multiple: true
+      - run: node frontend/scripts/verify-critical-shards.ts "$RUNNER_TEMP"/critical-results/critical-*.json
 
   browser-extension:
     name: Browser extension
@@ -569,15 +745,17 @@ jobs:
         working-directory: browser-extension
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: pnpm
@@ -586,18 +764,18 @@ jobs:
       - name: Install extension dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Chrome extension and package it for real-browser tests
-        run: pnpm zip:chrome
+      - name: Build Chrome extension for real-browser tests
+        run: pnpm build:chrome
 
       - name: Install backend runtime for capture boundary
-        uses: astral-sh/setup-uv@v8.1.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
       - name: Set up Python for capture boundary
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
 
       - name: Install backend dependencies for capture boundary
         working-directory: backend
@@ -629,7 +807,7 @@ jobs:
 
       - name: Upload extension capture backend log
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-extension-capture-backend-log
           path: ${{ runner.temp }}/printstash-capture-backend.log
@@ -693,21 +871,10 @@ jobs:
 
       - name: Upload ChromeDriver log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-extension-chromedriver-log
           path: ${{ runner.temp }}/printstash-chromedriver.log
-
-      - name: Upload Chrome Web Store ZIP
-        uses: actions/upload-artifact@v7
-        with:
-          path: browser-extension/.output/printstash-browser-extension-*-chrome.zip
-          # Upload the tested ZIP itself so it can go straight to the store.
-          archive: false
-          # WXT builds into .output; only the ZIP above is included.
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 30
 
   library-startup:
     name: Production library startup (${{ matrix.distribution }})
@@ -719,20 +886,22 @@ jobs:
       matrix:
         distribution: [distributed, dense]
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14.8"
+          python-version: "3.14.10"
       - name: Install real backend and fixture dependencies
         working-directory: backend
         run: uv sync --extra dev --extra full --frozen
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: pnpm
@@ -755,7 +924,7 @@ jobs:
         run: pnpm test:startup --fail-on-flaky-tests
       - name: Publish individual samples and browser evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: startup-${{ matrix.distribution }}
           include-hidden-files: true

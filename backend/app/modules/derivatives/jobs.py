@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from sqlmodel import Session, select
 
@@ -23,9 +23,12 @@ from app.modules.work.contracts import (
 )
 
 from . import policy, previews, producers, records
-from .kinds import DerivativeGroup, group
+from .kinds import DerivativeGroup, file_id_of, group
 from .preview_source import PreviewSource
-from .source import DerivativeSource, file_id_of
+from .source import DerivativeSource
+
+if TYPE_CHECKING:
+    from app.modules.media.three_mf_preview import ProjectAbsence
 
 
 class Producer(Protocol):
@@ -148,12 +151,18 @@ def _hooks(derivative_group: DerivativeGroup):
 def _during_additions(name: JobKind) -> DuringAdditions:
     """How a derivative definition looks for work while Models are being added.
 
-    A viewer mesh is what opening a Model in 3D waits for; it never yields.
+    A viewer mesh is what opening a Model in 3D waits for, and a canonical 3MF
+    or a converted project what a download waits for; none of them yields.
     Mesh covers refill from committed Artifacts and accepted Job claims.
     Optional previews still look at a pace. The other groups wait for the last
     addition to settle, which stamps their sources.
     """
-    if name in {JobKind.DERIVATIVES_VIEWER_STL, JobKind.DERIVATIVES_MESH}:
+    if name in {
+        JobKind.DERIVATIVES_VIEWER_STL,
+        JobKind.DERIVATIVES_CANONICAL_3MF,
+        JobKind.DERIVATIVES_PROJECT_CONVERSION,
+        JobKind.DERIVATIVES_MESH,
+    }:
         return DuringAdditions.RUNS
     if name is JobKind.DERIVATIVES_PREVIEWS:
         return DuringAdditions.PACED
@@ -201,6 +210,21 @@ def definitions() -> list[JobDefinition]:
             producers.derive_viewer_stl,
         ),
         _definition(
+            JobKind.DERIVATIVES_VIEWER_MESH,
+            LaneName.DERIVE_NATIVE,
+            producers.derive_viewer_mesh,
+        ),
+        _definition(
+            JobKind.DERIVATIVES_CANONICAL_3MF,
+            LaneName.DERIVE_NATIVE,
+            producers.derive_canonical_3mf,
+        ),
+        _definition(
+            JobKind.DERIVATIVES_PROJECT_CONVERSION,
+            LaneName.DERIVE_NATIVE,
+            producers.derive_project_conversion,
+        ),
+        _definition(
             JobKind.DERIVATIVES_MESH, LaneName.DERIVE_NATIVE, producers.derive_mesh
         ),
         _definition(
@@ -229,7 +253,9 @@ def nudge_for(session: Session, file_row: File) -> None:
             nudge(derivative_group.definition, use_interactive_reserve=True)
 
 
-def nudge_with_commit(session: Session, file_row: File) -> None:
+def nudge_with_commit(
+    session: Session, file_row: File, *, project_absence: ProjectAbsence | None = None
+) -> None:
     """Inside an Artifact's transaction: nudge its groups as that commits.
 
     The dirty marks are written with the Artifact, so its derivative sources
@@ -240,6 +266,10 @@ def nudge_with_commit(session: Session, file_row: File) -> None:
     from .kinds import groups_for
 
     controls = policy.resolve(session)
+    if project_absence is not None:
+        from .project_metadata import record_initial_absence
+
+        record_initial_absence(session, file_row, project_absence, controls)
     for derivative_group in groups_for(file_row):
         if controls[derivative_group.definition].enabled:
             nudge_after_commit(session, derivative_group.definition)

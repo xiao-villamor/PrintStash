@@ -38,7 +38,8 @@ export default defineConfig({
     : "list",
   use: {
     baseURL: `http://127.0.0.1:${port}`,
-    trace: "on-first-retry",
+    actionTimeout: 10_000,
+    trace: "retain-on-first-failure",
   },
   webServer: {
     command: webServerCommand,

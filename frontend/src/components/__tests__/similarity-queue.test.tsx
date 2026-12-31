@@ -2,6 +2,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { useLocation } from "@tanstack/react-router";
+import { translate } from "@/lib/locale";
 import { useRouter } from "@/lib/navigation";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -51,6 +52,20 @@ afterEach(() => {
 });
 
 describe("SimilarityQueue", () => {
+  it("keeps the action form of Open in German", () => {
+    expect(translate("de", "Open")).toBe("Öffnen");
+  });
+
+  it.each([
+    ["es", "Abierto"],
+    ["de", "Offen"],
+    ["zh-CN", "待处理"],
+  ] as const)("labels the open review status in %s", async (locale, label) => {
+    renderQueue({ locale, at: "/models/1?tab=similar" }, 1);
+
+    expect(await screen.findByRole("tab", { name: label })).toBeVisible();
+  });
+
   it("requests every review state from Model details", async () => {
     const user = userEvent.setup();
     const view = renderQueue({ at: "/models/1?tab=similar" }, 1);

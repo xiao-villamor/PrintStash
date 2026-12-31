@@ -7,7 +7,7 @@ import { Loader2 } from "lucide-react";
 
 import { useModelDetail } from "@/features/library/model-detail";
 import { PageFailure } from "@/components/page-failure";
-import { parseApiError } from "@/lib/errors";
+import { parseApiError, userMessage } from "@/lib/errors";
 import { ModelRead } from "@/types";
 
 import { ModelDetail } from "./index";
@@ -60,21 +60,18 @@ export function ModelDetailClientView({
             ? uiText("This model doesn’t exist or has been deleted.")
             : needsAuth
               ? uiText("This model lives in a collection you need access to.")
-              : error?.code === "network_unreachable"
-                ? uiText(
-                    "Couldn't reach the server. Check that PrintStash is running and try again.",
-                  )
-                : uiText("A server error occurred. Reload to try again.")
+              : userMessage(error)
         }
         onRetry={!notFound && !needsAuth ? () => void query.refetch() : undefined}
         retrying={query.isFetching}
+        stackActions={!notFound && !needsAuth}
       />
     );
   }
 
   return (
     <div className="flex h-full items-center justify-center">
-      <Loader2 className="h-8 w-8 animate-spin text-on-surface-variant" />
+      <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />
     </div>
   );
 }

@@ -19,6 +19,14 @@ class ContentSource:
     id: int
 
 
+# A collection that was just created. Nothing shows it yet but itself, and each
+# member added later notifies its own change, so only the collection itself is
+# projected. Notifying it as "collection" re-projected every member present by
+# the time the request ran: a first scan re-projected each Model once for every
+# ancestor folder it created on the way.
+NEW_COLLECTION = "new_collection"
+
+
 class ContentProjection(Protocol):
     def refresh(self, session: Session, sources: tuple[ContentSource, ...]) -> None: ...
 

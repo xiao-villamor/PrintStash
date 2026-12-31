@@ -1,5 +1,5 @@
 import "./library-items.css";
-import { Boxes } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 import { useUiLocale } from "@/lib/i18n";
 import { ProtectedThumbnail } from "@/components/protected-thumbnail";
 import { LibraryPreviewPlaceholder } from "@/components/library-card-placeholder";
@@ -21,7 +21,7 @@ export function Cover({ src, alt }: { src: string | null; alt: string }) {
       imageClassName="h-full w-full object-contain"
       placeholder={
         <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-          <Boxes className="h-10 w-10" aria-hidden />
+          <MultipartSet className="h-10 w-10" aria-hidden />
         </div>
       }
     />

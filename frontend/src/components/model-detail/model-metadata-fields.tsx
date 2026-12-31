@@ -79,7 +79,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
               onOpenChange={editor.setCatOpen}
               align="start"
               role="dialog"
-              contentClassName="w-full bg-surface-container-lowest border border-outline-variant rounded shadow-lg p-2"
+              contentClassName="w-full rounded-lg bg-surface-container-lowest border border-outline-variant shadow-lg p-2"
               trigger={
                 <button
                   type="button"
@@ -88,7 +88,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
                   aria-haspopup="dialog"
                   aria-expanded={editor.catOpen}
                   aria-describedby={collectionLabelId}
-                  className={cn(inputClasses, "text-start")}
+                  className={cn(inputClasses, "dropdown-field text-start")}
                 >
                   <span className="flex h-full items-center justify-between gap-2">
                     <span
@@ -101,7 +101,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
                       {editor.collectionLabel || uiText("None")}
                     </span>
                     <ChevronDown
-                      className="size-3.5 shrink-0 text-muted-foreground"
+                      className="size-4 shrink-0 text-muted-foreground"
                       aria-hidden="true"
                     />
                   </span>
@@ -126,7 +126,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
           />
           {/* Source URL */}
           <div>
-            <label htmlFor={sourceUrlId} className="mb-1.5 block text-sm font-medium">
+            <label htmlFor={sourceUrlId} className="mb-1.5 block text-field font-medium">
               {uiText("Source URL")}
             </label>
             <input
@@ -140,7 +140,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
           </div>
           {/* Tags */}
           <div>
-            <label htmlFor={tagsId} className="mb-1.5 block text-sm font-medium">
+            <label htmlFor={tagsId} className="mb-1.5 block text-field font-medium">
               {uiText("Model tags")}
             </label>
             <div>
@@ -166,7 +166,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
                 <div
                   id={tagNav.listboxId}
                   role="listbox"
-                  className="mt-1 max-h-40 overflow-y-auto rounded border border-border bg-surface-container-lowest py-1"
+                  className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-border bg-surface-container-lowest py-1"
                 >
                   {tagShown.map((t, i) => (
                     <div
@@ -182,7 +182,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
                           editor.toggleTag(t.name);
                           editor.setTagInput("");
                         }}
-                        className="flex-1 min-w-0 text-left px-3 py-1.5 text-[13px] text-on-surface-variant flex justify-between gap-2"
+                        className="flex-1 min-w-0 text-left px-3 py-1.5 text-field text-on-surface-variant flex justify-between gap-2"
                       >
                         <span className="truncate">{t.name}</span>
                         <span className="opacity-50">({t.model_count})</span>
@@ -208,7 +208,7 @@ export function ModelMetadataFields({ editor }: { editor: ModelMetaEditor }) {
                         editor.createTag(editor.tagInput);
                         editor.setTagInput("");
                       }}
-                      className={`w-full text-left px-3 py-1.5 text-[13px] text-primary hover:bg-surface-container-low flex items-center gap-2 ${tagShown.length === tagNav.activeIndex ? "bg-surface-container-low" : ""}`}
+                      className={`w-full text-left px-3 py-1.5 text-field text-primary hover:bg-surface-container-low flex items-center gap-2 ${tagShown.length === tagNav.activeIndex ? "bg-surface-container-low" : ""}`}
                     >
                       <Plus className="size-3 shrink-0" aria-hidden="true" />
                       <span className="min-w-0 wrap-anywhere">

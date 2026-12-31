@@ -12,6 +12,7 @@ import json
 
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import Job, JobKind, JobState
 from app.modules.backups import gc_jobs
 from app.modules.work.submission import submit
@@ -25,11 +26,11 @@ class TestTrashGc:
         assert GC.source.cron(db_session) is None  # type: ignore[attr-defined]
 
     def test_runs_hourly_once_configured(
-        self, db_session: Session, monkeypatch
+        self, db_session: Session, make_system_config, make_user
     ) -> None:
-        from app.modules.administration import runtime_config
+        make_system_config(configured_at=utcnow())
+        make_user()
 
-        monkeypatch.setattr(runtime_config, "is_configured", lambda _session: True)
         assert GC.source is not None
 
         assert GC.source.cron(db_session) == "5 * * * *"  # type: ignore[attr-defined]

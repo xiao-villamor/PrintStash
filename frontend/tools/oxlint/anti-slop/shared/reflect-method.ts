@@ -1,17 +1,6 @@
-import type { ESTree, Scope, SourceCode, Variable } from "@oxlint/plugins";
+import type { ESTree, SourceCode } from "@oxlint/plugins";
 
-function resolveVariable(
-  sourceCode: SourceCode,
-  identifier: ESTree.IdentifierReference,
-): Variable | null {
-  let scope: Scope | null = sourceCode.getScope(identifier);
-  while (scope !== null) {
-    const variable = scope.set.get(identifier.name);
-    if (variable !== undefined) return variable;
-    scope = scope.upper;
-  }
-  return null;
-}
+import { constBinding, resolveVariable } from "./const-binding.ts";
 
 function isGlobalReflect(sourceCode: SourceCode, expression: ESTree.Expression): boolean {
   if (expression.type !== "Identifier" || expression.name !== "Reflect") return false;
@@ -27,9 +16,13 @@ export function isGlobalReflectMethodCall(
   methodName: string,
 ): boolean {
   if (!("property" in callee) || !("object" in callee) || !("computed" in callee)) return false;
-  if (!isGlobalReflect(sourceCode, callee.object)) return false;
+  if (callee.object.type !== "Identifier") return false;
   const property = callee.property;
-  return callee.computed
+  const matches = callee.computed
     ? property.type === "Literal" && property.value === methodName
     : property.type === "Identifier" && property.name === methodName;
+  if (!matches) return false;
+  if (isGlobalReflect(sourceCode, callee.object)) return true;
+  const binding = constBinding(sourceCode, callee.object);
+  return binding !== null && isGlobalReflect(sourceCode, binding.init);
 }

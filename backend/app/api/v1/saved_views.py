@@ -4,6 +4,7 @@ from sqlmodel import Session
 from app.core.security import require_auth, require_user
 from app.db.models import User
 from app.db.session import get_session
+from app.db.stored_ids import stored_id
 from app.modules.library import saved_views
 from app.schemas.saved_views import SavedViewCreate, SavedViewRead, SavedViewUpdate
 
@@ -14,7 +15,7 @@ router = APIRouter(prefix="/saved-views", tags=["saved views"])
 def list_saved_views(
     current_user: User = Depends(require_user), session: Session = Depends(get_session)
 ):
-    return saved_views.list_for_user(session, current_user.id)
+    return saved_views.list_for_user(session, stored_id(current_user))
 
 
 @router.post(
@@ -29,7 +30,7 @@ def create_saved_view(
     session: Session = Depends(get_session),
 ):
     try:
-        return saved_views.create(session, current_user.id, payload)
+        return saved_views.create(session, stored_id(current_user), payload)
     except saved_views.SavedViewConflict:
         raise HTTPException(status_code=409, detail="saved_view_name_exists") from None
 
@@ -40,7 +41,7 @@ def get_saved_view(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ):
-    result = saved_views.get_for_user(session, current_user.id, view_id)
+    result = saved_views.get_for_user(session, stored_id(current_user), view_id)
     if result is None:
         raise HTTPException(status_code=404, detail="saved_view_not_found")
     return result
@@ -56,7 +57,7 @@ def update_saved_view(
     session: Session = Depends(get_session),
 ):
     try:
-        result = saved_views.update(session, current_user.id, view_id, payload)
+        result = saved_views.update(session, stored_id(current_user), view_id, payload)
     except saved_views.SavedViewConflict:
         raise HTTPException(status_code=409, detail="saved_view_name_exists") from None
     if result is None:
@@ -74,6 +75,6 @@ def delete_saved_view(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ):
-    if not saved_views.delete(session, current_user.id, view_id):
+    if not saved_views.delete(session, stored_id(current_user), view_id):
         raise HTTPException(status_code=404, detail="saved_view_not_found")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

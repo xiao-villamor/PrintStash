@@ -1,6 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Camera, Folder, History, Library, Search, Sparkles, X, XCircle } from "lucide-react";
+import {
+  Camera,
+  Check,
+  Folder,
+  History,
+  Library,
+  Search,
+  Sparkles,
+  X,
+  XCircle,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,17 +40,19 @@ function searchHref(query: string, mode: SearchMode, base: string, parse = false
 }
 
 export function LibrarySearch({
-  placement = "header",
+  placement = "page",
   recent = [],
   onSearchCommit,
   onRecentRemove,
   onRecentClear,
+  trailing,
 }: {
-  placement?: "header" | "sidebar" | "mobile";
+  placement?: "page" | "sidebar" | "mobile";
   recent?: readonly string[];
   onSearchCommit?: (query: string) => void;
   onRecentRemove?: (query: string) => void;
   onRecentClear?: () => void;
+  trailing?: ReactNode;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -116,8 +128,13 @@ export function LibrarySearch({
   const aiReady = aiEnabled && capability?.semantic_ready === true;
   const effectiveMode = aiReady ? mode : "lexical";
   const aiActive = effectiveMode === "hybrid";
+  const AiModeIcon = aiActive ? Check : Sparkles;
   const showAi = sidebar || aiEnabled;
   const showCamera = !sidebar && visualReady;
+  const searchHint =
+    desktop && !sidebar
+      ? t("Search Models, files and tags")
+      : t(showAi ? "Search" : "aiSearch.searchLibrary");
 
   useEffect(() => {
     const next = value.trim();
@@ -190,34 +207,17 @@ export function LibrarySearch({
       router.replace(updated.size ? `/?${updated}` : "/");
     }
   }
-  const inputPadding = showAi
-    ? showCamera
-      ? value
-        ? "pr-20 sm:pr-28"
-        : "pr-20"
-      : value
-        ? "pr-20"
-        : "pr-10"
-    : showCamera
-      ? value
-        ? "pr-12 sm:pr-20"
-        : "pr-12"
-      : value
-        ? "pr-10"
-        : "pr-3";
   return (
     <div
       className={
-        sidebar
-          ? "flex min-h-0 min-w-0 flex-1 flex-col px-3"
-          : "shell-search ml-auto flex min-w-0 max-w-[382px] flex-1 items-center"
+        sidebar ? "flex min-h-0 min-w-0 flex-1 flex-col px-3" : "flex min-w-0 flex-1 items-center"
       }
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) onSearchCommit?.(value.trim());
       }}
     >
       <form
-        className={`relative min-w-0 ${sidebar ? "w-full shrink-0" : "flex-1"}`}
+        className={`@container/search-field flex h-9 min-w-0 items-center gap-1 rounded-md border border-field-edge bg-field-surface px-1.5 hover:border-input focus-within:border-muted-foreground ${sidebar ? "w-full shrink-0" : "flex-1"}`}
         role="search"
         onSubmit={(event) => {
           event.preventDefault();
@@ -225,7 +225,7 @@ export function LibrarySearch({
         }}
       >
         <Search
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+          className="pointer-events-none ml-1.5 size-4 shrink-0 text-muted-foreground"
           aria-hidden
         />
         <Input
@@ -244,18 +244,19 @@ export function LibrarySearch({
           autoComplete="off"
           spellCheck={false}
           aria-label={t("aiSearch.searchLibrary")}
-          className={`block h-9 w-full rounded border border-input bg-card py-2 pl-9 ${inputPadding} text-[13px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-ring [&::-webkit-search-cancel-button]:hidden`}
-          placeholder={t(aiActive ? "aiSearch.describeModel" : "Search Models, files and tags")}
+          className="h-full flex-1 rounded-none border-0 bg-transparent px-1 py-0 text-field focus:ring-0 [&::-webkit-search-cancel-button]:hidden"
+          placeholder={aiActive ? t("aiSearch.describeModel") : searchHint}
           value={value}
           onChange={(event) => changeValue(event.target.value)}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
         />
-        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center">
-          {!value && !showAi && !showCamera && (
+        {trailing}
+        <div className="flex shrink-0 items-center gap-0.5">
+          {desktop && !value && !showAi && !showCamera && (
             <kbd
               aria-hidden
-              className="pointer-events-none mr-1 border border-border bg-muted px-1 font-mono text-2xs text-muted-foreground"
+              className="pointer-events-none mr-1 rounded-md border border-border bg-muted px-1 font-mono text-xs text-muted-foreground"
             >
               /
             </kbd>
@@ -263,7 +264,7 @@ export function LibrarySearch({
           {showAi && (
             <Button
               variant="ghost"
-              size="icon"
+              size="xs"
               type="button"
               disabled={!aiReady}
               aria-label={t("aiSearch.settingsTitle")}
@@ -275,10 +276,13 @@ export function LibrarySearch({
                     ? "aiSearch.turnOffAi"
                     : "aiSearch.submitAi",
               )}
-              className={`h-8 w-8 bg-transparent hover:bg-transparent ${aiActive ? "text-primary hover:text-primary" : "text-muted-foreground hover:text-foreground"}`}
+              className="gap-1.5 px-2 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground dark:aria-pressed:bg-surface-bright dark:aria-pressed:hover:bg-surface-bright"
               onClick={toggleAi}
             >
-              <Sparkles className="h-4 w-4" aria-hidden />
+              <AiModeIcon className={aiActive ? "size-4 text-success" : "size-4"} aria-hidden />
+              <span className="sr-only @min-[16rem]/search-field:not-sr-only">
+                {t(aiActive ? "aiSearch.activeLabel" : "aiSearch.settingsTitle")}
+              </span>
             </Button>
           )}
           {showCamera && (
@@ -286,7 +290,7 @@ export function LibrarySearch({
               variant="ghost"
               size="icon"
               type="button"
-              className={value ? "hidden h-8 w-8 sm:inline-flex" : "h-8 w-8"}
+              className={value ? "hidden size-7 sm:inline-flex" : "size-7"}
               aria-label={t("aiSearch.searchByImage")}
               title={t("aiSearch.searchByImage")}
               onClick={() => router.push("/search?image=1")}
@@ -299,7 +303,7 @@ export function LibrarySearch({
               variant="ghost"
               size="icon"
               type="button"
-              className="h-8 w-8"
+              className="size-7"
               aria-label={t("nav.clearSearch")}
               onClick={() => {
                 changeValue("");
@@ -317,7 +321,7 @@ export function LibrarySearch({
             <div
               role="group"
               aria-label={t("search.scope")}
-              className="mt-2 grid grid-cols-2 border border-border"
+              className="mt-2 grid grid-cols-2 rounded-md border border-border"
             >
               {(
                 [
@@ -335,7 +339,7 @@ export function LibrarySearch({
                     onClick={() => changeScope(key)}
                     className={`flex h-8 min-w-0 items-center justify-center gap-1.5 px-2 text-xs transition-colors duration-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${pressed ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
                   >
-                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden />
                     <span className="truncate">{label}</span>
                   </button>
                 );
@@ -360,8 +364,8 @@ export function LibrarySearch({
             </Button>
           )}
           {!aiReady && (
-            <div className="mt-3 flex items-start gap-2.5 border border-border bg-muted/40 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+            <div className="mt-3 flex items-start gap-2.5 rounded-md border border-border bg-muted/40 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <div className="min-w-0 flex-1">
                 <p role="status">
                   {t(
@@ -387,7 +391,7 @@ export function LibrarySearch({
                 ) : user?.is_superuser && !status.isPending ? (
                   <Link
                     href="/settings?section=ai-search"
-                    className="mt-1 inline-block font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="mt-1 inline-flex min-h-6 items-center font-medium text-foreground underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {t(aiEnabled ? "aiSearch.viewPreparation" : "AI Search setup")}
                   </Link>
@@ -397,14 +401,12 @@ export function LibrarySearch({
           )}
           <div className="mt-4 min-h-0 flex-1 overflow-y-auto border-t border-border pt-3 pb-3">
             <div className="mb-1 flex h-7 items-center justify-between px-1">
-              <h3 className="font-mono text-3xs uppercase tracking-wider text-muted-foreground">
-                {t("Recent searches")}
-              </h3>
+              <h3 className="text-xs font-medium text-muted-foreground">{t("Recent searches")}</h3>
               {recent.length > 0 && onRecentClear && (
                 <Button
                   variant="ghost"
                   size="xs"
-                  className="h-6 px-1.5 text-2xs"
+                  className="px-1.5 text-xs"
                   onClick={onRecentClear}
                 >
                   {t("Clear")}
@@ -418,25 +420,25 @@ export function LibrarySearch({
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-8 w-full justify-start gap-2 px-1 pr-8 text-left text-xs font-normal"
+                      className="w-full justify-start gap-2 px-1 pr-8 text-left text-xs font-normal"
                       onClick={() => {
                         setValue(query);
                         searchFor(query, effectiveMode);
                         onSearchCommit?.(query);
                       }}
                     >
-                      <History className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      <History className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                       <span className="truncate">{query}</span>
                     </Button>
                     {onRecentRemove && (
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="absolute right-0 top-1/2 h-7 w-7 -translate-y-1/2 text-muted-foreground opacity-0 transition-opacity duration-press group-focus-within/recent:opacity-100 group-hover/recent:opacity-100 focus-visible:opacity-100"
+                        className="absolute right-0 top-1/2 w-7 -translate-y-1/2 text-muted-foreground opacity-0 transition-opacity duration-press group-focus-within/recent:opacity-100 group-hover/recent:opacity-100 focus-visible:opacity-100"
                         aria-label={t("search.removeRecent", { value1: query })}
                         onClick={() => onRecentRemove(query)}
                       >
-                        <X className="h-3.5 w-3.5" aria-hidden />
+                        <X className="h-4 w-4" aria-hidden />
                       </Button>
                     )}
                   </li>

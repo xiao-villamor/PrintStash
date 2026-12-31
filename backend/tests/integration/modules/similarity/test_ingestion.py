@@ -18,10 +18,10 @@ from tests.factories.geometry import tetrahedron
 
 class TestIngestDerivative:
     def test_invalid_configuration_does_not_request_extraction(
-        self, make_system_config
+        self, db_session, make_system_config
     ):
         make_system_config(similarity_settings_json="not-json")
-        assert ingestion.extraction_options(get_session_factory()) == {}
+        assert ingestion.extraction_options(db_session) == {}
 
     def test_missing_artifact_is_stale(self):
         assert (
@@ -155,7 +155,7 @@ class TestIngestDerivative:
         configuration.update_settings(
             db_session, actor, {"enabled": True, "fingerprint_on_ingest": False}
         )
-        assert ingestion.extraction_options(get_session_factory()) == {}
+        assert ingestion.extraction_options(db_session) == {}
 
     @pytest.mark.parametrize("retired", ["cancelled", "retried"])
     @pytest.mark.parametrize("cached", [False, True], ids=["new-cache", "ready-cache"])
@@ -227,7 +227,7 @@ class TestIngestionBoundaries:
         configuration.update_settings(
             db_session, actor, {"enabled": True, "triangle_cap": 100}
         )
-        assert ingestion.extraction_options(get_session_factory()) == {
+        assert ingestion.extraction_options(db_session) == {
             "include_fingerprint": True,
             "triangle_cap": 100,
         }

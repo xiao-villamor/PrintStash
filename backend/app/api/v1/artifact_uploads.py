@@ -21,10 +21,10 @@ from fastapi import (
 )
 from sqlmodel import Session, select
 
+from app.api.admission import RequestLimit
 from app.api.command_actor import CommandActor, command_session, require_command_user
 from app.api.command_execution import bounded_command, run_command
 from app.core.config import settings
-from app.core.ratelimit import rate_limit
 from app.core.time import utcnow
 from app.db.models import (
     ArtifactUploadPart,
@@ -49,6 +49,7 @@ from app.modules.ingestion.artifact_uploads import (
 )
 from app.modules.ingestion.artifact_uploads import handoff as upload_handoff
 from app.modules.ingestion.artifact_uploads.api_chunks import CHUNK_SIZE, ApiChunkError
+from app.modules.library import design_versions
 from app.modules.work import service as work_service
 from app.schemas.artifact_uploads import (
     ArtifactUploadChunkRead,
@@ -62,10 +63,7 @@ from app.schemas.artifact_uploads import (
     UploadPurpose,
 )
 
-from .ingest import (
-    _require_ingest_collection,
-    _validate_target_library,
-)
+from .ingest_target import require_ingest_target
 
 router = APIRouter(prefix="/artifact-uploads", tags=["artifact-uploads"])
 
@@ -74,11 +72,11 @@ router = APIRouter(prefix="/artifact-uploads", tags=["artifact-uploads"])
 # Thirty sessions a minute held a 200-file drop to one file every two seconds
 # and, without a client retry, failed the files that arrived faster.
 CREATE_SESSIONS_PER_MINUTE = 600
-_create_limit = rate_limit(CREATE_SESSIONS_PER_MINUTE, 60.0)
-_plan_limit = rate_limit(1200, 60.0)
-_chunk_limit = rate_limit(600, 60.0)
-_finalize_limit = rate_limit(600, 60.0)
-_native_part_limit = rate_limit(600, 60.0)
+_create_limit = RequestLimit("upload.create", CREATE_SESSIONS_PER_MINUTE)
+_plan_limit = RequestLimit("upload.plan", 1200)
+_chunk_limit = RequestLimit("upload.chunk", 600)
+_finalize_limit = RequestLimit("upload.finalize", 600)
+_native_part_limit = RequestLimit("upload.part", 600)
 
 
 def _manager(session: Session) -> SqlArtifactUploadManager:
@@ -167,6 +165,12 @@ def _validate_purpose_file(request: ArtifactUploadCreate) -> None:
         allowed = suffix in ingest_background.GCODE_SUFFIXES or is_sliced_filename(
             request.filename
         )
+    elif request.purpose == "design_version":
+        from app.modules.media.sliced_gcode import is_sliced_filename
+
+        allowed = suffix in ingest_background.MESH_SUFFIXES and not is_sliced_filename(
+            request.filename
+        )
     elif request.purpose in {"model", "external_writeback"}:
         allowed = suffix in ingest_background.SOURCE_SUFFIXES
     elif request.purpose == "archive":
@@ -177,12 +181,25 @@ def _validate_purpose_file(request: ArtifactUploadCreate) -> None:
         raise HTTPException(status_code=400, detail="unsupported_file_type")
 
 
-def _require_revision_target(
+_MODEL_TARGETS = {
+    "revision": "model_revision",
+    "design_version": "model_design_version",
+}
+
+
+def _require_model_target(
     session: Session, user: User, request: ArtifactUploadCreate
 ) -> None:
-    if request.purpose != "revision":
+    """Check a Model-bound upload against the Model as it is now.
+
+    Runs when the session is created and again when it is finalized, so a
+    revoked permission or a parent that no longer fits refuses the upload
+    before its bytes are handed to the Job (which checks once more).
+    """
+    role = _MODEL_TARGETS.get(request.purpose)
+    if role is None:
         return
-    if request.target_role != "model_revision" or request.target_id is None:
+    if request.target_role != role or request.target_id is None:
         raise HTTPException(status_code=422, detail="revision_target_required")
     try:
         model_id = int(request.target_id)
@@ -194,6 +211,15 @@ def _require_revision_target(
     rbac.require_model_collection_role(
         session, user, model.collection_id, CollectionRole.EDIT
     )
+    if request.purpose == "revision":
+        design_versions.revision_target(session, model_id, request.design_version_id)
+    else:
+        design_versions.check_new_version(
+            session,
+            model_id,
+            tuple(request.parent_version_ids or ()),
+            request.sha256.lower() if request.sha256 else None,
+        )
 
 
 @router.post(
@@ -217,10 +243,14 @@ def create_artifact_upload(
         if request.size_bytes > settings.max_upload_bytes:
             raise HTTPException(status_code=413, detail="upload_too_large")
         _validate_purpose_file(request)
-        _require_revision_target(session, current_user, request)
-        if request.purpose != "revision":
-            _require_ingest_collection(session, current_user, request.collection)
-            _validate_target_library(session, request.target_library_id)
+        _require_model_target(session, current_user, request)
+        if request.purpose not in _MODEL_TARGETS:
+            require_ingest_target(
+                session,
+                current_user,
+                request.collection,
+                target_library_id=request.target_library_id,
+            )
         manager = _manager(session)
         try:
             upload = manager.create(
@@ -244,6 +274,10 @@ def create_artifact_upload(
                         else None,
                         "revision_notes": request.revision_notes,
                         "is_recommended": request.is_recommended,
+                        "design_version_id": request.design_version_id,
+                        "parent_version_ids": request.parent_version_ids,
+                        "version_label": request.version_label,
+                        "version_notes": request.version_notes,
                         "_idempotency_key": idempotency_key,
                     },
                 ),
@@ -495,16 +529,18 @@ def finalize_artifact_upload(
                     sha256=pending.client_sha256,
                     **options,
                 )
-                _require_revision_target(
+                _require_model_target(
                     session,
                     current_user,
                     pending_request,
                 )
-                if pending.purpose != "revision":
-                    _require_ingest_collection(
-                        session, current_user, options.get("collection")
+                if pending.purpose not in _MODEL_TARGETS:
+                    require_ingest_target(
+                        session,
+                        current_user,
+                        pending_request.collection,
+                        target_library_id=pending_request.target_library_id,
                     )
-                    _validate_target_library(session, options.get("target_library_id"))
                 upload, verified = manager.finalize(session_id, current_user)
             except (ArtifactUploadError, ApiChunkError, NativeMultipartError) as exc:
                 raise _translate_error(exc) from exc

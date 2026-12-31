@@ -5,7 +5,8 @@
 
 import "@testing-library/jest-dom/vitest";
 import { act, render, screen } from "@testing-library/react";
-import type { DocumentProps } from "react-pdf";
+import { isValidElement } from "react";
+import type { DocumentProps, PageProps } from "react-pdf";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
@@ -22,11 +23,20 @@ function renderDocument(props: DocumentProps) {
 }
 
 class ResizeObserverStub {
-  observe() {}
+  constructor(private readonly measured: () => void) {}
+  observe() {
+    this.measured();
+  }
   disconnect() {}
 }
 
 vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+
+function firstPage(): PageProps {
+  const page = documentProps.at(-1)?.children;
+  if (!isValidElement<PageProps>(page)) throw new Error("Expected a rendered page");
+  return page.props;
+}
 
 beforeEach(() => {
   documentProps.length = 0;
@@ -40,5 +50,20 @@ describe("PdfViewer", () => {
 
     expect(screen.getByText("Could not render this PDF.")).toBeInTheDocument();
     expect(screen.getByText("worker crashed")).toBeInTheDocument();
+  });
+
+  it.each([
+    { outcome: "cannot be loaded", settle: (page: PageProps) => page.onLoadError?.(new Error()) },
+    { outcome: "cannot be drawn", settle: (page: PageProps) => page.onRenderError?.(new Error()) },
+  ])("removes the loading mark when the page $outcome", ({ settle }) => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    const { container } = render(
+      <PdfViewer file={new Blob(["pdf"])} renderDocument={renderDocument} />,
+    );
+    expect(container.querySelector("[aria-busy=true]")).not.toBeNull();
+
+    act(() => settle(firstPage()));
+
+    expect(container.querySelector("[aria-busy=true]")).toBeNull();
   });
 });

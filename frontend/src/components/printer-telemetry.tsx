@@ -11,16 +11,8 @@ import { formatDuration, formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import type { PrinterSnapshot } from "@/types";
 
-export function PrinterProgress({ value }: { value: number }) {
-  return (
-    <div aria-hidden="true" className="h-1.5 overflow-hidden bg-muted">
-      <div
-        className="h-full origin-left bg-chart-blue transition-transform duration-fast ease-out motion-reduce:transition-none"
-        style={{ transform: `scaleX(${Math.max(0, Math.min(100, value)) / 100})` }}
-      />
-    </div>
-  );
-}
+import { PrinterProgress } from "@/components/printer-progress";
+import { MissingReading } from "@/components/ui/missing-reading";
 
 const degrees = (value: number) => `${formatNumber(value, { maximumFractionDigits: 1 })} °C`;
 
@@ -51,14 +43,14 @@ export function HeaterChart({
       label: uiText("Hotend"),
       readings: snapshot.extruder,
       samples: history.extruder,
-      stroke: "text-chart-cyan",
+      stroke: "text-chart-2",
     },
     {
       id: "heater_bed" as const,
       label: uiText("Bed"),
       readings: snapshot.heater_bed,
       samples: history.heater_bed,
-      stroke: "text-chart-violet",
+      stroke: "text-chart-3",
     },
   ].map((entry) => {
     const segments = heaterSegments(
@@ -80,14 +72,14 @@ export function HeaterChart({
   const ticks = [max, (max + min) / 2, min];
 
   return (
-    <figure aria-label={uiText("Heater history")} className="space-y-2">
+    <figure aria-label={uiText("Heater history")} className="flex flex-1 flex-col gap-2">
       {series.map((entry) => {
         const id = `${plotId}-${entry.id}`;
         const current = finiteReading(entry.readings?.temperature);
         const target = finiteReading(entry.readings?.target);
         const last = entry.observed.at(-1);
         return (
-          <div key={entry.id} className="printer-heater-lane border-b border-border pb-2">
+          <div key={entry.id} className="printer-heater-lane flex-1 border-b border-border pb-2">
             <dl className="min-w-0 space-y-0.5">
               <dt>
                 <button
@@ -95,7 +87,7 @@ export function HeaterChart({
                   aria-label={uiText("Plot {value1}", { value1: entry.label })}
                   aria-pressed={entry.shown}
                   aria-controls={id}
-                  className="flex items-center gap-2 text-xs font-medium text-muted-foreground transition-colors duration-press hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+                  className="flex min-h-6 items-center gap-2 text-xs font-medium text-muted-foreground transition-colors duration-press hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                   onClick={() =>
                     setVisibility((previous) => ({ ...previous, [entry.id]: !previous[entry.id] }))
                   }
@@ -108,7 +100,11 @@ export function HeaterChart({
                 </button>
               </dt>
               <dd className="font-mono text-lg font-semibold leading-tight tabular-nums">
-                {current === null ? uiText("Unavailable") : degrees(current)}
+                {current === null ? (
+                  <MissingReading>{uiText("Unavailable")}</MissingReading>
+                ) : (
+                  degrees(current)
+                )}
               </dd>
               {target !== null && (
                 <dd className="text-xs text-muted-foreground">
@@ -117,10 +113,15 @@ export function HeaterChart({
               )}
               {renderTarget && <dd className="pt-1">{renderTarget(entry.id)}</dd>}
             </dl>
-            <div id={id} role="group" aria-label={entry.label} className="printer-heater-plot h-16">
+            <div
+              id={id}
+              role="group"
+              aria-label={entry.label}
+              className="printer-heater-plot min-h-16 self-stretch"
+            >
               <div
                 aria-hidden="true"
-                className="flex flex-col justify-between text-end font-mono text-2xs text-muted-foreground"
+                className="flex flex-col justify-between text-end font-mono text-xs text-muted-foreground"
               >
                 {ticks.map((tick) => (
                   <span key={tick}>{degrees(tick)}</span>
@@ -184,7 +185,7 @@ export function HeaterChart({
       })}
       <div aria-hidden="true" className="printer-heater-lane">
         <div className="printer-heater-plot sm:col-start-2">
-          <div className="col-start-2 flex justify-between px-0.5 font-mono text-2xs text-muted-foreground">
+          <div className="col-start-2 flex justify-between px-0.5 font-mono text-xs text-muted-foreground">
             <span>
               {uiText("{value1} ago", { value1: formatDuration(Math.ceil(span / 1000)) })}
             </span>
@@ -218,21 +219,23 @@ export function PartCoolingFan({
   const percent = value !== null && value >= 0 && value <= 1 ? value * 100 : null;
   const reading = (
     <span className="font-mono text-sm font-medium tabular-nums">
-      {percent === null
-        ? uiText("Unavailable")
-        : `${formatNumber(percent, { maximumFractionDigits: compact ? 1 : 0 })}%`}
+      {percent === null ? (
+        <MissingReading>{uiText("Unavailable")}</MissingReading>
+      ) : (
+        `${formatNumber(percent, { maximumFractionDigits: compact ? 1 : 0 })}%`
+      )}
     </span>
   );
   const rotor = (
     <div
       aria-hidden="true"
-      className={`grid shrink-0 place-items-center border border-border bg-muted ${smallRotor ? "size-7" : "size-14"}`}
+      className={`grid shrink-0 place-items-center rounded-md border border-border bg-muted ${smallRotor ? "size-7" : "size-14"}`}
     >
       <div
         className={`grid place-items-center rounded-full border border-border bg-card ${smallRotor ? "size-6" : "size-10"}`}
       >
         <Fan
-          className={`transition-transform duration-fast ease-out motion-reduce:transition-none ${smallRotor ? "size-4" : "size-7"} ${percent !== null && percent > 0 ? "text-chart-cyan" : "text-muted-foreground"}`}
+          className={`transition-transform duration-fast ease-out motion-reduce:transition-none ${smallRotor ? "size-4" : "size-8"} ${percent !== null && percent > 0 ? "text-chart-2" : "text-muted-foreground"}`}
           style={{ transform: `rotate(${percent === null ? 0 : percent * 2.7}deg)` }}
         />
       </div>

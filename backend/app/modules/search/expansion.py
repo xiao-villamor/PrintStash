@@ -3,7 +3,7 @@
 from printstash_core.search.lexical import query_terms
 from sqlalchemy import func, union_all
 from sqlalchemy.sql.visitors import cloned_traverse
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import SearchExpansion, SearchExpansionTerm, SearchPassage
 
@@ -65,24 +65,24 @@ def with_expansion(session: Session, query: str, allowed_ids, original):
     )
     sparse = (
         select(
-            SearchExpansion.passage_id.label("passage_id"),
+            col(SearchExpansion.passage_id).label("passage_id"),
             (func.sum(SearchExpansionTerm.weight) / (10.0 * len(terms))).label(
                 "weight"
             ),
         )
         .join(
             SearchExpansionTerm,
-            SearchExpansionTerm.passage_id == SearchExpansion.passage_id,
+            col(SearchExpansionTerm.passage_id) == col(SearchExpansion.passage_id),
         )
-        .join(SearchPassage, SearchPassage.id == SearchExpansion.passage_id)
+        .join(SearchPassage, col(SearchPassage.id) == col(SearchExpansion.passage_id))
         .where(
-            SearchExpansion.passage_id.in_(allowed_ids),
+            col(SearchExpansion.passage_id).in_(allowed_ids),
             SearchExpansion.recipe == recipe,
             SearchExpansion.phase == "ready",
             SearchExpansion.input_hash == SearchPassage.content_hash,
-            SearchExpansionTerm.term.in_(terms),
+            col(SearchExpansionTerm.term).in_(terms),
         )
-        .group_by(SearchExpansion.passage_id)
+        .group_by(col(SearchExpansion.passage_id))
         .cte()
     )
     sparse_rank = select(
@@ -101,9 +101,9 @@ def with_expansion(session: Session, query: str, allowed_ids, original):
     candidates = union_all(original_rank, sparse_rank).cte()
     return (
         select(
-            SearchPassage.id.label("passage_id"),
+            col(SearchPassage.id).label("passage_id"),
             func.sum(candidates.c.score).label("score"),
         )
         .join(candidates, candidates.c.passage_id == SearchPassage.id)
-        .group_by(SearchPassage.id)
+        .group_by(col(SearchPassage.id))
     )

@@ -25,6 +25,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
+import { installSampler, restFindings, TRACKED_IN_PAGE } from "./sampler.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -45,19 +46,6 @@ const { values: args } = parseArgs({
   },
 });
 
-/** Elements whose motion is audited. Cards and skeleton cards carry data-library-key. */
-const TRACKED = [
-  ["[data-library-key]", (el) => el.getAttribute("data-library-key")],
-  [".collections-pane-shell", () => "pane"],
-  [".library-model-toolbar-wrap", () => "toolbar"],
-  ["main h1", () => "title"],
-  ["main h2", (el, i) => `heading:${i}`],
-  ["main button[aria-expanded]", (el, i) => `disclosure:${i}`],
-  ["main [role=status]", (el, i) => `status:${i}`],
-  [".library-model-inspector", () => "inspector"],
-  ["[role=dialog]", (el, i) => `dialog:${i}`],
-];
-
 const THRESHOLDS = {
   teleportPx: 12, // a single-frame move larger than this between still frames
   stillPx: 1.5,
@@ -73,167 +61,17 @@ const THRESHOLDS = {
   abruptFraction: 0.35,
   // A dialog that takes longer than this from the click to be visible is slow.
   dialogReadyMs: 300,
+  // Allow a couple of frames for a 200 ms desktop pane animation to paint.
+  sidebarTravelMs: 250,
 };
-
-/** Injected sampler. Runs in the page; records until stop() resolves. */
-function installSampler(tracked) {
-  const selectors = tracked.map(([selector, key]) => [selector, new Function(`return (${key})`)()]);
-  const main = () => document.querySelector("main");
-  const effectiveOpacity = (element) => {
-    let opacity = 1;
-    for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
-      const style = getComputedStyle(node);
-      if (style.visibility === "hidden" || style.display === "none") return 0;
-      opacity *= Number(style.opacity);
-      if (opacity === 0) return 0;
-    }
-    return opacity;
-  };
-  // Visible part of the element after every clipping ancestor (pane clip, scroller).
-  const clipped = (element) => {
-    let rect = element.getBoundingClientRect();
-    let { left, top, right, bottom } = rect;
-    for (let node = element.parentElement; node; node = node.parentElement) {
-      const style = getComputedStyle(node);
-      if (
-        style.overflowX !== "visible" ||
-        style.overflowY !== "visible" ||
-        style.contain.includes("paint")
-      ) {
-        const clip = node.getBoundingClientRect();
-        if (style.overflowX !== "visible") {
-          left = Math.max(left, clip.left);
-          right = Math.min(right, clip.right);
-        }
-        if (style.overflowY !== "visible") {
-          top = Math.max(top, clip.top);
-          bottom = Math.min(bottom, clip.bottom);
-        }
-      }
-    }
-    left = Math.max(left, 0);
-    top = Math.max(top, 0);
-    right = Math.min(right, innerWidth);
-    bottom = Math.min(bottom, innerHeight);
-    return {
-      rect,
-      visibleArea: Math.max(0, right - left) * Math.max(0, bottom - top),
-      // Horizontal fraction left after clipping: a card cut by its row's edge.
-      visibleX: rect.width ? Math.max(0, right - left) / rect.width : 1,
-    };
-  };
-  const frames = [];
-  const longFrames = [];
-  const shifts = [];
-  let alive = true;
-  const started = performance.now();
-  try {
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries())
-        longFrames.push({
-          t: entry.startTime - started,
-          duration: entry.duration,
-          blocking: entry.blockingDuration,
-          scripts: (entry.scripts ?? []).slice(0, 3).map((s) => ({
-            source: `${s.sourceFunctionName || "?"} ${String(s.sourceURL).split("/").pop()}:${s.sourceCharPosition}`,
-            duration: Math.round(s.duration),
-          })),
-        });
-    }).observe({ type: "long-animation-frame", buffered: false });
-  } catch {}
-  try {
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries())
-        shifts.push({ t: entry.startTime - started, value: entry.value });
-    }).observe({ type: "layout-shift", buffered: false });
-  } catch {}
-  const sample = (now) => {
-    if (!alive) return;
-    const elements = {};
-    const scope = main() ?? document;
-    for (const [selector, keyOf] of selectors) {
-      const root = selector.startsWith("main") ? document : scope;
-      [...root.querySelectorAll(selector)].forEach((element, index) => {
-        const key = keyOf(element, index);
-        if (!key || elements[key]) return;
-        const { rect, visibleArea, visibleX } = clipped(element);
-        if (!rect.width && !rect.height) return;
-        elements[key] = {
-          x: Math.round(rect.left * 10) / 10,
-          y: Math.round(rect.top * 10) / 10,
-          w: Math.round(rect.width * 10) / 10,
-          h: Math.round(rect.height * 10) / 10,
-          o: Math.round(effectiveOpacity(element) * 1000) / 1000,
-          area: Math.round(visibleArea),
-          vx: Math.round(visibleX * 1000) / 1000,
-          skeleton: !!element.closest(".library-loading-placeholder"),
-          // A card under its opaque fill placeholder is not visible yet.
-          covered: (() => {
-            const fill = element.querySelector(".library-card-fill");
-            return !!fill && effectiveOpacity(fill) > 0.5;
-          })(),
-          // The thumbnail shows through a fill whose preview area is see-through.
-          imageThrough: (() => {
-            const fill = element.querySelector(".library-card-fill");
-            const image = element.querySelector("[data-library-thumbnail] img");
-            if (!fill || !image || effectiveOpacity(fill) <= 0.5) return false;
-            if (!(image.complete && image.naturalWidth > 0) || effectiveOpacity(image) <= 0.5)
-              return false;
-            const preview = fill.querySelector(".library-card-fill-preview");
-            const alpha = (color) => {
-              const match = color.match(/rgba?\(([^)]+)\)/);
-              if (!match) return 1;
-              const parts = match[1].split(/[ ,/]+/).filter(Boolean);
-              return parts.length > 3 ? Number(parts[3]) : 1;
-            };
-            return !preview || alpha(getComputedStyle(preview).backgroundColor) < 0.5;
-          })(),
-          // Thumbnail readiness: a ready preview that turns pending is a media flash.
-          media: (() => {
-            const frame = element.querySelector("[data-library-thumbnail]");
-            if (!frame) return null;
-            const state = frame.getAttribute("data-library-thumbnail");
-            if (state === "missing" || state === "failed") return state;
-            const image = frame.querySelector("img");
-            return image &&
-              image.complete &&
-              image.naturalWidth > 0 &&
-              effectiveOpacity(image) > 0.5
-              ? "ready"
-              : "pending";
-          })(),
-        };
-      });
-    }
-    // Grids wider than their box (more columns than fit), outside pane motion.
-    const overflow =
-      "paneMoving" in document.documentElement.dataset
-        ? []
-        : [...document.querySelectorAll("main .library-virtual-row")]
-            .filter(
-              (row) =>
-                row.scrollWidth > row.clientWidth + 2 && row.querySelector("[data-library-key]"),
-            )
-            .map(
-              (row) =>
-                `${row.closest("[data-library-renderer]")?.parentElement?.className?.slice(0, 40) ?? "grid"}: content ${row.scrollWidth}px in ${row.clientWidth}px (${row.style.gridTemplateColumns})`,
-            );
-    frames.push({ t: now - started, elements, overflow });
-    requestAnimationFrame(sample);
-  };
-  requestAnimationFrame(sample);
-  window.__motionAudit = {
-    started,
-    stop: () => {
-      alive = false;
-      return { frames, longFrames, shifts };
-    },
-  };
-}
 
 function analyse({ frames, longFrames, shifts }, label) {
   const findings = [];
   const add = (kind, t, detail) => findings.push({ kind, t: Math.round(t), detail });
+  const sidebar =
+    label === "sidebar-close" || label === "sidebar-open"
+      ? measureSidebarTravel(frames, label === "sidebar-open", add)
+      : null;
   // Dropped frames: rAF gaps. The first frame after the gesture often includes the click itself.
   for (let i = 1; i < frames.length; i++) {
     const dt = frames[i].t - frames[i - 1].t;
@@ -385,19 +223,7 @@ function analyse({ frames, longFrames, shifts }, label) {
       dialogShown,
       `dialog first visible ${Math.round(dialogShown)} ms after the gesture`,
     );
-  // Rest invariants on the last frame: nothing the user can see is cut by a
-  // horizontal clip, and no grid holds more columns than its width.
-  const rest = frames.at(-1);
-  if (rest)
-    for (const [key, e] of Object.entries(rest.elements))
-      if (key.startsWith("/") || key.startsWith("collection:"))
-        if (e.y < 4000 && e.y + e.h > 0 && e.vx > 0 && e.vx < 0.99)
-          add(
-            "clipped-at-rest",
-            rest.t,
-            `${key} shows ${Math.round(e.vx * 100)}% of its width at ${Math.round(e.x)},${Math.round(e.y)}`,
-          );
-  for (const overflow of rest?.overflow ?? []) add("grid-overflow", rest.t, overflow);
+  for (const { kind, t, detail } of restFindings(frames.at(-1))) add(kind, t, detail);
   // Cards must never pass over the Models toolbar (e.g. flying from a stale origin).
   const overlaps = new Set();
   for (const frame of frames) {
@@ -482,6 +308,7 @@ function analyse({ frames, longFrames, shifts }, label) {
     medianFrameMs: Math.round((dts[Math.floor(dts.length / 2)] ?? 0) * 10) / 10,
     p95FrameMs: Math.round((dts[Math.floor(dts.length * 0.95)] ?? 0) * 10) / 10,
     motionSettledMs: Math.round(bursts.at(-1)?.end ?? 0),
+    sidebar,
     phases: phases(frames),
     dialog:
       dialogShown === undefined
@@ -493,6 +320,77 @@ function analyse({ frames, longFrames, shifts }, label) {
     bursts,
     findings: dedupe(findings),
   };
+}
+
+function measureSidebarTravel(frames, opening, add) {
+  const from = frames[0]?.sidebarWidth;
+  const to = frames.at(-1)?.sidebarWidth;
+  if (
+    from === undefined ||
+    to === undefined ||
+    (opening ? to - from : from - to) <= THRESHOLDS.stillPx
+  ) {
+    add(
+      "sidebar-not-toggled",
+      0,
+      `expected pane to ${opening ? "open" : "close"}, width ${from} → ${to}px`,
+    );
+    return null;
+  }
+  const first = frames.findIndex(
+    (frame) => Math.abs(frame.sidebarWidth - from) > THRESHOLDS.stillPx,
+  );
+  const last = frames.find((frame) => Math.abs(frame.sidebarWidth - to) <= THRESHOLDS.stillPx);
+  const travelMs = Math.round(last.t - frames[first - 1].t);
+  if (travelMs > THRESHOLDS.sidebarTravelMs)
+    add("slow-sidebar", last.t, `${travelMs} ms to settle the pane width`);
+  const movingFrames = frames.slice(first, frames.indexOf(last));
+  const anchor = frames[first - 1];
+  const firstTravel = Math.abs(frames[first].workspaceLeft - anchor.workspaceLeft);
+  if (
+    firstTravel > THRESHOLDS.abruptMinPx &&
+    firstTravel > Math.abs(to - from) * THRESHOLDS.abruptFraction
+  )
+    add(
+      "workspace-snaps",
+      frames[first].t,
+      `workspace moves ${Math.round(firstTravel)} px in its first frame`,
+    );
+  const final = frames.at(-1);
+  if (anchor.workspaceScroll === 0 && final.workspaceScroll > THRESHOLDS.stillPx)
+    add(
+      "workspace-scroll-jump",
+      final.t,
+      `workspace scroll changes from 0 to ${final.workspaceScroll} px`,
+    );
+  for (const frame of frames.slice(first, frames.indexOf(last) + 1)) {
+    const panelTravel = frame.sidebarWidth - anchor.sidebarWidth;
+    const workspaceTravel = frame.workspaceLeft - anchor.workspaceLeft;
+    if (Math.abs(panelTravel - workspaceTravel) > THRESHOLDS.mismatchPx)
+      add(
+        "workspace-out-of-sync",
+        frame.t,
+        `pane ${Math.round(panelTravel)} px; workspace ${Math.round(workspaceTravel)} px`,
+      );
+  }
+  const initialFrame = movingFrames[0];
+  for (const { t, elements, workspaceLeft } of movingFrames.slice(1)) {
+    const workspaceTravel = workspaceLeft - initialFrame.workspaceLeft;
+    for (const [key, card] of Object.entries(elements)) {
+      if (!key.startsWith("/models") && !key.startsWith("collection:")) continue;
+      const initial = initialFrame.elements[key];
+      if (!initial || initial.area === 0 || card.area === 0) continue;
+      const change = Math.max(
+        Math.abs(card.x - initial.x - workspaceTravel),
+        Math.abs(initial.y - card.y),
+        Math.abs(initial.w - card.w),
+        Math.abs(initial.h - card.h),
+      );
+      if (change > THRESHOLDS.mismatchPx)
+        add("card-moves-with-sidebar", t, `${key} shifts ${Math.round(change)} px`);
+    }
+  }
+  return { from, to, travelMs };
 }
 
 /** When each stage of the Model grid became visible: placeholder, cards with
@@ -632,11 +530,7 @@ async function record(page, cdp, name, gesture, settleMs = 1500) {
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, everyNthFrame: 1 });
   await page.waitForTimeout(150);
   const plan = gesture instanceof Function ? { gesture } : gesture;
-  if (!plan.reload)
-    await page.evaluate(
-      installSampler,
-      TRACKED.map(([s, k]) => [s, k.toString()]),
-    );
+  if (!plan.reload) await page.evaluate(installSampler, TRACKED_IN_PAGE);
   const wallStart = Date.now();
   networkStart = wallStart;
   await plan.gesture();
@@ -666,19 +560,28 @@ async function record(page, cdp, name, gesture, settleMs = 1500) {
   return { trace: { ...trace, network }, shots: aligned, name };
 }
 
+async function prepareSidebar(page, open) {
+  const toggle = page.getByRole("button", { name: "Toggle sidebar", exact: true });
+  if ((await toggle.getAttribute("aria-expanded")) !== String(open)) await toggle.click();
+  await page.waitForFunction((expected) => {
+    const pane = document.getElementById("collections-pane");
+    return (
+      pane?.dataset.open === String(expected) && !("paneMoving" in document.documentElement.dataset)
+    );
+  }, open);
+  return () => toggle.click();
+}
+
 const scenarios = {
   async rest() {
     // No gesture: records the page at rest to check the rest invariants.
     return async () => {};
   },
   async "sidebar-close"(page) {
-    return () => page.locator('button[aria-label="Toggle sidebar"]').click();
+    return prepareSidebar(page, true);
   },
   async "sidebar-open"(page) {
-    // Precondition: closed pane. Close it without recording first.
-    await page.locator('button[aria-label="Toggle sidebar"]').click();
-    await page.waitForTimeout(1200);
-    return () => page.locator('button[aria-label="Toggle sidebar"]').click();
+    return prepareSidebar(page, false);
   },
   async "inspector-open"(page) {
     return () => page.locator('button[aria-label="Show or hide details"]').click();
@@ -704,10 +607,7 @@ const scenarios = {
       await new Promise((r) => setTimeout(r, latency));
       await route.continue();
     });
-    await page.addInitScript(
-      installSampler,
-      TRACKED.map(([s, k]) => [s, k.toString()]),
-    );
+    await page.addInitScript(installSampler, TRACKED_IN_PAGE);
     return { reload: true, gesture: () => page.reload({ waitUntil: "commit" }) };
   },
   async folder(page, { latency }) {
@@ -779,6 +679,8 @@ for (const r of summary) {
     );
   if (r.dialog)
     lines.push(`dialog: visible ${r.dialog.shown} ms · opaque ${r.dialog.opaque ?? "never"} ms`);
+  if (r.sidebar)
+    lines.push(`sidebar: ${r.sidebar.from} → ${r.sidebar.to} px in ${r.sidebar.travelMs} ms`);
   if (r.network?.requests)
     lines.push(
       `network: ${r.network.requests} requests, done ${r.network.lastEndMs} ms · ${Object.entries(

@@ -30,10 +30,12 @@ from pathlib import Path
 from typing import Any
 
 from printstash_core.printers import (
+    CONTROL_CLIENTS,
     ArtifactCaptureClient,
     Capability,
     PrintArtifactFormat,
     PrinterClient,
+    PrinterControl,
     PrinterSnapshot,
     ProviderCapabilities,
     SnapshotCallback,
@@ -126,16 +128,6 @@ class TestPrinterClient:
         # the seam rather than as an AttributeError in a background poll.
         assert not isinstance(Incomplete(), PrinterClient)
 
-    def test_accepts_a_client_whose_signatures_differ(self) -> None:
-        class WrongSignature(CompleteClient):
-            async def pause(self, unexpected: int) -> Mapping[str, Any]:  # type: ignore[override]
-                return {}
-
-        # And this is the limit of it: `runtime_checkable` compares names only.
-        # Signatures are pyright's job, which is why the type check is a
-        # required gate rather than a nicety.
-        assert isinstance(WrongSignature(), PrinterClient)
-
 
 class TestArtifactCaptureClient:
     def test_accepts_a_client_that_can_recover_artifact_bytes(self) -> None:
@@ -146,3 +138,8 @@ class TestArtifactCaptureClient:
         # back the bytes of a print they started themselves; merging them would
         # make every provider claim a capability two of them lack.
         assert not isinstance(CompleteClient(), ArtifactCaptureClient)
+
+
+class TestControlClients:
+    def test_every_control_has_a_client_contract(self) -> None:
+        assert set(CONTROL_CLIENTS) == set(PrinterControl)

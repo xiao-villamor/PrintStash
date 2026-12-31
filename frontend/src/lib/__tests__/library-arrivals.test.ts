@@ -4,6 +4,7 @@
  * mistaken for one another, or a new folder would hide behind a Model with the
  * same number.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { arrivingKeys, entryKeys } from "../library-arrivals";

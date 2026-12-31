@@ -23,16 +23,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, List, Optional
+from enum import StrEnum
+from typing import Any, Dict, List, Optional, TypedDict
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import or_
+from sqlalchemy import delete, or_
 from sqlmodel import Session, col, select
 
-from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.core.url_safety import (
@@ -42,19 +44,28 @@ from app.core.url_safety import (
     resolve_public_target,
 )
 from app.db.models import (
+    InsightKind,
+    InsightSubscription,
     JobKind,
     Model,
     NotificationChannel,
     NotificationDelivery,
     NotificationDeliveryStatus,
     NotificationEventType,
+    NotificationFailure,
     NotificationTarget,
     Printer,
     PrintJob,
+    SystemConfig,
+    TelegramChat,
+    User,
 )
+from app.db.scopes import live
 from app.db.session import get_session_factory
-from app.modules.administration.runtime_config import notifications_enabled
+from app.db.stored_ids import stored_id
+from app.modules.notifications import bot_chats, photo_delivery
 from app.modules.notifications import notification_renderers as renderers
+from app.modules.notifications.links import maintenance_link, public_link
 
 logger = get_logger(__name__)
 
@@ -65,6 +76,10 @@ _SECRET_CONFIG_KEYS: Dict[NotificationTarget, set] = {
     NotificationTarget.DISCORD: {"url"},
     NotificationTarget.TELEGRAM: {"bot_token"},
     NotificationTarget.NTFY: {"token"},
+    NotificationTarget.BARK: {"device_key"},
+    NotificationTarget.WECOM: {"url"},
+    NotificationTarget.FEISHU: {"url", "secret"},
+    NotificationTarget.DINGTALK: {"url", "secret"},
 }
 
 # Backoff (seconds) applied *after* attempt N fails, indexed by N-1. When a
@@ -155,6 +170,9 @@ def build_context(
                 "error": job.error,
             }
         )
+        job_link = public_link(f"/printers/{job.printer_id}?tab=jobs&job={job.id}")
+        if job.printer_id is not None and job_link is not None:
+            ctx["job_url"] = job_link
     return ctx
 
 
@@ -162,24 +180,79 @@ def _channel_subscribes(
     channel: NotificationChannel,
     event_type: NotificationEventType,
     printer_id: Optional[int],
+    *,
+    explicitly_subscribed: bool = False,
 ) -> bool:
     """Whether ``channel`` wants this event for this printer."""
     try:
         events = json.loads(channel.events_json or "[]")
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         events = []
-    if event_type.value not in events:
+    if not explicitly_subscribed and event_type.value not in events:
         return False
     if channel.printer_ids_json:
         try:
             scoped = json.loads(channel.printer_ids_json)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             scoped = None
         # A non-empty scope restricts to listed printers (printer_id may be None
         # for printer-less events, which scoped channels then never match).
         if scoped:
             return printer_id in scoped
     return True
+
+
+class AlertReach(StrEnum):
+    """Whether anybody hears about an event outside PrintStash."""
+
+    SENT = "sent"
+    NOT_CHOSEN = "not_chosen"
+    NO_CHANNEL = "no_channel"
+
+
+def alert_reach(
+    session: Session, event_type: NotificationEventType, printer_id: int | None
+) -> AlertReach:
+    """What happens to this event now, by the rules that send it."""
+    if not notifications_enabled(session):
+        return AlertReach.NO_CHANNEL
+    channels = [
+        channel
+        for channel in session.exec(
+            select(NotificationChannel).where(
+                col(NotificationChannel.enabled).is_(True)
+            )
+        )
+        if _channel_subscribes(
+            channel, event_type, printer_id, explicitly_subscribed=True
+        )
+    ]
+    channels = bot_chats.allowed(session, channels, printer_id)
+    if any(_channel_subscribes(row, event_type, printer_id) for row in channels):
+        return AlertReach.SENT
+    return AlertReach.NOT_CHOSEN if channels else AlertReach.NO_CHANNEL
+
+
+def subscribed_insight_channels(session: Session, kind: InsightKind) -> set[int]:
+    return set(
+        session.exec(
+            select(InsightSubscription.channel_id)
+            .join(User, col(User.id) == col(InsightSubscription.user_id))
+            .where(
+                InsightSubscription.kind == kind,
+                col(User.is_superuser).is_(True),
+                col(User.is_active).is_(True),
+                live(User),
+            )
+            .distinct()
+        )
+    )
+
+
+def notifications_enabled(session: Session) -> bool:
+    """Master opt-in switch for outbound notifications. Off by default."""
+    config = session.get(SystemConfig, 1)
+    return False if config is None else bool(config.notifications_enabled)
 
 
 def enqueue_for_event(
@@ -189,8 +262,13 @@ def enqueue_for_event(
     printer_id: Optional[int] = None,
     job: Optional[PrintJob] = None,
     event_context: dict[str, object] | None = None,
+    insight_kind: InsightKind | None = None,
+    photo_owed: bool = False,
 ) -> int:
     """Add a delivery row per matching channel to ``session`` (no commit).
+
+    ``photo_owed`` says a photo of ``job`` is being taken: channels that carry
+    photos wait for it, for at most ``photo_delivery.WAIT_FOR_PHOTO``.
 
     Returns the number of deliveries enqueued. No-op (returns 0) while the
     notifications master switch is off or no channel matches. The caller's
@@ -202,16 +280,35 @@ def enqueue_for_event(
     channels = session.exec(
         select(NotificationChannel).where(NotificationChannel.enabled == True)  # noqa: E712
     ).all()
-    matching = [c for c in channels if _channel_subscribes(c, event_type, printer_id)]
+    if event_type is NotificationEventType.ANALYTICS_INSIGHT:
+        if insight_kind is None:
+            raise ValueError("An insight event requires a kind")
+        opted_in = subscribed_insight_channels(session, insight_kind)
+        matching = [
+            c
+            for c in channels
+            if c.id in opted_in
+            and _channel_subscribes(
+                c, event_type, printer_id, explicitly_subscribed=True
+            )
+        ]
+    else:
+        matching = [
+            c for c in channels if _channel_subscribes(c, event_type, printer_id)
+        ]
+    matching = bot_chats.allowed(session, matching, printer_id)
     if not matching:
         return 0
 
     context = build_context(session, event_type, printer_id=printer_id, job=job)
     if event_context:
         context.update(event_context)
+    if insight_kind is not None:
+        context["insight_kind"] = insight_kind.value
     context_json = json.dumps(context)
     now = utcnow()
     for channel in matching:
+        assert channel.id is not None
         session.add(
             NotificationDelivery(
                 channel_id=channel.id,
@@ -220,7 +317,11 @@ def enqueue_for_event(
                 print_job_id=job.id if job is not None else None,
                 context_json=context_json,
                 status=NotificationDeliveryStatus.PENDING,
-                next_retry_at=now,
+                next_retry_at=(
+                    now + photo_delivery.WAIT_FOR_PHOTO
+                    if photo_owed and photo_delivery.carries(channel)
+                    else now
+                ),
             )
         )
     logger.info(
@@ -240,16 +341,78 @@ def enqueue_for_event(
 # --------------------------------------------------------------------------- #
 
 
+@dataclass(frozen=True)
+class SendFailure:
+    """A failed send as it is stored and shown: a closed code, never provider text."""
+
+    code: NotificationFailure
+    http_status: Optional[int] = None
+
+
+class NotificationChannelNotFound(LookupError):
+    """The channel was deleted before its test send could load it."""
+
+
+def _http_failure(resp: httpx.Response, *, subject: str) -> SendFailure:
+    # The body can echo webhook URLs or tokens, so it goes to the log only.
+    logger.warning(
+        "notification %s answered HTTP %s: %s",
+        subject,
+        resp.status_code,
+        (resp.text or "")[:200],
+    )
+    return SendFailure(NotificationFailure.HTTP, resp.status_code)
+
+
+def _refused_failure(refusal: renderers.Refusal, *, subject: str) -> SendFailure:
+    logger.warning(
+        "notification %s was refused by its receiver: code %s", subject, refusal.code
+    )
+    return SendFailure(NotificationFailure.REFUSED)
+
+
+def _send_exception_failure(exc: Exception, *, subject: str) -> SendFailure:
+    if isinstance(exc, httpx.TimeoutException):
+        code = NotificationFailure.TIMEOUT
+    elif isinstance(exc, httpx.ConnectError):
+        code = NotificationFailure.UNREACHABLE
+    else:
+        code = NotificationFailure.TRANSPORT
+    logger.warning(
+        "notification %s failed to send: %s", subject, code.value, exc_info=exc
+    )
+    return SendFailure(code)
+
+
+def _render_failure(exc: renderers.RenderError, *, subject: str) -> SendFailure:
+    logger.warning("notification %s could not be rendered: %s", subject, exc)
+    return SendFailure(NotificationFailure.RENDER_FAILED)
+
+
+def _unresolved_failure(url: str, *, subject: str) -> SendFailure:
+    """A name nobody could resolve now, as when the network is down. It may later."""
+    host = urlsplit(url).hostname or url
+    logger.warning("notification %s failed to send: %s not found", subject, host)
+    return SendFailure(NotificationFailure.UNREACHABLE)
+
+
+def _blocked_failure(url: str, *, subject: str) -> SendFailure:
+    host = urlsplit(url).hostname or url
+    logger.warning("notification %s blocked: %s is not a public host", subject, host)
+    return SendFailure(NotificationFailure.BLOCKED_HOST)
+
+
 def _record_result(
     delivery_id: int,
     channel_id: int,
     *,
-    success: bool,
-    error: Optional[str],
+    failure: Optional[SendFailure],
     permanent: bool = False,
     retry_after: Optional[int] = None,
 ) -> None:
     """Persist a delivery attempt's outcome + the channel's last-status (thread-side).
+
+    ``failure`` is ``None`` for a delivered notification.
 
     ``permanent`` marks a non-transient failure (e.g. invalid channel config or
     a blocked URL) that retrying cannot fix, so the delivery fails immediately
@@ -268,11 +431,12 @@ def _record_result(
         if delivery is None:
             return
         delivery.updated_at = now
-        if success:
+        delivery.last_failure = failure.code if failure else None
+        delivery.last_failure_http_status = failure.http_status if failure else None
+        if failure is None:
             delivery.attempts += 1
             delivery.status = NotificationDeliveryStatus.SENT
             delivery.delivered_at = now
-            delivery.last_error = None
         elif retry_after is not None and not permanent:
             # Rate-limited: honour the server's delay, keep the row PENDING, and
             # do not spend an attempt.
@@ -280,10 +444,8 @@ def _record_result(
             delivery.next_retry_at = now + timedelta(
                 seconds=min(retry_after, _MAX_RETRY_AFTER_SECONDS)
             )
-            delivery.last_error = (error or "")[:1024]
         else:
             delivery.attempts += 1
-            delivery.last_error = (error or "")[:1024]
             delay = None if permanent else next_retry_delay(delivery.attempts)
             if delay is None:
                 delivery.status = NotificationDeliveryStatus.FAILED
@@ -293,9 +455,10 @@ def _record_result(
         session.add(delivery)
         if channel is not None:
             channel.last_status = delivery.status.value
-            channel.last_error = None if success else (error or "")[:1024]
+            channel.last_failure = delivery.last_failure
+            channel.last_failure_http_status = delivery.last_failure_http_status
             channel.updated_at = now
-            if success:
+            if failure is None:
                 channel.last_delivered_at = now
                 channel.consecutive_failures = 0
             elif delivery.status == NotificationDeliveryStatus.FAILED:
@@ -304,11 +467,9 @@ def _record_result(
                     channel.enabled
                     and channel.consecutive_failures >= _CIRCUIT_BREAKER_THRESHOLD
                 ):
+                    # The UI reads a disabled channel with failures as auto-disabled;
+                    # the last failure stays the reason.
                     channel.enabled = False
-                    channel.last_error = (
-                        f"auto-disabled after {channel.consecutive_failures} "
-                        f"consecutive failures: {error or ''}"
-                    )[:1024]
                     logger.warning(
                         "notification channel %s auto-disabled after %d failures",
                         channel_id,
@@ -327,7 +488,7 @@ def _parse_retry_after(value: Optional[str]) -> Optional[int]:
         return int(value)
     try:
         when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if when is None:
         return None
@@ -337,83 +498,163 @@ def _parse_retry_after(value: Optional[str]) -> Optional[int]:
     return max(0, int(delta))
 
 
+@dataclass(frozen=True)
+class SendAttempt:
+    """What one request did. ``failure`` is ``None`` when it was accepted."""
+
+    failure: Optional[SendFailure]
+    permanent: bool = False
+    retry_after: Optional[int] = None
+
+
+class _Payload(TypedDict, total=False):
+    json: object
+    content: bytes | None
+    data: dict[str, str] | None
+    files: dict[str, tuple[str, bytes, str]]
+
+
+def _payload(req: renderers.OutboundRequest) -> _Payload:
+    if req.files is not None:
+        return {"data": req.form, "files": req.files}
+    if req.content is not None:
+        return {"content": req.content}
+    return {
+        "json": req.json,
+        "content": req.data.encode("utf-8") if req.data is not None else None,
+    }
+
+
+async def _transmit(
+    receiver: NotificationTarget,
+    req: renderers.OutboundRequest,
+    headers: Dict[str, str],
+    *,
+    subject: str,
+) -> SendAttempt:
+    """Send one request behind the SSRF guard.
+
+    A user-supplied URL that resolves to a private, loopback or link-local host
+    is never dialled. DNS resolution blocks, so it runs in a thread, and the
+    resolved address is the one dialled: a hostile DNS server cannot answer
+    differently between this check and the connection.
+    """
+    try:
+        target = await asyncio.to_thread(resolve_public_target, req.url)
+    except UnsafeUrlError as exc:
+        if exc.reason == "url_dns_resolution_failed":
+            return SendAttempt(_unresolved_failure(req.url, subject=subject))
+        return SendAttempt(_blocked_failure(req.url, subject=subject), permanent=True)
+    try:
+        async with _client_for(target) as client:
+            resp = await client.request(
+                req.method, req.url, headers=headers or None, **_payload(req)
+            )
+    except Exception as exc:  # noqa: BLE001 — network boundary
+        return SendAttempt(_send_exception_failure(exc, subject=subject))
+    if 200 <= resp.status_code < 300:
+        refusal = renderers.read_refusal(receiver, resp.content)
+        if refusal is None:
+            return SendAttempt(None)
+        return SendAttempt(
+            _refused_failure(refusal, subject=subject), retry_after=refusal.retry_after
+        )
+    return SendAttempt(
+        _http_failure(resp, subject=subject),
+        retry_after=(
+            _parse_retry_after(resp.headers.get("Retry-After"))
+            if resp.status_code in (429, 503)
+            else None
+        ),
+    )
+
+
 async def _send_one(item: Dict[str, Any]) -> None:
     """Render and send a single delivery, then record the outcome."""
     delivery_id = item["delivery_id"]
     channel_id = item["channel_id"]
+    subject = f"delivery {delivery_id}"
+    message: bot_chats.ChatMessage | None = item["message"]
     try:
-        req = renderers.render(item["target"], item["context"], item["config"])
+        req = (
+            renderers.render(item["target"], item["context"], item["config"])
+            if message is None
+            else renderers.telegram_message(
+                item["config"]["bot_token"],
+                item["config"]["chat_id"],
+                message.text,
+                message.keyboard,
+            )
+        )
     except renderers.RenderError as exc:
         # Config/render errors are not transient — fail without burning retries.
         await asyncio.to_thread(
             _record_result,
             delivery_id,
             channel_id,
-            success=False,
-            error=str(exc),
-            permanent=True,
-        )
-        return
-
-    # SSRF guard: never POST to a user-supplied URL that resolves to a private/
-    # loopback/link-local host. DNS resolution blocks, so run it in a thread.
-    # We keep the resolved address and dial it directly below, so a hostile DNS
-    # server cannot answer differently between this check and the connection.
-    try:
-        target = await asyncio.to_thread(resolve_public_target, req.url)
-    except UnsafeUrlError:
-        host = urlsplit(req.url).hostname or req.url
-        await asyncio.to_thread(
-            _record_result,
-            delivery_id,
-            channel_id,
-            success=False,
-            error=f"blocked: {host} is not a public host",
+            failure=_render_failure(exc, subject=subject),
             permanent=True,
         )
         return
 
     # Stable idempotency key per delivery: lets a receiver dedupe a retry (or a
     # reclaimed stuck send), since delivery is at-least-once.
-    headers = dict(req.headers or {})
-    headers.setdefault("Idempotency-Key", f"printstash-delivery-{delivery_id}")
-    headers.setdefault("X-PrintStash-Delivery-Id", str(delivery_id))
-
-    try:
-        async with _client_for(target) as client:
-            resp = await client.request(
-                req.method,
-                req.url,
-                headers=headers,
-                json=req.json,
-                content=req.data.encode("utf-8") if req.data is not None else None,
-            )
-        if 200 <= resp.status_code < 300:
-            await asyncio.to_thread(
-                _record_result, delivery_id, channel_id, success=True, error=None
-            )
-        else:
-            retry_after = (
-                _parse_retry_after(resp.headers.get("Retry-After"))
-                if resp.status_code in (429, 503)
-                else None
-            )
-            body = (resp.text or "")[:200]
-            await asyncio.to_thread(
-                _record_result,
-                delivery_id,
-                channel_id,
-                success=False,
-                error=f"HTTP {resp.status_code}: {body}",
-                retry_after=retry_after,
-            )
-    except Exception as exc:  # noqa: BLE001 — network boundary
-        await asyncio.to_thread(
-            _record_result, delivery_id, channel_id, success=False, error=str(exc)
+    identity = {
+        "Idempotency-Key": f"printstash-delivery-{delivery_id}",
+        "X-PrintStash-Delivery-Id": str(delivery_id),
+    }
+    pictured = (
+        renderers.attach_photo(item["target"], req, item["photo"])
+        if item["photo"] is not None
+        else None
+    )
+    attempt: Optional[SendAttempt] = None
+    if pictured is not None:
+        attempt = await _transmit(
+            item["target"],
+            pictured,
+            {**identity, **pictured.headers},
+            subject=f"{subject} photo",
         )
+        if attempt.failure is not None and attempt.retry_after is None:
+            attempt = None
+    if attempt is None:
+        attempt = await _transmit(
+            item["target"], req, {**identity, **req.headers}, subject=subject
+        )
+        separate = (
+            renderers.photo_message(item["target"], req, item["photo"])
+            if attempt.failure is None and item["photo"] is not None
+            else None
+        )
+        if separate is not None:
+            await _transmit(
+                item["target"], separate, separate.headers, subject=f"{subject} photo"
+            )
+    await asyncio.to_thread(
+        _record_result,
+        delivery_id,
+        channel_id,
+        failure=attempt.failure,
+        permanent=attempt.permanent,
+        retry_after=attempt.retry_after,
+    )
 
 
-def _claim_delivery(delivery_id: int) -> Dict[str, Any] | None:
+def _withhold(session: Session, delivery: NotificationDelivery) -> None:
+    """End a delivery whose chat may no longer hear it. The channel did not fail."""
+    delivery.status = NotificationDeliveryStatus.FAILED
+    delivery.last_failure = NotificationFailure.CANCELLED
+    delivery.updated_at = utcnow()
+    session.add(delivery)
+    session.commit()
+
+
+def _claim_delivery(
+    delivery_id: int,
+    read_photo: photo_delivery.PhotoReader,
+    compose: bot_chats.Composer,
+) -> Dict[str, Any] | None:
     """Claim one delivery for its Job: PENDING (or its own stale SENDING) -> SENDING.
 
     The Job's active-subject claim makes it the only sender of this delivery,
@@ -437,35 +678,91 @@ def _claim_delivery(delivery_id: int) -> Dict[str, Any] | None:
             NotificationDeliveryStatus.SENDING,
         }:
             return None
+        try:
+            config = json.loads(channel.config_json or "{}")
+        except TypeError, ValueError:
+            config = {}
+        try:
+            context = json.loads(delivery.context_json or "{}")
+        except TypeError, ValueError:
+            context = {}
+        if delivery.event_type is NotificationEventType.ANALYTICS_INSIGHT:
+            try:
+                kind = InsightKind(context.get("insight_kind"))
+            except ValueError:
+                kind = None
+            if (
+                kind is None
+                or channel.id not in subscribed_insight_channels(session, kind)
+                or not channel.enabled
+                or not notifications_enabled(session)
+                or not _channel_subscribes(
+                    channel,
+                    delivery.event_type,
+                    delivery.printer_id,
+                    explicitly_subscribed=True,
+                )
+            ):
+                delivery.status = NotificationDeliveryStatus.FAILED
+                delivery.last_failure = (
+                    NotificationFailure.INSIGHT_SUBSCRIPTION_WITHDRAWN
+                )
+                delivery.updated_at = now
+                session.add(delivery)
+                session.commit()
+                return None
+        chat = bot_chats.chat_of(session, channel)
+        message = None
+        if chat is not None:
+            config = bot_chats.credentials(session, chat)
+            if not config or not bot_chats.allowed(
+                session, [channel], delivery.printer_id
+            ):
+                _withhold(session, delivery)
+                return None
+            message = compose(session, chat, delivery, context)
+        pictured = photo_delivery.carries(channel) and (
+            message is None or message.shows_photo
+        )
+        live_printer_id = (
+            photo_delivery.live_printer(channel, delivery, context, now=now)
+            if pictured
+            else None
+        )
+        context, photo = photo_delivery.resolve(
+            session, channel, delivery, context, pictured=pictured
+        )
         delivery.status = NotificationDeliveryStatus.SENDING
         delivery.updated_at = now
         session.add(delivery)
         session.commit()
-        try:
-            config = json.loads(channel.config_json or "{}")
-        except (TypeError, ValueError):
-            config = {}
-        try:
-            context = json.loads(delivery.context_json or "{}")
-        except (TypeError, ValueError):
-            context = {}
         return {
             "delivery_id": delivery.id,
             "channel_id": channel.id,
             "target": channel.target,
             "config": config,
             "context": context,
+            "message": message,
+            "photo": photo_delivery.load(photo, read_photo),
+            "live_printer_id": live_printer_id,
             "attempts": delivery.attempts,
         }
 
 
-def deliver(delivery_id: int) -> bool:
+def deliver(
+    delivery_id: int,
+    read_photo: photo_delivery.PhotoReader,
+    photograph: photo_delivery.Photographer,
+    compose: bot_chats.Composer,
+) -> bool:
     """Send one delivery now. ``False`` when it was not pending."""
     from app.modules.work.async_steps import run_async
 
-    item = _claim_delivery(delivery_id)
+    item = _claim_delivery(delivery_id, read_photo, compose)
     if item is None:
         return False
+    if item["live_printer_id"] is not None:
+        item["photo"] = photo_delivery.take(item["live_printer_id"], photograph)
     run_async(_send_one(item))
     return True
 
@@ -486,13 +783,21 @@ class DeliverySource:
             select(NotificationDelivery.id, NotificationDelivery.channel_id)
             .where(
                 or_(
-                    (NotificationDelivery.status == NotificationDeliveryStatus.PENDING)
-                    & (NotificationDelivery.next_retry_at <= now),
-                    (NotificationDelivery.status == NotificationDeliveryStatus.SENDING)
-                    & (NotificationDelivery.updated_at < stuck_cutoff),
+                    (
+                        col(NotificationDelivery.status)
+                        == NotificationDeliveryStatus.PENDING
+                    )
+                    & (col(NotificationDelivery.next_retry_at) <= now),
+                    (
+                        col(NotificationDelivery.status)
+                        == NotificationDeliveryStatus.SENDING
+                    )
+                    & (col(NotificationDelivery.updated_at) < stuck_cutoff),
                 )
             )
-            .order_by(NotificationDelivery.next_retry_at)  # type: ignore[arg-type]
+            .order_by(
+                col(NotificationDelivery.next_retry_at), col(NotificationDelivery.id)
+            )
             .limit(limit)
         ).all()
         return [
@@ -515,11 +820,6 @@ class DeliverySource:
         return due
 
 
-def _deliver_step(ctx) -> None:
-    delivery_id = int(ctx.subject_key.rsplit("/", 1)[1])
-    ctx.update(result={"sent": deliver(delivery_id)})
-
-
 def _cancel_delivery(session: Session, subject: str) -> None:
     delivery = session.get(NotificationDelivery, int(subject.rsplit("/", 1)[1]))
     if delivery is not None and delivery.status in {
@@ -527,7 +827,7 @@ def _cancel_delivery(session: Session, subject: str) -> None:
         NotificationDeliveryStatus.SENDING,
     }:
         delivery.status = NotificationDeliveryStatus.FAILED
-        delivery.last_error = "cancelled"
+        delivery.last_failure = NotificationFailure.CANCELLED
         session.add(delivery)
 
 
@@ -535,10 +835,20 @@ def _channel_partition(subject: str) -> str:
     return subject.split("/", 2)[1]
 
 
-def definitions():
+def definitions(
+    read_photo: photo_delivery.PhotoReader,
+    photograph: photo_delivery.Photographer,
+    compose: bot_chats.Composer,
+):
     from app.db.models import LaneName
     from app.modules.work.contracts import JobDefinition, Step
     from app.modules.work.sources import fixed, scheduled
+
+    def deliver_step(ctx) -> None:
+        delivery_id = int(ctx.subject_key.rsplit("/", 1)[1])
+        ctx.update(
+            result={"sent": deliver(delivery_id, read_photo, photograph, compose)}
+        )
 
     return [
         scheduled(
@@ -550,7 +860,7 @@ def definitions():
         JobDefinition(
             name=JobKind.NOTIFICATIONS_DELIVER,
             lane=LaneName.NOTIFY,
-            steps=(Step(f"{JobKind.NOTIFICATIONS_DELIVER.value}.send", _deliver_step),),
+            steps=(Step(f"{JobKind.NOTIFICATIONS_DELIVER.value}.send", deliver_step),),
             source=DeliverySource(),
             cancel=_cancel_delivery,
             partition=_channel_partition,
@@ -597,7 +907,10 @@ def _secret_keys(target: NotificationTarget) -> set:
 
 
 def serialize_channel(
-    channel: NotificationChannel, *, mask: bool = True
+    channel: NotificationChannel,
+    chat: TelegramChat | None = None,
+    *,
+    mask: bool = True,
 ) -> Dict[str, Any]:
     """Project a channel to an API dict, masking secret config values.
 
@@ -607,17 +920,17 @@ def serialize_channel(
     """
     try:
         config = json.loads(channel.config_json or "{}")
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         config = {}
     try:
         events = json.loads(channel.events_json or "[]")
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         events = []
     printer_ids = None
     if channel.printer_ids_json:
         try:
             printer_ids = json.loads(channel.printer_ids_json)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             printer_ids = None
 
     secrets = _secret_keys(channel.target)
@@ -638,12 +951,15 @@ def serialize_channel(
         "name": channel.name,
         "target": channel.target.value,
         "enabled": channel.enabled,
+        "include_photo": channel.include_photo,
         "config": out_config,
         "config_flags": has,
+        "telegram_chat": None if chat is None else chat.kind.value,
         "events": events,
         "printer_ids": printer_ids,
         "last_status": channel.last_status,
-        "last_error": channel.last_error,
+        "last_failure": channel.last_failure,
+        "last_failure_http_status": channel.last_failure_http_status,
         "last_delivered_at": (
             channel.last_delivered_at.isoformat() if channel.last_delivered_at else None
         ),
@@ -655,7 +971,8 @@ def list_channels(session: Session) -> List[Dict[str, Any]]:
     channels = session.exec(
         select(NotificationChannel).order_by(NotificationChannel.id)  # type: ignore[arg-type]
     ).all()
-    return [serialize_channel(c) for c in channels]
+    chats = {chat.channel_id: chat for chat in session.exec(select(TelegramChat))}
+    return [serialize_channel(c, chats.get(stored_id(c))) for c in channels]
 
 
 class NotificationConfigError(ValueError):
@@ -669,12 +986,20 @@ _REQUIRED_CONFIG_FIELDS: Dict[NotificationTarget, List[str]] = {
     NotificationTarget.DISCORD: ["url"],
     NotificationTarget.TELEGRAM: ["bot_token", "chat_id"],
     NotificationTarget.NTFY: ["topic"],
+    NotificationTarget.BARK: ["device_key"],
+    NotificationTarget.WECOM: ["url"],
+    NotificationTarget.FEISHU: ["url"],
+    NotificationTarget.DINGTALK: ["url"],
 }
 # Config keys that, when present, must be http(s) URLs.
 _URL_CONFIG_FIELDS: Dict[NotificationTarget, List[str]] = {
     NotificationTarget.WEBHOOK: ["url"],
     NotificationTarget.DISCORD: ["url"],
     NotificationTarget.NTFY: ["server_url"],
+    NotificationTarget.BARK: ["server_url"],
+    NotificationTarget.WECOM: ["url"],
+    NotificationTarget.FEISHU: ["url"],
+    NotificationTarget.DINGTALK: ["url"],
 }
 
 
@@ -683,12 +1008,16 @@ def _is_http_url(value: str) -> bool:
     return parts.scheme in ("http", "https") and bool(parts.hostname)
 
 
+def _require_events(events: List[str]) -> None:
+    if not events:
+        raise NotificationConfigError("select at least one event")
+
+
 def validate_channel(
     target: NotificationTarget, config: Dict[str, Any], events: List[str]
 ) -> None:
     """Raise :class:`NotificationConfigError` if a channel's state is unusable."""
-    if not events:
-        raise NotificationConfigError("select at least one event")
+    _require_events(events)
     config = config or {}
     for field in _REQUIRED_CONFIG_FIELDS.get(target, []):
         value = config.get(field)
@@ -713,6 +1042,7 @@ def create_channel(
     events: List[str],
     printer_ids: Optional[List[int]] = None,
     enabled: bool = True,
+    include_photo: bool = True,
 ) -> NotificationChannel:
     cleaned_events = _clean_events(events)
     validate_channel(target, config or {}, cleaned_events)
@@ -720,6 +1050,7 @@ def create_channel(
         name=name,
         target=target,
         enabled=enabled,
+        include_photo=include_photo,
         config_json=json.dumps(config or {}),
         events_json=json.dumps(cleaned_events),
         printer_ids_json=json.dumps(printer_ids) if printer_ids is not None else None,
@@ -728,6 +1059,17 @@ def create_channel(
     session.commit()
     session.refresh(channel)
     return channel
+
+
+def _refuse_kept_secret_elsewhere(
+    saved: Mapping[str, object], wanted: Mapping[str, object], secrets: set[str]
+) -> None:
+    """A stored key belongs to its server: another one needs it typed again."""
+    if (saved.get("server_url") or "") == (wanted.get("server_url") or ""):
+        return
+    for key in sorted(secrets):
+        if saved.get(key) and saved.get(key) == wanted.get(key):
+            raise NotificationConfigError(f"enter '{key}' again for the new server")
 
 
 def update_channel(
@@ -740,6 +1082,7 @@ def update_channel(
     printer_ids: Optional[List[int]] = None,
     printer_ids_set: bool = False,
     enabled: Optional[bool] = None,
+    include_photo: Optional[bool] = None,
     commit: bool = True,
 ) -> NotificationChannel:
     """Patch a channel. Empty/omitted secret config values are preserved.
@@ -754,12 +1097,12 @@ def update_channel(
     else:
         try:
             final_events = json.loads(channel.events_json or "[]")
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             final_events = []
     if config is not None:
         try:
             existing = json.loads(channel.config_json or "{}")
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             existing = {}
         secrets = _secret_keys(channel.target)
         merged = dict(existing)
@@ -768,12 +1111,18 @@ def update_channel(
             if key in secrets and (value is None or value == "" or value == "********"):
                 continue
             merged[key] = value
+        _refuse_kept_secret_elsewhere(existing, merged, secrets)
     else:
         try:
             merged = json.loads(channel.config_json or "{}")
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             merged = {}
-    validate_channel(channel.target, merged, final_events)
+    if bot_chats.chat_of(session, channel) is None:
+        validate_channel(channel.target, merged, final_events)
+    else:
+        _require_events(final_events)
+        if merged:
+            raise NotificationConfigError("this chat is configured by its bot")
 
     if name is not None:
         channel.name = name
@@ -782,6 +1131,8 @@ def update_channel(
         if enabled and not channel.enabled:
             channel.consecutive_failures = 0
         channel.enabled = enabled
+    if include_photo is not None:
+        channel.include_photo = include_photo
     if events is not None:
         channel.events_json = json.dumps(final_events)
     if printer_ids_set:
@@ -801,6 +1152,12 @@ def update_channel(
 
 
 def delete_channel(session: Session, channel: NotificationChannel) -> None:
+    """Delete a channel with its delivery history, which nothing else keeps."""
+    session.execute(
+        delete(NotificationDelivery).where(
+            col(NotificationDelivery.channel_id) == channel.id
+        )
+    )
     session.delete(channel)
     session.commit()
 
@@ -822,7 +1179,10 @@ def list_recent_deliveries(
 ) -> List[Dict[str, Any]]:
     rows = session.exec(
         select(NotificationDelivery)
-        .order_by(NotificationDelivery.created_at.desc())  # type: ignore[attr-defined]
+        .order_by(
+            col(NotificationDelivery.created_at).desc(),
+            col(NotificationDelivery.id).desc(),
+        )
         .limit(limit)
     ).all()
     out: List[Dict[str, Any]] = []
@@ -835,7 +1195,8 @@ def list_recent_deliveries(
                 "printer_id": d.printer_id,
                 "status": d.status.value,
                 "attempts": d.attempts,
-                "last_error": d.last_error,
+                "last_failure": d.last_failure,
+                "last_failure_http_status": d.last_failure_http_status,
                 "created_at": d.created_at.isoformat() if d.created_at else None,
                 "delivered_at": d.delivered_at.isoformat() if d.delivered_at else None,
             }
@@ -855,7 +1216,7 @@ _SAMPLE_CONTEXT_EXTRA = {
 
 
 async def send_test(channel_id: int) -> Dict[str, Any]:
-    """Render and send a synthetic event to one channel; return ``{ok, error}``.
+    """Send a synthetic event to one channel; return ``{ok, failure, http_status}``.
 
     Used by the channel "Test" button. Sends immediately (no queue) so the UI
     gets instant feedback, and updates the channel's last-status like a real
@@ -869,13 +1230,17 @@ async def send_test(channel_id: int) -> Dict[str, Any]:
                 return None
             try:
                 config = json.loads(channel.config_json or "{}")
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 config = {}
+            chat = bot_chats.chat_of(session, channel)
+            if chat is not None:
+                config = bot_chats.credentials(session, chat)
             return {"target": channel.target, "config": config}
 
     loaded = await asyncio.to_thread(_load)
     if loaded is None:
-        return {"ok": False, "error": "channel not found"}
+        raise NotificationChannelNotFound(channel_id)
+    subject = f"channel {channel_id} test"
 
     context = {
         "event": NotificationEventType.PRINT_COMPLETED.value,
@@ -887,72 +1252,37 @@ async def send_test(channel_id: int) -> Dict[str, Any]:
     try:
         req = renderers.render(loaded["target"], context, loaded["config"])
     except renderers.RenderError as exc:
-        await asyncio.to_thread(_record_channel_test, channel_id, False, str(exc))
-        return {"ok": False, "error": str(exc)}
-    # Same SSRF guard as live delivery — the Test button must not be an escape.
-    try:
-        target = await asyncio.to_thread(resolve_public_target, req.url)
-    except UnsafeUrlError:
-        host = urlsplit(req.url).hostname or req.url
-        err = f"blocked: {host} is not a public host"
-        await asyncio.to_thread(_record_channel_test, channel_id, False, err)
-        return {"ok": False, "error": err}
-    try:
-        async with _client_for(target) as client:
-            resp = await client.request(
-                req.method,
-                req.url,
-                headers=req.headers or None,
-                json=req.json,
-                content=req.data.encode("utf-8") if req.data is not None else None,
-            )
-        if 200 <= resp.status_code < 300:
-            await asyncio.to_thread(_record_channel_test, channel_id, True, None)
-            return {"ok": True, "error": None}
-        err = f"HTTP {resp.status_code}: {(resp.text or '')[:200]}"
-        await asyncio.to_thread(_record_channel_test, channel_id, False, err)
-        return {"ok": False, "error": err}
-    except Exception as exc:  # noqa: BLE001 — network boundary
-        await asyncio.to_thread(_record_channel_test, channel_id, False, str(exc))
-        return {"ok": False, "error": str(exc)}
+        return await _finish_test(channel_id, _render_failure(exc, subject=subject))
+    attempt = await _transmit(loaded["target"], req, req.headers, subject=subject)
+    return await _finish_test(channel_id, attempt.failure)
 
 
-def _record_channel_test(channel_id: int, ok: bool, error: Optional[str]) -> None:
+async def _finish_test(
+    channel_id: int, failure: Optional[SendFailure]
+) -> Dict[str, Any]:
+    await asyncio.to_thread(_record_channel_test, channel_id, failure)
+    return {
+        "ok": failure is None,
+        "failure": failure.code.value if failure else None,
+        "http_status": failure.http_status if failure else None,
+    }
+
+
+def _record_channel_test(channel_id: int, failure: Optional[SendFailure]) -> None:
     now = utcnow()
+    ok = failure is None
     with get_session_factory().session() as session:
         channel = session.get(NotificationChannel, channel_id)
         if channel is None:
             return
         channel.last_status = "sent" if ok else "failed"
-        channel.last_error = None if ok else (error or "")[:1024]
+        channel.last_failure = failure.code if failure else None
+        channel.last_failure_http_status = failure.http_status if failure else None
         if ok:
             channel.last_delivered_at = now
         channel.updated_at = now
         session.add(channel)
         session.commit()
-
-
-def maintenance_link() -> str:
-    """Use only an explicit safe operator URL; never infer a host from requests."""
-    path = "/settings?section=maintenance"
-    base = settings.public_url.strip().rstrip("/")
-    try:
-        parts = urlsplit(base)
-        if (
-            parts.scheme in {"http", "https"}
-            and parts.hostname
-            and not (
-                parts.username
-                or parts.password
-                or parts.query
-                or parts.fragment
-                or any(ord(char) < 32 for char in base)
-            )
-        ):
-            return base + path
-    except ValueError:
-        pass
-    return path
 
 
 def enqueue_storage_event(
@@ -998,14 +1328,17 @@ def enqueue_storage_event(
         if _channel_subscribes(row, event_type, None)
         and (not channel_ids or row.id in channel_ids)
     ]
-    deliveries = [
-        NotificationDelivery(
-            channel_id=channel.id,
-            event_type=event_type,
-            context_json=json.dumps(context),
+    matching = bot_chats.allowed(session, matching, None)
+    deliveries: list[NotificationDelivery] = []
+    for channel in matching:
+        assert channel.id is not None
+        deliveries.append(
+            NotificationDelivery(
+                channel_id=channel.id,
+                event_type=event_type,
+                context_json=json.dumps(context),
+            )
         )
-        for channel in matching
-    ]
     session.add_all(deliveries)
     if deliveries:
         from app.modules.work.submission import nudge_after_commit

@@ -26,10 +26,12 @@ from sqlmodel import select
 
 import app.modules.sources.root_binding as source_root_binding
 from app.core.logging import get_logger
-from app.db.models import ExternalLibrary, JobKind
+from app.core.topology import shared_runtime, try_lease
+from app.db.models import ExternalLibrary, JobKind, LibrarySourceKind
 from app.db.session import get_session_factory
-from app.modules.administration.runtime_config import external_libraries_enabled
+from app.db.setup_state import external_libraries_enabled
 from app.modules.sources import external_library
+from app.modules.storage.filesystem import detect_fs_kind
 
 logger = get_logger(__name__)
 
@@ -118,7 +120,9 @@ class LibraryWatcher:
             await self._stop_watcher(lib_id)
 
         for lib_id, (root, force_polling) in desired.items():
-            if lib_id in self.tasks and self.watched_roots.get(lib_id) != root:
+            if lib_id in self.tasks and (
+                self.tasks[lib_id].done() or self.watched_roots.get(lib_id) != root
+            ):
                 await self._stop_watcher(lib_id)  # root changed → restart
             if lib_id not in self.tasks:
                 await self._start_watcher(lib_id, root, force_polling)
@@ -139,13 +143,17 @@ class LibraryWatcher:
             for lib in libs:
                 if lib.id is None:
                     continue
-                # Watching an unbound, missing, or replacement root would
-                # observe a namespace that is not proven to belong to this
-                # library.  Scan itself repeats the check before mutation.
+                if lib.source_kind != LibrarySourceKind.MOUNTED:
+                    continue
+                # A read-only source is watched while its root is a readable
+                # directory (inotify works on a local ``:ro`` mount); one with
+                # write-back also needs its marker. Watching a missing or
+                # replacement root would observe a namespace that is not this
+                # library's. Scan itself repeats the check before mutation.
                 binding_state, _ = source_root_binding.root_binding_state(lib)
                 if binding_state != "bound":
                     continue
-                fs_kind = external_library.detect_fs_kind(lib.root_path)
+                fs_kind = detect_fs_kind(lib.root_path)
                 if lib.fs_kind != fs_kind:
                     lib.fs_kind = fs_kind
                     session.add(lib)
@@ -160,6 +168,9 @@ class LibraryWatcher:
         async with self._lock:
             if library_id in self.tasks:
                 return
+            lease = try_lease(f"library-{library_id}") if shared_runtime() else None
+            if shared_runtime() and lease is None:
+                return
             stop = asyncio.Event()
             self.stop_events[library_id] = stop
             self.watched_roots[library_id] = root
@@ -167,6 +178,8 @@ class LibraryWatcher:
                 self._run_watcher(library_id, root, force_polling, stop),
                 name=f"library-watch-{library_id}",
             )
+            if lease is not None:
+                self.tasks[library_id].add_done_callback(lambda _: lease.close())
         logger.info(
             "watching external library %s at %s (polling=%s)",
             library_id,
@@ -250,5 +263,13 @@ class LibraryWatcher:
         from app.modules.work import nudge
 
         with get_session_factory().scoped_session() as session:
+            # A debounced callback can outlive the configuration it observed.
+            if not external_libraries_enabled(session):
+                return
+            library = session.get(ExternalLibrary, library_id)
+            if library is None or not external_library.should_watch(
+                library, detect_fs_kind(library.root_path)
+            ):
+                return
             external_library.request_scan(session, library_id)
         nudge(JobKind.SOURCES_SCAN)

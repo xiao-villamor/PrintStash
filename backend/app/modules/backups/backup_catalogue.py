@@ -23,6 +23,12 @@ def precedence(meta: BackupMeta) -> tuple[int, str]:
     return (3, meta.path)
 
 
+def _newest_first(meta: BackupMeta) -> tuple[str, str, int]:
+    """Sort key used with ``reverse=True``: newest backup, then id, then the
+    canonical source of one id first, independent of discovery order."""
+    return (meta.created_at, meta.id, -meta.precedence)
+
+
 class BackupCatalogue:
     """Display deduplication never changes the exact source authorization."""
 
@@ -45,7 +51,7 @@ class BackupCatalogue:
     def sources(self) -> list[BackupMeta]:
         return sorted(
             (source for group in self._groups.values() for source in group),
-            key=lambda source: source.created_at,
+            key=_newest_first,
             reverse=True,
         )
 
@@ -55,7 +61,7 @@ class BackupCatalogue:
             for group in self._groups.values()
             for source in (group[:1] if self._unambiguous(group) else group)
         ]
-        return sorted(chosen, key=lambda source: source.created_at, reverse=True)
+        return sorted(chosen, key=_newest_first, reverse=True)
 
     def select(
         self, backup_id: str, *, source_ref: str | None = None

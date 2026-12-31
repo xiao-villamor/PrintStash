@@ -23,7 +23,7 @@ import userEvent from "@testing-library/user-event";
 
 import { BatchToolbar } from "@/components/batch-toolbar";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
-import { renderApp } from "@/test-support/render";
+import { json, renderApp, type RouteTable } from "@/test-support/render";
 import type { CollectionNodeRead, CollectionRead, TagRead } from "@/types";
 
 function collection(over: Partial<CollectionRead> = {}): CollectionRead {
@@ -37,6 +37,8 @@ function collection(over: Partial<CollectionRead> = {}): CollectionRead {
     effective_role: "edit",
     tags: [],
     has_readme: false,
+    edit_epoch: "a".repeat(32),
+    edit_version: 1,
     ...over,
   };
 }
@@ -55,21 +57,23 @@ type BatchToolbarProps = React.ComponentProps<typeof BatchToolbar>;
 /** Render the toolbar over a library; destinations are searched from it. */
 function setup({
   library = [collection()],
+  routes = {},
   ...overrides
-}: Partial<BatchToolbarProps> & { library?: CollectionRead[] } = {}) {
+}: Partial<BatchToolbarProps> & { library?: CollectionRead[]; routes?: RouteTable } = {}) {
   const props = {
     modelCount: 2,
     selectedCollections: [],
     tags: [tag()],
     busy: false,
     onMoveSelection: vi.fn<BatchToolbarProps["onMoveSelection"]>(),
-    onRenameCollections: vi.fn<BatchToolbarProps["onRenameCollections"]>(),
+    onRenameCollections: vi.fn<BatchToolbarProps["onRenameCollections"]>().mockResolvedValue([]),
     onApplyTags: vi.fn<BatchToolbarProps["onApplyTags"]>(),
     onDeleteSelection: vi.fn<BatchToolbarProps["onDeleteSelection"]>(),
-    onClear: vi.fn<BatchToolbarProps["onClear"]>(),
     ...overrides,
   };
-  renderApp(<BatchToolbar {...props} />, { routes: collectionTreeRoutes(library) });
+  renderApp(<BatchToolbar {...props} />, {
+    routes: { ...collectionTreeRoutes(library), ...routes },
+  });
   return props;
 }
 
@@ -83,6 +87,26 @@ describe("BatchToolbar", () => {
     expect(await screen.findByRole("dialog")).toHaveTextContent(
       "Selected models and multipart sets move to Trash",
     );
+  });
+
+  it("groups a plain model selection into a multipart set", async () => {
+    const props = setup({ onGroupAsMultipart: vi.fn<() => void>() });
+    await userEvent.click(screen.getByRole("button", { name: "Group as multipart set" }));
+    expect(props.onGroupAsMultipart).toHaveBeenCalledOnce();
+  });
+
+  it("offers no grouping without a handler", () => {
+    setup();
+    expect(
+      screen.queryByRole("button", { name: "Group as multipart set" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers no grouping once a multipart set or folder is selected", () => {
+    setup({ multipartCount: 1, onGroupAsMultipart: vi.fn<() => void>() });
+    expect(
+      screen.queryByRole("button", { name: "Group as multipart set" }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders nothing when nothing is selected", () => {
@@ -129,6 +153,28 @@ describe("BatchToolbar", () => {
     expect(props.onApplyTags).toHaveBeenCalledWith(["needs-supports"], []);
   });
 
+  it("says why Apply is unavailable until a tag is chosen", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: /^tag$/i }));
+
+    const apply = screen.getByRole("button", { name: /apply/i });
+    expect(apply).toBeDisabled();
+    expect(apply).toHaveAccessibleDescription("Choose a tag to add or remove.");
+  });
+
+  it("says why Move here is unavailable until a destination is chosen", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: /move/i }));
+
+    expect(await screen.findByRole("button", { name: /move here/i })).toHaveAccessibleDescription(
+      "Choose a destination collection.",
+    );
+  });
+
   it("confirms before deleting", async () => {
     const user = userEvent.setup();
     const props = setup({ modelCount: 2 });
@@ -151,7 +197,7 @@ describe("BatchToolbar", () => {
     await user.click(screen.getByRole("button", { name: /^delete$/i }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent(
-      "Folders cannot be restored. Their models can be restored from Trash to All Models.",
+      "Folders can be restored from Trash. Their models and documents restore separately, to the Library root.",
     );
   });
 
@@ -164,15 +210,7 @@ describe("BatchToolbar", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "They move to trash and can be restored until purged.",
     );
-    expect(screen.getByRole("dialog")).not.toHaveTextContent("Folders cannot be restored");
-  });
-
-  it("clears the selection", async () => {
-    const user = userEvent.setup();
-    const props = setup();
-
-    await user.click(screen.getByRole("button", { name: /clear selection/i }));
-    expect(props.onClear).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("Folders can be restored");
   });
 
   it("adapts actions and renames selected folders", async () => {
@@ -187,7 +225,41 @@ describe("BatchToolbar", () => {
     await user.type(input, "Fixtures");
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /rename/i }));
 
-    expect(props.onRenameCollections).toHaveBeenCalledWith({ 1: "Fixtures" });
+    expect(props.onRenameCollections).toHaveBeenCalledWith([
+      { collection: folder, name: "Fixtures" },
+    ]);
+  });
+
+  it("keeps a refused folder rename open with the typed name", async () => {
+    const user = userEvent.setup();
+    const folder = node(collection());
+    const latest = { ...folder, name: "Theirs", edit_version: 6 };
+    const props = setup({
+      modelCount: 0,
+      selectedCollections: [folder],
+      onRenameCollections: vi
+        .fn<BatchToolbarProps["onRenameCollections"]>()
+        .mockResolvedValueOnce([folder.id])
+        .mockResolvedValue([]),
+      routes: {
+        "GET /api/v1/collections/lookup": json({ collection: latest, ancestors: [] }),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: /rename/i }));
+    await user.clear(screen.getByDisplayValue("Functional"));
+    await user.type(within(screen.getByRole("dialog")).getByRole("textbox"), "Mine");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /rename/i }));
+
+    await user.click(await screen.findByRole("button", { name: "Review latest version" }));
+    expect(await screen.findByRole("region", { name: "Latest saved version" })).toHaveTextContent(
+      "Theirs",
+    );
+    expect(screen.getByRole("textbox")).toHaveValue("Mine");
+    await user.click(screen.getByRole("button", { name: "Save my draft against this version" }));
+
+    expect(props.onRenameCollections).toHaveBeenLastCalledWith([
+      { collection: latest, name: "Mine" },
+    ]);
   });
 
   it("searches destinations and excludes selected folder descendants", async () => {

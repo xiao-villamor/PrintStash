@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from printstash_core.mesh.preview_profile import PreviewLook
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+
+from app.core.telemetry_sampling import TelemetryInterval
 
 UnavailableReason = Literal[
     # Registration is off (VAULT_SETUP_MODE=disabled).
@@ -19,6 +23,41 @@ UnavailableReason = Literal[
     "admin_credentials_invalid",
     "admin_credentials_without_environment_mode",
 ]
+
+
+class SetupPreviewAppearance(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    preview_look: PreviewLook
+    preview_floor_grid: StrictBool
+
+
+class SetupTelemetrySampling(BaseModel):
+    """Whether and how often printer telemetry is sampled, chosen in the wizard."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+    interval: TelemetryInterval
+
+
+class SetupTelemetryStatus(SetupTelemetrySampling):
+    # False when the deployment has no analytics store to sample into; the
+    # choice is still saved and applies once one exists.
+    available: bool
+
+
+class SetupFailureModel(BaseModel):
+    """What the wizard says before it offers to download the detection model."""
+
+    size_bytes: int
+    source_url: str
+
+
+class SetupPreviewMode(StrEnum):
+    SINGLE = "single"
+    OBLIQUE = "oblique"
+    OBLIQUE_POLES = "oblique-poles"
 
 
 class SetupStatus(BaseModel):
@@ -56,6 +95,10 @@ class SetupStatus(BaseModel):
     current_backup_s3_bucket: Optional[str] = None
     current_backup_s3_endpoint_url: Optional[str] = None
     current_backup_s3_region: Optional[str] = None
+    preview_appearance: SetupPreviewAppearance | None = None
+    preview_mode: SetupPreviewMode | None = None
+    telemetry_sampling: SetupTelemetryStatus | None = None
+    failure_model: SetupFailureModel | None = None
     configured_at: Optional[datetime] = None
 
 
@@ -86,6 +129,10 @@ class SetupRequest(SetupStorageRequest):
     username: str = Field(min_length=3, max_length=128)
     password: str = Field(min_length=8, max_length=256)
     email: Optional[str] = Field(default=None, max_length=255)
+    preview_appearance: SetupPreviewAppearance | None = None
+    preview_mode: SetupPreviewMode | None = None
+    telemetry_sampling: SetupTelemetrySampling | None = None
+    watch_prints: StrictBool = False
 
 
 class SetupSessionResponse(BaseModel):

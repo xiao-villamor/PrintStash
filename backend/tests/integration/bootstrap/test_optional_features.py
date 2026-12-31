@@ -43,7 +43,7 @@ class TestOptionalFeatures:
                 == []
             )
             sessions = get_session_factory()
-            assert ingestion.extraction_options(sessions) == {}
+            assert ingestion.extraction_options(db_session) == {}
             assert (
                 ingestion.after_commit(
                     sessions,

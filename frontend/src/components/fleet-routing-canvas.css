@@ -17,18 +17,15 @@
   align-items: center;
 }
 .routing-map-title {
+  flex-wrap: wrap;
   justify-content: space-between;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
   gap: 12px;
 }
 .routing-map-heading {
-  gap: 9px;
-  font-size: 16px;
-  font-weight: 650;
-}
-.routing-map-heading svg {
-  color: var(--primary);
+  font-size: 14px;
+  font-weight: 600;
 }
 .routing-map-actions {
   gap: 2px;
@@ -41,12 +38,18 @@
   background: var(--card);
   box-shadow: 0 1px 3px color-mix(in srgb, var(--foreground) 15%, transparent);
 }
+@media (width < 64rem), (pointer: coarse) {
+  .routing-map-actions button {
+    min-height: 2.75rem;
+  }
+}
 .routing-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(238px, 19%, 310px);
 }
 .routing-stage {
-  height: clamp(365px, 39vh, 470px);
+  --map-least: clamp(365px, 39vh, 470px);
+  height: clamp(var(--map-least), var(--map-height, 0px), max(var(--map-least), 70vh));
   min-width: 0;
   position: relative;
   isolation: isolate;
@@ -60,7 +63,7 @@
 .routing-station {
   pointer-events: auto;
   --port: var(--primary);
-  width: 225px;
+  width: 100%;
   background: var(--card);
   color: var(--foreground);
   border: 1px solid color-mix(in srgb, var(--port) 38%, var(--border));
@@ -76,10 +79,30 @@
   background: color-mix(in srgb, var(--primary) 8%, var(--card));
 }
 .routing-station[data-kind="printer"] {
+  --port: var(--muted-foreground);
+}
+.routing-station[data-printer-status="ready"] {
   --port: var(--success);
+}
+.routing-station[data-printer-status="printing"] {
+  --port: var(--primary);
+}
+.routing-station:is([data-printer-status="paused"], [data-printer-status="offline"]) {
+  --port: var(--warning);
 }
 .routing-station[data-held="true"] {
   --port: var(--warning);
+}
+.routing-station[data-printer-status="error"] {
+  --port: var(--destructive);
+}
+.routing-directory small[data-printer-status="offline"],
+.routing-inspector dd[data-printer-status="offline"] {
+  color: var(--warning);
+}
+.routing-directory small[data-printer-status="error"],
+.routing-inspector dd[data-printer-status="error"] {
+  color: var(--destructive);
 }
 .routing-station:is(:hover, :focus-within, [data-chosen="true"]) {
   border-color: var(--port);
@@ -92,8 +115,8 @@
   align-items: center;
   text-align: start;
   width: 100%;
-  gap: 10px;
-  padding: 13px;
+  gap: 12px;
+  padding: 7px 12px 7px 11px;
   background: none;
   border: 0;
   color: inherit;
@@ -101,8 +124,8 @@
 .routing-station-glyph {
   display: grid;
   place-items: center;
-  width: 39px;
-  height: 43px;
+  width: 40px;
+  height: 40px;
   flex: none;
   background: color-mix(in srgb, var(--port) 10%, var(--card));
   color: var(--port);
@@ -115,7 +138,6 @@
 }
 .routing-station-copy {
   display: grid;
-  gap: 2px;
   min-width: 0;
 }
 .routing-station-copy > * {
@@ -123,18 +145,18 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.routing-station-copy small {
-  color: var(--port);
-  font-size: 11px;
-  font-weight: 650;
-}
 .routing-station-copy strong {
-  font-size: 15px;
-  line-height: 1.4;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
 }
 .routing-station-copy > span {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--muted-foreground);
+}
+.routing-station:is([data-kind="printer"], [data-held="true"]) .routing-station-copy > span {
+  color: color-mix(in srgb, var(--port) 55%, var(--foreground));
 }
 .routing-station .react-flow__handle {
   width: 13px;
@@ -147,7 +169,7 @@
   background: var(--port);
 }
 .routing-print-progress {
-  margin: 0 13px 10px;
+  margin: 0 12px 8px;
   border-top: 1px solid var(--border);
   padding-top: 5px;
   color: var(--muted-foreground);
@@ -156,7 +178,7 @@
   display: flex;
   justify-content: space-between;
   gap: 6px;
-  font-size: 10px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .routing-print-progress strong {
@@ -168,6 +190,7 @@
   width: 100%;
   height: 6px;
   margin-top: 4px;
+  appearance: none;
   border: 0;
   overflow: hidden;
   border-radius: 3px;
@@ -184,9 +207,9 @@
   background: var(--primary);
 }
 
-.routing-link-available .react-flow__edge-path {
+.routing-link-possible .react-flow__edge-path {
   stroke: var(--muted-foreground);
-  stroke-dasharray: 5 5;
+  stroke-dasharray: 2 5;
   stroke-width: 1.6;
 }
 .routing-link-assigned .react-flow__edge-path,
@@ -196,6 +219,21 @@
 }
 .routing-link-selected .react-flow__edge-path {
   stroke-width: 4;
+}
+/* A print lasts hours, so its route and station are marked without motion. The
+   dash alone separates this route from an assigned one: keep it in every mode. */
+.routing-link-printing .react-flow__edge-path {
+  stroke: var(--muted-foreground);
+  stroke-width: 1.8;
+  stroke-dasharray: 9 7;
+}
+.routing-station[data-printing="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 1.5px solid var(--primary);
+  border-radius: inherit;
+  pointer-events: none;
 }
 .routing-camera,
 .routing-pager {
@@ -212,15 +250,16 @@
   height: 32px;
 }
 .routing-pager {
-  left: auto;
-  right: 14px;
-  bottom: 21px;
+  left: 124px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .routing-inspector {
   border-left: 1px solid var(--border);
   padding: 20px;
+  min-height: 0;
+  overflow-y: auto;
+  contain: size;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -230,14 +269,9 @@
   align-items: flex-start;
   gap: 8px;
 }
-.routing-inspector-title svg {
-  color: var(--primary);
-  flex: none;
-  margin-top: 3px;
-}
 .routing-inspector-title h3 {
-  font-size: 16px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .routing-inspector dl {
@@ -253,7 +287,7 @@
 .routing-inspector dd {
   text-align: end;
   overflow-wrap: anywhere;
-  font-weight: 550;
+  font-weight: 500;
 }
 .routing-key {
   margin-top: auto;
@@ -274,8 +308,11 @@
   width: 24px;
   border-top: 2px solid var(--primary);
 }
-.routing-key div + div i {
+.routing-key [data-route="printing"] i {
   border-top: 2px dashed var(--muted-foreground);
+}
+.routing-key [data-route="possible"] i {
+  border-top: 2px dotted var(--muted-foreground);
 }
 .routing-detail-link {
   color: var(--primary);
@@ -287,19 +324,26 @@
   font-size: 12px;
   border-top: 1px solid var(--border);
 }
-@media (max-width: 850px) {
+@container page (max-width: 850px) {
   .routing-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .routing-inspector {
     border-left: 0;
     border-top: 1px solid var(--border);
+    contain: none;
+    overflow-y: visible;
+  }
+  .routing-directory {
+    flex: none;
+    max-height: 220px;
   }
   .routing-stage {
     height: 340px;
   }
   .routing-key {
     display: flex;
+    flex-wrap: wrap;
     gap: 14px;
   }
 }
@@ -321,11 +365,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-weight: 550;
+  font-weight: 500;
   font-size: 12px;
 }
 .routing-capacity strong {
-  font-size: 22px;
+  font-size: 24px;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
@@ -353,8 +397,9 @@
 }
 .routing-directory {
   width: 100%;
+  flex: 1 1 0;
+  min-height: 0;
   overflow: auto;
-  max-height: 145px;
 }
 .routing-directory button {
   width: 100%;
@@ -378,7 +423,7 @@
   color: var(--foreground);
 }
 .routing-directory small {
-  font-size: 11px;
+  font-size: 12px;
 }
 .routing-stage .routing-key {
   position: absolute;
@@ -392,6 +437,69 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--card);
-  font-size: 10px;
+  font-size: 12px;
   pointer-events: none;
+}
+.routing-stage .react-flow__attribution {
+  font-size: 12px;
+}
+
+.routing-stage .react-flow__attribution {
+  background: var(--card);
+}
+.routing-stage .react-flow__attribution a {
+  color: var(--muted-foreground);
+}
+
+.routing-scroll {
+  height: 100%;
+  overflow: auto;
+}
+
+/* The compact diagram grows down the page. Zoom enlarges the scrollable
+   canvas, so the first and last station stay reachable without drag panning. */
+.routing-stage:not([data-layout="wide"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  height: auto;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.routing-stage:not([data-layout="wide"]) .routing-scroll {
+  order: 2;
+  width: 100%;
+  height: auto;
+  overflow: auto;
+}
+
+.routing-stage:not([data-layout="wide"]) .react-flow__pane {
+  touch-action: auto;
+}
+
+.routing-stage:not([data-layout="wide"]) .routing-station-copy strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.routing-stage:not([data-layout="wide"]) :is(.routing-camera, .routing-pager, .routing-key) {
+  position: static;
+  margin-inline: 12px;
+}
+
+.routing-stage:not([data-layout="wide"]) .routing-key {
+  order: 1;
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.routing-stage:not([data-layout="wide"]) :is(.routing-camera, .routing-pager) button {
+  width: 44px;
+  height: 44px;
 }

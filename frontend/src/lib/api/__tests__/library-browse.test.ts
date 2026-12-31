@@ -1,6 +1,6 @@
 /** The mixed browse client sends the server-owned scope without sorting its response. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getLibraryRevision, listLibraryPage } from "@/lib/api/library-browse";
+import { getCardRevisions, getLibraryRevision, listLibraryPage } from "@/lib/api/library-browse";
 import { fetchMock, lastCall, respondWith } from "./_wire";
 
 beforeEach(() => {
@@ -17,6 +17,7 @@ describe("listLibraryPage", () => {
       next_cursor: null,
       browse_revision: "42",
       authorization_revision: "7",
+      geometry_revision: null,
     };
     respondWith(page);
 
@@ -41,6 +42,19 @@ describe("listLibraryPage", () => {
       cursor: "opaque+/=",
     });
     expect(url.searchParams.getAll("tag")).toEqual(["red", "blue"]);
+  });
+});
+
+describe("getCardRevisions", () => {
+  it("asks for every card in one request", async () => {
+    respondWith({ items: [] });
+
+    const result = await getCardRevisions([3, 1, 2]);
+
+    const url = new URL(lastCall().url, "http://printstash.test");
+    expect(url.pathname).toBe("/api/v1/models/browse/card-revisions");
+    expect(url.searchParams.getAll("model_id")).toEqual(["3", "1", "2"]);
+    expect(result).toEqual({ items: [] });
   });
 });
 

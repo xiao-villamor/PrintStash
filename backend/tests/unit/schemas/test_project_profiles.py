@@ -19,6 +19,7 @@ def saved_project():
         wall_loops=2,
         infill_percent=10,
         plates=(),
+        slicer=None,
     )
 
 

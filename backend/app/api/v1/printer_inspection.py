@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from printstash_core.printers import (
     MachineControlError,
     ProviderError,
-    ProviderRegistry,
 )
 from sqlmodel import Session
 
@@ -17,6 +16,7 @@ from app.core.security import require_auth, require_user
 from app.db.models import Printer, PrinterProvider, PrinterRole, User
 from app.db.session import get_session
 from app.modules.identity.printer_rbac import require_printer_role
+from app.modules.printing.command_deadline import in_time
 from app.modules.printing.printer_inspection import (
     InvalidInspectionResponse,
     read_bed_mesh,
@@ -24,7 +24,12 @@ from app.modules.printing.printer_inspection import (
     read_heater_history,
     read_macro_names,
 )
-from app.modules.printing.printer_provider import MoonrakerProvider, get_provider_client
+from app.modules.printing.printer_provider import (
+    MoonrakerProvider,
+    PrinterProviderRegistry,
+    get_provider_client,
+)
+from app.modules.printing.printer_refusals import failure_status
 from app.schemas.printer_inspection import (
     ActiveBedMesh,
     BedMeasurementAvailability,
@@ -66,7 +71,7 @@ def _moonraker_provider(
     printer = get_or_404(session, Printer, printer_id, "printer_not_found")
     if printer.provider != PrinterProvider.MOONRAKER:
         raise HTTPException(409, detail="operation_not_supported_for_provider")
-    registry: ProviderRegistry = request.app.state.printer_provider_registry
+    registry: PrinterProviderRegistry = request.app.state.printer_provider_registry
     try:
         provider = get_provider_client(printer, registry=registry)
     except ProviderError as exc:
@@ -134,7 +139,7 @@ async def measure_printer_bed(
 ) -> ActiveBedMesh:
     response.headers["Cache-Control"] = "no-store"
     try:
-        mesh = read_bed_mesh(await provider.measure_bed())
+        mesh = read_bed_mesh(await in_time(provider.measure_bed()))
     except MachineControlError as exc:
         raise HTTPException(409, detail=exc.reason.value) from exc
     except ProviderError as exc:
@@ -184,7 +189,7 @@ async def send_klipper_command(
     payload: ConsoleCommand, provider: MoonrakerProvider = Depends(_console_provider)
 ) -> Response:
     try:
-        await provider.run_gcode(payload.command)
+        await in_time(provider.run_gcode(payload.command))
     except ProviderError as exc:
-        raise HTTPException(502, detail=exc.code) from exc
+        raise HTTPException(failure_status(exc.code), detail=exc.code) from exc
     return Response(status_code=204)

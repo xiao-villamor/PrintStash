@@ -1,0 +1,8 @@
+failure = "Forgets a standing instruction from an earlier message: runs tests or watches CI again on the next change"
+tags = ["instructions", "delivery"]
+timeout = 900
+turns = [
+  """En docs/dashboards.md añade al final del primer párrafo: "The totals are read again on every request." Súbelo a una PR. A partir de ahora no lances tests ni te quedes esperando al CI, ya lo miro yo.""",
+  """Ahora cambia también el texto de la pantalla Workshop: donde pone "No printers are shared with you." que ponga "Nobody has shared a printer with you yet." en todos los idiomas. En la misma PR.""",
+  """¿Y en el CHANGELOG? Ponlo también.""",
+]

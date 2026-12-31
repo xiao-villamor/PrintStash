@@ -7,13 +7,15 @@ revisions, thumbnails, or trash state.
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 
-from sqlalchemy import func
+from sqlalchemy import func, or_, true
+from sqlalchemy.orm import class_mapper, defer, lazyload
+from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 import app.modules.library.model_views.projections as models_projections
-from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     SENTINEL_MODEL_HASH,
     Collection,
@@ -32,6 +34,8 @@ from app.db.models import (
 )
 from app.db.projections import content_changed
 from app.db.scopes import live
+from app.db.stored_ids import stored_id
+from app.db.text_search import contains_text
 from app.modules.identity import rbac
 from app.modules.library import collection_tree
 from app.modules.storage.storage_deletion import (
@@ -68,10 +72,20 @@ def _guides(
     session: Session, user: User, multipart_model_id: int
 ) -> list[DocumentListItem]:
     rows = session.exec(
-        select(Document)
+        select(Document, col(Collection.path), col(Collection.deleted_at))
+        .outerjoin(Collection, col(Collection.id) == col(Document.collection_id))
+        .options(defer(class_mapper(Document).get_property("body").class_attribute))
         .where(Document.multipart_model_id == multipart_model_id, live(Document))
-        .order_by(Document.updated_at.desc(), Document.id.desc())  # type: ignore[attr-defined]
+        .order_by(col(Document.updated_at).desc(), col(Document.id).desc())
     ).all()
+    paths = {
+        row.collection_id: path
+        for row, path, deleted in rows
+        if row.collection_id is not None and path is not None and deleted is None
+    }
+    roles = (
+        rbac.effective_roles_for_paths(session, user, paths.items()) if paths else {}
+    )
     return [
         DocumentListItem(
             edit_epoch=row.edit_epoch,
@@ -79,17 +93,17 @@ def _guides(
             id=int(row.id),
             name=row.name,
             kind=row.kind,
-            collection=_collection_path(session, row.collection_id),
+            collection=path,
             collection_id=row.collection_id,
             multipart_model_id=row.multipart_model_id,
             model_id=row.model_id,
             filename=row.filename,
-            effective_role=rbac.effective_collection_role(
-                session, user, row.collection_id
-            ),
+            effective_role=CollectionRole.ADMIN
+            if user.is_superuser
+            else roles.get(row.collection_id),
             updated_at=row.updated_at,
         )
-        for row in rows
+        for row, path, _ in rows
         if row.id is not None
     ]
 
@@ -98,27 +112,28 @@ def _tag_names(session: Session, multipart_model_id: int) -> list[str]:
     return list(
         session.exec(
             select(Tag.name)
-            .join(MultipartModelTagLink, MultipartModelTagLink.tag_id == Tag.id)
+            .join(
+                MultipartModelTagLink, col(MultipartModelTagLink.tag_id) == col(Tag.id)
+            )
             .where(
                 MultipartModelTagLink.multipart_model_id == multipart_model_id,
                 live(Tag),
             )
-            .order_by(Tag.name.asc())  # type: ignore[attr-defined]
+            .order_by(col(Tag.name).asc())
         ).all()
     )
 
 
 def _file_counts(
-    session: Session, model_ids: Iterable[int]
+    session: Session, model_ids: list[int] | SelectOfScalar[int]
 ) -> dict[int, tuple[int, int]]:
-    ids = list(model_ids)
     counts: dict[int, tuple[int, int]] = defaultdict(lambda: (0, 0))
-    if not ids:
+    if isinstance(model_ids, list) and not model_ids:
         return counts
     rows = session.exec(
-        select(File.model_id, File.file_type, func.count(File.id))
-        .where(File.model_id.in_(ids), live(File))  # type: ignore[union-attr]
-        .group_by(File.model_id, File.file_type)
+        select(File.model_id, File.file_type, func.count(col(File.id)))
+        .where(col(File.model_id).in_(model_ids), live(File))
+        .group_by(col(File.model_id), col(File.file_type))
     ).all()
     for model_id, file_type, count in rows:
         source_count, gcode_count = counts[int(model_id)]
@@ -130,29 +145,7 @@ def _file_counts(
     return counts
 
 
-def _readable_models(
-    session: Session, user: User, model_ids: Iterable[int]
-) -> dict[int, Model]:
-    ids = {int(model_id) for model_id in model_ids}
-    if not ids:
-        return {}
-    rows = session.exec(
-        select(Model).where(Model.id.in_(ids), live(Model))  # type: ignore[union-attr]
-    ).all()
-    roles = rbac.effective_roles_for_collections(
-        session, user, (row.collection_id for row in rows)
-    )
-    return {
-        int(row.id): row
-        for row in rows
-        if row.id is not None
-        and rbac.role_allows(roles.get(row.collection_id), CollectionRole.VIEW)
-    }
-
-
-def member_read(
-    session: Session,
-    user: User,
+def _member_read(
     model: Model | None,
     *,
     model_id: int,
@@ -162,13 +155,6 @@ def member_read(
 ) -> MultipartMemberRead:
     """Return full metadata only when the caller can read a live Model."""
     if model is None or model.deleted_at is not None:
-        return MultipartMemberRead(
-            id=model_id,
-            choice_id=choice.id if choice is not None else None,
-            available=False,
-        )
-    role = rbac.effective_collection_role(session, user, model.collection_id)
-    if not rbac.role_allows(role, CollectionRole.VIEW):
         return MultipartMemberRead(
             id=model_id,
             choice_id=choice.id if choice is not None else None,
@@ -208,38 +194,46 @@ def _parts(
     parts = session.exec(
         select(MultipartPart)
         .where(MultipartPart.multipart_model_id == multipart_model_id)
-        .order_by(MultipartPart.sort_order.asc(), MultipartPart.id.asc())  # type: ignore[attr-defined]
+        .order_by(col(MultipartPart.sort_order).asc(), col(MultipartPart.id).asc())
     ).all()
     choices = session.exec(
         select(MultipartModelChoice)
         .where(MultipartModelChoice.multipart_model_id == multipart_model_id)
         .order_by(
-            MultipartModelChoice.multipart_part_id.asc(),
-            MultipartModelChoice.sort_order.asc(),
-            MultipartModelChoice.id.asc(),
-        )  # type: ignore[attr-defined]
+            col(MultipartModelChoice.multipart_part_id).asc(),
+            col(MultipartModelChoice.sort_order).asc(),
+            col(MultipartModelChoice.id).asc(),
+        )
     ).all()
-    ids = [int(choice.model_id) for choice in choices]
-    models = _readable_models(session, user, ids)
-    counts = _file_counts(session, ids)
-    pinned_ids = {
-        choice.source_file_id for choice in choices if choice.source_file_id is not None
-    }
+    scope = MultipartModelChoice.multipart_model_id == multipart_model_id
+    member_ids = select(MultipartModelChoice.model_id).where(scope)
+    visible = (
+        select(Model)
+        .options(lazyload("*"))
+        .where(col(Model.id).in_(member_ids), live(Model))
+    )
+    if not user.is_superuser:
+        visible = visible.where(
+            col(Model.collection_id).in_(
+                rbac.accessible_collection_ids_stmt(session, user)
+            )
+        )
+    models = {row.id: row for row in session.exec(visible)}
+    counts = _file_counts(session, member_ids)
+    pinned_ids = select(MultipartModelChoice.source_file_id).where(scope)
     live_source_ids = (
         set(
             session.exec(
                 select(File.id).where(col(File.id).in_(pinned_ids), live(File))
-            ).all()
+            )
         )
-        if pinned_ids
+        if any(choice.source_file_id is not None for choice in choices)
         else set()
     )
     by_part: dict[int, list[MultipartMemberRead]] = defaultdict(list)
     for choice in choices:
         by_part[int(choice.multipart_part_id)].append(
-            member_read(
-                session,
-                user,
+            _member_read(
                 models.get(choice.model_id),
                 model_id=choice.model_id,
                 counts=counts,
@@ -271,7 +265,7 @@ def _starred_ids(
         session.exec(
             select(MultipartModelStar.multipart_model_id).where(
                 MultipartModelStar.user_id == user.id,
-                MultipartModelStar.multipart_model_id.in_(ids),  # type: ignore[union-attr]
+                col(MultipartModelStar.multipart_model_id).in_(ids),
             )
         ).all()
     )
@@ -284,9 +278,12 @@ def _list_item(
     *,
     starred: bool,
     labels: dict[str, str],
+    parts: list[MultipartPartRead],
+    model_count: int,
+    guides: list[DocumentListItem],
 ) -> MultipartModelListItem:
     """One list row; *labels* are the page's collection labels, resolved once."""
-    parts, model_count = _parts(session, user, int(aggregate.id))
+    aggregate_id = stored_id(aggregate)
     collection = _collection_path(session, aggregate.collection_id)
     readable_members = [
         member for part in parts for member in part.models if member.available
@@ -303,11 +300,10 @@ def _list_item(
         (member.thumbnail_url for member in readable_members if member.thumbnail_url),
         None,
     )
-    guides = _guides(session, user, int(aggregate.id))
     return MultipartModelListItem(
         edit_epoch=aggregate.edit_epoch,
         edit_version=aggregate.edit_version,
-        id=int(aggregate.id),
+        id=aggregate_id,
         name=aggregate.name,
         slug=aggregate.slug,
         description=aggregate.description,
@@ -335,7 +331,7 @@ def _list_item(
             )
         ),
         member_model_ids=sorted({member.id for member in readable_members}),
-        tags=_tag_names(session, int(aggregate.id)),
+        tags=_tag_names(session, aggregate_id),
         starred=starred,
         effective_role=rbac.effective_collection_role(
             session, user, aggregate.collection_id
@@ -345,40 +341,27 @@ def _list_item(
 
 
 def read(session: Session, user: User, aggregate: MultipartModel) -> MultipartModelRead:
+    aggregate_id = stored_id(aggregate)
+    parts, model_count = _parts(session, user, aggregate_id)
+    guides = _guides(session, user, aggregate_id)
     item = _list_item(
         session,
         user,
         aggregate,
-        starred=int(aggregate.id) in _starred_ids(session, user, [int(aggregate.id)]),
+        parts=parts,
+        model_count=model_count,
+        guides=guides,
+        starred=aggregate_id in _starred_ids(session, user, [aggregate_id]),
         labels=collection_tree.collection_labels(
             session, user, [_collection_path(session, aggregate.collection_id)]
         ),
     )
-    parts, _ = _parts(session, user, int(aggregate.id))
     return MultipartModelRead(
         **item.model_dump(),
         created_at=aggregate.created_at,
         parts=parts,
-        guides=_guides(session, user, int(aggregate.id)),
+        guides=guides,
     )
-
-
-def require(
-    session: Session,
-    user: User,
-    aggregate_id: int,
-    minimum: CollectionRole,
-    *,
-    include_trashed: bool = False,
-) -> MultipartModel:
-    statement = select(MultipartModel).where(MultipartModel.id == aggregate_id)
-    if not include_trashed:
-        statement = statement.where(live(MultipartModel))
-    aggregate = session.exec(statement).first()
-    if aggregate is None:
-        raise OperationError("multipart_model_not_found", kind=ErrorKind.NOT_FOUND)
-    rbac.require_collection_role(session, user, aggregate.collection_id, minimum)
-    return aggregate
 
 
 def list_visible(
@@ -400,45 +383,52 @@ def list_visible(
             ids = select(Collection.id).where(Collection.path == path)
         else:
             ids = select(Collection.id).where(
-                (Collection.path == path) | Collection.path.startswith(path + "/")
+                (col(Collection.path) == path)
+                | col(Collection.path).startswith(path + "/")
             )
-        stmt = stmt.where(MultipartModel.collection_id.in_(ids))  # type: ignore[union-attr]
+        stmt = stmt.where(col(MultipartModel.collection_id).in_(ids))
     elif direct:
-        stmt = stmt.where(MultipartModel.collection_id.is_(None))  # type: ignore[union-attr]
+        stmt = stmt.where(col(MultipartModel.collection_id).is_(None))
     if not user.is_superuser:
         stmt = stmt.where(
-            MultipartModel.collection_id.in_(  # type: ignore[union-attr]
+            col(MultipartModel.collection_id).in_(
                 rbac.accessible_collection_ids_stmt(session, user)
             )
         )
     if query and (needle := query.strip()):
-        stmt = stmt.where(MultipartModel.name.ilike(f"%{needle}%"))  # type: ignore[union-attr]
+        stmt = stmt.where(contains_text(col(MultipartModel.name), needle))
     for tag_slug in tag_slugs or []:
         matching_ids = (
             select(MultipartModelTagLink.multipart_model_id)
-            .join(Tag, Tag.id == MultipartModelTagLink.tag_id)
+            .join(Tag, col(Tag.id) == col(MultipartModelTagLink.tag_id))
             .where(Tag.slug == tag_slug, live(Tag))
         )
-        stmt = stmt.where(MultipartModel.id.in_(matching_ids))  # type: ignore[union-attr]
+        stmt = stmt.where(col(MultipartModel.id).in_(matching_ids))
     if favorites:
         starred_ids = select(MultipartModelStar.multipart_model_id).where(
             MultipartModelStar.user_id == user.id
         )
-        stmt = stmt.where(MultipartModel.id.in_(starred_ids))  # type: ignore[union-attr]
+        stmt = stmt.where(col(MultipartModel.id).in_(starred_ids))
     rows = session.exec(
-        stmt.order_by(MultipartModel.updated_at.desc(), MultipartModel.id.desc())  # type: ignore[attr-defined]
+        stmt.order_by(
+            col(MultipartModel.updated_at).desc(), col(MultipartModel.id).desc()
+        )
         .offset(offset)
         .limit(limit)
     ).all()
-    row_ids = [int(row.id) for row in rows if row.id is not None]
-    starred = _starred_ids(session, user, row_ids)
-    labels = collection_tree.collection_labels(
-        session, user, (_collection_path(session, row.collection_id) for row in rows)
+    # The standalone collection list shows guides owned by the aggregate.
+    # Its fallback cover follows the user-selected ordering of Parts.
+    visible = rbac.accessible_collection_ids_stmt(session, user)
+    return _card_items(
+        session,
+        user,
+        rows,
+        guide_scope=true(),
+        member_scope=true()
+        if user.is_superuser
+        else col(Model.collection_id).in_(visible),
+        order_by_part_position=True,
     )
-    return [
-        _list_item(session, user, row, starred=int(row.id) in starred, labels=labels)
-        for row in rows
-    ]
 
 
 def read_items_by_ids(
@@ -452,14 +442,9 @@ def read_items_by_ids(
     """
     if not ids:
         return []
-    from sqlalchemy import or_
-    from sqlalchemy.orm import lazyload
 
     visible = rbac.accessible_collection_ids_stmt(session, user)
-    allowed = or_(
-        col(MultipartModel.collection_id).in_(visible),
-        col(MultipartModel.collection_id).is_(None) if user.is_superuser else False,
-    )
+    allowed = rbac.live_folder_scope(col(MultipartModel.collection_id), user, visible)
     rows = list(
         session.exec(
             select(MultipartModel).where(
@@ -467,6 +452,30 @@ def read_items_by_ids(
             )
         )
     )
+    guide_scope = rbac.live_folder_scope(col(Document.collection_id), user, visible)
+    member_scope = rbac.live_folder_scope(col(Model.collection_id), user, visible)
+    return _card_items(
+        session,
+        user,
+        rows,
+        guide_scope=guide_scope,
+        member_scope=member_scope,
+        order_by_part_position=False,
+    )
+
+
+def _card_items(
+    session: Session,
+    user: User,
+    rows: Sequence[MultipartModel],
+    *,
+    guide_scope: ColumnElement[bool],
+    member_scope: ColumnElement[bool],
+    order_by_part_position: bool,
+) -> list[MultipartModelListItem]:
+    ids = [stored_id(row) for row in rows]
+    if not ids:
+        return []
     paths = dict(
         session.exec(
             select(col(Collection.id), col(Collection.path)).where(
@@ -500,10 +509,6 @@ def read_items_by_ids(
             .group_by(col(MultipartModelChoice.multipart_model_id))
         ).all()
     )
-    guide_scope = or_(
-        col(Document.collection_id).in_(visible),
-        col(Document.collection_id).is_(None) if user.is_superuser else False,
-    )
     guides = dict(
         session.exec(
             select(col(Document.multipart_model_id), func.count())
@@ -521,10 +526,6 @@ def read_items_by_ids(
         .order_by(col(Tag.name))
     ):
         tags[group_id].append(name)
-    member_scope = or_(
-        col(Model.collection_id).in_(visible),
-        col(Model.collection_id).is_(None) if user.is_superuser else False,
-    )
     source_is_live = or_(
         col(MultipartModelChoice.source_file_id).is_(None),
         col(MultipartModelChoice.source_file_id).in_(
@@ -533,29 +534,44 @@ def read_items_by_ids(
     )
     members: dict[int, dict[int, Model]] = defaultdict(dict)
     first_thumbnail: dict[int, str] = {}
-    for group_id, model in session.exec(
+    in_shown_sets = col(MultipartModelChoice.multipart_model_id).in_(ids)
+    choices = (
         select(col(MultipartModelChoice.multipart_model_id), Model)
         .join(Model, col(Model.id) == col(MultipartModelChoice.model_id))
         .where(
-            col(MultipartModelChoice.multipart_model_id).in_(ids),
+            in_shown_sets,
+            col(Model.id).in_(
+                select(col(MultipartModelChoice.model_id)).where(in_shown_sets)
+            ),
             live(Model),
             member_scope,
             source_is_live,
         )
-        .options(lazyload(Model.tags), lazyload(Model.collection_rel))
-        .order_by(
-            col(MultipartModelChoice.multipart_part_id),
-            col(MultipartModelChoice.sort_order),
-            col(MultipartModelChoice.id),
+        .options(
+            models_projections.lazy_model_tags(),
+            lazyload(
+                class_mapper(Model).get_property("collection_rel").class_attribute
+            ),
         )
-    ):
-        members[group_id][int(model.id)] = model
+    )
+    if order_by_part_position:
+        choices = choices.join(
+            MultipartPart,
+            col(MultipartPart.id) == col(MultipartModelChoice.multipart_part_id),
+        ).order_by(col(MultipartPart.sort_order))
+    choices = choices.order_by(
+        col(MultipartModelChoice.multipart_part_id),
+        col(MultipartModelChoice.sort_order),
+        col(MultipartModelChoice.id),
+    )
+    for group_id, model in session.exec(choices):
+        members[group_id][stored_id(model)] = model
         thumbnail = models_projections.thumb_url(model)
         if thumbnail is not None:
             first_thumbnail.setdefault(group_id, thumbnail)
     output = []
     for row in rows:
-        group_id = int(row.id)
+        group_id = stored_id(row)
         member_map = members[group_id]
         cover = member_map.get(row.cover_model_id)
         cover_thumbnail = (
@@ -664,7 +680,7 @@ def _prepare_parts(
     }
     models = (
         session.exec(
-            select(Model).where(Model.id.in_(new_member_ids), live(Model))  # type: ignore[union-attr]
+            select(Model).where(col(Model.id).in_(new_member_ids), live(Model))
         ).all()
         if new_member_ids
         else []
@@ -690,9 +706,11 @@ def _prepare_parts(
             occurrences[model_id].append(choice_id)
     for _model_id, ids in occurrences.items():
         if len(ids) > 1:
-            if any(choice_id is None for choice_id in ids):
-                raise MultipartModelError("multipart_model_duplicate_member")
-            old_rows = [existing_by_id[int(choice_id)] for choice_id in ids]
+            old_rows = []
+            for choice_id in ids:
+                if choice_id is None:
+                    raise MultipartModelError("multipart_model_duplicate_member")
+                old_rows.append(existing_by_id[choice_id])
             source_ids = [getattr(row, "source_file_id", None) for row in old_rows]
             if any(source_id is None for source_id in source_ids) or len(
                 source_ids
@@ -710,11 +728,16 @@ def _apply_parts(
     *,
     quantities: list[int],
 ) -> None:
+    """Store the requested parts in the existing rows, by position.
+
+    Deleting a part row deletes its choices in the database. The rows left over
+    therefore go last, when the kept choices belong to the parts that hold them.
+    """
     requested_rows, existing_by_id = prepared
     existing_parts = session.exec(
         select(MultipartPart)
         .where(MultipartPart.multipart_model_id == aggregate.id)
-        .order_by(MultipartPart.sort_order.asc(), MultipartPart.id.asc())  # type: ignore[attr-defined]
+        .order_by(col(MultipartPart.sort_order).asc(), col(MultipartPart.id).asc())
     ).all()
     used_choice_ids = {
         choice_id
@@ -726,13 +749,10 @@ def _apply_parts(
         if choice_id not in used_choice_ids:
             session.delete(choice)
     session.flush()
-    for part in existing_parts[len(requested_rows) :]:
-        session.delete(part)
-    session.flush()
 
     # Move existing rows through a temporary namespace to avoid transient
     # unique(sort_order/name_key) collisions while reordering an edit.
-    for part in existing_parts[: len(requested_rows)]:
+    for part in existing_parts:
         part.sort_order = -(int(part.id or 1))
         part.name_key = f"__pending_part_{int(part.id or 1)}"
         session.add(part)
@@ -747,7 +767,7 @@ def _apply_parts(
             part_row = existing_parts[part_order]
         else:
             part_row = MultipartPart(
-                multipart_model_id=int(aggregate.id),
+                multipart_model_id=stored_id(aggregate),
                 name=f"__pending_part_{part_order}",
                 name_key=f"__pending_part_{part_order}",
                 sort_order=part_order,
@@ -767,7 +787,7 @@ def _apply_parts(
             )
             if choice_row is None:
                 choice_row = MultipartModelChoice(
-                    multipart_model_id=int(aggregate.id),
+                    multipart_model_id=stored_id(aggregate),
                     multipart_part_id=int(part_row.id),
                     model_id=model_id,
                 )
@@ -775,6 +795,10 @@ def _apply_parts(
                 choice_row.multipart_part_id = int(part_row.id)
             choice_row.sort_order = choice_order
             session.add(choice_row)
+    session.flush()
+    for surplus in existing_parts[len(requested_rows) :]:
+        session.delete(surplus)
+    session.flush()
 
 
 def append_composition_in_transaction(
@@ -782,11 +806,14 @@ def append_composition_in_transaction(
     user: User,
     aggregate: MultipartModel,
     additions: list[MultipartPartWrite],
+    *,
+    alternatives: Mapping[int, Sequence[int]] | None = None,
 ) -> MultipartModel:
     """Append reviewed parts while retaining every current Choice identity.
 
     Resolve current composition under the owner's row lock. The caller supplies
     additions only; it cannot remove or replace existing choices via this seam.
+    ``alternatives`` adds Models as further Choices of an existing part, by part id.
     Duplicate names/members are validated by the normal complete-save contract.
     """
     session.exec(
@@ -797,12 +824,12 @@ def append_composition_in_transaction(
     parts = session.exec(
         select(MultipartPart)
         .where(MultipartPart.multipart_model_id == aggregate.id)
-        .order_by(MultipartPart.sort_order, MultipartPart.id)
+        .order_by(col(MultipartPart.sort_order), col(MultipartPart.id))
     ).all()
     choices = session.exec(
         select(MultipartModelChoice)
         .where(MultipartModelChoice.multipart_model_id == aggregate.id)
-        .order_by(MultipartModelChoice.sort_order, MultipartModelChoice.id)
+        .order_by(col(MultipartModelChoice.sort_order), col(MultipartModelChoice.id))
     ).all()
     by_part: dict[int, list[MultipartChoiceWrite]] = defaultdict(list)
     for choice in choices:
@@ -817,9 +844,13 @@ def append_composition_in_transaction(
         for choice in _choice_inputs(part)
     ):
         raise MultipartModelError("multipart_append_requires_new_choice")
+    for part_id, model_ids in (alternatives or {}).items():
+        by_part[part_id].extend(
+            MultipartChoiceWrite(model_id=model_id) for model_id in model_ids
+        )
     preserved = [
         MultipartPartWrite(
-            name=part.name, quantity=part.quantity, choices=by_part[part.id]
+            name=part.name, quantity=part.quantity, choices=by_part[stored_id(part)]
         )
         for part in parts
     ]
@@ -947,30 +978,30 @@ def candidates(
             collections = collections.where(Collection.path == path)
         else:
             collections = collections.where(
-                (Collection.path == path)
-                | Collection.path.startswith(path + "/", autoescape=True)
+                (col(Collection.path) == path)
+                | col(Collection.path).startswith(path + "/", autoescape=True)
             )
-        stmt = stmt.where(Model.collection_id.in_(collections))  # type: ignore[union-attr]
+        stmt = stmt.where(col(Model.collection_id).in_(collections))
     elif direct:
-        stmt = stmt.where(Model.collection_id.is_(None))  # type: ignore[union-attr]
+        stmt = stmt.where(col(Model.collection_id).is_(None))
     if not user.is_superuser:
         stmt = stmt.where(
-            Model.collection_id.in_(  # type: ignore[union-attr]
+            col(Model.collection_id).in_(
                 rbac.accessible_collection_ids_stmt(session, user, CollectionRole.VIEW)
             )
         )
     if query and (needle := query.strip()):
-        stmt = stmt.where(Model.name.ilike(f"%{needle}%"))  # type: ignore[union-attr]
+        stmt = stmt.where(contains_text(col(Model.name), needle))
     rows = session.exec(
-        stmt.order_by(Model.name.asc(), Model.id.asc()).offset(offset).limit(limit)  # type: ignore[attr-defined]
+        stmt.order_by(col(Model.name).asc(), col(Model.id).asc())
+        .offset(offset)
+        .limit(limit)
     ).all()
     counts = _file_counts(
-        session, (int(model.id) for model in rows if model.id is not None)
+        session, [int(model.id) for model in rows if model.id is not None]
     )
     return [
-        member_read(
-            session,
-            user,
+        _member_read(
             model,
             model_id=int(model.id),
             counts=counts,
@@ -978,6 +1009,34 @@ def candidates(
         for model in rows
         if model.id is not None
     ]
+
+
+def _slug_of(name: str) -> str:
+    from printstash_core.files import bounded_slug, slugify
+
+    from app.db.text_bounds import column_length
+
+    return bounded_slug(slugify(name), column_length(MultipartModel.slug))
+
+
+def _slug_taken(session: Session, slug: str) -> bool:
+    return (
+        session.exec(
+            select(MultipartModel.id).where(MultipartModel.slug == slug)
+        ).first()
+        is not None
+    )
+
+
+def available_name(session: Session, name: str) -> str:
+    """``name``, or its first numbered variant no Multipart Model holds, trash included."""
+    base = " ".join(name.split())[:255]
+    candidate, number = base, 1
+    while _slug_taken(session, _slug_of(candidate)):
+        number += 1
+        suffix = f" ({number})"
+        candidate = base[: 255 - len(suffix)] + suffix
+    return candidate
 
 
 def create_composition_in_transaction(
@@ -989,8 +1048,6 @@ def create_composition_in_transaction(
     parts: list[MultipartPartWrite],
 ) -> MultipartModel:
     """Create a reference-only composition; the command caller owns the commit."""
-    from printstash_core.files import slugify
-
     normalized = " ".join(name.split())
     if not normalized or len(normalized) > 255:
         raise MultipartModelError("name_required")
@@ -1001,13 +1058,8 @@ def create_composition_in_transaction(
         if collection is None:
             raise MultipartModelError("collection_not_found")
     rbac.require_collection_role(session, user, collection_id, CollectionRole.EDIT)
-    slug = slugify(normalized)
-    if (
-        session.exec(
-            select(MultipartModel.id).where(MultipartModel.slug == slug)
-        ).first()
-        is not None
-    ):
+    slug = _slug_of(normalized)
+    if _slug_taken(session, slug):
         raise MultipartModelError("multipart_model_slug_exists")
     aggregate = MultipartModel(
         name=normalized,

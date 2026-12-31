@@ -10,61 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { StorageInventoryPanel } from "@/components/storage-inventory-panel";
 import { adminSession, json, renderApp } from "@/test-support/render";
-import type { StorageInventoryReport } from "@/lib/api/storage-inventory";
-
-const report: StorageInventoryReport = {
-  inventory: {
-    schema_version: 1,
-    generated_at: "2026-09-07T00:00:00Z",
-    measured_at: null,
-    target_ref: "test",
-    logical_bytes: 0,
-    external_referenced_bytes: 0,
-    unique_owned_bytes: 0,
-    unknown_object_count: 2,
-    temporary_bytes: 0,
-    backup_bytes: 0,
-    measured_provider_bytes: null,
-    method: "database ownership census",
-    confidence: "known sizes only",
-    provider_capacity: {
-      status: "unknown",
-      total_bytes: null,
-      used_bytes: null,
-      available_bytes: null,
-      quota_bytes: null,
-      measured_at: null,
-      method: "unsupported",
-      reliability: "unknown",
-      error: null,
-    },
-    latest_audit: null,
-    buckets: [],
-    volumes: [
-      {
-        domain_id: "test",
-        roles: ["vault"],
-        total_bytes: null,
-        free_bytes: null,
-        reserved_bytes: 0,
-        headroom_bytes: 0,
-        status: "unknown",
-        method: "unavailable",
-      },
-    ],
-    locations: [],
-  },
-  history: [],
-  forecast: {
-    status: "insufficient_data",
-    days_remaining: null,
-    bytes_per_day: null,
-    sample_count: 0,
-    window_days: 0,
-    confidence: "insufficient",
-    threshold_at: null,
-  },
-};
+import { storageInventoryReport as report } from "@/test-support/storage-inventory";
 
 function setup(response = report) {
   return renderApp(<StorageInventoryPanel />, {
@@ -77,7 +23,7 @@ async function storedHere(view: Pick<ReturnType<typeof renderApp>, "findByText">
   return (await view.findByText("Files stored here")).parentElement;
 }
 
-describe("Storage insights", () => {
+describe("Space in use", () => {
   it("reserves the capacity layout while insights load", async () => {
     let finish: (response: Response) => void = () => {};
     const pending = new Promise<Response>((resolve) => {
@@ -87,10 +33,10 @@ describe("Storage insights", () => {
       routes: { "GET /api/v1/storage/inventory": () => pending },
     });
 
-    expect(screen.getByRole("status", { name: "Loading storage insights…" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "Loading space in use…" })).toBeVisible();
     finish(json(report));
     expect(await screen.findByText("Files stored here")).toBeVisible();
-    expect(screen.queryByRole("status", { name: "Loading storage insights…" })).toBeNull();
+    expect(screen.queryByRole("status", { name: "Loading space in use…" })).toBeNull();
   });
 
   it("shows small capacity summaries in MB", async () => {
@@ -105,8 +51,8 @@ describe("Storage insights", () => {
 
   it("explains unknown capacity", async () => {
     setup();
-    expect(await screen.findByText("Capacity unknown")).toBeVisible();
-    expect(screen.getByText(/2 objects have no recorded size/)).toBeVisible();
+    expect(await screen.findByText("Free space unknown")).toBeVisible();
+    expect(screen.getByText(/2 files have no recorded size/)).toBeVisible();
   });
   it("shows only aggregate unattributed audit evidence", async () => {
     setup({
@@ -124,7 +70,7 @@ describe("Storage insights", () => {
       },
     });
 
-    expect(await screen.findByText(/Latest audit found 3/)).toHaveTextContent(
+    expect(await screen.findByText(/The last check found 3/)).toHaveTextContent(
       "Known size: 4 KB. Unknown sizes: 1.",
     );
   });
@@ -136,7 +82,7 @@ describe("Storage insights", () => {
         volumes: [{ ...report.inventory.volumes[0], status: "blocked", free_bytes: 0 }],
       },
     });
-    expect(await screen.findByText("New allocations blocked")).toBeVisible();
+    expect(await screen.findByText("No room for new files")).toBeVisible();
   });
   it("separates what this computer holds from what a remote source reads in place", async () => {
     setup({
@@ -217,7 +163,7 @@ describe("Storage insights", () => {
     });
 
     expect(await screen.findByText("9 GB")).toBeVisible();
-    expect(screen.getByText("Capacity available")).toBeVisible();
+    expect(screen.getByText("Space available")).toBeVisible();
   });
   it("groups recorded stored sizes by purpose", async () => {
     setup({
@@ -275,9 +221,7 @@ describe("Storage insights", () => {
         },
       ],
     });
-    expect(
-      await screen.findByRole("img", { name: "Recorded owned storage over time" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("img", { name: "Space used over time" })).toBeVisible();
     expect(
       within(screen.getByRole("region", { name: "Storage over time" })).getByText("+40 B"),
     ).toBeVisible();
@@ -288,12 +232,9 @@ describe("Storage insights", () => {
     expect(
       await screen.findByText("Take another measurement to see changes over time."),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("img", { name: "Recorded owned storage over time" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Space used over time" })).not.toBeInTheDocument();
   });
-  it("keeps storage measurement details accessible", async () => {
-    const user = userEvent.setup();
+  it("shows the measurement details under their own heading", async () => {
     setup({
       ...report,
       inventory: {
@@ -304,11 +245,12 @@ describe("Storage insights", () => {
       },
     });
 
-    await user.click(await screen.findByText("Measurement details"));
+    expect(await screen.findByRole("heading", { name: "Measurement details" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Measurement details" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Files by type" })).toBeVisible();
     expect(screen.getByText("STEP files")).toBeVisible();
     expect(screen.getByText("In library")).toBeVisible();
-    expect(screen.getByText(/Provider measurement/)).toBeVisible();
+    expect(screen.getByText(/Last measured/)).toBeVisible();
   });
 
   it("shows a privacy-safe reservation beside the paginated Collection drilldown", async () => {
@@ -321,9 +263,19 @@ describe("Storage insights", () => {
             active_reservations: [
               {
                 operation_kind: "backup",
+                unreadable: false,
                 required_bytes: 1024,
                 roles: ["backup archive"],
                 durable: false,
+                created_at: "2026-09-07T00:00:00Z",
+                expires_at: "2026-09-07T01:00:00Z",
+              },
+              {
+                operation_kind: "artifact-upload",
+                unreadable: true,
+                required_bytes: null,
+                roles: [],
+                durable: null,
                 created_at: "2026-09-07T00:00:00Z",
                 expires_at: "2026-09-07T01:00:00Z",
               },
@@ -345,6 +297,7 @@ describe("Storage insights", () => {
 
     expect(await view.findByRole("region", { name: "Recent storage activity" })).toBeVisible();
     expect(await view.findByText("backup · 1 KB")).toBeVisible();
+    expect(view.getByText("artifact-upload · size unreadable")).toBeVisible();
     expect(await view.findByText(/Private collection name/)).toBeVisible();
     expect(view.getByText("2 KB")).toBeVisible();
     expect(view.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
@@ -462,6 +415,20 @@ describe("Storage insights", () => {
     await user.click(view.getByRole("button", { name: "All collections" }));
     expect(view.getByRole("button", { name: /Parts/ })).toBeVisible();
   });
+  it("reports unavailable collection storage instead of none", async () => {
+    const view = renderApp(<StorageInventoryPanel />, {
+      auth: adminSession(),
+      routes: {
+        "GET /api/v1/storage/inventory": () => json(report),
+        "GET /api/v1/storage/inventory/collections?offset=0&limit=11": () =>
+          json({ detail: "unavailable" }, 503),
+      },
+    });
+
+    expect(await view.findByText("Could not load collection storage.")).toBeVisible();
+    expect(view.getByRole("button", { name: "Retry" })).toBeVisible();
+    expect(view.queryByText("No visible Collection storage.")).not.toBeInTheDocument();
+  });
   it("pages collections only when another collection exists", async () => {
     const user = userEvent.setup();
     const rows = Array.from({ length: 11 }, (_, index) => ({
@@ -551,8 +518,10 @@ describe("Storage insights", () => {
     });
     const user = userEvent.setup();
     expect(await view.findByRole("region", { name: "Free up space" })).toHaveTextContent("1 KB");
-    await user.click(view.getByRole("button", { name: "Clean up expired staging" }));
-    expect(await screen.findByRole("dialog")).toHaveTextContent("Uncertain files are retained");
+    await user.click(view.getByRole("button", { name: "Delete expired temporary files" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "If PrintStash is not sure about a file, it keeps it",
+    );
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
@@ -577,7 +546,7 @@ describe("Storage insights", () => {
     expect(await view.findByText("Files stored here")).toBeVisible();
     expect(view.queryByRole("region", { name: "Free up space" })).not.toBeInTheDocument();
     expect(
-      view.queryByRole("button", { name: "Clean up expired staging" }),
+      view.queryByRole("button", { name: "Delete expired temporary files" }),
     ).not.toBeInTheDocument();
   });
   it("clears only verified rebuildable cache after confirmation", async () => {
@@ -602,13 +571,13 @@ describe("Storage insights", () => {
       },
     });
     const user = userEvent.setup();
-    await user.click(await view.findByRole("button", { name: "Clear derived cache" }));
+    await user.click(await view.findByRole("button", { name: "Delete generated cache files" }));
     expect(await view.findByRole("dialog")).toHaveTextContent(
-      "Thumbnails and original Artifacts are retained",
+      "Your original files and images stay",
     );
-    await user.click(view.getByRole("button", { name: "Clean up" }));
+    await user.click(view.getByRole("button", { name: "Delete" }));
     expect(await view.findByRole("status")).toHaveTextContent(
-      "2 derived cache objects queued for verified cleanup.",
+      "2 generated files will be deleted shortly.",
     );
   });
   it("shows the kept measurement when the panel is opened again", async () => {
@@ -623,7 +592,7 @@ describe("Storage insights", () => {
     first.rerender(<StorageInventoryPanel />);
 
     expect(screen.getByText("Files stored here").parentElement).toHaveTextContent("5 MB");
-    expect(screen.queryByRole("status", { name: "Loading storage insights…" })).toBeNull();
+    expect(screen.queryByRole("status", { name: "Loading space in use…" })).toBeNull();
     expect(
       first.requests().filter(({ url }) => url.endsWith("/api/v1/storage/inventory")),
     ).toHaveLength(1);
@@ -652,11 +621,11 @@ describe("Storage insights", () => {
     });
     expect(await storedHere(view)).toHaveTextContent("5 MB");
 
-    await user.click(view.getByRole("button", { name: "Refresh measurement" }));
+    await user.click(view.getByRole("button", { name: "Measure again" }));
 
     await waitFor(() => expect(reads).toBe(2));
     expect(view.getByText("Files stored here").parentElement).toHaveTextContent("5 MB");
-    expect(view.getByRole("button", { name: "Refresh measurement" })).toBeDisabled();
+    expect(view.getByRole("button", { name: "Measure again" })).toBeDisabled();
     finish(
       json({ ...report, inventory: { ...report.inventory, unique_owned_bytes: 7 * 1024 ** 2 } }),
     );
@@ -676,10 +645,10 @@ describe("Storage insights", () => {
     expect(await storedHere(view)).toHaveTextContent("5 MB");
     view.route({ "POST /api/v1/storage/inventory/sample": json({ detail: "boom" }, 500) });
 
-    await user.click(view.getByRole("button", { name: "Refresh measurement" }));
+    await user.click(view.getByRole("button", { name: "Measure again" }));
 
     expect(await view.findByRole("alert")).toHaveTextContent(
-      "Storage insights could not be loaded.",
+      "The space in use could not be loaded.",
     );
     expect(view.getByText("Files stored here").parentElement).toHaveTextContent("5 MB");
   });

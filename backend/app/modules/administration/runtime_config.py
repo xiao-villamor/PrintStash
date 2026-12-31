@@ -13,24 +13,35 @@ import secrets
 from pathlib import Path
 from typing import Any, Optional
 
+from printstash_core.mesh.preview_profile import ThumbnailSupersample
 from sqlalchemy import func
 from sqlmodel import Session, col, select
 
-from app.core.config import DEFAULT_JWT_SECRET, _overlay, ensure_dirs, settings
+from app.core.config import (
+    DEFAULT_JWT_SECRET,
+    _overlay,
+    _overlay_lock,
+    ensure_dirs,
+    settings,
+)
 from app.core.logging import get_logger
 from app.core.time import utcnow
-from app.db.models import File, LibraryRevision, SystemConfig, User
+from app.db.models import File, LibraryRevision, SystemConfig
+from app.db.setup_state import is_configured
+from app.modules.administration import withheld_secrets as withheld
 from app.modules.storage.storage_providers import (
     SFTPProviderConfig,
     StorageProviderConfig,
     merge_provider_secrets,
     parse_provider_config,
+    provider_transport,
     resolve_transport,
     sanitized_provider_config,
     split_provider_config,
 )
 from app.runtime.maintenance import guarded_storage_configuration
 from app.schemas.editing import EditingBase
+from app.schemas.production_costing import PricingRates
 
 from .config_repository import get_or_create
 
@@ -118,9 +129,9 @@ def enroll_legacy_local_roots(session: Session) -> dict[str, bool]:
     candidate_files = session.exec(
         select(File)
         .where(File.is_external == False)  # noqa: E712
-        .where(File.sha256.is_not(None))
+        .where(col(File.sha256).is_not(None))
         .where(func.length(File.sha256) == 64)
-        .order_by(File.id)  # pyright: ignore[reportArgumentType]
+        .order_by(col(File.id))
         .limit(32)
     ).all()
     files = [
@@ -180,22 +191,6 @@ def enroll_legacy_local_roots(session: Session) -> dict[str, bool]:
     return {"data": data_enrolled, "thumb": thumb_enrolled}
 
 
-def is_configured(session: Session) -> bool:
-    """True once the setup wizard has run *and* at least one user exists.
-
-    Both checks matter: if the DB is wiped but a stale ``system_config`` row
-    survives somehow, we still surface the wizard.
-    """
-    # This is a read-only predicate. In particular, first-run setup calls it
-    # before validating/provisioning a remote root; creating the singleton here
-    # would leave durable config behind when provisioning fails.
-    config = session.get(SystemConfig, 1)
-    if config is None or config.configured_at is None:
-        return False
-    has_user = session.exec(select(User.id).limit(1)).first() is not None
-    return has_user
-
-
 def _merge_config_overlay(config: SystemConfig) -> None:
     def _set(key: str, value) -> None:
         if value is not None and value != "":
@@ -206,7 +201,7 @@ def _merge_config_overlay(config: SystemConfig) -> None:
         if provider is not None:
             _project_provider_overlay(provider)
         else:
-            _overlay["storage_provider_error"] = "stored_provider_configuration_invalid"
+            _overlay["storage_provider_error"] = _STORED_PROVIDER_INVALID
     if config.storage_identity:
         _overlay["storage_identity"] = config.storage_identity
     if config.data_dir and not config.storage_provider:
@@ -224,6 +219,8 @@ def _merge_config_overlay(config: SystemConfig) -> None:
         _set("s3_region", config.s3_region)
         _set("s3_access_key", config.s3_access_key)
         _set("s3_secret_key", config.s3_secret_key)
+        if withheld.vault_is_s3(config) and withheld.applies(withheld.VAULT_S3, config):
+            _overlay["storage_provider_error"] = _CREDENTIALS_WITHHELD
         if config.storage_backend == "s3":
             # Recovery-only startup deliberately does not persist repairs, but
             # must still use the historical root rather than ambient env.
@@ -236,6 +233,8 @@ def _merge_config_overlay(config: SystemConfig) -> None:
         _overlay["trash_retention_days"] = config.trash_retention_days
     if config.model_thumbnail_width is not None:
         _overlay["model_thumbnail_width"] = config.model_thumbnail_width
+    if config.model_thumbnail_supersample is not None:
+        _overlay["model_thumbnail_supersample"] = config.model_thumbnail_supersample
     _set("backup_s3_bucket", config.backup_s3_bucket)
     _set("backup_s3_endpoint_url", config.backup_s3_endpoint_url)
     _set("backup_s3_region", config.backup_s3_region)
@@ -254,6 +253,8 @@ def _merge_config_overlay(config: SystemConfig) -> None:
     _set("oidc_redirect_uri", config.oidc_redirect_uri)
     if config.oidc_allow_insecure_http is not None:
         _overlay["oidc_allow_insecure_http"] = config.oidc_allow_insecure_http
+    for service in withheld.SERVICES:
+        _overlay.update(withheld.overlay(service, config))
 
 
 def apply_overlay(session: Session) -> None:
@@ -270,17 +271,22 @@ def apply_overlay(session: Session) -> None:
         for key in ("secrets_key", "secrets_key_file")
         if key in _overlay
     }
-    _overlay.clear()
-    _merge_config_overlay(config)
-    from app.modules.administration.artifact_cache_config import apply_cache_overlay
-    from app.modules.administration.mesh_workers_config import (
-        apply_mesh_workers_overlay,
-    )
-
-    apply_cache_overlay(config)
-    apply_mesh_workers_overlay(config)
-    apply_environment_storage_provider(session)
-    _overlay.update(secret_overrides)
+    with _overlay_lock:
+        previous = _overlay.copy()
+        try:
+            _overlay.clear()
+            _overlay.update(secret_overrides)
+            if config.jwt_secret and settings.frozen.jwt_secret.strip() in (
+                "",
+                DEFAULT_JWT_SECRET,
+            ):
+                _overlay["jwt_secret"] = config.jwt_secret
+            _apply_runtime_fields(config)
+            apply_environment_storage_provider(session)
+        except BaseException:
+            _overlay.clear()
+            _overlay.update(previous)
+            raise
 
 
 def apply_environment_storage_provider(session: Session) -> None:
@@ -293,10 +299,15 @@ def apply_environment_storage_provider(session: Session) -> None:
     )
     if not has_db_storage and settings.storage_provider:
         try:
-            nonsecret = _json_object(str(settings.storage_provider_config))
+            nonsecret = _json_object(
+                settings.storage_provider_config, code=_ENVIRONMENT_PROVIDER_INVALID
+            )
             secrets_map = {
                 str(k): str(v)
-                for k, v in _json_object(str(settings.storage_provider_secrets)).items()
+                for k, v in _json_object(
+                    settings.storage_provider_secrets,
+                    code=_ENVIRONMENT_PROVIDER_INVALID,
+                ).items()
                 if v
             }
             typed = _typed_environment_provider_config()
@@ -354,11 +365,9 @@ def _typed_environment_provider_config() -> dict[str, object]:
         if f"VAULT_{name.upper()}" in os.environ:
             return True
         try:
-            return name in settings._frozen.model_fields_set  # type: ignore[attr-defined]
+            return name in settings.frozen.model_fields_set
         except AttributeError:
             return value not in (None, "")
-
-    from app.modules.storage.storage_providers import provider_transport
 
     provider = settings.storage_provider
     transport = provider_transport(provider)
@@ -420,15 +429,21 @@ def _typed_environment_provider_config() -> dict[str, object]:
 
 def activate_config(config: SystemConfig) -> None:
     """Merge a newly committed config into live runtime state."""
+    _apply_runtime_fields(config)
+    ensure_dirs()
+
+
+def _apply_runtime_fields(config: SystemConfig) -> None:
     _merge_config_overlay(config)
     from app.modules.administration.artifact_cache_config import apply_cache_overlay
+    from app.modules.administration.mcp_access import apply_mcp_overlay
     from app.modules.administration.mesh_workers_config import (
         apply_mesh_workers_overlay,
     )
 
     apply_cache_overlay(config)
+    apply_mcp_overlay(config)
     apply_mesh_workers_overlay(config)
-    ensure_dirs()
 
 
 def publish_config_edit(config: SystemConfig, fields: frozenset[str]) -> None:
@@ -451,12 +466,15 @@ def publish_config_edit(config: SystemConfig, fields: frozenset[str]) -> None:
             if name in {"data_dir", "thumb_dir"}:
                 value = Path(value)
             _overlay[name] = value
+    for service in withheld.SERVICES:
+        if fields & service.fields:
+            _overlay.update(withheld.published(service, config))
     if "storage_backend" in fields and config.s3_root is not None:
         _overlay["s3_root"] = config.s3_root
     if fields & {"storage_provider", "storage_provider_config"}:
         provider = _stored_provider_config(config)
         if provider is None:
-            raise ValueError("stored_provider_configuration_invalid")
+            raise ValueError(_STORED_PROVIDER_INVALID)
         _project_provider_overlay(provider)
     if fields & {
         "storage_backend",
@@ -468,25 +486,159 @@ def publish_config_edit(config: SystemConfig, fields: frozenset[str]) -> None:
         ensure_dirs()
 
 
-def _json_object(value: str | None) -> dict[str, Any]:
-    try:
-        parsed = json.loads(value or "{}")
-    except TypeError, ValueError:
+_CREDENTIALS_WITHHELD = "storage_credentials_missing_after_restore"
+_STORED_PROVIDER_INVALID = "stored_provider_configuration_invalid"
+_ENVIRONMENT_PROVIDER_INVALID = "environment_provider_configuration_invalid"
+
+
+def _json_object(value: str | None, *, code: str) -> dict[str, Any]:
+    """Read a provider JSON column; an absent one is empty, a corrupt one raises.
+
+    Reading corrupt JSON as ``{}`` would bind a provider without its secrets or
+    drop them on the next edit, so the caller's ``code`` reports it instead.
+    """
+    if not value:
         return {}
-    return parsed if isinstance(parsed, dict) else {}
+    try:
+        parsed = json.loads(value)
+    except ValueError as exc:
+        raise ValueError(code) from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(code)
+    return parsed
 
 
-def _stored_provider_config(config: SystemConfig) -> StorageProviderConfig | None:
+class StoredProviderUnreadable(ValueError):
+    """The persisted provider JSON is corrupt, so its fields and secrets are unknown."""
+
+    def __init__(self, provider: str) -> None:
+        super().__init__(_STORED_PROVIDER_INVALID)
+        self.provider = provider
+
+
+def _stored_provider_json(
+    config: SystemConfig,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """The stored non-secret fields and non-empty secrets of the provider row."""
+    try:
+        nonsecret = _json_object(
+            config.storage_provider_config_json, code=_STORED_PROVIDER_INVALID
+        )
+        secrets_json = _json_object(
+            config.storage_provider_secret_json, code=_STORED_PROVIDER_INVALID
+        )
+    except ValueError as exc:
+        if config.storage_provider is None:
+            raise
+        raise StoredProviderUnreadable(config.storage_provider) from exc
+    return nonsecret, {str(k): str(v) for k, v in secrets_json.items() if v}
+
+
+def _stored_provider_config(
+    config: SystemConfig, *, entered: StorageProviderConfig | None = None
+) -> StorageProviderConfig | None:
+    """The stored provider, or ``None`` when there is none or it cannot be used.
+
+    A restore without the key of its archive keeps the provider and loses its
+    secrets. Those of ``entered`` complete it, to tell the storage they are for. A
+    provider that needs no secret is complete already.
+    """
     if not config.storage_provider or not config.storage_provider_config_json:
         return None
-    nonsecret = _json_object(config.storage_provider_config_json)
-    secrets_json = _json_object(config.storage_provider_secret_json)
-    secrets_map = {str(k): str(v) for k, v in secrets_json.items() if v}
     try:
-        return merge_provider_secrets(nonsecret, secrets_map)
+        nonsecret, stored_secrets = _stored_provider_json(config)
+        if entered is not None and lacks_storage_credentials(config):
+            _, entered_secrets = split_provider_config(entered)
+            stored_secrets = entered_secrets | stored_secrets
+        return merge_provider_secrets(nonsecret, stored_secrets)
     except ValueError:
         logger.exception("stored provider configuration is invalid")
         return None
+
+
+def _provider_in_use() -> StorageProviderConfig | None:
+    """The remote storage this process uses, with its credentials."""
+    if settings.storage_provider_config:
+        return parse_provider_config(json.loads(str(settings.storage_provider_config)))
+    if settings.storage_backend != "s3":
+        return None
+    return parse_provider_config(
+        {
+            "provider": "s3",
+            "bucket": settings.s3_bucket,
+            "endpoint_url": settings.s3_endpoint_url,
+            "region": settings.s3_region,
+            "root": settings.s3_root,
+            "access_key": settings.s3_access_key,
+            "secret_key": settings.s3_secret_key,
+        }
+    )
+
+
+def _storage_without_credentials(config: SystemConfig) -> dict[str, object]:
+    if config.storage_provider:
+        return _json_object(
+            config.storage_provider_config_json, code=_STORED_PROVIDER_INVALID
+        )
+    return {
+        "provider": "s3",
+        "bucket": config.s3_bucket,
+        "endpoint_url": config.s3_endpoint_url or "",
+        "region": config.s3_region or "auto",
+        "root": config.s3_root or LEGACY_S3_ROOT,
+    }
+
+
+def storage_bucket(config: SystemConfig) -> str | None:
+    """The bucket of a configuration, or ``None`` for storage that has none."""
+    try:
+        bucket = _storage_without_credentials(config).get("bucket")
+    except ValueError:
+        return None
+    return str(bucket) if bucket else None
+
+
+def lacks_storage_credentials(config: SystemConfig) -> bool:
+    """Whether a typed Vault cannot be opened with what its configuration holds.
+
+    An SFTP Vault that signs in with a mounted key file has no secret to miss.
+    """
+    if not config.storage_provider:
+        return False
+    try:
+        merge_provider_secrets(*_stored_provider_json(config))
+    except ValueError:
+        return True
+    return False
+
+
+def storage_credentials_in_use(config: SystemConfig) -> dict[str, str | None] | None:
+    """The columns that let ``config`` reach its storage with this process's sign-in.
+
+    ``None`` unless both name the same storage: a credential never goes to an
+    endpoint, bucket or account other than the one it was entered for.
+    """
+    try:
+        in_use = _provider_in_use()
+        if in_use is None:
+            return None
+        _, credentials = split_provider_config(in_use)
+        restored = merge_provider_secrets(
+            _storage_without_credentials(config), credentials
+        )
+        if storage_provider_signature(restored) != storage_provider_signature(in_use):
+            return None
+    except ValueError:
+        return None
+    columns: dict[str, str | None] = {}
+    if config.storage_provider:
+        columns["storage_provider_secret_json"] = json.dumps(
+            credentials, separators=(",", ":")
+        )
+    if resolve_transport(restored).kind.value == "s3":
+        columns["s3_access_key"] = credentials.get("access_key")
+        columns["s3_secret_key"] = credentials.get("secret_key")
+    return columns
 
 
 def _project_provider_overlay(config: StorageProviderConfig) -> None:
@@ -567,11 +719,18 @@ def resolve_requested_storage_provider(
     provider: str,
     raw_config: dict[str, Any],
 ) -> StorageProviderConfig:
-    from app.modules.storage.storage_providers import provider_transport
 
-    prior_config = _json_object(config.storage_provider_config_json)
-    prior_secrets = _json_object(config.storage_provider_secret_json)
     if config.storage_provider == provider:
+        # Omitted fields keep their stored values. A damaged store has none to
+        # keep, so only a complete re-entry or another provider replaces it.
+        try:
+            prior_config, prior_secrets = _stored_provider_json(config)
+        except StoredProviderUnreadable as damaged:
+            try:
+                return parse_provider_config(raw_config)
+            except ValueError:
+                # Keep the decoding failure as the cause, not the partial edit.
+                raise damaged from damaged.__cause__
         merged = {**prior_config, **prior_secrets, **raw_config}
         if provider_transport(provider) == "sftp":
             if raw_config.get("password"):
@@ -665,7 +824,16 @@ def storage_namespace_change_requires_migration(
         requested = resolve_requested_storage_provider(
             config, provider=storage_provider, raw_config=storage_provider_config
         )
-        current = _stored_provider_config(config)
+        if config.storage_provider == storage_provider:
+            # A same-provider edit keeps the namespace only if it repeats the
+            # stored one, which a damaged row cannot show.
+            _stored_provider_json(config)
+        current = (
+            _restored_legacy_storage(config, requested)
+            if withheld.vault_is_s3(config)
+            and withheld.applies(withheld.VAULT_S3, config)
+            else _stored_provider_config(config, entered=requested)
+        )
         changed_legacy = current is None or (
             storage_provider_signature(current) != storage_provider_signature(requested)
         )
@@ -674,6 +842,17 @@ def storage_namespace_change_requires_migration(
         # pinned host key returns the actionable validation error.
         resolve_transport(requested)
     return changed_legacy, requested
+
+
+def _restored_legacy_storage(
+    config: SystemConfig, entered: StorageProviderConfig
+) -> StorageProviderConfig | None:
+    """The S3 settings of an earlier release, completed by the entered credentials."""
+    _, credentials = split_provider_config(entered)
+    try:
+        return merge_provider_secrets(_storage_without_credentials(config), credentials)
+    except ValueError:
+        return None
 
 
 def has_storage_state(session: Session) -> bool:
@@ -695,19 +874,22 @@ def get_sanitized_storage_provider(
 def sanitized_storage_provider(
     config: SystemConfig | None,
 ) -> tuple[str, dict[str, object]] | None:
-    """Sanitize the provider from the same row snapshot as its editing base."""
+    """Sanitize the provider from the same row snapshot as its editing base.
+
+    Raises ``StoredProviderUnreadable`` rather than presenting a corrupt row as a
+    provider with no fields or secrets.
+    """
     if config is None or not config.storage_provider:
         return None
-    nonsecret = _json_object(config.storage_provider_config_json)
-    secrets_map = {
-        str(k): str(v)
-        for k, v in _json_object(config.storage_provider_secret_json).items()
-        if v
-    }
+    nonsecret, secrets_map = _stored_provider_json(config)
     return config.storage_provider, sanitized_provider_config(nonsecret, secrets_map)
 
 
-def ensure_jwt_secret(session: Session) -> None:
+def generate_signing_secret() -> str:
+    return secrets.token_hex(32)
+
+
+def ensure_jwt_secret(session: Session, *, allow_create: bool = True) -> None:
     """Guarantee this install does not sign tokens with the published default.
 
     Env wins and is never copied into the DB. Otherwise the persisted secret is
@@ -721,12 +903,14 @@ def ensure_jwt_secret(session: Session) -> None:
     if configured_secret and configured_secret != DEFAULT_JWT_SECRET:
         return
 
-    config = get_or_create(session)
+    config = get_or_create(session) if allow_create else session.get(SystemConfig, 1)
+    if config is None or (not allow_create and not config.jwt_secret):
+        raise RuntimeError("The stateless API requires the vault signing secret")
     if config.jwt_secret:
         _overlay["jwt_secret"] = config.jwt_secret
         return
 
-    generated = secrets.token_hex(32)
+    generated = generate_signing_secret()
     config.jwt_secret = generated
     config.updated_at = utcnow()
     session.add(config)
@@ -819,6 +1003,7 @@ def update_config(
     oidc_redirect_uri: Optional[str] = None,
     oidc_allow_insecure_http: Optional[bool] = None,
     model_thumbnail_width: Optional[int] = None,
+    model_thumbnail_supersample: Optional[ThumbnailSupersample] = None,
     commit: bool = True,
     apply_runtime: bool = True,
 ) -> SystemConfig:
@@ -850,10 +1035,12 @@ def update_config(
         if db_val is not None:
             pending_overlay[field_name] = db_val
         else:
-            fallback = _env_or_default(field_name)
+            fallback = _env_or_default(field_name) or 0
             try:
-                pending_overlay[field_name] = int(fallback or 0)
-            except ValueError, TypeError:
+                pending_overlay[field_name] = (
+                    int(fallback) if isinstance(fallback, (str, int)) else 30
+                )
+            except ValueError:
                 pending_overlay[field_name] = 30
 
     def _apply_bool(field_name: str, value: Optional[bool]) -> None:
@@ -881,6 +1068,9 @@ def update_config(
     _apply_int("storage_min_free_bytes", storage_min_free_bytes)
     _apply_int("trash_retention_days", trash_retention_days)
     _apply_int("model_thumbnail_width", model_thumbnail_width)
+    if model_thumbnail_supersample is not None:
+        config.model_thumbnail_supersample = model_thumbnail_supersample
+        pending_overlay["model_thumbnail_supersample"] = model_thumbnail_supersample
     _apply_str("backup_s3_bucket", backup_s3_bucket)
     _apply_str("backup_s3_endpoint_url", backup_s3_endpoint_url)
     _apply_str("backup_s3_region", backup_s3_region)
@@ -922,12 +1112,6 @@ def auto_mark_known_good_enabled(session: Session) -> bool:
     return True if config is None else bool(config.auto_mark_known_good)
 
 
-def external_libraries_enabled(session: Session) -> bool:
-    """Master opt-in switch for NAS folder mirroring. Off by default."""
-    config = session.get(SystemConfig, 1)
-    return False if config is None else bool(config.external_libraries_enabled)
-
-
 def update_backup_schedule(
     session: Session,
     *,
@@ -949,12 +1133,6 @@ def update_backup_schedule(
     )
 
 
-def notifications_enabled(session: Session) -> bool:
-    """Master opt-in switch for outbound notifications. Off by default."""
-    config = session.get(SystemConfig, 1)
-    return False if config is None else bool(config.notifications_enabled)
-
-
 def set_notifications_enabled(
     session: Session, enabled: bool, *, commit: bool = True
 ) -> SystemConfig:
@@ -968,12 +1146,6 @@ def set_notifications_enabled(
         session.flush()
     session.refresh(config)
     return config
-
-
-def spoolman_enabled(session: Session) -> bool:
-    """Master opt-in switch for the Spoolman integration. Off by default."""
-    config = session.get(SystemConfig, 1)
-    return False if config is None else bool(config.spoolman_enabled)
 
 
 def set_spoolman_enabled(
@@ -992,10 +1164,7 @@ def set_spoolman_enabled(
 
 
 def spoolman_write_enabled(session: Session) -> bool:
-    """Whether measured consumption is written back to Spoolman. Off by default;
-    the write path additionally skips the decrement at runtime when Moonraker's
-    native hook is already counting the active spool (unless write-force is set —
-    see ``spoolman_write_force``)."""
+    """Whether PrintStash may claim usage with confirmed ownership."""
     config = session.get(SystemConfig, 1)
     return False if config is None else bool(config.spoolman_write_enabled)
 
@@ -1016,9 +1185,7 @@ def set_spoolman_write_enabled(
 
 
 def spoolman_write_force(session: Session) -> bool:
-    """Whether to write consumption back even when Spoolman reports an active
-    spool (Moonraker's native hook). Off by default so the double-count guard
-    holds for users who never open the Spoolman settings card."""
+    """Read the legacy setting retained for historical compatibility."""
     config = session.get(SystemConfig, 1)
     return False if config is None else bool(config.spoolman_write_force)
 
@@ -1062,7 +1229,11 @@ def set_spoolman_config(
     if base_url is not _UNSET:
         config.spoolman_base_url = (base_url or "").strip().rstrip("/") or None
     if api_key is not _UNSET:
-        config.spoolman_api_key = api_key or None
+        key = api_key or None
+        # The encrypted column intentionally uses randomized ciphertext. Keep
+        # its current stored value when the actual credential has not changed.
+        if key != config.spoolman_api_key:
+            config.spoolman_api_key = key
     config.updated_at = utcnow()
     session.add(config)
     if commit:
@@ -1077,6 +1248,23 @@ def currency(session: Session) -> str:
     """ISO 4217 code used to render cost figures. Defaults to USD."""
     config = session.get(SystemConfig, 1)
     return (config.currency if config and config.currency else None) or "USD"
+
+
+def _pricing_rates(config: SystemConfig | None) -> PricingRates:
+    if config is None or config.pricing_defaults is None:
+        return PricingRates(margin_percent=0, tax_percent=0)
+    return PricingRates.model_validate(config.pricing_defaults)
+
+
+def pricing_defaults(session: Session) -> PricingRates:
+    return _pricing_rates(session.get(SystemConfig, 1))
+
+
+def set_pricing_defaults(session: Session, rates: PricingRates) -> None:
+    config = get_or_create(session, commit=False)
+    config.pricing_defaults = rates.model_dump()
+    config.updated_at = utcnow()
+    session.add(config)
 
 
 def set_currency(session: Session, code: str, *, commit: bool = True) -> SystemConfig:
@@ -1167,6 +1355,8 @@ def get_editing_config(config: SystemConfig | None) -> dict:
 def _configuration_values(config: SystemConfig | None, *, for_editing: bool) -> dict:
     def value(name: str):
         if for_editing and config is not None:
+            if withheld.hides(name, config):
+                return ""
             override = getattr(config, name, None)
             return getattr(settings.frozen, name) if override is None else override
         # Before the singleton exists there are only deployment/runtime defaults.
@@ -1201,6 +1391,9 @@ def _configuration_values(config: SystemConfig | None, *, for_editing: bool) -> 
         "storage_min_free_bytes": int(value("storage_min_free_bytes")),
         "trash_retention_days": int(value("trash_retention_days")),
         "model_thumbnail_width": int(value("model_thumbnail_width")),
+        "model_thumbnail_supersample": ThumbnailSupersample(
+            value("model_thumbnail_supersample")
+        ),
         "backup_s3_bucket": str(value("backup_s3_bucket")),
         "backup_s3_endpoint_url": str(value("backup_s3_endpoint_url")),
         "backup_s3_region": str(value("backup_s3_region")),
@@ -1218,6 +1411,7 @@ def _configuration_values(config: SystemConfig | None, *, for_editing: bool) -> 
         "notifications_enabled": bool(config and config.notifications_enabled),
         "spoolman_enabled": bool(config and config.spoolman_enabled),
         "currency": config.currency if config and config.currency else "USD",
+        "pricing_defaults": _pricing_rates(config),
         "oidc_enabled": bool(value("oidc_enabled")),
         "oidc_issuer_url": str(value("oidc_issuer_url")),
         "oidc_client_id": str(value("oidc_client_id")),
@@ -1268,7 +1462,15 @@ def read_editing_snapshot(session: Session) -> tuple[EditingBase, dict]:
     )
     for name in SettingName:
         values[name.value] = effective_setting(config, name)
-    provider = sanitized_storage_provider(config)
+    try:
+        provider = sanitized_storage_provider(config)
+    except StoredProviderUnreadable as exc:
+        # Keep the rest of Settings readable; the flag is the visible error and
+        # the overlay already keeps storage offline.
+        logger.exception("stored provider configuration is unreadable")
+        values["storage_provider"] = exc.provider
+        values["storage_provider_unreadable"] = True
+        return base, values
     if provider is not None:
         values["storage_provider"], values["storage_provider_config"] = provider
     return base, values

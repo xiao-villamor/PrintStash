@@ -1,4 +1,4 @@
-import type { LibraryViewMode, ModelSort } from "@/types";
+import type { CollectionRead, LibraryViewMode, ModelSort } from "@/types";
 
 export type { LibraryViewMode } from "@/types";
 
@@ -14,6 +14,13 @@ const SORTS: readonly ModelSort[] = [
   "filament-asc",
   "cost-asc",
 ];
+
+const LIBRARY_VIEWS: readonly LibraryViewMode[] = ["all", "grouped", "multipart"];
+
+/** Retired and unrecognized views show Everything. */
+export function libraryViewMode(requested: string | null): LibraryViewMode {
+  return LIBRARY_VIEWS.find((view) => view === requested) ?? "all";
+}
 
 interface LibraryPreferences {
   view: string | null;
@@ -40,7 +47,7 @@ export function readLibraryLocation(
   const params = new URLSearchParams(source);
   const requestedView =
     source.get("type") ?? (source.get("v") === "multipart" ? "multipart" : preferences.view);
-  const view = requestedView === "multipart" ? "multipart" : "all";
+  const view = libraryViewMode(requestedView);
   const requestedSort = source.get("sort") ?? preferences.sort;
   const sort = SORTS.find((candidate) => candidate === requestedSort) ?? "date-desc";
   const requestedSection = source.get("v");
@@ -59,7 +66,7 @@ export function readLibraryLocation(
 
 /**
  * URL parameters that open a dialog over the Library without changing what it
- * shows. They stay in the address (deep links, reload) but never form part of
+ * shows. They can arrive in a deep link but never form part of
  * the displayed destination, so opening or closing one cannot replay the
  * Library's navigation entrance or rewrite card return links.
  */
@@ -69,4 +76,47 @@ export function libraryDestinationHref(href: string): string {
   const url = new URL(href, "http://library.invalid");
   for (const key of LIBRARY_DIALOG_PARAMS) url.searchParams.delete(key);
   return `${url.pathname}?${url.searchParams}`;
+}
+
+/** Consume the one-shot request on the same URL that accepted the filters.
+ * Upload stays addressable until dismissed. Only a verified lookup can rename
+ * a collection, but an existing identity can take its final position immediately.
+ */
+export function resolveLibraryNavigation(
+  filters: URLSearchParams,
+  collectionId: number | null,
+  resolved: Pick<CollectionRead, "id" | "path"> | undefined,
+) {
+  const params = new URLSearchParams(filters);
+  const createCollectionRequested = params.get("newCollection") === "1";
+  if (createCollectionRequested) params.delete("newCollection");
+  if (params.get("c")) {
+    if (resolved) params.set("c", resolved.path);
+    const id = resolved?.id ?? collectionId;
+    if (id !== null) {
+      params.delete("cid");
+      params.set("cid", String(id));
+    }
+  }
+  const href = `/?${params}`;
+  return { href, destinationHref: libraryDestinationHref(href), createCollectionRequested };
+}
+
+interface LibraryAddress {
+  location: URLSearchParams;
+  href: string;
+  destinationHref: string;
+  uploadRejected: boolean;
+}
+
+/** The href that must replace the current history entry, or null once it is settled. */
+export function libraryReplacement({
+  location,
+  href,
+  destinationHref,
+  uploadRejected,
+}: LibraryAddress): string | null {
+  const target = uploadRejected ? destinationHref : href;
+  const current = location.size ? `/?${location}` : "/";
+  return current === target ? null : target;
 }

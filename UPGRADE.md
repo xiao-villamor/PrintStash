@@ -1,5 +1,202 @@
 # PrintStash Upgrade Guide
 
+## 0.18.0 notes
+
+Before installing 0.18.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for the published release. See the [changelog](CHANGELOG.md#0180) for the full scope.
+
+- Verify a backup of the application database, managed files, configuration, and
+  secrets. Back up files indexed from Library sources separately and keep the
+  previous image.
+- Stop all API and worker processes before changing the image, then restart
+  them together on the same version.
+- Startup applies the application database migrations and updates the DBOS
+  engine schema to 3.9.0. Queued work resumes.
+- For rollback, stop every process and restore the pre-upgrade database and
+  managed files before starting the 0.17.1 image. An older image cannot open
+  the migrated database. Discard the engine state too: the `-dbos` SQLite file
+  with its `-wal` and `-shm` files, or the PostgreSQL `dbos` schema.
+- The all-in-one image must start as root, because it runs its camera gateway
+  as the reserved user `10002`. PrintStash still runs as `PUID`/`PGID`, which
+  cannot be `10002`. If you set a Docker `user:`, also set
+  `VAULT_CAMERA_GATEWAY_URL=` to run [without the gateway](docs/cameras.md). The
+  TrueNAS app already does.
+- If your reverse proxy sets its own Content-Security-Policy, add
+  `'wasm-unsafe-eval'` to `script-src` so 3D previews can load.
+- API clients must send `If-Match` when they delete a printer file, and read
+  `support_notes` instead of `support_level`. The changelog lists the other
+  API changes.
+- The browser extension is installed separately from the server. Update it to
+  get its changes.
+- Upgrading from 0.16.0 or earlier also applies the [0.17.0 notes](#0170-notes).
+
+### 0.18.0: storage indexes and printer telemetry
+
+Migration `42223f5020db` replaces secondary indexes on storage
+ownership records and deletion requests. It keeps existing receipts and
+uniqueness constraints. Allow time for the index build. SQLite writers
+can wait, and PostgreSQL can block reads and writes to the affected tables.
+
+New telemetry Jobs carry the sampling interval in their subject. Older
+workers cannot read that format. On restart, PrintStash reuses a reading
+already committed to DuckDB. If an older Job has no saved reading and its
+original interval is unknown, the gap remains in the history.
+
+See [ZIP import progress and temporary space](docs/deployment.md#zip-import-progress-and-temporary-space)
+for the current limits on unpacking selected files.
+
+### 0.18.0: Spoolman changes
+
+The upgrade adds consumption records for new print attempts. Existing prints
+are never charged retroactively. Write-back remains optional and the old **Write back anyway**
+override no longer authorizes a deduction. Older clients may still send
+`write_force`. The server ignores it and reports it as false.
+
+Spool numbers belong to one Spoolman installation. A job already in the
+queue can still print after the upgrade, but a legacy selection cannot
+authorize a new automatic deduction. Check **Settings → Spoolman** for
+consumption to review. Update API clients to send the inventory reference
+with new selections as described in the linked guide.
+
+Check tracking for each Moonraker printer before relying on automatic
+deductions. If an earlier version may have counted a print twice, compare the
+original print and inventory records before changing any balance.
+See [Spoolman consumption](docs/provider-support.md#spoolman-consumption).
+
+## 0.17.1 notes
+
+Before installing 0.17.1, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for the published release. See the [changelog](CHANGELOG.md#0171) for the full scope.
+
+- Verify a backup as for any upgrade, and keep the previous image.
+- Stop all API and worker processes before changing the image, then restart
+  them together on the same version.
+- 0.17.1 adds no application database migration and no new setting. For
+  rollback from 0.17.1 to 0.17.0, restart the 0.17.0 image.
+- The browser extension is installed separately from the server. Update it to
+  get its fixes.
+- Upgrading from 0.16.0 or earlier also applies the [0.17.0 notes](#0170-notes).
+
+## 0.17.0 notes
+
+Before installing 0.17.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for the published release. See the [changelog](CHANGELOG.md#0170) for the full scope.
+
+- Verify a backup of the application database, managed files, configuration, and
+  secrets. Back up files indexed from Library sources separately and keep the
+  previous image.
+- Stop all API and worker processes before changing the image, then restart
+  them together on the same version.
+- Startup applies application database migrations for the Statistics catalog,
+  print failure categories, printer telemetry settings and Library source
+  options. On SQLite, an installation upgraded to 0.16.0 also gets back the
+  database triggers that release lost. With the DuckDB analytics database,
+  which the default Compose file configures, Statistics builds its catalog
+  from print history in the background after the upgrade.
+- Library sources enrolled by an earlier release keep write-back on. Sources
+  added from 0.17.0 are read-only unless write-back is turned on in Settings.
+- Printer telemetry samples every 30 seconds by default. See
+  [Printer telemetry interval](#printer-telemetry-interval) to keep 5 seconds.
+- 0.17.0 is the first release under the Elastic License 2.0. Earlier releases
+  keep the GNU AGPL-3.0 they were published under.
+- For rollback, stop every process and restore the pre-upgrade backup before
+  restarting the 0.16.0 image.
+
+For an upgrade to the previous release, use the [0.16.0 notes](#0160-notes).
+
+## Switching from ClickHouse to DuckDB
+
+This applies to installations that ran a development build with ClickHouse
+analytics. A retained ClickHouse URL pauses the analytics projection and
+telemetry sampling. The vault and Statistics stay available through the
+transactional SQLite or PostgreSQL database. The health details report
+`legacy_configuration` until the URL is changed.
+
+1. Before replacing the old build, use its Backups screen to create and verify
+   a full PrintStash backup while ClickHouse is still reachable. If telemetry
+   was collected, check the ZIP for `printer-telemetry.jsonl`. Keep the backup,
+   the old build and the ClickHouse volume until you have verified recovery.
+   Raw printer readings can only be recovered from the old ledger or a backup
+   containing it.
+2. Quiesce writes when taking the final backup if you plan to restore it to the
+   production vault. Stop all old API and worker processes. Remove the
+   ClickHouse Compose profile, `VAULT_ANALYTICS_READ_URL` and the old service
+   credentials from the new deployment. Keep the existing transactional
+   database and vault volume.
+3. For one unified process, set `VAULT_PROCESS_ROLE=all`,
+   `VAULT_API_RUNS_JOBS=true` and
+   `VAULT_ANALYTICS_URL=duckdb:///analytics/prints.duckdb`. Use one API server
+   process with a private DuckDB file. From source, install the `analytics`
+   extra. The reconciler rebuilds the print facts, dimensions and monthly
+   totals from the transactional vault, including frozen costs. An existing
+   DuckDB installation may also rebuild its projection after the upgrade, while
+   keeping its telemetry ledger.
+4. To recover the archived readings, restore the verified PrintStash backup on
+   the unified DuckDB deployment. The restore recovers the raw ledger and
+   rebuilds temperature rollups. A full restore also returns the vault to the
+   backup's point in time. Use a separate unified vault to recover or inspect
+   historical readings if the production vault has newer writes. Check the
+   readings for a known printer and time range before removing the old service
+   or volume. Set the intended telemetry retention before resuming sampling,
+   so the normal retention job keeps the historical period you need.
+
+Keep `VAULT_ANALYTICS_URL` empty on split API and worker deployments. With a
+DuckDB URL present, those roles report `unsupported_topology` and continue
+running the transactional vault. Keep any telemetry-bearing backup for restore
+on a unified deployment, since restoring it requires a DuckDB destination.
+
+## Printer telemetry interval
+
+From 0.17.0, PrintStash samples printer telemetry every 30 seconds instead of
+every 5 seconds. Earlier readings keep their 5-second coverage, and charts and
+thermal summaries mix both intervals correctly. To keep sampling every 5
+seconds, choose it under **Settings → Maintenance → Printer telemetry
+sampling**, or set `VAULT_ANALYTICS_TELEMETRY_INTERVAL=5s`. A choice saved in
+Settings wins over the environment. The DuckDB telemetry tables gain a
+`cadence_seconds` column at startup; no rebuild is needed.
+
+## 0.16.0 notes
+
+Before installing 0.16.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for the published release. See the [changelog](CHANGELOG.md#0160) for the full scope.
+
+- Verify a backup of the application database, managed files, configuration, and
+  secrets. Back up files indexed from Library sources separately and keep the
+  previous image.
+- Stop all API and worker processes before changing the image, then restart
+  them together on the same version.
+- Startup applies application database migrations and upgrades the DBOS engine
+  schema to 3.7.0. Queued work resumes from the application database.
+- For rollback, stop every process and restore the pre-upgrade backup. A DBOS
+  3.3.0 process may be unable to read the upgraded engine database. See the
+  [DBOS rollback note](CHANGELOG.md#0160) before restarting the earlier image.
+
+For an upgrade to the previous release, use the [0.15.1 notes](#0151-notes).
+
+### Intermittent DBOS error on restart
+
+Up to 0.16.0, any restart with background work pending can log
+`reconciler nudge failed` with `KeyError: <LaneName.RECONCILE: 'reconcile'>` (or
+another lane) while DBOS is starting. It is not limited to an upgrade from 0.14.0.
+The server finishes starting after this error and the work resumes. Check
+`/api/v1/health`, then confirm that pending work progresses in Tasks. If the
+server stays unhealthy or work stalls, keep the full startup log when reporting
+the issue. From 0.17.0, startup waits for the lanes to be registered instead.
+
+## Upgrading with legacy background jobs
+
+When upgrading from 0.13 or earlier to a build with the fix for issue #656,
+PrintStash preserves jobs recorded with the old `generic` kind as upload
+history. The container applies the repair on startup. For source installs,
+run `uv run python -m app.db.migrate` from `backend/`. The
+[0.14.0 volume-layout instructions](#0140-one-data-volume) still apply.
+
+If an earlier attempt failed with `ck_jobs_kind_values` or a retry reports
+that `_alembic_tmp_artifact_derivatives` already exists, stop all API and
+worker processes. Restore the pre-upgrade database from your verified backup
+before starting the fixed build. If the failed attempt also changed the
+managed files, restore those from the same backup.
+
 ## 0.15.1 notes
 
 [PrintStash v0.15.1](https://github.com/xiao-villamor/PrintStash/releases/tag/v0.15.1)
@@ -59,9 +256,9 @@ also requires the [0.14.0 volume-layout instructions](#0140-one-data-volume).
 
 ## 0.15.0: bounded import windows
 
-Batch imports materialize one disposable entry at a time. The positive settings
+In 0.15.0, batch imports materialized one disposable entry at a time. The positive settings
 `VAULT_INGESTION_BATCH_MAX_FILES=4` and `VAULT_INGESTION_BATCH_MAX_MB=512` set
-per-import upper bounds; the sequential materializer currently uses one file.
+per-import upper bounds.
 A selected entry larger than the byte bound is refused before extraction.
 Archive containers and durable upload sources have separate existing limits.
 
@@ -92,7 +289,7 @@ derivative recipe; SQLite remains the default and existing data stays in place.
 Source installations of the application and shared core require Python 3.14 or
 newer. Recreate the backend virtual environment with Python 3.14 and run
 `uv sync --all-groups` before restarting API and worker processes. Development,
-CI and official images use Python 3.14.8; image installations need no host Python
+CI and official images use Python 3.14.10; image installations need no host Python
 upgrade. Earlier Python runtimes are no longer supported.
 
 <a id="unreleased-derivative-scheduling"></a>

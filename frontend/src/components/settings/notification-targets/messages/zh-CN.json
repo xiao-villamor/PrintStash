@@ -1,0 +1,19 @@
+{
+  "bark": "Bark",
+  "wecom": "企业微信",
+  "feishu": "飞书",
+  "dingtalk": "钉钉",
+  "device_key": "设备密钥",
+  "device_key.hint": "Bark 应用会显示一个测试地址，密钥是服务器地址后面的那一段。",
+  "server": "服务器地址（可选）",
+  "server.hint": "留空则使用 Bark 官方服务器。",
+  "robot_url": "机器人 Webhook 地址",
+  "robot_url.hint": "在群里添加自定义机器人，然后粘贴它给出的地址。",
+  "robot_secret.hint": "机器人启用了签名校验时填写。如果使用关键词校验，请把关键词设为 PrintStash。",
+  "photo.none": "PrintStash 无法向 {target} 发送照片，此渠道只发送文字。",
+  "photo.after_text": "{target} 会把照片作为第二条消息显示。",
+  "status.sent": "已送达",
+  "status.pending": "待发送",
+  "telegram.person": "Telegram 私聊",
+  "telegram.group": "Telegram 群组"
+}

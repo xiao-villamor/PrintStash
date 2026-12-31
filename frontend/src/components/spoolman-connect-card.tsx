@@ -1,36 +1,37 @@
 "use client";
 
+import { SettingsSwitch } from "@/components/settings-card";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { SETTINGS_FIELD } from "@/components/settings-controls";
 import { uiText } from "@/lib/locale";
+import { toast } from "@/lib/toast";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { CheckCircle2, Plug, Save, RefreshCw } from "lucide-react";
 
 import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
 import { captureEditingBase } from "@/lib/api/editing";
-import { onAuthChange } from "@/lib/auth-store";
 import type { EditingBase } from "@/types/editing";
-import { useSpoolmanStatus, useSpools } from "@/lib/queries";
+import { useSpoolmanStatus } from "@/lib/queries";
 import { getSessionVersion } from "@/lib/session-transport";
-import { formatGrams } from "@/lib/format";
+import { Link } from "@/lib/link";
 import { parseApiError, userMessage } from "@/lib/errors";
+import { spoolmanFailureMessage } from "@/lib/spoolman-failures";
 import type { SpoolmanStatus } from "@/types";
 import { Localized } from "@/components/ui/localized";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
 const INPUT_CLASS = SETTINGS_FIELD;
 
 const SECRET_MASK = "********";
 
-export function SpoolmanConnectCard({
-  canEdit,
-  actionHost,
-}: {
-  canEdit: boolean;
-  actionHost?: HTMLElement | null;
-}) {
+function isHttpUrl(value: string): boolean {
+  return URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+}
+
+export function SpoolmanConnectCard({ canEdit }: { canEdit: boolean }) {
   useUiLocale();
   const formId = useId();
   const commands = useSpoolmanCommands(canEdit);
@@ -39,7 +40,6 @@ export function SpoolmanConnectCard({
   const status = denied ? undefined : query.data;
   const isLoading = query.isLoading;
   const enabled = !!status?.enabled;
-  const { data: spools } = useSpools({ enabled: enabled && canEdit });
 
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -55,28 +55,31 @@ export function SpoolmanConnectCard({
   const [failedToggle, setFailedToggle] = useState<Parameters<typeof commands.save>[0] | null>(
     null,
   );
-  const live = useRef(true);
+  const [writeConsent, setWriteConsent] = useState<{
+    base: EditingBase;
+    savedUrl: string;
+    revised?: SpoolmanStatus;
+  } | null>(null);
   const connectionForm = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    live.current = true;
-    const retire = () => {
-      setBaseUrl("");
-      setApiKey("");
-      setDraftBase(null);
-      setHydratedFrom(undefined);
-      setReview({ phase: "idle" });
-      setFailedToggle(null);
-      setError("");
-      setNotice("");
-      setBusy(false);
-    };
-    const release = onAuthChange(retire);
-    if (!canEdit || denied) retire();
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, [canEdit, denied]);
+  const retire = () => {
+    setBaseUrl("");
+    setApiKey("");
+    setDraftBase(null);
+    setHydratedFrom(undefined);
+    setReview({ phase: "idle" });
+    setFailedToggle(null);
+    setWriteConsent(null);
+    setError("");
+    setNotice("");
+    setBusy(false);
+  };
+  const lifecycle = useCommandLifecycle({ onSessionChange: retire });
+  const locked = !canEdit || denied;
+  const [wasLocked, setWasLocked] = useState(false);
+  if (locked !== wasLocked) {
+    setWasLocked(locked);
+    if (locked) retire();
+  }
   if (status && status !== hydratedFrom) {
     setHydratedFrom(status);
     if (!draftBase) {
@@ -84,6 +87,7 @@ export function SpoolmanConnectCard({
       setApiKey(status.has_api_key ? SECRET_MASK : "");
     }
   }
+  const urlInvalid = baseUrl.trim() !== "" && !isHttpUrl(baseUrl.trim());
   const connected = !!status?.connected;
   const historyChanged =
     review.phase === "ready" && review.snapshot.edit_epoch !== (draftBase ?? status)?.edit_epoch;
@@ -91,11 +95,12 @@ export function SpoolmanConnectCard({
   const beginDraft = () => {
     if (status && !draftBase) setDraftBase(captureEditingBase(status));
   };
-  const current = (session: number) => live.current && session === getSessionVersion();
+  const current = (session: number) => lifecycle.isCurrent(session);
   async function mutate(
     body: Parameters<typeof commands.save>[0],
     ok?: string,
     revised?: SpoolmanStatus,
+    consentBase?: EditingBase,
   ) {
     if (
       !canEdit ||
@@ -110,13 +115,24 @@ export function SpoolmanConnectCard({
     setError("");
     setNotice("");
     try {
-      const updated = await commands.save(body, revised ?? draftBase ?? status, session);
+      const base = revised ?? consentBase ?? draftBase ?? status;
+      const updated = await commands.save(body, base, session);
       if (!current(session)) return;
       if (ok) {
         setDraftBase(null);
         setBaseUrl(updated.base_url ?? "");
         setApiKey(updated.has_api_key ? SECRET_MASK : "");
         setNotice(ok);
+      } else toast.success(uiText("Saved."));
+      if (consentBase) {
+        // This receipt only changed the opt-in. A draft based on that exact
+        // snapshot can keep its unsaved fields against the acknowledged version.
+        setDraftBase((previous) =>
+          previous?.edit_epoch === consentBase.edit_epoch &&
+          previous.edit_version === consentBase.edit_version
+            ? captureEditingBase(updated)
+            : previous,
+        );
       }
       setReview({ phase: "idle" });
     } catch (e) {
@@ -124,7 +140,7 @@ export function SpoolmanConnectCard({
       setError(userMessage(e));
       const code = parseApiError(e).status;
       if ([412, 428].includes(code) || code === 0 || code >= 500) {
-        setDraftBase((base) => base ?? captureEditingBase(status));
+        setDraftBase((base) => base ?? consentBase ?? captureEditingBase(status));
         setFailedToggle(ok ? null : body);
         setReview({ phase: "required" });
       }
@@ -133,7 +149,7 @@ export function SpoolmanConnectCard({
     }
   }
   const saveConnection = (revised?: SpoolmanStatus) => {
-    if (!baseUrl.trim() || !connectionForm.current?.reportValidity()) return;
+    if (!baseUrl.trim() || !isHttpUrl(baseUrl.trim())) return;
     return mutate(
       { base_url: baseUrl.trim(), api_key: apiKey === SECRET_MASK ? undefined : apiKey },
       uiText("Saved."),
@@ -141,8 +157,17 @@ export function SpoolmanConnectCard({
     );
   };
   const toggleEnabled = (next: boolean) => mutate({ enabled: next });
-  const toggleWrite = (next: boolean) => mutate({ write_enabled: next });
-  const toggleWriteForce = (next: boolean) => mutate({ write_force: next });
+  function toggleWrite(next: boolean) {
+    if (!next) return void mutate({ write_enabled: false });
+    if (status?.base_url)
+      setWriteConsent({ base: captureEditingBase(status), savedUrl: status.base_url });
+  }
+  async function confirmWriteBack() {
+    if (!writeConsent) return;
+    const session = getSessionVersion();
+    await mutate({ write_enabled: true }, undefined, writeConsent.revised, writeConsent.base);
+    if (current(session)) setWriteConsent(null);
+  }
   async function reviewLatest() {
     const session = getSessionVersion();
     setBusy(true);
@@ -155,6 +180,16 @@ export function SpoolmanConnectCard({
     } finally {
       if (current(session)) setBusy(false);
     }
+  }
+  function retryDraft(snapshot: SpoolmanStatus) {
+    if (!failedToggle) return void saveConnection(snapshot);
+    if (!failedToggle.write_enabled) return void mutate(failedToggle, undefined, snapshot);
+    if (snapshot.base_url)
+      setWriteConsent({
+        base: captureEditingBase(snapshot),
+        savedUrl: snapshot.base_url,
+        revised: snapshot,
+      });
   }
   async function adoptLatest() {
     const session = getSessionVersion();
@@ -193,7 +228,12 @@ export function SpoolmanConnectCard({
             value1: String(res.version ? ` — Spoolman v${res.version}` : ""),
           }),
         );
-      else setError(res.error || uiText("Spoolman did not respond."));
+      else
+        setError(
+          res.error
+            ? spoolmanFailureMessage(res.error, res.http_status)
+            : uiText("Spoolman did not respond."),
+        );
     } catch (e) {
       if (current(session)) setError(userMessage(e));
     } finally {
@@ -211,6 +251,7 @@ export function SpoolmanConnectCard({
           onClick={runTest}
           disabled={busy || !baseUrl.trim() || review.phase !== "idle"}
         >
+          <Plug className="h-4 w-4" aria-hidden />
           {uiText("Test connection")}
         </Button>
         <Button
@@ -220,6 +261,7 @@ export function SpoolmanConnectCard({
           loading={busy}
           disabled={busy || !baseUrl.trim() || review.phase !== "idle"}
         >
+          {!busy && <Save className="h-4 w-4" aria-hidden />}
           {uiText("Save")}
         </Button>
       </>
@@ -227,9 +269,8 @@ export function SpoolmanConnectCard({
 
   return (
     <Localized>
-      <div className="overflow-hidden border border-border bg-card">
-        {actionHost && actions ? createPortal(actions, actionHost) : null}
-        <div className="space-y-1 p-4 sm:p-5">
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <div className="space-y-1 px-4 pb-1 pt-4 sm:px-5 sm:pt-5">
           {!canEdit ? (
             <p className="text-xs text-muted-foreground italic">
               {uiText("Only an administrator can configure Spoolman.")}
@@ -240,6 +281,7 @@ export function SpoolmanConnectCard({
             <div role="alert">
               <p>{userMessage(query.error)}</p>
               <button type="button" onClick={() => void query.refetch()}>
+                <RefreshCw className="h-4 w-4" aria-hidden />
                 {uiText("Retry")}
               </button>
             </div>
@@ -268,17 +310,15 @@ export function SpoolmanConnectCard({
                         <dd>{uiText(review.snapshot.enabled ? "Enabled" : "Disabled")}</dd>
                         <dt>{uiText("Write consumption back to Spoolman")}</dt>
                         <dd>{uiText(review.snapshot.write_enabled ? "Enabled" : "Disabled")}</dd>
-                        <dt>{uiText("Write back anyway (I disabled Moonraker's hook)")}</dt>
-                        <dd>{uiText(review.snapshot.write_force ? "Enabled" : "Disabled")}</dd>
                       </dl>
                       <button
                         type="button"
-                        disabled={busy || historyChanged}
-                        onClick={() =>
-                          void (failedToggle
-                            ? mutate(failedToggle, undefined, review.snapshot)
-                            : saveConnection(review.snapshot))
+                        disabled={
+                          busy ||
+                          historyChanged ||
+                          (!!failedToggle?.write_enabled && !review.snapshot.base_url)
                         }
+                        onClick={() => retryDraft(review.snapshot)}
                       >
                         {uiText("library.retryDraft")}
                       </button>
@@ -290,27 +330,25 @@ export function SpoolmanConnectCard({
                 </div>
               )}
               {/* Master switch */}
-              <label className="settings-preference-row">
+              <div className="settings-preference-row">
                 <span className="font-medium text-foreground">
                   {uiText("Enable Spoolman integration")}
-                </span>
-                <span>
-                  <select
-                    value={enabled ? "enabled" : "disabled"}
-                    disabled={busy || review.phase !== "idle"}
-                    onChange={(e) => toggleEnabled(e.target.value === "enabled")}
-                    className={INPUT_CLASS}
-                  >
-                    <option value="enabled">{uiText("Enabled")}</option>
-                    <option value="disabled">{uiText("Disabled")}</option>
-                  </select>
                   {enabled && (
-                    <span className="mt-1 block text-xs text-muted-foreground">
+                    <span className="settings-row-hint">
                       {uiText(connected ? "Connected" : "Not connected")}
+                      {!connected && status.error
+                        ? ` · ${spoolmanFailureMessage(status.error, status.http_status)}`
+                        : null}
                     </span>
                   )}
                 </span>
-              </label>
+                <SettingsSwitch
+                  checked={enabled}
+                  disabled={busy || review.phase !== "idle"}
+                  onChange={toggleEnabled}
+                  label={uiText("Enable Spoolman integration")}
+                />
+              </div>
 
               {/* Connection */}
               <form
@@ -318,7 +356,7 @@ export function SpoolmanConnectCard({
                 id={formId + "-connection"}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  saveConnection();
+                  void saveConnection();
                 }}
               >
                 <div className="settings-preference-row">
@@ -335,14 +373,35 @@ export function SpoolmanConnectCard({
                       setBaseUrl(e.target.value);
                     }}
                     placeholder="http://spoolman.local:7912"
+                    aria-invalid={urlInvalid || undefined}
+                    aria-describedby={urlInvalid ? formId + "-base-url-error" : undefined}
                     className={INPUT_CLASS}
                   />
+                  {baseUrl.trim() === "" && (
+                    <p className="text-xs text-muted-foreground">
+                      {uiText("Enter the Spoolman URL to test or save the connection.")}
+                    </p>
+                  )}
+                  {urlInvalid && (
+                    <p
+                      id={formId + "-base-url-error"}
+                      role="alert"
+                      className="text-xs text-destructive"
+                    >
+                      {uiText("Enter a full URL such as http://spoolman.local:7912.")}
+                    </p>
+                  )}
                 </div>
                 <div className="settings-preference-row">
-                  <label className="text-sm font-medium" htmlFor={formId + "-api-key"}>
-                    {uiText("API key ")}
-                    <span className="settings-row-hint">{uiText("(optional)")}</span>
-                  </label>
+                  <div>
+                    <label className="text-sm font-medium" htmlFor={formId + "-api-key"}>
+                      {uiText("API key ")}
+                      <span className="settings-row-hint">{uiText("(optional)")}</span>
+                    </label>
+                    <p id={formId + "-api-key-help"} className="settings-row-hint">
+                      {uiText("Only if Spoolman sits behind an authenticating proxy")}
+                    </p>
+                  </div>
                   <input
                     id={formId + "-api-key"}
                     type="password"
@@ -353,107 +412,51 @@ export function SpoolmanConnectCard({
                       beginDraft();
                       setApiKey(e.target.value);
                     }}
-                    placeholder={uiText("Only if Spoolman sits behind an authenticating proxy")}
+                    aria-describedby={formId + "-api-key-help"}
                     className={INPUT_CLASS}
                   />
                 </div>
-                {!actionHost && (
-                  <div className="flex flex-wrap justify-end gap-2 pt-3">{actions}</div>
-                )}
+                <div className="settings-card-foot">
+                  <Link
+                    href="/materials"
+                    className={buttonVariants({
+                      variant: "outline",
+                      size: "sm",
+                      className: "me-auto",
+                    })}
+                  >
+                    {uiText("materials.open")}
+                  </Link>
+                  {actions}
+                </div>
               </form>
 
-              {/* Write-back + double-count warning */}
-              {enabled && (
-                <div className="space-y-2">
-                  <label className="settings-preference-row">
-                    <span className="text-sm text-foreground">
-                      {uiText("Write consumption back to Spoolman")}
-                      <span className="block text-2xs text-muted-foreground">
-                        {uiText(
-                          "Decrements the selected spool by measured filament when a print completes (Moonraker-measured prints only).",
-                        )}
-                      </span>
-                    </span>
-                    <select
-                      value={status?.write_enabled ? "enabled" : "disabled"}
-                      disabled={busy || review.phase !== "idle"}
-                      onChange={(e) => toggleWrite(e.target.value === "enabled")}
-                      className={INPUT_CLASS}
-                    >
-                      <option value="enabled">{uiText("Enabled")}</option>
-                      <option value="disabled">{uiText("Disabled")}</option>
-                    </select>
-                  </label>
-                  {status?.native_hook_detected && (
-                    <div className="space-y-2 border border-border p-3 text-xs text-foreground">
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-warning" />
-                        <span>
-                          {uiText(
-                            "Moonraker's native Spoolman integration is already decrementing the active spool, so PrintStash automatically skips its own write-back to avoid double-counting. Only override this if you have disabled Moonraker's hook and want PrintStash to count consumption.",
-                          )}
-                        </span>
-                      </div>
-                      <label className="flex items-center gap-2 cursor-action pl-5">
-                        <input
-                          type="checkbox"
-                          checked={!!status?.write_force}
-                          disabled={busy || review.phase !== "idle"}
-                          onChange={(e) => toggleWriteForce(e.target.checked)}
-                          className="h-3.5 w-3.5 flex-shrink-0"
-                        />
-                        <span>{uiText("Write back anyway (I disabled Moonraker's hook)")}</span>
-                      </label>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Inventory */}
-              {enabled && connected && spools && spools.length > 0 && (
-                <div className="pt-1 border-t border-border">
-                  <h4 className="pb-2 pt-3 text-[13px] font-medium text-foreground">
-                    {uiText("Inventory")}
-                  </h4>
-                  <ul className="space-y-1">
-                    {spools.map((s) => (
-                      <li
-                        key={s.id}
-                        className="flex items-center justify-between gap-3 text-sm py-1"
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="h-2.5 w-2.5 rounded-full flex-shrink-0 border border-border"
-                            style={{
-                              backgroundColor: s.color_hex
-                                ? `#${s.color_hex.replace(/^#/, "")}`
-                                : "transparent",
-                            }}
-                          />
-                          <span className="truncate text-foreground">
-                            {s.filament_name ||
-                              s.name ||
-                              uiText("Spool {value1}", { value1: String(s.id) })}
-                            {s.vendor_name ? (
-                              <span className="text-muted-foreground"> · {s.vendor_name}</span>
-                            ) : null}
-                          </span>
-                        </span>
-                        <span className="font-mono text-xs text-muted-foreground flex-shrink-0">
-                          {uiText("{value1} left", {
-                            value1: String(formatGrams(s.remaining_weight) ?? ""),
-                          })}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              <ConfirmModal
+                open={writeConsent !== null}
+                onClose={() => setWriteConsent(null)}
+                onConfirm={() => void confirmWriteBack()}
+                title={uiText("spoolman.write.confirmTitle")}
+                description={uiText("spoolman.write.confirmDescription")}
+                confirmLabel={uiText("spoolman.write.confirmAction")}
+                busy={busy}
+                variant="default"
+              >
+                {writeConsent && (
+                  <div className="space-y-2 text-sm">
+                    <p className="wrap-anywhere">
+                      {uiText("spoolman.write.savedTarget", { target: writeConsent.savedUrl })}
+                    </p>
+                    {draftBase && (
+                      <p className="text-muted-foreground">{uiText("spoolman.write.unsaved")}</p>
+                    )}
+                  </div>
+                )}
+              </ConfirmModal>
 
               {error && <p className="text-xs text-destructive">{error}</p>}
               {notice && !error && (
                 <p className="flex items-center gap-1.5 text-xs text-foreground">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <CheckCircle2 className="h-4 w-4" />
                   {notice}
                 </p>
               )}
@@ -461,6 +464,34 @@ export function SpoolmanConnectCard({
           )}
         </div>
       </div>
+      {/* Write-back is an explicit opt-in for the saved connection. */}
+      {canEdit && status && enabled && (
+        <div className="mt-6 overflow-hidden rounded-lg border border-border bg-card">
+          <div className="px-4 sm:px-5">
+            <div className="settings-preference-row">
+              <span className="text-sm text-foreground">
+                {uiText("Write consumption back to Spoolman")}
+                <span
+                  id={formId + "-write-back-help"}
+                  className="block text-xs text-muted-foreground"
+                >
+                  {uiText("spoolman.write.help")}
+                  {!status.base_url && ` ${uiText("spoolman.write.requiresSaved")}`}
+                </span>
+              </span>
+              <SettingsSwitch
+                checked={!!status?.write_enabled}
+                disabled={
+                  busy || review.phase !== "idle" || (!status.write_enabled && !status.base_url)
+                }
+                onChange={toggleWrite}
+                label={uiText("Write consumption back to Spoolman")}
+                descriptionId={formId + "-write-back-help"}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </Localized>
   );
 }

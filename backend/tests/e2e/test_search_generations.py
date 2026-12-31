@@ -18,6 +18,7 @@ from app.db.session import get_session_factory
 from app.modules.inference.query import close_queries
 from app.modules.inference.transport import close_client
 from app.modules.work.jobs import jobs
+from tests.e2e._backup_helpers import sign_in
 from tests.e2e._jobs import create_backup, settle
 from tests.fakes.inference import InferenceFake
 from tests.fakes.server import start_server
@@ -184,13 +185,14 @@ class TestSearchGenerationLifecycle:
             headers=superuser_headers,
         )
         assert restored.status_code == 200, restored.text
+        headers = await sign_in(api, "e2e-admin")
         with get_session_factory().scoped_session() as session:
             assert session.get(PassageVector, vector_id).vector_blob == original
             with pytest.raises(OperationalError, match="no such function"):
                 session.execute(text("SELECT vec_version()"))
             session.rollback()
         result = await api.get(
-            "/api/v1/search", params={"q": "Assembly"}, headers=superuser_headers
+            "/api/v1/search", params={"q": "Assembly"}, headers=headers
         )
         assert result.status_code == 200, result.text
         assert [

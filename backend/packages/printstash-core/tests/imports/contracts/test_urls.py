@@ -26,7 +26,6 @@ from printstash_core.imports.contracts import (
     CaptureContractError,
     canonicalize_provider_url,
     sanitize_canonical_url,
-    sanitize_provider_canonical_url,
 )
 
 MAX_URL_LENGTH = 2048
@@ -211,6 +210,34 @@ class TestCanonicalizeProviderUrlMakerworld:
             canonicalize_provider_url(
                 "makerworld", "https://makerworld.com/models/42", "99"
             )
+
+
+class TestCanonicalizeProviderUrlMakerworldChina:
+    def test_keeps_a_model_page(self) -> None:
+        assert (
+            canonicalize_provider_url(
+                "makerworld_cn", "https://makerworld.com.cn/ZH/models/42-cube", "42"
+            )
+            == "https://makerworld.com.cn/zh/models/42-cube"
+        )
+
+    @pytest.mark.parametrize(
+        ("provider", "value"),
+        [
+            pytest.param(
+                "makerworld_cn", "https://makerworld.com/models/42", id="global-page"
+            ),
+            pytest.param(
+                "makerworld", "https://makerworld.com.cn/models/42", id="china-page"
+            ),
+            pytest.param(
+                "makerworld_cn", "https://x.makerworld.com.cn/models/42", id="subdomain"
+            ),
+        ],
+    )
+    def test_refuses_a_page_of_the_other_site(self, provider: str, value: str) -> None:
+        with pytest.raises(CaptureContractError):
+            canonicalize_provider_url(provider, value)
 
 
 class TestCanonicalizeProviderUrlThingiverse:
@@ -415,6 +442,7 @@ class TestCanonicalizeProviderUrlPathSafety:
             ("printables", "https://notprintables.com/model/123"),
             ("makerworld", "https://makerworld.com.attacker.test/models/123"),
             ("makerworld", "https://evilmakerworld.com/models/123"),
+            ("makerworld_cn", "https://makerworld.com.cn.attacker.test/models/123"),
             ("thingiverse", "https://thingiverse.com.attacker.test/thing:123"),
             ("cults", "https://cults3d.com.attacker.test/3d-model/a/b"),
             ("myminifactory", "https://myminifactory.com.attacker.test/object/1"),
@@ -445,21 +473,28 @@ class TestCanonicalizeProviderUrlItemBinding:
         )
 
 
-class TestSanitizeProviderCanonicalUrl:
-    def test_is_the_same_function_under_the_older_name(self) -> None:
-        # The alias is the shipped import path for callers written before the
-        # rename, so it has to keep pointing at the same implementation rather
-        # than at a copy that could drift.
-        assert sanitize_provider_canonical_url is canonicalize_provider_url
-
-
 class TestCanonicalizeBrowserMarketplaces:
     @pytest.mark.parametrize(
         ("provider", "url", "item_id"),
         [
-            pytest.param("thangs", "https://thangs.com/designer/Test%20Maker/3d-model/Test%20Cube-123", "123", id="thangs"),
-            pytest.param("crealitycloud", "https://www.crealitycloud.com/en/model-detail/test-cube", "test-cube", id="creality"),
-            pytest.param("makeronline", "https://www.makeronline.com/en/model/Test%20Cube/123.html", "123", id="makeronline"),
+            pytest.param(
+                "thangs",
+                "https://thangs.com/designer/Test%20Maker/3d-model/Test%20Cube-123",
+                "123",
+                id="thangs",
+            ),
+            pytest.param(
+                "crealitycloud",
+                "https://www.crealitycloud.com/en/model-detail/test-cube",
+                "test-cube",
+                id="creality",
+            ),
+            pytest.param(
+                "makeronline",
+                "https://www.makeronline.com/en/model/Test%20Cube/123.html",
+                "123",
+                id="makeronline",
+            ),
         ],
     )
     def test_preserves_a_bound_publication(self, provider, url, item_id):
@@ -468,21 +503,41 @@ class TestCanonicalizeBrowserMarketplaces:
     @pytest.mark.parametrize("provider", ["thangs", "crealitycloud", "makeronline"])
     def test_rejects_another_host(self, provider):
         with pytest.raises(CaptureContractError):
-            canonicalize_provider_url(provider, "https://attacker.test/model/123", "123")
+            canonicalize_provider_url(
+                provider, "https://attacker.test/model/123", "123"
+            )
 
     @pytest.mark.parametrize(
         ("provider", "url"),
         [
-            pytest.param("thangs", "https://thangs.com/designer/Test/3d-model/Cube-123", id="thangs"),
-            pytest.param("crealitycloud", "https://www.crealitycloud.com/model-detail/123", id="creality"),
-            pytest.param("makeronline", "https://www.makeronline.com/en/model/Cube/123.html", id="makeronline"),
+            pytest.param(
+                "thangs",
+                "https://thangs.com/designer/Test/3d-model/Cube-123",
+                id="thangs",
+            ),
+            pytest.param(
+                "crealitycloud",
+                "https://www.crealitycloud.com/model-detail/123",
+                id="creality",
+            ),
+            pytest.param(
+                "makeronline",
+                "https://www.makeronline.com/en/model/Cube/123.html",
+                id="makeronline",
+            ),
         ],
     )
     def test_rejects_a_different_publication_id(self, provider, url):
         with pytest.raises(CaptureContractError):
             canonicalize_provider_url(provider, url, "456")
 
-    @pytest.mark.parametrize("slug", ["%2e%2e", "one%2ftwo", "one%5ctwo", "%252e%252e", "%00", "%GG"])
+    @pytest.mark.parametrize(
+        "slug", ["%2e%2e", "one%2ftwo", "one%5ctwo", "%252e%252e", "%00", "%GG"]
+    )
     def test_rejects_ambiguous_encoded_names(self, slug):
         with pytest.raises(CaptureContractError):
-            canonicalize_provider_url("makeronline", f"https://www.makeronline.com/en/model/{slug}/123.html", "123")
+            canonicalize_provider_url(
+                "makeronline",
+                f"https://www.makeronline.com/en/model/{slug}/123.html",
+                "123",
+            )

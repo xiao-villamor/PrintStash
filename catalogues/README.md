@@ -6,6 +6,11 @@ and is submitted to that store's own repository. The Unraid template lives in
 [`templates/printstash.xml`](../templates/printstash.xml), which Community
 Applications reads directly.
 
+`mcp-registry/server.json` is the exception: it installs nothing. It lists the
+built-in MCP server in the Official MCP Registry, and is described in
+[its own section](#official-mcp-registry-mcp-publisher). None of the
+setup-mode notes below apply to it.
+
 | Store | Files | First administrator |
 | --- | --- | --- |
 | Unraid | `templates/printstash.xml` | **First-run setup** dropdown: `trusted_network` (default; register in the browser, fields blank) or `environment` (fields required) |
@@ -41,7 +46,7 @@ The release commit bumps every manifest to the new version; the version test fai
 until it does. Once the tag is published and the image
 `ghcr.io/xiao-villamor/printstash:X.Y.Z` exists for `amd64` and `arm64`, each store
 is updated as below. The release procedure in
-`.agents/skills/printstash/references/release.md` runs these steps. Opening a pull
+`.agents/skills/create-printstash-release/references/release.md` runs these steps. Opening a pull
 request in another project's repository is public, so the release confirms the list
 with the maintainer first.
 
@@ -92,7 +97,7 @@ vendored `templates/library/` is not kept here; the catalog's `devbox run
 copy-lib` generates it from `lib_version`. The release order, including that step,
 the metadata regeneration and the two things the template pins (container port
 `3000` and the `PUID`/`PGID` identity), is in
-[`.agents/skills/printstash/references/release.md`](../.agents/skills/printstash/references/release.md),
+[`.agents/skills/create-printstash-release/references/release.md`](../.agents/skills/create-printstash-release/references/release.md),
 section "TrueNAS community catalog, every release", and
 `tests/repo/test_catalogue_manifests.py` checks the fields that must follow a
 release.
@@ -207,7 +212,7 @@ that folder, so a submission is a copy and, on each release, a version bump.
 4. **When the shots change:** refresh `screenshots/` from the repository's own
    `screenshots/` (the package ships `1.png`, `2.png` and `3.png`, copied from
    `01-vault-overview.png`, `03-gcode-viewer.png` and `02-model-detail.png`), and
-   re-render `icon.png` from [`icon.svg`](../icon.svg) at 256×256.
+   render `icon.png` at 256×256 from the release's [dark app icon](../frontend/public/icon-dark.svg).
 5. Validate with the store's own validator before opening the PR:
    `npm install && node .github/scripts/validate-servapps.js PrintStash`. It renders
    the template with whiskers, the engine Cosmos installs with, checks the schema,
@@ -240,8 +245,9 @@ app.
 
 - **Repository:** `xiao-villamor/printstash-runtipi` (to be created), with
   `apps/printstash/` at the root: `config.json`, `docker-compose.yml`,
-  `metadata/description.md` and `metadata/logo.jpg` exported from
-  [`icon.svg`](../icon.svg). Structure it following
+  `metadata/description.md` and the square `metadata/logo.jpg` from this
+  source package. Export the JPEG from the release's [dark app icon](../frontend/public/icon-dark.svg).
+  Structure it following
   <https://runtipi.io/docs/guides/create-your-own-app-store>.
 - **Every release:** copy `catalogues/runtipi/printstash/` into `apps/printstash/`,
   increment `tipi_version` (Runtipi offers the update when it changes), and set
@@ -250,6 +256,54 @@ app.
 - **Once:** list the store in Runtipi's community app stores discussion
   (<https://github.com/runtipi/runtipi/discussions/categories/app-stores>) and
   link it from the PrintStash documentation.
+
+### Official MCP Registry: `mcp-publisher`
+
+`catalogues/mcp-registry/server.json` lists the built-in MCP server in the
+[Official MCP Registry](https://registry.modelcontextprotocol.io/) as
+`org.printstash/printstash`. It holds a single remote, Streamable HTTP at
+`https://{your-instance}/mcp`, and no package: the server ships inside
+PrintStash, and each user connects to their own instance. There is no central
+PrintStash endpoint, so never replace the variable with a real host. Directories
+that sync from the registry, such as Glama, pick the listing up from there.
+Nothing is submitted to them separately.
+
+The registry keeps every version it accepts and never edits one. A mistake can
+only be corrected by publishing a newer version, so validate first.
+
+1. **Every release:** bump `version` to the release version in the release commit.
+   `tests/repo/test_catalogue_manifests.py` fails until it matches, and it also
+   checks the name, the 100-character description limit and that the remote
+   is an endpoint `VAULT_MCP_PUBLIC_URL` accepts.
+2. After the tag is published, validate the file against the registry. This
+   runs the server-side schema and namespace checks:
+   `mcp-publisher validate catalogues/mcp-registry/server.json`.
+3. Log in with a domain key. The `org.printstash` namespace is proven by a
+   `TXT` record on `printstash.org` that holds an Ed25519 public key. A GitHub
+   login is not enough for this name. The key is disposable: if nobody has the
+   private half, make a new pair and replace the record. Use OpenSSL 3 (on macOS,
+   Homebrew's `openssl`; the system LibreSSL has no Ed25519). Run this outside
+   the repository and never commit the key:
+
+   ```bash
+   openssl genpkey -algorithm Ed25519 -out key.pem
+   openssl pkey -in key.pem -outform DER | tail -c 32 | xxd -p -c 64 > key.hex
+   echo "v=MCPv1; k=ed25519; p=$(openssl pkey -in key.pem -pubout -outform DER | tail -c 32 | base64)"
+   ```
+
+   In Cloudflare, open **printstash.org → DNS → Records**. Edit the `TXT` record
+   on `printstash.org` (name `@`) whose content starts with `v=MCPv1`, or add one
+   if none exists. Paste the line the last command printed as its content. Keep
+   only one `v=MCPv1` record. When `dig +short TXT printstash.org` shows the new
+   value, log in:
+   `mcp-publisher login dns --domain printstash.org --private-key-file key.hex`.
+4. Publish: `mcp-publisher publish catalogues/mcp-registry/server.json`.
+5. Verify the new version is live:
+   `curl -s 'https://registry.modelcontextprotocol.io/v0.1/servers?search=printstash'`.
+
+`$schema` pins the registry schema the file was validated against. When the
+registry publishes a newer schema, update it on purpose and re-validate.
+`mcp-publisher validate` reports a deprecated schema.
 
 ### Before a first submission
 

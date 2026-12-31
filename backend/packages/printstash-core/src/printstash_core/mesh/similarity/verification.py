@@ -28,6 +28,9 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from .fingerprint import EdgeCounter
+    from .proximity import IndexFactory
+
     FloatArray = NDArray[np.float64]
 
 EvidenceClass = Literal[
@@ -70,6 +73,39 @@ class Verification:
     sampled_surface_hausdorff: float = 0.0
 
 
+def exact_classification(
+    scale_factor: float, *, mirrored: bool, mirror_ambiguous: bool
+) -> tuple[EvidenceClass, float]:
+    """Classify a proven equivalence under its measured transformation."""
+    if mirrored and mirror_ambiguous:
+        return "remeshed", 0.99
+    scaled = abs(scale_factor - 1) > 1e-6
+    if mirrored:
+        return ("rescaled_mirrored" if scaled else "mirrored"), 1.0
+    return ("rescaled" if scaled else "identical_geometry"), 1.0
+
+
+def approximate_match(
+    *,
+    voxel_iou: float | None,
+    sampled_chamfer: float,
+    sampled_hausdorff: float,
+    sampled_surface_chamfer: float,
+    sampled_surface_hausdorff: float,
+) -> tuple[Literal["surface", "sampled"], float] | None:
+    if voxel_iou is None or not 0.9 < voxel_iou <= 1:
+        return None
+    if (
+        sampled_surface_chamfer < 0.004
+        and sampled_surface_hausdorff < 0.025
+        and voxel_iou >= 0.94
+    ):
+        return "surface", min(0.99, 0.8 + 0.19 * voxel_iou)
+    if sampled_chamfer < 0.03 and sampled_hausdorff < 0.08:
+        return "sampled", min(0.95, voxel_iou)
+    return None
+
+
 def verify_meshes(
     left_vertices: NDArray[Any],
     left_faces: NDArray[Any],
@@ -78,6 +114,8 @@ def verify_meshes(
     *,
     sample_points: int = 5000,
     partial: bool = False,
+    proximity_index: IndexFactory | None = None,
+    edge_counter: EdgeCounter | None = None,
     deadline: float | None = None,
 ) -> Verification:
     """Compare right to left; scale_factor is right-size / left-size.
@@ -100,7 +138,8 @@ def verify_meshes(
     diagonal = float(np.linalg.norm(np.ptp(left.vertices @ left.frame, axis=0)))
     tolerance = diagonal * 1e-6
     fit_a = sample_surface(left, 512, 154) / diagonal
-    fit_b = sample_surface(right, 512, 154) * scale / diagonal
+    scaled_fit = sample_surface(right, 512, 154) * scale
+    fit_b = scaled_fit / diagonal
     proposals = list(_proposals(left, right, scale))
     check_deadline(deadline)
     fit_index = PointNeighbors(fit_a[:128], deadline=deadline)
@@ -140,8 +179,9 @@ def verify_meshes(
             exact[reflected] = rotation
         if len(exact) == 2:
             break
-    proximity_a = SurfaceProximity(left, deadline=deadline)
-    proximity_b = SurfaceProximity(right, deadline=deadline)
+    proximity_a = SurfaceProximity(
+        left, deadline=deadline, index_factory=proximity_index
+    )
     if exact:
         reflected = False if False in exact else True
         rotation = exact[reflected]
@@ -151,20 +191,13 @@ def verify_meshes(
         # original PCA hypotheses and refine against actual triangle surfaces.
         # This prevents moving a correctly aligned subdivision off its surface.
         aligned: dict[bool, tuple[float, FloatArray, FloatArray, float]] = {}
-        fit = sample_surface(right, 512, 154) * scale
         for parity in (False, True):
             check_deadline(deadline)
-            hypotheses = [
+            rotations = [
                 r for _, _, r in ranked if bool(np.linalg.det(r) < 0) == parity
             ][:4]
-            initial = min(
-                hypotheses,
-                key=lambda r: float(
-                    proximity_a.closest(fit[:256] @ r, deadline=deadline)[0].mean()
-                ),
-            )
             aligned[parity] = _surface_icp(
-                proximity_a, fit, initial, diagonal, deadline=deadline
+                proximity_a, scaled_fit, rotations, diagonal, deadline=deadline
             )
         reflected = aligned[True][0] < aligned[False][0] * 0.8
         _, rotation, offset, convergence = aligned[reflected]
@@ -178,16 +211,23 @@ def verify_meshes(
     )[0]
     hausdorff = float(max(distance_ab.max(), distance_ba.max()))
     chamfer = float((distance_ab.mean() + distance_ba.mean()) / 2)
+    # Finish all queries against the left mesh before indexing the right.
+    # Neither hierarchy needs to stay resident during metrics or voxelization.
+    surface_ba = proximity_a.closest(b, deadline=deadline)[0] / diagonal
+    del proximity_a
+    proximity_b = SurfaceProximity(
+        right, deadline=deadline, index_factory=proximity_index
+    )
     surface_ab = (
         proximity_b.closest((a - offset) @ rotation.T / scale, deadline=deadline)[0]
         * scale
         / diagonal
     )
-    surface_ba = proximity_a.closest(b, deadline=deadline)[0] / diagonal
+    del proximity_b
     surface_chamfer = float((surface_ab.mean() + surface_ba.mean()) / 2)
     surface_hausdorff = float(max(surface_ab.max(), surface_ba.max()))
-    metrics_a = measure_surface(left)
-    metrics_b = measure_surface(right)
+    metrics_a = measure_surface(left, edge_counter=edge_counter)
+    metrics_b = measure_surface(right, edge_counter=edge_counter)
     check_deadline(deadline)
     half_width = (
         float(
@@ -259,25 +299,23 @@ def verify_meshes(
             if other_union and np.count_nonzero(vox_a & other) / other_union >= 0.999:
                 mirror_ambiguous = True
                 break
-    scaled = abs(factor - 1) > 1e-6
     evidence: EvidenceClass | None = None
     confidence = 0.0
     if exact:
-        evidence = (
-            ("rescaled_mirrored" if scaled else "mirrored")
-            if reflected
-            else ("rescaled" if scaled else "identical_geometry")
+        evidence, confidence = exact_classification(
+            factor, mirrored=reflected, mirror_ambiguous=mirror_ambiguous
         )
-        confidence = 1.0
-        if reflected and mirror_ambiguous:
-            evidence, confidence = "remeshed", 0.99
-    elif (
-        surface_chamfer < 0.004
-        and surface_hausdorff < 0.025
-        and iou is not None
-        and iou >= 0.94
+    elif match := approximate_match(
+        voxel_iou=iou,
+        sampled_chamfer=chamfer,
+        sampled_hausdorff=hausdorff,
+        sampled_surface_chamfer=surface_chamfer,
+        sampled_surface_hausdorff=surface_hausdorff,
     ):
-        if (
+        metric, confidence = match
+        if metric == "sampled":
+            evidence = "similar_shape"
+        elif (
             metrics_a.watertight != metrics_b.watertight
             or metrics_a.euler_characteristic != metrics_b.euler_characteristic
         ):
@@ -286,9 +324,6 @@ def verify_meshes(
             evidence = "remeshed"
         else:
             evidence = "similar_shape"
-        confidence = min(0.99, 0.8 + 0.19 * iou)
-    elif chamfer < 0.03 and hausdorff < 0.08 and iou is not None and iou > 0.9:
-        evidence, confidence = "similar_shape", min(0.95, iou)
     transform = np.eye(4)
     transform[:3, :3] = rotation.T * scale
     transform[:3, 3] = left.centroid + offset - right.centroid @ rotation * scale
@@ -357,13 +392,19 @@ def _triangle_frame(triangle: FloatArray) -> FloatArray:
 def _surface_icp(
     proximity: SurfaceProximity,
     points: FloatArray,
-    rotation: FloatArray,
+    starts: list[FloatArray],
     diagonal: float,
     *,
     deadline: float | None = None,
 ) -> tuple[float, FloatArray, FloatArray, float]:
     import numpy as np
 
+    rotation = min(
+        starts,
+        key=lambda r: float(
+            proximity.closest(points[:256] @ r, deadline=deadline)[0].mean()
+        ),
+    )
     r, offset = rotation.copy(), np.zeros(3)
     distances, target = proximity.closest(points @ r, deadline=deadline)
     best = (float(distances.mean()) / diagonal, r.copy(), offset.copy(), 0.0)

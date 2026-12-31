@@ -1,5 +1,6 @@
 import { useViewportAssetUrl } from "@/lib/use-viewport-admission";
-import { Box, Boxes, FileText, Folder } from "lucide-react";
+import { Box, FileText, Folder } from "lucide-react";
+import { MultipartSet } from "@/components/ui/multipart-set";
 import "./library-items.css";
 import { cn } from "@/lib/utils";
 import { cardDimensions } from "@/features/library/card-detail";
@@ -25,7 +26,7 @@ export function SearchSubjectPreview({
     subjectType === "collection"
       ? Folder
       : subjectType === "multipart_model"
-        ? Boxes
+        ? MultipartSet
         : subjectType === "document"
           ? FileText
           : Box;
@@ -48,7 +49,7 @@ export function SearchSubjectPreview({
           }
         />
       ) : (
-        <Icon className={large ? "size-10" : "size-6"} />
+        <Icon className={"size-5"} />
       )}
     </div>
   );
@@ -90,7 +91,7 @@ export function SearchResultItem({ item, view }: { item: SearchResult; view: "gr
         className={cn(
           "flex h-full min-w-0 overflow-hidden transition-[border-color,scale] duration-press ease-out active:scale-[0.99] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           grid
-            ? "flex-col border border-border bg-card hover:border-border-strong"
+            ? "flex-col rounded-lg border border-border bg-card hover:border-border-strong"
             : "items-start gap-3 px-2 py-2 sm:items-center",
         )}
       >

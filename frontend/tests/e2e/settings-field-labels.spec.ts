@@ -24,6 +24,7 @@ const spoolman = {
   connected: true,
   version: "0.18.0",
   error: null,
+  http_status: null,
   native_hook_detected: false,
 } satisfies SpoolmanStatus;
 
@@ -49,14 +50,17 @@ test.describe("Settings field labels", () => {
         await page.goto("/settings?section=notifications");
         await page.getByRole("button", { name: definition.messages["Add channel"] }).click();
 
-        const name = page.getByRole("textbox", { name: definition.messages["Name"], exact: true });
+        const name = page.getByRole("textbox", {
+          name: definition.messages["Channel name"],
+          exact: true,
+        });
         await name.fill("Workshop alerts");
         const type = page.getByRole("combobox", { name: definition.messages["Type"], exact: true });
         await page.getByText(definition.messages["Type"], { exact: true }).click();
         await expect(type).toBeFocused();
         await type.selectOption("telegram");
         await expect(
-          page.getByLabel(definition.messages["Bot token"], { exact: true }),
+          page.getByLabel(definition.messages["Bot token"], { exact: true }).last(),
         ).toBeVisible();
         await expect(
           page.getByLabel(definition.messages["Chat ID"], { exact: true }),

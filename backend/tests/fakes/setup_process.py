@@ -10,7 +10,7 @@ def claim_installation(url, directory, username, barrier, outcomes):
 
     from app.api.errors import operation_error_response
     from app.api.v1.setup import router
-    from app.core.config import _overlay
+    from app.core.config import _overlay, settings
     from app.core.errors import OperationError
     from app.db.session import (
         SQLiteSessionFactory,
@@ -26,7 +26,12 @@ def claim_installation(url, directory, username, barrier, outcomes):
     )
     for name in ("data_dir", "thumb_dir", "staging_dir", "backup_dir"):
         _overlay[name] = Path(directory) / name
-    engine = create_engine(url)
+    waits = (
+        {"timeout": settings.sqlite_busy_timeout_ms / 1000}
+        if url.startswith("sqlite")
+        else {}
+    )
+    engine = create_engine(url, connect_args=waits)
     # A real API process has one database; the maintenance fences read it
     # through the process-wide session factory, not the request's session.
     override_session_factory(SQLiteSessionFactory(engine))

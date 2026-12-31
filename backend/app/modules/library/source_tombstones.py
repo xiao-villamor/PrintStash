@@ -1,0 +1,156 @@
+"""Which linked sources discovery must leave out because the user trashed them."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from itertools import batched
+from pathlib import Path
+from typing import Iterable
+
+from sqlalchemy import and_, tuple_
+from sqlmodel import Session, col, select
+
+from app.core.time import utcnow
+from app.db.models import ExternalLibrary, ExternalLibraryTombstone, File, Model
+from app.modules.administration.audit import insert_audited_rows
+
+_BATCH = 500
+
+
+def _missing_source_key(file_row: File, library: ExternalLibrary | None) -> str | None:
+    if library is None:
+        return None
+    root = Path(library.root_path).expanduser().resolve(strict=False)
+    try:
+        return Path(file_row.path).relative_to(root).as_posix()
+    except ValueError:
+        return None
+
+
+def _name_sources(
+    session: Session, files: Iterable[File]
+) -> list[tuple[tuple[int, str], File]]:
+    """Pair each linked file with its library and source key, filling in a lost key."""
+    libraries: dict[int, ExternalLibrary | None] = {}
+    named = []
+    for file_row in files:
+        library_id = file_row.external_library_id
+        if not file_row.is_external or library_id is None:
+            continue
+        source_key = file_row.source_key
+        if not source_key:
+            if library_id not in libraries:
+                libraries[library_id] = session.get(ExternalLibrary, library_id)
+            source_key = _missing_source_key(file_row, libraries[library_id])
+            if source_key is None:
+                continue
+            file_row.source_key = source_key
+            session.add(file_row)
+        named.append(((library_id, source_key), file_row))
+    return named
+
+
+def record_source_tombstones(
+    session: Session, files: Iterable[File], reason: str
+) -> None:
+    """Persist user intent so discovery cannot immediately resurrect a source.
+
+    A source named by several files is written once for each, in order, so the
+    audit log keeps every checksum and the last one stands.
+    """
+    remaining = _name_sources(session, files)
+    while remaining:
+        current: dict[tuple[int, str], File] = {}
+        repeated = []
+        for source, file_row in remaining:
+            if source in current:
+                repeated.append((source, file_row))
+            else:
+                current[source] = file_row
+        for batch in batched(current.items(), _BATCH, strict=False):
+            _write_tombstones(session, dict(batch), reason[:32])
+        remaining = repeated
+
+
+def _write_tombstones(
+    session: Session, files: Mapping[tuple[int, str], File], reason: str
+) -> None:
+    known = {
+        (row.library_id, row.source_key): row
+        for row in session.exec(
+            select(ExternalLibraryTombstone).where(
+                tuple_(
+                    col(ExternalLibraryTombstone.library_id),
+                    col(ExternalLibraryTombstone.source_key),
+                ).in_(files)
+            )
+        )
+    }
+    added: dict[int, list[ExternalLibraryTombstone]] = {}
+    for source, file_row in files.items():
+        tombstone = known.get(source)
+        if tombstone is None:
+            library_id, source_key = source
+            tombstone = ExternalLibraryTombstone(
+                library_id=library_id, source_key=source_key
+            )
+            added.setdefault(library_id, []).append(tombstone)
+        else:
+            session.add(tombstone)
+        tombstone.sha256 = file_row.sha256
+        tombstone.reason = reason
+        tombstone.cleared_at = None
+    for rows in added.values():
+        insert_audited_rows(
+            session, rows, ExternalLibraryTombstone.source_key, log_identity=True
+        )
+
+
+def record_model_tombstones(session: Session, models: Iterable[Model]) -> None:
+    ids = [model.id for model in models if model.id is not None]
+    for batch in batched(ids, _BATCH, strict=False):
+        position = {model_id: index for index, model_id in enumerate(batch)}
+        files = session.exec(
+            select(File).where(
+                col(File.model_id).in_(batch),
+                col(File.external_library_id).is_not(None),
+            )
+        ).all()
+        record_source_tombstones(
+            session,
+            sorted(files, key=lambda row: (position[row.model_id], row.version)),
+            "model_trashed",
+        )
+
+
+def clear_model_tombstones(session: Session, models: Iterable[Model]) -> None:
+    now = utcnow()
+    for tombstone in session.exec(
+        select(ExternalLibraryTombstone)
+        .join(
+            File,
+            and_(
+                col(File.external_library_id) == ExternalLibraryTombstone.library_id,
+                col(File.source_key) == ExternalLibraryTombstone.source_key,
+            ),
+        )
+        .where(col(File.model_id).in_([model.id for model in models]))
+    ):
+        if tombstone.cleared_at is None:
+            tombstone.cleared_at = now
+            session.add(tombstone)
+
+
+def clear_file_tombstone(session: Session, file_row: File) -> None:
+    if file_row.external_library_id is None or not file_row.source_key:
+        return
+    tombstone = session.exec(
+        select(ExternalLibraryTombstone).where(
+            ExternalLibraryTombstone.library_id == file_row.external_library_id,
+            ExternalLibraryTombstone.source_key == file_row.source_key,
+            ExternalLibraryTombstone.cleared_at == None,  # noqa: E711
+        )
+    ).first()
+    if tombstone is not None:
+        tombstone.cleared_at = utcnow()
+        session.add(tombstone)

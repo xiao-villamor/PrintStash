@@ -5,8 +5,7 @@ from __future__ import annotations
 from typing import List, Literal, Optional
 
 from sqlalchemy import func
-from sqlalchemy.orm import lazyload
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db.models import (
     Model,
@@ -21,7 +20,7 @@ from app.schemas.models import (
 
 from .access import accessible_live_model_ids_stmt
 from .filters import _filtered_stmt, filtered_with_rank
-from .projections import _hydrate_list_rows, collection_name_for
+from .projections import collection_name_for, hydrate_list_rows, lazy_model_tags
 
 
 def read_items_by_ids(
@@ -34,17 +33,17 @@ def read_items_by_ids(
         return []
     rows = session.exec(
         select(Model)
-        .options(lazyload(Model.tags))
+        .options(lazy_model_tags())
         .where(
-            Model.id.in_(model_ids),
-            Model.id.in_(
+            col(Model.id).in_(model_ids),
+            col(Model.id).in_(
                 accessible_live_model_ids_stmt(session, user).where(
-                    Model.id.in_(model_ids)
+                    col(Model.id).in_(model_ids)
                 )
             ),
         )
     ).all()
-    return _hydrate_list_rows(session, user, list(rows))
+    return hydrate_list_rows(session, user, list(rows))
 
 
 def list_items(
@@ -84,13 +83,13 @@ def list_items(
     # updated_at (e.g. a batch ZIP import) sort non-deterministically, so
     # pagination can repeat or skip rows across page boundaries.
     stmt = (
-        stmt.options(lazyload(Model.tags))
-        .order_by(Model.updated_at.desc(), Model.id.desc())  # type: ignore[attr-defined]
+        stmt.options(lazy_model_tags())
+        .order_by(col(Model.updated_at).desc(), col(Model.id).desc())
         .offset(offset)
         .limit(limit)
     )
     rows = session.exec(stmt).all()
-    return _hydrate_list_rows(session, user, list(rows))
+    return hydrate_list_rows(session, user, list(rows))
 
 
 def outliner_items(
@@ -103,7 +102,7 @@ def outliner_items(
     """Minimal desktop outliner rows; no Artifact/Metadata/print hydration."""
     rows = session.exec(
         _filtered_stmt(session, user, filters)
-        .order_by(func.lower(Model.name).asc(), Model.id.asc())  # type: ignore[attr-defined]
+        .order_by(func.lower(Model.name).asc(), col(Model.id).asc())
         .limit(limit)
     ).all()
     labels = collection_tree.collection_labels(

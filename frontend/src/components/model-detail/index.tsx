@@ -1,11 +1,9 @@
 "use client";
 
+import { PrintInsights } from "@/components/print-insights";
 import { useQueryClient } from "@tanstack/react-query";
-import { refreshLibraryMetadata } from "@/features/library/metadata";
-import { useTaxonomyCommands } from "@/features/library/taxonomy";
-
-import { captureEditingBase } from "@/lib/api/editing";
-
+import { libraryWrite } from "@/lib/library-changes";
+import { useModelEdit } from "./use-model-edit";
 import { useQuery } from "@tanstack/react-query";
 import {
   useModelDetail,
@@ -14,11 +12,18 @@ import {
   type PublishModel,
 } from "@/features/library/model-detail";
 import { useLibraryStar } from "@/features/library/mutations";
-import { ApiError } from "@/lib/errors";
-import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-import { Modal } from "@/components/ui/modal";
+import { ApiError, writeFailure } from "@/lib/errors";
+import { ReadFailure } from "@/components/read-failure";
+import { getSessionVersion } from "@/lib/session-transport";
 import { InlineTitleEditor } from "@/components/inline-title-editor";
-import { ModelGeometry, ModelInformation } from "./model-information";
+import { GeometryFacts } from "./geometry-facts";
+import { cn } from "@/lib/utils";
+import { ModelInformation } from "./model-information";
+import { ModelSourceSummary } from "./source-summary";
+import { RelatedProfiles } from "./related-profiles";
+import { useRelatedProfiles } from "./use-related-profiles";
+import { ModelPrintSummary } from "./model-print-summary";
+import { summarizePrintEstimate } from "./print-estimate";
 import { ProjectProfile } from "./project-profile";
 import { useMeshGeometryMeasurement } from "./use-mesh-geometry-facts";
 import { RevisionPicker } from "./revision-picker";
@@ -27,7 +32,6 @@ import "./model-detail.css";
 import { ModelSearchAction } from "@/components/model-search-action";
 
 import { uiText } from "@/lib/locale";
-import { formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 
 import {
@@ -44,16 +48,14 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useLocation } from "@tanstack/react-router";
 import {
-  Check,
-  ChevronDown,
+  Files,
   FileText,
-  Link2,
   Loader2,
   MoreHorizontal,
   Pencil,
+  Share2,
   Star,
   Trash2,
-  Wifi,
 } from "lucide-react";
 
 import type {
@@ -61,46 +63,63 @@ import type {
   ViewerControls,
   ViewerCameraPreset,
   STLPreviewFeedback,
-  ViewerDisplayMode,
 } from "@/components/stl-viewer";
 import { useToolpathSources } from "@/lib/toolpath-preview";
 import type { ViewerMode } from "@/components/model-detail/viewer-toolbar";
-import { SlicerOpenButton } from "@/components/slicer-open-button";
-import {
-  downloadAuthenticatedFile,
-  deleteModel,
-  getAssetUrl,
-  getModel,
-  updateModel,
-} from "@/lib/api";
+import { deleteModel, getAssetUrl } from "@/lib/api";
+import { getBedSize } from "@/lib/bed-size";
 import { usePrinters, useTags } from "@/lib/queries";
 import { readMetadataPreferences } from "@/lib/metadata-preferences";
 import { toast } from "@/lib/toast";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthenticatedAssetUrl } from "@/lib/use-authenticated-asset-url";
 import { useRequireAuth } from "@/lib/use-require-auth";
-import { keyboardOverlayOpen, modalOverlayOpen } from "@/lib/keyboard-commands";
-import { ModelPrinterFileRead, ModelRead, TagRead } from "@/types";
+import {
+  dismissPreviewAction,
+  isTypingTarget,
+  keyboardOverlayOpen,
+  modalOverlayOpen,
+} from "@/lib/keyboard-commands";
+import { ModelPrinterFileRead, ModelRead } from "@/types";
 
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { TabBar } from "@/components/ui/tabs";
 import { AddGcodeRevisionModal } from "./add-revision-modal";
 import { SimilarityQueue } from "@/components/similarity-queue";
-import { DocumentBrowser } from "@/components/document-browser";
+import { SharedDocuments } from "@/components/model-attachments/shared-documents";
+import { ModelAttachments } from "@/components/model-attachments";
 import { FilesTab } from "./files-tab";
-import { ModelMetadataFields, type ModelMetaEditor } from "./model-metadata-fields";
+import { versionName } from "./design-versions/version-format";
+import { useDesignVersionView } from "./design-versions/use-design-version-view";
 import {
-  TABS,
+  VersionActions,
+  VersionComparison,
+  VersionDialogs,
+  VersionFilesNav,
+  VersionHeading,
+  VersionHistory,
+  VersionNotices,
+  VersionSelector,
+} from "./design-versions/version-controls";
+import { ModelEditDialogs } from "./model-edit-dialogs";
+import {
+  getModelDescription,
+  DETAIL_SECTIONS,
+  modelDetailParent,
+  modelDetailSectionLabel,
   TabKey,
   buildPrintSettingRows,
   normalizeRecommendedGcodeFiles,
   plateLabel,
 } from "./presentation";
+import { PrintSectionNav } from "./print-section-nav";
 import { PrintHistorySection } from "./print-history-section";
+import { ProductionCosting } from "./production-costing";
 import { RevisionsTab } from "./revisions-tab";
+import { RevisionDeliveryActions } from "./revision-delivery-actions";
+import { useRevisionUpdater } from "./use-revision-updater";
 import { SendToButtons } from "./send-to-buttons";
 import { ShareDialog } from "./share-dialog";
 import { SettingsTab } from "./settings-tab";
@@ -108,28 +127,25 @@ import { SourceTab } from "./source-tab";
 import { useContentReveal } from "@/lib/use-content-reveal";
 import { DetailTabLoading } from "./tab-loading";
 import { useDerivativeRefresh } from "./use-derivative-refresh";
-import { ViewerToolbar } from "./viewer-toolbar";
+import { ViewerDimensions, ViewerToolbar } from "./viewer-toolbar";
 import { ModelCoverEditor } from "./cover-editor";
-import { PlatePicker } from "./plate-picker";
+import { PlatePicker, UnplacedPlates } from "./plate-picker";
+import { useFileReading } from "@/lib/queries/file-reading";
 import { useFilePlates, useGcodePlates } from "@/lib/queries/file-plates";
 import { matchSlicedPlate } from "./plate-mapping";
+import { preloadMeshPreview, STLViewer } from "@/components/stl-viewer-preload";
 import { Localized } from "@/components/ui/localized";
-import { ModelTagsDialog } from "@/components/model-tags-dialog";
-
-const STLViewer = lazy(() =>
-  import("@/components/stl-viewer").then((m) => ({ default: m.STLViewer })),
-);
+import { usePersisted } from "@/lib/use-persisted";
 
 const GcodePreview = lazy(() =>
   import("./gcode-preview").then((m) => ({ default: m.GcodePreview })),
 );
-
 const compareBackLabel = {
   files: "Back to files",
   settings: "Back to print settings",
 } as const;
 
-const ViewerFallback = <Loader2 className="h-8 w-8 animate-spin text-on-surface-variant" />;
+const ViewerFallback = <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />;
 
 // The resizable sidebar publishes its width as a custom property so the
 // `md:[width:var(--detail-sidebar-width)]` class can pick it up on desktop only.
@@ -141,14 +157,8 @@ declare module "react" {
   }
 }
 
-/** A printer's usable bed footprint in millimetres. */
-interface BedSize {
-  x: number;
-  y: number;
-}
-
 const DETAIL_SIDEBAR_STORAGE_KEY = "ps-model-detail-inspector-preferred-width";
-const DETAIL_PRIMARY_TABS = new Set<TabKey>(["overview", "revisions", "files"]);
+const DETAIL_PRIMARY_TABS = ["overview", "files", "documentation", "revisions", "history"] as const;
 const DETAIL_SIDEBAR_MIN_WIDTH = 400;
 const DETAIL_SIDEBAR_MAX_WIDTH = 1100;
 
@@ -164,25 +174,6 @@ function clampDetailSidebarWidth(width: number, availableWidth?: number): number
   );
 }
 
-function getBedSize(printerModel: string | null | undefined): BedSize | null {
-  if (!printerModel) return null;
-  const m = printerModel.toLowerCase();
-  if (m.includes("a1 mini") || (m.includes("bambu") && m.includes("mini")))
-    return { x: 180, y: 180 };
-  if (m.includes("bambu") || m.includes("x1") || m.includes("p1s") || m.includes("a1"))
-    return { x: 256, y: 256 };
-  if (m.includes("prusa") && m.includes("mini")) return { x: 180, y: 180 };
-  if (m.includes("prusa") || m.includes("mk3") || m.includes("mk4")) return { x: 250, y: 210 };
-  if (m.includes("voron") || m.includes("v2.4")) {
-    if (m.includes("350")) return { x: 350, y: 350 };
-    if (m.includes("300")) return { x: 300, y: 300 };
-    return null;
-  }
-  if (m.includes("cr-10") || m.includes("cr10")) return { x: 300, y: 300 };
-  if (m.includes("ender") || m.includes("k1")) return { x: 220, y: 220 };
-  return null;
-}
-
 export function ModelDetail({ model: initialModel }: { model: ModelRead }) {
   const resource = useModelDetail(initialModel.id, initialModel);
   const denied =
@@ -193,7 +184,8 @@ export function ModelDetail({ model: initialModel }: { model: ModelRead }) {
       key={resource.data.id}
       model={resource.data}
       setModel={resource.publish}
-      readError={resource.isError}
+      readError={resource.error}
+      readRetrying={resource.isFetching}
       retryRead={() => void resource.refetch()}
     />
   );
@@ -203,11 +195,13 @@ function ModelDetailPresentation({
   model,
   setModel,
   readError,
+  readRetrying,
   retryRead,
 }: {
   model: ModelRead;
   setModel: PublishModel;
-  readError: boolean;
+  readError: Error | null;
+  readRetrying: boolean;
   retryRead: () => void;
 }) {
   useUiLocale();
@@ -217,56 +211,48 @@ function ModelDetailPresentation({
   const auth = useRequireAuth();
   const { user } = useAuth();
   const [deleting, setDeleting] = useState(false);
-  const [editMode, setEditMode] = useState<"details" | "name" | null>(null);
-  const editing = editMode === "details";
-  const renaming = editMode === "name";
-  const editLifetime = useRef(0);
-  useEffect(
-    () => () => {
-      editLifetime.current += 1;
-    },
-    [],
-  );
-  const [editBase, setEditBase] = useState(() => captureEditingBase(model));
-  const [editProblem, setEditProblem] = useState<"conflict" | "unconfirmed" | null>(null);
-  const reviewPublication = useRef<typeof setModel | null>(null);
-  const [reviewedModel, setReviewedModel] = useState<ModelRead | null>(null);
-  const [reviewing, setReviewing] = useState(false);
-  const [coverOpen, setCoverOpen] = useState(false);
+  const { data: tags = [] } = useTags();
+  const editor = useModelEdit(model, setModel, tags, auth, !!user?.is_superuser);
+  const {
+    canEditModel,
+    saving,
+    editProblem,
+    enterEdit,
+    cancelEdit,
+    // A property action can be retried against a newer version. Only send the
+    // field the user saw, so an unrelated change survives the retry.
+    saveEdit,
+    editName,
+    setEditName,
+    review,
+    // The drawer's Cover button saves immediately, outside Save changes. A cover
+    // written against the drawer's own base, whose receipt is that one write, is
+    // this draft's change, so the draft moves past it. A cover written over a
+    // foreign edit, or a receipt read after another write committed, leaves the
+    // base stale so Save changes still reports that edit instead of overwriting it.
+    cover,
+    tagDeletion,
+  } = editor;
+  const reviewedModel = review.latest;
+  const renaming = editor.open && editor.mode === "name";
   const [shareOpen, setShareOpen] = useState(false);
-  const [tagDialogOpen, setTagDialogOpen] = useState(false);
-  const [tagDialogSession, setTagDialogSession] = useState(0);
-  const [saving, setSaving] = useState(false);
   const star = useLibraryStar();
   const starBusy = star.isPending;
-  const [editName, setEditName] = useState(model.name);
-  const nameInput = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (editing) {
-      nameInput.current?.focus();
-      nameInput.current?.select();
-    }
-  }, [editing]);
-  const [editDescription, setEditDescription] = useState(model.description || "");
-  const [editSourceUrl, setEditSourceUrl] = useState(model.source_url || "");
-  const [editCollection, setEditCollection] = useState(model.collection || "");
-  const [editCollectionLabel, setEditCollectionLabel] = useState(model.collection_label);
-  const [editTags, setEditTags] = useState<string[]>([...model.tags]);
-  const [catOpen, setCatOpen] = useState(false);
-  const [tagInput, setTagInput] = useState("");
-  const { data: tags = [] } = useTags();
   // Read once at mount; the panel that edits these lives on another route, so
   // there is nothing to re-sync while this view is open.
   const [metadataPreferences] = useState(readMetadataPreferences);
   const [addRevisionOpen, setAddRevisionOpen] = useState(false);
-  const requestedTab = TABS.find((tab) => tab.key === searchParams.get("tab"))?.key ?? "overview";
+  const requestedTab = DETAIL_SECTIONS.find((tab) => tab === searchParams.get("tab")) ?? "overview";
   const tabIntent = useRef(requestedTab);
   function selectTab(tab: TabKey) {
     // A click back to the visible tab must still supersede a pending navigation.
     if (tab === activeTab && tabIntent.current === tab) return;
     tabIntent.current = tab;
-    if (tab !== "revisions") setCompareOrigin(null);
-    if (tab !== "history") setHistoryDraft(null);
+    if (tab !== "revisions" && tab !== "files") setCompareOrigin(null);
+    if (tab !== "history") {
+      setHistoryDraft(null);
+      setHistoryRevisionId(null);
+    }
     const params = new URLSearchParams(searchParams);
     params.set("tab", tab);
     router.replace(`/models/${model.id}?${params}`, {
@@ -274,7 +260,6 @@ function ModelDetailPresentation({
       state: location.state,
     });
   }
-  const [displayMode, setDisplayMode] = useState<ViewerDisplayMode>("solid");
   const detailLayout = useRef<HTMLDivElement>(null);
   const [detailLayoutWidth, setDetailLayoutWidth] = useState(() =>
     isBrowser() ? window.innerWidth - 93 : 1827,
@@ -290,7 +275,7 @@ function ModelDetailPresentation({
     },
   );
   const detailSidebarWidth = clampDetailSidebarWidth(
-    preferredDetailSidebarWidth ?? Math.min(1000, detailLayoutWidth * 0.45),
+    preferredDetailSidebarWidth ?? 490,
     detailLayoutWidth,
   );
   function setDetailSidebarWidth(width: number | ((current: number) => number)) {
@@ -318,7 +303,7 @@ function ModelDetailPresentation({
       setPreviewExpanded((expanded) => !expanded);
       if (event.target instanceof HTMLElement && event.target.closest(".model-detail-inspector")) {
         requestAnimationFrame(() =>
-          detailLayout.current?.querySelector<HTMLButtonElement>("[data-preview-expand]")?.focus(),
+          detailLayout.current?.querySelector<HTMLElement>("[data-preview-controls]")?.focus(),
         );
       }
     }
@@ -326,15 +311,28 @@ function ModelDetailPresentation({
     return () => window.removeEventListener("keydown", toggleDetails);
   }, []);
   useEffect(() => {
-    if (!previewExpanded) return;
     function collapse(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.defaultPrevented || keyboardOverlayOpen()) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        isTypingTarget(event.target) ||
+        keyboardOverlayOpen()
+      )
+        return;
+      if (dismissPreviewAction(detailLayout.current)) {
+        event.preventDefault();
+        return;
+      }
+      if (!previewExpanded) return;
       event.preventDefault();
       setPreviewExpanded(false);
-      detailLayout.current?.querySelector<HTMLButtonElement>("[data-preview-expand]")?.focus();
+      detailLayout.current?.querySelector<HTMLElement>("[data-preview-controls]")?.focus();
     }
-    window.addEventListener("keydown", collapse, true);
-    return () => window.removeEventListener("keydown", collapse, true);
+    // Let preview controls consume Escape before the page-level Back shortcut.
+    document.addEventListener("keydown", collapse);
+    return () => document.removeEventListener("keydown", collapse);
   }, [previewExpanded]);
   // The plate chosen for one 3MF; another mesh file shows its whole build.
   const [inspectedSlicedPlate, setInspectedSlicedPlate] = useState<{
@@ -352,9 +350,10 @@ function ModelDetailPresentation({
   const compareFocus = useRef<TabKey | null>(null);
   function openComparison(origin: keyof typeof compareBackLabel) {
     setCompareOrigin(origin);
-    selectTab("revisions");
+    if (origin === "settings") selectTab("revisions");
   }
-  const [deliveryMode, setDeliveryMode] = useState<"send" | "queue">("send");
+  const [historyRevisionId, setHistoryRevisionId] = useState<number | null>(null);
+  const [sentModelId, setSentModelId] = useState<number | null>(null);
   const [historyDraft, setHistoryDraft] = useState<{
     fileId: number;
     state: "completed" | "failed";
@@ -367,10 +366,7 @@ function ModelDetailPresentation({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsOpener = useRef<HTMLElement | null>(null);
-  const { createTag, deleteTag } = useTaxonomyCommands();
-  const metadataClient = useQueryClient();
-  const [deleteTagTarget, setDeleteTagTarget] = useState<TagRead | null>(null);
-  const [deleteTagBusy, setDeleteTagBusy] = useState(false);
+  const client = useQueryClient();
   const [requestedViewerMode, setViewerMode] = useState<ViewerMode>("model");
   const [cameraPreset, setCameraPreset] = useState<ViewerCameraPreset | null>("isometric");
   const clearCameraPreset = useCallback(() => setCameraPreset(null), [setCameraPreset]);
@@ -389,17 +385,6 @@ function ModelDetailPresentation({
     toolpathControls.current = controls;
     setToolpathReady(controls !== null);
   }, []);
-  const canEditModel = model.effective_role === "edit" || model.effective_role === "admin";
-  useEffect(() => {
-    if (!canEditModel) editLifetime.current += 1;
-  }, [canEditModel]);
-  if (!canEditModel && editMode !== null) {
-    setEditMode(null);
-    setEditProblem(null);
-    setReviewedModel(null);
-    setSaving(false);
-    setReviewing(false);
-  }
   const canViewPrinters = !!user?.is_superuser;
   const printers = usePrinters({ enabled: canViewPrinters });
   const printerless = printers.isSuccess && printers.data.length === 0;
@@ -415,87 +400,35 @@ function ModelDetailPresentation({
   const printJobs = canViewPrinters ? (printJobQuery.data ?? []) : [];
   const activeTab =
     (!canViewPrinters && requestedTab === "history") ||
-    (!canEditModel && requestedTab === "similar")
+    (!canEditModel && requestedTab === "similar") ||
+    (!auth.isAuthenticated && requestedTab === "documentation")
       ? "overview"
       : requestedTab;
+  const activePrimary = modelDetailParent(activeTab);
+  const versionView = useDesignVersionView(
+    model,
+    canEditModel && auth.isAuthenticated,
+    (tab) => (tabIntent.current = tab),
+    () => auth.showAuthRequiredToast(),
+  );
   useLayoutEffect(() => {
-    if (compareFocus.current === activeTab) {
-      detailLayout.current?.querySelector<HTMLButtonElement>("[data-compare-origin]")?.focus();
-    }
+    if (compareFocus.current !== activeTab) return;
+    detailLayout.current?.querySelector<HTMLButtonElement>("[data-compare-origin]")?.focus();
     compareFocus.current = null;
-  }, [activeTab]);
+  }, [activeTab, compareOrigin]);
   const detailTabBody = useContentReveal(activeTab, { scroll: "parent" });
   const detailTabPanel = useRef<HTMLDivElement>(null);
-  const focusRevisionFromOverview = useRef(false);
+  const focusSection = useRef(false);
   useLayoutEffect(() => {
-    if (!focusRevisionFromOverview.current) return;
-    focusRevisionFromOverview.current = false;
-    if (activeTab === "revisions") detailTabPanel.current?.focus({ preventScroll: true });
+    if (!focusSection.current) return;
+    focusSection.current = false;
+    detailTabPanel.current?.focus({ preventScroll: true });
   }, [activeTab]);
-  const visibleTabs = useMemo(
-    () =>
-      TABS.filter(
-        (tab) =>
-          (tab.key !== "history" || canViewPrinters) && (tab.key !== "similar" || canEditModel),
-      ),
-    [canViewPrinters, canEditModel],
-  );
 
-  const [moreTabsOpen, setMoreTabsOpen] = useState(false);
-  const moreTabsButton = useRef<HTMLButtonElement>(null);
-  const [overflowKeys, setOverflowKeys] = useState<string[]>([]);
-  const tabsRow = useRef<HTMLDivElement>(null);
-  const measuredTabs = useRef<HTMLDivElement>(null);
-  const measuredMore = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const row = tabsRow.current;
-    const measurements = measuredTabs.current;
-    const more = measuredMore.current;
-    if (!row || !measurements || !more) return;
-    const fit = () => {
-      const available = row.clientWidth;
-      if (measurements.getBoundingClientRect().width <= available) {
-        setOverflowKeys((current) => (current.length === 0 ? current : []));
-        setMoreTabsOpen(false);
-        return;
-      }
-      const gap = Number.parseFloat(getComputedStyle(measurements).columnGap);
-      const widths = new Map(
-        Array.from(measurements.children, (element) => [
-          element.getAttribute("data-measured-tab"),
-          element.getBoundingClientRect().width,
-        ]),
-      );
-      let remaining =
-        available -
-        more.getBoundingClientRect().width -
-        Number.parseFloat(getComputedStyle(row).columnGap);
-      for (const tab of visibleTabs) {
-        if (DETAIL_PRIMARY_TABS.has(tab.key)) remaining -= (widths.get(tab.key) ?? 0) + gap;
-      }
-      const secondary = visibleTabs.filter((tab) => !DETAIL_PRIMARY_TABS.has(tab.key));
-      const visibleCount = secondary.findIndex((tab) => {
-        remaining -= (widths.get(tab.key) ?? 0) + gap;
-        return remaining < 0;
-      });
-      const next = secondary
-        .slice(visibleCount < 0 ? secondary.length : visibleCount)
-        .map((tab) => tab.key);
-      setOverflowKeys((current) =>
-        current.length === next.length && current.every((key, index) => key === next[index])
-          ? current
-          : next,
-      );
-    };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(row);
-    observer.observe(measurements);
-    observer.observe(more);
-    return () => observer.disconnect();
-  }, [previewExpanded, visibleTabs]);
-  const overflowTabs = visibleTabs.filter((tab) => overflowKeys.includes(tab.key));
-  const selectedOverflowTab = overflowTabs.find((tab) => tab.key === activeTab);
+  function openSection(tab: TabKey) {
+    if (tab !== activeTab) focusSection.current = true;
+    selectTab(tab);
+  }
 
   // Thumbnails and metadata arrive after upload, derived in the background.
   useDerivativeRefresh(model.id);
@@ -509,18 +442,15 @@ function ModelDetailPresentation({
     try {
       await star.mutateAsync({ kind: "model", id: model.id, starred: !model.starred });
     } catch (error) {
-      if (session === getSessionVersion()) toast.error(error);
+      if (session === getSessionVersion()) toast.error(writeFailure(error));
     }
   }
 
-  useEffect(() => {
-    try {
-      if (preferredDetailSidebarWidth === null) localStorage.removeItem(DETAIL_SIDEBAR_STORAGE_KEY);
-      else localStorage.setItem(DETAIL_SIDEBAR_STORAGE_KEY, String(preferredDetailSidebarWidth));
-    } catch {
-      /* Storage can be unavailable in hardened browser contexts. */
-    }
-  }, [preferredDetailSidebarWidth]);
+  usePersisted(
+    "local",
+    DETAIL_SIDEBAR_STORAGE_KEY,
+    preferredDetailSidebarWidth === null ? null : String(preferredDetailSidebarWidth),
+  );
 
   useEffect(() => {
     const element = detailLayout.current;
@@ -559,36 +489,17 @@ function ModelDetailPresentation({
   async function doDelete() {
     setDeleting(true);
     try {
-      const deletionSession = getSessionVersion();
-      await deleteModel(model.id);
-      refreshLibraryMetadata(metadataClient, deletionSession);
+      await libraryWrite(client, { kind: "membership", gone: model.id }, () =>
+        deleteModel(model.id),
+      );
       toast.success(uiText("Model deleted"));
       // Return to the folder the model lived in, not the root — deleting one
       // model shouldn't kick the user out of the collection they were browsing.
       router.push(model.collection ? `/?c=${encodeURIComponent(model.collection)}` : "/");
     } catch (e) {
-      toast.error(e);
+      toast.error(writeFailure(e));
       setDeleting(false);
     }
-  }
-
-  function enterEdit(mode: "details" | "name" = "details") {
-    if (saving || mode === editMode) return;
-    editLifetime.current += 1;
-    setEditBase(captureEditingBase(model));
-    setEditProblem(null);
-    setReviewedModel(null);
-    setReviewing(false);
-    setSaving(false);
-    setEditName(model.name);
-    setEditDescription(model.description || "");
-    setEditSourceUrl(model.source_url || "");
-    setEditCollection(model.collection || "");
-    setEditCollectionLabel(model.collection_label);
-    setEditTags([...model.tags]);
-    setTagInput("");
-    setCatOpen(false);
-    setEditMode(mode);
   }
 
   useEffect(() => {
@@ -605,7 +516,7 @@ function ModelDetailPresentation({
         keyboardOverlayOpen() ||
         !auth.isAuthenticated ||
         !canEditModel ||
-        editMode ||
+        editor.open ||
         saving ||
         (event.target instanceof HTMLElement &&
           event.target.closest('input, textarea, select, [contenteditable="true"]'))
@@ -618,171 +529,10 @@ function ModelDetailPresentation({
     return () => window.removeEventListener("keydown", rename, true);
   });
 
-  function cancelEdit() {
-    editLifetime.current += 1;
-    setSaving(false);
-    setReviewing(false);
-    setEditProblem(null);
-    setReviewedModel(null);
-    setEditMode(null);
-  }
-
-  async function saveEdit(version = editBase) {
-    if (!editName.trim() || saving || !canEditModel || reviewedModel?.effective_role === "view")
-      return;
-    const session = getSessionVersion();
-    const lifetime = editLifetime.current;
-    const isCurrent = () => session === getSessionVersion() && lifetime === editLifetime.current;
-    setSaving(true);
-    try {
-      const updated = await updateModel(
-        model.id,
-        renaming
-          ? { name: editName.trim() }
-          : {
-              name: editName.trim() || undefined,
-              description: editDescription.trim() || null,
-              source_url: editSourceUrl.trim() || null,
-              collection: editCollection,
-              tags: editTags,
-            },
-        version,
-      );
-      requireSessionVersion(session);
-      if (!isCurrent() || !(await setModel(updated)) || !isCurrent()) return;
-      setEditProblem(null);
-      setReviewedModel(null);
-      setEditMode(null);
-      toast.success(uiText("Model updated"));
-    } catch (e) {
-      if (!isCurrent()) return;
-      if (e instanceof ApiError && e.status === 412) {
-        setEditProblem("conflict");
-        setReviewedModel(null);
-      } else if (
-        !(e instanceof ApiError) ||
-        e.status === 0 ||
-        e.status === 408 ||
-        e.status >= 500
-      ) {
-        setEditProblem("unconfirmed");
-        setReviewedModel(null);
-      } else toast.error(e);
-    } finally {
-      if (isCurrent()) setSaving(false);
-    }
-  }
-
-  async function reviewLatest() {
-    const session = getSessionVersion();
-    const lifetime = editLifetime.current;
-    const isCurrent = () => session === getSessionVersion() && lifetime === editLifetime.current;
-    setReviewing(true);
-    try {
-      reviewPublication.current = setModel;
-      const latest = await getModel(model.id);
-      requireSessionVersion(session);
-      if (isCurrent()) setReviewedModel(latest);
-    } catch (error) {
-      if (isCurrent()) toast.error(error);
-    } finally {
-      if (isCurrent()) setReviewing(false);
-    }
-  }
-
-  async function useReviewedVersion() {
-    const lifetime = editLifetime.current;
-    if (
-      !reviewedModel ||
-      !reviewPublication.current ||
-      !(await reviewPublication.current(reviewedModel)) ||
-      lifetime !== editLifetime.current
-    )
-      return;
-    setEditBase(captureEditingBase(reviewedModel));
-    setEditName(reviewedModel.name);
-    setEditDescription(reviewedModel.description ?? "");
-    setEditSourceUrl(reviewedModel.source_url ?? "");
-    setEditCollection(reviewedModel.collection ?? "");
-    setEditCollectionLabel(reviewedModel.collection_label);
-    setEditTags([...reviewedModel.tags]);
-    setEditProblem(null);
-    setReviewedModel(null);
-  }
-
-  function editToggleTag(name: string) {
-    const lower = name.toLowerCase();
-    setEditTags((p) =>
-      p.map((n) => n.toLowerCase()).includes(lower)
-        ? p.filter((s) => s.toLowerCase() !== lower)
-        : [...p, name],
-    );
-  }
-
-  async function editCreateTag(name: string) {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    const existing = tags.find((t) => t.name.toLowerCase() === trimmed.toLowerCase());
-    if (existing) {
-      if (!editTags.map((n) => n.toLowerCase()).includes(existing.name.toLowerCase())) {
-        editToggleTag(existing.name);
-      }
-      return;
-    }
-    try {
-      const t = await createTag({ name: trimmed });
-      // createTag invalidates the query cache, so useTags() refetches the new
-      // tag automatically; we just select it here.
-      setEditTags((p) => [...p, t.name]);
-    } catch {
-      /* ignored */
-    }
-  }
-
-  // Delete a tag globally (not just unassign it from this model). Lives here
-  // now that the Catalog page is gone; deleteTag invalidates the query cache,
-  // so useTags() refetches the list automatically.
-  async function editDeleteTag(tag: TagRead) {
-    if (!auth.isAuthenticated) {
-      auth.showAuthRequiredToast();
-      return;
-    }
-    setDeleteTagTarget(tag);
-  }
-
-  async function confirmDeleteTag() {
-    if (!deleteTagTarget) return;
-    const tag = deleteTagTarget;
-    setDeleteTagBusy(true);
-    try {
-      await deleteTag(tag.id);
-      setEditTags((p) => p.filter((n) => n.toLowerCase() !== tag.name.toLowerCase()));
-      toast.success(uiText('Tag "{value1}" deleted', { value1: String(tag.name) }));
-    } catch (e) {
-      toast.error(e);
-    } finally {
-      setDeleteTagBusy(false);
-      setDeleteTagTarget(null);
-    }
-  }
-
-  const editFilteredTags = useMemo(() => {
-    const q = tagInput.toLowerCase().trim();
-    const selectedNames = editTags.map((n) => n.toLowerCase());
-    return tags.filter(
-      (t) =>
-        !selectedNames.includes(t.name.toLowerCase()) &&
-        (q === "" || t.name.toLowerCase().includes(q)),
-    );
-  }, [tags, tagInput, editTags]);
-
-  const editCanCreate =
-    tagInput.trim().length > 0 &&
-    !tags.find((t) => t.name.toLowerCase() === tagInput.trim().toLowerCase());
-
   const sortedFiles = useMemo(
-    () => normalizeRecommendedGcodeFiles([...model.files].sort((a, b) => a.version - b.version)),
-    [model.files],
+    () =>
+      normalizeRecommendedGcodeFiles([...versionView.files].sort((a, b) => a.version - b.version)),
+    [versionView.files],
   );
   const gcodeFiles = useMemo(
     () => sortedFiles.filter((f) => f.file_type === "gcode"),
@@ -792,21 +542,24 @@ function ModelDetailPresentation({
     () => sortedFiles.filter((f) => f.file_type !== "gcode"),
     [sortedFiles],
   );
-  const tabItems = visibleTabs.map((tab) => {
+  const tabItems = DETAIL_PRIMARY_TABS.filter(
+    (tab) =>
+      (tab !== "history" || canViewPrinters) && (tab !== "documentation" || auth.isAuthenticated),
+  ).map((key) => {
     const count =
-      tab.key === "revisions"
-        ? gcodeFiles.length
-        : tab.key === "files"
-          ? sourceFiles.length
-          : tab.key === "history"
+      key === "files"
+        ? sourceFiles.length
+        : key === "revisions"
+          ? gcodeFiles.length
+          : key === "history"
             ? printJobs.length
             : 0;
     return {
-      key: tab.key,
+      key,
       label: (
         <>
-          {tab.label}
-          {count > 0 && <span className="model-detail-tab-count">{count}</span>}
+          {modelDetailSectionLabel(key)}
+          {count > 0 && <span className="model-detail-tab-count"> {count}</span>}
         </>
       ),
     };
@@ -817,11 +570,9 @@ function ModelDetailPresentation({
     gcodeFiles,
     revisionSelection?.modelId === model.id ? revisionSelection.fileId : null,
   );
-  const latestFile = inspectedGcode ?? sortedFiles[sortedFiles.length - 1];
-  const meta = latestFile?.metadata;
-  const printSettingRows = buildPrintSettingRows(meta, metadataPreferences);
+  const overviewRevision = recommendedGcode ?? inspectedGcode;
   const requestedArtifact = Number(searchParams.get("artifact"));
-  const meshCandidates = model.files.filter(
+  const meshCandidates = versionView.files.filter(
     (f) =>
       f.sliced_geometry !== "gcode_only" &&
       (f.file_type === "stl" ||
@@ -838,12 +589,20 @@ function ModelDetailPresentation({
     meshCandidates.find((file) => file.id === requestedArtifact) ?? meshCandidates[0];
   const geometryMeasurement = useMeshGeometryMeasurement(meshFile ?? null);
   const hasGcode = gcodeFiles.length > 0;
+  const sliceableFile = sourceFiles.find((file) => ["stl", "3mf", "obj"].includes(file.file_type));
   const { sources: toolpathFiles, availability: toolpathAvailability } =
     useToolpathSources(sortedFiles);
   const hasToolpathPreview = toolpathAvailability === "available";
   const gcodeOnly =
     !meshFile && toolpathFiles.some((file) => file.sliced_geometry === "gcode_only");
   const viewerMode = gcodeOnly ? "gcode" : hasToolpathPreview ? requestedViewerMode : "model";
+  // Start the viewer's code and its compact mesh together, not one after the other.
+  const previewMesh = viewerMode === "model" ? (meshFile ?? null) : null;
+  const previewMeshId = previewMesh?.id ?? null;
+  const compactMesh = previewMesh?.viewer_mesh_url ?? null;
+  useEffect(() => {
+    if (previewMeshId !== null) preloadMeshPreview(compactMesh);
+  }, [previewMeshId, compactMesh]);
   const previewSourceId =
     toolpathSource?.modelId === model.id &&
     toolpathSource.revisionId === (inspectedGcode?.id ?? null)
@@ -851,6 +610,7 @@ function ModelDetailPresentation({
       : inspectedGcode?.id;
   const previewSource =
     toolpathFiles.find((file) => file.id === previewSourceId) ?? inspectedGcode ?? toolpathFiles[0];
+  const previewFile = viewerMode === "gcode" ? previewSource : meshFile;
   function selectToolpathSource(fileId: number) {
     const file = sortedFiles.find((source) => source.id === fileId);
     if (file?.file_type === "gcode") {
@@ -860,9 +620,24 @@ function ModelDetailPresentation({
       setToolpathSource({ modelId: model.id, revisionId: inspectedGcode?.id ?? null, fileId });
     }
   }
+  const previewRevision = gcodeFiles.find((file) => file.id === previewSource?.id);
+  const toolpathPlate =
+    inspectedSlicedPlate?.fileId === previewSource?.id ? inspectedSlicedPlate : null;
+  const toolpathLabel = [
+    previewRevision &&
+      uiText("Rev {value1}", {
+        value1: String(previewRevision.gcode_revision_number ?? previewRevision.version),
+      }),
+    toolpathPlate &&
+      uiText("Plate {value1}", { value1: String(toolpathPlate.number).padStart(2, "0") }),
+    previewSource?.original_filename,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const filePlates = useFilePlates(model.id, meshFile?.file_type === "3mf" ? meshFile.id : null);
   // A single plate is the whole build; only a multi-plate project offers a choice.
-  const plates = filePlates !== null && filePlates.plates.length > 1 ? filePlates.plates : [];
+  const projectPlates = filePlates !== null && filePlates.plates.length > 1 ? filePlates : null;
+  const plates = projectPlates?.placement_issue === null ? projectPlates.plates : [];
   // Keep the same row in place until the sliced picker is ready to take over.
   const pickerShown = plates.length > 1 && (viewerMode === "model" || !slicedPlatePickerReady);
   // The viewer's corner controls sit above the plate strip when it is shown.
@@ -874,6 +649,12 @@ function ModelDetailPresentation({
     !inspectedGcode && previewSource?.sliced_geometry === "gcode_only"
       ? previewSource
       : inspectedGcode;
+  const printSettingsFile =
+    slicedMetadataFile ?? sortedFiles.findLast((file) => file.file_type === "resin");
+  const readingSettings = useFileReading(
+    model.id,
+    activeTab === "settings" ? (printSettingsFile?.id ?? null) : null,
+  );
   const slicedEstimates = useGcodePlates(
     model.id,
     slicedMetadataFile?.original_filename.toLowerCase().endsWith(".3mf")
@@ -891,6 +672,29 @@ function ModelDetailPresentation({
       ? inspectedSlicedPlate.number
       : null
     : selectedEstimatePlate;
+  const costingPlate =
+    dispatchPlate === null || !inspectedGcode
+      ? undefined
+      : slicedEstimates?.plate_metadata?.find((entry) => entry.number === dispatchPlate);
+  const summaryEstimates = useGcodePlates(
+    model.id,
+    overviewRevision?.original_filename.toLowerCase().endsWith(".3mf") ? overviewRevision.id : null,
+  );
+  const revisionEstimate =
+    overviewRevision && summarizePrintEstimate(overviewRevision, summaryEstimates);
+  const summaryProfiles = useRelatedProfiles(model.id, activeTab === "overview").data?.items;
+  function inspectRecommended() {
+    if (!overviewRevision) return;
+    setCompareOrigin(null);
+    setRevisionSelection({ modelId: model.id, fileId: overviewRevision.id });
+    openSection("revisions");
+  }
+  const revisionUpdater = useRevisionUpdater(model.id, setModel);
+  function prepareRecommended() {
+    if (!overviewRevision) return;
+    setRevisionSelection({ modelId: model.id, fileId: overviewRevision.id });
+    setSendOpen(true);
+  }
   const thumbUrl = useAuthenticatedAssetUrl(
     !meshFile && !hasToolpathPreview
       ? (model.previews?.large_cover_url ?? model.thumbnail_url)
@@ -913,42 +717,18 @@ function ModelDetailPresentation({
     setAddRevisionOpen(true);
   }
 
-  const modelMetadataEditor: ModelMetaEditor = {
-    collection: editCollection,
-    collectionLabel: editCollectionLabel,
-    setCollection: (path, label) => {
-      setEditCollection(path);
-      setEditCollectionLabel(label);
-    },
-    catOpen,
-    setCatOpen,
-    allowRoot: !!user?.is_superuser,
-    description: editDescription,
-    setDescription: setEditDescription,
-    sourceUrl: editSourceUrl,
-    setSourceUrl: setEditSourceUrl,
-    tagInput,
-    setTagInput,
-    tags: editTags,
-    setTags: setEditTags,
-    toggleTag: editToggleTag,
-    createTag: editCreateTag,
-    deleteTag: editDeleteTag,
-    filteredTags: editFilteredTags,
-    canCreate: editCanCreate,
-  };
+  const logPrint =
+    canViewPrinters && canEditModel && auth.isAuthenticated
+      ? (fileId: number, state: "completed" | "failed") => {
+          setRevisionSelection({ modelId: model.id, fileId });
+          setHistoryRevisionId(fileId);
+          setHistoryDraft({ fileId, state });
+        }
+      : undefined;
 
   return (
     <Localized>
       <div className="model-detail-page flex flex-col h-full">
-        {readError && (
-          <div role="alert" className="border-b border-border bg-muted px-4 py-3 text-sm">
-            <p>{uiText("Couldn’t load this model")}</p>
-            <Button variant="outline" size="sm" onClick={retryRead}>
-              {uiText("Retry")}
-            </Button>
-          </div>
-        )}
         <ConfirmModal
           open={confirmDeleteOpen}
           onClose={() => setConfirmDeleteOpen(false)}
@@ -961,17 +741,17 @@ function ModelDetailPresentation({
           confirmLabel={uiText("Delete")}
         />
         <ConfirmModal
-          open={!!deleteTagTarget}
-          onClose={() => setDeleteTagTarget(null)}
-          onConfirm={confirmDeleteTag}
-          busy={deleteTagBusy}
+          open={!!tagDeletion.target}
+          onClose={tagDeletion.close}
+          onConfirm={tagDeletion.confirm}
+          busy={tagDeletion.busy}
           title={uiText("Delete tag?")}
           description={
-            deleteTagTarget
+            tagDeletion.target
               ? uiText("tags.removeFromModels", {
-                  value1: String(deleteTagTarget.name),
-                  value2: String(deleteTagTarget.model_count),
-                  count: Number(deleteTagTarget.model_count),
+                  value1: String(tagDeletion.target.name),
+                  value2: String(tagDeletion.target.model_count),
+                  count: Number(tagDeletion.target.model_count),
                 })
               : uiText("This tag will be removed from the model.")
           }
@@ -983,18 +763,26 @@ function ModelDetailPresentation({
               gcodeFiles.find((file) => file.is_recommended)?.gcode_revision_number ?? undefined
             }
             modelId={model.id}
+            librarySource={model.library_source}
+            designVersion={
+              versionView.selected
+                ? { id: versionView.selected.id, name: versionName(versionView.selected) }
+                : undefined
+            }
             onClose={() => setAddRevisionOpen(false)}
             onUploaded={async (updated) => {
               if (!(await setModel(updated))) return;
+              versionView.refresh();
               setAddRevisionOpen(false);
               toast.success(uiText("G-code revision added"));
             }}
           />
         )}
-        {coverOpen && canEditModel && auth.isAuthenticated && (
+        <VersionDialogs view={versionView} />
+        {cover.open && canEditModel && auth.isAuthenticated && (
           <ModelCoverEditor
             model={model}
-            publish={setModel}
+            publish={cover.publish}
             capture={
               viewerReady && viewerMode === "model" && meshFile
                 ? async () => {
@@ -1004,128 +792,22 @@ function ModelDetailPresentation({
                   }
                 : null
             }
-            onClose={() => setCoverOpen(false)}
+            onClose={cover.close}
           />
         )}
         <ShareDialog
           modelName={model.name}
           modelId={model.id}
-          files={model.files}
+          files={versionView.files}
+          designVersion={
+            versionView.selected
+              ? { id: versionView.selected.id, name: versionName(versionView.selected) }
+              : undefined
+          }
           open={shareOpen}
           onClose={() => setShareOpen(false)}
         />
-        <ModelTagsDialog
-          key={`${model.id}:${tagDialogSession}`}
-          model={model}
-          suggestions={tags}
-          open={tagDialogOpen}
-          onClose={() => setTagDialogOpen(false)}
-          onSaved={(nextTags, editVersion) => {
-            void setModel((current) => ({ ...current, tags: nextTags, ...editVersion }));
-          }}
-        />
-        <Modal
-          open={editing && reviewedModel !== null}
-          onClose={() => setReviewedModel(null)}
-          title={uiText("library.latestVersion")}
-        >
-          {reviewedModel && (
-            <div className="space-y-4">
-              <dl className="space-y-2">
-                <dt className="font-semibold">{uiText("Name")}</dt>
-                <dd>{reviewedModel.name}</dd>
-                <dt className="font-semibold">{uiText("Description")}</dt>
-                <dd className="whitespace-pre-wrap">{reviewedModel.description ?? "—"}</dd>
-                <dt className="font-semibold">{uiText("Collection")}</dt>
-                <dd>{reviewedModel.collection_label ?? "—"}</dd>
-                <dt className="font-semibold">{uiText("Tags")}</dt>
-                <dd>{reviewedModel.tags.join(", ") || "—"}</dd>
-                <dt className="font-semibold">{uiText("Source URL")}</dt>
-                <dd>{reviewedModel.source_url ?? "—"}</dd>
-              </dl>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => setReviewedModel(null)}>
-                  {uiText("library.keepDraft")}
-                </Button>
-                <Button variant="outline" onClick={useReviewedVersion}>
-                  {uiText("library.useLatest")}
-                </Button>
-                <Button
-                  loading={saving}
-                  disabled={
-                    reviewedModel.effective_role !== "edit" &&
-                    reviewedModel.effective_role !== "admin"
-                  }
-                  onClick={() => void saveEdit(reviewedModel)}
-                >
-                  {uiText("library.retryDraft")}
-                </Button>
-              </div>
-            </div>
-          )}
-        </Modal>
-        <Modal
-          open={editing && reviewedModel === null}
-          onClose={() => {
-            if (!saving) cancelEdit();
-          }}
-          title={uiText("Edit Model details")}
-          className="absolute inset-y-0 right-0 h-dvh max-h-none max-w-[680px] rounded-none"
-          bodyClassName="flex-1"
-          footer={
-            <>
-              <Button variant="outline" onClick={cancelEdit} disabled={saving}>
-                {uiText("Cancel")}
-              </Button>
-              <Button
-                onClick={() => void saveEdit()}
-                loading={saving}
-                disabled={!editName.trim() || editProblem !== null || !canEditModel}
-              >
-                {uiText("Save changes")}
-              </Button>
-            </>
-          }
-        >
-          <div className="space-y-4">
-            {editing && editProblem && (
-              <div role="alert" className="border-b border-border bg-muted px-4 py-3 text-sm">
-                <p>
-                  {uiText(
-                    editProblem === "conflict" ? "library.editConflict" : "library.saveUnconfirmed",
-                  )}
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void reviewLatest()}
-                  loading={reviewing}
-                >
-                  {uiText("library.reviewLatest")}
-                </Button>
-              </div>
-            )}
-
-            <label className="block space-y-1.5 text-sm font-medium">
-              {uiText("Name (required)")}
-              <Input
-                ref={nameInput}
-                required
-                value={editName}
-                onChange={(event) => setEditName(event.target.value)}
-                aria-invalid={!editName.trim()}
-                aria-describedby={!editName.trim() ? "model-name-error" : undefined}
-                disabled={saving}
-              />
-            </label>
-            {!editName.trim() && (
-              <p id="model-name-error" className="text-sm text-destructive">
-                {uiText("Model name is required.")}
-              </p>
-            )}
-            <ModelMetadataFields editor={modelMetadataEditor} />
-          </div>
-        </Modal>
+        <ModelEditDialogs editor={editor} />
         {/* Detail Header */}
         <DropdownMenu
           open={actionsOpen}
@@ -1152,20 +834,51 @@ function ModelDetailPresentation({
               className="model-detail-heading flex flex-wrap items-center justify-between px-5 pt-4 pb-2.5 gap-2 bg-background shrink-0"
             >
               <div className="flex min-w-0 items-start gap-3 md:gap-4">
-                <div className="min-w-0 flex-1">
-                  <InlineTitleEditor
-                    title={model.name}
-                    fieldLabel={uiText("Model name")}
-                    canEdit={canEditModel && auth.isAuthenticated}
-                    open={renaming && canEditModel && auth.isAuthenticated}
-                    value={editName}
-                    onValueChange={setEditName}
-                    onOpen={() => enterEdit("name")}
-                    onCancel={cancelEdit}
-                    onSave={() => saveEdit()}
-                    saveBlocked={editProblem !== null}
-                    busy={saving}
-                  />
+                <div
+                  className={cn(
+                    "min-w-0",
+                    !(versionView.selected && versionView.multiple && !renaming) && "flex-1",
+                  )}
+                >
+                  <div className="flex min-w-0 items-center gap-1">
+                    <InlineTitleEditor
+                      title={model.name}
+                      fieldLabel={uiText("Model name")}
+                      canEdit={canEditModel && auth.isAuthenticated}
+                      open={renaming && canEditModel && auth.isAuthenticated}
+                      value={editName}
+                      onValueChange={setEditName}
+                      onOpen={() => enterEdit("name")}
+                      onCancel={cancelEdit}
+                      onSave={() => saveEdit()}
+                      saveBlocked={editProblem !== null}
+                      busy={saving}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="model-detail-favorite shrink-0"
+                      aria-pressed={model.starred}
+                      aria-label={
+                        model.starred
+                          ? uiText("Remove {value1} from favorites", { value1: model.name })
+                          : uiText("Add {value1} to favorites", { value1: model.name })
+                      }
+                      title={model.starred ? uiText("Favorited") : uiText("Favorite")}
+                      onClick={() => void toggleFavorite()}
+                      disabled={starBusy || !auth.isAuthenticated}
+                    >
+                      <Star
+                        aria-hidden
+                        className={
+                          model.starred
+                            ? "size-4 fill-primary text-primary"
+                            : "size-4 text-muted-foreground"
+                        }
+                      />
+                    </Button>
+                  </div>
                   {renaming && editProblem && (
                     <div className="space-y-2 border-t border-border pt-3 text-xs">
                       <Button size="sm" variant="outline" onClick={cancelEdit} disabled={saving}>
@@ -1187,7 +900,7 @@ function ModelDetailPresentation({
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={useReviewedVersion}
+                              onClick={review.adopt}
                               disabled={saving}
                             >
                               {uiText("library.useLatest")}
@@ -1196,7 +909,7 @@ function ModelDetailPresentation({
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => setReviewedModel(null)}
+                              onClick={review.keepDraft}
                               disabled={saving}
                             >
                               {uiText("library.keepDraft")}
@@ -1206,11 +919,8 @@ function ModelDetailPresentation({
                               size="sm"
                               className="h-auto min-h-9 whitespace-normal"
                               loading={saving}
-                              disabled={
-                                reviewedModel.effective_role !== "edit" &&
-                                reviewedModel.effective_role !== "admin"
-                              }
-                              onClick={() => void saveEdit(reviewedModel)}
+                              disabled={!review.canRetry}
+                              onClick={() => void saveEdit()}
                             >
                               {uiText("library.retryDraft")}
                             </Button>
@@ -1221,8 +931,8 @@ function ModelDetailPresentation({
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => void reviewLatest()}
-                          loading={reviewing}
+                          onClick={() => void review.load()}
+                          loading={review.pending}
                         >
                           {uiText("library.reviewLatest")}
                         </Button>
@@ -1230,48 +940,11 @@ function ModelDetailPresentation({
                     </div>
                   )}
                 </div>
+                {!renaming && <VersionSelector view={versionView} />}
               </div>
-              <div
-                className={`ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2 ${editing ? "w-full md:w-auto md:self-start" : ""}`}
-              >
+              <div className="model-detail-actions ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 <>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="model-detail-favorite"
-                    aria-pressed={model.starred}
-                    aria-label={
-                      model.starred
-                        ? uiText("Remove {value1} from favorites", { value1: model.name })
-                        : uiText("Add {value1} to favorites", { value1: model.name })
-                    }
-                    title={model.starred ? uiText("Favorited") : uiText("Favorite")}
-                    onClick={() => void toggleFavorite()}
-                    disabled={starBusy || !auth.isAuthenticated}
-                  >
-                    <Star
-                      aria-hidden
-                      className={
-                        model.starred
-                          ? "h-5 w-5 fill-primary text-primary"
-                          : "h-5 w-5 text-muted-foreground"
-                      }
-                    />
-                  </Button>
-                  {canEditModel && auth.isAuthenticated && (
-                    <Button variant="outline" size="sm" onClick={() => setCoverOpen(true)}>
-                      {uiText("modelCover.edit")}
-                    </Button>
-                  )}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!auth.isAuthenticated || !canEditModel}
-                    onClick={() => setShareOpen(true)}
-                  >
-                    {uiText("Share")}
-                  </Button>
+                  <VersionActions view={versionView} />
                   <Button
                     data-menu-trigger
                     variant="outline"
@@ -1293,35 +966,49 @@ function ModelDetailPresentation({
             </header>
           }
         >
+          {canEditModel && auth.isAuthenticated && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                actionsOpener.current?.focus({ preventScroll: true });
+                setActionsOpen(false);
+                enterEdit();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none"
+            >
+              <Pencil className="size-4" aria-hidden />
+              {uiText("Edit details")}
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!auth.isAuthenticated || !canEditModel}
+            onClick={() => {
+              setActionsOpen(false);
+              setShareOpen(true);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+          >
+            <Share2 className="size-4" aria-hidden />
+            {uiText("Share")}
+          </button>
           <ModelSearchAction modelId={model.id} onSelect={() => setActionsOpen(false)} />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setActionsOpen(false);
-              if (auth.isAuthenticated && canEditModel) setShareOpen(true);
-              else auth.showAuthRequiredToast();
-            }}
-            disabled={!auth.isAuthenticated || !canEditModel}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
-          >
-            <Link2 className="h-4 w-4" />
-            {uiText(" Share")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setActionsOpen(false);
-              if (auth.isAuthenticated && canEditModel) enterEdit();
-              else auth.showAuthRequiredToast();
-            }}
-            disabled={!auth.isAuthenticated || !canEditModel}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
-          >
-            <Pencil className="h-4 w-4" />
-            {uiText(" Edit details")}
-          </button>
+          {canEditModel && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setActionsOpen(false);
+                openSection("similar");
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none"
+            >
+              <Files className="size-4" aria-hidden />
+              {uiText("similarity.title")}
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -1340,18 +1027,30 @@ function ModelDetailPresentation({
 
         {/* Two-Column Layout. On mobile the panels stack and the whole area
           scrolls; on desktop each pane keeps its own fixed height. */}
+        <VersionComparison view={versionView} modelName={model.name} files={model.files} />
         <div
           ref={detailLayout}
           className="model-detail-layout flex-1 min-h-0"
           data-expanded={previewExpanded}
+          style={versionView.compared ? { display: "none" } : undefined}
         >
           {/* Source preview and Model facts remain mounted across inspector tabs. */}
           <div className="model-detail-visual">
             <div
               role="region"
               aria-label={uiText("Preview")}
-              className="model-detail-preview relative min-h-80 overflow-hidden border border-outline-variant bg-surface-container-low"
+              className="model-detail-preview relative min-h-80 overflow-hidden rounded-lg border border-outline-variant bg-surface-container-low"
             >
+              {readError && (
+                <div className="detail-preview-notice px-4">
+                  <ReadFailure
+                    title={uiText("Couldn’t load this model")}
+                    error={readError}
+                    onRetry={retryRead}
+                    retrying={readRetrying}
+                  />
+                </div>
+              )}
               <div className="detail-preview-canvas relative flex min-h-80 w-full items-center justify-center md:min-h-0">
                 {viewerMode === "gcode" && hasToolpathPreview ? (
                   <Suspense fallback={ViewerFallback}>
@@ -1389,14 +1088,12 @@ function ModelDetailPresentation({
                   <Suspense key={meshFile.id} fallback={ViewerFallback}>
                     <STLViewer
                       url={getAssetUrl(`/api/v1/files/${meshFile.id}/stl`)}
+                      meshUrl={meshFile.viewer_mesh_url}
                       modelId={model.id}
-                      onControlsReady={(api) => {
-                        viewerControls.current = api;
-                      }}
+                      controls={viewerControls}
                       onReadyChange={setViewerReady}
                       onOrbit={clearCameraPreset}
                       onFailureChange={setPreviewFeedback}
-                      displayMode={displayMode}
                       showGrid={showGrid}
                       screenshotName={
                         shownPlate
@@ -1423,7 +1120,7 @@ function ModelDetailPresentation({
                   />
                 ) : (
                   <div className="flex flex-col items-center justify-center gap-2 text-on-surface-variant">
-                    <FileText className="h-20 w-20 opacity-20" />
+                    <FileText className="h-5 w-5 opacity-20" />
                     {sourceFiles.some((file) => file.file_type === "dxf") && (
                       <span>
                         {uiText(
@@ -1442,22 +1139,12 @@ function ModelDetailPresentation({
                   plateDimensions !== null &&
                   plateDimensions.fileId === meshFile?.id &&
                   plateDimensions.number === shownPlate.number && (
-                    <div className="absolute bottom-4 left-4 z-10 bg-surface-container-lowest/90 backdrop-blur border border-outline-variant rounded px-2 py-1 text-xs text-on-surface">
-                      <span>{uiText("Selected plate mesh bounds")}: </span>
-                      <span className="font-mono">
-                        {uiText("{value1}×{value2}×{value3} mm", {
-                          value1: formatNumber(plateDimensions.dimensions.x, {
-                            maximumFractionDigits: 1,
-                          }),
-                          value2: formatNumber(plateDimensions.dimensions.y, {
-                            maximumFractionDigits: 1,
-                          }),
-                          value3: formatNumber(plateDimensions.dimensions.z, {
-                            maximumFractionDigits: 1,
-                          }),
-                        })}
-                      </span>
-                    </div>
+                    <ViewerDimensions
+                      label={uiText("Selected plate mesh bounds")}
+                      x={plateDimensions.dimensions.x}
+                      y={plateDimensions.dimensions.y}
+                      z={plateDimensions.dimensions.z}
+                    />
                   )}
                 {/* Whole-source dimensions do not describe an individual plate. */}
                 {viewerMode === "model" &&
@@ -1467,25 +1154,12 @@ function ModelDetailPresentation({
                   meshFile?.metadata?.bbox_x_mm != null &&
                   meshFile?.metadata?.bbox_y_mm != null &&
                   meshFile?.metadata?.bbox_z_mm != null && (
-                    <div className="absolute bottom-4 left-4 z-10">
-                      <div className="bg-surface-container-lowest/90 backdrop-blur border border-outline-variant rounded px-2 py-1 flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                        <span>{uiText("Whole source geometry")}: </span>
-                        <span className="font-mono text-[13px] text-on-surface">
-                          {uiText("{value1}×{value2}×{value3} mm", {
-                            value1: formatNumber(meshFile.metadata.bbox_x_mm, {
-                              maximumFractionDigits: 1,
-                            }),
-                            value2: formatNumber(meshFile.metadata.bbox_y_mm, {
-                              maximumFractionDigits: 1,
-                            }),
-                            value3: formatNumber(meshFile.metadata.bbox_z_mm, {
-                              maximumFractionDigits: 1,
-                            }),
-                          })}
-                        </span>
-                      </div>
-                    </div>
+                    <ViewerDimensions
+                      label={uiText("Whole source geometry")}
+                      x={meshFile.metadata.bbox_x_mm}
+                      y={meshFile.metadata.bbox_y_mm}
+                      z={meshFile.metadata.bbox_z_mm}
+                    />
                   )}
               </div>
               {(meshFile || hasToolpathPreview) && (
@@ -1493,8 +1167,6 @@ function ModelDetailPresentation({
                   <ViewerToolbar
                     camera={cameraPreset}
                     setCamera={setCameraPreset}
-                    displayMode={displayMode}
-                    setDisplayMode={setDisplayMode}
                     showGrid={showGrid}
                     setShowGrid={setShowGrid}
                     controls={viewerMode === "gcode" ? toolpathControls : viewerControls}
@@ -1504,15 +1176,19 @@ function ModelDetailPresentation({
                     availability={toolpathAvailability}
                     gcodeOnly={gcodeOnly}
                     viewerReady={viewerMode === "gcode" ? toolpathReady : viewerReady}
-                    filename={
-                      viewerMode === "gcode"
-                        ? previewSource?.original_filename
-                        : shownPlate && meshFile
-                          ? `${meshFile.original_filename} · ${uiText("Plate {value1}", { value1: plateLabel(shownPlate) })}`
-                          : meshFile?.original_filename
+                    source={
+                      previewFile
+                        ? {
+                            type: previewFile.file_type,
+                            label:
+                              viewerMode === "gcode"
+                                ? toolpathLabel
+                                : shownPlate
+                                  ? `${previewFile.original_filename} · ${uiText("Plate {value1}", { value1: plateLabel(shownPlate) })}`
+                                  : previewFile.original_filename,
+                          }
+                        : undefined
                     }
-                    expanded={previewExpanded}
-                    onExpand={() => setPreviewExpanded((value) => !value)}
                     showDimensions={showDimensions}
                     onDimensions={setShowDimensions}
                   />
@@ -1530,6 +1206,14 @@ function ModelDetailPresentation({
                   }}
                 />
               )}
+              {projectPlates &&
+                projectPlates.placement_issue !== null &&
+                viewerMode === "model" && (
+                  <UnplacedPlates
+                    plates={projectPlates.plates}
+                    issue={projectPlates.placement_issue}
+                  />
+                )}
             </div>
           </div>
 
@@ -1537,7 +1221,7 @@ function ModelDetailPresentation({
           <div
             data-testid="model-detail-sidebar"
             style={{ "--detail-sidebar-width": `${detailSidebarWidth}px` }}
-            className="model-detail-inspector relative flex min-h-0 w-full shrink-0 flex-col border border-outline-variant bg-surface-container-lowest md:[width:var(--detail-sidebar-width)]"
+            className="model-detail-inspector relative flex min-h-0 w-full shrink-0 flex-col rounded-lg border border-outline-variant bg-card md:[width:var(--detail-sidebar-width)]"
           >
             <div
               role="separator"
@@ -1567,136 +1251,177 @@ function ModelDetailPresentation({
               <span className="absolute left-1/2 top-1/2 h-10 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-border transition-colors duration-press group-hover:bg-primary group-focus-visible:bg-primary" />
             </div>
 
-            <div
-              ref={tabsRow}
-              className="model-detail-tabs relative flex shrink-0 items-center border-b"
-            >
-              <div
-                aria-hidden="true"
-                className="pointer-events-none invisible absolute inset-0 overflow-hidden"
-              >
-                <div ref={measuredTabs} className="model-detail-tab-list flex w-max">
-                  {tabItems.map((tab) => (
-                    <span
-                      key={tab.key}
-                      data-measured-tab={tab.key}
-                      className="model-detail-tab-label"
-                    >
-                      {tab.label}
-                    </span>
-                  ))}
-                </div>
-                <span
-                  ref={measuredMore}
-                  className="inline-flex w-max items-center gap-1 text-sm font-medium"
-                >
-                  {uiText("nav.more")}
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </span>
+            <div className="model-detail-tabs shrink-0">
+              <div className="py-2">
+                <TabBar
+                  tabs={tabItems}
+                  active={activePrimary}
+                  onChange={(tab) => {
+                    setCompareOrigin(null);
+                    selectTab(tab);
+                  }}
+                  showIndicator={false}
+                  className="model-detail-tab-list w-full flex-wrap gap-0.5 rounded-lg border border-border bg-card p-0.75"
+                  tabClassName="model-detail-tab-label relative h-7.5 rounded-md px-2 py-0 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  activeTabClassName="bg-accent text-accent-foreground"
+                />
               </div>
-              <TabBar
-                tabs={tabItems.filter((tab) => !overflowKeys.includes(tab.key))}
-                active={selectedOverflowTab ? null : activeTab}
-                onChange={selectTab}
-                showIndicator={false}
-                className="model-detail-tab-list"
-                tabClassName="model-detail-tab-label relative h-10 px-0 py-0 text-secondary hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                activeTabClassName="text-foreground"
-              />
-              {overflowTabs.length > 0 && (
-                <DropdownMenu
-                  portal
-                  open={moreTabsOpen}
-                  onOpenChange={setMoreTabsOpen}
-                  returnFocusRef={moreTabsButton}
-                  aria-label={uiText("More tabs")}
-                  contentClassName="w-44 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
-                  className="ml-auto shrink-0"
-                  trigger={
-                    <Button
-                      ref={moreTabsButton}
-                      type="button"
-                      variant="ghost"
-                      aria-label={uiText("More tabs")}
-                      aria-haspopup="menu"
-                      aria-expanded={moreTabsOpen}
-                      title={selectedOverflowTab?.label}
-                      data-active={selectedOverflowTab ? "true" : undefined}
-                      className="model-detail-tab-overflow relative h-10 gap-1 rounded-none px-0 text-sm font-medium"
-                      onClick={() => setMoreTabsOpen((open) => !open)}
-                    >
-                      {uiText("nav.more")}
-                      <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-                    </Button>
-                  }
-                >
-                  {overflowTabs.map((tab) => (
-                    <Button
-                      key={tab.key}
-                      variant="ghost"
-                      role="menuitemradio"
-                      aria-checked={activeTab === tab.key}
-                      className="w-full justify-between"
-                      onClick={() => {
-                        selectTab(tab.key);
-                        setMoreTabsOpen(false);
-                        moreTabsButton.current?.focus();
-                      }}
-                    >
-                      {tab.label}
-                      {activeTab === tab.key && <Check className="h-4 w-4" aria-hidden />}
-                    </Button>
-                  ))}
-                </DropdownMenu>
-              )}
             </div>
+            {activePrimary === "revisions" && (
+              <div className="model-detail-print-tabs shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-border pt-1">
+                  <PrintSectionNav
+                    active={activeTab}
+                    onOpen={(section) => {
+                      setCompareOrigin(null);
+                      openSection(section);
+                    }}
+                  />
+                  {hasGcode && canViewPrinters && (
+                    <RevisionDeliveryActions
+                      className="ms-auto shrink-0"
+                      onSend={() => setSendOpen(true)}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
             <div
               ref={detailTabPanel}
               role="tabpanel"
               tabIndex={0}
-              aria-label={visibleTabs.find((tab) => tab.key === activeTab)?.label}
-              className="model-detail-content focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring flex-1 min-h-0 overflow-y-auto p-4"
+              aria-label={modelDetailSectionLabel(activeTab)}
+              className="model-detail-content focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring flex-1 min-h-0 overflow-y-auto"
             >
               <div ref={detailTabBody} className="model-detail-tab-body space-y-4">
                 {activeTab === "overview" && (
-                  <ModelInformation
-                    model={model}
-                    canEdit={canEditModel}
-                    recommendedRevision={
-                      recommendedGcode
+                  <div className="space-y-3.5">
+                    <VersionNotices view={versionView} />
+                    <ModelPrintSummary
+                      revision={overviewRevision}
+                      estimates={summaryEstimates}
+                      profiles={summaryProfiles?.filter((item) => item.model_id === model.id)}
+                      jobs={canViewPrinters && printJobQuery.isSuccess ? printJobs : null}
+                      source={sliceableFile}
+                      onReview={inspectRecommended}
+                      onMarkKnownGood={
+                        canEditModel &&
+                        auth.isAuthenticated &&
+                        overviewRevision &&
+                        revisionUpdater.saving === null
+                          ? () =>
+                              void revisionUpdater.update(overviewRevision, {
+                                revision_status: "known_good",
+                              })
+                          : undefined
+                      }
+                      sent={sentModelId === model.id}
+                      onPrepare={canViewPrinters ? prepareRecommended : undefined}
+                      onRecordResult={
+                        overviewRevision && logPrint
+                          ? () => logPrint(overviewRevision.id, "completed")
+                          : undefined
+                      }
+                      onPlateEstimates={() => {
+                        if (overviewRevision)
+                          setRevisionSelection({ modelId: model.id, fileId: overviewRevision.id });
+                        openSection("settings");
+                      }}
+                      onAddRevision={
+                        canEditModel && auth.isAuthenticated ? requestAddRevision : undefined
+                      }
+                      onFiles={() => openSection("files")}
+                    />
+                    <div
+                      className={cn(
+                        "grid items-start gap-3.5",
+                        !getModelDescription(model) && "@2xl:grid-cols-2",
+                      )}
+                    >
+                      <ModelInformation
+                        model={model}
+                        canEdit={canEditModel && auth.isAuthenticated}
+                        tagSuggestions={tags}
+                        onTagsSaved={(nextTags, editVersion) => {
+                          void setModel((current) => ({
+                            ...current,
+                            tags: nextTags,
+                            ...editVersion,
+                          }));
+                        }}
+                        onAddDescription={
+                          canEditModel && auth.isAuthenticated
+                            ? () => enterEdit("description")
+                            : undefined
+                        }
+                      />
+                      <ModelSourceSummary
+                        modelId={model.id}
+                        sourceUrl={model.source_url}
+                        onAddSource={
+                          canEditModel && auth.isAuthenticated
+                            ? () => enterEdit("source")
+                            : undefined
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === "costing" && (
+                  <ProductionCosting
+                    key={`costing-${model.id}`}
+                    modelId={model.id}
+                    files={versionView.files.filter(
+                      (file) => file.file_type === "stl" || file.file_type === "gcode",
+                    )}
+                    initialFileId={inspectedGcode?.id ?? meshFile?.id ?? null}
+                    plateEstimate={
+                      costingPlate && inspectedGcode
                         ? {
-                            file: recommendedGcode,
-                            open: () => {
-                              setCompareOrigin(null);
-                              setRevisionSelection({
-                                modelId: model.id,
-                                fileId: recommendedGcode.id,
-                              });
-                              focusRevisionFromOverview.current = true;
-                              selectTab("revisions");
-                            },
+                            fileId: inspectedGcode.id,
+                            number: costingPlate.number,
+                            metadata: costingPlate.metadata,
                           }
-                        : null
+                        : undefined
                     }
-                    onEdit={() => enterEdit("details")}
-                    onTags={() => {
-                      setTagDialogSession((value) => value + 1);
-                      setTagDialogOpen(true);
-                    }}
+                    jobs={printJobs}
+                    canEdit={canEditModel && auth.isAuthenticated}
+                    admin={canViewPrinters}
+                    onAddRevision={
+                      canEditModel && auth.isAuthenticated ? requestAddRevision : undefined
+                    }
+                    onFiles={() => openSection("files")}
                   />
                 )}
 
                 {activeTab === "settings" && (
                   <SettingsTab
-                    meta={meta}
-                    printSettingRows={printSettingRows}
+                    meta={printSettingsFile?.metadata}
+                    printSettingRows={buildPrintSettingRows(
+                      printSettingsFile?.metadata,
+                      metadataPreferences,
+                    )}
                     preferences={metadataPreferences}
                     hasSlicedRevision={gcodeFiles.length > 0 || gcodeOnly}
-                    sourceProject={
-                      meshFile?.file_type === "3mf" ? (
-                        <ProjectProfile modelId={model.id} fileId={meshFile.id} />
+                    emptyAction={
+                      !printSettingsFile ? (
+                        <Button size="sm" variant="outline" onClick={() => openSection("files")}>
+                          {uiText("View source files")}
+                        </Button>
                       ) : undefined
                     }
+                    sourceProject={
+                      meshFile?.file_type === "3mf" ? (
+                        <ProjectProfile
+                          modelId={model.id}
+                          fileId={meshFile.id}
+                          showPlateEstimates={!printSettingsFile}
+                        />
+                      ) : undefined
+                    }
+                    fileName={inspectedGcode?.original_filename}
+                    reading={readingSettings}
                     plateEstimates={slicedEstimates}
                     selectedSlicedPlate={selectedEstimatePlate}
                     headerActions={
@@ -1711,32 +1436,6 @@ function ModelDetailPresentation({
                         </Button>
                       ) : undefined
                     }
-                    actions={
-                      inspectedGcode ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <SlicerOpenButton
-                            fileId={inspectedGcode.id}
-                            fileType={
-                              inspectedGcode.original_filename.toLowerCase().endsWith(".bgcode")
-                                ? "bgcode"
-                                : inspectedGcode.file_type
-                            }
-                            showLabel
-                          />
-                          <Button
-                            variant="outline"
-                            onClick={() =>
-                              void downloadAuthenticatedFile(
-                                `/api/v1/files/${inspectedGcode.id}/download`,
-                                inspectedGcode.original_filename,
-                              ).catch((error) => toast.error(error))
-                            }
-                          >
-                            {uiText("Download")}
-                          </Button>
-                        </div>
-                      ) : undefined
-                    }
                     revisionPicker={
                       <RevisionPicker
                         files={gcodeFiles}
@@ -1747,16 +1446,18 @@ function ModelDetailPresentation({
                   />
                 )}
 
+                {activeTab === "similar" && (
+                  <Button size="sm" variant="outline" onClick={() => openSection("overview")}>
+                    {uiText("Back to overview")}
+                  </Button>
+                )}
                 {activeTab === "similar" && canEditModel && <SimilarityQueue modelId={model.id} />}
                 {activeTab === "source" && (
-                  <>
-                    <ModelGeometry
-                      modelId={model.id}
-                      sourceFile={meshFile ?? null}
-                      measurement={geometryMeasurement}
-                    />
-                    <SourceTab modelName={model.name} modelId={model.id} canEdit={canEditModel} />
-                  </>
+                  <SourceTab
+                    modelId={model.id}
+                    canEdit={canEditModel}
+                    onBack={() => openSection("overview")}
+                  />
                 )}
 
                 {activeTab === "revisions" && canViewPrinters && printerFileQuery.isError && (
@@ -1764,11 +1465,20 @@ function ModelDetailPresentation({
                     {uiText("Retry")}
                   </Button>
                 )}
-                {activeTab === "revisions" && (
+                {activeTab === "revisions" && <VersionHeading view={versionView} />}
+                {(activeTab === "revisions" ||
+                  (activeTab === "files" && compareOrigin === "files")) && (
                   <RevisionsTab
-                    printerless={printerless}
-                    plateEstimates={slicedEstimates}
-                    selectedPlate={selectedEstimatePlate}
+                    key={activeTab}
+                    onFiles={() => openSection("files")}
+                    onActivity={
+                      canViewPrinters
+                        ? (fileId) => {
+                            setHistoryRevisionId(fileId);
+                            openSection("history");
+                          }
+                        : undefined
+                    }
                     onPreview={(fileId) => {
                       selectToolpathSource(fileId);
                       setViewerMode("gcode");
@@ -1783,32 +1493,18 @@ function ModelDetailPresentation({
                       compareOrigin
                         ? () => {
                             compareFocus.current = compareOrigin;
+                            setCompareOrigin(null);
                             selectTab(compareOrigin);
                           }
                         : undefined
                     }
                     comparisonMode={compareOrigin === "files" ? "source" : "gcode"}
                     jobs={canViewPrinters && printJobQuery.isSuccess ? printJobs : null}
-                    onSend={
-                      canViewPrinters
-                        ? (mode) => {
-                            setDeliveryMode(mode);
-                            setSendOpen(true);
-                          }
-                        : undefined
-                    }
                     onSettings={() => selectTab("settings")}
-                    onLogPrint={
-                      canViewPrinters && canEditModel && auth.isAuthenticated
-                        ? (fileId, state) => {
-                            setHistoryDraft({ fileId, state });
-                            selectTab("history");
-                          }
-                        : undefined
-                    }
+                    onLogPrint={logPrint}
                     modelId={model.id}
                     gcodeFiles={gcodeFiles}
-                    allFiles={model.files}
+                    allFiles={versionView.files}
                     printerFilesByFileId={printerFilesByFileId}
                     onModel={setModel}
                     onAddRevision={requestAddRevision}
@@ -1816,85 +1512,153 @@ function ModelDetailPresentation({
                   />
                 )}
 
-                {activeTab === "files" && (
+                {activeTab === "files" && compareOrigin !== "files" && (
                   <div className="space-y-5">
-                    <FilesTab
-                      modelId={model.id}
-                      onCompare={() => openComparison("files")}
-                      sourceFiles={sourceFiles}
-                      previewFailure={
-                        meshFile &&
-                        previewFeedback?.url === getAssetUrl(`/api/v1/files/${meshFile.id}/stl`) &&
-                        previewFeedback.reason !== null
-                          ? { fileId: meshFile.id, reason: previewFeedback.reason }
-                          : null
-                      }
-                      trashedSourceFiles={model.trashed_source_files ?? []}
-                      canEdit={canEditModel}
-                      onModel={setModel}
-                    />
-                    {auth.isAuthenticated && (
-                      <DocumentBrowser key={model.id} modelId={model.id} canCreate={canEditModel} />
+                    <VersionFilesNav view={versionView} />
+                    {versionView.selected && versionView.filesView === "versions" ? (
+                      <VersionHistory
+                        view={versionView}
+                        selected={versionView.selected}
+                        onViewGcode={() => openSection("revisions")}
+                      />
+                    ) : (
+                      <>
+                        <FilesTab
+                          modelId={model.id}
+                          onCompare={
+                            sourceFiles.length >= 2 ? () => openComparison("files") : undefined
+                          }
+                          fileFacts={(file) =>
+                            meshFile?.id === file.id ? (
+                              <GeometryFacts
+                                modelId={model.id}
+                                sourceFile={file}
+                                measurement={geometryMeasurement}
+                              />
+                            ) : null
+                          }
+                          sourcePlateCount={
+                            meshFile && projectPlates
+                              ? { fileId: meshFile.id, count: projectPlates.plates.length }
+                              : null
+                          }
+                          sourceFiles={sourceFiles}
+                          previewFailure={
+                            meshFile &&
+                            previewFeedback?.url ===
+                              getAssetUrl(`/api/v1/files/${meshFile.id}/stl`) &&
+                            previewFeedback.reason !== null
+                              ? { fileId: meshFile.id, reason: previewFeedback.reason }
+                              : null
+                          }
+                          trashedSourceFiles={model.trashed_source_files ?? []}
+                          canEdit={canEditModel}
+                          onModel={setModel}
+                        />
+                        <RelatedProfiles
+                          modelId={model.id}
+                          revisionNumber={
+                            overviewRevision
+                              ? (overviewRevision.gcode_revision_number ?? overviewRevision.version)
+                              : undefined
+                          }
+                          revisionEstimate={
+                            revisionEstimate && "time" in revisionEstimate
+                              ? revisionEstimate
+                              : undefined
+                          }
+                        />
+                      </>
                     )}
                   </div>
                 )}
 
+                {activeTab === "documentation" && (
+                  <>
+                    <ModelAttachments key={model.id} modelId={model.id} canCreate={canEditModel} />
+                    {model.collection_id != null && (
+                      <SharedDocuments
+                        key={`${model.id}:${model.collection_id}`}
+                        modelId={model.id}
+                        collectionId={model.collection_id}
+                      />
+                    )}
+                  </>
+                )}
+
+                {activeTab === "history" && <PrintInsights modelId={model.id} />}
                 {activeTab === "history" && canViewPrinters && printJobQuery.isError && (
                   <Button variant="outline" onClick={() => void printJobQuery.refetch()}>
                     {uiText("Retry")}
                   </Button>
                 )}
-                {activeTab === "history" && canViewPrinters && !printJobQuery.isError && (
-                  <DetailTabLoading pending={printJobQuery.isPending} variant="history">
-                    {printJobQuery.data && (
-                      <PrintHistorySection
-                        modelName={model.name}
-                        initialEntry={historyDraft}
-                        jobs={printJobs}
-                        modelId={model.id}
-                        gcodeFiles={gcodeFiles}
-                        onJobCreated={(job) => {
-                          setHistoryDraft(null);
-                          void printJobQuery.publish(job);
-                        }}
-                      />
-                    )}
+                {canViewPrinters && printJobQuery.data && (
+                  <PrintHistorySection
+                    key={
+                      historyDraft
+                        ? `history-${historyDraft.fileId}-${historyDraft.state}`
+                        : `history-${model.id}`
+                    }
+                    showHistory={activeTab === "history"}
+                    modelName={model.name}
+                    initialEntry={historyDraft}
+                    jobs={printJobs}
+                    modelId={model.id}
+                    gcodeFiles={gcodeFiles}
+                    revisionFilter={historyRevisionId}
+                    onRevisionFilter={setHistoryRevisionId}
+                    onAddRevision={
+                      canEditModel && auth.isAuthenticated ? requestAddRevision : undefined
+                    }
+                    onOpenRevision={(fileId) => {
+                      setRevisionSelection({ modelId: model.id, fileId });
+                      openSection("revisions");
+                    }}
+                    onViewActivity={() => openSection("history")}
+                    onDraftClosed={() => setHistoryDraft(null)}
+                    onJobCreated={(job) => void printJobQuery.publish(job)}
+                    onCategorySaved={() => void printJobQuery.refetch()}
+                  />
+                )}
+                {activeTab === "history" && canViewPrinters && printJobQuery.isPending && (
+                  <DetailTabLoading pending variant="history">
+                    {null}
                   </DetailTabLoading>
                 )}
               </div>
             </div>
 
-            {/* Klipper Sync Panel */}
-            <div className="detail-context-footer border-t border-outline-variant bg-surface-container-low shrink-0 space-y-2">
-              {gcodeFiles.length > 0 && canViewPrinters && (
-                <SendToButtons
-                  modelName={model.name}
-                  gcodeFiles={gcodeFiles}
-                  printerFiles={printerFiles}
-                  open={sendOpen}
-                  onOpenChange={setSendOpen}
-                  preselectFileId={inspectedGcode?.id}
-                  preselectPlate={dispatchPlate}
-                  compact
-                  initialDeliveryMode={deliveryMode}
-                />
-              )}
-              {!hasGcode && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs text-on-surface-variant uppercase tracking-wider">
-                      {uiText("Sync status")}
-                    </span>
-                    <div className="flex items-center gap-1.5 px-2 py-1 bg-surface-container-lowest border border-outline-variant rounded">
-                      <Wifi className="h-3 w-3 text-on-surface-variant" />
-                      <span className="font-mono text-xs text-on-surface-variant">
-                        {uiText("No G-code revision")}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+            {hasGcode && canViewPrinters && (
+              <SendToButtons
+                modelName={model.name}
+                gcodeFiles={gcodeFiles}
+                printerFiles={printerFiles}
+                printerFilesUnavailable={
+                  printerFileQuery.isError
+                    ? {
+                        error: printerFileQuery.error,
+                        retry: () => void printerFileQuery.refetch(),
+                        retrying: printerFileQuery.isFetching,
+                      }
+                    : undefined
+                }
+                open={sendOpen}
+                onOpenChange={setSendOpen}
+                preselectFileId={inspectedGcode?.id}
+                preselectPlate={dispatchPlate}
+                showPrinterStatus={false}
+                initialDeliveryMode={printerless ? "queue" : "send"}
+                dialogTitle={uiText("modelDetail.preparePrint")}
+                onDelivered={(fileId, message) => {
+                  setSentModelId(model.id);
+                  if (logPrint)
+                    toast.successAction(message, `${uiText("modelDetail.recordResult")} ›`, () =>
+                      logPrint(fileId, "completed"),
+                    );
+                  else toast.success(message);
+                }}
+              />
+            )}
           </div>
         </div>
       </div>

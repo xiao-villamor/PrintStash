@@ -11,8 +11,11 @@ from printstash_core.search.passages import RECIPE_VERSION, SearchSubject, Subje
 from sqlmodel import select
 
 from app.db.models import PassageVector
-from app.db.models.search import SearchPassage
+from app.db.models.search import SearchDependency, SearchPassage
+from app.db.projections import ContentSource
+from app.modules.search import configuration, jobs
 from app.modules.search.passages import PassageChanges, sync_subject
+from app.schemas.inference import SearchSettings
 
 
 def _index_passes(engine) -> int:
@@ -61,7 +64,99 @@ def indexed_model(
     return model, subject, vector.id
 
 
+class TestProjectionIndexing:
+    def test_disabled_projection_waits_until_search_is_enabled(
+        self, db_session, make_model, make_search_projection_request, work_engine
+    ):
+        configuration.update(db_session, SearchSettings(enabled=False))
+        model = make_model("Dragon", description="No supports")
+        make_search_projection_request(ContentSource("model", model.id))
+        _forget_queued(work_engine)
+
+        assert jobs._project_unit()
+        db_session.expire_all()
+        assert db_session.exec(select(SearchPassage.text)).all() == [
+            "Title: Dragon\nDescription: No supports"
+        ]
+        assert _index_passes(work_engine) == 0
+
+        configuration.update(db_session, SearchSettings(enabled=True))
+        assert _index_passes(work_engine) == 1
+
+    def test_enabled_projection_wakes_indexing_on_commit(
+        self, db_session, make_model, make_search_projection_request, work_engine
+    ):
+        configuration.update(db_session, SearchSettings(enabled=True))
+        make_search_projection_request(ContentSource("model", make_model().id))
+        _forget_queued(work_engine)
+
+        assert jobs._project_unit()
+        assert _index_passes(work_engine) == 1
+
+
 class TestSyncSubject:
+    def test_inserts_a_subjects_new_dependencies_in_one_batch(
+        self, db_session, make_model, make_file
+    ):
+        from tests._statements import StatementLog
+
+        model = make_model("Mount")
+        files = [make_file(model) for _ in range(5)]
+        subject = SearchSubject(SubjectType.MODEL, model.id)
+
+        with StatementLog().recording() as sql:
+            sync_subject(db_session, subject)
+
+        assert (
+            sum(
+                s.sql.startswith("INSERT INTO search_dependencies")
+                for s in sql.statements
+            )
+            == 1
+        )
+        assert set(
+            db_session.exec(
+                select(SearchDependency.source_id).where(
+                    SearchDependency.source_kind == "file"
+                )
+            )
+        ) == {file.id for file in files}
+
+    def test_retains_unchanged_dependencies_when_a_source_is_replaced(
+        self, db_session, make_model, make_file
+    ):
+        model = make_model("Mount")
+        subject = SearchSubject(SubjectType.MODEL, model.id)
+        retained, removed = make_file(model), make_file(model)
+        links = select(SearchDependency.source_id, SearchDependency.id).where(
+            SearchDependency.source_kind == "file"
+        )
+        sync_subject(db_session, subject)
+        before = dict(db_session.exec(links).all())
+        db_session.delete(removed)
+        added = make_file(model)
+
+        sync_subject(db_session, subject)
+
+        after = dict(db_session.exec(links).all())
+        assert set(after) == {retained.id, added.id}
+        assert after[retained.id] == before[retained.id]
+
+    def test_inserts_a_new_passage_with_its_final_length(self, db_session, make_model):
+        from tests._statements import StatementLog
+
+        model = make_model("Rounded bracket")
+        subject = SearchSubject(SubjectType.MODEL, model.id)
+
+        with StatementLog().recording() as sql:
+            sync_subject(db_session, subject)
+
+        assert db_session.exec(select(SearchPassage.token_count)).one() > 0
+        assert not any(
+            s.sql.startswith("UPDATE search_passages ") for s in sql.statements
+        )
+        assert not any("FROM search_lexical_postings" in s.sql for s in sql.statements)
+
     def test_invalidates_vectors_when_indexed_content_changes(
         self, db_session, indexed_model
     ):
@@ -137,6 +232,27 @@ class TestSyncSubject:
         assert changes == PassageChanges(inserted=1)
         assert row.text == "Title: Dragon\nDescription: No supports"
         assert row.access_dependencies_json == "[]"
+
+    def test_refreshes_the_normalized_title_in_place(self, db_session, make_model):
+        model = make_model("Cafe\u0301    holder")
+        subject = SearchSubject(SubjectType.MODEL, model.id)
+        sync_subject(db_session, subject)
+        db_session.commit()
+        original = db_session.exec(select(SearchPassage)).one()
+        identity = original.id
+        assert original.title == "Café holder"
+
+        model.name = "Tea   holder"
+        db_session.add(model)
+        changes = sync_subject(db_session, subject)
+        db_session.commit()
+
+        current = db_session.exec(select(SearchPassage)).one()
+        assert changes == PassageChanges(updated=1)
+        assert current.id == identity
+        assert current.title == "Tea holder"
+        assert current.truncated is False
+        assert current.tags_text == ""
 
     def test_preserves_idempotent_passage_identity(self, db_session, make_model):
         model = make_model("Dragon")

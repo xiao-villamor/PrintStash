@@ -1,5 +1,6 @@
+import { versionFiles } from "@/features/library/version-files";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronLeft } from "lucide-react";
+import { ChevronDown, ChevronLeft, RefreshCw } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -17,6 +18,7 @@ import {
 } from "@/features/printers/saved-revision";
 
 export function SavedRevisionPicker({
+  label = uiText("Revision"),
   emptyLabel,
   pickerOpen,
   onOpenChange,
@@ -24,6 +26,7 @@ export function SavedRevisionPicker({
   file,
   chosen,
 }: {
+  label?: string;
   emptyLabel?: string;
   pickerOpen: boolean;
   onOpenChange: (open: boolean) => void;
@@ -45,17 +48,28 @@ export function SavedRevisionPicker({
   const models = useModelList(filters, 24, "date-desc", pickerOpen);
   const rows = models.data?.pages.flatMap((page) => page.items) ?? [];
   const [browsedModel, setBrowsedModel] = useState<ModelListItem | null>(null);
+  const [revisionQuery, setRevisionQuery] = useState("");
   const browsed = useQuery({
     ...modelDetailOptions(browsedModel?.id ?? null),
     enabled: pickerOpen && browsedModel !== null,
   });
   const revisions = browsed.isError
     ? []
-    : (browsed.data?.files.filter((file) => file.file_type === "gcode") ?? []);
+    : browsed.data
+      ? versionFiles(browsed.data.files, browsed.data.active_design_version_id).filter(
+          (file) => file.file_type === "gcode",
+        )
+      : [];
+  const revisionTerm = revisionQuery.trim().toLocaleLowerCase();
+  const matchingRevisions = revisions.filter((revision) =>
+    `${revisionLabel(revision)} ${revision.original_filename}`
+      .toLocaleLowerCase()
+      .includes(revisionTerm),
+  );
   return (
-    <div className="grid grid-cols-1 gap-2">
-      <label className="text-[13px]" htmlFor={revisionId}>
-        {uiText("Revision")}
+    <div className="grid grid-cols-1 gap-1.5">
+      <label className="text-field font-medium" htmlFor={revisionId}>
+        {label}
       </label>
       <DropdownMenu
         open={pickerOpen}
@@ -66,21 +80,22 @@ export function SavedRevisionPicker({
         portal
         align="start"
         role="dialog"
-        aria-label={uiText("Revision")}
+        aria-label={label}
         className="w-full min-w-0"
         contentClassName="w-[36rem] max-w-[calc(100vw-2rem)] overflow-hidden border border-border bg-popover text-popover-foreground shadow-lg"
         trigger={
           <Button
             id={revisionId}
+            data-menu-trigger
             type="button"
             variant="outline"
-            className="h-[38px] w-full min-w-0 justify-between border-input text-left text-[13px] font-normal"
+            className="dropdown-field w-full min-w-0 justify-between text-left text-field font-normal max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal"
             aria-haspopup="dialog"
             aria-expanded={pickerOpen}
             onClick={() => onOpenChange(!pickerOpen)}
           >
             <span
-              className="min-w-0 truncate"
+              className="min-w-0 wrap-anywhere sm:truncate"
               title={
                 file && chosen.data ? `${chosen.data.name} · ${revisionLabel(file)}` : undefined
               }
@@ -94,9 +109,15 @@ export function SavedRevisionPicker({
         }
       >
         {browsedModel ? (
-          <div className="max-h-[60vh] overflow-y-auto p-3">
-            <Button type="button" variant="ghost" size="xs" onClick={() => setBrowsedModel(null)}>
-              <ChevronLeft className="h-3.5 w-3.5" />
+          <div className="flex max-h-[60vh] min-w-0 flex-col p-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="self-start"
+              onClick={() => setBrowsedModel(null)}
+            >
+              <ChevronLeft className="h-4 w-4" />
               {uiText("Models")}
             </Button>
             <h3 className="my-3 break-words text-sm font-semibold">
@@ -115,32 +136,50 @@ export function SavedRevisionPicker({
                   variant="outline"
                   onClick={() => void browsed.refetch()}
                 >
+                  <RefreshCw className="h-4 w-4" aria-hidden />
                   {uiText("Retry")}
                 </Button>
               </div>
             ) : revisions.length ? (
-              <div className="divide-y divide-border">
-                {revisions.map((revision) => (
-                  <button
-                    key={revision.id}
-                    type="button"
-                    className="block w-full wrap-anywhere px-2 py-3 text-left text-sm hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={() => {
-                      onChoose({ modelId: browsedModel.id, fileId: revision.id });
-                      setBrowsedModel(null);
-                      onOpenChange(false);
-                    }}
-                  >
-                    <span className="font-medium">
-                      {revisionLabel(revision)}
-                      {revision.is_recommended ? ` ★ ${uiText("Recommended")}` : ""}
-                    </span>
-                    <span className="mt-1 block break-words text-xs text-muted-foreground">
-                      {revision.original_filename}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              <>
+                {revisions.length > 1 && (
+                  <Input
+                    type="search"
+                    className="mb-2 shrink-0"
+                    value={revisionQuery}
+                    onChange={(event) => setRevisionQuery(event.target.value)}
+                    placeholder={uiText("Search revisions")}
+                    aria-label={uiText("Search revisions")}
+                  />
+                )}
+                <div className="min-h-0 divide-y divide-border overflow-y-auto">
+                  {matchingRevisions.map((revision) => (
+                    <button
+                      key={revision.id}
+                      type="button"
+                      className="block w-full wrap-anywhere px-2 py-3 text-left text-sm hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => {
+                        onChoose({ modelId: browsedModel.id, fileId: revision.id });
+                        setBrowsedModel(null);
+                        onOpenChange(false);
+                      }}
+                    >
+                      <span className="font-medium">
+                        {revisionLabel(revision)}
+                        {revision.is_recommended ? ` ★ ${uiText("Recommended")}` : ""}
+                      </span>
+                      <span className="mt-1 block break-words text-xs text-muted-foreground">
+                        {revision.original_filename}
+                      </span>
+                    </button>
+                  ))}
+                  {matchingRevisions.length === 0 && (
+                    <p role="status" className="px-2 py-3 text-sm text-muted-foreground">
+                      {uiText("No matching options.")}
+                    </p>
+                  )}
+                </div>
+              </>
             ) : (
               <p className="py-4 text-sm text-muted-foreground">
                 {uiText("No G-code revision yet")}
@@ -169,6 +208,7 @@ export function SavedRevisionPicker({
                     variant="outline"
                     onClick={() => void models.refetch()}
                   >
+                    <RefreshCw className="h-4 w-4" aria-hidden />
                     {uiText("Retry")}
                   </Button>
                 </div>
@@ -182,11 +222,14 @@ export function SavedRevisionPicker({
                     key={model.id}
                     type="button"
                     disabled={models.isPlaceholderData}
-                    onClick={() => setBrowsedModel(model)}
+                    onClick={() => {
+                      setRevisionQuery("");
+                      setBrowsedModel(model);
+                    }}
                     className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-popover-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                   >
                     <span className="min-w-0 break-words">{model.name}</span>
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 -rotate-90 text-muted-foreground" />
+                    <ChevronDown className="h-4 w-4 shrink-0 -rotate-90 text-muted-foreground" />
                   </button>
                 ))
               ) : (

@@ -6,25 +6,38 @@ from datetime import datetime
 from typing import Any, Literal, NoReturn, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from printstash_core.mesh.preview_profile import PreviewAppearance, PreviewLook
+from printstash_core.mesh.preview_profile import (
+    PreviewAppearance,
+    PreviewLook,
+    ThumbnailSupersample,
+)
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlmodel import Session
 
 from app.api.edit_preconditions import edit_precondition
 from app.core.config import settings
-from app.core.security import require_superuser, require_user
+from app.core.security import allow_mcp_administration, require_superuser, require_user
 from app.db.models import SystemConfig, User
 from app.db.session import get_session
+from app.db.setup_state import is_configured
 from app.db.transactions import rollback_on_failure
 from app.modules.administration import config_edits, runtime_config
+from app.modules.identity import oidc
+from app.modules.identity.oidc import OIDCCheckOutcome
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_operations import (
     serialize_operations,
     vault_operations,
 )
 from app.schemas.editing import EditingBase, EditPrecondition
+from app.schemas.production_costing import PricingRates
 
 router = APIRouter(prefix="/config", tags=["config"])
+
+
+@router.get("/mcp", summary="Read the configured remote MCP URL")
+def get_mcp_connection(_: User = Depends(require_user)) -> dict[str, str | None]:
+    return {"url": settings.mcp_public_url or None}
 
 
 class SetupSampleChoice(BaseModel):
@@ -89,7 +102,9 @@ class VaultConfigRead(EditingBase):
     auto_mark_known_good: bool = True
     external_libraries_enabled: bool = False
     currency: str = "USD"
+    pricing_defaults: PricingRates
     model_thumbnail_width: int = 640
+    model_thumbnail_supersample: ThumbnailSupersample
     oidc_enabled: bool = False
     oidc_issuer_url: str = ""
     oidc_client_id: str = ""
@@ -109,6 +124,9 @@ class VaultConfigRead(EditingBase):
     storage_unverified_acknowledged: bool = False
     storage_provider: str = ""
     storage_provider_config: dict[str, object] = Field(default_factory=dict)
+    # The stored provider row is corrupt: storage stays offline and edits of
+    # the same provider are refused instead of guessing its secrets.
+    storage_provider_unreadable: bool = False
 
 
 class VaultConfigUpdate(BaseModel):
@@ -125,7 +143,9 @@ class VaultConfigUpdate(BaseModel):
     auto_mark_known_good: Optional[bool] = None
     external_libraries_enabled: Optional[bool] = None
     currency: Optional[str] = Field(default=None, min_length=3, max_length=3)
+    pricing_defaults: PricingRates | None = None
     model_thumbnail_width: Optional[Literal[320, 640, 1280]] = None
+    model_thumbnail_supersample: ThumbnailSupersample | None = None
     oidc_enabled: Optional[bool] = None
     oidc_issuer_url: Optional[str] = Field(default=None, max_length=512)
     oidc_client_id: Optional[str] = Field(default=None, max_length=255)
@@ -249,6 +269,7 @@ def enroll_storage_root(
         "Secret values are masked."
     ),
 )
+@allow_mcp_administration
 def get_config(
     response: Response,
     _: object = Depends(require_superuser),
@@ -385,6 +406,33 @@ def makerworld_disconnect(session: Session = Depends(get_session)) -> MakerWorld
     return MakerWorldStatus(**runtime_config.makerworld_status(session))
 
 
+class OIDCCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    issuer_url: str = Field(min_length=1, max_length=512)
+    allow_insecure_http: StrictBool
+
+
+class OIDCCheckRead(BaseModel):
+    outcome: OIDCCheckOutcome
+
+
+@router.post(
+    "/oidc/check",
+    dependencies=[Depends(require_superuser)],
+    summary="Read a sign-in provider's public configuration without saving it",
+)
+async def check_oidc_provider(body: OIDCCheckRequest) -> OIDCCheckRead:
+    return OIDCCheckRead(
+        outcome=await oidc.check(
+            oidc.OIDCProvider(
+                issuer_url=body.issuer_url,
+                allow_insecure_http=body.allow_insecure_http,
+            )
+        )
+    )
+
+
 @router.put(
     "",
     status_code=status.HTTP_200_OK,
@@ -398,6 +446,7 @@ def makerworld_disconnect(session: Session = Depends(get_session)) -> MakerWorld
         "singleton to take full effect for file operations."
     ),
 )
+@allow_mcp_administration
 def update_config(
     body: VaultConfigUpdate,
     response: Response,
@@ -471,9 +520,7 @@ def update_config(
             # Runtime remapping would make row-derived keys point at a new root or
             # bucket. There is intentionally no in-place shortcut: a future storage
             # migration must copy, verify, and atomically switch every exact object.
-            if runtime_config.is_configured(
-                session
-            ) or runtime_config.has_storage_state(session):
+            if is_configured(session) or runtime_config.has_storage_state(session):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="storage_migration_required",
@@ -526,6 +573,9 @@ def update_config(
         if body.currency is not None:
             runtime_config.set_currency(session, body.currency, commit=False)
 
+        if body.pricing_defaults is not None:
+            runtime_config.set_pricing_defaults(session, body.pricing_defaults)
+
         if requested_provider is not None:
             runtime_config.update_storage_provider(
                 session,
@@ -549,6 +599,7 @@ def update_config(
             storage_min_free_bytes=body.storage_min_free_bytes,
             trash_retention_days=body.trash_retention_days,
             model_thumbnail_width=body.model_thumbnail_width,
+            model_thumbnail_supersample=body.model_thumbnail_supersample,
             backup_s3_bucket=body.backup_s3_bucket,
             backup_s3_endpoint_url=body.backup_s3_endpoint_url,
             backup_s3_region=body.backup_s3_region,

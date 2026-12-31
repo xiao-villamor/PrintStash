@@ -6,7 +6,7 @@ from pathlib import Path
 
 from printstash_core.inference import EmbeddingError, InferenceContext
 from sqlalchemy import delete, or_, update
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.config import settings
 from app.core.errors import OperationError
@@ -57,24 +57,26 @@ def _owed(session, actor, recipe, now):
     """The next visible passage whose sparse expansion is missing or stale."""
     return (
         select(SearchPassage)
-        .outerjoin(SearchExpansion, SearchExpansion.passage_id == SearchPassage.id)
+        .outerjoin(
+            SearchExpansion, col(SearchExpansion.passage_id) == col(SearchPassage.id)
+        )
         .where(
-            SearchPassage.id.in_(visible_passage_ids(session, actor)),
+            col(SearchPassage.id).in_(visible_passage_ids(session, actor)),
             canonical_passage(),
             or_(
-                SearchExpansion.passage_id.is_(None),
-                SearchExpansion.recipe != recipe,
-                SearchExpansion.input_hash != SearchPassage.content_hash,
-                (SearchExpansion.attempts < 3)
+                col(SearchExpansion.passage_id).is_(None),
+                col(SearchExpansion.recipe) != recipe,
+                col(SearchExpansion.input_hash) != col(SearchPassage.content_hash),
+                (col(SearchExpansion.attempts) < 3)
                 & or_(
-                    (SearchExpansion.phase == "running")
-                    & (SearchExpansion.lease_until <= now),
-                    (SearchExpansion.phase == "failed")
-                    & (SearchExpansion.retry_at <= now),
+                    (col(SearchExpansion.phase) == "running")
+                    & (col(SearchExpansion.lease_until) <= now),
+                    (col(SearchExpansion.phase) == "failed")
+                    & (col(SearchExpansion.retry_at) <= now),
                 ),
             ),
         )
-        .order_by(SearchPassage.id)
+        .order_by(col(SearchPassage.id))
         .limit(1)
     )
 
@@ -122,7 +124,7 @@ class ExpansionProcessor:
             # Serialize only claim/publication transactions across processes.
             session.exec(
                 update(SystemConfig)
-                .where(SystemConfig.id == 1)
+                .where(col(SystemConfig.id) == 1)
                 .values(ai_search_configured_by=SystemConfig.ai_search_configured_by)
             )
             auth = authority(session)
@@ -135,7 +137,7 @@ class ExpansionProcessor:
                 select(SearchExpansion.passage_id)
                 .where(
                     SearchExpansion.phase == "running",
-                    SearchExpansion.lease_until <= now,
+                    col(SearchExpansion.lease_until) <= now,
                     SearchExpansion.attempts >= 3,
                 )
                 .limit(8)
@@ -143,7 +145,7 @@ class ExpansionProcessor:
             if expired:
                 session.exec(
                     update(SearchExpansion)
-                    .where(SearchExpansion.passage_id.in_(expired))
+                    .where(col(SearchExpansion.passage_id).in_(expired))
                     .values(
                         phase="failed",
                         token=None,
@@ -235,7 +237,7 @@ class ExpansionProcessor:
             with self.sessions.scoped_session() as session:
                 session.exec(
                     update(SystemConfig)
-                    .where(SystemConfig.id == 1)
+                    .where(col(SystemConfig.id) == 1)
                     .values(
                         ai_search_configured_by=SystemConfig.ai_search_configured_by
                     )
@@ -253,7 +255,7 @@ class ExpansionProcessor:
                 row = session.get(SearchExpansion, passage_id)
                 session.exec(
                     delete(SearchExpansionTerm).where(
-                        SearchExpansionTerm.passage_id == passage_id
+                        col(SearchExpansionTerm.passage_id) == passage_id
                     )
                 )
                 session.add_all(
@@ -288,8 +290,8 @@ class ExpansionProcessor:
                 session.exec(
                     update(SearchExpansion)
                     .where(
-                        SearchExpansion.passage_id == passage_id,
-                        SearchExpansion.token == token,
+                        col(SearchExpansion.passage_id) == passage_id,
+                        col(SearchExpansion.token) == token,
                     )
                     .values(
                         phase="failed",
@@ -325,17 +327,20 @@ class ExpansionProcessor:
         return (
             session.exec(
                 select(SearchPassage.id)
-                .join(SearchExpansion, SearchExpansion.passage_id == SearchPassage.id)
+                .join(
+                    SearchExpansion,
+                    col(SearchExpansion.passage_id) == col(SearchPassage.id),
+                )
                 .where(
                     SearchPassage.id == passage_id,
                     SearchPassage.content_hash == input_hash,
-                    SearchPassage.id.in_(visible_passage_ids(session, auth[1])),
+                    col(SearchPassage.id).in_(visible_passage_ids(session, auth[1])),
                     canonical_passage(),
                     SearchExpansion.input_hash == input_hash,
                     SearchExpansion.recipe == recipe,
                     SearchExpansion.token == token,
                     SearchExpansion.phase == "running",
-                    SearchExpansion.lease_until > utcnow(),
+                    col(SearchExpansion.lease_until) > utcnow(),
                 )
             ).first()
             is not None

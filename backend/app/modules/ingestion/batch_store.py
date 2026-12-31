@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from itertools import batched
 
 from sqlalchemy import ColumnElement, func
 from sqlmodel import Session, col, select
@@ -52,14 +53,14 @@ def _owner(owner: BatchOwner) -> ColumnElement[bool]:
 def _authorize(
     session: Session, execution: JobExecution | JobContext, owner: BatchOwner
 ) -> None:
-    current = jobs.lock_execution(
+    if not jobs.owns_execution(
         session,
         execution.job_id,
         epoch=execution.execution_epoch,
         attempt=execution.attempt,
-        states=(JobState.RUNNING,),
-    )
-    if current is None:
+        state=JobState.RUNNING,
+        for_update=True,
+    ):
         raise OperationCancelled()
     if isinstance(owner, JobBatch):
         if owner.job_id != execution.job_id:
@@ -170,37 +171,49 @@ def freeze_entries(
         ).first()
         ordinal = 0 if last is None else last + 1
         records = []
-        for spec in specs:
-            row = session.exec(
-                select(IngestionEntry).where(
-                    _owner(owner), IngestionEntry.entry_key == spec.key
+        # Keep the owner lock and the transaction across pages. A later
+        # mismatch must roll back earlier inserts. Flushing a page gives
+        # its rows IDs and lets the next page find repeated keys.
+        for page in batched(specs, 256, strict=False):
+            known = {
+                row.entry_key: row
+                for row in session.exec(
+                    select(IngestionEntry).where(
+                        _owner(owner),
+                        col(IngestionEntry.entry_key).in_([spec.key for spec in page]),
+                    )
                 )
-            ).first()
-            descriptor = encode_source_descriptor(spec.descriptor)
-            if row is None:
-                row = IngestionEntry(
-                    job_id=owner.job_id if isinstance(owner, JobBatch) else None,
-                    inbox_item_id=owner.item_id
-                    if isinstance(owner, InboxBatch)
-                    else None,
-                    entry_key=spec.key,
-                    identity=spec.identity,
-                    display_name=spec.display_name,
-                    descriptor_json=descriptor,
-                    ordinal=ordinal,
-                    size_bytes=spec.size_bytes,
-                )
-                ordinal += 1
-                session.add(row)
-                session.flush()
-            elif (
-                row.identity,
-                row.display_name,
-                row.descriptor_json,
-                row.size_bytes,
-            ) != (spec.identity, spec.display_name, descriptor, spec.size_bytes):
-                raise ValueError("batch_snapshot_mismatch")
-            records.append(_record(row, owner))
+            }
+            ordered = []
+            for spec in page:
+                row = known.get(spec.key)
+                descriptor = encode_source_descriptor(spec.descriptor)
+                if row is None:
+                    row = IngestionEntry(
+                        job_id=owner.job_id if isinstance(owner, JobBatch) else None,
+                        inbox_item_id=owner.item_id
+                        if isinstance(owner, InboxBatch)
+                        else None,
+                        entry_key=spec.key,
+                        identity=spec.identity,
+                        display_name=spec.display_name,
+                        descriptor_json=descriptor,
+                        ordinal=ordinal,
+                        size_bytes=spec.size_bytes,
+                    )
+                    ordinal += 1
+                    session.add(row)
+                    known[spec.key] = row
+                elif (
+                    row.identity,
+                    row.display_name,
+                    row.descriptor_json,
+                    row.size_bytes,
+                ) != (spec.identity, spec.display_name, descriptor, spec.size_bytes):
+                    raise ValueError("batch_snapshot_mismatch")
+                ordered.append(row)
+            session.flush()
+            records.extend(_record(row, owner) for row in ordered)
         session.commit()
         return tuple(records)
 

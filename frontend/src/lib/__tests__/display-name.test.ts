@@ -1,4 +1,5 @@
 /** Account display names keep useful identifiers and initials readable. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { displayModelName } from "@/lib/display-name";
 

@@ -20,8 +20,35 @@ from sqlmodel import Session
 
 from app.core.time import utcnow
 from app.db.models import Printer, User
-from app.modules.printing import fleet
+from app.modules.printing import fleet, maintenance
 from app.schemas.fleet import MaintenanceWindowCreate
+from tests.factories import (
+    build_printer_maintenance_log,
+    build_printer_maintenance_window,
+)
+
+
+class TestServiceHistory:
+    def test_orders_equal_maintenance_times_by_identity(
+        self, db_session: Session, printer: Printer
+    ) -> None:
+        now = utcnow()
+        for key in (9, 2):
+            build_printer_maintenance_window(db_session, printer, id=key, starts_at=now)
+            build_printer_maintenance_log(db_session, printer, id=key, performed_at=now)
+        build_printer_maintenance_window(
+            db_session, printer, id=11, starts_at=now - timedelta(days=1)
+        )
+        build_printer_maintenance_log(
+            db_session, printer, id=1, performed_at=now + timedelta(days=1)
+        )
+        assert printer.id is not None
+
+        windows = maintenance.list_maintenance_windows(db_session, printer.id)
+        history = maintenance.list_maintenance_log(db_session, printer.id)
+
+        assert [row.id for row in windows] == [11, 2, 9]
+        assert [row.id for row in history] == [1, 9, 2]
 
 
 class TestCreateMaintenanceWindow:
@@ -30,7 +57,7 @@ class TestCreateMaintenanceWindow:
     ) -> None:
         starts = utcnow()
 
-        window = fleet.create_maintenance_window(
+        window = maintenance.create_maintenance_window(
             db_session,
             int(printer.id),
             MaintenanceWindowCreate(
@@ -49,7 +76,7 @@ class TestCreateMaintenanceWindow:
         # A window on no printer is protection nothing consults, and it would
         # still show in the list as though the machine were covered.
         with pytest.raises(fleet.FleetError, match="printer_not_found"):
-            fleet.create_maintenance_window(
+            maintenance.create_maintenance_window(
                 db_session,
                 999_999,
                 MaintenanceWindowCreate(
@@ -67,7 +94,7 @@ class TestCreateMaintenanceWindow:
         starts = utcnow()
 
         with pytest.raises(fleet.FleetError, match="printer_not_found"):
-            fleet.create_maintenance_window(
+            maintenance.create_maintenance_window(
                 db_session,
                 int(gone.id),
                 MaintenanceWindowCreate(

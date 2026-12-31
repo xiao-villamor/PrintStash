@@ -59,6 +59,27 @@ class TestCompactGeometry:
         memory.evict_idle()
         assert memory.used == 0
 
+    def test_uploads_a_repeated_geometry_key_once_per_batch(self, device, prepared):
+        memory = Residency(1024**2)
+        owner = CompactGeometry(device, memory, ViewPipeline(device))
+        configs = device.create_buffer(size=512, usage=64)
+        encoder = device.create_command_encoder()
+        frames = frame_config(None, 100, 100, False) * 2
+
+        first = owner.acquire(prepared, "geometry:shared")
+        repeated = owner.acquire(prepared, "geometry:shared")
+        owner.encode(encoder, configs, frames)
+        device.queue.submit([encoder.finish()])
+
+        assert repeated is first
+        assert configs.data == frames
+        assert owner.transferred_bytes == 36 + 12 + 36 + len(frames)
+        assert owner.bounds_vertices == 3
+        owner.release_completed(fence_complete=True)
+        owner.close()
+        memory.evict_idle()
+        assert memory.used == 0
+
     def test_grouped_upload_splits_at_native_buffer_limit(self, device, prepared):
         device.limits["max-buffer-size"] = 64
         memory = Residency(1024**2)

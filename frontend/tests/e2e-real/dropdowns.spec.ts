@@ -83,7 +83,7 @@ test.describe("dropdown viewport placement", () => {
         expect(bounds!.y).toBeGreaterThanOrEqual(0);
         expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(260);
       }).toPass();
-      for (const name of ["Most printed models", "Top collections"]) {
+      for (const name of ["Most printed Models", "Top collections"]) {
         const option = panel.getByRole("checkbox", { name });
         await option.scrollIntoViewIfNeeded();
         await expect(async () => {
@@ -152,7 +152,10 @@ test.describe("dropdown viewport placement", () => {
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
         await expect(panel.getByRole("menuitem", { name: "Delete model" })).toBeVisible();
         await member.page.keyboard.press("Escape");
-        await expect(trigger).toBeFocused();
+        await expect(panel).toBeHidden();
+        await expect(
+          member.page.getByRole("button", { name: "More model actions", exact: true }),
+        ).toBeFocused();
       } finally {
         await member.context.close();
       }

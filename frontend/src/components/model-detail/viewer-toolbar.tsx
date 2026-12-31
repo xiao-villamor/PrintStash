@@ -1,25 +1,96 @@
-import { useEffect, useState } from "react";
-import { Camera, Grid2X2, Minus, Plus, Ruler } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { Camera, ChevronDown, Grid2X2, Minus, Plus, Ruler } from "lucide-react";
+import {
+  readPreviewPreferences,
+  usePreviewPreferences,
+  writePreviewPreferences,
+} from "@/lib/preview-preferences";
 import { Button } from "@/components/ui/button";
+import { formatNumber } from "@/lib/format";
+import { filterValueText } from "@/lib/filter-labels";
+import type { ArtifactFileType } from "@/types";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 import { toast } from "sonner";
-import type {
-  ViewerControls,
-  ViewerDisplayMode,
-  ViewerCameraPreset,
-} from "@/components/stl-viewer";
+import type { ViewerControls, ViewerCameraPreset } from "@/components/stl-viewer";
 
 import { ViewerModeSwitch, type ViewerMode } from "@/components/viewer-mode-switch";
 import type { ToolpathAvailability } from "@/lib/toolpath-preview";
 
 export type { ViewerMode } from "@/components/viewer-mode-switch";
-const DISPLAY_MODES: readonly ViewerDisplayMode[] = ["solid", "xray", "wireframe"];
 const CAMERA_PRESETS: readonly ViewerCameraPreset[] = ["isometric", "front", "top"];
 
+export function ViewerDimensions({
+  label,
+  x,
+  y,
+  z,
+}: {
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+}) {
+  useUiLocale();
+  const options = { maximumFractionDigits: 1 };
+  return (
+    <div className="pointer-events-none absolute bottom-4 left-4 z-10 flex max-w-[calc(100%-2rem)] flex-wrap items-baseline gap-x-2 rounded-md border border-outline-variant bg-surface-container-lowest/90 px-2 py-1 text-xs text-on-surface backdrop-blur">
+      <span>{label}:</span>
+      <span className="wrap-anywhere font-mono text-field">
+        {uiText("{value1}×{value2}×{value3} mm", {
+          value1: formatNumber(x, options),
+          value2: formatNumber(y, options),
+          value3: formatNumber(z, options),
+        })}
+      </span>
+    </div>
+  );
+}
+
+type PreviewSource = { type: ArtifactFileType; label: string };
+
+function PreviewHeading({ source }: { source?: PreviewSource }) {
+  const [expanded, setExpanded] = useState(false);
+  const labelId = useId();
+  return (
+    <div className="detail-preview-heading">
+      <h2>{uiText("Model preview")}</h2>
+      {source && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="detail-preview-format group min-h-11 min-w-11 gap-1 px-2 text-xs text-muted-foreground"
+            data-preview-dismiss={expanded || undefined}
+            aria-expanded={expanded}
+            aria-controls={labelId}
+            onClick={() => setExpanded(!expanded)}
+            onKeyDown={(event) => {
+              if (!expanded || event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              setExpanded(false);
+            }}
+          >
+            <span className="sr-only">{uiText("Original filename")}</span>
+            {filterValueText("file_type", source.type)}
+            <ChevronDown className="size-4 group-aria-expanded:rotate-180" aria-hidden />
+          </Button>
+          <span
+            id={labelId}
+            className="detail-preview-filename min-w-0 truncate text-xs text-muted-foreground"
+            title={source.label}
+          >
+            {source.label}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ViewerToolbar({
-  displayMode,
-  setDisplayMode,
   showGrid,
   setShowGrid,
   controls,
@@ -29,17 +100,13 @@ export function ViewerToolbar({
   availability,
   gcodeOnly = false,
   viewerReady,
-  filename,
-  expanded = false,
-  onExpand,
+  source,
   showDimensions = true,
   onDimensions,
   notifyScreenshotError = toast.error,
   camera,
   setCamera,
 }: {
-  displayMode: ViewerDisplayMode;
-  setDisplayMode: (mode: ViewerDisplayMode) => void;
   showGrid: boolean;
   setShowGrid: (visible: boolean) => void;
   controls: React.RefObject<ViewerControls | null>;
@@ -49,9 +116,7 @@ export function ViewerToolbar({
   availability?: ToolpathAvailability;
   gcodeOnly?: boolean;
   viewerReady: boolean;
-  filename?: string;
-  expanded?: boolean;
-  onExpand?: () => void;
+  source?: PreviewSource;
   showDimensions?: boolean;
   onDimensions?: (visible: boolean) => void;
   notifyScreenshotError?: (message: string) => void;
@@ -59,6 +124,7 @@ export function ViewerToolbar({
   setCamera?: (preset: ViewerCameraPreset) => void;
 }) {
   useUiLocale();
+  const { screenshotScale } = usePreviewPreferences();
   const [localCamera, setLocalCamera] = useState<ViewerCameraPreset>("isometric");
   const activeCamera = camera === undefined ? localCamera : camera;
   const chooseCamera = setCamera ?? setLocalCamera;
@@ -67,46 +133,18 @@ export function ViewerToolbar({
   }, [viewerReady, viewerMode, activeCamera, controls]);
   const buttonClass = (active: boolean) =>
     active
-      ? "bg-accent text-accent-foreground hover:bg-accent"
+      ? "bg-accent text-accent-foreground hover:bg-muted"
       : "text-foreground hover:bg-muted hover:text-foreground";
   return (
     <div className="detail-viewer-controls" data-viewer-mode={viewerMode}>
-      <div className="detail-preview-heading">
-        <div className="min-w-0 flex flex-wrap items-baseline gap-3">
-          <h2>{uiText("Model preview")}</h2>
-          {filename && <span className="break-all text-xs text-muted-foreground">{filename}</span>}
-        </div>
-        <div className="flex shrink-0 gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={uiText("Screenshot")}
-            disabled={!viewerReady || gcodeOnly}
-            onClick={() => {
-              const result = controls.current?.screenshot();
-              if (result)
-                void result.catch(() =>
-                  notifyScreenshotError(uiText("Screenshot could not be created")),
-                );
-            }}
-          >
-            <Camera className="h-3.5 w-3.5" />
-            {uiText("Screenshot")}
-          </Button>
-          {onExpand && (
-            <Button
-              data-preview-expand
-              variant="outline"
-              size="sm"
-              aria-pressed={expanded}
-              onClick={onExpand}
-            >
-              {expanded ? uiText("Collapse preview") : uiText("Expand")}
-            </Button>
-          )}
-        </div>
-      </div>
-      <div className="detail-viewer-commandbar">
+      <PreviewHeading key={source?.label} source={source} />
+      <div
+        className="detail-viewer-commandbar"
+        data-preview-controls
+        tabIndex={-1}
+        role="group"
+        aria-label={uiText("Model preview")}
+      >
         <ViewerModeSwitch
           className="detail-viewer-control-group detail-mode-switch"
           mode={viewerMode}
@@ -115,7 +153,11 @@ export function ViewerToolbar({
           availability={availability}
           gcodeOnly={gcodeOnly}
         />
-        <div className="detail-viewer-control-group" role="group" aria-label={uiText("Overlays")}>
+        <div
+          className="detail-viewer-control-group detail-viewer-overlays"
+          role="group"
+          aria-label={uiText("Overlays")}
+        >
           <Button
             size="sm"
             variant="ghost"
@@ -142,28 +184,44 @@ export function ViewerToolbar({
             </Button>
           )}
         </div>
-        {viewerMode === "model" && (
-          <select
-            aria-label={uiText("Display")}
-            className="detail-preview-style"
-            disabled={!viewerReady}
-            value={displayMode}
-            onChange={(event) => {
-              const selected = DISPLAY_MODES.find((mode) => mode === event.target.value);
-              if (selected) setDisplayMode(selected);
+        <div className="detail-viewer-control-group detail-viewer-actions">
+          {!gcodeOnly && (
+            <select
+              aria-label={uiText("Screenshot resolution")}
+              title={uiText("Screenshot resolution")}
+              className="h-8 px-2 text-xs text-foreground"
+              value={screenshotScale}
+              disabled={!viewerReady}
+              onChange={(event) => {
+                const scale = Number(event.target.value);
+                if (scale === 1 || scale === 2 || scale === 3)
+                  writePreviewPreferences({ ...readPreviewPreferences(), screenshotScale: scale });
+              }}
+            >
+              {([1, 2, 3] as const).map((scale) => (
+                <option key={scale} value={scale}>
+                  {scale}×
+                </option>
+              ))}
+            </select>
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={uiText("Screenshot")}
+            title={uiText("Screenshot")}
+            disabled={!viewerReady || gcodeOnly}
+            onClick={() => {
+              const result = controls.current?.screenshot();
+              if (result)
+                void result.catch(() =>
+                  notifyScreenshotError(uiText("Screenshot could not be created")),
+                );
             }}
           >
-            {DISPLAY_MODES.map((mode) => (
-              <option key={mode} value={mode}>
-                {mode === "wireframe"
-                  ? uiText("Wireframe")
-                  : mode === "xray"
-                    ? uiText("X-Ray")
-                    : uiText("Solid")}
-              </option>
-            ))}
-          </select>
-        )}
+            <Camera className="size-4" aria-hidden />
+          </Button>
+        </div>
       </div>
       <div className="detail-viewer-dock">
         <div className="flex">

@@ -14,7 +14,11 @@ import struct
 import subprocess  # nosec B404 - fixed interpreter and worker script, no shell
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from app.core.config import settings
 from app.core.errors import ErrorKind, OperationError
@@ -22,27 +26,36 @@ from app.db.models import File, FileType
 from app.modules.storage.artifact_content import ArtifactContentError, resolve
 
 
-def _copy_input(file: File, target: Path) -> None:
+def _input_limit(file: File) -> int:
     maximum = settings.toolpath_input_max_mb * 1024 * 1024
     if file.size_bytes > maximum:
         raise OperationError("toolpath_input_too_large", kind=ErrorKind.TOO_LARGE)
+    return maximum
+
+
+def _copy_input(file: File, target: Path) -> None:
+    maximum = _input_limit(file)
     # Open the destination before acquiring a reader or a verified source copy.
     # A failed destination must not leave an unstarted iterator owning resources.
     with target.open("wb") as output:
-        chunks = resolve(file).stream()
-        try:
-            total = 0
-            for chunk in chunks:
-                total += len(chunk)
-                if total > maximum:
-                    raise OperationError(
-                        "toolpath_input_too_large", kind=ErrorKind.TOO_LARGE
-                    )
-                output.write(chunk)
-        finally:
-            close = getattr(chunks, "close", None)
-            if close is not None:
-                close()
+        _write_input(file, output, maximum)
+
+
+def _write_input(file: File, output: BinaryIO, maximum: int) -> None:
+    chunks = resolve(file).stream()
+    try:
+        total = 0
+        for chunk in chunks:
+            total += len(chunk)
+            if total > maximum:
+                raise OperationError(
+                    "toolpath_input_too_large", kind=ErrorKind.TOO_LARGE
+                )
+            output.write(chunk)
+    finally:
+        close = getattr(chunks, "close", None)
+        if close is not None:
+            close()
 
 
 def _read_output(path: Path) -> bytes:
@@ -65,7 +78,22 @@ def is_binary_gcode(file: File) -> bool:
     )
 
 
-def read_ascii(file: File) -> bytes:
+_CHUNK_BYTES = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class StagedToolpath:
+    """A fully validated temporary copy the caller closes after delivery."""
+
+    stream: BinaryIO
+    size: int
+
+    def chunks(self) -> Iterator[bytes]:
+        while chunk := self.stream.read(_CHUNK_BYTES):
+            yield chunk
+
+
+def read_ascii(file: File) -> bytes | StagedToolpath:
     """The toolpath of an ASCII G-code Artifact: its own bounded bytes."""
     if file.file_type != FileType.GCODE:
         raise OperationError("toolpath_not_gcode", kind=ErrorKind.NOT_FOUND)
@@ -73,17 +101,30 @@ def read_ascii(file: File) -> bytes:
 
     if is_container(file):
         raise OperationError("plate_selection_required", kind=ErrorKind.CONFLICT)
-    try:
-        with tempfile.TemporaryDirectory(prefix="printstash-toolpath-") as directory:
-            incoming = Path(directory) / "input.gcode"
-            _copy_input(file, incoming)
-            if _is_binary(incoming).startswith(b"GCDE"):
-                raise OperationError(
-                    "toolpath_requires_conversion", kind=ErrorKind.CONFLICT
-                )
-            return _read_output(incoming)
-    except ArtifactContentError as error:
-        raise OperationError("file_blob_unavailable", kind=ErrorKind.GONE) from error
+    maximum = _input_limit(file)
+    with ExitStack() as stack:
+        stream = stack.enter_context(
+            tempfile.TemporaryFile(prefix="printstash-toolpath-")
+        )
+        try:
+            _write_input(file, stream, maximum)
+        except ArtifactContentError as error:
+            raise OperationError(
+                "file_blob_unavailable", kind=ErrorKind.GONE
+            ) from error
+        size = stream.tell()
+        stream.seek(0)
+        if stream.read(4) == b"GCDE":
+            raise OperationError(
+                "toolpath_requires_conversion", kind=ErrorKind.CONFLICT
+            )
+        if size > settings.toolpath_output_max_mb * 1024 * 1024:
+            raise OperationError("toolpath_output_too_large", kind=ErrorKind.TOO_LARGE)
+        stream.seek(0)
+        if size <= _CHUNK_BYTES:
+            return stream.read(size)
+        stack.pop_all()
+        return StagedToolpath(stream, size)
 
 
 def convert(file: File, directory: Path) -> Path:

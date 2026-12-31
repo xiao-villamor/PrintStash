@@ -1,12 +1,13 @@
 /** Trash rows and durable GC plans have independent reads and concrete safety commands. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { queryOptions, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   listMultipartTrash,
   restoreMultipartModel,
   purgeMultipartModel,
 } from "@/lib/api/multipart-models";
 import { listTrash, restoreModel, purgeModel } from "@/lib/api/models";
+import { listCollectionTrash, restoreCollection, purgeCollection } from "@/lib/api/taxonomy";
 import {
   getActiveGcPlan,
   createGcPlan,
@@ -16,35 +17,45 @@ import {
   type GcPlan,
 } from "@/lib/api/gc";
 import { useAuth } from "@/lib/auth-context";
-import { onAuthChange } from "@/lib/auth-store";
-import { ApiError, parseApiError } from "@/lib/errors";
+import { ApiError, parseApiError, isUnknownOutcome } from "@/lib/errors";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
+import { libraryChanged, libraryWrite } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
-import type { TrashedModelRead, TrashedMultipartModelRead, TrashPurgeRead } from "@/types";
+import type {
+  TrashedCollectionRead,
+  TrashedModelRead,
+  TrashedMultipartModelRead,
+  TrashPurgeRead,
+} from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
+import { useLatest } from "@/lib/use-latest";
 
 export type TrashRow =
   | ({ kind: "model" } & TrashedModelRead)
-  | ({ kind: "multipart" } & TrashedMultipartModelRead);
+  | ({ kind: "multipart" } & TrashedMultipartModelRead)
+  | ({ kind: "collection" } & TrashedCollectionRead);
 export type TrashRowKey = `${TrashRow["kind"]}:${number}`;
 export function trashRowKey(row: TrashRow): TrashRowKey {
   return `${row.kind}:${row.id}`;
 }
 
 export const settingsTrashKeys = {
-  rows: ["settings-trash", "models"] as const,
+  rows: queryKeys.trash,
   plan: ["settings-trash", "gc"] as const,
 };
 export function settingsTrashOptions() {
   return queryOptions({
     queryKey: settingsTrashKeys.rows,
     queryFn: async ({ signal }): Promise<TrashRow[]> => {
-      const [models, sets] = await Promise.all([
+      const [models, sets, collections] = await Promise.all([
         listTrash({ signal }),
         listMultipartTrash({ signal }),
+        listCollectionTrash({ signal }),
       ]);
       const rows: TrashRow[] = [
         ...models.map((row): TrashRow => ({ ...row, kind: "model" })),
         ...sets.map((row): TrashRow => ({ ...row, kind: "multipart" })),
+        ...collections.map((row): TrashRow => ({ ...row, kind: "collection" })),
       ];
       return rows.sort(
         (a, b) =>
@@ -73,32 +84,58 @@ export type TrashReceipt =
   | { kind: "purged"; result: TrashPurgeRead }
   | { kind: "plan"; plan: GcPlan };
 
+async function restoreTrashRow(
+  client: QueryClient,
+  row: TrashRow,
+  options: { signal: AbortSignal },
+): Promise<void> {
+  switch (row.kind) {
+    case "model":
+      await libraryWrite(client, { kind: "trash" }, () => restoreModel(row.id, options));
+      return;
+    case "multipart":
+      await libraryWrite(client, { kind: "trash" }, () => restoreMultipartModel(row.id, options));
+      return;
+    case "collection":
+      await libraryWrite(client, { kind: "trash" }, () => restoreCollection(row.id, options));
+      return;
+  }
+}
+
+function purgeTrashRow(
+  client: QueryClient,
+  row: TrashRow,
+  confirmStorageRisk: boolean,
+  options: { signal: AbortSignal },
+): Promise<TrashPurgeRead> {
+  switch (row.kind) {
+    case "model":
+      return libraryWrite(client, { kind: "trash" }, () =>
+        purgeModel(row.id, confirmStorageRisk, options),
+      );
+    case "multipart":
+      return libraryWrite(client, { kind: "trash" }, () =>
+        purgeMultipartModel(row.id, confirmStorageRisk, options),
+      );
+    case "collection":
+      return libraryWrite(client, { kind: "trash" }, () =>
+        purgeCollection(row.id, confirmStorageRisk, options),
+      );
+  }
+}
+
 export function useSettingsTrashCommand() {
   const client = useQueryClient();
   const { user } = useAuth();
-  const authority = useRef(user);
-  useLayoutEffect(() => {
-    authority.current = user;
-  }, [user]);
+  const authority = useLatest(user);
   const [session] = useState(getSessionVersion);
-  const live = useRef(true);
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => active.current?.abort());
-    return () => {
-      live.current = false;
-      active.current?.abort();
-      release();
-    };
-  }, []);
+  const lifecycle = useCommandLifecycle();
   async function run(command: TrashCommand): Promise<TrashReceipt> {
     requireSessionVersion(session);
     requireSessionVersion(command.session);
-    if (!live.current || active.current)
+    if (!lifecycle.isLive() || lifecycle.isBusy())
       throw new DOMException("Trash view unavailable", "AbortError");
-    const request = new AbortController();
-    active.current = request;
+    const request = lifecycle.begin();
     const gc = command.kind !== "restore" && command.kind !== "purge";
     const queryKey = gc ? settingsTrashKeys.plan : settingsTrashKeys.rows;
     const before = client.getQueryData(queryKey);
@@ -106,7 +143,7 @@ export function useSettingsTrashCommand() {
       requireSessionVersion(session);
       requireSessionVersion(command.session);
       request.signal.throwIfAborted();
-      if (!live.current) throw new DOMException("Trash view disposed", "AbortError");
+      if (!lifecycle.isLive()) throw new DOMException("Trash view disposed", "AbortError");
       if (!authority.current || (gc && !authority.current.is_superuser))
         throw new ApiError(403, "forbidden", "forbidden");
     }
@@ -142,18 +179,18 @@ export function useSettingsTrashCommand() {
       let receipt: TrashReceipt;
       switch (command.kind) {
         case "restore":
-          if (command.target.kind === "multipart")
-            await restoreMultipartModel(command.target.id, options);
-          else await restoreModel(command.target.id, options);
+          await restoreTrashRow(client, command.target, options);
           receipt = { kind: "restored" };
           break;
         case "purge":
           receipt = {
             kind: "purged",
-            result:
-              command.target.kind === "multipart"
-                ? await purgeMultipartModel(command.target.id, command.confirmStorageRisk, options)
-                : await purgeModel(command.target.id, command.confirmStorageRisk, options),
+            result: await purgeTrashRow(
+              client,
+              command.target,
+              command.confirmStorageRisk,
+              options,
+            ),
           };
           break;
         case "preview": {
@@ -199,27 +236,19 @@ export function useSettingsTrashCommand() {
         // an intervening observation; re-read the server to settle membership/state.
         void client.invalidateQueries({ queryKey, exact: true });
       }
-      if (!gc || command.kind === "finalize") {
+      if (command.kind === "finalize") {
         current();
-        for (const key of [
-          queryKeys.models,
-          queryKeys.collections,
-          queryKeys.multipartModels,
-          queryKeys.outliner,
-          queryKeys.vaultStats,
-        ])
-          void client.invalidateQueries({ queryKey: key });
-        if (command.kind === "finalize")
-          void client.invalidateQueries({ queryKey: settingsTrashKeys.rows, exact: true });
+        void libraryChanged(client, { kind: "trash" }, session);
+        void client.invalidateQueries({ queryKey: settingsTrashKeys.rows, exact: true });
       }
       return receipt;
     } catch (error) {
       current();
-      if ([401, 403, 404].includes(parseApiError(error).status))
+      if (isUnknownOutcome(error) || [401, 403, 404].includes(parseApiError(error).status))
         void client.invalidateQueries({ queryKey, exact: true });
       throw error;
     } finally {
-      if (active.current === request) active.current = null;
+      lifecycle.end(request);
     }
   }
   return { run };

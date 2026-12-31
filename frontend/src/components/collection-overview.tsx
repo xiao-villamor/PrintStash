@@ -1,5 +1,15 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowRight, Folder, Image, Pencil, RotateCw } from "lucide-react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useDroppable } from "@dnd-kit/core";
+import type { GalleryDropTarget } from "@/components/model-gallery-drag";
+import {
+  ChevronRight,
+  Folder,
+  Image,
+  Pencil,
+  RefreshCw,
+  Share2,
+  type LucideIcon,
+} from "lucide-react";
 import { LibraryCardSelection } from "@/components/library-card-selection";
 import { CollectionCoverArtwork } from "@/components/collection-cover-artwork";
 import { CollectionCardRename } from "@/components/collection-card-editor";
@@ -14,6 +24,23 @@ import { uiText } from "@/lib/locale";
 import type { ModelDrag } from "@/lib/model-dnd";
 import { useModelDropTarget } from "@/lib/use-model-drop-target";
 import type { CollectionRead } from "@/types";
+
+function CollectionMenuItem({
+  icon: Icon,
+  label,
+  onSelect,
+}: {
+  icon: LucideIcon;
+  label: string;
+  onSelect: () => void;
+}) {
+  return (
+    <button type="button" role="menuitem" className="library-card-menu-item" onClick={onSelect}>
+      <Icon className="size-4 text-muted-foreground" aria-hidden />
+      {label}
+    </button>
+  );
+}
 
 export function CollectionOverviewCard({
   collection,
@@ -31,6 +58,8 @@ export function CollectionOverviewCard({
   previewSource,
   onRename,
   onEditCover,
+  onShare,
+  onRegenerateThumbnails,
   renaming = false,
   onRenameEnd,
 }: {
@@ -50,6 +79,8 @@ export function CollectionOverviewCard({
   previewSource?: CollectionPreviewSource;
   onRename?: () => void;
   onEditCover?: () => void;
+  onShare?: () => void;
+  onRegenerateThumbnails?: () => void;
   renaming?: boolean;
   onRenameEnd?: (saved: boolean) => void;
 }) {
@@ -57,7 +88,8 @@ export function CollectionOverviewCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  const hasActions = !selectable && !renaming && !!(onRename || onEditCover);
+  const hasActions =
+    !selectable && !renaming && !!(onRename || onEditCover || onShare || onRegenerateThumbnails);
   const wasRenaming = useRef(false);
   useLayoutEffect(() => {
     if (wasRenaming.current && !renaming) opener.current?.focus();
@@ -71,10 +103,26 @@ export function CollectionOverviewCard({
     previewSource,
   );
   const { dragOver, handlers } = useModelDropTarget(collection.path, onDropModel);
+  const { setNodeRef: dropRef, isOver } = useDroppable({
+    id: `gallery-collection:${collection.id}`,
+    disabled: !onDropModel || renaming,
+    data: { collectionPath: collection.path } satisfies GalleryDropTarget,
+  });
+  const attach = useCallback(
+    (element: HTMLDivElement | null) => {
+      dropRef(element);
+      const detach = ref(element);
+      return () => {
+        detach?.();
+        dropRef(null);
+      };
+    },
+    [dropRef, ref],
+  );
   const modelCount = uiText("counts.models", { count: collection.model_count });
   const card = (
     <div
-      ref={ref}
+      ref={attach}
       data-collection-path={collection.path}
       data-compact={compact || undefined}
       data-library-anchor={`collection:${collection.id}`}
@@ -90,8 +138,12 @@ export function CollectionOverviewCard({
             }
           : undefined
       }
-      className={`${arriving ? "animate-card-arrive" : ""} group group/selection-card relative min-w-0 overflow-hidden border bg-card transition-[border-color,scale] duration-press ease-out ${renaming ? "" : "active:scale-[0.99] motion-reduce:active:scale-100"} ${
-        selected || dragOver ? "border-primary" : "border-border hover:border-border-strong"
+      className={`${arriving ? "animate-card-arrive" : ""} library-collection-card group group/selection-card relative min-w-0 overflow-hidden rounded-lg border bg-card transition-[border-color,box-shadow,scale] duration-press ease-out ${renaming ? "" : "active:scale-[0.99] motion-reduce:active:scale-100"} ${
+        dragOver || isOver
+          ? "border-primary ring-1 ring-inset ring-ring"
+          : selected
+            ? "border-primary"
+            : "border-border"
       }`}
     >
       <button
@@ -112,7 +164,8 @@ export function CollectionOverviewCard({
               }
             : undefined
         }
-        onPointerEnter={() => !selectable && onIntent?.(collection.path)}
+        // Movement, not entry: see useIntentPrefetch.
+        onPointerMove={() => !selectable && onIntent?.(collection.path)}
         onFocus={() => !selectable && onIntent?.(collection.path)}
         onPointerLeave={() => onIntent?.(null)}
         onBlur={() => onIntent?.(null)}
@@ -120,9 +173,9 @@ export function CollectionOverviewCard({
           selectable ? onToggleSelect?.(collection.id) : onSelect(collection.path, collection.id)
         }
         title={collection.name}
-        className="absolute inset-0 z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="absolute inset-0 z-10 focus-visible:outline-none"
       />
-      <div className={compact ? "flex items-center gap-3 px-2 py-[7px]" : "block"}>
+      <div className={compact ? "flex items-center gap-3.5 px-2.5 py-[9px]" : "block"}>
         <CollectionCoverArtwork
           models={models}
           image={image}
@@ -137,12 +190,14 @@ export function CollectionOverviewCard({
           }
           className={compact ? "collection-card-collage shrink-0" : "collection-card-collage"}
         />
-        <div className={`flex min-w-0 flex-1 items-center gap-3 ${compact ? "" : "px-3 py-3"}`}>
+        <div
+          className={`flex min-w-0 flex-1 items-center gap-3 ${compact ? "" : "px-3 py-3"} ${selectable ? "pr-10" : ""}`}
+        >
           <div className="min-w-0 flex-1">
             <div
               className={`collection-card-name flex min-w-0 items-start gap-1.5 text-sm font-semibold leading-5 text-foreground ${compact ? "" : "min-h-10"}`}
             >
-              <Folder className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <Folder className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
               {renaming && onRenameEnd ? (
                 <CollectionCardRename collection={collection} onEnd={onRenameEnd} />
               ) : (
@@ -151,10 +206,14 @@ export function CollectionOverviewCard({
                 </span>
               )}
             </div>
-            <p className={`text-xs text-muted-foreground ${compact ? "" : "mt-1"}`}>{modelCount}</p>
+            <p
+              className={`collection-card-count text-xs text-muted-foreground ${compact ? "" : "mt-1"}`}
+            >
+              {modelCount}
+            </p>
           </div>
           {!compact && !renaming && (
-            <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           )}
         </div>
       </div>
@@ -186,12 +245,17 @@ export function CollectionOverviewCard({
           title={uiText("library.collectionOverview.previewError")}
           onClick={retry}
         >
-          <RotateCw className="h-3.5 w-3.5" aria-hidden />
+          <RefreshCw className="h-4 w-4" aria-hidden />
         </Button>
       )}
     </div>
   );
-  if (!onRename && !onEditCover) return card;
+  function act(action: () => void) {
+    setMenuOpen(false);
+    opener.current?.focus();
+    action();
+  }
+  if (!onRename && !onEditCover && !onShare && !onRegenerateThumbnails) return card;
   return (
     <DropdownMenu
       open={hasActions && menuOpen}
@@ -202,37 +266,31 @@ export function CollectionOverviewCard({
       anchorPoint={menuPoint}
       portal
       aria-label={uiText("collection.cardActions")}
-      contentClassName="w-48 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      contentClassName="w-56 border border-border bg-popover p-1 text-popover-foreground shadow-lg"
     >
       {onRename && (
-        <button
-          type="button"
-          role="menuitem"
-          className="library-card-menu-item"
-          onClick={() => {
-            setMenuOpen(false);
-            opener.current?.focus();
-            onRename();
-          }}
-        >
-          <Pencil className="size-4 text-muted-foreground" aria-hidden />
-          {uiText("Rename")}
-        </button>
+        <CollectionMenuItem icon={Pencil} label={uiText("Rename")} onSelect={() => act(onRename)} />
       )}
       {onEditCover && (
-        <button
-          type="button"
-          role="menuitem"
-          className="library-card-menu-item"
-          onClick={() => {
-            setMenuOpen(false);
-            opener.current?.focus();
-            onEditCover();
-          }}
-        >
-          <Image className="size-4 text-muted-foreground" aria-hidden />
-          {uiText("modelCover.edit")}
-        </button>
+        <CollectionMenuItem
+          icon={Image}
+          label={uiText("modelCover.edit")}
+          onSelect={() => act(onEditCover)}
+        />
+      )}
+      {onShare && (
+        <CollectionMenuItem
+          icon={Share2}
+          label={uiText("sharing.shareCollection")}
+          onSelect={() => act(onShare)}
+        />
+      )}
+      {onRegenerateThumbnails && (
+        <CollectionMenuItem
+          icon={RefreshCw}
+          label={uiText("collection.regenerateThumbnails")}
+          onSelect={() => act(onRegenerateThumbnails)}
+        />
       )}
     </DropdownMenu>
   );

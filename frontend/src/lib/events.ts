@@ -24,6 +24,9 @@ import type { DerivativeState, JobState } from "@/types";
 export type EventNotice =
   | { type: "resync" }
   | { type: "derivative_policy" }
+  | { type: "telemetry"; printer_id: number }
+  | { type: "analytics_changed" }
+  | { type: "analytics_insights_changed" }
   // `revision` is present on Model channels only: the Model's derivative
   // revision when the subscription took effect (`ModelRead.derivatives_revision`).
   | { type: "subscribed"; channel: string; revision?: string }
@@ -35,6 +38,7 @@ export type EventNotice =
       progress: number | null;
       task_visible: boolean;
     }
+  | { type: "model"; model_id: number }
   | {
       type: "derivative";
       model_id: number;
@@ -138,8 +142,12 @@ function parse(data: string): EventNotice | null {
     const notice: EventNotice = JSON.parse(data);
     return notice.type === "resync" ||
       notice.type === "derivative_policy" ||
+      notice.type === "telemetry" ||
+      notice.type === "analytics_changed" ||
+      notice.type === "analytics_insights_changed" ||
       notice.type === "subscribed" ||
       notice.type === "job" ||
+      notice.type === "model" ||
       notice.type === "derivative"
       ? notice
       : null;
@@ -285,12 +293,13 @@ export function subscribeEvents(listener: EventListener): () => void {
 }
 
 /**
- * Hear about one Model's derivatives (a placeholder becoming a thumbnail),
- * every `resync`, and the server's `subscribed` acknowledgement of this
- * Model's channel: a derivative that settled before the subscription took
- * effect was announced to nobody, so a follower refetches on that
- * acknowledgement unless it already holds the revision the acknowledgement
- * names. The server checks the viewer may see the Model.
+ * Hear about one Model's derivatives (a placeholder becoming a thumbnail), a
+ * change to the Model that no reader made (a print marking its revision), every
+ * `resync`, and the server's `subscribed` acknowledgement of this Model's
+ * channel: a derivative that settled before the subscription took effect was
+ * announced to nobody, so a follower refetches on that acknowledgement unless
+ * it already holds the revision the acknowledgement names. The server checks
+ * the viewer may see the Model.
  */
 export function followModel(modelId: number, listener: EventListener): () => void {
   const channel = `model:${modelId}`;
@@ -299,11 +308,45 @@ export function followModel(modelId: number, listener: EventListener): () => voi
       notice.type === "resync" ||
       notice.type === "derivative_policy" ||
       (notice.type === "subscribed" && notice.channel === channel) ||
-      (notice.type === "derivative" && notice.model_id === modelId)
+      ((notice.type === "derivative" || notice.type === "model") && notice.model_id === modelId)
     )
       listener(notice);
   };
-  const unsubscribe = subscribeEvents(filtered);
+  return followChannel(channel, filtered);
+}
+
+export function followPrinterTelemetry(printerId: number, listener: EventListener): () => void {
+  const channel = `telemetry:printer:${printerId}`;
+  return followChannel(channel, (notice) => {
+    if (
+      notice.type === "resync" ||
+      (notice.type === "subscribed" && notice.channel === channel) ||
+      (notice.type === "telemetry" && notice.printer_id === printerId)
+    )
+      listener(notice);
+  });
+}
+
+export function followAnalytics(listener: EventListener): () => void {
+  return followChannel("analytics:changed", (notice) => {
+    if (notice.type === "resync" || notice.type === "analytics_changed") listener(notice);
+  });
+}
+
+export function followAnalyticsInsights(listener: EventListener): () => void {
+  const channel = "analytics:insights";
+  return followChannel(channel, (notice) => {
+    if (
+      notice.type === "resync" ||
+      notice.type === "analytics_insights_changed" ||
+      (notice.type === "subscribed" && notice.channel === channel)
+    )
+      listener(notice);
+  });
+}
+
+function followChannel(channel: string, listener: EventListener): () => void {
+  const unsubscribe = subscribeEvents(listener);
   const count = followed.get(channel) ?? 0;
   followed.set(channel, count + 1);
   if (count === 0) send({ subscribe: channel });

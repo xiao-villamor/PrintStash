@@ -5,67 +5,135 @@
 @plugin "@tailwindcss/typography";
 @source "./app";
 @source "./components";
-@source "./features/printers/config-editor.tsx";
+@source "./features";
 @source "./pages";
 @source "../packages/ui/src";
 
 @layer base {
+  :root:lang(ja) {
+    --font-sans: "Inter Variable", "Noto Sans JP Variable", ui-sans-serif, system-ui, sans-serif;
+  }
+
+  /* Tierra, the one palette. Only the roles below read these primitives;
+     components use the roles (bg-card, text-muted-foreground, var(--chart-1))
+     and never a primitive or a colour literal. Light and dark pick different
+     steps from the same ramps. Every data hue clears 3:1 on its card and
+     stays apart from its neighbours under colour blindness. */
+  :root {
+    --tierra-neutral-0: #ffffff;
+    --tierra-neutral-50: #fafafa;
+    --tierra-neutral-100: #f5f5f5;
+    --tierra-neutral-200: #e5e5e5;
+    --tierra-neutral-300: #d4d4d4;
+    --tierra-neutral-400: #a1a1a1;
+    --tierra-neutral-450: #8f8f8f;
+    --tierra-neutral-500: #737373;
+    --tierra-neutral-550: #666666;
+    --tierra-neutral-600: #525252;
+    --tierra-neutral-700: #404040;
+    --tierra-neutral-750: #333333;
+    --tierra-neutral-800: #262626;
+    --tierra-neutral-900: #171717;
+    --tierra-neutral-950: #0a0a0a;
+    --tierra-neutral-1000: #000000;
+
+    --tierra-blue-200: #add0e8;
+    --tierra-blue-500: #4682b8;
+    --tierra-blue-600: #2d7eac;
+    --tierra-blue-800: #114d6d;
+    --tierra-ochre-300: #deb77a;
+    --tierra-ochre-500: #b78a42;
+    --tierra-ochre-600: #a4742d;
+    --tierra-ochre-700: #896027;
+    --tierra-plum-500: #ac658f;
+    --tierra-plum-600: #915281;
+    --tierra-green-300: #83c1a0;
+    --tierra-green-500: #49ad8e;
+    --tierra-green-600: #4e9563;
+    --tierra-green-700: #3d704c;
+    --tierra-terracotta-500: #ba6f51;
+    --tierra-terracotta-600: #9d523d;
+    --tierra-red-700: #953836;
+    --tierra-red-800: #7f2f2e;
+  }
+
   :root,
   [data-preview-theme="light"] {
     /* Font families (previously injected by next/font; now from @fontsource). */
     --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
     --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
-    --background: #f6f7f9;
-    --foreground: #101828;
-    --card: #ffffff;
-    --card-foreground: #101828;
-    --popover: #ffffff;
-    --popover-foreground: #101828;
-    --popover-hover: #f1f3f6;
-    --sidebar-bg: #fbfbfc;
-    --rail-bg: #eef0f3;
-    --primary: #4d6f9b;
-    --primary-foreground: #ffffff;
-    --secondary: #344054;
-    --secondary-foreground: #ffffff;
-    --muted: #f1f3f6;
-    --muted-foreground: #5d6b7e;
-    --accent: #eef0f3;
-    --accent-foreground: #101828;
-    --destructive: #b42318;
-    --destructive-foreground: #ffffff;
-    --border: #e4e7ec;
-    --border-strong: #cdd3db;
-    --overlay-scrim: rgb(16 24 40 / 0.28);
-    --plate: #f8fafc;
-    /* Neutral backing for transparent slicer images, independent of theme. */
-    --preview-image-matte: #eef0f3;
-    --dialog-shadow: rgb(16 24 40 / 0.12);
-    --input: #8190a3;
-    --ring: #4d6f9b;
-    --radius: 0px;
+    --radius: 6px;
+    --radius-popover: 8px;
     color-scheme: light;
 
-    /* Interaction shades of primary (hover = one step darker; soft = 40% for
-       selection rings and tinted borders). */
-    --primary-hover: #41638e;
-    --primary-soft: rgb(77 111 155 / 0.4);
+    /* Surfaces and text */
+    --background: var(--tierra-neutral-0);
+    --foreground: var(--tierra-neutral-900);
+    --brand: var(--tierra-neutral-900);
+    --brand-fold: var(--tierra-neutral-600);
+    --card: var(--tierra-neutral-0);
+    --popover: var(--tierra-neutral-0);
+    --popover-hover: var(--tierra-neutral-100);
+    --sidebar-bg: var(--tierra-neutral-50);
+    --rail-bg: var(--tierra-neutral-50);
+    --muted: var(--tierra-neutral-100);
+    --muted-foreground: var(--tierra-neutral-550);
+    --accent: var(--tierra-neutral-200);
+    --border: var(--tierra-neutral-200);
+    --border-strong: var(--tierra-neutral-300);
+    --input: var(--tierra-neutral-450);
+    --plate: var(--tierra-neutral-50);
+    /* Neutral backing for transparent slicer images, independent of theme. */
+    --preview-image-matte: var(--tierra-neutral-100);
+    /* Printed pages are white in either theme. */
+    --paper: var(--tierra-neutral-0);
+    --ink-on-light: var(--tierra-neutral-950);
+    --overlay-scrim: color-mix(in srgb, var(--tierra-neutral-950) 28%, transparent);
+    --dialog-shadow: color-mix(in srgb, var(--tierra-neutral-950) 12%, transparent);
+    --menu-shadow: color-mix(in srgb, var(--tierra-neutral-1000) 10%, transparent);
+
+    /* Actions: ink-black primary; focus and selection keep the data blue. */
+    --primary: var(--tierra-neutral-900);
+    --primary-hover: var(--tierra-neutral-700);
+    --primary-foreground: var(--tierra-neutral-0);
+    --secondary: var(--tierra-neutral-800);
+    --secondary-foreground: var(--tierra-neutral-0);
+    --ring: var(--tierra-blue-600);
 
     /* Status */
-    --success: #067647;
-    --success-foreground: #ffffff;
-    --warning: #b54708;
-    --status-test-dot: #f79009;
-    --warning-foreground: #ffffff;
+    --destructive: var(--tierra-terracotta-600);
+    --destructive-foreground: var(--tierra-neutral-0);
+    --destructive-action: var(--tierra-red-700);
+    --destructive-action-foreground: var(--tierra-neutral-0);
+    --destructive-action-hover: var(--tierra-red-800);
+    --success: var(--tierra-green-700);
+    --success-foreground: var(--tierra-neutral-0);
+    --warning: var(--tierra-ochre-700);
+    --warning-foreground: var(--tierra-neutral-0);
 
-    /* Data visualisation palette. Stable semantic order across themes. */
-    --chart-1: #4d6f9b;
-    --chart-2: #0891b2;
-    --chart-3: #7c3aed;
-    --chart-grid: #cdd3db;
+    /* Data visualisation. Stable semantic order across themes; failure is the
+       destructive terracotta, so a failed print reads alike everywhere. */
+    --chart-1: var(--tierra-blue-600);
+    --chart-2: var(--tierra-ochre-600);
+    --chart-3: var(--tierra-plum-600);
+    --chart-4: var(--tierra-green-600);
+    /* A quiet neutral series, such as cancelled prints, still 3:1 on the card. */
+    --chart-neutral: var(--tierra-neutral-500);
+    --chart-grid: var(--tierra-neutral-200);
+
+    /* 3D scenes (model viewer, toolpath preview). Lights stay white so a
+       model's own colour renders true in both themes. */
+    --scene-grid: var(--tierra-neutral-400);
+    --scene-grid-major: var(--tierra-neutral-500);
+    --scene-height-low: var(--tierra-blue-800);
+    --scene-height-high: var(--tierra-blue-200);
+    --scene-light-sky: var(--tierra-neutral-0);
+    --scene-light-ground: var(--tierra-neutral-500);
+    --scene-deviation-same: var(--tierra-neutral-300);
 
     /* Shared feedback timing and a critically damped content-settle profile. */
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-dock: cubic-bezier(0.333333, 0, 0.666667, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     --duration-press: 150ms;
     --duration-fast: 200ms;
@@ -76,156 +144,200 @@
     --scale-detail-enter: var(--scale-content-enter);
     --workbench-sidebar-width: 320px;
 
-    --surface: #ffffff;
-    --surface-container: #f1f3f6;
-    --surface-container-low: #f6f7f9;
-    --surface-container-lowest: #ffffff;
-    --surface-container-high: #e4e7ec;
-    --surface-container-highest: #cdd3db;
-    --surface-dim: #cdd3db;
-    --surface-bright: #ffffff;
-    --on-surface: #101828;
-    --on-surface-variant: #5d6b7e;
-    --outline: #8190a3;
-    --outline-variant: #e4e7ec;
-    --surface-tint: #4d6f9b;
-    --primary-container: #4d6f9b;
-    --on-primary-container: #ffffff;
-    --secondary-container: #eef0f3;
-    --on-secondary-container: #101828;
-    --tertiary: #c2410c;
-    --tertiary-container: #ffedd5;
-    --on-tertiary-container: #7c2d12;
-    --error: #dc2626;
-    --error-container: #fef2f2;
-    --on-error-container: #991b1b;
-    --inverse-surface: #101828;
-    --inverse-on-surface: #f6f7f9;
-    --inverse-primary: #7896bc;
-    --primary-fixed: #dbeafe;
-    --primary-fixed-dim: #93c5fd;
-    --secondary-fixed: #eff6ff;
-    --secondary-fixed-dim: #bfdbfe;
-    --tertiary-fixed: #ffedd5;
-    --tertiary-fixed-dim: #fb923c;
+    /* Surface ladder, older Material names kept for their callers. Each is a
+       step of the same neutral ramp, never a colour of its own. */
+    --surface: var(--tierra-neutral-0);
+    --surface-container-lowest: var(--tierra-neutral-0);
+    --surface-container-low: var(--tierra-neutral-50);
+    --surface-container: var(--tierra-neutral-100);
+    --surface-container-high: var(--tierra-neutral-200);
+    --surface-container-highest: var(--tierra-neutral-300);
+    --surface-bright: var(--tierra-neutral-0);
+    --on-surface-variant: var(--tierra-neutral-600);
+    --inverse-surface: var(--tierra-neutral-900);
+    --inverse-on-surface: var(--tierra-neutral-50);
   }
 
   .dark,
   [data-preview-theme="dark"] {
     color-scheme: dark;
 
-    /* Surfaces — distinct contrast steps */
-    --background: #0c0f14;
-    --sidebar-bg: #0f1318;
-    --rail-bg: #090c10;
-    --foreground: #edf1f7;
-    --card: #13171e;
-    --card-foreground: #edf1f7;
-    --popover: #13171e;
-    --popover-foreground: #edf1f7;
-    --popover-hover: #1a2029;
+    /* Surfaces and text */
+    --background: var(--tierra-neutral-950);
+    --foreground: var(--tierra-neutral-50);
+    --brand: var(--tierra-neutral-50);
+    --brand-fold: var(--tierra-neutral-400);
+    --card: var(--tierra-neutral-900);
+    --popover: var(--tierra-neutral-900);
+    --popover-hover: var(--tierra-neutral-800);
+    --sidebar-bg: var(--tierra-neutral-950);
+    --rail-bg: var(--tierra-neutral-950);
+    --muted: var(--tierra-neutral-800);
+    --muted-foreground: var(--tierra-neutral-400);
+    /* Selection: one step above hover (muted), secondary text still 4.5:1. */
+    --accent: var(--tierra-neutral-750);
+    --border: var(--tierra-neutral-800);
+    --border-strong: var(--tierra-neutral-700);
+    --input: var(--tierra-neutral-500);
+    --plate: var(--tierra-neutral-800);
+    --overlay-scrim: color-mix(in srgb, var(--tierra-neutral-1000) 50%, transparent);
+    --dialog-shadow: color-mix(in srgb, var(--tierra-neutral-1000) 50%, transparent);
 
-    /* Interactive — action semantics stay blue in both themes. */
-    --primary: #4d6f9b;
-    --primary-foreground: #ffffff;
-    --secondary: #c3cbd7;
-    --secondary-foreground: #0c0f14;
-
-    /* Muted */
-    --muted: #1a2029;
-    --muted-foreground: #8c97a8;
-
-    /* Selected controls use a quiet neutral fill. */
-    --accent: rgb(255 255 255 / 0.08);
-    --accent-foreground: #edf1f7;
+    /* Actions */
+    --primary: var(--tierra-neutral-50);
+    --primary-hover: var(--tierra-neutral-200);
+    --primary-foreground: var(--tierra-neutral-900);
+    --secondary: var(--tierra-neutral-200);
+    --secondary-foreground: var(--tierra-neutral-900);
+    --ring: var(--tierra-blue-500);
 
     /* Status */
-    --destructive: #f87171;
-    --destructive-foreground: #450a0a;
+    --destructive: var(--tierra-terracotta-500);
+    --destructive-foreground: var(--tierra-neutral-950);
+    --success: var(--tierra-green-300);
+    --success-foreground: var(--tierra-neutral-950);
+    --warning: var(--tierra-ochre-300);
+    --warning-foreground: var(--tierra-neutral-950);
 
-    /* Borders & inputs */
-    --border: #232a35;
-    --border-strong: #36404e;
-    --overlay-scrim: rgb(0 0 0 / 0.45);
-    --plate: #252c37;
-    --dialog-shadow: rgb(0 0 0 / 0.5);
-    --input: #697b92;
-    --ring: #7896bc;
+    /* Data visualisation */
+    --chart-1: var(--tierra-blue-500);
+    --chart-2: var(--tierra-ochre-500);
+    --chart-3: var(--tierra-plum-500);
+    --chart-4: var(--tierra-green-500);
+    --chart-grid: var(--tierra-neutral-700);
+    --scene-grid: var(--tierra-neutral-700);
+    --scene-grid-major: var(--tierra-neutral-600);
+    --scene-deviation-same: var(--tierra-neutral-450);
 
-    --primary-hover: #5276a5;
-    --primary-soft: rgb(120 150 188 / 0.4);
-
-    --success: #86efac;
-    --success-foreground: #052e16;
-    --warning: #fcd34d;
-    --warning-foreground: #451a03;
-    --chart-1: #7896bc;
-    --chart-2: #22d3ee;
-    --chart-3: #a78bfa;
-    --chart-grid: #36404e;
-
-    /* Surface scale — clear luminosity steps */
-    --surface: #0c0f14;
-    --surface-container: #13171e;
-    --surface-container-low: #0c0f14;
-    --surface-container-lowest: #090c10;
-    --surface-container-high: #1a2029;
-    --surface-container-highest: #232a35;
-    --surface-dim: #090c10;
-    --surface-bright: #36404e;
-    --on-surface: #edf1f7;
-    --on-surface-variant: #8c97a8;
-    --outline: #697b92;
-    --outline-variant: #232a35;
-    --surface-tint: #7896bc;
-
-    /* Containers */
-    --primary-container: #4d6f9b;
-    --on-primary-container: #ffffff;
-    --secondary-container: #1a2029;
-    --on-secondary-container: #edf1f7;
-    --tertiary: #fb923c;
-    --tertiary-container: #332316;
-    --on-tertiary-container: #fed7aa;
-    --error: #f87171;
-    --error-container: #450a0a;
-    --on-error-container: #fef2f2;
-
-    /* Inverse */
-    --inverse-surface: #edf1f7;
-    --inverse-on-surface: #0c0f14;
-    --inverse-primary: #4d6f9b;
-
-    /* Fixed */
-    --primary-fixed: #dbeafe;
-    --primary-fixed-dim: #93c5fd;
-    --secondary-fixed: #eff6ff;
-    --secondary-fixed-dim: #bfdbfe;
-    --tertiary-fixed: #ffedd5;
-    --tertiary-fixed-dim: #fb923c;
+    /* Surface ladder */
+    --surface: var(--tierra-neutral-950);
+    --surface-container-lowest: var(--tierra-neutral-1000);
+    --surface-container-low: var(--tierra-neutral-950);
+    --surface-container: var(--tierra-neutral-900);
+    --surface-container-high: var(--tierra-neutral-800);
+    --surface-container-highest: var(--tierra-neutral-700);
+    --surface-bright: var(--tierra-neutral-700);
+    --on-surface-variant: var(--tierra-neutral-400);
+    --inverse-surface: var(--tierra-neutral-50);
+    --inverse-on-surface: var(--tierra-neutral-950);
+  }
+  /* Roles that name another role. Declared on every theme root so a nested
+     theme preview resolves them against its own theme, not the page's. */
+  :root,
+  [data-preview-theme] {
+    --card-foreground: var(--foreground);
+    --popover-foreground: var(--foreground);
+    --accent-foreground: var(--foreground);
+    --field-surface: var(--muted);
+    --field-edge: var(--border-strong);
+    --primary-soft: color-mix(in srgb, var(--ring) 40%, transparent);
+    --chart-5: var(--destructive);
+    --scene-overlay: var(--chart-1);
+    --scene-bed: var(--chart-1);
+    --scene-travel: var(--chart-neutral);
+    --scene-deviation-added: var(--chart-2);
+    --scene-deviation-removed: var(--chart-1);
+    --on-surface: var(--foreground);
+    --outline: var(--input);
+    --outline-variant: var(--border);
+    --primary-container: var(--primary);
+    --on-primary-container: var(--primary-foreground);
+    --secondary-container: var(--muted);
+    --on-secondary-container: var(--foreground);
+    --error: var(--destructive);
+    --error-container: color-mix(in srgb, var(--destructive) 8%, var(--card));
   }
 }
 
 @layer utilities {
-  .bg-chart-blue {
+  .bg-chart-1 {
     background-color: var(--chart-1);
   }
-  .bg-chart-cyan {
+  .bg-chart-2 {
     background-color: var(--chart-2);
   }
-  .bg-chart-violet {
+  .bg-chart-3 {
     background-color: var(--chart-3);
   }
-  .bg-chart-cyan-soft {
-    background-color: color-mix(in srgb, var(--chart-2) 14%, transparent);
+  .bg-chart-4 {
+    background-color: var(--chart-4);
   }
-  .bg-chart-violet-soft {
-    background-color: color-mix(in srgb, var(--chart-3) 14%, transparent);
+  .bg-chart-5 {
+    background-color: var(--chart-5);
   }
-  .text-chart-cyan {
+  .bg-chart-neutral {
+    background-color: var(--chart-neutral);
+  }
+  .stroke-chart-1 {
+    stroke: var(--chart-1);
+  }
+  .stroke-chart-2 {
+    stroke: var(--chart-2);
+  }
+  .stroke-chart-3 {
+    stroke: var(--chart-3);
+  }
+  .stroke-chart-4 {
+    stroke: var(--chart-4);
+  }
+  .fill-chart-1 {
+    fill: var(--chart-1);
+  }
+  .fill-chart-2 {
+    fill: var(--chart-2);
+  }
+  .fill-chart-3 {
+    fill: var(--chart-3);
+  }
+  .fill-chart-4 {
+    fill: var(--chart-4);
+  }
+  .bg-state-idle {
+    background-color: color-mix(in srgb, var(--chart-4) 21%, var(--card));
+  }
+  .bg-state-offline {
+    background-color: color-mix(in srgb, var(--muted-foreground) 10%, var(--card));
+    background-image: repeating-linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--muted-foreground) 13%, transparent) 0 1px,
+      transparent 1px 9px
+    );
+  }
+  .bg-deviation-scale {
+    background-image: linear-gradient(
+      to right,
+      var(--scene-deviation-removed),
+      color-mix(in srgb, var(--scene-deviation-removed) 35%, var(--scene-deviation-same)) 42%,
+      var(--scene-deviation-same) 42% 58%,
+      color-mix(in srgb, var(--scene-deviation-added) 35%, var(--scene-deviation-same)) 58%,
+      var(--scene-deviation-added)
+    );
+  }
+  .bg-deviation-removed {
+    background-color: var(--scene-deviation-removed);
+  }
+  .bg-chart-1-soft {
+    background-color: color-mix(in srgb, var(--chart-1) 16%, transparent);
+  }
+  /* A ranked row's band: it deepens towards its end, where the reading is. */
+  .bg-chart-1-band {
+    background-image: linear-gradient(
+      to right,
+      color-mix(in srgb, var(--chart-1) 14%, transparent),
+      color-mix(in srgb, var(--chart-1) 46%, transparent)
+    );
+  }
+  .bg-chart-1-band:dir(rtl) {
+    background-image: linear-gradient(
+      to left,
+      color-mix(in srgb, var(--chart-1) 14%, transparent),
+      color-mix(in srgb, var(--chart-1) 46%, transparent)
+    );
+  }
+  .text-chart-2 {
     color: var(--chart-2);
   }
-  .text-chart-violet {
+  .text-chart-3 {
     color: var(--chart-3);
   }
 }
@@ -240,9 +352,46 @@
   body {
     @apply bg-background text-foreground antialiased;
   }
+  b,
+  strong {
+    font-weight: 600;
+  }
+  th {
+    font-weight: 500;
+  }
+  .lucide {
+    width: 1rem;
+    height: 1rem;
+    stroke-width: 1.333px;
+  }
+  .lucide * {
+    vector-effect: non-scaling-stroke;
+  }
+
+  :where(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="file"],
+      [type="color"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"],
+      [type="image"]
+    ),
+    select,
+    textarea
+  ) {
+    background-color: var(--field-surface);
+  }
+
+  select {
+    border-radius: var(--radius);
+  }
 
   /* Every single-choice <select> opens the same menu as the app's dropdown
-     menus (Sort, Display): square popover, 12px rows, neutral hover, the
+     menus (Sort, Display): rounded popover, 12px rows, neutral hover, the
      chosen row tinted with a trailing check. Browsers without customizable
      select keep their native list; the trigger styling below still applies. */
   @supports (appearance: base-select) {
@@ -251,6 +400,9 @@
       display: inline-flex;
       align-items: center;
       gap: 8px;
+      /* A long filename can wrap in the trigger even when the field has a fixed height. */
+      min-height: min-content;
+      overflow-wrap: anywhere;
       min-width: 0;
       cursor: var(--_control-cursor, var(--cursor-action));
     }
@@ -262,8 +414,8 @@
     select:not([multiple]):not([size])::picker-icon {
       content: "";
       flex: none;
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
       margin-left: auto;
       background-color: var(--muted-foreground);
       mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
@@ -272,17 +424,27 @@
 
     select:not([multiple]):not([size])::picker(select) {
       appearance: base-select;
+      inset: auto;
+      position-area: block-end span-inline-end;
+      position-try-fallbacks:
+        flip-inline,
+        flip-block,
+        flip-block flip-inline;
+      position-try-order: normal;
+      align-self: start;
+      justify-self: start;
       min-width: anchor-size(width);
+      max-width: calc(100dvw - 1rem);
       max-height: min(20rem, 60vh);
       margin: 4px 0;
       padding: 4px;
       border: 1px solid var(--border);
-      border-radius: 0;
+      border-radius: var(--radius-popover);
       background: var(--popover);
       color: var(--popover-foreground);
       box-shadow:
-        0 10px 15px -3px rgb(0 0 0 / 0.1),
-        0 4px 6px -4px rgb(0 0 0 / 0.1);
+        0 10px 15px -3px var(--menu-shadow),
+        0 4px 6px -4px var(--menu-shadow);
     }
 
     select:not([multiple]):not([size]) option {
@@ -291,7 +453,7 @@
       gap: 8px;
       min-height: 32px;
       padding: 8px 10px;
-      border-radius: 0;
+      border-radius: var(--radius);
       font-size: 12px;
       line-height: 16px;
       color: var(--popover-foreground);
@@ -318,8 +480,8 @@
     select:not([multiple]):not([size]) option::checkmark {
       content: "";
       order: 1;
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
       margin-left: auto;
       background-color: currentColor;
       mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
@@ -328,36 +490,53 @@
 
     select:not([multiple]):not([size]) optgroup {
       padding: 6px 10px 2px;
-      font: 500 11px var(--font-mono);
+      font: 500 12px var(--font-sans);
       color: var(--muted-foreground);
     }
   }
 }
 
+:is(select:not([multiple], [size]), .dropdown-field) {
+  border: 1px solid var(--field-edge);
+  border-radius: var(--radius);
+  background-color: var(--field-surface);
+  box-shadow: none;
+}
+
+:is(select:not([multiple], [size]), .dropdown-field):not(:disabled, [aria-disabled="true"]):is(
+    :hover,
+    :open,
+    [aria-expanded="true"]
+  ) {
+  background-color: var(--accent);
+}
+
+:is(select:not([multiple], [size]), .dropdown-field):focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+:is(select:not([multiple], [size]), .dropdown-field):focus-visible {
+  /* Same inset 2px ring as `inputClasses`, drawn as an outline so it survives forced colors. */
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+:is(select:not([multiple], [size]), .dropdown-field)[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+
 @layer components {
-  .setup-card {
-    display: grid;
-    max-width: 800px;
+  .field-label {
+    @apply grid grid-cols-[minmax(0,1fr)] content-start gap-1.5 text-field font-medium text-foreground;
   }
 
-  .setup-card-appearance {
-    max-width: 960px;
-  }
-
-  @media (min-width: 768px) {
-    .setup-card {
-      height: min(600px, 100dvh - 136px);
-      grid-template-columns: 220px minmax(0, 1fr);
-      grid-template-rows: minmax(0, 1fr);
-    }
-
-    .setup-card-appearance {
-      height: min(736px, 100dvh - 136px);
-    }
+  .field-label :is(input, select, textarea) {
+    @apply font-normal;
   }
 
   .field-option {
-    @apply flex min-h-8 w-full min-w-0 items-center gap-2 px-2.5 py-2 text-left text-field leading-4 text-popover-foreground hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none data-[active=true]:bg-popover-hover;
+    @apply flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-field leading-4 text-popover-foreground hover:bg-popover-hover focus-visible:bg-popover-hover focus-visible:outline-none data-[active=true]:bg-popover-hover;
   }
 
   .field-option[aria-selected="true"]:not([data-active], :hover, :focus-visible) {
@@ -367,17 +546,11 @@
 
 /* Upload field pickers use the native menu's surface and depth. */
 :where(.upload-dialog, .upload-field-panel) {
-  --upload-picker-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --upload-picker-shadow: 0 10px 15px -3px var(--menu-shadow), 0 4px 6px -4px var(--menu-shadow);
 }
 
 @supports (appearance: base-select) {
   select.upload-store-in::picker(select) {
-    inset: auto;
-    position-area: block-end span-inline-end;
-    position-try-fallbacks: flip-block;
-    position-try-order: normal;
-    align-self: start;
-    justify-self: start;
     width: anchor-size(width);
     min-width: 0;
     max-height: min(280px, 60dvh);
@@ -418,19 +591,6 @@
     background: var(--popover-hover);
     color: var(--popover-foreground);
   }
-}
-
-/* Smooth theme transitions — only active during the class swap, not on hovers.
-   Color properties only: box-shadow is not composited and this selector hits
-   every node in the document. */
-.theme-transitioning,
-.theme-transitioning *,
-.theme-transitioning *::before,
-.theme-transitioning *::after {
-  transition:
-    background-color var(--duration-slow) var(--ease-out),
-    border-color var(--duration-slow) var(--ease-out),
-    color var(--duration-fast) var(--ease-out) !important;
 }
 
 /* New thumbnail bytes fade even when decoding finishes before the first paint.
@@ -484,14 +644,96 @@
   }
 }
 
-/* Sonner's defaults (400ms, its own curve) are off the house scale; retune them.
-   `height` is Sonner's stack collapse when one of several toasts is dismissed —
-   it stays in the list, retimed, because dropping it makes the stack snap. */
-[data-sonner-toast] {
-  transition:
-    transform var(--duration-fast) var(--ease-out),
-    opacity var(--duration-fast) var(--ease-out),
-    height var(--duration-fast) var(--ease-out) !important;
+.printstash-toaster [data-sonner-toast][data-styled="true"] {
+  gap: 8px;
+  padding-block: 10px;
+  padding-inline: 14px 10px;
+}
+
+.printstash-toaster [data-sonner-toast] [data-content] {
+  min-width: 0;
+}
+
+.printstash-toaster [data-sonner-toast][data-styled="true"] [data-description] {
+  color: var(--muted-foreground) !important;
+}
+
+.printstash-toaster [data-sonner-toast][data-styled="true"] [data-close-button] {
+  position: static;
+  order: 1;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-inline-start: auto;
+  transform: none;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.printstash-toaster [data-sonner-toast][data-styled="true"]:hover [data-close-button]:hover {
+  background: var(--popover-hover);
+  color: var(--foreground);
+}
+
+/* Status is carried by the icon colour; the message stays in the foreground. */
+.printstash-toaster [data-sonner-toast][data-type="success"] [data-icon] {
+  color: var(--success);
+}
+.printstash-toaster [data-sonner-toast][data-type="error"] [data-icon] {
+  color: var(--destructive);
+}
+.printstash-toaster [data-sonner-toast][data-type="info"] [data-icon] {
+  color: var(--muted-foreground);
+}
+.printstash-toaster [data-sonner-toast][data-type="warning"] [data-icon] {
+  color: var(--warning);
+}
+.printstash-toaster [data-sonner-toast][data-styled="true"] [data-button] {
+  height: 28px;
+  padding-inline: 10px;
+  border-radius: var(--radius);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.printstash-toaster [data-sonner-toast][data-styled="true"] [data-button]:hover {
+  opacity: 0.9;
+}
+.printstash-toaster [data-sonner-toast][data-styled="true"] [data-button]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.printstash-toaster [data-close-button] svg {
+  width: 16px;
+  height: 16px;
+}
+
+.printstash-toaster [data-sonner-toast][data-styled="true"] [data-close-button]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+.printstash-toaster [data-sonner-toast][data-removed="true"] {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Keep the height transition for the stack collapse after a dismissal. */
+  .printstash-toaster [data-sonner-toast] {
+    transition:
+      transform var(--duration-fast) var(--ease-out),
+      opacity var(--duration-fast) var(--ease-out),
+      height var(--duration-fast) var(--ease-out) !important;
+  }
+
+  .printstash-toaster [data-sonner-toast] > * {
+    transition: opacity var(--duration-fast) var(--ease-out);
+  }
 }
 
 /* Thin styled scrollbars */
@@ -517,15 +759,54 @@
   scrollbar-color: var(--border) transparent;
 }
 
+@keyframes chart-draw {
+  from {
+    clip-path: inset(-8px 100% -8px -8px);
+  }
+  to {
+    clip-path: inset(-8px);
+  }
+}
+@keyframes chart-rise {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes chart-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes chart-sweep {
+  from {
+    stroke-dasharray: 0 999;
+  }
+}
+
 @layer utilities {
+  .chart-draw {
+    animation: chart-draw var(--duration-slow) var(--ease-library-enter) backwards;
+  }
+  .chart-rise {
+    animation: chart-rise var(--duration-slow) var(--ease-library-enter) backwards;
+    transform-box: fill-box;
+    transform-origin: bottom;
+  }
+  .chart-grow {
+    animation: chart-grow var(--duration-slow) var(--ease-library-enter) backwards;
+  }
+  .chart-sweep {
+    animation: chart-sweep var(--duration-slow) var(--ease-library-enter) backwards;
+  }
+  .chart-note {
+    animation: fade-in var(--duration-press) var(--ease-out) var(--duration-press) backwards;
+  }
+
   .animate-theme-icon {
     animation: theme-icon-in var(--duration-fast) var(--ease-out);
   }
 
-  .slide-in-left,
-  .slide-up,
-  .animate-panel-in,
-  .pane-in {
+  .animate-panel-in {
     animation: content-settle var(--duration-slow) var(--ease-content-settle) backwards;
     transform-origin: center top;
   }
@@ -552,10 +833,6 @@
     animation: fade-in var(--duration-fast) var(--ease-library-enter) var(--duration-fast) both;
   }
 
-  .stagger-children > * {
-    animation-delay: 0ms;
-  }
-
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 8px);
   }
@@ -563,17 +840,19 @@
 
 /* Reduced motion: keep opacity feedback, drop all movement. */
 @media (prefers-reduced-motion: reduce) {
+  .chart-draw,
+  .chart-rise,
+  .chart-grow,
+  .chart-sweep,
+  .chart-note,
   .animate-card-in,
-  .slide-in-left,
-  .slide-up,
   .pop-in,
   .folder-in-forward,
   .folder-in-back,
   .animate-count-up,
   .animate-count-down,
   .animate-card-arrive,
-  .animate-panel-in,
-  .pane-in {
+  .animate-panel-in {
     animation: none;
   }
   .upload-drop-zone,
@@ -594,10 +873,6 @@
   .animate-theme-icon {
     animation: none;
   }
-  /* Legacy stagger classes must not reintroduce a delay. */
-  .stagger-children > *:nth-child(n) {
-    animation-delay: 0ms;
-  }
 }
 
 /* The library toolbar's printer filter draws its own chevron and is reset by a
@@ -613,50 +888,42 @@
 }
 
 @media (min-width: 1024px) {
-  .auth-frame-split {
-    --auth-workspace-width: max(480px, 40%);
-    position: relative;
+  .auth-frame {
     display: grid;
-    grid-template-columns: minmax(480px, 40%) minmax(0, 1fr);
+    grid-template-columns: minmax(29rem, 46%) minmax(0, 1fr);
   }
 
-  .auth-split-workspace > header,
-  .auth-split-workspace > footer {
-    min-height: 80px;
-    height: auto;
-    padding-block: 24px;
-  }
-
-  .auth-split-main {
-    justify-items: center;
-    padding-inline: 24px;
-  }
-
-  .auth-split-form {
-    width: 340px;
-    max-width: 100%;
-    border: 0;
-    background: transparent;
-    padding: 0;
-    box-shadow: none;
-  }
-
-  .auth-split-tagline {
-    position: absolute;
-    inset-inline-start: calc(var(--auth-workspace-width) + 24px);
-    inset-block-end: 24px;
-    z-index: 1;
+  .auth-frame-setup {
+    grid-template-columns: minmax(36rem, 54%) minmax(0, 1fr);
   }
 
   .auth-split-art {
-    position: relative;
-    display: block;
+    --auth-art-grid: color-mix(in srgb, var(--muted-foreground) 24%, transparent);
+    --auth-art-stroke: var(--foreground);
+    @apply my-6 mr-6 grid place-items-center overflow-hidden rounded-xl border border-border p-6 xl:p-12;
     background: var(--plate);
+    min-width: 0;
+  }
+
+  :root.dark .auth-split-art {
+    --auth-art-grid: color-mix(in srgb, var(--muted-foreground) 24%, transparent);
+    --auth-art-stroke: var(--foreground);
+    background: var(--card);
   }
 
   .auth-split-art > svg {
-    position: absolute;
-    inset: 0;
-    padding: 48px;
+    inline-size: 100%;
+    block-size: auto;
+    max-inline-size: 54rem;
+  }
+}
+
+/* One baseline focus indicator. Components that draw their own ring (inputs,
+   cards, tabs) override it; anything else keeps this instead of the browser's
+   thin default outline. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 }

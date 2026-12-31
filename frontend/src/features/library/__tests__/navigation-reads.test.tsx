@@ -28,6 +28,7 @@ const page = () =>
     total: 1,
     browse_revision: "1",
     authorization_revision: "1",
+    geometry_revision: null,
   });
 function Destination() {
   const browse = useLibraryBrowse(params("parts"));

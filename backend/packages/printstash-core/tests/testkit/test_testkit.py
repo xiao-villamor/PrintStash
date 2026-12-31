@@ -26,6 +26,9 @@ transport would defeat their whole purpose.
 
 from __future__ import annotations
 
+import pytest
+from fastapi.testclient import TestClient
+
 from printstash_core_testkit import (
     COMPLETE,
     PAUSED,
@@ -33,11 +36,10 @@ from printstash_core_testkit import (
     PrintSim,
     Received,
     Recorder,
-    build_provider_app,
     start_server,
 )
 from printstash_core_testkit.mock_octoprint import create_app as create_octoprint_app
-from printstash_core_testkit.mock_printer import create_app as create_moonraker_app
+from printstash_core_testkit.mock_printer import MockState, create_app
 from printstash_core_testkit.mock_prusalink import create_app as create_prusalink_app
 
 
@@ -136,6 +138,136 @@ class TestPrintSim:
         assert sim.state == PRINTING
 
 
+class TestMoonrakerFiles:
+    def test_download_returns_uploaded_bytes(self) -> None:
+        app, _ = create_app()
+        content = b"; revision B\r\nG28\n"
+        with TestClient(app) as client:
+            client.post(
+                "/server/files/upload", files={"file": ("part.gcode", content)}
+            ).raise_for_status()
+
+            response = client.get("/server/files/gcodes/part.gcode")
+
+            assert response.status_code == 200
+            assert response.content == content
+
+    def test_deleted_upload_is_unavailable(self) -> None:
+        app, _ = create_app()
+        path = "/server/files/gcodes/part.gcode"
+        with TestClient(app) as client:
+            client.post(
+                "/server/files/upload", files={"file": ("part.gcode", b"G28")}
+            ).raise_for_status()
+            client.delete(path).raise_for_status()
+
+            assert client.get(path).status_code == 404
+
+
+class TestMoonrakerHistory:
+    def test_reports_when_a_completed_run_started(self) -> None:
+        now = [10.0]
+        state = MockState(total_mm=100.0, total_seconds=20.0, print_seconds=10.0)
+        state.sim = _sim(now)
+        state.start("part.gcode")
+
+        now[0] = 30.0
+        state.status()
+
+        [run] = state.history
+        assert run["filename"] == "part.gcode"
+        assert run["status"] == "completed"
+        assert run["start_time"] <= run["end_time"]
+
+
+class TestOctoPrintStart:
+    """OctoPrint selects no file while it has a print, whatever its state."""
+
+    @pytest.mark.parametrize("state", ["printing", "paused", "cancelling"])
+    def test_refuses_a_start_over_a_print(self, state: str) -> None:
+        app, sim = create_octoprint_app(print_seconds=600)
+        sim.start("on-the-bed.gcode")
+        if state != "printing":
+            sim.pause()
+        if state == "cancelling":
+            sim.cancel()
+
+        reply = TestClient(app).post(
+            "/api/files/local/existing.gcode", json={"command": "select", "print": True}
+        )
+
+        assert reply.status_code == 409
+        assert sim.filename == "on-the-bed.gcode"
+
+    def test_a_cancel_counts_as_printing_until_it_ends(self) -> None:
+        app, sim = create_octoprint_app(print_seconds=600, cancel_seconds=0.0)
+        client = TestClient(app)
+        sim.start("on-the-bed.gcode")
+        sim.cancel()
+
+        def flags() -> tuple[bool, bool, bool]:
+            shown = client.get("/api/printer").json()["state"]["flags"]
+            return shown["printing"], shown["cancelling"], shown["ready"]
+
+        assert flags() == (True, True, False)
+        assert flags() == (False, False, True)
+
+
+class TestPrusaLinkJob:
+    """Both programs forget a job when it ends, and keep showing how it ended."""
+
+    @pytest.mark.parametrize("storage", ["/usb", "/local"])
+    def test_a_finished_print_leaves_no_job(self, storage: str) -> None:
+        app, sim = create_prusalink_app(storage_path=storage, print_seconds=600)
+        client = TestClient(app)
+        sim.start("existing.gcode")
+        running = client.get("/api/v1/status").json()
+        sim.seek(1.0)
+
+        ended = client.get("/api/v1/status").json()
+
+        assert (running["printer"]["state"], running["job"]["id"]) == ("PRINTING", 1)
+        assert ended["printer"]["state"] == "FINISHED"
+        assert "job" not in ended
+        assert client.get("/api/v1/job").status_code == 204
+
+    def test_buddy_attention_is_a_paused_job_that_does_not_resume(self) -> None:
+        app, sim = create_prusalink_app(storage_path="/usb", print_seconds=600)
+        client = TestClient(app)
+        sim.start("existing.gcode")
+        sim.pause()
+        app.state.needs_attention = True
+
+        state = client.get("/api/v1/status").json()["printer"]["state"]
+
+        assert (state, client.get("/api/v1/job").json()["state"]) == (
+            "ATTENTION",
+            "PAUSED",
+        )
+        assert client.put("/api/v1/job/1/resume").status_code == 409
+
+    def test_a_command_for_another_job_is_not_found(self) -> None:
+        app, sim = create_prusalink_app(storage_path="/usb", print_seconds=600)
+        sim.start("existing.gcode")
+
+        assert TestClient(app).delete("/api/v1/job/9").status_code == 404
+        assert sim.state == "printing"
+
+    @pytest.mark.parametrize(
+        ("overwrite", "status"), [("?0", 409), ("?1", 201)], ids=["keep", "replace"]
+    )
+    def test_replaces_a_file_only_when_asked(self, overwrite: str, status: int) -> None:
+        app, _sim = create_prusalink_app(storage_path="/usb")
+
+        reply = TestClient(app).put(
+            "/api/v1/files/usb/existing.gcode",
+            content=b"G28",
+            headers={"Overwrite": overwrite},
+        )
+
+        assert reply.status_code == status
+
+
 class TestRecorder:
     def test_records_what_a_fake_received(self) -> None:
         recorder = Recorder()
@@ -166,26 +298,6 @@ class TestRecorder:
         # succeed, which is how retry behaviour is tested without patching.
         assert recorder.bump("retry") == 1
         assert recorder.bump("retry") == 2
-
-
-class TestProviderApps:
-    def test_builds_a_notification_provider_app(self) -> None:
-        assert build_provider_app(Recorder()).routes
-
-    def test_builds_a_moonraker_emulator(self) -> None:
-        app, _ = create_moonraker_app()
-
-        assert app.routes
-
-    def test_builds_a_prusalink_emulator(self) -> None:
-        app, _ = create_prusalink_app()
-
-        assert app.routes
-
-    def test_builds_an_octoprint_emulator(self) -> None:
-        app, _ = create_octoprint_app()
-
-        assert app.routes
 
 
 class TestStartServer:

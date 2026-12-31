@@ -77,11 +77,36 @@ class PrintSim:
             self._started = self._monotonic()
             self.state = PRINTING
 
+    def seek(self, fraction: float) -> None:
+        """Move an active print to this part of its whole time."""
+        if not self.is_active():
+            raise ValueError("Nothing is printing")
+        self._accumulated = self.total_seconds * min(max(fraction, 0.0), 1.0)
+        if self.state == PRINTING:
+            self._started = self._monotonic()
+
+    def pace(self, print_seconds: float) -> None:
+        """Change how long a whole print takes, keeping what is already done."""
+        self._accumulated = self.elapsed()
+        if self.state == PRINTING:
+            self._started = self._monotonic()
+        self.speed = self.total_seconds / max(print_seconds, 1e-3)
+
     def cancel(self) -> None:
         if self.state in (PRINTING, PAUSED):
             self._accumulated = self.elapsed()
             self._started = None
             self.state = CANCELLED
+
+    def reset_file(self) -> None:
+        """Clear a finished print, as Klipper's ``SDCARD_RESET_FILE`` does."""
+        if self.is_active():
+            raise ValueError("Cannot reset the file while printing")
+        self._accumulated = 0.0
+        self._started = None
+        self.state = STANDBY
+        self.filename = ""
+        self.message = ""
 
     def emergency_stop(self) -> None:
         """Drop the current print as firmware would after an emergency stop."""

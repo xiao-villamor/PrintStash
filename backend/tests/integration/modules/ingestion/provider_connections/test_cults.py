@@ -21,9 +21,12 @@ from sqlmodel import Session, select
 import app.modules.ingestion.provider_metadata_cache as provider_metadata_cache
 from app.core.time import utcnow
 from app.db.models import CaptureProvider, ProviderConnection, User
+from app.db.session import SQLiteSessionFactory
+from app.modules.ingestion import import_resolvers
 from app.modules.ingestion import provider_connections as service
 from app.modules.ingestion.capture_provider_connections import (
     ProviderConnectionError,
+    ProviderIdentity,
     ProviderModelMetadata,
 )
 from tests.factories import build_user
@@ -327,3 +330,72 @@ class TestDisconnectProviderConnection:
         )
 
         assert key not in provider_metadata_cache._provider_metadata_cache
+
+
+class TestMetadataCache:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("disconnect", [False, True])
+    async def test_rechecks_a_fetch_started_during_reconnect(
+        self,
+        file_engine,
+        disconnect: bool,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        engine = file_engine("cults-reconnect")
+        url = "https://cults3d.com/en/3d-model/art/widget"
+        entered, finish = asyncio.Event(), asyncio.Event()
+        calls: list[str] = []
+
+        async def fetch(_client, slug, credentials):
+            calls.append(credentials.username)
+            entered.set()
+            await finish.wait()
+            return ProviderModelMetadata(
+                slug,
+                credentials.username,
+                None,
+                None,
+                None,
+                identity=ProviderIdentity(
+                    provider_id=slug, canonical_slug=slug, canonical_url=url
+                ),
+            )
+
+        monkeypatch.setattr(service.CultsMetadataClient, "creation_metadata", fetch)
+        with Session(engine) as writer:
+            owner = build_user(writer, "cache-window").id
+            assert owner is not None
+            context = import_resolvers.ProviderResolutionContext(
+                owner, SQLiteSessionFactory(engine)
+            )
+            service.connect_cults(writer, owner, "Original", "password")
+            writer.commit()
+            service.connect_cults(writer, owner, "Changed", "password")
+            async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+                pending = group.create_task(
+                    import_resolvers.resolve_connected_provider_capture(url, context)
+                )
+                await entered.wait()
+                assert calls == ["Original"]
+                writer.commit()
+                if disconnect:
+                    assert service.disconnect_provider_connection(
+                        writer, owner, CaptureProvider.CULTS
+                    )
+                    writer.commit()
+                finish.set()
+            assert pending.result() is not None
+            if disconnect:
+                assert (
+                    provider_metadata_cache.ProviderMetadataLookup(
+                        owner, "cults", "widget"
+                    ).cached
+                    is None
+                )
+                return
+            fresh = await import_resolvers.resolve_connected_provider_capture(
+                url, context
+            )
+            assert fresh is not None
+            assert fresh.source.fields["title"].value == "Changed"
+            assert calls == ["Original", "Changed"]

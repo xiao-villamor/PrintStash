@@ -1,4 +1,5 @@
 /** Circular interpolation preserves plane orientation, helical height and explicit bounds. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { arcPoints, type ArcOptions } from "../gcode-arcs";
 

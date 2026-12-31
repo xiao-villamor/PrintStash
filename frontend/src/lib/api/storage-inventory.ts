@@ -72,12 +72,13 @@ export interface StorageInventoryReport {
   history: {
     sampled_at: string;
     owned_bytes: number;
+    /** `null` when the sample's stored evidence is damaged. */
     categories: {
       live_originals: number;
       trash: number;
       derived_cache: number;
       backups: number;
-    };
+    } | null;
   }[];
   forecast: {
     status: string;
@@ -91,14 +92,27 @@ export interface StorageInventoryReport {
 }
 
 export interface StorageCapacityActivity {
-  active_reservations: {
-    operation_kind: string;
-    required_bytes: number;
-    roles: string[];
-    durable: boolean;
-    created_at: string;
-    expires_at: string;
-  }[];
+  active_reservations: (
+    | {
+        operation_kind: string;
+        unreadable: false;
+        required_bytes: number;
+        roles: string[];
+        durable: boolean;
+        created_at: string;
+        expires_at: string;
+      }
+    | {
+        /** The reservation's stored evidence is damaged; its size is unknown. */
+        operation_kind: string;
+        unreadable: true;
+        required_bytes: null;
+        roles: [];
+        durable: null;
+        created_at: string;
+        expires_at: string;
+      }
+  )[];
   recent_denials: {
     operation_kind: string;
     reason: string;

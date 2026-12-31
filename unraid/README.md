@@ -1,14 +1,15 @@
 # PrintStash on Unraid
 
-PrintStash is an [open-source, self-hosted 3D print library and G-code vault](https://www.printstash.org)
-for keeping models, sliced revisions, printer copies, and real print outcomes in
-one searchable place on your Unraid server. It is a private alternative to
+PrintStash is a [source-available, self-hosted 3D printing workspace](https://www.printstash.org),
+from model library to printer. It keeps models, sliced revisions, printer copies,
+and real print outcomes in one searchable place on your Unraid server. It is a private alternative to
 scattered download folders and cloud-only model lockers: your files remain on
 your own storage, with no subscription or required external account.
 
 ## What PrintStash manages
 
-- **Complete 3D print library:** STL, 3MF, OBJ, STEP/STP, G-code, and BGCODE,
+- **Complete 3D print library:** STL, 3MF, OBJ, STEP/STP, GLB/glTF, PLY,
+  Rhino 3DM, FBX, DXF (stored without a preview), G-code, and BGCODE,
   with collections, tags, search, thumbnails, content-hash duplicate detection,
   and in-browser mesh and G-code toolpath previews.
 - **G-code revisions and outcomes:** attach multiple slices to one source model,
@@ -24,8 +25,8 @@ your own storage, with no subscription or required external account.
 - **Private multi-user access:** accounts, per-collection view/edit/admin roles,
   API keys, audit logs, expiring read-only share links, and a recoverable trash
   workflow.
-- **Printer-aware workflows:** stable Moonraker/Klipper support plus beta
-  OctoPrint, PrusaLink, Bambu LAN, and supported Elegoo integrations. Available
+- **Printer-aware workflows:** works with Moonraker/Klipper, OctoPrint,
+  PrusaLink, Bambu LAN, and supported Elegoo printers. Available
   actions depend on each provider and can include live status, printer-file
   inventory, upload, start, controls, and job history.
 - **Operations and cost:** measured Moonraker print duration and filament use,
@@ -45,12 +46,18 @@ the published `ghcr.io/xiao-villamor/printstash:latest` image runs the web UI
 and API together. No custom Docker network, second container, API port, JWT
 secret, or command override is needed.
 
-1. Install **PrintStash** using the `printstash.xml` template. The old
+1. Install **PrintStash** from its
+   [Community Applications listing](https://ca.unraid.net/apps/printstash-0ag9u7y08svglm),
+   which uses the `printstash.xml` template. The old
    **PrintStash-API** and **PrintStash-Frontend** templates are deprecated; do
    not select them for a new installation. Confirm the image is
    `ghcr.io/xiao-villamor/printstash:latest` before installing.
 2. Keep **Network** on `bridge` and the **WebUI port** at `3000`, or choose another
-   free host port.
+   free host port. PrintStash then finds printers by asking each address of a
+   range you allow. To hear their announcements and use `.local` names, set
+   **Network** to `host`: the WebUI stays on port `3000`, and ports `8000` and
+   `1984` must be free too. See
+   [printer discovery and host networking](../docs/deployment.md#printer-discovery-and-host-networking).
 3. Keep **Appdata** at `/mnt/user/appdata/printstash`, or choose a dedicated
    persistent folder. It maps to `/data` inside the container and holds the
    SQLite database, managed files, thumbnails, staging files, backups, and
@@ -99,12 +106,12 @@ add another Path mapping to the container, for example:
 ```text
 Host path:      /mnt/user/3d-library
 Container path: /mnt/library
-Access:         Read/Write for enrollment
+Access:         Read Only (Read/Write only for write-back)
 ```
 
 In PrintStash, add a **Library source** using `/mnt/library`, the container path.
-After its root is verified, the mapping can be changed to read-only unless
-writeback is needed. See the [Unraid library-source recipe](../docs/library-sources.md#unraid).
+A new source is read-only and writes nothing into the share; allow writes only
+if you switch its write-back on. See the [Unraid library-source recipe](../docs/library-sources.md#unraid).
 This separate mapping and the container's `PUID`/`PGID` must permit access to the
 share. A host path such as `/mnt/user/3d-library` entered directly in the app is
 not visible unless it is also mounted inside the container.
@@ -164,6 +171,10 @@ not visible unless it is also mounted inside the container.
   mapping against the old database location before uploading anything.
 - **WebUI shows a 502:** the single container supervises both nginx and the API.
   Check its logs and health status; no `api` network alias is needed.
+- **A printer stays offline:** keep **Network** on `bridge` and enter the
+  printer's IP address, not a `.local` name, which resolves only with **Network**
+  on `host`. Run the printer's **Diagnostics** for the exact reason; see
+  [connecting to printers](../docs/deployment.md#connecting-to-printers).
 
 The default [Compose file](../docker-compose.yml) is an alternative for
 Docker Compose Manager. It uses the same image and first-run settings.

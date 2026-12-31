@@ -1,15 +1,18 @@
 /** A preview owns one worker and releases it on result, failure or cancellation. */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   parseGcodeInWorker,
+  ToolpathParseError,
   type ToolpathWorker,
   type ToolpathWorkerReply,
 } from "../gcode-worker-client";
 import { parseGcode } from "../gcode";
+import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";
 
 function workerBoundary() {
   const worker: ToolpathWorker = {
     onmessage: null,
+    onmessageerror: null,
     onerror: null,
     postMessage: vi.fn<ToolpathWorker["postMessage"]>(),
     terminate: vi.fn<ToolpathWorker["terminate"]>(),
@@ -19,13 +22,22 @@ function workerBoundary() {
   return { worker, send, create: () => worker };
 }
 
+beforeEach(() => {
+  // The page's stylesheet resolves these roles; the worker cannot read CSS.
+  document.documentElement.style.setProperty("--scene-height-low", TEST_HEIGHT_RAMP[0]);
+  document.documentElement.style.setProperty("--scene-height-high", TEST_HEIGHT_RAMP[1]);
+});
+
 describe("Cancelable toolpath parsing", () => {
   it("resolves geometry through the worker", async () => {
     const boundary = workerBoundary();
     const signal = new AbortController().signal;
     const result = parseGcodeInWorker("G1 X10 E1", signal, boundary.create);
-    expect(boundary.worker.postMessage).toHaveBeenCalledWith({ text: "G1 X10 E1" });
-    boundary.send({ kind: "ready", data: parseGcode("G1 X10 E1") });
+    expect(boundary.worker.postMessage).toHaveBeenCalledWith({
+      text: "G1 X10 E1",
+      heightRamp: TEST_HEIGHT_RAMP,
+    });
+    boundary.send({ kind: "ready", data: parseGcode("G1 X10 E1", TEST_HEIGHT_RAMP) });
     expect((await result).bounds.sizeX).toBe(10);
     expect(boundary.worker.terminate).toHaveBeenCalledTimes(1);
   });
@@ -60,6 +72,50 @@ describe("Cancelable toolpath parsing", () => {
     await expect(result).rejects.toMatchObject({ code: "invalid" });
     expect(boundary.worker.terminate).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    { label: "an empty message", data: null },
+    { label: "an unknown reply kind", data: { kind: "progress", percent: 50 } },
+    { label: "an unknown error code", data: { kind: "error", code: "out_of_memory" } },
+    {
+      label: "missing dimensions",
+      data: {
+        kind: "ready",
+        data: { ...parseGcode("G1 X10 E1", TEST_HEIGHT_RAMP), bounds: { maxDim: 10 } },
+      },
+    },
+    {
+      label: "truncated colours",
+      data: {
+        kind: "ready",
+        data: { ...parseGcode("G1 X10 E1", TEST_HEIGHT_RAMP), extrudeColors: new Uint8Array(0) },
+      },
+    },
+    {
+      label: "inconsistent layers",
+      data: { kind: "ready", data: { ...parseGcode("", TEST_HEIGHT_RAMP), totalLayers: -1 } },
+    },
+    { label: "empty geometry", data: { kind: "ready", data: {} } },
+    { label: "geometry without data", data: { kind: "ready" } },
+  ])("rejects $label as a worker failure", async ({ data }) => {
+    const boundary = workerBoundary();
+    const result = parseGcodeInWorker("G1 X10 E1", new AbortController().signal, boundary.create);
+    boundary.worker.onmessage?.(new MessageEvent<unknown>("message", { data }));
+
+    const failure = await result.catch((cause: unknown) => cause);
+    expect(failure).not.toBeInstanceOf(ToolpathParseError);
+    expect(failure).toMatchObject({ message: "toolpath_worker_reply_invalid" });
+    expect(boundary.worker.terminate).toHaveBeenCalledTimes(1);
+  });
+  it("retires the worker when the reply cannot be deserialized", async () => {
+    const boundary = workerBoundary();
+    const controller = new AbortController();
+    const result = parseGcodeInWorker("", controller.signal, boundary.create);
+    boundary.worker.onmessageerror?.(new MessageEvent("messageerror"));
+    controller.abort();
+
+    await expect(result).rejects.toThrow("toolpath_worker_reply_invalid");
+    expect(boundary.worker.terminate).toHaveBeenCalledTimes(1);
+  });
   it("retires a crashed worker", async () => {
     const boundary = workerBoundary();
     const controller = new AbortController();
@@ -88,7 +144,7 @@ describe("Cancelable toolpath parsing", () => {
     const boundary = workerBoundary();
     const controller = new AbortController();
     const result = parseGcodeInWorker("", controller.signal, boundary.create);
-    boundary.send({ kind: "ready", data: parseGcode("") });
+    boundary.send({ kind: "ready", data: parseGcode("", TEST_HEIGHT_RAMP) });
     await result;
     controller.abort();
     expect(boundary.worker.terminate).toHaveBeenCalledTimes(1);

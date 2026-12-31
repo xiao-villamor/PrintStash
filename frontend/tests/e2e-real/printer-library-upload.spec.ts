@@ -45,7 +45,11 @@ test.describe("printer library upload", () => {
       const picker = page.getByRole("dialog", { name: "Revision", exact: true });
       await picker.getByRole("button", { name: model }).click();
       await picker.getByRole("button", { name: /Revision 1/ }).click();
-      expect(await (await page.request.get(`${api}/jobs`)).json()).toEqual([]);
+      async function revisionJobs() {
+        const history: PrintJobRead[] = await (await page.request.get(`${api}/jobs`)).json();
+        return history.filter((job) => job.file_id === fileId);
+      }
+      expect(await revisionJobs()).toEqual([]);
 
       const transfer = page.waitForResponse(
         (response) =>
@@ -70,8 +74,7 @@ test.describe("printer library upload", () => {
       expect((await firmware.json()).result.status.print_stats.filename).not.toBe(
         receipt.remote_filename,
       );
-      const history: PrintJobRead[] = await (await page.request.get(`${api}/jobs`)).json();
-      expect(history.map(({ id, state }) => ({ id, state }))).toEqual([
+      expect((await revisionJobs()).map(({ id, state }) => ({ id, state }))).toEqual([
         { id: receipt.id, state: "completed" },
       ]);
     } finally {

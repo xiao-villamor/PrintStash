@@ -1,11 +1,12 @@
-"""Realtime notices for background work: Job changes and derivative changes.
+"""Realtime notices: Job changes, derivative changes and Model changes.
 
 A notice carries ids and a hint, never data a reader needs authorization
 for: the client refetches through the authorized endpoints. Channels:
 
 - ``jobs:<user id>``: the owner's Jobs changed;
 - ``work:admin``: any Job changed (the admin Background work page);
-- ``model:<model id>``: a derivative of one of the Model's Artifacts changed.
+- ``model:<model id>``: a derivative of one of the Model's Artifacts changed, or
+  a finished print changed the Model itself.
 
 Publication goes through the process's bound publisher (in memory, or
 ``pg_notify`` from a worker) and is dropped when none is bound.
@@ -68,6 +69,25 @@ def job_changed(status: JobStatus) -> None:
     _publish("work:admin", notice)
 
 
+ANALYTICS_CHANNEL = "analytics:changed"
+ANALYTICS_INSIGHTS_CHANNEL = "analytics:insights"
+
+
+def analytics_changed() -> None:
+    _publish(ANALYTICS_CHANNEL, {"type": "analytics_changed"})
+
+
+def analytics_insights_changed() -> None:
+    _publish(ANALYTICS_INSIGHTS_CHANNEL, {"type": "analytics_insights_changed"})
+
+
+def printer_telemetry_changed(printer_id: int) -> None:
+    _publish(
+        f"telemetry:printer:{printer_id}",
+        {"type": "telemetry", "printer_id": printer_id},
+    )
+
+
 def derivative_changed(
     *, model_id: int, file_id: int, kind: DerivativeKind, state: DerivativeState
 ) -> None:
@@ -81,3 +101,8 @@ def derivative_changed(
             "state": state,
         },
     )
+
+
+def model_changed(model_id: int) -> None:
+    """Tell open pages that a Model changed without its reader. Call after commit."""
+    _publish(f"model:{model_id}", {"type": "model", "model_id": model_id})

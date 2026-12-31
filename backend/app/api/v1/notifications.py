@@ -1,4 +1,4 @@
-"""Notification channel management — superuser-only CRUD + test send.
+"""Notification channel management: superuser-only CRUD and test send.
 
 Channels carry secret-bearing config (webhook URLs, bot tokens); reads mask
 those values and updates preserve a stored secret when it is re-sent blank,
@@ -7,18 +7,26 @@ mirroring the S3/MakerWorld secret handling in :mod:`app.api.v1.config`.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session
 
 from app.api.edit_preconditions import edit_precondition
-from app.core.security import require_superuser
-from app.db.models import NotificationTarget, User
+from app.core.security import require_superuser, require_user
+from app.db.models import (
+    NotificationEventType,
+    NotificationFailure,
+    NotificationTarget,
+    PrinterRole,
+    TelegramChatKind,
+    User,
+)
 from app.db.session import get_session
 from app.modules.administration import config_repository, runtime_config
-from app.modules.notifications import editing, notifications
+from app.modules.identity.printer_rbac import require_printer_role
+from app.modules.notifications import bot_chats, editing, notifications
 from app.schemas.editing import EditingBase, EditPrecondition
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -46,6 +54,7 @@ class ChannelCreate(BaseModel):
     events: List[str] = Field(default_factory=list)
     printer_ids: Optional[List[int]] = None
     enabled: bool = True
+    include_photo: bool = True
 
 
 class ChannelUpdate(BaseModel):
@@ -56,6 +65,7 @@ class ChannelUpdate(BaseModel):
     events: Optional[List[str]] = None
     printer_ids: Optional[List[int]] = None
     enabled: Optional[bool] = None
+    include_photo: Optional[bool] = None
 
 
 class ChannelRead(EditingBase):
@@ -63,18 +73,48 @@ class ChannelRead(EditingBase):
     name: str
     target: NotificationTarget
     enabled: bool
+    include_photo: bool
     config: Dict[str, Any]
     config_flags: Dict[str, bool]
+    telegram_chat: TelegramChatKind | None = Field(
+        description="Set for a chat of the installation's own bot, which has no token."
+    )
     events: List[str]
     printer_ids: Optional[List[int]]
     last_status: Optional[str]
-    last_error: Optional[str]
+    last_failure: Optional[NotificationFailure]
+    last_failure_http_status: Optional[int]
     last_delivered_at: Optional[str]
     consecutive_failures: int
 
 
 class NotificationSettingsRead(NotificationsSettings):
     channels: List[ChannelRead]
+
+
+class AlertReachRead(BaseModel):
+    reach: notifications.AlertReach
+
+
+@router.get(
+    "/reach",
+    summary="Whether a channel sends an event",
+    description=(
+        "Any user may ask, so a person who turns an alert on learns whether it "
+        "leaves PrintStash. The answer names no channel. Asking about a printer "
+        "needs access to it."
+    ),
+    response_model=AlertReachRead,
+)
+def read_alert_reach(
+    event: NotificationEventType,
+    printer_id: Annotated[int | None, Query(gt=0)] = None,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> AlertReachRead:
+    if printer_id is not None:
+        require_printer_role(session, current_user, printer_id, PrinterRole.VIEW)
+    return AlertReachRead(reach=notifications.alert_reach(session, event, printer_id))
 
 
 # --------------------------------------------------------------------------- #
@@ -157,6 +197,7 @@ def create_channel(
             events=body.events,
             printer_ids=body.printer_ids,
             enabled=body.enabled,
+            include_photo=body.include_photo,
         )
     except notifications.NotificationConfigError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
@@ -192,11 +233,14 @@ def update_channel(
             printer_ids=body.printer_ids,
             printer_ids_set="printer_ids" in fields,
             enabled=body.enabled,
+            include_photo=body.include_photo,
             commit=False,
         )
     except notifications.NotificationConfigError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-    result = notifications.serialize_channel(channel)
+    result = notifications.serialize_channel(
+        channel, bot_chats.chat_of(session, channel)
+    )
     session.commit()
     response.headers["ETag"] = (
         f'"notification-channel-{channel_id}-e{result["edit_epoch"]}-v{result["edit_version"]}"'
@@ -227,7 +271,10 @@ async def test_channel(
 ) -> Dict[str, Any]:
     if notifications.get_channel(session, channel_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "channel not found")
-    return await notifications.send_test(channel_id)
+    try:
+        return await notifications.send_test(channel_id)
+    except notifications.NotificationChannelNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "channel not found") from exc
 
 
 @router.get(

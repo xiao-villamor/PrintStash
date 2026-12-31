@@ -101,6 +101,18 @@ describe("useDerivativeRefresh", () => {
     expect(view.requests()).toEqual([]);
     expect(screen.getByText("Initial")).toBeVisible();
   });
+  it("refetches when a print changed the Model", async () => {
+    renderApp(<Probe />, {
+      routes: {
+        "GET /api/v1/models/3": json(aModel({ id: 3, name: "Known good", edit_version: 2 })),
+      },
+    });
+    await subscribed();
+
+    send({ type: "model", model_id: 3 });
+
+    expect(await screen.findByText("Known good")).toBeVisible();
+  });
   it("refetches after a resync", async () => {
     renderApp(<Probe />, {
       routes: {

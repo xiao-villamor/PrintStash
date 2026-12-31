@@ -1,44 +1,68 @@
 "use client";
 
-import { currentLocale } from "@/lib/locale";
-import { uiText } from "@/lib/locale";
+import { currentLocale, uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Loader2 } from "lucide-react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Loader2 } from "lucide-react";
 
-import { createModelShare, listModelShares, revokeShare } from "@/lib/api/share";
+import { onAuthChange } from "@/lib/auth-store";
+import { userMessage } from "@/lib/errors";
+import { useModelShares } from "@/lib/queries/share";
+import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
-import { FileRead, ShareLinkRead } from "@/types";
+import type { FileRead, ShareLinkRead } from "@/types";
+import { ErrorState } from "@/components/ui/error-state";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
-import { ChoiceField } from "./choice-field";
+import { Checkbox } from "@/components/ui/checkbox";
+import { NewShareLink, ShareLinkAccess } from "@/components/share-link";
+import { copyReached, shareUrl } from "@/lib/share-link";
+import { ChoiceField } from "@/components/ui/choice-field";
 import { Localized } from "@/components/ui/localized";
 
-function shareUrl(path: string): string {
-  // Server-side rendering has no origin to prefix; the relative path is still usable.
-  if (!("window" in globalThis)) return path;
-  return `${window.location.origin}${path}`;
+type ShareDialogProps = {
+  modelId: number;
+  modelName?: string;
+  files: readonly FileRead[];
+  designVersion?: { id: number; name: string };
+  open: boolean;
+  onClose: () => void;
+};
+
+export function ShareDialog(props: ShareDialogProps) {
+  const session = useSyncExternalStore(onAuthChange, getSessionVersion, getSessionVersion);
+  const [wasOpen, setWasOpen] = useState(props.open);
+  const [visit, setVisit] = useState(0);
+  if (props.open !== wasOpen) {
+    setWasOpen(props.open);
+    if (props.open) setVisit(visit + 1);
+  }
+  return <ShareForm key={`${session}:${props.modelId}:${visit}`} {...props} session={session} />;
 }
 
-export function ShareDialog({
+function ShareForm({
   modelId,
   modelName,
   files,
+  designVersion,
   open,
   onClose,
-}: {
-  modelId: number;
-  modelName?: string;
-  files: FileRead[];
-  open: boolean;
-  onClose: () => void;
-}) {
+  session,
+}: ShareDialogProps & { session: number }) {
   useUiLocale();
-  const [links, setLinks] = useState<ShareLinkRead[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { list, create, revoke } = useModelShares(modelId, session, open);
   const [creating, setCreating] = useState(false);
   const [expiresInDays, setExpiresInDays] = useState(7);
+  const [expiresError, setExpiresError] = useState<string | null>(null);
   const [allowDownload, setAllowDownload] = useState(false);
   const gcodeFiles = useMemo(() => files.filter((f) => f.file_type === "gcode"), [files]);
   const initialRevision = gcodeFiles.find((file) => file.is_recommended) ?? gcodeFiles.at(-1);
@@ -48,47 +72,45 @@ export function ShareDialog({
   const [selectedRevisionIds, setSelectedRevisionIds] = useState<number[]>(
     initialRevision ? [initialRevision.id] : [],
   );
-  const [lastToken, setLastToken] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [newLink, setNewLink] = useState<{ id: number; url: string } | null>(null);
 
-  // Each open starts from a clean form. Adjusting state during the render that
-  // flips `open` (React's documented alternative to a reset effect) keeps the
-  // dialog from painting the previous session's selection for one frame.
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) {
-      const recommended =
-        gcodeFiles.find((f) => f.is_recommended) ?? gcodeFiles[gcodeFiles.length - 1];
-      setRevisionScope(recommended ? "selected" : "all");
-      setSelectedRevisionIds(recommended ? [recommended.id] : []);
-      setLoading(true);
-    }
-  }
-
+  const active = useRef(open);
   useEffect(() => {
-    if (!open) return;
-    listModelShares(modelId)
-      .then(setLinks)
-      .catch((e) => toast.error(e))
-      .finally(() => setLoading(false));
-  }, [open, modelId]);
+    active.current = open;
+    return () => {
+      active.current = false;
+    };
+  }, [open]);
+  const current = () => active.current && session === getSessionVersion();
 
   async function doCreate() {
+    if (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 365) {
+      setExpiresError(uiText("Enter a whole number of days from 1 to 365."));
+      document.getElementById("share-expires-days")?.focus();
+      return;
+    }
+    setExpiresError(null);
     setCreating(true);
     try {
-      const created = await createModelShare(modelId, {
+      const created = await create({
         expires_in_days: expiresInDays,
         allow_download: allowDownload,
         revision_file_ids: revisionScope === "selected" ? selectedRevisionIds : null,
+        design_version_id: designVersion?.id,
       });
+      if (!current()) return;
       const full = shareUrl(created.url);
-      setLastToken(full);
-      await navigator.clipboard?.writeText(full).catch(() => {});
-      toast.success(uiText("Share link created and copied."));
-      setLinks(await listModelShares(modelId));
+      setNewLink({ id: created.id, url: full });
+      const reached = await copyReached(full);
+      if (!current()) return;
+      if (reached) toast.success(uiText("Share link created and copied."));
+      else
+        toast.warning(
+          uiText("Share link created."),
+          uiText("Copy failed. Select the text and copy it manually."),
+        );
     } catch (e) {
-      toast.error(e);
+      if (current()) toast.error(e);
     } finally {
       setCreating(false);
     }
@@ -96,24 +118,11 @@ export function ShareDialog({
 
   async function doRevoke(id: number) {
     try {
-      await revokeShare(id);
-      setLinks(await listModelShares(modelId));
+      const revoked = await revoke(id);
+      if (current()) setNewLink((link) => (link?.id === revoked.id ? null : link));
     } catch (e) {
-      toast.error(e);
+      if (current()) toast.error(e);
     }
-  }
-
-  async function copyLast() {
-    if (!lastToken) return;
-    await navigator.clipboard?.writeText(lastToken).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  }
-
-  function toggleRevision(id: number) {
-    setSelectedRevisionIds((current) =>
-      current.includes(id) ? current.filter((candidate) => candidate !== id) : [...current, id],
-    );
   }
 
   const createDisabled =
@@ -132,7 +141,7 @@ export function ShareDialog({
         footer={
           <>
             <Button variant="outline" onClick={onClose}>
-              {uiText("Close")}
+              {uiText("Cancel")}
             </Button>
             <Button type="button" onClick={doCreate} disabled={createDisabled} loading={creating}>
               {uiText("Create link")}
@@ -141,178 +150,213 @@ export function ShareDialog({
         }
       >
         {modelName && (
-          <div className="mb-5 grid grid-cols-[1fr_2fr] gap-4 bg-plate p-4 text-[13px]">
+          <div className="mb-5 grid grid-cols-[1fr_2fr] gap-4 bg-plate p-4 text-field">
             <span className="text-muted-foreground">{uiText("Model")}</span>
             <span className="break-words">{modelName}</span>
+            {designVersion && (
+              <>
+                <span className="text-muted-foreground">
+                  {uiText("designVersions.designVersion")}
+                </span>
+                <span className="break-words">{designVersion.name}</span>
+              </>
+            )}
           </div>
         )}
-        <p className="mb-4 text-[13px] text-muted-foreground">
+        <p className="mb-4 text-field text-muted-foreground">
           {uiText("Copy the new link after creating it. You can revoke access at any time.")}
         </p>
         <div className="space-y-5">
-          {/* Create */}
           <div className="space-y-4">
-            <h3 className="text-sm font-semibold">{uiText("Link access")}</h3>
-            <div className="space-y-4">
-              <label className="block">
-                <span className="mb-2 block text-sm text-foreground">
-                  {uiText("Expires (days)")}
-                </span>
-                <input
-                  type="number"
-                  min={1}
-                  max={365}
-                  value={expiresInDays}
-                  onChange={(e) => setExpiresInDays(Number(e.target.value))}
-                  className="w-40 h-9 bg-surface-container-lowest text-on-surface font-mono text-sm border border-outline-variant rounded px-3"
-                />
-              </label>
-              <ChoiceField<"off" | "on">
-                label={uiText("Allow file download")}
-                value={allowDownload ? "on" : "off"}
-                onChange={(value) => setAllowDownload(value === "on")}
-                inline
-                options={[
-                  { value: "off", label: uiText("Off") },
-                  { value: "on", label: uiText("On") },
-                ]}
-              />
-            </div>
+            <ShareLinkAccess
+              expiresInDays={expiresInDays}
+              expiresError={expiresError}
+              onExpiryChange={(days) => {
+                setExpiresInDays(days);
+                setExpiresError(null);
+              }}
+              allowDownload={allowDownload}
+              onDownloadChange={setAllowDownload}
+            />
             {gcodeFiles.length > 0 && (
-              <div className="space-y-4 border-t border-border pt-5">
-                <h3 className="text-sm font-semibold">{uiText("Included Revisions")}</h3>
-                <ChoiceField<"all" | "selected" | number>
-                  label={uiText("Revisions")}
-                  value={
-                    revisionScope === "selected" && selectedRevisionIds.length === 1
-                      ? selectedRevisionIds[0]
-                      : revisionScope
-                  }
-                  onChange={(value) => {
-                    if (value === "all" || value === "selected") {
-                      setRevisionScope(value);
-                    } else {
-                      setRevisionScope("selected");
-                      setSelectedRevisionIds([value]);
-                    }
-                  }}
-                  options={[
-                    { value: "all", label: uiText("Every revision") },
-                    { value: "selected", label: uiText("Selected revisions") },
-                    ...gcodeFiles.map((file) => ({
-                      value: file.id,
-                      label: `${uiText("Rev ")}${file.gcode_revision_number ?? file.version}`,
-                    })),
-                  ]}
-                  inline
-                />
-                {revisionScope === "selected" && (
-                  <div className="max-h-72 overflow-y-auto divide-y divide-border">
-                    {gcodeFiles.map((f) => (
-                      <label
-                        key={f.id}
-                        className="flex items-start gap-3 py-4 hover:bg-surface-container-low"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedRevisionIds.includes(f.id)}
-                          onChange={() => toggleRevision(f.id)}
-                          className="mt-0.5 h-5 w-5 shrink-0 accent-primary"
-                        />
-                        <span className="min-w-0">
-                          <span className="block text-sm font-semibold text-on-surface">
-                            {uiText("Rev ")}
-                            {f.gcode_revision_number ?? f.version}
-                            {f.revision_label ? ` · ${f.revision_label}` : ""}
-                            {f.is_recommended ? uiText(" · Recommended") : ""}
-                          </span>
-                          <span className="mt-1 block break-all text-[13px] text-on-surface-variant">
-                            {f.original_filename}
-                          </span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <SharedRevisions
+                gcodeFiles={gcodeFiles}
+                revisionScope={revisionScope}
+                selectedRevisionIds={selectedRevisionIds}
+                setRevisionScope={setRevisionScope}
+                setSelectedRevisionIds={setSelectedRevisionIds}
+              />
             )}
           </div>
-
-          {lastToken && (
-            <div className="rounded border border-primary/40 bg-primary/5 p-3">
-              <p className="font-mono text-3xs uppercase tracking-wider text-on-surface-variant mb-1">
-                {uiText("New link (copy it now)")}
-              </p>
-              <div className="flex items-center gap-2">
-                <input
-                  readOnly
-                  value={lastToken}
-                  className="flex-1 h-8 bg-surface-container-lowest text-on-surface font-mono text-2xs border border-outline-variant rounded px-2"
-                />
-                <button
-                  aria-label={uiText("Copy link")}
-                  onClick={copyLast}
-                  className="h-8 w-8 rounded border border-outline-variant flex items-center justify-center hover:bg-surface-container-low"
-                >
-                  {copied ? (
-                    <Check className="h-4 w-4 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Existing */}
-          <div>
-            <h4 className="mb-2 text-sm font-semibold text-foreground">{uiText("Active links")}</h4>
-            {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin text-on-surface-variant" />
-            ) : links.length === 0 ? (
-              <p className="text-[13px] text-muted-foreground">{uiText("No share links yet.")}</p>
-            ) : (
-              <div className="divide-y divide-border border-y border-border">
-                {links.map((l) => (
-                  <div key={l.id} className="flex items-center justify-between gap-4 py-4">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-on-surface">
-                        {l.is_active
-                          ? uiText("Active")
-                          : l.revoked_at
-                            ? uiText("Revoked")
-                            : uiText("Expired")}
-                        {l.allow_download ? uiText(" · downloadable") : uiText(" · view-only")}
-                        {l.revision_file_ids?.length
-                          ? uiText(" · {value1} revs", {
-                              value1: String(l.revision_file_ids.length),
-                            })
-                          : uiText(" · all revs")}
-                      </p>
-                      <p className="mt-1 text-xs text-on-surface-variant">
-                        {uiText("expires {value1} · {value2} views", {
-                          value1: String(
-                            new Date(l.expires_at).toLocaleDateString(currentLocale()) ?? "",
-                          ),
-                          value2: String(l.access_count ?? ""),
-                        })}
-                      </p>
-                    </div>
-                    {l.is_active && (
-                      <button
-                        onClick={() => doRevoke(l.id)}
-                        className="shrink-0 border border-border px-3 py-2 text-[13px] text-foreground hover:bg-accent"
-                      >
-                        {uiText("Revoke")}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          {newLink && <NewShareLink key={newLink.id} url={newLink.url} current={current} />}
+          <ActiveLinks list={list} doRevoke={doRevoke} />
         </div>
       </Modal>
     </Localized>
+  );
+}
+
+function SharedRevisions({
+  gcodeFiles,
+  revisionScope,
+  selectedRevisionIds,
+  setRevisionScope,
+  setSelectedRevisionIds,
+}: {
+  gcodeFiles: FileRead[];
+  revisionScope: "all" | "selected";
+  selectedRevisionIds: number[];
+  setRevisionScope: (value: "all" | "selected") => void;
+  setSelectedRevisionIds: Dispatch<SetStateAction<number[]>>;
+}) {
+  function toggleRevision(id: number) {
+    setSelectedRevisionIds((current) =>
+      current.includes(id) ? current.filter((candidate) => candidate !== id) : [...current, id],
+    );
+  }
+
+  return (
+    <div className="space-y-4 border-t border-border pt-5">
+      <h3 className="text-sm font-semibold">{uiText("Included Revisions")}</h3>
+      <ChoiceField<"all" | "selected" | number>
+        label={uiText("Revisions")}
+        value={
+          revisionScope === "selected" && selectedRevisionIds.length === 1
+            ? selectedRevisionIds[0]
+            : revisionScope
+        }
+        onChange={(value) => {
+          if (value === "all" || value === "selected") {
+            setRevisionScope(value);
+          } else {
+            setRevisionScope("selected");
+            setSelectedRevisionIds([value]);
+          }
+        }}
+        options={[
+          { value: "all", label: uiText("Every revision") },
+          { value: "selected", label: uiText("Selected revisions") },
+          ...gcodeFiles.map((file) => ({
+            value: file.id,
+            label: `${uiText("Rev ")}${file.gcode_revision_number ?? file.version}`,
+          })),
+        ]}
+        inline
+      />
+      {revisionScope === "selected" && (
+        <div className="max-h-72 overflow-y-auto divide-y divide-border">
+          {gcodeFiles.map((f) => (
+            <label
+              key={f.id}
+              className="flex items-start gap-3 py-4 hover:bg-surface-container-low"
+            >
+              <Checkbox
+                checked={selectedRevisionIds.includes(f.id)}
+                onChange={() => toggleRevision(f.id)}
+                className="mt-0.5 shrink-0"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-on-surface">
+                  {uiText("Rev ")}
+                  {f.gcode_revision_number ?? f.version}
+                  {f.revision_label ? ` · ${f.revision_label}` : ""}
+                  {f.is_recommended ? uiText(" · Recommended") : ""}
+                </span>
+                <span className="mt-1 block break-all text-field text-on-surface-variant">
+                  {f.original_filename}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function linkStatus(link: ShareLinkRead) {
+  if (link.revoked_at) return uiText("Revoked");
+  if (link.revision_file_ids?.length === 0) return uiText("Unavailable");
+  return link.is_active ? uiText("Active") : uiText("Expired");
+}
+
+function ActiveLinks({
+  list,
+  doRevoke,
+}: {
+  list: ReturnType<typeof useModelShares>["list"];
+  doRevoke: (id: number) => Promise<void>;
+}) {
+  const links = list.data;
+  return (
+    <div>
+      <h4 className="mb-2 text-sm font-semibold text-foreground">{uiText("Active links")}</h4>
+      {list.isPending && <Loader2 className="h-4 w-4 animate-spin text-on-surface-variant" />}
+      {links?.length === 0 && (
+        <p className="text-field text-muted-foreground">{uiText("No share links yet.")}</p>
+      )}
+      {links && links.length > 0 && (
+        <div className="divide-y divide-border border-y border-border">
+          {links.map((l) => (
+            <div key={l.id} className="flex items-center justify-between gap-4 py-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-on-surface">
+                  {linkStatus(l)}
+                  {l.revision_file_ids?.length !== 0 && (
+                    <>
+                      {l.allow_download ? uiText(" · downloadable") : uiText(" · view-only")}
+                      {l.revision_file_ids
+                        ? uiText(" · {value1} revs", {
+                            value1: String(l.revision_file_ids.length),
+                          })
+                        : uiText(" · all revs")}
+                    </>
+                  )}
+                </p>
+                <p className="mt-1 text-xs text-on-surface-variant">
+                  {uiText("expires {value1} · {value2} views", {
+                    value1: String(
+                      new Date(l.expires_at).toLocaleDateString(currentLocale()) ?? "",
+                    ),
+                    value2: String(l.access_count ?? ""),
+                  })}
+                </p>
+              </div>
+              {!l.revoked_at && (l.is_active || l.revision_file_ids?.length === 0) && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => doRevoke(l.id)}
+                >
+                  {uiText("Revoke")}
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {list.error ? (
+        <ErrorState
+          layout="inline"
+          message={userMessage(list.error)}
+          retryLabel={uiText("Retry")}
+          retrying={list.isFetching}
+          onRetry={list.retry}
+        />
+      ) : list.hasNextPage ? (
+        <Button
+          type="button"
+          className="mt-3"
+          variant="outline"
+          disabled={list.isFetching}
+          loading={list.isFetchingNextPage}
+          onClick={() => void list.fetchNextPage()}
+        >
+          {uiText("Load more")}
+        </Button>
+      ) : null}
+    </div>
   );
 }

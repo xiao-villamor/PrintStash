@@ -3,12 +3,66 @@ import { expect, test } from "@playwright/test";
 import { aSimilarityCandidate, similarityStatus } from "../../src/test-support/similarity";
 import { aSearchResult, searchResponse, searchStatus } from "../../src/test-support/search";
 import { useMockApi } from "./_setup";
+import { selectModelDetailTab } from "../model-detail-navigation";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 
 useMockApi();
 
 test.describe("search clarity", () => {
-  test("keeps search actions inside the focused field border", async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
+  test("keeps the AI Search setup link at least 24 pixels tall", async ({ page }) => {
+    await page.route("**/api/v1/search/status", (route) =>
+      route.fulfill({ json: searchStatus({ enabled: false, semantic_ready: false }) }),
+    );
+    await page.goto("/");
+    await collapseNavigationSidebar(page);
+    await page
+      .getByRole("navigation", { name: "Navigation" })
+      .getByRole("link", { name: "Search", exact: true })
+      .click();
+
+    const setup = page.getByRole("link", { name: "AI Search setup", exact: true });
+    await expect(setup).toBeInViewport();
+    expect((await setup.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`makes active AI search distinct in the ${theme} theme`, async ({ page }) => {
+      await page.addInitScript(
+        (selectedTheme) => localStorage.setItem("printstash.theme", selectedTheme),
+        theme,
+      );
+      await page.route("**/api/v1/search/status", (route) =>
+        route.fulfill({ json: searchStatus({ enabled: true, semantic_ready: true }) }),
+      );
+      await page.goto("/search?mode=lexical");
+      const ai = page.getByRole("button", { name: "AI Search", exact: true });
+      await expect(ai).toHaveText("AI Search");
+      const fill = await ai.evaluate(
+        (el, token) => {
+          const sample = document.createElement("span");
+          sample.style.backgroundColor = `var(${token})`;
+          el.append(sample);
+          const color = getComputedStyle(sample).backgroundColor;
+          sample.remove();
+          return color;
+        },
+        theme === "light" ? "--accent" : "--surface-bright",
+      );
+      await expect(ai).not.toHaveCSS("background-color", fill);
+      await ai.click();
+
+      await expect(ai).toHaveText("AI on");
+      await expect(ai).toHaveAttribute("aria-pressed", "true");
+      await expect(ai).toHaveCSS("background-color", fill);
+      await expect(page.getByRole("searchbox", { name: "Search library" })).toHaveAttribute(
+        "placeholder",
+        "Describe a model",
+      );
+    });
+  }
+
+  test("keeps labeled search actions in the focused field", async ({ page }, testInfo) => {
+    await page.addInitScript(() => localStorage.setItem("printstash.theme", "dark"));
     await page.route("**/api/v1/search/status", (route) =>
       route.fulfill({
         json: searchStatus({
@@ -21,6 +75,16 @@ test.describe("search clarity", () => {
     await page.goto("/search");
     const input = page.getByRole("searchbox", { name: "Search library" });
     await input.fill("crimpA");
+    const form = page.getByRole("search").filter({ has: input });
+    await form.screenshot({ path: testInfo.outputPath("search-field.png") });
+    const focusedBorder = await form.evaluate((element) => ({
+      actual: getComputedStyle(element).borderTopColor,
+      neutral: getComputedStyle(element.querySelector("svg")!).color,
+    }));
+    expect(focusedBorder.actual).toBe(focusedBorder.neutral);
+    await expect(page.getByRole("button", { name: "AI Search", exact: true })).toHaveText("AI on", {
+      timeout: 1000,
+    });
     const field = await input.boundingBox();
     expect(field).not.toBeNull();
     for (const name of ["AI Search", "Clear search"]) {
@@ -31,6 +95,50 @@ test.describe("search clarity", () => {
       expect(bounds!.y).toBeGreaterThan(field!.y);
       expect(bounds!.y + bounds!.height).toBeLessThan(field!.y + field!.height);
     }
+  });
+
+  test("keeps print-history changes in a draft until Apply filters", async ({ page }) => {
+    await page.goto("/search?q=part");
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Filters" });
+    await dialog.getByRole("combobox", { name: "Filter", exact: true }).selectOption("history");
+    await dialog.getByRole("spinbutton", { name: /Actual duration </ }).fill("120");
+    await expect(page).not.toHaveURL(/print_duration_max_s/);
+    await dialog.getByRole("button", { name: "Apply filters" }).click();
+    await expect(page).toHaveURL(/print_duration_max_s=120/);
+  });
+
+  test("scrolls search results without moving the global header or filters", async ({ page }) => {
+    const items = Array.from({ length: 42 }, (_, index) =>
+      aSearchResult({
+        subject_id: index + 1,
+        name: `Model ${index + 1}`,
+        href: `/models/${index + 1}`,
+      }),
+    );
+    await page.route("**/api/v1/search/status", (route) =>
+      route.fulfill({ json: searchStatus({ enabled: true, semantic_ready: true }) }),
+    );
+    await page.route("**/api/v1/search?*", (route) =>
+      route.fulfill({ json: searchResponse({ items, outcome: "results" }) }),
+    );
+    await page.goto("/search?q=part");
+    const toggle = page.getByRole("button", { name: "Toggle sidebar" });
+    if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const filters = page.getByRole("button", { name: "Filters" });
+    const results = page.getByRole("list", { name: "Search results" });
+    const lastResult = results.getByRole("listitem").last();
+    await expect(results.getByRole("listitem")).toHaveCount(items.length);
+
+    const filtersTop = (await filters.boundingBox())?.y;
+    await expect(lastResult).not.toBeInViewport();
+    await lastResult.scrollIntoViewIfNeeded();
+
+    await expect(lastResult).toBeInViewport();
+    expect((await filters.boundingBox())?.y).toBe(filtersTop);
+    expect((await page.getByRole("banner").boundingBox())?.y).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(1080);
   });
 
   test("keeps dense results in the full browsing surface", async ({ page }, testInfo) => {
@@ -69,10 +177,12 @@ test.describe("search clarity", () => {
       route.fulfill({ json: searchResponse({ items, outcome: "results" }) }),
     );
     await page.goto("/search?q=divider");
-    await expect(page.getByText("30 results shown")).toBeVisible();
-    await expect(page.getByRole("group", { name: "Result types" })).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Search options" }).getByRole("status"),
+    ).toHaveText("30 results");
+    await expect(page.getByRole("radiogroup", { name: "Result types" })).toBeVisible();
     const ai = page.getByRole("button", { name: "AI Search", exact: true });
-    await expect(ai).toHaveText("");
+    await expect(ai).toHaveText("AI on");
     await expect(ai).toHaveAttribute("aria-pressed", "true");
     const results = page.getByRole("list", { name: "Search results" });
     await expect(results.getByRole("listitem")).toHaveCount(30);
@@ -112,7 +222,7 @@ test.describe("search clarity", () => {
     { width: 1920, height: 1080 },
     { width: 390, height: 844 },
   ]) {
-    test(`keeps Model detail navigation in one row at ${viewport.width}px`, async ({
+    test(`keeps Model detail navigation inside the inspector at ${viewport.width}px`, async ({
       page,
     }, testInfo) => {
       await page.addInitScript(() =>
@@ -123,16 +233,27 @@ test.describe("search clarity", () => {
       const inspector = page.getByTestId("model-detail-sidebar");
       const row = inspector.locator(".model-detail-tabs");
       const overview = row.getByRole("tab", { name: "Overview", exact: true });
-      const more = row.getByRole("button", { name: "More tabs", exact: true });
-      await expect(more).toBeInViewport();
-      const [first, last] = await Promise.all([overview.boundingBox(), more.boundingBox()]);
-      expect(Math.abs(first!.y - last!.y)).toBeLessThan(2);
+      const activity = row.getByRole("tab", { name: /^Activity\b/ });
+      await activity.scrollIntoViewIfNeeded();
+      await expect(activity).toBeInViewport();
+      const [first, last, frame] = await Promise.all([
+        overview.boundingBox(),
+        activity.boundingBox(),
+        row.boundingBox(),
+      ]);
+      for (const tab of [first!, last!]) {
+        expect(tab.x).toBeGreaterThanOrEqual(frame!.x);
+        expect(tab.x + tab.width).toBeLessThanOrEqual(frame!.x + frame!.width);
+      }
+      await activity.press("Enter");
+      await expect(activity).toHaveAttribute("aria-selected", "true");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
-      await more.press("Enter");
-      await page.getByRole("menuitemradio", { name: "Similar", exact: true }).click();
-      await expect(inspector.getByRole("tabpanel", { name: "Similar", exact: true })).toBeVisible();
+      await selectModelDetailTab(page, "Similar");
+      await expect(
+        inspector.getByRole("region", { name: "Model matches", exact: true }),
+      ).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath(`model-tabs-narrow-${viewport.width}.png`),
       });
@@ -155,8 +276,7 @@ test.describe("search clarity", () => {
       route.fulfill({ json: { items: [candidate], next_cursor: null } }),
     );
     await page.goto("/models/1");
-    await page.getByRole("button", { name: "More tabs", exact: true }).click();
-    await page.getByRole("menuitemradio", { name: "Similar", exact: true }).click();
+    await selectModelDetailTab(page, "Similar");
     const name = page.getByText("m3Sorter_04_mini ↔ m3Sorter_top", { exact: true });
     await expect(name).toBeVisible();
     expect(await name.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(220);
@@ -169,12 +289,15 @@ test.describe("search clarity", () => {
   test("keeps library organization beside Filters", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeVisible();
-    const actions = page.getByRole("main").getByRole("group", { name: "Library tools" });
+    const main = page.getByRole("main");
+    await expect(main.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
 
     await expect(
       page.getByRole("main").getByRole("button", { name: "New collection", exact: true }),
     ).toBeVisible();
-    await expect(actions.getByRole("button", { name: "Select", exact: true })).toBeVisible();
+    await expect(
+      main.getByRole("checkbox", { name: "Select skadis_kitchen-roll_screw", exact: true }),
+    ).toBeVisible();
     await expect(page.getByRole("button", { name: "Library tools", exact: true })).toHaveCount(0);
     await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
     await expect(

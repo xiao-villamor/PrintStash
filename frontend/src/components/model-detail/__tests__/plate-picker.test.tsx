@@ -3,7 +3,8 @@
  *
  * The slicer labels plates 01, 02, …; the picker uses the same numbers and the
  * names the user gave them, so the plate chosen here is the plate they see in
- * the slicer. An empty plate has nothing to show and cannot be chosen.
+ * the slicer. An empty plate has nothing to show and cannot be chosen. Plates
+ * the build does not confirm are shown as the slicer's pictures, never offered.
  */
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -11,7 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { aFilePlate } from "@/test-support/factories";
 import { renderApp } from "@/test-support/render";
-import { PlatePicker } from "../plate-picker";
+import { PlatePicker, UnplacedPlates } from "../plate-picker";
 
 const PLATES = [
   aFilePlate(),
@@ -87,5 +88,31 @@ describe("PlatePicker", () => {
     );
 
     expect(screen.getByRole("button", { name: /Plate 02/ })).toBeDisabled();
+  });
+});
+
+describe("UnplacedPlates", () => {
+  it("lists each plate the slicer saved", () => {
+    renderApp(<UnplacedPlates plates={PLATES} issue="plate_layout_mismatch" />);
+
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Plate 01Objects: 1Main parts",
+      "Plate 02Objects: 1Wall mount",
+    ]);
+  });
+
+  it.each([
+    ["plate_layout_mismatch", /Check the arrangement in your slicer/],
+    ["plate_bed_unknown", /no readable bed size/],
+  ] as const)("explains what to do about %s", (issue, advice) => {
+    renderApp(<UnplacedPlates plates={PLATES} issue={issue} />);
+
+    expect(screen.getByText(advice)).toBeVisible();
+  });
+
+  it("offers nothing to choose", () => {
+    renderApp(<UnplacedPlates plates={PLATES} issue="plate_layout_mismatch" />);
+
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });

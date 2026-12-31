@@ -4,7 +4,12 @@ import { type ReactNode, useRef } from "react";
 import { createPortal } from "react-dom";
 
 import { cn } from "../lib/utils";
-import { DURATION, useMountTransition, useOverlayBehavior } from "../lib/overlay";
+import {
+  bottomSheetMotion,
+  DURATION,
+  useMountTransition,
+  useOverlayBehavior,
+} from "../lib/overlay";
 
 const SIDE_CLASSES = {
   left: cn(
@@ -12,11 +17,7 @@ const SIDE_CLASSES = {
     "transition-transform duration-slow ease-settle data-[state=closed]:-translate-x-full",
     "motion-reduce:transition-opacity motion-reduce:data-[state=closed]:translate-x-0 motion-reduce:data-[state=closed]:opacity-0",
   ),
-  bottom: cn(
-    "absolute inset-x-0 bottom-0",
-    "transition-transform duration-slow ease-settle data-[state=closed]:translate-y-full",
-    "motion-reduce:transition-opacity motion-reduce:data-[state=closed]:translate-y-0 motion-reduce:data-[state=closed]:opacity-0",
-  ),
+  bottom: cn("absolute inset-x-0 bottom-0", bottomSheetMotion),
 } as const;
 
 export interface DrawerProps {

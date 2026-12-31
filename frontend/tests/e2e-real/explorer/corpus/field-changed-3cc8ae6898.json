@@ -1,0 +1,94 @@
+{
+  "id": "field-changed-3cc8ae6898",
+  "status": "fixed",
+  "class": "product",
+  "priority": "high",
+  "note": "A file that was sent with \"Start print immediately\" to a paused printer replaced the paused print, which was lost, and PrintStash went on showing both. Fixed in #995: the page does not offer the start while the printer has a print, and says why. The server asks the printer first and refuses with printer_busy before it sends anything.",
+  "failure": "field-changed | what <the printer of the last step> does | paused → printing",
+  "commit": "e24f76ea96733dfabe4cad0e71675b3b1ab04365",
+  "changed": false,
+  "seed": 0,
+  "generator": {
+    "name": "replay",
+    "version": "replay"
+  },
+  "startState": "busy",
+  "sequence": [
+    {
+      "act": "printer-pauses",
+      "printer": "Voron"
+    },
+    {
+      "act": "open-collection",
+      "collection": "tools"
+    },
+    {
+      "act": "open-model",
+      "model": "clamp"
+    },
+    {
+      "act": "send-print",
+      "model": "clamp",
+      "file": {
+        "name": "clamp.gcode",
+        "sha256": "be3f93f899d23c15026be423bd534e787d5a2ee9551e49a3afc5a4ed61b85e33"
+      },
+      "printer": "Voron"
+    }
+  ],
+  "minimal": [
+    {
+      "act": "printer-pauses",
+      "printer": "Voron"
+    },
+    {
+      "act": "open-collection",
+      "collection": "tools"
+    },
+    {
+      "act": "open-model",
+      "model": "clamp"
+    },
+    {
+      "act": "send-print",
+      "model": "clamp",
+      "file": {
+        "name": "clamp.gcode",
+        "sha256": "be3f93f899d23c15026be423bd534e787d5a2ee9551e49a3afc5a4ed61b85e33"
+      },
+      "printer": "Voron"
+    }
+  ],
+  "discrepancies": [
+    {
+      "kind": "field-changed",
+      "subject": "what Voron does",
+      "expected": "paused",
+      "found": "printing"
+    },
+    {
+      "kind": "field-changed",
+      "subject": "what Voron prints",
+      "expected": "wedge.gcode",
+      "found": "clamp.gcode"
+    },
+    {
+      "kind": "field-changed",
+      "subject": "status of Voron",
+      "expected": "paused",
+      "found": "printing"
+    },
+    {
+      "kind": "command-extra",
+      "subject": "start on Voron",
+      "expected": "nothing",
+      "found": "clamp.gcode"
+    },
+    {
+      "kind": "duplicated",
+      "subject": "print of clamp.gcode on Voron",
+      "expected": "1 of this file",
+      "found": "2 of this file"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import type { PrinterRead, PrinterSnapshot } from "@/types";
+import type { MessageDescriptor } from "@/lib/locale";
 import { finiteReading } from "./telemetry";
 
 export const PREHEAT_PRESETS = [
@@ -12,7 +13,8 @@ export function printerControlAvailability(
   snapshot: PrinterSnapshot,
   live: boolean,
 ) {
-  const connected = live && printer.access.can_control;
+  const readOnly = snapshot.device?.developer_mode === "off";
+  const connected = live && printer.access.can_control && !readOnly;
   const moonraker = printer.provider === "moonraker" && printer.capabilities.can_send_gcode;
   const controllerReady =
     live && printer.provider === "moonraker" && snapshot.webhooks?.state === "ready";
@@ -23,6 +25,7 @@ export function printerControlAvailability(
   const readyIdle = controllerReady && idleState && snapshot.idle_timeout?.state !== "Printing";
   return {
     connected,
+    readOnly,
     readyIdle,
     moonraker,
     idle: canIdle,
@@ -48,6 +51,15 @@ export type PrinterCommandPanel =
   | "tune-speed"
   | "tune-flow"
   | "filament"
-  | "measure-bed";
+  | "measure-bed"
+  | "light"
+  | "speed-profile"
+  | "skip-object";
+
+export type RunPrinterCommand = (
+  key: PrinterCommandPanel,
+  command: () => Promise<void>,
+  success: MessageDescriptor,
+) => Promise<void>;
 
 export type PrinterCommandReceipt = { kind: "success" | "error"; message: string };

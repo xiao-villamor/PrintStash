@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
@@ -20,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, col, select
 
 from app.core.config import settings
+from app.core.private_directory import PrivateDirectoryError, open_private_directory
 from app.core.time import utcnow
 from app.db.models import CapacityReservation, StagingLease
 from app.db.models.ingestion_scratch import (
@@ -28,7 +30,11 @@ from app.db.models.ingestion_scratch import (
     ScratchWindowPhase,
 )
 from app.db.session import SessionFactory, get_session_factory
-from app.modules.storage.capacity import CapacityManager, CapacityResource
+from app.modules.storage.capacity import (
+    CapacityManager,
+    CapacityReservationHandle,
+    CapacityResource,
+)
 
 WindowKind = ScratchWindowKind
 _MARKER = ".ownership.json"
@@ -81,6 +87,13 @@ class _Receipt:
     operation_id: str
     phase: ScratchWindowPhase
 
+    @property
+    def has_failed_marker(self) -> bool:
+        return (
+            self.phase == ScratchWindowPhase.RELEASE_PENDING
+            and self.output_name == _MARKER
+        )
+
 
 def _receipt(identifier: str, factory: SessionFactory) -> _Receipt | None:
     with factory.scoped_session() as session:
@@ -107,6 +120,11 @@ def _receipt(identifier: str, factory: SessionFactory) -> _Receipt | None:
         )
 
 
+def retired_name(identifier: str) -> str:
+    """The name a workspace takes, beside its own, while it is being removed."""
+    return identifier + ".retired"
+
+
 def _parent(receipt: _Receipt) -> int:
     fd = os.open(receipt.directory.parent, _FLAGS)
     info = os.fstat(fd)
@@ -125,6 +143,15 @@ def _directory(receipt: _Receipt, parent: int, name: str) -> int:
             receipt.inode,
         ):
             raise WindowCleanupError()
+        if receipt.has_failed_marker:
+            # The failed creator recorded both inode identities under its
+            # lock. _remove checks the marker as the exact disposable output.
+            # Preparation never creates payloads, so any other child is foreign.
+            if receipt.device is None or any(
+                child != _MARKER for child in os.listdir(fd)
+            ):
+                raise WindowCleanupError()
+            return fd
         try:
             marker = os.open(_MARKER, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
         except FileNotFoundError:
@@ -148,6 +175,20 @@ def _directory(receipt: _Receipt, parent: int, name: str) -> int:
         raise
 
 
+def _verify_output(receipt: _Receipt, directory: int) -> None:
+    if receipt.output_name is None:
+        return
+    try:
+        output = os.stat(receipt.output_name, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(output.st_mode) or (output.st_dev, output.st_ino) != (
+        receipt.output_device,
+        receipt.output_inode,
+    ):
+        raise WindowCleanupError()
+
+
 def _remove(receipt: _Receipt, factory: SessionFactory) -> bool:
     # A lease commit can precede handoff's phase commit. Its custody already
     # protects the sealed output during that crash window.
@@ -164,7 +205,7 @@ def _remove(receipt: _Receipt, factory: SessionFactory) -> bool:
             ):
                 return False
     parent = _parent(receipt)
-    retired = receipt.id + ".retired"
+    retired = retired_name(receipt.id)
     try:
         try:
             fd = _directory(receipt, parent, retired)
@@ -173,21 +214,8 @@ def _remove(receipt: _Receipt, factory: SessionFactory) -> bool:
                 fd = _directory(receipt, parent, receipt.directory.name)
             except FileNotFoundError:
                 return True
-            if receipt.output_name is not None:
-                try:
-                    output = os.stat(
-                        receipt.output_name, dir_fd=fd, follow_symlinks=False
-                    )
-                except FileNotFoundError:
-                    pass
-                else:
-                    if not stat.S_ISREG(output.st_mode) or (
-                        output.st_dev,
-                        output.st_ino,
-                    ) != (receipt.output_device, receipt.output_inode):
-                        os.close(fd)
-                        raise WindowCleanupError()
             try:
+                _verify_output(receipt, fd)
                 os.rename(
                     receipt.directory.name,
                     retired,
@@ -199,29 +227,20 @@ def _remove(receipt: _Receipt, factory: SessionFactory) -> bool:
                 os.close(fd)
             fd = _directory(receipt, parent, retired)
         try:
-            if receipt.output_name is not None:
-                try:
-                    output = os.stat(
-                        receipt.output_name, dir_fd=fd, follow_symlinks=False
-                    )
-                except FileNotFoundError:
-                    pass
-                else:
-                    if not stat.S_ISREG(output.st_mode) or (
-                        output.st_dev,
-                        output.st_ino,
-                    ) != (receipt.output_device, receipt.output_inode):
-                        raise WindowCleanupError()
+            _verify_output(receipt, fd)
             # All partial files are within the recorded private flat workspace.
             # The marker is removed last, preserving replay after an unlink fault.
-            for name in os.listdir(fd):
-                if name == _MARKER:
-                    continue
-                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                if not stat.S_ISREG(info.st_mode):
-                    raise WindowCleanupError()
-                os.unlink(name, dir_fd=fd)
+            if not receipt.has_failed_marker:
+                for name in os.listdir(fd):
+                    if name == _MARKER:
+                        continue
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    if not stat.S_ISREG(info.st_mode):
+                        raise WindowCleanupError()
+                    os.unlink(name, dir_fd=fd)
             os.fsync(fd)
+            if receipt.has_failed_marker:
+                _verify_output(receipt, fd)
             try:
                 os.unlink(_MARKER, dir_fd=fd)
             except FileNotFoundError:
@@ -272,11 +291,15 @@ def cleanup_window(
                 ScratchWindowPhase.PREPARING,
             ):
                 return False
-            if any(
-                os.path.lexists(receipt.directory.parent / name)
-                for name in (receipt.directory.name, receipt.id + ".retired")
-            ):
+            for name in (receipt.directory.name, retired_name(receipt.id)):
+                try:
+                    os.stat(name, dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
                 return False
+            if receipt.phase == ScratchWindowPhase.RETIRING:
+                # Replay the barrier if unlink succeeded before fsync failed.
+                os.fsync(parent)
             _retire(receipt, factory)
             return True
         info = os.fstat(lock)
@@ -343,9 +366,13 @@ class ScratchWindow:
         row.execution_epoch = owner.execution_epoch
         session.add(row)
 
-    def seal(self, output: Path) -> None:
+    def seal(self, output: Path) -> os.stat_result:
         if output.parent != self.directory:
             raise ValueError("scratch_output_outside_window")
+        if output.name == _MARKER:
+            raise ValueError("scratch_output_is_ownership_marker")
+        if not self.max_bytes:
+            raise WindowCleanupError()
         receipt = _receipt(self.id, self._factory)
         if receipt is None:
             raise WindowCleanupError()
@@ -369,7 +396,116 @@ class ScratchWindow:
                 info.st_dev,
                 info.st_ino,
             )
+            row.max_bytes = self.max_bytes
             row.phase = ScratchWindowPhase.SEALED
+            session.add(row)
+            session.commit()
+        return info
+
+    def admit(self, max_bytes: int) -> None:
+        """Resize this open window's durable claim to the next output's bytes.
+
+        A reused window holds one output at a time: its previous output is
+        released first, so the claim never charges two outputs or one twice.
+        """
+        if type(max_bytes) is not int or max_bytes <= 0:
+            raise ValueError("invalid_scratch_window")
+        if self._lock is None:
+            raise WindowCleanupError()
+        if max_bytes == self.max_bytes:
+            return
+        CapacityReservationHandle(
+            CapacityManager(self._factory), self.operation_id, (), ()
+        ).renew(
+            [
+                CapacityResource.for_path(
+                    self.directory.parent, max_bytes, role="ingestion scratch window"
+                )
+            ]
+        )
+        self.max_bytes = max_bytes
+
+    def release_output(
+        self,
+        output: Path,
+        *,
+        expected_identity: tuple[int, int] | None,
+        return_space: bool = False,
+    ) -> None:
+        """Durably remove this window's output and its receipt; the window stays open.
+
+        Every regular file in the private flat workspace goes, so a stray
+        partial file cannot outlive its claim. The directory is synced before
+        the receipt forgets the output: a crash in between replays as a
+        receipt naming an absent file, which cleanup already accepts.
+        """
+        if output.parent != self.directory:
+            raise ValueError("scratch_output_outside_window")
+        if self._lock is None:
+            raise WindowCleanupError()
+        receipt = _receipt(self.id, self._factory)
+        if receipt is None:
+            raise WindowCleanupError()
+        if receipt.output_name is not None:
+            with self._factory.scoped_session() as session:
+                if (
+                    session.exec(
+                        select(StagingLease.id).where(
+                            StagingLease.path
+                            == str(receipt.directory / receipt.output_name)
+                        )
+                    ).first()
+                    is not None
+                ):
+                    # Durable custody moved the output elsewhere.
+                    raise WindowCleanupError()
+        parent = _parent(receipt)
+        try:
+            directory = _directory(receipt, parent, self.directory.name)
+            try:
+                names = [name for name in os.listdir(directory) if name != _MARKER]
+                # Prove every child before removing any of them.
+                for name in names:
+                    info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                    if not stat.S_ISREG(info.st_mode):
+                        raise WindowCleanupError()
+                    identity = (info.st_dev, info.st_ino)
+                    if name == output.name and expected_identity not in (
+                        None,
+                        identity,
+                    ):
+                        raise WindowCleanupError()
+                    if name == receipt.output_name and identity != (
+                        receipt.output_device,
+                        receipt.output_inode,
+                    ):
+                        raise WindowCleanupError()
+                for name in names:
+                    os.unlink(name, dir_fd=directory)
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            os.close(parent)
+        if receipt.output_name is None:
+            return
+        with self._factory.scoped_session() as session:
+            if return_space:
+                # A spare must not compete with the other window's destination.
+                # Retire its charge only after the directory barrier above.
+                # The driver may lose the acknowledgement after commit.
+                # A same-size admission must recheck the durable allocation.
+                self.max_bytes = 0
+                CapacityManager.empty_reservation(session, self.operation_id)
+            row = session.get(IngestionScratchWindow, self.id)
+            if (
+                row is None
+                or row.marker_token != receipt.token
+                or row.phase != ScratchWindowPhase.SEALED
+            ):
+                raise WindowCleanupError()
+            row.output_name = row.output_device = row.output_inode = None
+            row.phase = ScratchWindowPhase.OPEN
             session.add(row)
             session.commit()
 
@@ -468,6 +604,28 @@ def recover_prior_windows(owner: JobWindowOwner, factory: SessionFactory) -> Non
         raise WindowCleanupError() from exc
 
 
+def _record_failed_marker(
+    factory: SessionFactory,
+    identifier: str,
+    directory: os.stat_result,
+    marker_fd: int | None,
+) -> None:
+    """Prove the new directory, plus the marker if its creation succeeded."""
+    with factory.scoped_session() as session:
+        row = session.get(IngestionScratchWindow, identifier)
+        if row is None or row.phase != ScratchWindowPhase.PREPARING:
+            raise WindowCleanupError()
+        row.device, row.inode = directory.st_dev, directory.st_ino
+        if marker_fd is not None:
+            marker = os.fstat(marker_fd)
+            row.output_name = _MARKER
+            row.output_device, row.output_inode = marker.st_dev, marker.st_ino
+        row.phase = ScratchWindowPhase.RELEASE_PENDING
+        row.available_at = utcnow()
+        session.add(row)
+        session.commit()
+
+
 def create_window(
     *,
     kind: WindowKind,
@@ -487,12 +645,14 @@ def create_window(
     identifier, token = uuid.uuid4().hex, uuid.uuid4().hex
     parent = settings.incoming_dir / "scratch-windows"
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    parent_info = parent.lstat()
-    if (
-        not stat.S_ISDIR(parent_info.st_mode)
-        or stat.S_IMODE(parent_info.st_mode) != 0o700
-    ):
-        raise WindowCleanupError()
+    try:
+        parent_fd = open_private_directory(parent)
+    except PrivateDirectoryError as exc:
+        raise WindowCleanupError() from exc
+    try:
+        parent_info = os.fstat(parent_fd)
+    finally:
+        os.close(parent_fd)
     lock_path = parent / (identifier + ".lock")
     lock: int | None = None
     path = parent / identifier
@@ -544,19 +704,30 @@ def create_window(
         fd = os.open(path, _FLAGS)
         try:
             info = os.fstat(fd)
-            marker = os.open(
-                _MARKER,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                0o600,
-                dir_fd=fd,
-            )
+            marker = None
             try:
+                marker = os.open(
+                    _MARKER,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o600,
+                    dir_fd=fd,
+                )
                 content = json.dumps({"id": identifier, "token": token}).encode()
                 if os.write(marker, content) != len(content):
                     raise WindowCleanupError()
                 os.fsync(marker)
+            except BaseException as primary:
+                # The open FDs pin these identities under the creator's lock.
+                # If even the marker could not be allocated, replay may only
+                # remove the recorded directory while it remains empty.
+                try:
+                    _record_failed_marker(factory, identifier, info, marker)
+                except (OSError, SQLAlchemyError, WindowCleanupError) as exc:
+                    primary.add_note(f"scratch preparation proof failed: {exc}")
+                raise
             finally:
-                os.close(marker)
+                if marker is not None:
+                    os.close(marker)
             os.fsync(fd)
             with factory.scoped_session() as session:
                 row = session.get(IngestionScratchWindow, identifier)
@@ -585,14 +756,14 @@ def create_window(
             durable=True,
         )
         return ScratchWindow(identifier, path, operation_id, max_bytes, lock, factory)
-    except BaseException:
+    except BaseException as primary:
         if lock is not None:
             os.close(lock)
-        if registered:
-            cleanup_window(identifier, session_factory=factory)
-        else:
-            # No filesystem object is created before the SQL receipt.
-            pass
+        if registered and not cleanup_window(identifier, session_factory=factory):
+            primary.add_note("scratch cleanup failed: preparation remains pending")
+            if isinstance(primary, OSError) and primary.errno == errno.ENOSPC:
+                # A lookahead may defer plain ENOSPC only after confirmed cleanup.
+                raise WindowCleanupError() from primary
         raise
 
 

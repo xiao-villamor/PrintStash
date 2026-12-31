@@ -1,10 +1,101 @@
-"""Advanced retrieval settings reject unbounded or ambiguous calibration inputs."""
+"""Endpoint proposals and retrieval settings reject ambiguous inference inputs."""
 
 import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
-from app.schemas.inference import SearchSettings
+from app.schemas.inference import EndpointProposal, SearchSettings
+
+
+class TestEndpointProposal:
+    def test_normalizes_endpoint_url(self):
+        proposal = EndpointProposal(
+            base_url="HTTPS://EXAMPLE.test:8443/v1///",
+            model="test",
+            native_dimension=768,
+        )
+
+        assert proposal.base_url == "https://example.test:8443/v1"
+        assert proposal.host == "example.test"
+
+    def test_masks_credentials(self):
+        proposal = EndpointProposal.model_validate(
+            {
+                "base_url": "http://test/v1",
+                "model": "test",
+                "kind": "chat",
+                "api_key": "test-key",
+                "headers": {"X-Test": "test-header"},
+            }
+        )
+
+        encoded = proposal.model_dump(mode="json")
+
+        assert encoded["api_key"] == "**********"
+        assert encoded["headers"] == {"X-Test": "**********"}
+        assert "test-key" not in repr(proposal)
+        assert "test-header" not in repr(proposal)
+
+    @pytest.mark.parametrize(
+        ("values", "error"),
+        [
+            ({"base_url": "https://test/%2e%2e/v1"}, "inference_endpoint_invalid"),
+            ({"headers": {"X-Key": "one", "x-key": "two"}}, "inference_header_invalid"),
+            ({"api_key": "bad\rkey"}, "inference_header_invalid"),
+            (
+                {"api_key": "key", "headers": {"authorization": "token"}},
+                "inference_authorization_ambiguous",
+            ),
+        ],
+        ids=["traversal", "duplicate", "control", "authorization"],
+    )
+    def test_rejects_invalid_parameters(self, values, error):
+        with pytest.raises(ValidationError, match=error):
+            EndpointProposal.model_validate(
+                {
+                    "base_url": "http://test/v1",
+                    "model": "test",
+                    "kind": "chat",
+                    **values,
+                }
+            )
+
+    @pytest.mark.parametrize("field", ["configuration_version", "identity"])
+    def test_rejects_server_fields(self, field):
+        with pytest.raises(ValidationError) as exc:
+            EndpointProposal.model_validate(
+                {
+                    "base_url": "http://test/v1",
+                    "model": "test",
+                    "kind": "chat",
+                    field: "1" * 32,
+                }
+            )
+
+        assert exc.value.errors()[0]["loc"] == (field,)
+        assert exc.value.errors()[0]["type"] == "extra_forbidden"
+
+    @pytest.mark.parametrize(
+        ("values", "error"),
+        [
+            ({}, "embedding_text_dimension_required"),
+            (
+                {"native_dimension": 768, "supports_images": True},
+                "embedding_text_dimension_required",
+            ),
+            (
+                {"native_dimension": 768, "prefer_responses": True},
+                "embedding_text_dimension_required",
+            ),
+            ({"kind": "chat", "native_dimension": 768}, "chat_dimension_forbidden"),
+        ],
+        ids=["missing-dimension", "images", "responses", "chat-dimension"],
+    )
+    def test_rejects_incompatible_kind(self, values, error):
+        with pytest.raises(ValidationError, match=error):
+            EndpointProposal.model_validate(
+                {"base_url": "http://test/v1", "model": "test", **values}
+            )
 
 
 class TestSearchSettings:

@@ -1,5 +1,6 @@
 /** Resin originals, embedded previews and print facts through the real app. */
 import { readFile } from "node:fs/promises";
+import { selectModelDetailTab } from "../model-detail-navigation";
 import { test, expect } from "./helpers";
 import { openModelPage, uploadModel } from "./util";
 
@@ -21,10 +22,12 @@ for (const extension of ["ctb", "goo"]) {
     await expect(page).toHaveURL(/\/models\/\d+(?:\?.*)?$/);
     const modelId = Number(new URL(page.url()).pathname.split("/").pop());
     try {
-      await expect(page.getByText("LAYERS", { exact: true })).toBeVisible();
-      await expect(page.getByText("120", { exact: true })).toBeVisible();
-      await expect(page.getByText("2.5 s", { exact: true })).toBeVisible();
-      await expect(page.getByText("2.5 ml", { exact: true })).toBeVisible();
+      await selectModelDetailTab(page, "Print settings");
+      const settings = page.getByRole("region", { name: "Print settings", exact: true });
+      await expect(settings.getByText("LAYERS", { exact: true })).toBeVisible();
+      await expect(settings.getByText("120", { exact: true })).toBeVisible();
+      await expect(settings.getByText("2.5 s", { exact: true })).toBeVisible();
+      await expect(settings.getByText("2.5 ml", { exact: true })).toBeVisible();
       const image = page
         .getByRole("region", { name: "Preview", exact: true })
         .getByRole("img", { name });
@@ -33,7 +36,8 @@ for (const extension of ["ctb", "goo"]) {
         .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
         .toBeGreaterThan(0);
       await page.reload();
-      await expect(page.getByText("2.5 ml", { exact: true })).toBeVisible();
+      await selectModelDetailTab(page, "Print settings");
+      await expect(settings.getByText("2.5 ml", { exact: true })).toBeVisible();
       await page.getByRole("tab", { name: /^Files/ }).click();
       await expect(page.getByText(`${name}.${extension}`, { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: /Open in.*slicer/i })).toHaveCount(0);

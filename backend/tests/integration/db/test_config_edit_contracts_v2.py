@@ -135,6 +135,9 @@ class TestConfigurationEditVersion:
             ],
             pytest.param("automatic_backup_time_utc", "04:10", id="backup-time"),
             pytest.param("model_thumbnail_width", 1280, id="thumbnail-width"),
+            pytest.param(
+                "model_thumbnail_supersample", "1.5x", id="thumbnail-supersample"
+            ),
         ],
     )
     def test_legacy_edits_advance_the_configuration_version(

@@ -360,6 +360,26 @@ class TestScheduling:
         assert len(RECORD.firsts()) == 3
         assert RECORD.peak == 1
 
+    @pytest.mark.parametrize("harness", ["dbos"], indirect=True)
+    def test_a_full_lane_does_not_hold_back_another_lane(
+        self, harness: Harness
+    ) -> None:
+        # Why short upkeep has its own lane: a scan holding the maintenance
+        # lane's one slot must not delay work queued on any other lane.
+        gate = threading.Event()
+        work_submission.submit(
+            harness.job(SERIAL_JOB, "full/long", behaviour=gated(gate))
+        )
+        harness.started("full/long")
+        other = harness.job(PLAIN, "full/other")
+        work_submission.submit(other)
+
+        try:
+            harness.wait_for(lambda: harness.state(other) is JobState.COMPLETED)
+        finally:
+            gate.set()
+        harness.settle()
+
     def test_reports_each_lanes_depth(self, harness: Harness) -> None:
         gate = threading.Event()
         first = harness.job(SERIAL_JOB, "depth/0", behaviour=gated(gate))

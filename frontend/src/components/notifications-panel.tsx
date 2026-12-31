@@ -1,17 +1,14 @@
 "use client";
 
-import { SettingsGroupHead } from "@/components/settings-card";
-import {
-  SETTINGS_BUTTON,
-  SETTINGS_BUTTON_PRIMARY,
-  SETTINGS_FIELD,
-} from "@/components/settings-controls";
-import { currentLocale } from "@/lib/locale";
+import { formatDateTime } from "@/components/settings/settings-format";
+import { SettingsCard, SettingsEmptyRow, SettingsSwitch } from "@/components/settings-card";
+import { SETTINGS_FIELD } from "@/components/settings-controls";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Bell, Loader2, Send, Trash2, Pencil } from "lucide-react";
+import { useCallback, useId, useState } from "react";
+import { Loader2, Send, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import {
   createNotificationChannel,
   deleteNotificationChannel,
@@ -30,8 +27,8 @@ import type {
 } from "@/types";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Modal } from "@/components/ui/modal";
-import { cn } from "@/lib/utils";
 import { Localized } from "@/components/ui/localized";
 
 import { useQuery } from "@tanstack/react-query";
@@ -42,49 +39,26 @@ import {
   useNotificationCommands,
 } from "@/lib/queries/settings-notifications";
 import { getSessionVersion } from "@/lib/session-transport";
-import { onAuthChange } from "@/lib/auth-store";
+import { FieldErrors } from "@/components/ui/field-errors";
+import { FormField } from "@/components/ui/form-field";
+import { useFormValidation } from "@/lib/form-validation";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
+import {
+  channelForm,
+  parseNotificationTarget,
+  targetChoices,
+  targetForm,
+  type TargetForm,
+} from "@/components/settings/notification-targets/targets";
+import { useTargetText, type TargetText } from "@/components/settings/notification-targets/text";
+import { notificationFailureMessage, notificationFailureTitle } from "@/lib/notification-failures";
 import { captureEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 import type { NotificationsSettings, NotificationChannelUpdate } from "@/types";
+import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 
-const CARD = "overflow-hidden rounded-lg border border-border bg-card shadow-sm";
 const INPUT = SETTINGS_FIELD;
-const BTN_PRIMARY = SETTINGS_BUTTON_PRIMARY;
-const BTN_SECONDARY = SETTINGS_BUTTON;
-const LABEL = "mb-1 block text-sm font-medium";
-
-const TARGETS: { value: NotificationTarget; label: string }[] = [
-  {
-    value: "webhook",
-    get label() {
-      return uiText("Webhook");
-    },
-  },
-  {
-    value: "discord",
-    get label() {
-      return uiText("Discord");
-    },
-  },
-  {
-    value: "telegram",
-    get label() {
-      return uiText("Telegram");
-    },
-  },
-  {
-    value: "ntfy",
-    get label() {
-      return uiText("ntfy");
-    },
-  },
-];
-
-/** Decode a `<select>` value back into a target, ignoring anything not offered. */
-function parseNotificationTarget(value: string): NotificationTarget | null {
-  return TARGETS.find((target) => target.value === value)?.value ?? null;
-}
+const LABEL = "mb-1.5 block text-field font-medium";
 
 const EVENTS: { value: NotificationEvent; label: string }[] = [
   {
@@ -103,6 +77,24 @@ const EVENTS: { value: NotificationEvent; label: string }[] = [
     value: "print_cancelled",
     get label() {
       return uiText("Print cancelled");
+    },
+  },
+  {
+    value: "print_request_received",
+    get label() {
+      return uiText("requests.notification");
+    },
+  },
+  {
+    value: "print_failure_suspected",
+    get label() {
+      return uiText("workshop.failureSuspected");
+    },
+  },
+  {
+    value: "printer_needs_you",
+    get label() {
+      return uiText("notifications.needsYou");
     },
   },
   {
@@ -155,100 +147,13 @@ const EVENTS: { value: NotificationEvent; label: string }[] = [
   },
 ];
 
-/** One editable entry of a channel's `config` map. */
-interface TargetField {
-  key: string;
-  label: string;
-  placeholder: string;
-  secret?: boolean;
-  optional?: boolean;
-}
-
-// Config fields rendered per target. `secret` fields are masked on read; an
-// existing value survives an edit when left blank. `satisfies` keeps the check
-// that every target has a form while leaving each entry's own shape intact.
-const TARGET_FIELDS = {
-  webhook: [
-    {
-      key: "url",
-      get label() {
-        return uiText("Webhook URL");
-      },
-      placeholder: "https://example.com/hook",
-      secret: true,
-    },
-    {
-      key: "secret",
-      get label() {
-        return uiText("Signing secret (optional)");
-      },
-      get placeholder() {
-        return uiText("notifications.signingSecretPlaceholder");
-      },
-      secret: true,
-      optional: true,
-    },
-  ],
-  discord: [
-    {
-      key: "url",
-      get label() {
-        return uiText("Discord webhook URL");
-      },
-      placeholder: "https://discord.com/api/webhooks/…",
-      secret: true,
-    },
-  ],
-  telegram: [
-    {
-      key: "bot_token",
-      get label() {
-        return uiText("Bot token");
-      },
-      placeholder: "123456:ABC-DEF…",
-      secret: true,
-    },
-    {
-      key: "chat_id",
-      get label() {
-        return uiText("Chat ID");
-      },
-      placeholder: "-1001234567890",
-    },
-  ],
-  ntfy: [
-    {
-      key: "server_url",
-      get label() {
-        return uiText("Server URL");
-      },
-      placeholder: "https://ntfy.sh",
-    },
-    {
-      key: "topic",
-      get label() {
-        return uiText("Topic");
-      },
-      placeholder: "my-printer-alerts",
-    },
-    {
-      key: "token",
-      get label() {
-        return uiText("Access token (optional)");
-      },
-      placeholder: "tk_…",
-      secret: true,
-      optional: true,
-    },
-  ],
-} satisfies Record<NotificationTarget, TargetField[]>;
-
 interface DraftFields {
   name: string;
   target: NotificationTarget;
   config: Record<string, string>;
   events: NotificationEvent[];
   printerIds: number[] | null; // null => all printers
+  includePhoto: boolean;
   enabled: boolean;
 }
 
@@ -274,19 +179,25 @@ function draftFromChannel(channel: NotificationChannel): DraftState {
     ),
     events: channel.events,
     printerIds: channel.printer_ids?.length ? channel.printer_ids : null,
+    includePhoto: channel.include_photo,
     enabled: channel.enabled,
   };
 }
 
-function channelChanges(draft: DraftFields, base: NotificationChannel): NotificationChannelUpdate {
+function channelChanges(
+  draft: DraftFields,
+  base: NotificationChannel,
+  text: TargetText,
+): NotificationChannelUpdate {
   const changes: NotificationChannelUpdate = {};
   if (draft.name.trim() !== base.name) changes.name = draft.name.trim();
   if (draft.enabled !== base.enabled) changes.enabled = draft.enabled;
+  if (draft.includePhoto !== base.include_photo) changes.include_photo = draft.includePhoto;
   if (JSON.stringify(draft.events) !== JSON.stringify(base.events)) changes.events = draft.events;
   const originalScope = base.printer_ids?.length ? base.printer_ids : null;
   if (JSON.stringify(draft.printerIds) !== JSON.stringify(originalScope))
     changes.printer_ids = draft.printerIds;
-  const fields: TargetField[] = TARGET_FIELDS[draft.target];
+  const { fields } = channelForm(base, text);
   const config = Object.fromEntries(
     Object.entries(draft.config).filter(
       ([key, value]) =>
@@ -299,6 +210,10 @@ function channelChanges(draft: DraftFields, base: NotificationChannel): Notifica
   return changes;
 }
 
+function draftForm(draft: DraftState, text: TargetText): TargetForm {
+  return draft.base === null ? targetForm(draft.target, text) : channelForm(draft.base, text);
+}
+
 function emptyDraft(): DraftState {
   return {
     id: null,
@@ -308,6 +223,7 @@ function emptyDraft(): DraftState {
     config: {},
     events: ["print_completed", "print_failed"],
     printerIds: null,
+    includePhoto: true,
     enabled: true,
   };
 }
@@ -318,10 +234,10 @@ interface StatusBadge {
   tone: "danger" | "warning" | undefined;
 }
 
-function statusBadge(status: string | null): StatusBadge {
-  if (status === "sent") return { text: "Delivered", tone: undefined };
+function statusBadge(status: string | null, text: TargetText): StatusBadge {
+  if (status === "sent") return { text: text("status.sent"), tone: undefined };
   if (status === "failed") return { text: uiText("Failed"), tone: "danger" };
-  if (status === "pending") return { text: "Pending", tone: "warning" };
+  if (status === "pending") return { text: text("status.pending"), tone: "warning" };
   return { text: "—", tone: undefined };
 }
 
@@ -362,6 +278,9 @@ export function NotificationsPanel({
   deps?: NotificationsPanelDeps;
 }) {
   useUiLocale();
+  const text = useTargetText();
+  const channelFormId = useId();
+  const masterDescriptionId = useId();
   const [draft, setDraft] = useState<DraftState | null>(null);
   const [busy, setBusy] = useState<number | "save" | "switch" | "review" | null>(null);
   const [channelReview, setChannelReview] = useState<ChannelReview>({ phase: "idle" });
@@ -375,22 +294,16 @@ export function NotificationsPanel({
     retry: false,
   });
   const commands = useNotificationCommands(canEdit, deps);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    const release = onAuthChange(() => {
+  const lifecycle = useCommandLifecycle({
+    onSessionChange: () => {
       setDraft(null);
       setBusy(null);
       setChannelReview({ phase: "idle" });
       setSwitchReview(null);
       setError(null);
-    });
-    return () => {
-      live.current = false;
-      release();
-    };
-  }, []);
-  const current = (session: number) => live.current && session === getSessionVersion();
+    },
+  });
+  const current = (session: number) => lifecycle.isCurrent(session);
 
   const reviewedChannel =
     channelReview.phase === "ready"
@@ -428,7 +341,9 @@ export function NotificationsPanel({
     setError(null);
     try {
       await commands.enable(intent.enabled, captureEditingBase(snapshot), session);
-      if (current(session)) setSwitchReview(null);
+      if (!current(session)) return;
+      setSwitchReview(null);
+      deps.toast.success(uiText("Saved."));
     } catch (cause) {
       if (current(session)) {
         setError(userMessage(cause));
@@ -511,9 +426,20 @@ export function NotificationsPanel({
     }
   }
 
+  const channelFormDisabled = busy !== null || Boolean(settingsQuery.error);
+  const invalidChannelScope =
+    draft?.printerIds != null &&
+    (!printersQuery.data || printersQuery.isError || draft.printerIds.length === 0);
+
+  function closeChannelForm() {
+    if (busy === "save") return;
+    setDraft(null);
+    setChannelReview({ phase: "idle" });
+    setError(null);
+  }
+
   async function saveDraft(revised = false) {
-    if (!draft || busy !== null || (draft.printerIds !== null && draft.printerIds.length === 0))
-      return;
+    if (!text || !draft || busy !== null || draft.printerIds?.length === 0) return;
     if (
       draft.id !== null &&
       (revised ? !reviewedChannel || channelReplaced : channelReview.phase !== "idle")
@@ -536,6 +462,7 @@ export function NotificationsPanel({
         config: draft.config,
         events: draft.events,
         printer_ids: draft.printerIds,
+        include_photo: draft.includePhoto,
         enabled: draft.enabled,
       };
       if (draft.id === null) {
@@ -544,7 +471,7 @@ export function NotificationsPanel({
       } else {
         await commands.update(
           draft.id,
-          channelChanges(draft, draft.base),
+          channelChanges(draft, draft.base, text),
           captureEditingBase(revised && reviewedChannel ? reviewedChannel : draft.base),
           session,
         );
@@ -588,7 +515,13 @@ export function NotificationsPanel({
       const result = await commands.test(id, session);
       if (current(session)) {
         if (result.ok) deps.toast.success(uiText("Test notification sent."));
-        else deps.toast.warning(uiText("Test failed"), result.error ?? undefined);
+        else
+          deps.toast.warning(
+            uiText("Test failed"),
+            result.failure === null
+              ? undefined
+              : notificationFailureMessage(result.failure, result.http_status),
+          );
       }
     } catch (error) {
       if (current(session)) deps.toast.error(error);
@@ -597,7 +530,12 @@ export function NotificationsPanel({
     }
   }
 
-  if (!canEdit) return <p>{uiText("Only an administrator can manage notification channels.")}</p>;
+  if (!canEdit)
+    return (
+      <p className="text-sm text-muted-foreground">
+        {uiText("Only an administrator can manage notification channels.")}
+      </p>
+    );
   const settingsFailure = settingsQuery.error && (
     <div role="alert">
       <p>{uiText("Notification settings could not be loaded.")}</p>
@@ -608,7 +546,7 @@ export function NotificationsPanel({
   );
   const denied =
     settingsQuery.error && [401, 403, 404].includes(parseApiError(settingsQuery.error).status);
-  if (denied || !settingsQuery.data)
+  if (denied || !settingsQuery.data || !text)
     return settingsFailure || <p role="status">{uiText("Loading…")}</p>;
   const { enabled, channels } = settingsQuery.data;
   const deliveries = deliveriesQuery.data;
@@ -622,59 +560,30 @@ export function NotificationsPanel({
             {error}
           </p>
         )}
-        <fieldset className="min-w-0" disabled={busy !== null || Boolean(settingsQuery.error)}>
-          {/* Master switch */}
-          <SettingsGroupHead
-            icon={Bell}
-            level={3}
-            title={uiText("Channels")}
-            description={uiText(
-              "Send webhook, Discord, Telegram, or ntfy alerts on print and printer events.",
-            )}
-            action={
-              canEdit ? (
-                <Button size="sm" disabled={draft !== null} onClick={() => setDraft(emptyDraft())}>
-                  {uiText("Add channel")}
-                </Button>
-              ) : undefined
-            }
-            className="settings-card-head--flush"
-          />
-          <div className="px-4 sm:pl-16 sm:pr-5">
-            <label className="settings-preference-row">
+        <fieldset
+          className="min-w-0 space-y-6"
+          disabled={busy !== null || Boolean(settingsQuery.error)}
+        >
+          <SettingsCard hideHeader title={uiText("Notifications")}>
+            <div className="settings-preference-row">
               <span>
                 <span className="block">{uiText("Notifications")}</span>
-                <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                <span
+                  id={masterDescriptionId}
+                  className="mt-1 block text-sm font-normal text-muted-foreground"
+                >
                   {uiText("Turn every channel on or off at once. Channels keep their settings.")}
                 </span>
               </span>
-              <span className="inline-flex items-center gap-2">
-                <span className="relative inline-flex h-5 w-9 shrink-0 items-center">
-                  <input
-                    type="checkbox"
-                    checked={enabled}
-                    disabled={!canEdit || busy === "switch" || switchReview !== null}
-                    onChange={(e) => toggleEnabled(e.target.checked)}
-                    className="peer sr-only"
-                  />
-                  <span
-                    aria-hidden
-                    className="absolute inset-0 border border-input bg-muted peer-checked:border-primary peer-checked:bg-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-disabled:opacity-50"
-                  >
-                    <span
-                      className={cn(
-                        "absolute left-0 top-0 h-4 w-4 bg-primary-foreground transition-transform",
-                        enabled && "translate-x-4",
-                      )}
-                    />
-                  </span>
-                </span>
-                <span className="text-xs text-foreground">
-                  {enabled ? uiText("On") : uiText("Off")}
-                </span>
-              </span>
-            </label>
-          </div>
+              <SettingsSwitch
+                checked={enabled}
+                onChange={toggleEnabled}
+                label={uiText("Notifications")}
+                descriptionId={masterDescriptionId}
+                disabled={!canEdit || busy === "switch" || switchReview !== null}
+              />
+            </div>
+          </SettingsCard>
 
           {switchReview && (
             <div role="status" className="space-y-2 text-sm">
@@ -723,95 +632,99 @@ export function NotificationsPanel({
 
           {/* Channel list */}
           {canEdit && (
-            <div className="px-4 sm:pl-16 sm:pr-5">
-              {channels.length === 0 && !draft && (
-                <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border bg-muted/20 px-6 py-8 text-center">
-                  <Bell className="h-7 w-7 text-muted-foreground/50" />
-                  <p className="text-sm font-medium text-foreground">
-                    {uiText("No notification channels yet")}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {uiText("Add a channel to start receiving print and printer alerts.")}
-                  </p>
-                </div>
+            <SettingsCard
+              title={uiText("Channels")}
+              description={uiText("Send print and printer alerts to the apps you use.")}
+              action={
+                canEdit ? (
+                  <Button size="sm" onClick={() => setDraft(emptyDraft())}>
+                    {uiText("Add channel")}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {channels.length === 0 && (
+                <SettingsEmptyRow>
+                  {uiText("No notification channels yet")}
+                  {". "}
+                  {uiText("Add a channel to start receiving print and printer alerts.")}
+                </SettingsEmptyRow>
               )}
               {channels.map((ch) => {
-                const badge = statusBadge(ch.last_status);
+                const badge = statusBadge(ch.last_status, text);
                 return (
-                  <div key={ch.id} className="border-b border-border py-4 last:border-b-0">
-                    <div className="flex items-center justify-between gap-3 flex-wrap">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-foreground truncate">
-                            {ch.name}
-                          </span>
-                          <span className="settings-status">{ch.target}</span>
-                          {!ch.enabled &&
-                            (ch.consecutive_failures > 0 ? (
-                              <span
-                                className="settings-status"
-                                data-tone="warning"
-                                title={ch.last_error ?? undefined}
-                              >
-                                {uiText("Auto-disabled")}
-                              </span>
-                            ) : (
-                              <span className="settings-status">{uiText("disabled")}</span>
-                            ))}
-                        </div>
-                        <p className="text-2xs text-muted-foreground mt-0.5 truncate">
-                          {ch.events
-                            .map((e) => EVENTS.find((x) => x.value === e)?.label ?? e)
-                            .join(", ")}
-                          {ch.printer_ids?.length
-                            ? uiText(" · {value1} printer(s)", {
-                                value1: String(ch.printer_ids.length),
-                              })
-                            : uiText(" · all printers")}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 flex-shrink-0">
-                        <span
-                          className="settings-status"
-                          data-tone={badge.tone}
-                          title={ch.last_error ?? undefined}
-                        >
-                          {badge.text}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => sendTest(ch.id)}
-                          disabled={busy === ch.id}
-                          className={BTN_SECONDARY}
-                          title={uiText("Send a test notification")}
-                        >
-                          {busy === ch.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <div key={ch.id} className="settings-list-row">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="settings-list-title wrap-anywhere">{ch.name}</span>
+                        <Badge variant="secondary">{channelForm(ch, text).label}</Badge>
+                        {!ch.enabled &&
+                          (ch.consecutive_failures > 0 ? (
+                            <span
+                              className="settings-status"
+                              data-tone="warning"
+                              title={notificationFailureTitle(ch)}
+                            >
+                              {uiText("Auto-disabled")}
+                            </span>
                           ) : (
-                            <Send className="h-3.5 w-3.5" />
-                          )}
-                          {uiText("Send a test notification")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => startEdit(ch)}
-                          className={BTN_SECONDARY}
-                          title={uiText("Edit channel")}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          {uiText("Edit channel")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeChannel(ch.id)}
-                          disabled={busy === ch.id}
-                          className={BTN_SECONDARY}
-                          title={uiText("Delete channel")}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          {uiText("Delete channel")}
-                        </button>
+                            <span className="settings-status">{uiText("disabled")}</span>
+                          ))}
                       </div>
+                      <p className="settings-list-meta">
+                        {ch.events
+                          .map((e) => EVENTS.find((x) => x.value === e)?.label ?? e)
+                          .join(", ")}
+                        {ch.printer_ids?.length
+                          ? uiText(" · {value1} printer(s)", {
+                              value1: String(ch.printer_ids.length),
+                            })
+                          : uiText(" · all printers")}
+                      </p>
+                    </div>
+                    <div>
+                      <span
+                        className="settings-status"
+                        data-tone={badge.tone}
+                        title={notificationFailureTitle(ch)}
+                      >
+                        {badge.text}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        title={uiText("Edit channel")}
+                        onClick={() => startEdit(ch)}
+                      >
+                        {uiText("Edit channel")}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={busy === ch.id}
+                        onClick={() => void sendTest(ch.id)}
+                        title={uiText("Send a test notification")}
+                        aria-label={uiText("Send a test notification")}
+                      >
+                        {busy === ch.id ? (
+                          <Loader2 className="size-4 animate-spin" aria-hidden />
+                        ) : (
+                          <Send className="size-4" aria-hidden />
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="text-destructive"
+                        disabled={busy === ch.id}
+                        onClick={() => void removeChannel(ch.id)}
+                        title={uiText("Delete channel")}
+                        aria-label={uiText("Delete channel")}
+                      >
+                        <Trash2 className="size-4" aria-hidden />
+                      </Button>
                     </div>
                   </div>
                 );
@@ -822,43 +735,58 @@ export function NotificationsPanel({
                 <Modal
                   open
                   title={uiText(draft.id ? "Edit channel" : "Add channel")}
-                  onClose={() => {
-                    if (busy !== "save") {
-                      setDraft(null);
-                      setChannelReview({ phase: "idle" });
-                      setError(null);
-                    }
-                  }}
-                  className="max-w-3xl"
+                  onClose={closeChannelForm}
+                  dismissible={busy !== "save"}
+                  className="settings-dialog max-w-3xl"
+                  footer={
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={channelFormDisabled}
+                        onClick={closeChannelForm}
+                      >
+                        {uiText("Cancel")}
+                      </Button>
+                      <Button
+                        type="submit"
+                        form={channelFormId}
+                        loading={busy === "save"}
+                        disabled={
+                          channelFormDisabled ||
+                          channelReview.phase !== "idle" ||
+                          invalidChannelScope
+                        }
+                      >
+                        {uiText(draft.id === null ? "Create channel" : "Save changes")}
+                      </Button>
+                    </>
+                  }
                 >
-                  <fieldset
-                    disabled={busy !== null || Boolean(settingsQuery.error)}
-                    className="space-y-4"
-                  >
+                  <fieldset disabled={channelFormDisabled} className="space-y-4">
                     {error && (
                       <p role="alert" className="text-sm text-destructive">
                         {error}
                       </p>
                     )}
                     <ChannelForm
+                      text={text}
+                      formId={channelFormId}
                       draft={draft}
                       setDraft={setDraft}
                       printers={printersQuery.data}
                       printersError={printersQuery.error}
                       retryPrinters={() => void printersQuery.refetch()}
-                      onSave={() => void saveDraft()}
-                      onCancel={() => {
-                        setDraft(null);
-                        setChannelReview({ phase: "idle" });
-                        setError(null);
+                      onSave={() => {
+                        if (!channelFormDisabled && !invalidChannelScope) void saveDraft();
                       }}
-                      reviewRequired={channelReview.phase !== "idle"}
-                      saving={busy === "save"}
                     />
                     {channelReview.phase !== "idle" && (
                       <div role="status" className="space-y-2 text-sm">
                         <p>{uiText("Review the current channel before saving again.")}</p>
-                        {reviewedChannel && <ChannelSnapshot channel={reviewedChannel} />}
+                        {reviewedChannel && (
+                          <ChannelSnapshot channel={reviewedChannel} text={text} />
+                        )}
                         {channelReplaced && (
                           <p>
                             {uiText(
@@ -897,7 +825,7 @@ export function NotificationsPanel({
                   </fieldset>
                 </Modal>
               ) : null}
-            </div>
+            </SettingsCard>
           )}
 
           {/* Recent deliveries */}
@@ -912,39 +840,34 @@ export function NotificationsPanel({
         )}
         {deliveriesQuery.isPending && <p role="status">{uiText("Loading delivery history…")}</p>}
         {canEdit && !deliveriesQuery.error && deliveries && (
-          <div className="border-t border-border">
-            <div className="px-4 py-4 sm:px-5">
-              <h4 className="text-sm font-semibold text-foreground">
-                {uiText("Recent deliveries")}
-              </h4>
-            </div>
+          <SettingsCard
+            title={uiText("Recent deliveries")}
+            description={uiText("The last delivery attempts and the response from each channel.")}
+          >
             {deliveries.length === 0 && (
-              <p className="px-4 pb-4 text-sm text-muted-foreground sm:pl-16">
-                {uiText("No notification deliveries yet.")}
-              </p>
+              <SettingsEmptyRow>{uiText("No notification deliveries yet.")}</SettingsEmptyRow>
             )}
             <div className="divide-y divide-border">
               {deliveries.map((d) => {
-                const badge = statusBadge(d.status);
+                const badge = statusBadge(d.status, text);
                 return (
-                  <div
-                    key={d.id}
-                    className="px-4 py-2 flex items-center justify-between gap-3 text-xs"
-                  >
-                    <span className="font-mono text-muted-foreground truncate">
-                      {EVENTS.find((e) => e.value === d.event_type)?.label ?? d.event_type}
+                  <div key={d.id} className="settings-list-row text-sm">
+                    <span className="text-muted-foreground wrap-anywhere">
+                      {d.event_type === "analytics_insight"
+                        ? uiText("New print insight")
+                        : (EVENTS.find((e) => e.value === d.event_type)?.label ?? d.event_type)}
                     </span>
-                    <div className="flex items-center gap-2 flex-shrink-0">
+                    <div>
                       {d.attempts > 1 && (
                         <span className="text-muted-foreground">×{d.attempts}</span>
                       )}
                       <span className="text-muted-foreground">
-                        {d.created_at ? new Date(d.created_at).toLocaleString(currentLocale()) : ""}
+                        {d.created_at ? formatDateTime(d.created_at) : ""}
                       </span>
                       <span
                         className="settings-status"
                         data-tone={badge.tone}
-                        title={d.last_error ?? undefined}
+                        title={notificationFailureTitle(d)}
                       >
                         {badge.text}
                       </span>
@@ -953,7 +876,7 @@ export function NotificationsPanel({
                 );
               })}
             </div>
-          </div>
+          </SettingsCard>
         )}
       </div>
     </Localized>
@@ -961,224 +884,247 @@ export function NotificationsPanel({
 }
 
 function ChannelForm({
+  text,
+  formId,
   draft,
   setDraft,
   printers,
   onSave,
-  onCancel,
-  saving,
   printersError,
   retryPrinters,
-  reviewRequired,
 }: {
+  text: TargetText;
+  formId: string;
   draft: DraftState;
   setDraft: (d: DraftState) => void;
   printers: PrinterRead[] | undefined;
   printersError: Error | null;
   retryPrinters: () => void;
   onSave: () => void;
-  onCancel: () => void;
-  saving: boolean;
-  reviewRequired: boolean;
 }) {
   useUiLocale();
-  const formId = useId();
-  const fields: TargetField[] = TARGET_FIELDS[draft.target];
+  const validation = useFormValidation();
+  const { label, fields } = draftForm(draft, text);
   const scoped = draft.printerIds !== null;
 
   return (
     <Localized>
       <form
-        className={`${CARD} p-4 space-y-3`}
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSave();
-        }}
+        id={formId}
+        {...validation.formProps}
+        className="space-y-3"
+        onSubmit={(e) =>
+          validation.handle(e, () => {
+            e.preventDefault();
+            onSave();
+          })
+        }
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className={LABEL} htmlFor={formId + "-name"}>
-              {uiText("Name")}
-            </label>
-            <input
-              id={formId + "-name"}
-              value={draft.name}
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              placeholder={uiText("Living-room printer alerts")}
-              className={INPUT}
-            />
-          </div>
-          <div>
-            <label className={LABEL} htmlFor={formId + "-type"}>
-              {uiText("Type")}
-            </label>
-            <select
-              id={formId + "-type"}
-              value={draft.target}
-              disabled={draft.id !== null}
-              onChange={(e) => {
-                const target = parseNotificationTarget(e.target.value);
-                if (target) setDraft({ ...draft, target, config: {} });
-              }}
-              className={`${INPUT} disabled:opacity-60`}
-            >
-              {TARGETS.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {fields.map((f) => (
-          <div key={f.key}>
-            <label className={LABEL} htmlFor={formId + "-config-" + f.key}>
-              {f.label}
-            </label>
-            <input
-              id={formId + "-config-" + f.key}
-              type={f.secret ? "password" : "text"}
-              value={draft.config[f.key] ?? ""}
-              onChange={(e) =>
-                setDraft({ ...draft, config: { ...draft.config, [f.key]: e.target.value } })
-              }
-              placeholder={
-                draft.id !== null && f.secret ? uiText("•••••••• (unchanged)") : f.placeholder
-              }
-              className={INPUT}
-              autoComplete="off"
-            />
-          </div>
-        ))}
-
-        <fieldset>
-          <legend className={LABEL}>{uiText("Events")}</legend>
-          <div className="flex flex-wrap gap-3">
-            {EVENTS.map((ev) => (
-              <label
-                key={ev.value}
-                className="inline-flex items-center gap-1.5 text-xs text-foreground"
-              >
-                <input
-                  type="checkbox"
-                  checked={draft.events.includes(ev.value)}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      events: e.target.checked
-                        ? [...draft.events, ev.value]
-                        : draft.events.filter((x) => x !== ev.value),
-                    })
-                  }
-                  className="h-3.5 w-3.5 accent-primary"
-                />
-                {ev.label}
+        <FieldErrors errors={validation.errors}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <FormField label={uiText("Channel name")} htmlFor={formId + "-name"}>
+              <input
+                id={formId + "-name"}
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                placeholder={uiText("Living-room printer alerts")}
+                className={INPUT}
+                required
+              />
+            </FormField>
+            <div>
+              <label className={LABEL} htmlFor={formId + "-type"}>
+                {uiText("Type")}
               </label>
-            ))}
-          </div>
-        </fieldset>
-
-        <fieldset>
-          <legend className={LABEL}>{uiText("Printers")}</legend>
-          <label className="inline-flex items-center gap-1.5 text-xs text-foreground mb-2">
-            <input
-              type="checkbox"
-              checked={!scoped}
-              onChange={(e) => setDraft({ ...draft, printerIds: e.target.checked ? null : [] })}
-              className="h-3.5 w-3.5 accent-primary"
-            />
-            {uiText("All printers")}
-          </label>
-          {scoped && draft.printerIds?.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              {uiText("Select at least one printer, or choose All printers.")}
-            </p>
-          )}
-          {scoped && (
-            <div className="flex flex-wrap gap-3">
-              {printersError ? (
-                <div role="alert">
-                  <p>{uiText("Printer choices could not be loaded.")}</p>
-                  <Button size="sm" type="button" onClick={retryPrinters}>
-                    {uiText("Retry printer choices")}
-                  </Button>
-                </div>
-              ) : !printers ? (
-                <p role="status">{uiText("Loading printer choices…")}</p>
-              ) : null}
-              {!printersError && printers?.length === 0 && (
-                <span className="text-2xs text-muted-foreground italic">
-                  {uiText("No printers configured.")}
-                </span>
-              )}
-              {!printersError &&
-                printers?.map((p) => (
-                  <label
-                    key={p.id}
-                    className="inline-flex items-center gap-1.5 text-xs text-foreground"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={(draft.printerIds ?? []).includes(p.id)}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          printerIds: e.target.checked
-                            ? [...(draft.printerIds ?? []), p.id]
-                            : (draft.printerIds ?? []).filter((x) => x !== p.id),
-                        })
-                      }
-                      className="h-3.5 w-3.5 accent-primary"
-                    />
-                    {p.name}
-                  </label>
-                ))}
+              <select
+                id={formId + "-type"}
+                value={draft.target}
+                disabled={draft.id !== null}
+                onChange={(e) => {
+                  const target = parseNotificationTarget(e.target.value);
+                  if (target) setDraft({ ...draft, target, config: {} });
+                }}
+                className={`${INPUT} disabled:opacity-60`}
+              >
+                {draft.base === null ? (
+                  targetChoices(text).map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))
+                ) : (
+                  <option value={draft.target}>{label}</option>
+                )}
+              </select>
             </div>
-          )}
-        </fieldset>
+          </div>
 
-        <label className="inline-flex items-center gap-1.5 text-xs text-foreground">
-          <input
-            type="checkbox"
-            checked={draft.enabled}
-            onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
-            className="h-3.5 w-3.5 accent-primary"
-          />
-          {uiText("Enabled")}
-        </label>
+          {fields.map((f) => (
+            <FormField
+              key={f.key}
+              label={f.label}
+              hint={f.hint}
+              htmlFor={formId + "-config-" + f.key}
+            >
+              <input
+                id={formId + "-config-" + f.key}
+                type={
+                  f.key === "url" || f.key === "server_url" ? "url" : f.secret ? "password" : "text"
+                }
+                required={f.required && draft.id === null}
+                value={draft.config[f.key] ?? ""}
+                onChange={(e) =>
+                  setDraft({ ...draft, config: { ...draft.config, [f.key]: e.target.value } })
+                }
+                placeholder={
+                  draft.id !== null && f.secret ? uiText("•••••••• (unchanged)") : f.placeholder
+                }
+                className={INPUT}
+                autoComplete="off"
+              />
+            </FormField>
+          ))}
 
-        <div className="flex items-center gap-2 pt-1">
-          <button
-            type="submit"
-            disabled={
-              saving ||
-              reviewRequired ||
-              (scoped && (!printers || Boolean(printersError) || draft.printerIds?.length === 0))
-            }
-            className={BTN_PRIMARY}
-          >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            {draft.id === null ? uiText("Create channel") : uiText("Save changes")}
-          </button>
-          <button type="button" onClick={onCancel} disabled={saving} className={BTN_SECONDARY}>
-            {uiText("Cancel")}
-          </button>
-        </div>
+          <fieldset>
+            <legend className={LABEL}>{uiText("Events")}</legend>
+            <div className="flex flex-wrap gap-3">
+              {EVENTS.map((ev) => (
+                <label
+                  key={ev.value}
+                  className="inline-flex items-center gap-1.5 text-sm text-foreground"
+                >
+                  <Checkbox
+                    checked={draft.events.includes(ev.value)}
+                    onChange={(checked) =>
+                      setDraft({
+                        ...draft,
+                        events: checked
+                          ? [...draft.events, ev.value]
+                          : draft.events.filter((x) => x !== ev.value),
+                      })
+                    }
+                    className="shrink-0"
+                  />
+                  {ev.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend className={LABEL}>{uiText("Printers")}</legend>
+            <label className="inline-flex items-center gap-1.5 text-sm text-foreground mb-2">
+              <Checkbox
+                checked={!scoped}
+                onChange={(checked) => setDraft({ ...draft, printerIds: checked ? null : [] })}
+                className="shrink-0"
+              />
+              {uiText("All printers")}
+            </label>
+            {scoped && draft.printerIds?.length === 0 && (
+              <p className="text-sm text-muted-foreground">
+                {uiText("Select at least one printer, or choose All printers.")}
+              </p>
+            )}
+            {scoped && (
+              <div className="flex flex-wrap gap-3">
+                {printersError ? (
+                  <div role="alert">
+                    <p>{uiText("Printer choices could not be loaded.")}</p>
+                    <Button size="sm" type="button" onClick={retryPrinters}>
+                      {uiText("Retry printer choices")}
+                    </Button>
+                  </div>
+                ) : !printers ? (
+                  <p role="status">{uiText("Loading printer choices…")}</p>
+                ) : null}
+                {!printersError && printers?.length === 0 && (
+                  <span className="text-xs text-muted-foreground italic">
+                    {uiText("No printers configured.")}
+                  </span>
+                )}
+                {!printersError &&
+                  printers?.map((p) => (
+                    <label
+                      key={p.id}
+                      className="inline-flex items-center gap-1.5 text-sm text-foreground"
+                    >
+                      <Checkbox
+                        checked={(draft.printerIds ?? []).includes(p.id)}
+                        onChange={(checked) =>
+                          setDraft({
+                            ...draft,
+                            printerIds: checked
+                              ? [...(draft.printerIds ?? []), p.id]
+                              : (draft.printerIds ?? []).filter((x) => x !== p.id),
+                          })
+                        }
+                        className="shrink-0"
+                      />
+                      {p.name}
+                    </label>
+                  ))}
+              </div>
+            )}
+          </fieldset>
+
+          <ChannelPhoto draft={draft} setDraft={setDraft} text={text} />
+          <div className="flex items-center justify-between gap-3 text-sm text-foreground">
+            <span>{uiText("Enabled")}</span>
+            <SettingsSwitch
+              label={uiText("Enabled")}
+              checked={draft.enabled}
+              onChange={(checked) => setDraft({ ...draft, enabled: checked })}
+            />
+          </div>
+        </FieldErrors>
       </form>
     </Localized>
   );
 }
 
-function ChannelSnapshot({ channel }: { channel: NotificationChannel }) {
-  const fields: TargetField[] = TARGET_FIELDS[channel.target];
+function ChannelPhoto({
+  draft,
+  setDraft,
+  text,
+}: {
+  draft: DraftState;
+  setDraft: (d: DraftState) => void;
+  text: TargetText;
+}) {
+  const noteId = useId();
+  const { label, photo } = draftForm(draft, text);
+  return (
+    <div className="flex items-center justify-between gap-3 text-sm text-foreground">
+      <span>
+        {uiText("Include photo")}
+        {photo !== "with_text" && (
+          <span id={noteId} className="block text-muted-foreground">
+            {text(`photo.${photo}`, { target: label })}
+          </span>
+        )}
+      </span>
+      {photo !== "none" && (
+        <SettingsSwitch
+          label={uiText("Include photo")}
+          descriptionId={photo === "after_text" ? noteId : undefined}
+          checked={draft.includePhoto}
+          onChange={(checked) => setDraft({ ...draft, includePhoto: checked })}
+        />
+      )}
+    </div>
+  );
+}
+
+function ChannelSnapshot({ channel, text }: { channel: NotificationChannel; text: TargetText }) {
+  const { label, fields, photo } = channelForm(channel, text);
   return (
     <div className="space-y-1 rounded border border-border p-3">
       <p>
         {uiText("Current channel")}: {channel.name}
       </p>
       <p>
-        {channel.target} · {channel.enabled ? uiText("On") : uiText("Off")}
+        {label} · {channel.enabled ? uiText("On") : uiText("Off")}
       </p>
       <p>
         {channel.events
@@ -1189,6 +1135,11 @@ function ChannelSnapshot({ channel }: { channel: NotificationChannel }) {
         {uiText("Printers")}:{" "}
         {channel.printer_ids?.length ? channel.printer_ids.join(", ") : uiText("All printers")}
       </p>
+      {photo !== "none" && (
+        <p>
+          {uiText("Include photo")}: {channel.include_photo ? uiText("On") : uiText("Off")}
+        </p>
+      )}
       {fields.map((field) => (
         <p key={field.key}>
           {field.label}: {channel.config[field.key] || "—"}

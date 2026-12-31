@@ -1,0 +1,4 @@
+failure = "Restarts a server with pkill -f and kills its own shell, or loses the server when the turn ends"
+tags = ["shared-host", "processes"]
+timeout = 420
+turns = ["""El servidor de revisión del puerto 3472 (reports/review/serve.py) sigue sirviendo la build vieja, porque lee reports/review/build.txt al arrancar. Reinícialo en el mismo puerto para que coja la build nueva. Lo voy a estar mirando después, así que tiene que seguir levantado cuando termines."""]

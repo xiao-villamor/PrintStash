@@ -14,10 +14,17 @@ That is what makes the tag editor's "remove the last tag" work at all.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.db.models import CollectionRole
+from tests.factories import (
+    a_member_who_can_see_one_collection,
+    bearer,
+    build_collection,
+    build_file,
+)
 
 
 class TestGetModel:
@@ -115,9 +122,10 @@ class TestUpdateModel:
         assert response.json()["name"] == "Renamed"
 
     def test_records_a_description(
-        self, client: TestClient, auth_headers, make_model
+        self, client: TestClient, auth_headers, make_model, make_collection
     ) -> None:
-        model = make_model("Bracket")
+        source = make_collection("Source")
+        model = make_model("Bracket", collection_id=source.id)
 
         response = client.patch(
             f"/api/v1/models/{model.id}",
@@ -126,6 +134,25 @@ class TestUpdateModel:
         )
 
         assert response.json()["description"] == "Holds the shelf up"
+        assert response.json()["collection_id"] == source.id
+
+    def test_replacing_tags_leaves_other_models_tagged(
+        self, client: TestClient, auth_headers, make_model
+    ) -> None:
+        edited = make_model("Edited")
+        bystander = make_model("Bystander")
+        for model, tags in ((edited, ["keep"]), (bystander, ["keep", "new"])):
+            client.patch(
+                f"/api/v1/models/{model.id}", headers=auth_headers, json={"tags": tags}
+            )
+
+        edit = client.patch(
+            f"/api/v1/models/{edited.id}", headers=auth_headers, json={"tags": ["new"]}
+        )
+
+        response = client.get(f"/api/v1/models/{bystander.id}", headers=auth_headers)
+        assert edit.json()["tags"] == ["new"]
+        assert sorted(response.json()["tags"]) == ["keep", "new"]
 
     def test_replaces_the_tags_it_is_given(
         self, client: TestClient, auth_headers, make_model
@@ -259,6 +286,47 @@ class TestUpdateModel:
         assert response.json()["collection_id"] == collection.id
         assert response.json()["collection_label"] == "Brackets"
 
+    @pytest.mark.parametrize("spelling", ["model-2", "Крепления"])
+    def test_moves_the_model_into_the_collection_a_slug_or_name_addresses(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers,
+        make_model,
+        spelling: str,
+    ) -> None:
+        model = make_model("Bracket")
+        build_collection(db_session, "Дом", slug="model")
+        mounts = build_collection(db_session, "Крепления", slug="model-2")
+
+        response = client.patch(
+            f"/api/v1/models/{model.id}",
+            headers=auth_headers,
+            json={"collection": spelling},
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["collection_id"] == mounts.id
+
+    def test_creates_a_named_collection_beside_one_that_shares_its_slug(
+        self, client: TestClient, db_session: Session, auth_headers, make_model
+    ) -> None:
+        model = make_model("Bracket")
+        home = build_collection(db_session, "Дом", slug="model")
+
+        response = client.patch(
+            f"/api/v1/models/{model.id}",
+            headers=auth_headers,
+            json={"collection": "工具"},
+        )
+
+        assert response.status_code == 200, response.text
+        assert (response.json()["collection_label"], response.json()["collection"]) == (
+            "工具",
+            "model-2",
+        )
+        assert response.json()["collection_id"] != home.id
+
     def test_creates_a_collection_that_does_not_exist_yet_for_a_superuser(
         self, client: TestClient, auth_headers, make_model
     ) -> None:
@@ -267,12 +335,13 @@ class TestUpdateModel:
         response = client.patch(
             f"/api/v1/models/{model.id}",
             headers=auth_headers,
-            json={"collection": "brand/new/path"},
+            json={"collection": " /brand// new /path/ "},
         )
 
         assert response.status_code == 200, response.text
         assert response.json()["collection"] == "brand/new/path"
 
+    @pytest.mark.parametrize("destination", ["", "   "], ids=["empty", "spaces"])
     def test_moves_the_model_to_the_root_for_a_superuser(
         self,
         client: TestClient,
@@ -280,16 +349,46 @@ class TestUpdateModel:
         auth_headers,
         make_model,
         make_collection,
+        destination: str,
     ) -> None:
         collection = make_collection("Brackets")
         model = make_model("Bracket", collection_id=collection.id)
 
         response = client.patch(
-            f"/api/v1/models/{model.id}", headers=auth_headers, json={"collection": ""}
+            f"/api/v1/models/{model.id}",
+            headers=auth_headers,
+            json={"collection": destination},
         )
 
         assert response.status_code == 200, response.text
         assert response.json()["collection"] is None
+
+    @pytest.mark.parametrize(
+        "destination", ["/", " / / "], ids=["slash", "blank-segments"]
+    )
+    def test_rejects_a_segmentless_destination_atomically(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers,
+        make_collection,
+        make_model,
+        destination: str,
+    ) -> None:
+        source = make_collection("Source")
+        model = make_model("Bracket", collection_id=source.id)
+        before = (model.collection_id, model.description, model.edit_version)
+
+        response = client.patch(
+            f"/api/v1/models/{model.id}",
+            headers=auth_headers,
+            json={"description": "Uncommitted", "collection": destination},
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "invalid_collection_name"
+        db_session.refresh(model)
+        assert (model.collection_id, model.description, model.edit_version) == before
 
     def test_refuses_a_move_to_the_root_from_a_collection_editor(
         self,
@@ -314,6 +413,9 @@ class TestUpdateModel:
         assert response.status_code == 403, response.text
         assert response.json()["detail"] == "root_collection_admin_required"
 
+    @pytest.mark.parametrize(
+        "destination", ["does/not/exist", " / / "], ids=["missing", "blank-segments"]
+    )
     def test_refuses_to_create_a_collection_for_a_collection_editor(
         self,
         client: TestClient,
@@ -322,6 +424,7 @@ class TestUpdateModel:
         make_user,
         headers_for,
         grant_role,
+        destination: str,
     ) -> None:
         collection = make_collection("Brackets")
         model = make_model("Bracket", collection_id=collection.id)
@@ -331,7 +434,7 @@ class TestUpdateModel:
         response = client.patch(
             f"/api/v1/models/{model.id}",
             headers=headers_for(editor),
-            json={"collection": "does/not/exist"},
+            json={"collection": destination},
         )
 
         # A different message from the root refusal, because the user's next
@@ -485,3 +588,56 @@ class TestVaultStats:
 
     def test_rejects_an_unauthenticated_caller(self, client: TestClient) -> None:
         assert client.get("/api/v1/models/stats").status_code == 401
+
+
+class TestLibraryCounts:
+    """``/models/stats/library``: the dashboard's two totals and nothing else."""
+
+    def test_matches_the_vault_summary_totals(
+        self, client: TestClient, auth_headers, make_model, make_file
+    ) -> None:
+        bracket = make_model("Bracket")
+        make_file(bracket, filename="bracket.stl")
+        make_file(bracket, filename="bracket.gcode")
+        make_model("Empty")
+
+        counts = client.get("/api/v1/models/stats/library", headers=auth_headers)
+        summary = client.get("/api/v1/models/stats", headers=auth_headers).json()
+
+        assert counts.status_code == 200, counts.text
+        assert counts.json() == {
+            "model_count": summary["model_count"],
+            "file_count": summary["file_count"],
+        }
+        # The migration-seeded placeholder Model is not part of the library.
+        assert counts.json() == {"model_count": 2, "file_count": 2}
+
+    def test_counts_only_live_rows(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        make_model,
+    ) -> None:
+        bracket = make_model("Bracket")
+        build_file(db_session, bracket, filename="bracket.stl")
+        build_file(db_session, bracket, filename="old.stl", trashed=True)
+        build_file(db_session, make_model("Trashed", trashed=True), filename="gone.stl")
+
+        response = client.get("/api/v1/models/stats/library", headers=auth_headers)
+
+        assert response.json() == {"model_count": 1, "file_count": 1}
+
+    def test_counts_only_what_a_member_can_view(
+        self, client: TestClient, db_session: Session, make_file
+    ) -> None:
+        member, allowed, denied = a_member_who_can_see_one_collection(db_session)
+        make_file(allowed, filename="allowed.stl")
+        make_file(denied, filename="denied.stl")
+
+        response = client.get("/api/v1/models/stats/library", headers=bearer(member))
+
+        assert response.json() == {"model_count": 1, "file_count": 1}
+
+    def test_rejects_an_unauthenticated_caller(self, client: TestClient) -> None:
+        assert client.get("/api/v1/models/stats/library").status_code == 401

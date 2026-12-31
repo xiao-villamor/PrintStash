@@ -14,19 +14,23 @@ library re-rendered from scratch — or, on PostgreSQL, cannot upgrade at all.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 import pytest
+from alembic.config import Config
 from sqlalchemy import Engine, create_engine, inspect, text
 
 from alembic import command
-from app.db.migrate import _alembic_config
+from app.db.migrate import _alembic_config, run_migrations, schema_is_current
 from app.db.url import normalize_database_url
 from tests.factories.migration_rows import (
     RELEASED_V0121_REVISION,
     create_released_v0121_postgres_schema,
+    create_released_v0121_sqlite_schema,
+    seed_released_job_history,
     seed_schema_row,
 )
 
@@ -57,11 +61,72 @@ LEGACY_KINDS = {
 @dataclass
 class Upgraded:
     engine: Engine
-    config: object
+    config: Config
 
     def rows(self, sql: str, **params: object) -> list[tuple]:
         with self.engine.connect() as connection:
             return [tuple(row) for row in connection.execute(text(sql), params)]
+
+
+class TestRunMigrations:
+    @pytest.mark.parametrize(
+        "starting_point",
+        [
+            "sqlite-release",
+            "sqlite-0.13",
+            "sqlite-before-check",
+            pytest.param("postgres-release", marks=pytest.mark.postgres),
+            pytest.param("postgres-0.13", marks=pytest.mark.postgres),
+            pytest.param("postgres-before-check", marks=pytest.mark.postgres),
+        ],
+    )
+    def test_upgrades_legacy_generic_jobs(
+        self, tmp_path: Path, starting_point: str
+    ) -> None:
+        engine_name, stage = starting_point.split("-", 1)
+        if engine_name == "postgres":
+            from tests.containers import fresh_postgres_database
+
+            url = fresh_postgres_database("generic_jobs")
+            create_released_schema = create_released_v0121_postgres_schema
+        else:
+            url = f"sqlite:///{tmp_path / 'legacy-generic-jobs.sqlite'}"
+            create_released_schema = create_released_v0121_sqlite_schema
+
+        engine = create_engine(normalize_database_url(url))
+        config = _alembic_config(url)
+        try:
+            with engine.begin() as connection:
+                create_released_schema(connection)
+                seed_released_job_history(connection)
+            command.stamp(config, RELEASED_V0121_REVISION)
+            earlier_revision = {
+                "0.13": "e916c791628c",
+                "before-check": "ca576b5337d2",
+            }.get(stage)
+            if earlier_revision is not None:
+                command.upgrade(config, earlier_revision)
+
+            run_migrations(url)
+            run_migrations(url)
+
+            assert schema_is_current(url)
+            database = Upgraded(engine=engine, config=config)
+            assert database.rows(
+                "SELECT id, kind, state, owner_user_id FROM jobs ORDER BY id"
+            ) == [
+                ("legacy-completed", "ingestion.upload", "completed", 1),
+                ("legacy-running", "ingestion.upload", "failed", 1),
+                ("legacy-url", "ingestion.url", "completed", 1),
+            ]
+            assert database.rows("SELECT job_id FROM inbox_items WHERE id = 1") == [
+                ("legacy-completed",)
+            ]
+            assert database.rows("SELECT id, name FROM models") == [
+                (1, "Released model")
+            ]
+        finally:
+            engine.dispose()
 
 
 def _seed(engine: Engine) -> None:
@@ -171,13 +236,13 @@ def _seed(engine: Engine) -> None:
         )
 
 
-@pytest.fixture(
-    params=["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)],
-    ids=str,
-)
-def upgraded(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Upgraded]:
+DIALECTS = ["sqlite", pytest.param("postgres", marks=pytest.mark.postgres)]
+
+
+@contextmanager
+def _upgrade(dialect: str, tmp_path: Path) -> Iterator[Upgraded]:
     """A populated pre-engine database, then upgraded to head."""
-    if request.param == "postgres":
+    if dialect == "postgres":
         from tests.containers import fresh_postgres_database
 
         # A database of its own: a downgrade below a merge revision leaves two
@@ -188,7 +253,7 @@ def upgraded(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Upgrade
     engine = create_engine(normalize_database_url(url))
     config = _alembic_config(url)
     try:
-        if request.param == "postgres":
+        if dialect == "postgres":
             with engine.begin() as connection:
                 create_released_v0121_postgres_schema(connection)
             command.stamp(config, RELEASED_V0121_REVISION)
@@ -198,6 +263,16 @@ def upgraded(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Upgrade
         yield Upgraded(engine=engine, config=config)
     finally:
         engine.dispose()
+
+
+@pytest.fixture(scope="module", params=DIALECTS)
+def upgraded(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[Upgraded]:
+    # The upgrade assertions only read the committed database. Downgrades get
+    # a separate vault so their DDL cannot leak into a later read on this worker.
+    with _upgrade(request.param, tmp_path_factory.mktemp("job-upgrade")) as database:
+        yield database
 
 
 class TestRenameBackgroundJobs:
@@ -353,14 +428,14 @@ class TestJobEngineSchema:
 
 
 class TestDowngrade:
-    def test_restores_the_background_jobs_table(self, upgraded: Upgraded) -> None:
-        command.downgrade(upgraded.config, BEFORE)
+    @pytest.mark.parametrize("dialect", DIALECTS)
+    def test_restores_the_inbox_reference_to_background_jobs(
+        self, dialect: str, tmp_path: Path
+    ) -> None:
+        with _upgrade(dialect, tmp_path) as database:
+            command.downgrade(database.config, BEFORE)
 
-        tables = set(inspect(upgraded.engine).get_table_names())
-        assert "background_jobs" in tables
-
-    def test_restores_the_background_job_reference(self, upgraded: Upgraded) -> None:
-        command.downgrade(upgraded.config, BEFORE)
-
-        rows = upgraded.rows("SELECT background_job_id FROM inbox_items WHERE id = 1")
-        assert rows == [("completed-job",)]
+            assert "background_jobs" in inspect(database.engine).get_table_names()
+            assert database.rows(
+                "SELECT background_job_id FROM inbox_items WHERE id = 1"
+            ) == [("completed-job",)]

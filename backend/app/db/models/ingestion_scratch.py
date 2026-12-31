@@ -1,13 +1,14 @@
 """Durable custody of disposable ingest workspaces, distinct from input leases."""
 
-from datetime import datetime
 from enum import StrEnum
 
+from pydantic import NaiveDatetime
 from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, Index, String
 from sqlmodel import Field
 
 from app.core.time import utcnow
 from app.db.enum_columns import EnumText, enum_check
+from app.db.filesystem_identity import FilesystemIdentity
 
 from .base import SQLModel
 
@@ -65,20 +66,20 @@ class IngestionScratchWindow(SQLModel, table=True):
     id: str = Field(primary_key=True, max_length=64)
     path: str = Field(unique=True, max_length=2048)
     lock_path: str = Field(unique=True, max_length=2048)
-    parent_device: int = Field(sa_column=Column(BigInteger, nullable=False))
-    parent_inode: int = Field(sa_column=Column(BigInteger, nullable=False))
+    parent_device: int = Field(sa_column=Column(FilesystemIdentity, nullable=False))
+    parent_inode: int = Field(sa_column=Column(FilesystemIdentity, nullable=False))
     output_name: str | None = Field(default=None, max_length=255)
     output_device: int | None = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     output_inode: int | None = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     lock_device: int | None = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     lock_inode: int | None = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
     marker_token: str = Field(max_length=64)
     kind: ScratchWindowKind = Field(
@@ -102,9 +103,11 @@ class IngestionScratchWindow(SQLModel, table=True):
     capacity_operation_id: str = Field(unique=True, max_length=200)
     max_bytes: int = Field(sa_column=Column(BigInteger, nullable=False))
     device: int | None = Field(
-        default=None, sa_column=Column(BigInteger, nullable=True)
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
     )
-    inode: int | None = Field(default=None, sa_column=Column(BigInteger, nullable=True))
+    inode: int | None = Field(
+        default=None, sa_column=Column(FilesystemIdentity, nullable=True)
+    )
     transferred_path: str | None = Field(default=None, max_length=2048)
-    available_at: datetime = Field(index=True)
-    created_at: datetime = Field(default_factory=utcnow)
+    available_at: NaiveDatetime = Field(index=True)
+    created_at: NaiveDatetime = Field(default_factory=utcnow)

@@ -61,6 +61,20 @@ def local_caption_upgrade(db_session, warm_model, make_user, make_model):
     return actor, model, generation
 
 
+class TestListGenerations:
+    def test_lists_versioned_generations_newest_first(
+        self, db_session, make_embedding_space, make_index_generation
+    ):
+        space = make_embedding_space(modality="text", profile="semantic_text")
+        older = make_index_generation(space, active=False, version_token="a" * 32)
+        make_index_generation(space, active=False, version_token=None)
+        newer = make_index_generation(space, version_token="b" * 32)
+
+        rows = generations.list_generations(db_session)
+
+        assert [row.id for row in rows] == [newer.id, older.id]
+
+
 class TestEnsureCaptionRecipe:
     def test_upgrades_an_active_local_text_generation_for_captions(
         self, db_session, local_caption_upgrade

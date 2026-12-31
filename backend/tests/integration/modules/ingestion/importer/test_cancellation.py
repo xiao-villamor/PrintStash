@@ -221,6 +221,7 @@ class TestExtractionWithdrawal:
 
         from app.core.config import settings
         from app.modules.ingestion import staging_leases
+        from app.modules.work import staging_receipts
         from tests.factories.content import zip_bytes
 
         owner = make_user("extraction-withdrawal")
@@ -277,4 +278,4 @@ class TestExtractionWithdrawal:
         with get_session_factory().scoped_session() as session:
             leases = staging_leases.job_leases(session, archive_owner.id)
             assert len(leases) == 1
-            assert staging_leases._matching_path(leases[0]) == archive
+            assert staging_receipts.matching_path(leases[0]) == archive

@@ -107,22 +107,28 @@ def build_instanced_project(instances: int) -> bytes:
     return archive.getvalue()
 
 
-_CUBE_MESH = """<mesh>
-        <vertices>
-          <vertex x="-5" y="-5" z="0"/><vertex x="5" y="-5" z="0"/>
-          <vertex x="5" y="5" z="0"/><vertex x="-5" y="5" z="0"/>
-          <vertex x="-5" y="-5" z="10"/><vertex x="5" y="-5" z="10"/>
-          <vertex x="5" y="5" z="10"/><vertex x="-5" y="5" z="10"/>
-        </vertices>
-        <triangles>
+_CUBE_CORNERS = ((-5, -5), (5, -5), (5, 5), (-5, 5))
+_CUBE_TRIANGLES = """<triangles>
           <triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="3" v3="2"/>
           <triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>
           <triangle v1="0" v2="1" v3="5"/><triangle v1="0" v2="5" v3="4"/>
           <triangle v1="1" v2="2" v3="6"/><triangle v1="1" v2="6" v3="5"/>
           <triangle v1="2" v2="3" v3="7"/><triangle v1="2" v2="7" v3="6"/>
           <triangle v1="3" v2="0" v3="4"/><triangle v1="3" v2="4" v3="7"/>
-        </triangles>
-      </mesh>"""
+        </triangles>"""
+
+
+def _cube_mesh(offset: tuple[float, float]) -> str:
+    """A 10 mm cube standing ``offset`` away from its object's origin."""
+    dx, dy = offset
+    vertices = "".join(
+        f'<vertex x="{x + dx}" y="{y + dy}" z="{z}"/>'
+        for z in (0, 10)
+        for x, y in _CUBE_CORNERS
+    )
+    return f"<mesh><vertices>{vertices}</vertices>{_CUBE_TRIANGLES}</mesh>"
+
+
 BAMBU_BED = ("0x0", "256x0", "256x256", "0x256")
 
 
@@ -130,23 +136,30 @@ def build_multi_plate_project(
     *,
     names: tuple[str, ...] = ("Main parts", "Wall mount"),
     placements: tuple[tuple[float, float], ...] = ((128.0, 128.0), (435.2, 128.0)),
+    cube_offsets: tuple[tuple[float, float], ...] | None = None,
     printable_area: tuple[str, ...] | None = BAMBU_BED,
     images: bool = True,
     model_settings: str | None = None,
     marker: str = "",
+    application: str = "BambuStudio-02.00.02.57",
+    project_settings: dict | None = None,
+    members: dict[str, str] | None = None,
 ) -> bytes:
     """A Bambu Studio project with one 10 mm cube per plate.
 
     Plate *i* lists object ``i + 1``, which the build places at
     ``placements[i]``; the defaults put each cube in the middle of its plate
-    on a 256 mm bed (the second plate starts at 307.2 mm). ``model_settings``
+    on a 256 mm bed (the second plate starts at 307.2 mm). ``cube_offsets``
+    moves each cube away from its own object's origin. ``model_settings``
     replaces the generated plate metadata; ``marker`` makes the bytes unique.
+    ``application`` names the slicer that saved it, ``project_settings`` adds
+    saved settings beside the bed, and ``members`` adds parts verbatim.
     """
     from tests.factories.content import png
 
     objects = "".join(
-        f'<object id="{index + 1}" type="model" name="Cube {index + 1}">{_CUBE_MESH}</object>'
-        for index in range(len(placements))
+        f'<object id="{index + 1}" type="model" name="Cube {index + 1}">{_cube_mesh(offset)}</object>'
+        for index, offset in enumerate(cube_offsets or ((0, 0),) * len(placements))
     )
     items = "".join(
         f'<item objectid="{index + 1}" transform="1 0 0 0 1 0 0 0 1 {x} {y} 0"/>'
@@ -155,7 +168,7 @@ def build_multi_plate_project(
     model = f"""<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="en-US"
        xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
-  <metadata name="Application">BambuStudio-02.00.02.57</metadata>
+  <metadata name="Application">{application}</metadata>
   <metadata name="Title">{marker}</metadata>
   <resources>{objects}</resources>
   <build>{items}</build>
@@ -193,17 +206,59 @@ def build_multi_plate_project(
         package.writestr("[Content_Types].xml", content_types)
         package.writestr("_rels/.rels", relationships)
         package.writestr("Metadata/model_settings.config", settings)
-        if printable_area is not None:
-            package.writestr(
-                "Metadata/project_settings.config",
-                json.dumps({"printable_area": list(printable_area)}),
-            )
+        saved = {
+            **(
+                {"printable_area": list(printable_area)}
+                if printable_area is not None
+                else {}
+            ),
+            **(project_settings or {}),
+        }
+        if saved:
+            package.writestr("Metadata/project_settings.config", json.dumps(saved))
+        for name, content in (members or {}).items():
+            package.writestr(name, content)
         if images:
             for index in range(len(names)):
                 package.writestr(
                     f"Metadata/plate_{index + 1}.png", png(width=4 + index, height=4)
                 )
     return archive.getvalue()
+
+
+# Saved settings the two slicers represent differently (``project.rs``).
+ORCA_SETTINGS = {
+    "nozzle_diameter": ["0.4"],
+    "skin_infill_line_width": "110%",
+    "skeleton_infill_line_width": "100%",
+    "top_color_penetration_layers": "0",
+    "bottom_color_penetration_layers": "0",
+    "top_shell_layers": "4",
+    "bottom_shell_layers": "3",
+    "ensure_vertical_shell_thickness": "ensure_all",
+}
+BAMBU_SETTINGS = {
+    "nozzle_diameter": ["0.4"],
+    "ensure_vertical_shell_thickness": "enabled",
+}
+
+
+def build_orca_project(**changes) -> bytes:
+    """An unsliced OrcaSlicer 2.3 project with settings Bambu Studio spells differently."""
+    return build_multi_plate_project(
+        application="OrcaSlicer-2.3.0",
+        project_settings={**ORCA_SETTINGS, **changes.pop("settings", {})},
+        **changes,
+    )
+
+
+def build_bambu_project(**changes) -> bytes:
+    """An unsliced Bambu Studio project with settings OrcaSlicer spells differently."""
+    return build_multi_plate_project(
+        application="BambuStudio-02.09.02.62",
+        project_settings={**BAMBU_SETTINGS, **changes.pop("settings", {})},
+        **changes,
+    )
 
 
 def build_sliced_project(

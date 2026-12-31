@@ -25,6 +25,11 @@ export interface VaultAuditFindingDetails {
   job_id?: number;
   kind?: string;
   inbox_item_id?: number;
+  deletion_intent_id?: number;
+  destination?: string;
+  location?: string;
+  version_id?: string | null;
+  authorized_at?: string;
   state?: string;
   /** Backup archive member that failed verification. */
   member?: string;
@@ -48,6 +53,8 @@ export interface VaultAuditFinding {
   repair_action: string | null;
   state: "open" | "resolved" | "ignored";
   details: VaultAuditFindingDetails;
+  /** The stored details are damaged: `details` is empty and repair is refused. */
+  details_unreadable: boolean;
   created_at: string;
   resolved_at: string | null;
   resolved_by: number | null;

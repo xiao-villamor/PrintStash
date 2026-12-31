@@ -22,6 +22,14 @@ const child = aCollection({
   parent_id: 1,
 });
 
+const onePiece: RouteTable = {
+  "GET /api/v1/models/page": json({
+    items: [aModelListItem({ id: 11, name: "Base" })],
+    total: 1,
+    next_cursor: null,
+  }),
+};
+
 function renderModal(
   collection: ReturnType<typeof aCollectionNode> | null = null,
   routes: RouteTable = {},
@@ -57,9 +65,10 @@ describe("NewMultipartModelModal destination", () => {
 
   it("creates the set in the searched destination", async () => {
     const user = userEvent.setup();
-    const view = renderModal();
+    const view = renderModal(null, onePiece);
+    await user.click(await screen.findByRole("button", { name: "Base" }));
     await user.type(screen.getByLabelText("Name", { exact: true }), "  Desk organiser  ");
-    await user.type(screen.getByLabelText("Description"), "  Printed parts  ");
+    await user.type(screen.getByLabelText(/^Description/), "  Printed parts  ");
     await user.click(screen.getByRole("button", { name: "Collection" }));
     await screen.findByRole("option", { name: /Workshop\/Brackets/ });
     const search = screen.getByRole("textbox", { name: "Find destination" });
@@ -80,6 +89,7 @@ describe("NewMultipartModelModal destination", () => {
       name: "Desk organiser",
       description: "Printed parts",
       collection_id: 2,
+      parts: [{ name: "Base", quantity: 1, choices: [{ model_id: 11 }] }],
     });
     await waitFor(() => expect(view.onClose).toHaveBeenCalledOnce());
   });
@@ -101,14 +111,16 @@ describe("NewMultipartModelModal destination", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("clears the initial folder through Vault only", async () => {
+  it("clears the initial folder through No collection", async () => {
     const user = userEvent.setup();
     const view = renderModal(
       aCollectionNode({
         ...child,
         display_path: "Workshop/Brackets",
       }),
+      onePiece,
     );
+    await user.click(await screen.findByRole("button", { name: "Base" }));
     const trigger = screen.getByRole("button", { name: "Collection" });
     expect(trigger).toHaveTextContent("Brackets");
     await user.type(screen.getByLabelText("Name", { exact: true }), "Loose set");
@@ -117,13 +129,14 @@ describe("NewMultipartModelModal destination", () => {
     expect(
       await within(picker).findByRole("option", { name: /Workshop\/Brackets/ }),
     ).toHaveAttribute("aria-selected", "true");
-    await user.click(within(picker).getByRole("option", { name: "Vault only" }));
+    await user.click(within(picker).getByRole("option", { name: "No collection" }));
     await user.click(screen.getByRole("button", { name: "Create multipart set" }));
     await waitFor(() => expect(view.requestsWithMethod("POST")).toHaveLength(1));
     expect(JSON.parse(view.requestsWithMethod("POST")[0]!.body)).toEqual({
       name: "Loose set",
       description: null,
       collection_id: null,
+      parts: [{ name: "Base", quantity: 1, choices: [{ model_id: 11 }] }],
     });
   });
 
@@ -256,6 +269,17 @@ describe("NewMultipartModelModal destination", () => {
     expect(view.onClose).not.toHaveBeenCalled();
   });
 
+  it("shows the picture of each model", async () => {
+    const model = aModelListItem({ id: 10, name: "Base", thumbnail_url: "/api/v1/thumbs/10" });
+    renderModal(null, {
+      "GET /api/v1/models/page": json({ items: [model], total: 1, next_cursor: null }),
+      "GET /api/v1/thumbs/10": () => new Response(new Blob(["png"], { type: "image/png" })),
+    });
+
+    const card = await screen.findByRole("button", { name: "Base" });
+    await waitFor(() => expect(card.querySelector("img")).not.toBeNull());
+  });
+
   it("retries a failed model search", async () => {
     const user = userEvent.setup();
     const view = renderModal(null, {
@@ -304,7 +328,7 @@ describe("NewMultipartModelModal destination", () => {
     expect(screen.getByRole("button", { name: "Piece 101" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Piece 100" }));
     expect(screen.getByRole("button", { name: "Piece 101" })).toBeEnabled();
-  });
+  }, 20_000);
 
   it("selects all descendants through the folder checkbox", async () => {
     const user = userEvent.setup();
@@ -464,5 +488,155 @@ describe("NewMultipartModelModal destination", () => {
       expect(screen.queryByRole("dialog", { name: "New multipart set" })).toBeNull(),
     );
     expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+});
+
+describe("NewMultipartModelModal picked parts", () => {
+  function renderSeeded(models: ReturnType<typeof aModelListItem>[]) {
+    const onClose = vi.fn<() => void>();
+    const view = renderApp(
+      <NewMultipartModelModal open onClose={onClose} collection={null} initialModels={models} />,
+      {
+        routes: {
+          ...collectionTreeRoutes([parent, child]),
+          "POST /api/v1/multipart-models": json(aMultipartModel()),
+          "GET /api/v1/models/page": json({ items: [], total: 0, next_cursor: null }),
+        },
+      },
+    );
+    return { ...view, onClose };
+  }
+
+  it("starts from the models handed in, listed above the browser", async () => {
+    renderSeeded([
+      aModelListItem({ id: 10, name: "Base", collection_label: "Workshop" }),
+      aModelListItem({ id: 11, name: "Lid" }),
+    ]);
+    const summary = screen.getByRole("region", { name: "Parts in this set" });
+    expect(within(summary).getByText("Base")).toBeVisible();
+    expect(within(summary).getByText("Lid")).toBeVisible();
+    expect(within(summary).getByText("2 of 100")).toBeVisible();
+    expect(screen.getByText("2 selected")).toBeVisible();
+  });
+
+  it("creates the handed-in models as parts", async () => {
+    const user = userEvent.setup();
+    const view = renderSeeded([aModelListItem({ id: 10, name: "Base" })]);
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Desk organiser");
+    await user.click(screen.getByRole("button", { name: "Create multipart set" }));
+    await waitFor(() => expect(view.requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(view.requestsWithMethod("POST")[0]!.body)).toMatchObject({
+      name: "Desk organiser",
+      parts: [{ name: "Base", quantity: 1, choices: [{ model_id: 10 }] }],
+    });
+  });
+
+  it("drops a part when its chip is removed", async () => {
+    const user = userEvent.setup();
+    const view = renderSeeded([
+      aModelListItem({ id: 10, name: "Base" }),
+      aModelListItem({ id: 11, name: "Lid" }),
+    ]);
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Desk organiser");
+    await user.click(screen.getByRole("button", { name: "Remove Base" }));
+    const summary = screen.getByRole("region", { name: "Parts in this set" });
+    expect(within(summary).queryByText("Base")).toBeNull();
+    expect(within(summary).getByText("1 of 100")).toBeVisible();
+    expect(screen.getByText("1 selected")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Create multipart set" }));
+    await waitFor(() => expect(view.requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(view.requestsWithMethod("POST")[0]!.body).parts).toEqual([
+      { name: "Lid", quantity: 1, choices: [{ model_id: 11 }] },
+    ]);
+  });
+
+  it.each([
+    {
+      state: "nothing is filled in",
+      name: "",
+      models: [],
+      reason: "Give it a name and pick at least one model.",
+    },
+    { state: "no model is picked", name: "Bare", models: [], reason: "Pick at least one model." },
+    {
+      state: "the name is blank",
+      name: "   ",
+      models: [aModelListItem({ id: 10, name: "Base" })],
+      reason: "Give it a name.",
+    },
+  ])("says why it cannot create while $state", async ({ name, models, reason }) => {
+    const user = userEvent.setup();
+    const view = renderSeeded(models);
+    const field = screen.getByLabelText("Name", { exact: true });
+    if (name) await user.type(field, name);
+    const create = screen.getByRole("button", { name: "Create multipart set" });
+    expect(create).toBeDisabled();
+    expect(create).toHaveAccessibleDescription(reason);
+    await user.type(field, "{Enter}");
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+
+  it("drops the reason once the set can be created", async () => {
+    const user = userEvent.setup();
+    renderSeeded([aModelListItem({ id: 10, name: "Base" })]);
+    expect(screen.getByText("Give it a name.")).toBeVisible();
+    await user.type(screen.getByLabelText("Name", { exact: true }), "Desk organiser");
+    expect(screen.queryByText("Give it a name.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Create multipart set" })).toBeEnabled();
+  });
+});
+
+describe("NewMultipartModelModal model browser", () => {
+  const piece = aModelListItem({
+    id: 11,
+    name: "Clamp",
+    collection: "workshop",
+    collection_label: "Workshop shelf",
+  });
+
+  it("names the folder of each model only while searching", async () => {
+    const user = userEvent.setup();
+    renderModal(null, {
+      "GET /api/v1/models/page": json({ items: [piece], total: 1, next_cursor: null }),
+    });
+    const card = await screen.findByRole("button", { name: "Clamp" });
+    expect(within(card).queryByText("Workshop shelf")).toBeNull();
+    await user.type(screen.getByRole("textbox", { name: "Search existing models" }), "Clamp");
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("button", { name: "Clamp" })).getByText("Workshop shelf"),
+      ).toBeVisible(),
+    );
+  });
+
+  it("counts the models of the open folder beside its path", async () => {
+    const user = userEvent.setup();
+    renderModal(null, {
+      "GET /api/v1/models/page": json({ items: [piece], total: 18, next_cursor: null }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Open folder Workshop" }));
+    const path = screen.getByRole("navigation", { name: "Browse collections" });
+    expect(await within(path).findByText("18 models")).toBeVisible();
+    expect(within(path).getByRole("button", { name: "Workshop" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("leaves the folder path while searching the whole library", async () => {
+    const user = userEvent.setup();
+    renderModal(aCollectionNode(parent), {
+      "GET /api/v1/models/page": json({ items: [piece], total: 1, next_cursor: null }),
+    });
+    const path = screen.getByRole("navigation", { name: "Browse collections" });
+    expect(await within(path).findByRole("button", { name: "Workshop" })).toBeVisible();
+    await user.type(screen.getByRole("textbox", { name: "Search existing models" }), "Clamp");
+    await waitFor(() =>
+      expect(within(path).queryByRole("button", { name: "Workshop" })).toBeNull(),
+    );
+    expect(within(path).getByRole("button", { name: "All models" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 });

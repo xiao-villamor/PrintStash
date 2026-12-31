@@ -194,6 +194,10 @@ test("rejects rich Printables capture before contacting the legacy inbox endpoin
 
 test("recognizes supported provider pages and direct model downloads", () => {
   assert.equal(classifyModelPage("https://makerworld.com/en/models/1234-widget"), "MakerWorld");
+  assert.equal(
+    classifyModelPage("https://makerworld.com.cn/zh/models/1234-widget"),
+    "MakerWorld China",
+  );
   assert.equal(classifyModelPage("https://www.makerworld.com/en/collections/42-parts"), null);
   assert.equal(
     classifyModelPage("https://www.printables.com/model/3161-3d-benchy/files"),
@@ -211,6 +215,7 @@ test("recognizes supported provider pages and direct model downloads", () => {
   assert.equal(classifyModelPage("https://cdn.example.com/archive/parts.ZIP#files"), "Direct file");
   assert.equal(classifyModelPage("https://example.com/model/3161"), null);
   assert.equal(classifyModelPage("https://evilmakerworld.com/models/123"), null);
+  assert.equal(classifyModelPage("https://makerworld.com.cn.evil.test/zh/models/123"), null);
   assert.equal(classifyModelPage("https://evil.makerworld.com/models/123"), null);
   assert.equal(classifyModelPage("https://evilthingiverse.com/thing:763622"), null);
   assert.equal(classifyModelPage("https://cdn.example.com/models/widget.pdf"), null);
@@ -634,7 +639,46 @@ it.each([
 });
 
 describe("model title from a marketplace tab title", () => {
+  it("removes the Cults listing suffix", () => {
+    expect(
+      modelTitleFromPageTitle(
+        "A LITTLE BOOK OF MAGIC! - PLANTER・ 3D File for 3D printing・Cults",
+        "Cults",
+      ),
+    ).toBe("A LITTLE BOOK OF MAGIC! - PLANTER");
+  });
   it.each([
+    ["Organizador・Archivo STL Gratis para Impresión 3D・Cults", "Organizador"],
+    ["書斎・整理・無料 STL ファイル（3Dプリント用）・Cults", "書斎・整理"],
+    ["Box・Mini・Cults", "Box・Mini・Cults"],
+  ])("keeps the local Cults title in %s", (title, expected) => {
+    expect(modelTitleFromPageTitle(title, "Cults")).toBe(expected);
+  });
+  it.each([
+    ["🔌 Cable Clip・Free STL File for 3D printing・Cults", "Cults", "🔌 Cable Clip"],
+    [
+      "Soporte para Celular STL & 3MF File for 3D Printing | 3D Printer Parts | Creality Cloud",
+      "Creality Cloud",
+      "Soporte para Celular",
+    ],
+    [
+      "Kitten | Cell Phone Holder STL & 3MF File for 3D Printing | Home Decorations & Ornaments | Creality Cloud",
+      "Creality Cloud",
+      "Kitten | Cell Phone Holder",
+    ],
+    [
+      "Twisted Lattice Christmas Tree - LED Tea Light Lamp - Makeronline - More Than Fun",
+      "MakerOnline",
+      "Twisted Lattice Christmas Tree - LED Tea Light Lamp",
+    ],
+    ["圣诞公仔礼盒 - Makeronline - More Than Fun", "MakerOnline", "圣诞公仔礼盒"],
+    ["WIGGLY TREE - 3D model by POODLE3D on Thangs", "Thangs", "WIGGLY TREE by POODLE3D"],
+    ["3D Printable Plant Pot by Yahy chanel", "MyMiniFactory", "Plant Pot by Yahy chanel"],
+    ["Gear - Printables.com", "Printables", "Gear"],
+    ["Vase | Thingiverse", "Thingiverse", "Vase"],
+    ["Lamp – MakerWorld", "MakerWorld", "Lamp"],
+    ["鞋架 - 免费 3D 打印模型 - MakerWorld", "MakerWorld China", "鞋架"],
+    ["鞋架 - 免费 3D 打印模型下载 - MakerWorld", "MakerWorld China", "鞋架"],
     [
       "3D BENCHY by Prusa Research | Download free STL model | Printables.com",
       "Printables",
@@ -657,6 +701,15 @@ describe("model title from a marketplace tab title", () => {
   it("keeps separators that belong to the model name", () => {
     expect(modelTitleFromPageTitle("Gear - Herringbone | Printables.com", "Printables")).toBe(
       "Gear - Herringbone",
+    );
+    expect(modelTitleFromPageTitle("Gears - Support Free - MakerWorld", "MakerWorld")).toBe(
+      "Gears - Support Free",
+    );
+    expect(modelTitleFromPageTitle("Car | Model T - Thingiverse", "Thingiverse")).toBe(
+      "Car | Model T",
+    );
+    expect(modelTitleFromPageTitle("Logo - Makeronline - More Than Fun", "Cults")).toBe(
+      "Logo - Makeronline - More Than Fun",
     );
   });
 

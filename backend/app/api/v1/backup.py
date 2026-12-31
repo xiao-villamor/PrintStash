@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import gzip
-import tarfile
 import uuid
-import zlib
 from pathlib import Path
 
 from fastapi import (
@@ -163,8 +160,6 @@ def upload_backup(file: UploadFile = File(...)) -> dict:
         ) from exc
     except FileExistsError as exc:
         raise HTTPException(status_code=409, detail="backup_already_exists") from exc
-    except (gzip.BadGzipFile, tarfile.TarError, zlib.error, EOFError) as exc:
-        raise HTTPException(status_code=409, detail="backup_archive_invalid") from exc
     except (ValueError, RuntimeError, OSError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
@@ -432,8 +427,9 @@ def download_backup(
     except BackupIdentityConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
+        # The cause stays in the server log; the response carries a stable code.
         logger.exception("backup %s download failed", backup_id)
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        raise HTTPException(status_code=500, detail="backup_download_failed") from exc
     # Response cleanup, not background work: it runs once the file is sent.
     return FileResponse(
         archive_path,
@@ -518,8 +514,9 @@ def restore_backup(
     except OperationError:
         raise
     except Exception as exc:
+        # The cause stays in the server log; the response carries a stable code.
         logger.exception("restore %s failed", backup_id)
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        raise HTTPException(status_code=500, detail="backup_restore_failed") from exc
     # The restored database is the new source of truth for every Job; the
     # engine's executions belong to the database that was replaced.
     from app.bootstrap.work import after_restore

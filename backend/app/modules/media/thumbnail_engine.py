@@ -36,6 +36,7 @@ from app.modules.media import (
     mesh_previews,
     mesh_render,
     mesh_resources,
+    native_render,
     stl_fallback,
 )
 from app.modules.media.fingerprints import (
@@ -115,6 +116,8 @@ from app.modules.media.worker_bootstrap import WORKER_MARKER
 
 if TYPE_CHECKING:
     from trimesh import Trimesh
+
+    from app.modules.media.three_mf_native import AdmittedPreflight
 
 logger = get_logger(__name__)
 
@@ -206,9 +209,11 @@ class _Generation:
         on_output: OutputSink | None,
         output_directory: Path | None,
         preparation_deadline: float | None,
+        admitted_preflight: AdmittedPreflight | None = None,
     ) -> None:
         self.metrics = metrics
         self.request = request
+        self.admitted_preflight = admitted_preflight
         self.on_output = on_output
         self.output_directory = output_directory
         self.preparation_deadline = preparation_deadline
@@ -489,7 +494,9 @@ class _Generation:
             # before a consumer materializes placed geometry.
             try:
                 scene, self.reader_choice = read_scene_with_reader(
-                    self.request.path, max_faces=MAX_ANALYSIS_FACES
+                    self.request.path,
+                    max_faces=MAX_ANALYSIS_FACES,
+                    admitted=self.admitted_preflight,
                 )
                 self.source_scene = PreparedScene(scene)
                 self.lib3mf_scene = self.reader_choice.reader is ThreeMFReader.LIB3MF
@@ -654,7 +661,7 @@ class _Generation:
                 # Release them before rendering, even without fingerprints.
                 self.scene_cleanup_pending = True
                 try:
-                    scene_measurements = measure_scene(self.source_scene.scene)
+                    scene_measurements = measure_scene(self.source_scene)
                 except GeometryError as exc:
                     # Source syntax may be valid while placed coordinates
                     # exceed the numeric range. Embedded output is independent.
@@ -740,6 +747,7 @@ class _Generation:
         """Produce the thumbnail, or the packet a renderer will finish, and publish it."""
         if self.request.include_thumbnail:
             self.phases.start(MeshPhase.RENDER)
+            native_before = native_render.counters()
             self.report("rendering_thumbnail")
             renderable = (
                 self.mesh is not None
@@ -885,6 +893,7 @@ class _Generation:
                 outcome=PhaseOutcome.COMPLETED
                 if self.image is not None or self.packet is not None
                 else PhaseOutcome.FAILED,
+                renderer=native_render.renderer_since(native_before),
             )
 
             if (
@@ -912,21 +921,17 @@ class _Generation:
                 self.phases.start(MeshPhase.STREAMING, input_bytes=self.source_bytes)
                 from app.modules.media import stl_streaming
 
-                streamed = (
-                    stl_streaming.render_stl_preview_isolated(
-                        self.request.path,
-                        width=self.width,
-                        height=self.height,
-                        measurements=self.stl_measurements,
-                    )
-                    if self.stl_measurements is not None
-                    and os.environ.get(WORKER_MARKER) == str(os.getpid())
-                    else stl_streaming.render_stl_preview_isolated(
-                        self.request.path, width=self.width, height=self.height
-                    )
+                streamed = stl_streaming.render_stl_preview_isolated(
+                    self.request.path,
+                    width=self.width,
+                    height=self.height,
+                    output_format=self.request.output_format,
+                    measurements=self.stl_measurements
+                    if os.environ.get(WORKER_MARKER) == str(os.getpid())
+                    else None,
                 )
                 self.phases.finish(
-                    output_bytes=len(streamed.png) if streamed is not None else None,
+                    output_bytes=len(streamed.image) if streamed is not None else None,
                     triangle_count=streamed.triangle_count
                     if streamed is not None
                     else None,
@@ -935,7 +940,7 @@ class _Generation:
                     else PhaseOutcome.FAILED,
                 )
                 if streamed is not None:
-                    self.image = streamed.png
+                    self.image = streamed.image
                     self.strategy = ThumbnailStrategy.STREAMING
                     self.source_scan = SourceScanState.COMPLETE
                     self.preview_coverage = PreviewCoverage.COMPLETE
@@ -962,10 +967,13 @@ class _Generation:
             if self.image is None and self.packet is None and self.suffix == ".stl":
                 self.phases.start(MeshPhase.FALLBACK, input_bytes=self.source_bytes)
                 fallback = stl_fallback.render_stl_thumbnail(
-                    self.request.path, width=self.width, height=self.height
+                    self.request.path,
+                    width=self.width,
+                    height=self.height,
+                    output_format=self.request.output_format,
                 )
                 self.phases.finish(
-                    output_bytes=len(fallback.png) if fallback is not None else None,
+                    output_bytes=len(fallback.image) if fallback is not None else None,
                     triangle_count=fallback.triangle_count
                     if fallback is not None
                     else None,
@@ -974,7 +982,7 @@ class _Generation:
                     else PhaseOutcome.FAILED,
                 )
                 if fallback is not None:
-                    self.image = fallback.png
+                    self.image = fallback.image
                     self.strategy = ThumbnailStrategy.FALLBACK
                     self.preview_coverage = (
                         PreviewCoverage.COMPLETE
@@ -1265,9 +1273,16 @@ class ThumbnailEngine:
     metrics: ThumbnailMetricsSink = field(default_factory=NoopThumbnailMetrics)
 
     def generate(
-        self, request: ThumbnailRequest, *, on_output: OutputSink | None = None
+        self,
+        request: ThumbnailRequest,
+        *,
+        on_output: OutputSink | None = None,
+        admitted_preflight: AdmittedPreflight | None = None,
     ) -> ThumbnailResult:
-        result = self._generate(request, on_output=on_output)
+        """Run *request*; *admitted_preflight* is admission's 3MF answer, if any."""
+        result = self._generate(
+            request, on_output=on_output, admitted_preflight=admitted_preflight
+        )
         assert isinstance(result, ThumbnailResult)
         return result
 
@@ -1278,6 +1293,7 @@ class ThumbnailEngine:
         *,
         deadline: float,
         on_output: OutputSink | None = None,
+        admitted_preflight: AdmittedPreflight | None = None,
     ) -> ThumbnailResult | PreparedThumbnailResult:
         from .thumbnail_pixels import check_deadline
 
@@ -1287,6 +1303,7 @@ class ThumbnailEngine:
             on_output=on_output,
             output_directory=directory,
             preparation_deadline=deadline,
+            admitted_preflight=admitted_preflight,
         )
         check_deadline(deadline, force=True)
         return result
@@ -1298,6 +1315,7 @@ class ThumbnailEngine:
         on_output: OutputSink | None = None,
         output_directory: Path | None = None,
         preparation_deadline: float | None = None,
+        admitted_preflight: AdmittedPreflight | None = None,
     ) -> ThumbnailResult | PreparedThumbnailResult:
         return _Generation(
             self.metrics,
@@ -1305,6 +1323,7 @@ class ThumbnailEngine:
             on_output=on_output,
             output_directory=output_directory,
             preparation_deadline=preparation_deadline,
+            admitted_preflight=admitted_preflight,
         ).run()
 
 

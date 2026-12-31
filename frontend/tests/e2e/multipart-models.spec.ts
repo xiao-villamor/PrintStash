@@ -2,6 +2,8 @@
 import { expect, test } from "@playwright/test";
 
 import { useMockApi } from "./_setup";
+import { aModelListItem } from "../../src/test-support/factories";
+import { collapseNavigationSidebar } from "../e2e-real/util";
 import type { LibraryBrowsePage } from "../../src/types/library-browse";
 import type { MultipartModelCandidate, MultipartModelRead } from "../../src/types";
 
@@ -85,6 +87,82 @@ const populatedMobileDetail: MultipartModelRead = {
 };
 
 test.describe("multipart models", () => {
+  test("fits the pieces section within the space left by the collection tree", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.addInitScript(() => localStorage.setItem("ps-sidebar-width", "520"));
+    await page.route("**/api/v1/multipart-models/90", (route) =>
+      route.fulfill({ json: populatedMobileDetail }),
+    );
+    await page.goto("/multipart-models/90");
+    const tree = page.getByRole("button", { name: "Toggle sidebar" });
+    await expect(tree).toBeVisible();
+    if ((await tree.getAttribute("aria-expanded")) === "false") await tree.click();
+    const pieces = page.getByRole("region", { name: "Pieces to print" });
+    const title = pieces.getByRole("heading", { name: "Pieces to print" });
+    const edit = pieces.getByRole("button", { name: "Edit multipart set" });
+    await expect(title).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1024, 768, 412, 320]) {
+      await page.setViewportSize({ width, height: 768 });
+      await title.scrollIntoViewIfNeeded();
+      expect(await pieces.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      const heading = (await title.boundingBox())!;
+      const action = (await edit.boundingBox())!;
+      expect(heading.x + heading.width <= action.x || heading.y + heading.height <= action.y).toBe(
+        true,
+      );
+      expect(heading.height).toBeLessThan(30);
+      expect(action.height).toBeGreaterThanOrEqual(44);
+    }
+    await edit.click();
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const name = page.getByRole("textbox", { name: "Part name", exact: true });
+    await name.scrollIntoViewIfNeeded();
+    await expect(name).toBeInViewport({ ratio: 1 });
+    expect((await name.boundingBox())!.width).toBeGreaterThan(180);
+  });
+
+  test("aligns the multipart overview with the header actions", async ({ page }) => {
+    await page.route("**/api/v1/multipart-models/90", (route) =>
+      route.fulfill({ json: populatedMobileDetail }),
+    );
+    await page.goto("/multipart-models/90");
+    await collapseNavigationSidebar(page);
+    const action = page.getByRole("link", { name: "Create build", exact: true });
+    const details = page.getByRole("region", { name: "Set details", exact: true });
+    await expect(action).toBeVisible();
+    await expect(details).toBeVisible();
+
+    const { x: actionX, width: actionWidth } = (await action.boundingBox())!;
+    const { x: cardX, width: cardWidth } = (await details.boundingBox())!;
+    expect(cardX + cardWidth).toBe(actionX + actionWidth);
+  });
+
+  test("contains scrolling in the populated desktop editor", async ({ page }) => {
+    const parts = Array.from({ length: 24 }, (_, index) => ({
+      ...populatedMobileDetail.parts[0],
+      id: index + 1,
+      name: `Part ${index + 1}`,
+    }));
+    await page.route("**/api/v1/multipart-models/90", (route) =>
+      route.fulfill({ json: { ...populatedMobileDetail, parts, part_count: parts.length } }),
+    );
+    await page.goto("/multipart-models/90");
+    await collapseNavigationSidebar(page);
+    await page.getByRole("button", { name: "Edit multipart set" }).click();
+
+    await expect.soft(page.getByRole("textbox", { name: "Name", exact: true })).toBeInViewport();
+    const lastPart = page.getByRole("group", { name: "Part 24", exact: true });
+    await lastPart.getByRole("button", { name: "Add variant" }).scrollIntoViewIfNeeded();
+    await expect(lastPart.getByRole("button", { name: "Add variant" })).toBeInViewport();
+    expect(
+      await page.evaluate(() => {
+        const documentPane = document.scrollingElement!;
+        return documentPane.scrollHeight - documentPane.clientHeight;
+      }),
+    ).toBe(0);
+  });
+
   for (const width of [320, 390]) {
     test(`keeps the complete multipart heading above actions at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
@@ -254,6 +332,46 @@ test.describe("multipart models", () => {
     await expect(saveChanges).toBeInViewport();
   });
 
+  for (const viewport of [
+    { width: 1920, height: 1080 },
+    { width: 390, height: 844 },
+  ]) {
+    test(`keeps the buttons of a new set in view while parts are added at ${viewport.width}px`, async ({
+      page,
+    }) => {
+      const items = Array.from({ length: 24 }, (_, index) =>
+        aModelListItem({
+          id: index + 100,
+          name: `Gauge for the left arm of the office chair, size ${index + 1}`,
+        }),
+      );
+      await page.route("**/api/v1/models/page?**", (route) =>
+        route.fulfill({ json: { items, total: items.length, next_cursor: null } }),
+      );
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.goto("/");
+      await page
+        .getByRole("main")
+        .getByRole("button", { name: "New multipart set", exact: true })
+        .click();
+      await page.setViewportSize(viewport);
+      const dialog = page.getByRole("dialog", { name: "New multipart set", exact: true });
+      const create = dialog.getByRole("button", { name: "Create multipart set" });
+      const parts = dialog.getByRole("region", { name: "Parts in this set" });
+      await dialog.getByLabel("Name", { exact: true }).fill("Office chair");
+      await dialog.getByRole("button", { name: items[0].name, exact: true }).click();
+      await expect(parts.getByText("1 of 100")).toBeVisible();
+      const [one, single] = [await dialog.boundingBox(), await parts.boundingBox()];
+      await dialog.getByRole("button", { name: "Select this page" }).click();
+      await expect(parts.getByText("24 of 100")).toBeVisible();
+      expect((await dialog.boundingBox())!.height).toBe(one!.height);
+      expect((await parts.boundingBox())!.height).toBe(single!.height);
+      await dialog.getByLabel("Description").fill("Print two of each. ".repeat(80));
+      await expect(create).toBeInViewport({ ratio: 1 });
+      await expect(create).toBeEnabled();
+    });
+  }
+
   test("preserves Models while creating fixed parts with alternatives", async ({ page }) => {
     let savedPayload: {
       name: string;
@@ -317,6 +435,7 @@ test.describe("multipart models", () => {
           name: string;
           description: string | null;
           collection_id: number | null;
+          parts: Array<{ name: string; choices: Array<{ model_id: number }> }>;
         };
         detail = {
           ...detail,
@@ -324,6 +443,18 @@ test.describe("multipart models", () => {
           description: payload.description,
           collection_id: payload.collection_id,
           collection: payload.collection_id === 1 ? "maraio" : null,
+          part_count: payload.parts.length,
+          model_count: payload.parts.length,
+          parts: payload.parts.map((part, index) => ({
+            id: index + 1,
+            name: part.name,
+            quantity: 1,
+            sort_order: index,
+            models: part.choices.map((choice, choiceIndex) => ({
+              ...candidates.find((candidate) => candidate.id === choice.model_id)!,
+              choice_id: choiceIndex + 1,
+            })),
+          })),
         };
         await route.fulfill({ json: detail });
         return;
@@ -391,23 +522,32 @@ test.describe("multipart models", () => {
     });
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
-    await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: "New multipart set", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
+    await page
+      .getByRole("main")
+      .getByRole("button", { name: "New multipart set", exact: true })
+      .click();
+    await expect(page.getByRole("region", { name: "Parts in this set" })).toBeVisible();
     await page.getByLabel("Name", { exact: true }).fill("Desk organiser");
     await page.getByLabel("Description").fill("A complete desk organiser");
     await page.getByRole("button", { name: "Collection", exact: true }).click();
     await page.getByRole("option", { name: /maraio/ }).click();
-    await page.getByRole("button", { name: "Create multipart set" }).click();
+    const create = page.getByRole("button", { name: "Create multipart set" });
+    await expect(create).toBeDisabled();
+    await expect(page.getByText("Pick at least one model.")).toBeVisible();
+    await page.getByRole("button", { name: "skadis_kitchen-roll_screw", exact: true }).click();
+    await create.click();
 
     await expect(page.getByRole("heading", { name: "Desk organiser" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Add a part", exact: true })).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     const horizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(horizontalOverflow).toBeLessThanOrEqual(0);
-    await page.getByRole("button", { name: "Add a part" }).click();
+    await page.getByRole("button", { name: "Edit multipart set" }).click();
+    await page.getByRole("button", { name: "Add another part" }).click();
     await page.getByRole("button", { name: /Desk base/ }).click();
     await page
       .getByRole("dialog")
@@ -419,7 +559,7 @@ test.describe("multipart models", () => {
       .getByRole("dialog")
       .getByRole("button", { name: "Add parts (1)", exact: true })
       .click();
-    await page.locator("fieldset").nth(1).getByRole("button", { name: "Add variant" }).click();
+    await page.locator("fieldset").nth(2).getByRole("button", { name: "Add variant" }).click();
     await page.getByRole("button", { name: /Long handle/ }).click();
     await page
       .getByRole("dialog")
@@ -435,18 +575,21 @@ test.describe("multipart models", () => {
       collection_id: 1,
       cover_image_url: "https://images.example.test/desk-organiser.webp",
       parts: [
-        { name: "Part 1", choices: [{ model_id: 2 }] },
-        { name: "Part 2", choices: [{ model_id: 3 }, { model_id: 4 }] },
+        { name: "skadis_kitchen-roll_screw", choices: [{ model_id: 1 }] },
+        { name: "Part 2", choices: [{ model_id: 2 }] },
+        { name: "Part 3", choices: [{ model_id: 3 }, { model_id: 4 }] },
       ],
     });
     await expect(page.getByText("Choose one").first()).toBeVisible();
     await page.getByRole("button", { name: "Edit multipart set" }).click();
     await page.getByLabel("Description").fill("Print the base before attaching the handle.");
     await page.getByRole("button", { name: "Save changes" }).click();
-    expect(savedPayload).toMatchObject({
-      collection_id: 1,
-      description: "Print the base before attaching the handle.",
-    });
+    await expect
+      .poll(() => savedPayload)
+      .toMatchObject({
+        collection_id: 1,
+        description: "Print the base before attaching the handle.",
+      });
     await expect(page.getByText("Print the base before attaching the handle.")).toBeVisible();
     const cardDimensions = await page.getByRole("link", { name: /Desk base/ }).evaluate((card) => {
       const bounds = card.getBoundingClientRect();
@@ -469,11 +612,18 @@ test.describe("multipart models", () => {
         return { height: bounds.height, width: bounds.width };
       });
     expect(setCardDimensions.height).toBeGreaterThan(100);
-    expect(setCardDimensions.width).toBeLessThanOrEqual(340);
     await page.goto("/?c=maraio&type=all");
-    await expect(
-      page.getByRole("main").getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true }),
-    ).toBeVisible();
+    const main = page.getByRole("main");
+    const model = main.getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true });
+    const set = main.getByRole("link", { name: /Desk organiser/ });
+    await expect(model).toBeVisible();
+    await expect(set).toBeVisible();
+    const [modelWidth, setWidth] = await Promise.all(
+      [model, set].map((link) =>
+        link.evaluate((node) => node.closest("article")!.getBoundingClientRect().width),
+      ),
+    );
+    expect(setWidth).toBeCloseTo(modelWidth, 0);
 
     await page.goto("/multipart-models/90");
     await page.getByRole("button", { name: "Move to Trash", exact: true }).click();

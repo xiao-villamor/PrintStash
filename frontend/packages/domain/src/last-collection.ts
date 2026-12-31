@@ -1,72 +1,29 @@
 export const LAST_COLLECTION_STORAGE_KEY = "printstash.last.collection";
 export const LAST_VIEW_STORAGE_KEY = "printstash.last.view";
 
-/** Which tab of the vault the user last had open. */
 export type LastView = "models" | "docs";
 
-/**
- * The store the remembered vault context lives in, or null when there is none:
- * a server render, or a browser that refuses storage access outright.
- */
-function contextStore(): Storage | null {
-  if (!("localStorage" in globalThis)) return null;
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return null;
-  }
+export function vaultLocationKeys(userId?: number) {
+  const suffix = userId === undefined ? "" : `.${userId}`;
+  return {
+    collection: LAST_COLLECTION_STORAGE_KEY + suffix,
+    view: LAST_VIEW_STORAGE_KEY + suffix,
+  };
 }
 
-/** Decode a persisted view string; anything we did not write reads as the model grid. */
-function parseLastView(raw: string | null): LastView {
+export function parseLastCollection(raw: string | null): string | null {
+  return raw && !/[\uD800-\uDFFF]/u.test(raw) ? raw : null;
+}
+
+export function parseLastView(raw: string | null): LastView {
   return raw === "docs" ? "docs" : "models";
 }
 
-export function rememberLastCollection(path: string | null): void {
-  const store = contextStore();
-  if (store === null) return;
-  try {
-    if (path) store.setItem(LAST_COLLECTION_STORAGE_KEY, path);
-    else store.removeItem(LAST_COLLECTION_STORAGE_KEY);
-  } catch {
-    // Best-effort context restoration when browser storage is unavailable.
-  }
-}
-
-export function readLastCollection(): string | null {
-  const store = contextStore();
-  if (store === null) return null;
-  try {
-    return store.getItem(LAST_COLLECTION_STORAGE_KEY) || null;
-  } catch {
-    return null;
-  }
-}
-
-export function rememberLastView(view: LastView): void {
-  const store = contextStore();
-  if (store === null) return;
-  try {
-    store.setItem(LAST_VIEW_STORAGE_KEY, view);
-  } catch {
-    // Best-effort context restoration when browser storage is unavailable.
-  }
-}
-
-export function readLastView(): LastView {
-  const store = contextStore();
-  if (store === null) return "models";
-  try {
-    return parseLastView(store.getItem(LAST_VIEW_STORAGE_KEY));
-  } catch {
-    return "models";
-  }
-}
-
-export function lastVaultHref(): string {
+export function vaultHref(rawPath: string | null, rawView: string | null): string {
+  const path = parseLastCollection(rawPath);
+  const view = parseLastView(rawView);
   const parts: string[] = [];
-  const path = readLastCollection();
   if (path) parts.push(`c=${encodeURIComponent(path)}`);
-  if (readLastView() !== "models") parts.push(`v=${readLastView()}`);
+  if (view !== "models") parts.push(`v=${view}`);
   return parts.length ? `/?${parts.join("&")}` : "/";
 }

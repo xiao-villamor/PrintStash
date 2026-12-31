@@ -7,17 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   cancelArtifactUpload,
-  isArtifactUploadActive,
-  pauseArtifactUpload,
   rememberedArtifactUploads,
   resumeArtifactUpload,
   sha256Blob,
   uploadArtifact,
   type ArtifactUploadApi,
 } from "@/lib/artifact-upload";
+import { isArtifactUploadActive, pauseArtifactUpload } from "@/lib/upload-activity";
 import { clearLogin, getUser, storeLogin } from "@/lib/auth-store";
 import type { ArtifactUploadStatus } from "@/lib/api/artifact-uploads";
 import { ApiError } from "@/lib/errors";
+import { UploadServer, type UploadStep } from "@/test-support/upload-server";
 
 const NOW = "2026-09-09T00:00:00Z";
 
@@ -104,14 +104,17 @@ describe("uploadArtifact", () => {
       },
     );
 
-    expect(api.createArtifactUpload).toHaveBeenCalledWith({
-      purpose: "model",
-      target_role: "new_model",
-      filename: "part.stl",
-      media_type: "model/stl",
-      size_bytes: 8,
-      sha256: "a".repeat(64),
-    });
+    expect(api.createArtifactUpload).toHaveBeenCalledWith(
+      {
+        purpose: "model",
+        target_role: "new_model",
+        filename: "part.stl",
+        media_type: "model/stl",
+        size_bytes: 8,
+        sha256: "a".repeat(64),
+      },
+      expect.any(AbortSignal),
+    );
     expect(rememberedArtifactUploads()).toEqual(["session-1"]);
     expect(localStorage.getItem("printstash.artifact-upload-session-ids")).toBe("session-1");
     expect(sessions).toEqual(["session-1"]);
@@ -138,7 +141,7 @@ describe("uploadArtifact", () => {
       digest,
     });
 
-    expect(api.getArtifactUploadPlan).toHaveBeenCalledWith("session-1");
+    expect(api.getArtifactUploadPlan).toHaveBeenCalledWith("session-1", expect.any(AbortSignal));
     expect(api.putArtifactUploadChunk).toHaveBeenCalledOnce();
     expect(api.putArtifactUploadChunk).toHaveBeenCalledWith(
       "session-1",
@@ -156,7 +159,7 @@ describe("uploadArtifact", () => {
     localStorage.setItem("printstash.artifact-upload-session-ids", "session-1");
     vi.mocked(api.abortArtifactUpload).mockResolvedValue(aSession({ state: "aborted" }));
 
-    const result = await cancelArtifactUpload("session-1", api);
+    const result = await cancelArtifactUpload("session-1", { api });
 
     expect(result.state).toBe("aborted");
     expect(rememberedArtifactUploads()).toEqual([]);
@@ -201,11 +204,16 @@ describe("uploadArtifact", () => {
     expect(directFetch).toHaveBeenCalledOnce();
     expect(directFetch.mock.calls[0][0]).toContain("objects.example.test/private-part");
     expect(api.putArtifactUploadChunk).not.toHaveBeenCalled();
-    expect(api.recordArtifactUploadPart).toHaveBeenCalledWith("session-1", 1, {
-      size_bytes: 8,
-      checksum_sha256: "a".repeat(64),
-      etag: '"part-1"',
-    });
+    expect(api.recordArtifactUploadPart).toHaveBeenCalledWith(
+      "session-1",
+      1,
+      {
+        size_bytes: 8,
+        checksum_sha256: "a".repeat(64),
+        etag: '"part-1"',
+      },
+      expect.any(AbortSignal),
+    );
     expect(localStorage.getItem("printstash.artifact-upload-session-ids")).toBe("session-1");
   });
 
@@ -638,5 +646,282 @@ describe("upload admission", () => {
       }),
     ).rejects.toThrow("Upload paused");
     expect(api.createArtifactUpload).toHaveBeenCalledOnce();
+  });
+});
+
+describe("upload across a lost connection", () => {
+  const request = { purpose: "model", target_role: "new_model" } as const;
+  const file = (content = "0123456789ab") => new File([content], "part.stl", { type: "model/stl" });
+
+  function connect(server: UploadServer) {
+    vi.stubGlobal("fetch", server.fetch);
+    const waits: number[] = [];
+    const phases: string[] = [];
+    const options = {
+      digest,
+      pause: async (milliseconds: number) => void waits.push(milliseconds),
+      onProgress: ({ phase }: { phase: string }) => void phases.push(phase),
+    };
+    return { waits, phases, options };
+  }
+
+  it("sends the same requests as before while the connection holds", async () => {
+    const server = new UploadServer();
+    const { options, waits } = connect(server);
+
+    await uploadArtifact(file(), request, options);
+
+    expect(server.steps).toEqual(["create", "plan", "chunk", "chunk", "chunk", "finalize"]);
+    expect(server.sentBytes).toBe(12);
+    expect(waits).toEqual([]);
+  });
+
+  it.each<{ step: UploadStep; lost: "request" | "answer"; at: number; resent: number }>([
+    { step: "create", lost: "request", at: 1, resent: 0 },
+    { step: "create", lost: "answer", at: 1, resent: 0 },
+    { step: "plan", lost: "request", at: 1, resent: 0 },
+    { step: "chunk", lost: "request", at: 3, resent: 4 },
+    { step: "chunk", lost: "answer", at: 2, resent: 0 },
+    { step: "finalize", lost: "request", at: 1, resent: 0 },
+    { step: "finalize", lost: "answer", at: 1, resent: 0 },
+  ])(
+    "creates one Model when the $step $lost is lost, resending $resent bytes",
+    async ({ step, lost, at, resent }) => {
+      const server = new UploadServer().lose(step, lost, { at, refusals: 3 });
+      const { options, phases, waits } = connect(server);
+
+      const result = await uploadArtifact(file(), request, options);
+
+      expect(result.job_id).toBe("job-upload-1");
+      expect(server.models).toEqual(["part.stl"]);
+      expect(server.sessions.size).toBe(1);
+      expect(server.sentBytes).toBe(12 + resent);
+      expect(waits).toEqual([1_000, 2_000, 4_000, 8_000]);
+      expect(phases.filter((phase) => phase === "waiting")).toHaveLength(1);
+      expect(phases.at(-1)).toBe("ingesting");
+    },
+  );
+
+  it("resumes between parts from the bytes the server already has", async () => {
+    const server = new UploadServer().lose("chunk", "request", { at: 2 });
+    const { options } = connect(server);
+    const progress: [string, number][] = [];
+
+    await uploadArtifact(file(), request, {
+      ...options,
+      onProgress: ({ phase, transferredBytes }) => void progress.push([phase, transferredBytes]),
+    });
+
+    expect(progress).toEqual([
+      ["hashing", 0],
+      ["transferring", 4],
+      ["waiting", 4],
+      ["transferring", 4],
+      ["transferring", 8],
+      ["transferring", 12],
+      ["verifying", 12],
+      ["ingesting", 12],
+    ]);
+  });
+
+  it("waits while a proxy answers for a server that is restarting", async () => {
+    const server = new UploadServer().answerOnce("plan", 502, "<html>Bad Gateway</html>");
+    const { options, waits } = connect(server);
+
+    await expect(uploadArtifact(file(), request, options)).resolves.toMatchObject({
+      job_id: "job-upload-1",
+    });
+    expect(waits).toEqual([1_000]);
+  });
+
+  it.each([
+    { status: 403, detail: "collection_forbidden" },
+    { status: 409, detail: "artifact_upload_chunk_conflict" },
+    { status: 413, detail: "upload_too_large" },
+    { status: 503, detail: "restore_in_progress" },
+  ])("reports a $status refusal at once", async ({ status, detail }) => {
+    const server = new UploadServer().answerOnce("chunk", status, JSON.stringify({ detail }));
+    const { options, waits } = connect(server);
+
+    await expect(uploadArtifact(file(), request, options)).rejects.toMatchObject({
+      status,
+      code: detail,
+    });
+    expect(waits).toEqual([]);
+    expect(server.count("chunk")).toBe(1);
+  });
+
+  it("ends with the expiry once the outage outlives the session", async () => {
+    vi.useFakeTimers();
+    const server = new UploadServer(4, 60_000).lose("chunk", "request", { refusals: 1_000 });
+    const { options, waits } = connect(server);
+
+    await expect(
+      uploadArtifact(file(), request, {
+        ...options,
+        pause: async (milliseconds) => {
+          waits.push(milliseconds);
+          vi.advanceTimersByTime(milliseconds);
+        },
+      }),
+    ).rejects.toMatchObject({ status: 410, code: "artifact_upload_expired" });
+
+    expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 30_000]);
+  });
+
+  it("ends with the expiry the server reports after the outage", async () => {
+    vi.useFakeTimers();
+    const server = new UploadServer(4, 60_000).lose("chunk", "request");
+    const { options } = connect(server);
+
+    await expect(
+      uploadArtifact(file(), request, {
+        ...options,
+        pause: async () => void vi.advanceTimersByTime(60_000),
+      }),
+    ).rejects.toMatchObject({ status: 410, code: "artifact_upload_expired" });
+    expect(server.count("plan")).toBe(2);
+  });
+
+  it("gives up on a part that is lost every time while the server answers", async () => {
+    const server = new UploadServer();
+    for (let at = 1; at <= 7; at += 1) server.lose("chunk", "request", { at });
+    const { options } = connect(server);
+
+    await expect(uploadArtifact(file(), request, options)).rejects.toThrow("Failed to fetch");
+    expect(server.count("chunk")).toBe(7);
+  });
+
+  it("stops waiting when the user signs out", async () => {
+    const server = new UploadServer().lose("chunk", "request", { refusals: 1_000 });
+    vi.stubGlobal("fetch", server.fetch);
+    const waiting = Promise.withResolvers<void>();
+    const pending = uploadArtifact(file(), request, {
+      digest,
+      onProgress: ({ phase }) => phase === "waiting" && waiting.resolve(),
+    });
+    const outcome = pending.catch((error: Error) => error);
+    await waiting.promise;
+    const sent = server.steps.length;
+
+    clearLogin();
+
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+    window.dispatchEvent(new Event("online"));
+    expect(server.steps).toHaveLength(sent);
+  });
+
+  it("continues as soon as the browser is online again", async () => {
+    const server = new UploadServer().lose("chunk", "request");
+    vi.stubGlobal("fetch", server.fetch);
+
+    const result = await uploadArtifact(file(), request, {
+      digest,
+      pause: () => new Promise(() => {}),
+      onProgress: ({ phase }) => {
+        if (phase === "waiting") setTimeout(() => window.dispatchEvent(new Event("online")));
+      },
+    });
+
+    expect(result.job_id).toBe("job-upload-1");
+  });
+
+  it("shares one Model between two tabs that upload the same file", async () => {
+    const server = new UploadServer().lose("chunk", "request", { at: 2, refusals: 2 });
+    const { options } = connect(server);
+
+    const [first, second] = await Promise.all([
+      uploadArtifact(file(), request, options),
+      uploadArtifact(file(), request, options),
+    ]);
+
+    expect(first.job_id).toBe(second.job_id);
+    expect(server.models).toEqual(["part.stl"]);
+  });
+
+  it("adopts the import another tab started after losing a part to it", async () => {
+    const api = anApi();
+    vi.mocked(api.createArtifactUpload).mockResolvedValue(aSession());
+    vi.mocked(api.getArtifactUploadPlan).mockResolvedValue({
+      session_id: "session-1",
+      mode: "api_chunks",
+      chunk_size: 8,
+      max_parallel: 1,
+      upload_path: "",
+      uploaded_parts: [],
+      expires_at: NOW,
+    });
+    vi.mocked(api.putArtifactUploadChunk).mockRejectedValue(
+      new ApiError(409, "artifact_upload_state_conflict", "conflict"),
+    );
+    vi.mocked(api.getArtifactUpload)
+      .mockResolvedValueOnce(aSession({ state: "verifying" }))
+      .mockResolvedValueOnce(aSession({ state: "ingesting", job_id: "job-1" }));
+
+    const result = await uploadArtifact(file("12345678"), request, {
+      api,
+      digest,
+      pause: async () => {},
+    });
+
+    expect(result.job_id).toBe("job-1");
+    expect(api.finalizeArtifactUpload).not.toHaveBeenCalled();
+  });
+
+  it("reports an upload another tab cancelled", async () => {
+    const server = new UploadServer().lose("chunk", "request", { at: 2 });
+    const { options } = connect(server);
+
+    await expect(
+      uploadArtifact(file(), request, {
+        ...options,
+        pause: async () => {
+          const session = server.sessions.get("upload-1");
+          if (session) session.state = "aborted";
+        },
+      }),
+    ).rejects.toMatchObject({ code: "artifact_upload_state_conflict" });
+    expect(server.models).toEqual([]);
+  });
+});
+
+describe("cancelling without a connection", () => {
+  it("discards the server's copy once the connection returns", async () => {
+    const server = new UploadServer().lose("chunk", "request", { at: 2, refusals: 4 });
+    vi.stubGlobal("fetch", server.fetch);
+    const waiting = Promise.withResolvers<void>();
+    const outcome = uploadArtifact(
+      new File(["0123456789ab"], "part.stl"),
+      { purpose: "model", target_role: "new_model" },
+      { digest, onProgress: ({ phase }) => phase === "waiting" && waiting.resolve() },
+    ).catch((error: Error) => error);
+    await waiting.promise;
+    let told = 0;
+
+    const cancelled = await cancelArtifactUpload("upload-1", {
+      pause: async () => {},
+      onWaiting: () => void (told += 1),
+    });
+
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+    expect(cancelled.state).toBe("aborted");
+    expect(told).toBeGreaterThan(0);
+    expect(server.models).toEqual([]);
+    expect(rememberedArtifactUploads()).toEqual([]);
+  });
+
+  it("returns the import that already started", async () => {
+    const server = new UploadServer();
+    vi.stubGlobal("fetch", server.fetch);
+    await uploadArtifact(
+      new File(["0123"], "part.stl"),
+      { purpose: "model", target_role: "new_model" },
+      { digest },
+    );
+
+    await expect(cancelArtifactUpload("upload-1")).resolves.toMatchObject({
+      state: "ingesting",
+      job_id: "job-upload-1",
+    });
   });
 });

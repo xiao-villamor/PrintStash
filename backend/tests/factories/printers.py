@@ -1,7 +1,7 @@
 """Builders for the fleet: printers, their remote files, and print jobs.
 
 `Printer` is the most-built row in the suite and the easiest to build *wrongly*.
-One table carries the credentials for all five providers, and every field is
+One table carries the credentials for all providers, and every field is
 nullable, so a printer with `provider="bambu_lan"` and no `bambu_host` inserts
 happily and then fails somewhere far away — inside a dispatch, or as a
 `provider_config_mismatch` from a factory three layers down. That is a whole
@@ -18,17 +18,27 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from printstash_core.printers.discovery import DiscoveryMethod
 from sqlmodel import Session
 
+from app.core.opaque_tokens import token_digest
+from app.core.time import utcnow
 from app.db.models import (
     ArtifactMaterialRequirement,
+    BedLabelAccess,
+    BedPhotoAccess,
+    DiscoveredPrinter,
     File,
     MaterialSource,
     NotificationChannel,
     NotificationDelivery,
     NotificationEventType,
+    OctoPrintKeyRequest,
     Printer,
+    PrinterBedLabel,
+    PrinterDispatchGrant,
     PrinterFile,
+    PrinterHistorySync,
     PrinterMaintenanceLog,
     PrinterMaintenanceWindow,
     PrinterMaterialSlot,
@@ -37,12 +47,19 @@ from app.db.models import (
     PrinterTool,
     PrintJob,
     PrintJobState,
+    User,
 )
+from app.db.stored_ids import stored_id
+from app.modules.printing import native_dispatch
 from tests.factories._support import nth, reject_aliases, save
 
 # Per-provider connection details. Keyed by the same enum the app dispatches on,
 # so adding a provider to `PrinterProvider` without adding it here is a KeyError
 # in the builder rather than a printer row that silently cannot connect.
+_ENDED = frozenset(
+    {PrintJobState.COMPLETED, PrintJobState.FAILED, PrintJobState.CANCELLED}
+)
+
 _PROVIDER_FIELDS: dict[PrinterProvider, dict[str, Any]] = {
     PrinterProvider.MOONRAKER: {
         "moonraker_url": "http://printer.invalid:7125",
@@ -50,7 +67,7 @@ _PROVIDER_FIELDS: dict[PrinterProvider, dict[str, Any]] = {
     },
     PrinterProvider.BAMBU_LAN: {
         "bambu_host": "printer.invalid",
-        "bambu_serial": "FAKESERIAL0001",
+        "bambu_serial": "01P00A000000001",
         "bambu_access_code": "00000000",
     },
     PrinterProvider.PRUSALINK: {
@@ -69,6 +86,18 @@ _PROVIDER_FIELDS: dict[PrinterProvider, dict[str, Any]] = {
     PrinterProvider.OCTOPRINT: {
         "octoprint_url": "http://printer.invalid",
         "octoprint_api_key": "not-a-real-api-key",
+    },
+    PrinterProvider.CREALITY_LAN: {"creality_url": "ws://k1.invalid:9999"},
+    PrinterProvider.RAISE3D: {
+        "raise3d_url": "http://pro2.invalid:10800",
+        "raise3d_password": "developer-example",
+    },
+    PrinterProvider.ULTIMAKER: {"ultimaker_url": "http://um.invalid"},
+    PrinterProvider.DUET: {"duet_url": "http://duet.invalid"},
+    PrinterProvider.FLASHFORGE: {
+        "flashforge_url": "http://printer.invalid:8898",
+        "flashforge_serial": "TEST-5M",
+        "flashforge_check_code": "not-a-real-check-code",
     },
 }
 
@@ -132,14 +161,117 @@ def build_printer(
     """
     reject_aliases(overrides, {"deleted_at": "trashed"} if trashed else {})
     if trashed:
-        from app.core.time import utcnow
-
         overrides.setdefault(
             "deleted_at", trashed if isinstance(trashed, datetime) else utcnow()
         )
     return save(
         session,
         printer_config(name, provider=provider, status=status, **overrides),
+    )
+
+
+def build_printer_dispatch_grant(
+    session: Session, printer: Printer, **overrides: Any
+) -> PrinterDispatchGrant:
+    """Permission to send to *printer* at the connection it has now.
+
+    Change the printer's address or credential afterwards for a grant that no
+    longer applies.
+    """
+    overrides.setdefault("printer_id", printer.id)
+    overrides.setdefault("address", native_dispatch.connection_address(printer))
+    overrides.setdefault(
+        "connection_digest", native_dispatch.connection_digest(printer)
+    )
+    grant = save(session, PrinterDispatchGrant(**overrides))
+    session.refresh(printer)
+    return grant
+
+
+def build_discovered_printer(
+    session: Session,
+    host: str = "192.168.1.40",
+    *,
+    provider: PrinterProvider = PrinterProvider.MOONRAKER,
+    dismissed: bool = False,
+    **overrides: Any,
+) -> DiscoveredPrinter:
+    """A printer seen on the network and not added.
+
+    `dismissed` hides it the way the panel does; it stays listed as hidden.
+    """
+    reject_aliases(overrides, {"dismissed_at": "dismissed"})
+    port = overrides.setdefault("port", 7125)
+    overrides.setdefault("method", DiscoveryMethod.NETWORK_PROBE)
+    overrides.setdefault("identity", f"{host}:{port}")
+    overrides.setdefault("address", f"http://{host}:{port}")
+    now = utcnow()
+    overrides.setdefault("first_seen_at", now)
+    overrides.setdefault("last_seen_at", now)
+    return save(
+        session,
+        DiscoveredPrinter(
+            provider=provider,
+            host=host,
+            dismissed_at=now if dismissed else None,
+            **overrides,
+        ),
+    )
+
+
+def build_octoprint_key_request(
+    session: Session,
+    owner: User,
+    address: str = "http://192.168.1.41:5000",
+    *,
+    allowed: bool = False,
+    expired: bool = False,
+    **overrides: Any,
+) -> OctoPrintKeyRequest:
+    """A key somebody asked OctoPrint for in Add printer.
+
+    `allowed` is the state after Allow was pressed there: the key has arrived.
+    """
+    reject_aliases(overrides, {"api_key": "allowed", "expires_at": "expired"})
+    index = nth("octoprint_key_request")
+    now = utcnow()
+    overrides.setdefault("id", f"key-request-{index}")
+    overrides.setdefault("app_token", f"app-token-{index}")
+    overrides.setdefault("answered_at", now)
+    return save(
+        session,
+        OctoPrintKeyRequest(
+            owner_user_id=owner.id,
+            address=address,
+            api_key=f"granted-key-{index}" if allowed else None,
+            expires_at=now + timedelta(minutes=-1 if expired else 5),
+            **overrides,
+        ),
+    )
+
+
+def build_printer_bed_label(
+    session: Session,
+    printer: Printer,
+    *,
+    token: str | None = None,
+    photo_access: BedPhotoAccess = BedPhotoAccess.HIDDEN,
+    **overrides: Any,
+) -> PrinterBedLabel:
+    """The label that works on *printer*. `token` is what its QR code carries."""
+    reject_aliases(overrides, {"token_hash": "token"})
+    token = token or f"bed-label-{nth('printer_bed_label')}"
+    overrides.setdefault("created_by", None)
+    overrides.setdefault("access", BedLabelAccess.LABEL)
+    return save(
+        session,
+        PrinterBedLabel(
+            printer_id=printer.id,
+            token=token,
+            token_hash=token_digest(token),
+            photo_access=photo_access,
+            **overrides,
+        ),
     )
 
 
@@ -173,6 +305,25 @@ def build_printer_file(
     )
 
 
+def build_history_sync(
+    session: Session, printer: Printer, **overrides: Any
+) -> PrinterHistorySync:
+    """How far the history of *printer* was read: to its end just now, by default.
+
+    That is what PrintStash has of a printer it keeps watching. Without the row the
+    printer is one PrintStash has never read.
+    """
+    now = utcnow()
+    for field in ("requested_at", "attempted_at", "synced_at"):
+        overrides.setdefault(field, now)
+    return save(session, PrinterHistorySync(printer_id=stored_id(printer), **overrides))
+
+
+def _ask_to_start(state: PrintJobState, overrides: dict[str, Any]) -> None:
+    if state in _ENDED and overrides.get("source", "vault") == "vault":
+        overrides.setdefault("start_requested_at", utcnow())
+
+
 def print_job_config(
     file: File | None = None,
     *,
@@ -187,6 +338,7 @@ def print_job_config(
     database. Giving those a session would invent persistence they do not use,
     while the row still has to be shaped the way a real one is.
     """
+    _ask_to_start(state, overrides)
     if printer is not None:
         overrides.setdefault("printer_id", printer.id)
         overrides.setdefault("printer_name", printer.name)
@@ -212,7 +364,11 @@ def build_print_job(
     model does not own its file is a state the app cannot produce, and a test that
     accidentally builds one gets confusing results from every read path that
     joins the two.
+
+    One that ended was asked to start, so it counts as a print. Pass
+    ``start_requested_at=None`` for a file that was only sent, or could not be.
     """
+    _ask_to_start(state, overrides)
     if printer is not None:
         overrides.setdefault("printer_id", printer.id)
         overrides.setdefault("printer_name", printer.name)
@@ -323,8 +479,6 @@ def build_printer_maintenance_window(
     session: Session, printer: Printer, **overrides: Any
 ) -> PrinterMaintenanceWindow:
     """A maintenance window owned by one printer."""
-    from app.core.time import utcnow
-
     overrides.setdefault("starts_at", utcnow())
     overrides.setdefault("ends_at", overrides["starts_at"] + timedelta(hours=1))
     return save(session, PrinterMaintenanceWindow(printer_id=printer.id, **overrides))
@@ -355,4 +509,21 @@ def build_notification_delivery(
             printer_id=printer.id if printer is not None else None,
             **overrides,
         ),
+    )
+
+
+def record_observation(
+    session: Session, printer: Printer, snapshot: dict, *, active=None, received=None
+) -> None:
+    from app.modules.printing.observations import record
+
+    assert printer.id is not None
+    record(
+        session,
+        printer.id,
+        snapshot,
+        active,
+        received=received or utcnow(),
+        version=printer.edit_version,
+        epoch=printer.edit_epoch,
     )

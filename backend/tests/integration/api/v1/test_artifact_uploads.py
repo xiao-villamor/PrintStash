@@ -9,6 +9,7 @@ import asyncio
 import errno
 import hashlib
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -34,11 +35,17 @@ from app.db.models import (
     FileType,
     Model,
 )
+from app.modules.administration import runtime_config
+from app.modules.identity import admission
 from app.modules.ingestion.artifact_uploads import (
     ArtifactUploadError,
     SqlArtifactUploadManager,
 )
-from app.modules.ingestion.artifact_uploads.api_chunks import CHUNK_SIZE, ApiChunkError
+from app.modules.ingestion.artifact_uploads.api_chunks import (
+    CHUNK_SIZE,
+    ApiChunkError,
+    ApiChunkUploadAdapter,
+)
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     NativeMultipartCapability,
@@ -69,11 +76,13 @@ def _put_chunk(
     payload: bytes,
     *,
     sha256: str | None = None,
+    index: int = 0,
+    offset: int = 0,
 ):
     return client.put(
-        f"/api/v1/artifact-uploads/{upload_id}/chunks/0",
+        f"/api/v1/artifact-uploads/{upload_id}/chunks/{index}",
         params={
-            "offset": 0,
+            "offset": offset,
             "length": len(payload),
             "sha256": sha256 or hashlib.sha256(payload).hexdigest(),
         },
@@ -135,6 +144,173 @@ class _NativeUploadBackend:
 
 
 class TestArtifactUploads:
+    def test_returns_upload_instants(self, client, auth_headers, db_session, tmp_path):
+        use_local_storage(tmp_path)
+        payload = content.binary_stl()
+        created = client.post(
+            "/api/v1/artifact-uploads", json=_request(payload), headers=auth_headers
+        )
+        assert created.status_code == 201
+        receipt = created.json()
+        upload_id = receipt["id"]
+        path = f"/api/v1/artifact-uploads/{upload_id}"
+        plan = client.get(f"{path}/plan", headers=auth_headers).json()
+        part = _put_chunk(client, auth_headers, upload_id, payload).json()["session"]
+        stored = db_session.get(ArtifactUploadSession, upload_id)
+
+        assert stored is not None
+        assert plan["expires_at"] == receipt["expires_at"] == part["expires_at"]
+        assert part["created_at"] == receipt["created_at"]
+        assert datetime.fromisoformat(receipt["updated_at"]).tzinfo == UTC
+        for field in ("created_at", "updated_at", "expires_at"):
+            assert datetime.fromisoformat(part[field]) == getattr(
+                stored, field
+            ).replace(tzinfo=UTC)
+
+    @pytest.mark.parametrize(
+        ("collection", "enabled", "status", "detail", "reads"),
+        [
+            ("  ", False, 403, "collection_required", []),
+            (
+                "unknown",
+                False,
+                403,
+                "collection_permission_denied",
+                ["collections", "collections"],
+            ),
+            (
+                "restricted",
+                False,
+                403,
+                "collection_permission_denied",
+                ["collections", "grants"],
+            ),
+            (
+                "allowed",
+                False,
+                400,
+                "external_libraries_disabled",
+                ["collections", "grants", "system_config"],
+            ),
+            (
+                "allowed",
+                True,
+                400,
+                "library_not_found",
+                ["collections", "grants", "system_config", "external_libraries"],
+            ),
+        ],
+    )
+    def test_upload_checks_collection_before_library(
+        self,
+        client,
+        db_session,
+        make_user,
+        make_collection,
+        grant_role,
+        headers_for,
+        sql_statements,
+        collection,
+        enabled,
+        status,
+        detail,
+        reads,
+    ):
+        editor = make_user()
+        grant_role(editor, make_collection("Restricted"), CollectionRole.VIEW)
+        grant_role(editor, make_collection("Allowed"), CollectionRole.EDIT)
+        runtime_config.set_external_libraries_enabled(db_session, enabled)
+        headers = headers_for(editor)
+        request = _request(b"x") | {"collection": collection, "target_library_id": 999}
+
+        with sql_statements.recording():
+            response = client.post(
+                "/api/v1/artifact-uploads", json=request, headers=headers
+            )
+
+        assert (response.status_code, response.json()["detail"]) == (status, detail)
+        assert not db_session.exec(select(ArtifactUploadSession)).all()
+        assert [
+            "grants" if "JOIN collection_permissions" in statement.sql else table
+            for statement in sql_statements.statements
+            for table in ("collections", "system_config", "external_libraries")
+            if f"FROM {table} " in statement.sql
+        ] == reads
+
+    @pytest.mark.parametrize("collection", [None, "  ", "brand/new"])
+    def test_upload_accepts_superuser_collection_fallback(
+        self,
+        client,
+        auth_headers,
+        collection,
+        sql_statements,
+    ):
+        with sql_statements.recording():
+            response = client.post(
+                "/api/v1/artifact-uploads",
+                headers=auth_headers,
+                json=_request(b"x") | {"collection": collection},
+            )
+        assert response.status_code == 201, response.text
+        assert not any(
+            "FROM external_libraries" in s.sql for s in sql_statements.statements
+        )
+
+    @pytest.mark.parametrize(
+        ("revoked", "status", "detail"),
+        [
+            ("collection", 403, "collection_permission_denied"),
+            ("library", 400, "library_not_found"),
+        ],
+    )
+    def test_finalize_rechecks_ingest_target(
+        self,
+        client,
+        db_session,
+        tmp_path,
+        make_user,
+        make_collection,
+        grant_role,
+        headers_for,
+        make_external_library,
+        revoked,
+        status,
+        detail,
+    ):
+        use_local_storage(tmp_path)
+        runtime_config.set_external_libraries_enabled(db_session, True)
+        library = make_external_library(tmp_path / "nas")
+        editor = make_user()
+        collection = make_collection("Allowed")
+        grant = grant_role(editor, collection, CollectionRole.EDIT)
+        headers = headers_for(editor)
+        payload = content.gcode()
+        request = _request(payload) | {
+            "purpose": "gcode",
+            "filename": "part.gcode",
+            "collection": collection.path,
+            "target_library_id": library.id,
+        }
+        created = client.post("/api/v1/artifact-uploads", json=request, headers=headers)
+        assert created.status_code == 201, created.text
+        upload_id = created.json()["id"]
+        assert _put_chunk(client, headers, upload_id, payload).status_code == 200
+        if revoked == "collection":
+            db_session.delete(grant)
+        else:
+            library.enabled = False
+        db_session.commit()
+
+        response = client.post(
+            f"/api/v1/artifact-uploads/{upload_id}/finalize", headers=headers
+        )
+
+        assert (response.status_code, response.json()["detail"]) == (status, detail)
+        pending = db_session.get(ArtifactUploadSession, upload_id)
+        assert pending is not None
+        assert pending.state == ArtifactUploadState.UPLOADING
+        assert pending.job_id is None
+
     def test_preserves_active_upload_verification_during_recovery(
         self, client, auth_headers, tmp_path, monkeypatch
     ):
@@ -464,8 +640,10 @@ class TestArtifactUploads:
         assert response.json()["detail"] == "upload_chunk_too_large"
 
     def test_rate_limits_repeated_session_creation(
-        self, client: TestClient, auth_headers: dict[str, str]
+        self, client: TestClient, auth_headers: dict[str, str], monkeypatch
     ) -> None:
+        now = admission.utcnow()
+        monkeypatch.setattr(admission, "utcnow", lambda: now)
         responses = [
             client.post(
                 "/api/v1/artifact-uploads", json=_request(b"x"), headers=auth_headers
@@ -473,6 +651,7 @@ class TestArtifactUploads:
             for _ in range(upload_api.CREATE_SESSIONS_PER_MINUTE + 1)
         ]
 
+        assert all(response.status_code != 429 for response in responses[:-1])
         assert responses[-1].status_code == 429
         assert responses[-1].json()["detail"] == "rate_limited"
 
@@ -596,6 +775,12 @@ class TestArtifactUploads:
             finalized.json()["verified_sha256"] == hashlib.sha256(payload).hexdigest()
         )
 
+        path = f"/api/v1/artifact-uploads/{upload_id}"
+        cancellation = client.delete(path, headers=auth_headers)
+        assert cancellation.status_code == 409
+        assert cancellation.json()["detail"] == "artifact_upload_state_conflict"
+        assert client.get(path, headers=auth_headers).json() == finalized.json()
+
         rows = db_session.exec(
             select(ArtifactUploadPart).where(ArtifactUploadPart.session_id == upload_id)
         ).all()
@@ -622,6 +807,56 @@ class TestArtifactUploads:
             ).all()
         }
         assert {"artifact_upload.create", "artifact_upload.finalize"} <= actions
+
+    def test_resumes_an_out_of_order_upload_from_the_saved_plan(
+        self, client: TestClient, auth_headers: dict[str, str], tmp_path
+    ) -> None:
+        use_local_storage(tmp_path)
+        payload = content.oversized_gcode(min_bytes=CHUNK_SIZE)
+        created = client.post(
+            "/api/v1/artifact-uploads",
+            json=_request(payload) | {"purpose": "gcode", "filename": "resumed.gcode"},
+            headers=auth_headers,
+        )
+        assert created.status_code == 201, created.text
+        assert created.json()["mode"] == "api_chunks"
+        upload_id = created.json()["id"]
+        upload_url = f"/api/v1/artifact-uploads/{upload_id}"
+        initial = client.get(f"{upload_url}/plan", headers=auth_headers)
+        assert initial.status_code == 200, initial.text
+        chunk_size = initial.json()["chunk_size"]
+        first, tail = payload[:chunk_size], payload[chunk_size:]
+        uploaded = _put_chunk(
+            client, auth_headers, upload_id, tail, index=1, offset=chunk_size
+        )
+        assert uploaded.status_code == 200, uploaded.text
+
+        resumed = client.get(f"{upload_url}/plan", headers=auth_headers)
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["uploaded_parts"] == [
+            {
+                "index": 1,
+                "offset": chunk_size,
+                "size_bytes": len(tail),
+                "sha256": hashlib.sha256(tail).hexdigest(),
+            }
+        ]
+        uploaded = _put_chunk(client, auth_headers, upload_id, first)
+        assert uploaded.status_code == 200, uploaded.text
+        finalized = client.post(f"{upload_url}/finalize", headers=auth_headers)
+        assert finalized.status_code == 200, finalized.text
+        drain_work()
+
+        job = client.get(
+            f"/api/v1/jobs/{finalized.json()['job_id']}", headers=auth_headers
+        )
+        assert job.status_code == 200, job.text
+        assert job.json()["state"] == "completed", job.text
+        downloaded = client.get(
+            f"/api/v1/files/{job.json()['file_id']}/download", headers=auth_headers
+        )
+        assert downloaded.status_code == 200, downloaded.text
+        assert downloaded.content == payload
 
     def test_concurrent_duplicate_finalize_returns_the_winners_state(
         self,
@@ -1010,6 +1245,74 @@ class TestArtifactUploads:
             select(ArtifactUploadPart).where(ArtifactUploadPart.session_id == upload_id)
         ).all()
 
+    def test_cancelling_a_finalized_upload_leaves_its_import_running(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        tmp_path,
+    ) -> None:
+        use_local_storage(tmp_path)
+        payload = content.binary_stl()
+        upload_url = (
+            "/api/v1/artifact-uploads/"
+            + client.post(
+                "/api/v1/artifact-uploads", json=_request(payload), headers=auth_headers
+            ).json()["id"]
+        )
+        upload_id = upload_url.rsplit("/", 1)[1]
+        assert _put_chunk(client, auth_headers, upload_id, payload).status_code == 200
+        finalized = client.post(f"{upload_url}/finalize", headers=auth_headers)
+        assert finalized.status_code == 200, finalized.text
+
+        cancelled = client.delete(upload_url, headers=auth_headers)
+
+        assert cancelled.status_code == 409, cancelled.text
+        assert cancelled.json()["detail"] == "artifact_upload_state_conflict"
+        drain_work()
+        settled = client.get(upload_url, headers=auth_headers).json()
+        assert (settled["state"], settled["job_id"]) == (
+            "completed",
+            finalized.json()["job_id"],
+        )
+        digest = hashlib.sha256(payload).hexdigest()
+        assert (
+            len(db_session.exec(select(File).where(File.sha256 == digest)).all()) == 1
+        )
+
+    def test_a_chunk_another_tab_records_first_is_a_state_conflict(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        tmp_path,
+        monkeypatch,
+    ) -> None:
+        use_local_storage(tmp_path)
+        payload = content.binary_stl()
+        upload_id = client.post(
+            "/api/v1/artifact-uploads", json=_request(payload), headers=auth_headers
+        ).json()["id"]
+        write_chunk = ApiChunkUploadAdapter.write_chunk
+        other_tab: list[httpx.Response] = []
+
+        def overtaken(adapter, upload, receipt, body):
+            if not other_tab:
+                other_tab.append(httpx.Response(102))
+                other_tab[0] = _put_chunk(client, auth_headers, upload_id, payload)
+            write_chunk(adapter, upload, receipt, body)
+
+        monkeypatch.setattr(ApiChunkUploadAdapter, "write_chunk", overtaken)
+
+        second = _put_chunk(client, auth_headers, upload_id, payload)
+
+        assert other_tab[0].status_code == 200, other_tab[0].text
+        assert second.status_code == 409, second.text
+        assert second.json()["detail"] == "artifact_upload_state_conflict"
+        plan = client.get(
+            f"/api/v1/artifact-uploads/{upload_id}/plan", headers=auth_headers
+        ).json()
+        assert [part["index"] for part in plan["uploaded_parts"]] == [0]
+
     def test_concurrent_duplicate_abort_returns_the_winners_state(
         self,
         client: TestClient,
@@ -1247,7 +1550,7 @@ class TestCommandOwnership:
 
     @pytest.mark.asyncio
     async def test_revoked_token_cannot_publish_received_chunk(
-        self, app, db_session, auth_headers, monkeypatch
+        self, app, db_session, auth_headers
     ):
         from app.modules.identity import auth
 
@@ -1263,7 +1566,11 @@ class TestCommandOwnership:
             upload_id = created.json()["id"]
 
             async def body():
-                monkeypatch.setattr(auth, "ACCESS_BLOCKLIST", {claims["jti"]})
+                from app.db.models import User
+
+                user = db_session.get(User, int(claims["sub"]))
+                auth.invalidate_user_sessions(db_session, user)
+                db_session.commit()
                 yield payload
 
             response = await client.put(

@@ -13,9 +13,9 @@ import json
 from pathlib import Path
 
 EXPECTED = {
-    "_queue.py": "03010fe4bca57616793f2570e12cc05b269c0a23da41becc27b4a5df0be29ba1",
-    "_core.py": "a103f6dcf8f7339f4626db0e67a7a160344f8226d3311d3f9468f943438cba91",
-    "_sys_db.py": "aa6507ab23f00ab6f6f180d62b9b09af7ff2720fef97b578db43bb770b5de96d",
+    "_queue.py": "eb358f6228b75daba736ff14c789ef45c917394d546d6d6d739339f9c5c5fe4b",
+    "_core.py": "5a4f555d77e5c5a738f765452d4489d25dc15cbc8888b9dce10eba8b9b07e64a",
+    "_sys_db.py": "b3b20ffed20f9b55e255579b8412dde302390e58a44cac3380bc6320a1d9fa44",
 }
 
 
@@ -32,7 +32,7 @@ def patch(root: Path) -> None:
             raise ValueError(f"unsupported DBOS source: {name}")
     imports = (
         "from app.runtime.engine.dbos_notifications import ClaimRetry, RECOVERY_SECONDS, signals\n"
-        "PRINTSTASH_NOTIFICATION_PATCH = 3\n"
+        "PRINTSTASH_NOTIFICATION_PATCH = 5\n"
     )
     for name in sources:
         s = sources[name]
@@ -68,15 +68,15 @@ def patch(root: Path) -> None:
     )
     q = replace_once(
         q,
-        "        if stop_event.wait(timeout=polling_interval * random.uniform(0.95, 1.05)):",
-        "        if not notified_sqlite and stop_event.wait(timeout=polling_interval * random.uniform(0.95, 1.05)):",
+        "        wake_event.wait(timeout=polling_interval * random.uniform(0.95, 1.05))\n",
+        "        if not notified_sqlite:\n            wake_event.wait(timeout=polling_interval * random.uniform(0.95, 1.05))\n",
     )
     q = replace_once(
         q,
         "                latest = queue\n",
         "                if notified_sqlite:\n                    retry.failed()\n                    signals.failed(queue.name)\n                    continue\n                latest = queue\n",
     )
-    # 3.5 claims inside a nested dequeue() per shard scope: any failed claim or
+    # DBOS claims inside a nested dequeue() per shard scope: any failed claim or
     # scope lookup marks the poll failed; the outcome is settled once per poll.
     q = replace_once(
         q,
@@ -105,8 +105,13 @@ def patch(root: Path) -> None:
     )
     q = replace_once(
         q,
-        '        except Exception as e:\n            if not stop_event.is_set():\n                dbos.logger.warning(\n                    f"Exception finding work',
-        '        except Exception as e:\n            failed = True\n            if not stop_event.is_set():\n                dbos.logger.warning(\n                    f"Exception finding work',
+        '            except Exception as e:\n                if not stop_event.is_set():\n                    dbos.logger.warning(\n                        f"Exception finding work',
+        '            except Exception as e:\n                failed = True\n                if not stop_event.is_set():\n                    dbos.logger.warning(\n                        f"Exception finding work',
+    )
+    q = replace_once(
+        q,
+        "                latest, scopes = queue, []\n",
+        "                failed = True\n                latest, scopes = queue, []\n",
     )
     q = replace_once(
         q,
@@ -117,8 +122,8 @@ def patch(root: Path) -> None:
     c = sources["_core.py"]
     c = replace_once(
         c,
-        "            if not buckets:\n                del self._m[key]",
-        "            if not buckets:\n                del self._m[key]\n        if bucket is not None:\n            signals.notify(bucket[0])",
+        "        if idle and self.on_idle is not None:",
+        "        if entry._bucket is not None:\n            signals.notify(entry._bucket[0])\n        if idle and self.on_idle is not None:",
     )
     sources["_core.py"] = c
     s = sources["_sys_db.py"]
@@ -169,23 +174,34 @@ def patch(root: Path) -> None:
     s = s[:start] + new + s[end:]
     s = replace_once(
         s,
-        "        if not cancel_children:\n",
-        "            signals.notify_all()\n\n        if not cancel_children:\n",
+        "        _standalone()\n\n    def resume_workflows(",
+        "        _standalone()\n        signals.notify_all()\n\n    def resume_workflows(",
     )
-    marker = "    @db_retry()\n    def set_workflow_delay("
+    # DBOS 3.6 keeps each workflow's existing queue on implicit or bulk resume.
+    # Wake the known queues after the resume transaction commits.
+    marker = "    def _requeue_values("
     s = replace_once(
         s,
         marker,
-        "        signals.notify(queue_name if queue_name is not None else INTERNAL_QUEUE_NAME)\n\n"
-        + marker,
+        "        if queue_name is None:\n"
+        "            signals.notify_all()\n"
+        "        else:\n"
+        "            signals.notify(queue_name)\n\n" + marker,
     )
-    for following in ["update_queue", "upsert_queue"]:
-        marker = "    def " + following + "("
-        s = replace_once(s, marker, "        signals.notify(name)\n\n" + marker)
-    s = replace_once(
-        s,
-        "            return not existed\n",
-        "        signals.notify(name)\n        return not existed\n",
+    marker = "    @db_retry()\n    def update_queue("
+    s = replace_once(s, marker, "        signals.notify(name)\n\n" + marker)
+    marker = "    def upsert_queue("
+    s = replace_once(s, marker, "        signals.notify(name)\n\n" + marker)
+    start = s.index(marker)
+    end = s.index("    def get_latest_application_version(", start)
+    s = (
+        s[:start]
+        + replace_once(
+            s[start:end],
+            "        return _standalone()\n",
+            "        inserted = _standalone()\n        signals.notify(name)\n        return inserted\n",
+        )
+        + s[end:]
     )
     sources["_sys_db.py"] = s
     for name, content in sources.items():
@@ -197,8 +213,8 @@ def patch(root: Path) -> None:
         Path(__file__).resolve().parents[1] / "app/runtime/engine/dbos_notifications.py"
     )
     manifest = {
-        "patch_version": 3,
-        "dbos_version": "3.5.0",
+        "patch_version": 5,
+        "dbos_version": "3.9.0",
         "original_files": EXPECTED,
         "files": {
             name: hashlib.sha256(content.encode()).hexdigest()

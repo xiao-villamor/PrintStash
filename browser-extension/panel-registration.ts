@@ -94,6 +94,10 @@ export async function requestPanelsOnGrant(
   );
 }
 
+export function cancelPanelRequest(intent: Pick<PanelIntentStorage, "remove">, origin: string) {
+  return intent.remove([intentKey(origin)]);
+}
+
 /** Complete a user-requested activation even if Chrome closes the requesting popup. */
 export function marketplacePanelActivation(
   api: PanelRegistrationApi,

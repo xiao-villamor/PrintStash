@@ -69,8 +69,7 @@ test.describe("AI Search", () => {
       await uploadModel(page, name, { mesh: true, gcode: false });
       const href = await modelCard(page, name).getAttribute("href");
       modelId = Number(new URL(href!, page.url()).pathname.split("/").at(-1));
-      // Upload completion precedes the search projection Job. Wait for the
-      // indexed Model before testing the one-shot suggestion request.
+      // Upload completion precedes the search projection Job.
       await expect
         .poll(
           async () => {
@@ -79,6 +78,8 @@ test.describe("AI Search", () => {
             });
             expect(response.ok()).toBe(true);
             const result: SearchResponse = await response.json();
+            expect(result.legs).toEqual(["lexical"]);
+            expect(result.generations).toEqual([]);
             return result.items.some(
               (item) => item.subject_type === "model" && item.subject_id === modelId,
             );
@@ -86,17 +87,10 @@ test.describe("AI Search", () => {
           { timeout: 30_000 },
         )
         .toBe(true);
-      const immediate = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-        return url.pathname === "/api/v1/search" && url.searchParams.get("instant") === "true";
-      });
+      await page.getByRole("link", { name: "Search", exact: true }).click();
       await page.getByRole("searchbox", { name: "Search library" }).fill(name);
-      await expect(
-        page.locator("[data-search-suggestion]").filter({ hasText: name }),
-      ).toBeVisible();
-      const instant = await (await immediate).json();
-      expect(instant.legs).toEqual(["lexical"]);
-      expect(instant.generations).toEqual([]);
+      await expect(page).toHaveURL((url) => url.searchParams.get("q") === name);
+      await expect(modelCard(page, name)).toBeVisible();
       const endpoint = await page.request.post(`${API}/api/v1/config/ai-search/endpoints`, {
         data: {
           base_url: `http://127.0.0.1:${chatPort}/v1`,
@@ -132,9 +126,10 @@ test.describe("AI Search", () => {
       await page.getByRole("button", { name: "Save preferences" }).click();
       expect((await preferencesSaved).ok()).toBe(true);
       await expect(page.getByRole("dialog")).toHaveCount(0);
-      const input = page.getByRole("searchbox");
-      await input.fill(`${name} never printed`);
-      await input.press("Enter");
+      // The chat-only fixture has no semantic index to enable the AI toggle.
+      // Open the submitted-search route to exercise filter parsing and persistence.
+      const submitted = new URLSearchParams({ q: `${name} never printed`, parse: "1" });
+      await page.goto(`/search?${submitted}`);
       const chip = page.getByRole("button", { name: /^Remove Has print history/ });
       await expect(chip).toBeVisible();
       await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
@@ -142,13 +137,17 @@ test.describe("AI Search", () => {
       expect(page.url()).not.toContain("parse=1");
       expect(calls).toBe(1);
       // Dates/durations can also be added explicitly after parsing.
-      await page.getByRole("button", { name: "Print history filters", exact: true }).click();
-      await page.getByRole("spinbutton", { name: "Actual duration < (Seconds)" }).fill("10800");
-      await page.getByRole("button", { name: "Apply filters", exact: true }).click();
+      const searchOptions = page.getByRole("region", { name: "Search options" });
+      await searchOptions.getByRole("button", { name: "Filters", exact: true }).click();
+      const filters = page.getByRole("dialog", { name: "Filters", exact: true });
+      await filters.getByRole("combobox", { name: "Filter", exact: true }).selectOption("history");
+      await filters.getByRole("spinbutton", { name: "Actual duration < (Seconds)" }).fill("10800");
+      await filters.getByRole("button", { name: "Apply filters", exact: true }).click();
       await expect(
         page.getByRole("button", { name: "Remove Actual duration < 3h 0m" }),
       ).toBeVisible();
-      await page.getByRole("button", { name: /^Saved views(?: \d+)?$/ }).click();
+      const savedViews = searchOptions.getByRole("button", { name: /^Saved views(?: \d+)?$/ });
+      await savedViews.click();
       await page.getByRole("button", { name: "Save current view", exact: true }).click();
       await page.getByRole("textbox", { name: "View name" }).fill(name);
       const saved = page.waitForResponse(
@@ -178,8 +177,8 @@ test.describe("AI Search", () => {
       expect(calls).toBe(1);
       // A persisted normalized view restores without another language-model call.
       await page.goto("/search");
-      await page.getByRole("button", { name: /^Saved views(?: \d+)?$/ }).click();
-      await page.getByRole("button", { name, exact: true }).click();
+      await savedViews.click();
+      await page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
       await expect(
         page.getByRole("button", { name: "Remove Actual duration < 3h 0m" }),
       ).toBeVisible();

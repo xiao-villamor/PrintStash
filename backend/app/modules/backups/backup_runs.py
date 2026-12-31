@@ -59,11 +59,11 @@ def begin_run(
     Credential values stay only in the in-memory selection. Retry may use rotated
     credentials, but persisted target configuration and locators never change.
     """
-    from app.modules.backups.backup.targets import _stable_backup_s3_config
+    from app.modules.backups.backup import targets
 
     run_id = uuid.uuid4().hex
     keep_local = local_destination_enabled(trigger)
-    s3_configuration = _stable_backup_s3_config()
+    s3_configuration = targets.s3_configuration()
     local_directory = str(settings.backup_dir)
     local_id = s3_id = None
     connections = []
@@ -349,7 +349,9 @@ def execution_health() -> dict:
     try:
         with get_session_factory().scoped_session() as session:
             latest = session.exec(
-                select(BackupRun).order_by(col(BackupRun.created_at).desc()).limit(1)
+                select(BackupRun)
+                .order_by(col(BackupRun.created_at).desc(), col(BackupRun.id).desc())
+                .limit(1)
             ).first()
             verified = session.exec(
                 select(func.max(BackupDestinationResult.verified_at)).where(

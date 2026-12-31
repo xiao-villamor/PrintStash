@@ -1,5 +1,8 @@
 .printer-explorer {
+  container: explorer / inline-size;
   border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+  overflow: hidden;
   background: var(--card);
   color: var(--card-foreground);
 }
@@ -10,8 +13,12 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 12px 16px;
+  padding: 14px 20px;
   border-bottom: 1px solid var(--border);
+}
+
+.printer-explorer-toolbar:last-child {
+  border-bottom: 0;
 }
 
 .printer-explorer-header {
@@ -35,8 +42,6 @@
 
 .printer-explorer-path svg,
 .printer-explorer-folder svg {
-  width: 14px;
-  height: 14px;
   flex: none;
   color: var(--muted-foreground);
 }
@@ -58,7 +63,7 @@
 }
 
 .printer-explorer-files {
-  grid-template-columns: minmax(160px, 0.65fr) minmax(0, 2.2fr) minmax(236px, 0.92fr);
+  grid-template-columns: clamp(160px, 15%, 224px) minmax(0, 1fr) clamp(320px, 25%, 420px);
 }
 
 .printer-explorer-jobs {
@@ -69,7 +74,7 @@
 .printer-explorer-inspector,
 .printer-explorer-unsupported {
   min-width: 0;
-  padding: 12px 16px;
+  padding: 16px 20px;
 }
 
 .printer-explorer-folders {
@@ -95,10 +100,15 @@
   min-width: 0;
 }
 
+.printer-explorer-folder {
+  border-radius: var(--radius);
+  padding: 7px 8px;
+}
+
 .printer-explorer-folder[aria-current],
 .printer-explorer-table tr[data-selected="true"] {
-  background: var(--accent);
-  color: var(--accent-foreground);
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: var(--foreground);
 }
 
 .printer-explorer-table tr[data-selected="false"]:hover {
@@ -106,6 +116,7 @@
 }
 
 .printer-explorer-table {
+  container: records / inline-size;
   min-width: 0;
   overflow-x: auto;
 }
@@ -119,21 +130,41 @@
 
 .printer-explorer-table th,
 .printer-explorer-table td {
-  padding: 9px 12px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border);
   text-align: start;
 }
 
 .printer-explorer-table th {
-  background: var(--muted);
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
   color: var(--muted-foreground);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .printer-explorer-table th:first-child {
   width: 50%;
+}
+
+.printer-explorer-files .printer-explorer-table th:first-child {
+  width: auto;
+}
+
+.printer-explorer-files .printer-explorer-table th:nth-child(2) {
+  width: 7rem;
+}
+
+.printer-explorer-files .printer-explorer-table th:nth-child(3) {
+  width: 9rem;
+}
+
+.printer-explorer-files .printer-explorer-table th:nth-child(4) {
+  width: 12rem;
+}
+
+.printer-explorer-files .printer-explorer-table td:nth-child(n + 2) {
+  white-space: nowrap;
 }
 
 .printer-explorer-table time,
@@ -147,7 +178,7 @@
   overflow-wrap: anywhere;
   text-align: start;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .printer-explorer-pick:hover {
@@ -168,7 +199,7 @@
   margin-block: 3px 8px;
   overflow-wrap: anywhere;
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .printer-explorer-details {
@@ -186,7 +217,6 @@
 
 .printer-explorer-details dd {
   overflow-wrap: anywhere;
-  text-align: end;
 }
 
 .printer-explorer-actions {
@@ -207,9 +237,17 @@
   border-top: 1px solid var(--border);
 }
 
-@media (max-width: 1050px) {
+.printer-explorer-back {
+  display: none;
+}
+
+@container explorer (max-width: 1050px) {
   .printer-explorer-files {
     grid-template-columns: minmax(120px, 0.55fr) minmax(0, 2.2fr);
+  }
+
+  .printer-explorer-files .printer-explorer-back {
+    display: inline-flex;
   }
 
   .printer-explorer-files .printer-explorer-inspector {
@@ -219,7 +257,7 @@
   }
 }
 
-@media (max-width: 650px) {
+@container explorer (max-width: 800px) {
   .printer-explorer-files,
   .printer-explorer-jobs {
     grid-template-columns: minmax(0, 1fr);
@@ -228,6 +266,10 @@
   .printer-explorer-folders {
     border-inline-end: 0;
     border-bottom: 1px solid var(--border);
+  }
+
+  .printer-explorer-jobs .printer-explorer-back {
+    display: inline-flex;
   }
 
   .printer-explorer-jobs .printer-explorer-inspector {
@@ -241,4 +283,37 @@
   gap: 8px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
+}
+
+/* The name is the selection target. Give it its own line before the metadata
+   when a table shares space with the inspector or fills a phone. */
+@container records (width < 36rem) {
+  .printer-explorer-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .printer-explorer-table tr[data-selected] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .printer-explorer-table tr[data-selected] td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    font-size: 12px;
+    white-space: normal;
+  }
+
+  .printer-explorer-table tr[data-selected] td:first-child {
+    flex-basis: 100%;
+  }
 }

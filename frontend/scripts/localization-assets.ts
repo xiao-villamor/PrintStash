@@ -56,10 +56,8 @@ export function createLocalizationAssets(): Map<string, string> {
     "/locale-shell.js",
     `(() => {
     const catalogs = ${JSON.stringify(shell).replaceAll("<", "\\u003c")};
-    function apply(requested) {
-      let saved = "en";
-      try { saved = localStorage.getItem("printstash.locale") || "en"; } catch {}
-      const locale = Object.hasOwn(catalogs, requested) ? requested : Object.hasOwn(catalogs, saved) ? saved : "en";
+    function apply(locale) {
+      if (!Object.hasOwn(catalogs, locale)) return;
       const catalog = catalogs[locale];
       document.documentElement.lang = locale;
       document.documentElement.dir = catalog.direction;
@@ -72,19 +70,37 @@ export function createLocalizationAssets(): Map<string, string> {
       const manifest = document.querySelector('link[rel="manifest"]');
       if (manifest) manifest.setAttribute("href", "/manifest." + locale + ".webmanifest");
     }
-    apply();
+    let saved = "en";
+    try { saved = localStorage.getItem("printstash.locale") || "en"; } catch {}
+    apply(document.documentElement.dataset.activeLocale ?? (Object.hasOwn(catalogs, saved) ? saved : "en"));
     document.querySelector("[data-offline-retry]")?.addEventListener("click", () => location.reload());
     window.addEventListener("printstash:locale", event => apply(event.detail));
-    window.addEventListener("storage", event => { if (event.key === "printstash.locale" || event.key === null) apply(); });
   })();\n`,
   );
   return assets;
+}
+
+/** Ship a literal English label once when its message is already its key. */
+export function englishCatalogModule(): string {
+  const entries = Object.entries(localeDefinitions.en.messages).map(([key, message]) =>
+    key === message ? key : [key, message],
+  );
+  return `export default Object.fromEntries(${JSON.stringify(entries)}.map(entry =>
+    typeof entry === "string" ? [entry, entry] : entry
+  ));`;
 }
 
 export function localizationAssets(): Plugin {
   const assets = createLocalizationAssets();
   return {
     name: "printstash-localization-assets",
+    transform: {
+      order: "post",
+      filter: { id: /\/src\/locales\/en\.json$/ },
+      handler() {
+        if (this.environment.config.command === "build") return englishCatalogModule();
+      },
+    },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
         const pathname = request.url?.split("?")[0] ?? "";

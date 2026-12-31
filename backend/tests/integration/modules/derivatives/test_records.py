@@ -30,11 +30,14 @@ from app.db.models import (
 )
 from app.modules.derivatives import records
 from app.modules.derivatives.kinds import (
+    GROUPS,
     THREE_MF_VIEWER_STL_RECIPE,
     group,
     recipes_for,
+    subject_key,
 )
-from app.modules.derivatives.source import DerivativeSource, subject_key
+from app.modules.derivatives.source import DerivativeSource
+from app.modules.work.contracts import JobExecution
 from tests.factories import build_derivative
 
 
@@ -245,6 +248,45 @@ class TestBegin:
             None,
             None,
         )
+
+
+class TestBeginGroup:
+    @pytest.mark.parametrize("producer", GROUPS, ids=lambda g: g.definition.value)
+    def test_a_rerun_claims_what_a_dead_execution_left_running(
+        self, db_session: Session, mesh, make_derivative, make_job, producer
+    ) -> None:
+        recipes = producer.recipes_for(mesh.file_type)
+        for kind, recipe in recipes.items():
+            make_derivative(
+                mesh, kind, state=DerivativeState.RUNNING, recipe_version=recipe
+            )
+        job = make_job(kind=producer.definition, subject=f"file/{mesh.id}", attempts=2)
+
+        attempts = records.begin_group(
+            db_session,
+            mesh,
+            producer.definition,
+            now=utcnow(),
+            execution=JobExecution(job.id, job.attempts, job.execution_epoch),
+        )
+
+        assert attempts.keys() == recipes.keys()
+
+    def test_a_repair_outside_a_job_leaves_running_outputs_to_their_job(
+        self, db_session: Session, mesh, make_derivative
+    ) -> None:
+        for kind in recipes_for(mesh):
+            make_derivative(mesh, kind, state=DerivativeState.RUNNING)
+
+        attempts = records.begin_group(
+            db_session,
+            mesh,
+            JobKind.DERIVATIVES_MESH,
+            now=utcnow(),
+            execution=None,
+        )
+
+        assert attempts == {}
 
 
 class TestOutcomes:
@@ -600,6 +642,28 @@ class TestRead:
 
 
 class TestClaim:
+    def test_claim_returns_the_current_row_in_one_statement(self, db_session, mesh):
+        from tests._statements import StatementLog
+
+        kind = DerivativeKind.THUMBNAIL
+        row = records.begin(
+            db_session, mesh, kind, recipes_for(mesh)[kind], now=utcnow()
+        )
+        attempt = records.attempt(db_session, mesh, row)
+        db_session.commit()
+        # A long-lived session can still have an older version of this row.
+        assert row.attempts == 1
+        with Session(db_session.get_bind()) as other:
+            fresh = other.get(ArtifactDerivative, row.id)
+            fresh.attempts = 2
+            other.commit()
+
+        with StatementLog().recording() as sql:
+            _, claimed = records.claim_running(db_session, attempt)
+
+        assert claimed.attempts == 2
+        assert len([s for s in sql.statements if "artifact_derivatives" in s.sql]) == 1
+
     def test_rejects_a_replaced_attempt(self, db_session, mesh):
         recipe = recipes_for(mesh)[DerivativeKind.THUMBNAIL]
         first = records.begin(
@@ -1141,6 +1205,8 @@ class TestRegenerations:
         make_derivative_group_regeneration,
         later: str,
     ) -> None:
+        from tests._statements import StatementLog
+
         earlier, newer = utcnow() - timedelta(hours=2), utcnow() - timedelta(hours=1)
         make_derivative_regeneration(
             DerivativeKind.THUMBNAIL,
@@ -1152,6 +1218,10 @@ class TestRegenerations:
             requested_at=newer if later == "group" else earlier,
         )
 
-        assert records.regenerations(
-            db_session, definitions=[JobKind.DERIVATIVES_MESH]
-        ) == {DerivativeKind.THUMBNAIL: newer}
+        with StatementLog().recording() as sql:
+            requests = records.regenerations(
+                db_session, definitions=[JobKind.DERIVATIVES_MESH]
+            )
+
+        assert requests == {DerivativeKind.THUMBNAIL: newer}
+        assert sql.count == 1

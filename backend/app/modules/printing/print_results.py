@@ -7,17 +7,32 @@ revision to ``known_good`` after a successful print.
 
 from __future__ import annotations
 
-from sqlmodel import Session, select
+from collections.abc import Collection
+from dataclasses import dataclass
+from math import isfinite
+
+from printstash_core.filament import total_slicer_grams
+from sqlmodel import Session, col, select
 
 import app.modules.printing.costing as models_costing
 from app.core.logging import get_logger
 from app.db.models import (
+    AutomaticPromotion,
     FilamentProfile,
     File,
     FileRevisionStatus,
     Metadata,
     PrintJob,
+    PrintJobState,
 )
+from app.db.scopes import live
+from app.db.transactions import begin_write
+from app.modules.analytics.print_facts import print_outcome
+from app.modules.media.sliced_gcode import plate_requirements
+from app.modules.printing import filament as filament_svc
+from app.modules.printing.sent_files import is_print
+from app.modules.work import events
+from app.schemas.plates import GcodePlateMetadata
 
 logger = get_logger(__name__)
 
@@ -29,7 +44,7 @@ def material_type_for_file(session: Session, file_id: int) -> str | None:
 
 
 def resolve_completion_cost(
-    session: Session, job: PrintJob
+    session: Session, job: PrintJob, *, reported_slicer_g: float | None = None
 ) -> tuple[float | None, float | None]:
     """Effective filament grams and frozen cost for a job reaching COMPLETED.
 
@@ -40,15 +55,40 @@ def resolve_completion_cost(
     change to a filament profile's price does not revise it.
     """
 
-    md = session.exec(select(Metadata).where(Metadata.file_id == job.file_id)).first()
+    md = models_costing.job_metadata(session, job)
+    if (
+        job.filament_used_g is None
+        and job.plate_index is not None
+        and isinstance(md, GcodePlateMetadata)
+        and md.filament_weight_g is None
+    ):
+        _, tools = plate_requirements(session, job.file_id, job.plate_index)
+        plate_grams = total_slicer_grams(tool.used_g for tool in tools)
+        if plate_grams is not None:
+            reported_slicer_g = plate_grams
+    return completion_cost(
+        job,
+        md,
+        models_costing.cost_profiles(session),
+        reported_slicer_g=reported_slicer_g,
+    )
+
+
+def completion_cost(
+    job: PrintJob,
+    md: Metadata | GcodePlateMetadata | None,
+    profiles: list[FilamentProfile],
+    *,
+    reported_slicer_g: float | None = None,
+) -> tuple[float | None, float | None]:
+    """Freeze cost using the Metadata and catalog read for this transaction."""
     if job.filament_used_g is not None:
         grams = job.filament_used_g
-    elif md is not None:
+    elif md is not None and md.filament_weight_g is not None:
         grams = md.filament_weight_g
     else:
-        grams = None
+        grams = reported_slicer_g
 
-    profiles = models_costing.cost_profiles(session)
     cost = models_costing.filament_cost_for_job(
         profiles, md, grams, job.spool_filament_id
     )
@@ -74,96 +114,123 @@ def linked_profile_for_spool(
     ).first()
 
 
-def mark_known_good_if_eligible(session: Session, file_id: int) -> bool:
-    """Promote a revision to known_good after a successful print.
+@dataclass(frozen=True)
+class FilamentMassBasis:
+    diameter_mm: float
+    density_g_cm3: float
 
-    Only promotes when the status is unset or ``needs_test`` — a human's
-    ``failed``/``archived`` verdict is never overridden. Returns True if it
-    changed the status. The caller is responsible for the feature toggle.
-    """
-    f = session.get(File, file_id)
-    if f is None or f.deleted_at is not None:
-        return False
-    if f.revision_status in (None, FileRevisionStatus.NEEDS_TEST):
-        f.revision_status = FileRevisionStatus.KNOWN_GOOD
-        session.add(f)
-        session.commit()
-        logger.info("auto-marked file %s known_good after successful print", file_id)
-        return True
-    return False
+    def __post_init__(self) -> None:
+        if not (
+            isfinite(self.diameter_mm)
+            and self.diameter_mm > 0
+            and isfinite(self.density_g_cm3)
+            and self.density_g_cm3 > 0
+        ):
+            raise ValueError("invalid_filament_mass_basis")
 
-
-def record_spool_usage(session: Session, job: PrintJob) -> bool:
-    """Write a measured print's consumption back to its Spoolman spool.
-
-    No-ops (returns False) unless every precondition holds: Spoolman enabled,
-    write-back enabled, a spool was selected on the job, and the print reported
-    measured grams. Moonraker-measured prints only — Bambu reports no live
-    consumption, so ``filament_used_g`` is None and this returns early.
-
-    Decrement happens server-side in Spoolman. A Spoolman outage is logged and
-    swallowed — the print is already recorded and must never be blocked. The
-    caller invokes this once per job (on the finishing tick), so the spool is
-    never decremented twice for the *same* print.
-
-    Double-count guard: before writing, this checks Spoolman's active spool. A
-    non-null value means Moonraker's native hook is already decrementing it, so
-    PrintStash skips its own write — unless ``spoolman_write_force`` is set (the
-    operator has disabled Moonraker's decrement and wants PrintStash to own it).
-    This runs at write time, so it protects users who never opened the settings
-    card and the warning there.
-    """
-    # Imported here to avoid importing the service layer at module load (keeps
-    # print_results dependency-light and dodges any import cycle).
-    from app.modules.administration import runtime_config
-    from app.modules.printing.spoolman import (
-        SpoolmanError,
-        active_spool_sync,
-        use_spool_weight_sync,
-    )
-
-    if job.spool_id is None or not job.filament_used_g:
-        return False
-    if not runtime_config.spoolman_enabled(session):
-        return False
-    if not runtime_config.spoolman_write_enabled(session):
-        return False
-    config = runtime_config.spoolman_config(session)
-    base_url = config.get("base_url")
-    if not base_url:
-        return False
-    # Skip if Moonraker's native Spoolman hook is already counting the active
-    # spool, to avoid double-counting. ``active_spool_sync`` never raises; a
-    # None (unset or unreachable) means "no native hook" and the write proceeds.
-    if not runtime_config.spoolman_write_force(session):
-        if active_spool_sync(base_url, config.get("api_key")) is not None:
-            logger.info(
-                "skipping Spoolman write-back for job %s: native hook is "
-                "decrementing the active spool (enable write-force to override)",
-                job.id,
-            )
-            return False
-    try:
-        use_spool_weight_sync(
-            base_url, config.get("api_key"), job.spool_id, float(job.filament_used_g)
+    def grams(self, used_mm: float) -> float | None:
+        if not isfinite(used_mm) or used_mm < 0:
+            return None
+        if used_mm == 0:
+            return 0.0
+        grams = filament_svc.mm_to_grams(
+            used_mm, diameter_mm=self.diameter_mm, density_g_cm3=self.density_g_cm3
         )
-    except SpoolmanError as exc:
-        logger.warning(
-            "Spoolman consumption write-back failed for job %s (spool %s): %s",
-            job.id,
-            job.spool_id,
-            exc,
-        )
+        return grams if grams is not None and isfinite(grams) else None
+
+
+def filament_mass_basis(session: Session, job: PrintJob) -> FilamentMassBasis | None:
+    profile = linked_profile_for_spool(session, job.spool_filament_id)
+    diameter = (
+        profile.diameter_mm if profile else None
+    ) or filament_svc.DEFAULT_DIAMETER_MM
+    density = profile.density_g_cm3 if profile else None
+    if density is None or density <= 0:
+        density = filament_svc.density_for(material_type_for_file(session, job.file_id))
+    if not isfinite(diameter) or diameter <= 0 or not isfinite(density):
+        return None
+    return FilamentMassBasis(diameter, density)
+
+
+def promote_if_eligible(file: File) -> bool:
+    if file.deleted_at is not None or file.revision_status not in (
+        None,
+        FileRevisionStatus.NEEDS_TEST,
+    ):
         return False
-    except Exception:  # never let a Spoolman hiccup escape into the print path
-        logger.exception(
-            "unexpected error writing consumption to Spoolman for job %s", job.id
-        )
-        return False
-    logger.info(
-        "decremented Spoolman spool %s by %.2fg for job %s",
-        job.spool_id,
-        job.filament_used_g,
-        job.id,
-    )
+    file.revision_status = FileRevisionStatus.KNOWN_GOOD
     return True
+
+
+def promote(session: Session, file_ids: Collection[int]) -> dict[int, int]:
+    """Promote eligible revisions in the caller's transaction: File to Model."""
+    promoted: dict[int, int] = {}
+    files = session.exec(
+        select(File)
+        .where(col(File.id).in_(file_ids))
+        .order_by(col(File.id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    for file in files:
+        previous = file.revision_status
+        if file.id is None or not promote_if_eligible(file):
+            continue
+        session.merge(AutomaticPromotion(file_id=file.id, previous_status=previous))
+        promoted[file.id] = file.model_id
+    return promoted
+
+
+def withdraw_promotion(session: Session, file_id: int) -> bool:
+    """Take back an automatic ``known_good`` that no good print supports.
+
+    A status a person chose has no automatic promotion and stays.
+    """
+    promotion = session.get(AutomaticPromotion, file_id)
+    file = session.exec(
+        select(File)
+        .where(File.id == file_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
+    if promotion is None or file.revision_status is not FileRevisionStatus.KNOWN_GOOD:
+        return False
+    supported = session.exec(
+        select(PrintJob.id)
+        .where(
+            PrintJob.file_id == file_id,
+            live(PrintJob),
+            print_outcome() == PrintJobState.COMPLETED,
+            is_print(),
+        )
+        .limit(1)
+    ).first()
+    if supported is not None:
+        return False
+    file.revision_status = promotion.previous_status
+    session.delete(promotion)
+    return True
+
+
+def mark_known_good(session: Session, file_ids: Collection[int]) -> set[int]:
+    """Promote revisions to known_good after successful prints; return the changed.
+
+    Only promotes when the status is unset or ``needs_test``: a human's
+    ``failed``/``archived`` verdict is never overridden. Commits, then tells the
+    open pages of each Model. The caller is responsible for the feature toggle.
+    """
+    begin_write(session, immediate=True)
+    promoted = promote(session, file_ids)
+    session.commit()
+    for model_id in sorted(set(promoted.values())):
+        events.model_changed(model_id)
+    if promoted:
+        logger.info(
+            "auto-marked files %s known_good after a successful print", sorted(promoted)
+        )
+    return set(promoted)
+
+
+def mark_known_good_if_eligible(session: Session, file_id: int) -> bool:
+    """Promote one revision by the rule of :func:`mark_known_good`."""
+    return bool(mark_known_good(session, {file_id}))

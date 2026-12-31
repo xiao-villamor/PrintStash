@@ -9,7 +9,17 @@ import zipfile
 
 import pytest
 
-from app.modules.media.three_mf_profile import ProfileError, read_profile
+from app.modules.media.three_mf_profile import (
+    MAX_MODEL_HEAD_BYTES,
+    OtherSlicer,
+    ProfileError,
+    ProjectSlicer,
+    read_profile,
+    read_slicer,
+    read_slicer_identity,
+)
+from tests.fixtures.three_mf_projects import build_orca_project
+from tests.paths import FIXTURES_DIR
 
 
 def package(tmp_path, settings=None, *, raw=None, slices=None, duplicate=False):
@@ -83,6 +93,27 @@ class TestReadProfile:
     def test_rejects_duplicate_members(self, tmp_path):
         with pytest.raises(ProfileError, match="project_profile_malformed"):
             read_profile(package(tmp_path, {}, duplicate=True))
+
+    def test_rejects_parts_whose_names_differ_only_in_case(self, tmp_path):
+        path = package(tmp_path, {"layer_height": "0.2"})
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr("metadata/Project_Settings.config", "{}")
+
+        with pytest.raises(ProfileError, match="project_profile_malformed"):
+            read_profile(path)
+
+    def test_reads_a_project_whose_attached_pictures_differ_only_in_case(
+        self, tmp_path
+    ):
+        path = package(tmp_path, {"layer_height": "0.2"})
+        with zipfile.ZipFile(path, "a") as archive:
+            archive.writestr("Auxiliaries/Profile Pictures/X2D.webp", b"front")
+            archive.writestr("Auxiliaries/Profile Pictures/x2d.webp", b"back")
+
+        result = read_profile(path)
+
+        assert result is not None
+        assert result.layer_height_mm == 0.2
 
     def test_rejects_duplicate_json_keys(self, tmp_path):
         with pytest.raises(ProfileError, match="project_profile_malformed"):
@@ -237,3 +268,295 @@ class TestReadProfile:
         path.write_bytes(b"invalid")
         with pytest.raises(ProfileError, match="project_profile_malformed"):
             read_profile(path)
+
+
+def saved_by(
+    tmp_path, model: str | bytes, *, root: str = "3D/3dmodel.model", settings=None
+):
+    """A package whose root part is ``model``, read for the slicer that saved it."""
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(root, model)
+        if settings is not None:
+            archive.writestr("Metadata/project_settings.config", json.dumps(settings))
+    path = tmp_path / "project.3mf"
+    path.write_bytes(output.getvalue())
+    return read_slicer(path)
+
+
+def model_naming(*applications: str, after: str = "") -> str:
+    metadata = "".join(
+        f'<metadata name="Application">{application}</metadata>'
+        for application in applications
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter">'
+        f"{metadata}<resources/>{after}</model>"
+    )
+
+
+class TestReadSlicer:
+    def test_padded_orca_alias_with_duplicate_version_tags(self, tmp_path):
+        model = model_naming("BambuStudio-02.06.00.51").replace(
+            "<resources/>",
+            '<metadata name="OrcaSlicer">2.4.0</metadata>' * 2 + "<resources/>",
+        )
+        assert (
+            saved_by(tmp_path, model, settings={"skin_infill_line_width": "110%"})
+            is ProjectSlicer.ORCA_SLICER
+        )
+
+    @pytest.mark.parametrize(
+        ("application", "tags", "settings"),
+        [
+            ("BambuStudio-02.09.02.65", ("2.5.3",), {}),
+            (
+                "BambuStudio-02.06.00.51",
+                ("2.4.0",),
+                {"ensure_vertical_shell_thickness": "enabled"},
+            ),
+            ("BambuStudio-02.06.00.51", ("2.4.0", "2.5.3"), {}),
+            ("BambuStudio-02.09.02.65", (), {"skin_infill_line_width": "110%"}),
+            ("OrcaSlicer-2.3.0", (), {"ensure_vertical_shell_thickness": "enabled"}),
+        ],
+    )
+    def test_refuses_conflicting_tags_or_dialect(
+        self, tmp_path, application, tags, settings
+    ):
+        metadata = "".join(
+            f'<metadata name="OrcaSlicer">{version}</metadata>' for version in tags
+        )
+        model = model_naming(application).replace(
+            "<resources/>", metadata + "<resources/>"
+        )
+        with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
+            saved_by(tmp_path, model, settings=settings)
+
+    @pytest.mark.parametrize(
+        ("application", "slicer"),
+        [
+            ("BambuStudio-02.09.02.62", ProjectSlicer.BAMBU_STUDIO),
+            ("OrcaSlicer-2.3.0", ProjectSlicer.ORCA_SLICER),
+            ("BambuStudio-2.3.2", ProjectSlicer.ORCA_SLICER),
+            ("OrcaSlicer", ProjectSlicer.ORCA_SLICER),
+        ],
+    )
+    def test_names_the_slicer_that_saved_the_project(
+        self, tmp_path, application, slicer
+    ):
+        assert saved_by(tmp_path, model_naming(application)) is slicer
+
+    @pytest.mark.parametrize(
+        "application",
+        ["PrusaSlicer-2.8.1", "Cura-5.0", "orcaslicer-2.3.0", "BambuStudioX-1", ""],
+    )
+    def test_names_no_slicer_it_cannot_convert(self, tmp_path, application):
+        assert saved_by(tmp_path, model_naming(application)) is None
+
+    @pytest.mark.parametrize(
+        ("application", "family", "version"),
+        [
+            ("PrusaSlicer-2.9.8", OtherSlicer.PRUSA_SLICER, "2.9.8"),
+            ("Creality_Print V7.3.3", OtherSlicer.CREALITY_PRINT, "7.3.3"),
+            ("Cura_SteamEngine 5.14.1", OtherSlicer.CURA, "5.14.1"),
+        ],
+    )
+    def test_identifies_other_slicers_without_offering_conversion(
+        self, tmp_path, application, family, version
+    ):
+        assert saved_by(tmp_path, model_naming(application)) is None
+        identity = read_slicer_identity(tmp_path / "project.3mf")
+        assert identity is not None
+        assert (identity.family, identity.version) == (family, version)
+
+    def test_names_no_slicer_without_an_application(self, tmp_path):
+        assert saved_by(tmp_path, model_naming()) is None
+
+    def test_refuses_when_two_applications_disagree(self, tmp_path):
+        model = model_naming("OrcaSlicer-2.3.0", "BambuStudio-02.09.02.62")
+
+        with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
+            saved_by(tmp_path, model)
+
+    def test_ignores_metadata_after_the_resources(self, tmp_path):
+        model = model_naming(
+            after='<metadata name="Application">OrcaSlicer-2.3.0</metadata>'
+        )
+
+        assert saved_by(tmp_path, model) is None
+
+    def test_reads_the_root_the_package_relationship_names(self, tmp_path):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr(
+                "_rels/.rels",
+                '<Relationships><Relationship Id="r" Target="/3D/main.model" '
+                'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+                "</Relationships>",
+            )
+            archive.writestr("3D/main.model", model_naming("OrcaSlicer-2.3.0"))
+            archive.writestr("3D/3dmodel.model", model_naming("BambuStudio-01"))
+        path = tmp_path / "project.3mf"
+        path.write_bytes(output.getvalue())
+
+        assert read_slicer(path) is ProjectSlicer.ORCA_SLICER
+
+    def test_names_no_slicer_without_a_model_part(self, tmp_path):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("Metadata/project_settings.config", "{}")
+        path = tmp_path / "project.3mf"
+        path.write_bytes(output.getvalue())
+
+        assert read_slicer(path) is None
+
+    def test_refuses_a_document_type_declaration(self, tmp_path):
+        model = '<!DOCTYPE model [<!ENTITY a "b">]>' + model_naming("OrcaSlicer-2")
+
+        with pytest.raises(ProfileError):
+            saved_by(tmp_path, model)
+
+    def test_refuses_an_archive_that_is_not_a_zip(self, tmp_path):
+        path = tmp_path / "project.3mf"
+        path.write_bytes(b"not a zip")
+
+        with pytest.raises(ProfileError):
+            read_slicer(path)
+
+    def test_a_profile_names_the_slicer(self, tmp_path):
+        path = tmp_path / "project.3mf"
+        path.write_bytes(build_orca_project())
+
+        profile = read_profile(path)
+
+        assert profile is not None
+        assert profile.slicer is ProjectSlicer.ORCA_SLICER
+        assert read_slicer_identity(path).version == profile.slicer_version == "2.3.0"
+
+
+class TestSlicerCorpus:
+    @pytest.mark.parametrize(
+        ("name", "family", "version"),
+        [
+            ("orca-2.3.0", ProjectSlicer.ORCA_SLICER, "2.3.0"),
+            ("orca-2.3.2", ProjectSlicer.ORCA_SLICER, "2.3.2"),
+            ("orca-2.4.0", ProjectSlicer.ORCA_SLICER, "2.4.0"),
+            ("orca-2.5.3", ProjectSlicer.ORCA_SLICER, "2.5.3"),
+            ("bambu-02.09.02.65", ProjectSlicer.BAMBU_STUDIO, "02.09.02.65"),
+            ("bambu-resaved-by-orca", ProjectSlicer.ORCA_SLICER, "2.5.3"),
+        ],
+    )
+    def test_identifies_the_actual_slicer_that_saved_the_project(
+        self, name, family, version
+    ):
+        source = FIXTURES_DIR / "project-conversion" / f"{name}.3mf"
+        identity = read_slicer_identity(source)
+        assert identity is not None
+        assert (identity.family, identity.version) == (family, version)
+        profile = read_profile(source)
+        assert profile is not None
+        assert (profile.slicer, profile.slicer_version) == (family, version)
+
+    def test_refuses_a_bambu_resave_with_a_stale_orca_tag(self):
+        source = FIXTURES_DIR / "project-conversion" / "orca-resaved-by-bambu.3mf"
+        with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
+            read_slicer(source)
+
+
+def tagged(application: str | None, *orca: str) -> str:
+    """A root part naming ``application`` with the given OrcaSlicer version tags."""
+    tags = "".join(
+        f'<metadata name="OrcaSlicer">{version}</metadata>' for version in orca
+    )
+    applications = () if application is None else (application,)
+    return model_naming(*applications).replace("<resources/>", tags + "<resources/>")
+
+
+class TestSlicerAmbiguity:
+    @pytest.mark.parametrize(
+        ("model", "settings"),
+        [
+            (tagged(None, "2.3.0"), None),
+            (tagged("PrusaSlicer-2.9.8", "2.3.0"), None),
+            (tagged("Cura", "2.3.0"), None),
+            (tagged("OrcaSlicer-abc"), None),
+            (tagged("OrcaSlicer-2.3.0", "2.4.0"), None),
+            (tagged("BambuStudio-02.06.00.51", "abc"), None),
+            (tagged("Unknown-1.0", "2.3.0"), None),
+            (tagged("BambuStudio-02.09.02.62"), {"version": "02.09.02.61"}),
+            (model_naming("é"), None),
+            (
+                '<model><metadata name="Application">OrcaSlicer<b/></metadata>'
+                "<resources/></model>",
+                None,
+            ),
+        ],
+        ids=[
+            "orca-tag-without-application",
+            "other-slicer-with-orca-tag",
+            "cura-with-orca-tag",
+            "invalid-orca-version",
+            "orca-tag-disagrees",
+            "invalid-orca-tag-on-bambu",
+            "unknown-application-with-orca-tag",
+            "bambu-settings-version-disagrees",
+            "non-ascii-application",
+            "nested-application",
+        ],
+    )
+    def test_refuses_contradicting_identity(self, tmp_path, model, settings):
+        with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
+            saved_by(tmp_path, model, settings=settings)
+
+    def test_identifies_cura_by_its_bare_name(self, tmp_path):
+        saved_by(tmp_path, model_naming("Cura"))
+
+        identity = read_slicer_identity(tmp_path / "project.3mf")
+
+        assert identity is not None
+        assert (identity.family, identity.version) == (OtherSlicer.CURA, None)
+
+    def test_names_no_slicer_for_another_root_element(self, tmp_path):
+        assert (
+            saved_by(
+                tmp_path,
+                '<package><metadata name="Application">OrcaSlicer</metadata></package>',
+            )
+            is None
+        )
+
+    def test_reads_a_root_part_without_resources(self, tmp_path):
+        model = (
+            '<model><metadata name="Application">OrcaSlicer-2.3.0</metadata></model>'
+        )
+
+        assert saved_by(tmp_path, model) is ProjectSlicer.ORCA_SLICER
+
+    def test_ignores_metadata_nested_below_the_root(self, tmp_path):
+        model = (
+            '<model><build><metadata name="Application">OrcaSlicer-2.3.0</metadata>'
+            "</build><resources/></model>"
+        )
+
+        assert saved_by(tmp_path, model) is None
+
+    def test_reads_the_slicer_behind_a_long_description(self, tmp_path):
+        model = model_naming("BambuStudio-02.04.00.70").replace(
+            "<resources/>",
+            f'<metadata name="Description">{"&lt;p&gt;" * 40_000}</metadata><resources/>',
+        )
+
+        assert saved_by(tmp_path, model) is ProjectSlicer.BAMBU_STUDIO
+
+    def test_refuses_metadata_beyond_the_header_limit(self, tmp_path):
+        model = model_naming("BambuStudio-02.04.00.70").replace(
+            "<resources/>",
+            f'<metadata name="Description">{"x" * MAX_MODEL_HEAD_BYTES}</metadata>',
+        )
+
+        with pytest.raises(ProfileError, match="slicer_identity_ambiguous"):
+            saved_by(tmp_path, model)
+
+    def test_refuses_malformed_markup(self, tmp_path):
+        with pytest.raises(ProfileError, match="malformed"):
+            saved_by(tmp_path, "<model><a></b></model>")

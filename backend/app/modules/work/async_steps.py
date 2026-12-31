@@ -12,7 +12,8 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Coroutine
-from typing import Any, TypeVar
+from concurrent.futures import Future
+from typing import Any, Never, TypeVar
 
 _T = TypeVar("_T")
 _lock = threading.Lock()
@@ -40,10 +41,18 @@ def _ensure_loop() -> asyncio.AbstractEventLoop:
         return loop
 
 
+def start_async(coroutine: Coroutine[object, Never, _T]) -> Future[_T]:
+    """Run ``coroutine`` on the job loop while the step keeps its own thread.
+
+    For a step that stores partial results as they arrive. It must wait for the
+    future, or cancel it, before it returns.
+    """
+    return asyncio.run_coroutine_threadsafe(coroutine, _ensure_loop())
+
+
 def run_async(coroutine: Coroutine[Any, Any, _T]) -> _T:
     """Run ``coroutine`` on the job loop and wait for its result."""
-    loop = _ensure_loop()
-    return asyncio.run_coroutine_threadsafe(coroutine, loop).result()
+    return start_async(coroutine).result()
 
 
 def stop() -> None:

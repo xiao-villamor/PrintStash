@@ -6,13 +6,15 @@ from dataclasses import dataclass
 
 from printstash_core.inference import EmbeddingSpace as Space
 from printstash_core.search.passages import SubjectType
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
+from sqlmodel.sql.expression import SelectOfScalar
 
 from app.db.models import PassageVector, SearchPassage, User
 from app.modules.identity.rbac import accessible_collection_ids
 from app.modules.search import structured
 from app.modules.search.access import visible_passage_clause
 from app.modules.search.text_inputs import TextRecipe
+from app.schemas.models import ModelFilters
 
 
 @dataclass(frozen=True)
@@ -57,13 +59,13 @@ def allowed_vectors(
     user: User,
     leg: SemanticLeg,
     types: tuple[SubjectType, ...],
-    filters=None,
-):
+    filters: ModelFilters | None = None,
+) -> SelectOfScalar[int]:
     recipe = TextRecipe.for_space(leg.space)
     return structured.vectors(
         (
             select(PassageVector.id)
-            .join(SearchPassage, SearchPassage.id == PassageVector.passage_id)
+            .join(SearchPassage, col(SearchPassage.id) == col(PassageVector.passage_id))
             .where(
                 PassageVector.generation_id == leg.generation_id,
                 PassageVector.unit_kind == "passage",
@@ -72,7 +74,7 @@ def allowed_vectors(
                 PassageVector.subject_id == SearchPassage.subject_id,
                 SearchPassage.recipe_version == recipe.passage_version,
                 visible_passage_clause(session, user),
-                SearchPassage.subject_type.in_([kind.value for kind in types]),
+                col(SearchPassage.subject_type).in_([kind.value for kind in types]),
             )
         ),
         session,

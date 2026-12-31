@@ -1,19 +1,34 @@
 ---
 name: ui-capture
-description: Capture and audit PrintStash UI in a real browser so visual bugs are caught before the user sees them — frame-by-frame motion (pane toggle, card reflow, skeleton → content, folder navigation) and rest invariants (clipped cards, grids wider than their box, pop-ins, media flashes). Use after every UI or motion edit, before reporting a UI change, and whenever the user sends a screenshot of a visual bug.
+description: Capture a PrintStash screen or audit its motion in a real browser with one command, so visual bugs are caught before the user sees them — screenshots per step with console errors, frame-by-frame motion (pane toggle, card reflow, skeleton → content, folder navigation) and rest invariants (clipped cards, grids wider than their box, pop-ins, media flashes). Use after every UI or motion edit, before reporting a UI change, and whenever the user sends a screenshot of a visual bug.
 ---
 
 # UI capture and motion audit
 
-A screenshot taken after a fixed `waitForTimeout` proves almost nothing: it
-misses everything that happens between frames (teleports, pop-ins, a second
-reflow at rest, thumbnails that blank and refill) and it is often taken from a
-stale page. Use the audit tool; read its findings; then look at the frames.
+Two commands in `frontend/` cover browser evidence. When a step, a check or a
+reading is missing, add it to the command and its tests: a script written beside
+it is lost with the task.
 
-## The tool
+## Look at a screen: `pnpm capture`
 
 ```bash
-cd frontend
+PRINTSTASH_USER=… PRINTSTASH_PASSWORD=… pnpm capture http://localhost:3470/printers \
+  "click:button Add printer" "fill:Name=Voron" "press:Escape" --out ../reports/captures/<label>
+```
+
+It opens a fresh page at 1920×1080 with the sidebar collapsed, waits until
+nothing loads or moves, and leaves a PNG per step beside `report.json`. Each step
+lists what went wrong in it: console and page errors, failed or 4xx/5xx
+requests, `clipped-at-rest` and `grid-overflow`. Exit 1 means at least one. Look
+at every PNG for cut or crowded controls; the command cannot judge those.
+`pnpm capture` without arguments prints the steps and options.
+
+## Audit motion: `motion-audit.mjs`
+
+A still screenshot misses what happens between frames: teleports, pop-ins, a
+second reflow at rest, thumbnails that blank and refill.
+
+```bash
 PRINTSTASH_USER=… PRINTSTASH_PASSWORD=… node scripts/motion-audit/motion-audit.mjs \
   --base http://localhost:3470 --out ../.motion-audit/<label> \
   --scenario rest,sidebar-close,sidebar-open,load,folder \
@@ -87,20 +102,17 @@ Use the MCP window to look; use the scripts to measure and to click.
 3. **Fresh pages only.** HMR keeps component state (geometry, caches) from
    earlier code; the tool opens a new page per scenario. When looking manually,
    reload after every edit. Never swap built files under a running server.
-4. **Wait for a condition, not a timeout.** Settle on data (cards outside the
-   placeholder, no `/models/browse` in flight) and then record a tail; the
-   tool does this. A bug that appears 500 ms after "ready" is still a bug.
-5. **Read the frames at each finding's timestamp.** Open the `frames/` JPGs
+4. **Read the frames at each finding's timestamp.** Open the `frames/` JPGs
    closest to the finding, plus the first and last frame. Screencast
    timestamps are approximate; the trace (`report.json`) is per frame and
    authoritative.
-6. **Timing on a production build.** Dev React inflates long frames 3–5×.
+5. **Timing on a production build.** Dev React inflates long frames 3–5×.
    Judge visuals on the dev server; judge `long-frame`/`dropped-frames` on
    `vite build` + `vite preview` with the same backend. Publish it on the
    URL the user already uses (the session lives in per-origin storage, so a
    new port shows them the sign-in page), confirm that URL serves the new
    `assets/index-*.js`, and check it signed in before reporting.
-7. **Report with numbers.** Before/after table per scenario: findings by kind,
+6. **Report with numbers.** Before/after table per scenario: findings by kind,
    motion settled ms, p95 frame ms. List what remains, by finding.
 
 ## Iterate on the design in Playwright
@@ -147,17 +159,15 @@ find. Keep captures and observations in the task's private `reports/` folder.
 
 ## Rest checks that must always pass
 
-At 1920×1080 (the user's real resolution) on the views below, `rest` has zero
-`clipped-at-rest` and zero `grid-overflow`:
+At 1920×1080 the `rest` scenario has zero `clipped-at-rest` and zero
+`grid-overflow` on four kinds of view in the library you test with: a folder that
+mixes collections and Models, a folder of collections only, a leaf folder, and a
+folder whose Models fill one row.
 
-- mixed: `/?c=printstash-data%2Fprintstash-data&type=all&sort=date-desc&cid=2`
-- folder with collections: `/?type=all&sort=date-desc&c=printstash-data%2Fprintstash-data%2Forganization&cid=8`
-- leaf: `/?c=printstash-data%2Fprintstash-data%2Forganization%2Fgridfinity%2Fmodern-case%2F4x4x6&type=all&sort=date-desc&cid=15`
-- many models, one row: `/?type=all&sort=date-desc&c=printstash-data%2Fprintstash-data%2Frandom%2Frocky&cid=25`
-
-## Extending the tool
+## Extending the audit
 
 Add a scenario to `scenarios` in `motion-audit.mjs` (it returns the gesture,
-or `{ reload: true, gesture }` for a navigation). Add an element to `TRACKED`
-to audit it. Add a finding in `analyse()`; prove it with a deliberately broken
+or `{ reload: true, gesture }` for a navigation). Add an element to `TRACKED` in
+`sampler.mjs` to audit it, and a rest invariant to `restFindings`, which both
+commands read. Add a finding in `analyse()`; prove it with a deliberately broken
 build (it must fire) and the fixed build (it must not).

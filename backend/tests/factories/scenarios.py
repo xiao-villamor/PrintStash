@@ -21,6 +21,7 @@ a scenario stops having three callers, delete it and inline it back.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from sqlmodel import Session
@@ -34,6 +35,7 @@ from app.db.models import (
     PrintJobState,
     User,
 )
+from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories.identity import build_user, grant_collection_role
 from tests.factories.library import build_collection, build_file, build_model
 from tests.factories.printers import build_print_job, build_printer
@@ -69,6 +71,29 @@ def a_gcode_artifact(
         filename=f"{model.slug}.gcode",
         recommended=dispatchable,
         status=FileRevisionStatus.KNOWN_GOOD if dispatchable else None,
+    )
+
+
+def a_stored_gcode_artifact(
+    session: Session, name: str = "Cube", *, content: bytes = b"G28\n"
+) -> File:
+    """One G-code artifact whose bytes are in storage under the key it records.
+
+    A backup reads every artifact it lists, so a job on a row without bytes
+    cannot be backed up.
+    """
+    model = build_model(session, name)
+    filename = f"{model.slug}.gcode"
+    key = get_backend().blob_key(model.slug, 1, filename)
+    get_backend().write_bytes(content, key)
+    return build_file(
+        session,
+        model,
+        file_type=FileType.GCODE,
+        filename=filename,
+        path=key,
+        size_bytes=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
     )
 
 

@@ -29,11 +29,11 @@ const TECHNICAL = new Set([
   "Spoolman",
   "https://www.printables.com/model/...",
   "https://auth.example.com/application/o/printstash",
-  "http://mk4.local",
-  "http://octopi.local",
-  "http://printer.local:7125",
+  "http://192.168.1.50",
+  "http://192.168.1.50:7125",
   "/api/v1/auth/login",
   "http://spoolman.local:7912",
+  "http://obico-ml:3333",
   "https://example.com/hook",
   "https://discord.com/api/webhooks/…",
   "123456:ABC-DEF…",
@@ -41,6 +41,11 @@ const TECHNICAL = new Set([
   "https://ntfy.sh",
   "my-printer-alerts",
   "tk_…",
+  "https://api.day.app",
+  "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…",
+  "https://open.feishu.cn/open-apis/bot/v2/hook/…",
+  "https://oapi.dingtalk.com/robot/send?access_token=…",
+  "SEC…",
 ]);
 const ATTRIBUTES = new Set([
   "title",
@@ -53,6 +58,7 @@ const ATTRIBUTES = new Set([
   "hint",
   "help",
   "emptyText",
+  "desc",
   "cancelLabel",
   "closeLabel",
 ]);
@@ -181,14 +187,7 @@ describe("translationCoverage", () => {
       ),
     ).toEqual([]);
   });
-  it("has no unwrapped authored JSX copy", () => {
-    expect(
-      sourceFiles("src").flatMap((file) =>
-        unlocalizedCopy(readFileSync(file, "utf8")).map((text) => `${file}: ${text}`),
-      ),
-    ).toEqual([]);
-  });
-  it("has no hardcoded imperative presentation copy", () => {
+  it("has no unlocalized presentation copy", () => {
     expect(
       sourceFiles("src").flatMap((file) =>
         unlocalizedCopy(readFileSync(file, "utf8")).map((text) => `${file}: ${text}`),
@@ -207,6 +206,13 @@ describe("translationCoverage", () => {
     expect([release.date, ...release.changes].filter((message) => !isMessageKey(message))).toEqual(
       [],
     );
+  });
+  it("drops translations of release notes About no longer shows", () => {
+    const [release, ...earlier] = CHANGELOG;
+    const retired = earlier
+      .flatMap((entry) => entry.changes)
+      .filter((change) => !release.changes.includes(change));
+    expect(retired.filter((message) => isMessageKey(message))).toEqual([]);
   });
   it("keeps every catalog out of the application's static imports", () => {
     // One static import of a catalog, or of the authoring registry's values,

@@ -9,7 +9,7 @@ See the [root README](../README.md) for the big picture.
 
 ## Stack
 
-- Python 3.14+ (development and images use 3.14.8), FastAPI, SQLModel, Uvicorn
+- Python 3.14+ (development and images use 3.14.10), FastAPI, SQLModel, Uvicorn
 - SQLite by default, optional Postgres for larger installs
 - Trimesh for mesh geometry, thumbnails, and cached STL conversion
 
@@ -91,7 +91,7 @@ backend/
     └── api/v1/            ← routers (files, ingest, models, printers, taxonomy, auth, backups, config)
 ```
 
-See [backend development guidance](../.agents/skills/printstash/references/backend.md) for module ownership,
+See [backend development guidance](../.agents/skills/backend-engineering/references/backend.md) for module ownership,
 shared business contracts and dependency rules.
 
 ## Environment variables

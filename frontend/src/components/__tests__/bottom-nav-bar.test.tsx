@@ -38,6 +38,7 @@ function session(overrides: Partial<AuthState["user"]> = {}): AuthState {
     user: { id: 1, username: "admin", email: null, is_superuser: true, ...overrides },
     loading: false,
     login: async () => {},
+    establishVerifiedSession: () => {},
     logout: async () => {},
     refresh: async () => {},
   };
@@ -74,14 +75,9 @@ function renderNav({
   );
 }
 
-/** The pending-import rows the bar's badge is counted from. */
-function pendingImports(...states: string[]) {
-  return states.map((state, index) => ({ id: index + 1, state }));
-}
-
-function respondWith(rows: unknown[]) {
+function respondWithCount(count: number) {
   fetchMock.mockResolvedValue(
-    new Response(JSON.stringify(rows), {
+    new Response(JSON.stringify(count), {
       status: 200,
       headers: { "content-type": "application/json" },
     }),
@@ -91,7 +87,7 @@ function respondWith(rows: unknown[]) {
 beforeEach(() => {
   localStorage.setItem("printstash.locale", "en");
   fetchMock.mockReset();
-  respondWith([]);
+  respondWithCount(0);
   vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -101,12 +97,12 @@ afterEach(() => {
 
 describe("BottomNavBar", () => {
   describe("destinations", () => {
-    it("shows four tabs plus More", () => {
+    it("puts Home first among four tabs plus More", () => {
       renderNav();
 
       expect(screen.getAllByRole("link").map((tab) => tab.textContent)).toEqual([
+        "Home",
         "Library",
-        "Search",
         "Pending",
         "Printers",
       ]);
@@ -117,8 +113,8 @@ describe("BottomNavBar", () => {
       renderNav({ auth: session({ is_superuser: false }) });
 
       expect(screen.getAllByRole("link").map((tab) => tab.textContent)).toEqual([
+        "Home",
         "Library",
-        "Search",
         "Pending",
         "Profiles",
       ]);
@@ -139,13 +135,15 @@ describe("BottomNavBar", () => {
       expect(screen.getByTestId("current-path")).toHaveTextContent("/inbox");
     });
 
-    it("opens Search from its tab", async () => {
+    it("opens Home directly from the bottom bar", async () => {
       const user = userEvent.setup();
       renderNav();
 
-      await user.click(screen.getByRole("link", { name: "Search" }));
+      await user.click(screen.getByRole("link", { name: "Home" }));
 
-      expect(screen.getByTestId("current-path")).toHaveTextContent("/search");
+      expect(screen.getByTestId("current-path")).toHaveTextContent("/home");
+      expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("button", { name: "More" })).not.toHaveAttribute("aria-current");
     });
   });
 
@@ -155,6 +153,17 @@ describe("BottomNavBar", () => {
 
       expect(screen.getByRole("link", { name: "Pending" })).toHaveAttribute("aria-current", "page");
     });
+
+    it.each(["/models/1", "/multipart-models/9", "/documents/3", "/search"])(
+      "marks Library for %s",
+      (at) => {
+        renderNav({ at });
+        expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+      },
+    );
 
     it("marks Pending for a nested inbox route", () => {
       renderNav({ at: "/inbox/41" });
@@ -168,7 +177,7 @@ describe("BottomNavBar", () => {
       expect(screen.getByRole("button", { name: "More" })).toHaveAttribute("aria-current", "page");
     });
 
-    it("keeps Vault unmarked away from the root", () => {
+    it("keeps Library unmarked on the inbox", () => {
       // Vault is the one entry whose href is a prefix of every route, so it is
       // matched exactly. Prefix-matching it would light it up on every page.
       renderNav({ at: "/inbox" });
@@ -185,23 +194,23 @@ describe("BottomNavBar", () => {
 
   describe("pending-import badge", () => {
     it("counts the imports still waiting", async () => {
-      respondWith(pendingImports("pending", "needs_input"));
+      respondWithCount(2);
 
       renderNav();
 
       expect(await screen.findByText("2")).toBeInTheDocument();
     });
 
-    it("ignores the ones the user dismissed", async () => {
-      respondWith(pendingImports("pending", "dismissed", "dismissed"));
+    it("shows the exact count at the badge limit", async () => {
+      respondWithCount(99);
 
       renderNav();
 
-      expect(await screen.findByText("1")).toBeInTheDocument();
+      expect(await screen.findByText("99")).toBeInTheDocument();
     });
 
     it("caps the count so the badge cannot grow the tab", async () => {
-      respondWith(pendingImports(...Array.from({ length: 120 }, () => "pending")));
+      respondWithCount(120);
 
       renderNav();
 
@@ -240,6 +249,15 @@ describe("BottomNavBar", () => {
       },
     );
 
+    it("keeps the Materials inventory out of a member's menu", async () => {
+      const user = userEvent.setup();
+      renderNav({ auth: session({ is_superuser: false }) });
+      await user.click(screen.getByRole("button", { name: "More" }));
+
+      const menu = within(screen.getByRole("menu"));
+      expect(menu.queryByRole("menuitem", { name: "Materials" })).not.toBeInTheDocument();
+    });
+
     it("opens on tap", async () => {
       const user = userEvent.setup();
       renderNav();
@@ -259,18 +277,38 @@ describe("BottomNavBar", () => {
       expect(
         within(sheet)
           .getAllByRole("menuitem")
-          .map((link) => link.textContent),
+          .map((item) => item.getAttribute("aria-label") ?? item.textContent),
       ).toEqual([
-        "Favorites",
+        "Close",
+        "Materials",
         "Profiles",
-        "Similar models",
-        "Trash",
         "Statistics",
+        "Favorites",
+        "Similar models",
         "Settings",
-        "Docsprintstash.org",
-        "Keyboard shortcuts",
+        "Language: English",
+        "Connect MCP",
+        "Getting started",
+        "Trash",
+        "Docs",
         "Log out",
       ]);
+    });
+
+    it("returns focus to More after closing the sheet from its header", async () => {
+      const user = userEvent.setup();
+      renderNav({ at: "/materials" });
+      const more = screen.getByRole("button", { name: "More" });
+      await user.click(more);
+      const menu = within(screen.getByRole("menu", { name: "More" }));
+      expect(menu.getByRole("menuitem", { name: "Materials" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await user.click(menu.getByRole("menuitem", { name: "Close" }));
+      expect(more).toHaveFocus();
+      expect(more).toHaveAttribute("aria-expanded", "false");
+      expect(more).toHaveAttribute("aria-current", "page");
     });
 
     it("sends an external destination to a plain link", async () => {

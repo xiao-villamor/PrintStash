@@ -7,9 +7,10 @@ import trimesh
 from sqlmodel import select
 
 from app.core.config import _overlay
-from app.db.models import Job, Model, SystemConfig
+from app.db.models import SENTINEL_MODEL_HASH, Job, Model, SystemConfig
 from app.modules.ingestion import samples
 from app.modules.ingestion.sample_geometry import sample_models
+from tests.factories.ops import build_job_context
 
 
 @pytest.fixture(autouse=True)
@@ -18,6 +19,30 @@ def browser_setup(monkeypatch):
 
 
 class TestSamples:
+    def test_refuses_to_ingest_a_sample_job_without_an_owner(
+        self, make_job, db_session
+    ):
+        job = make_job(kind=samples.KIND, subject=samples.COLLECTION_PATH)
+
+        with pytest.raises(RuntimeError, match="^sample_job_missing_owner$"):
+            samples.ingest(build_job_context(job.id))
+
+        assert (
+            db_session.exec(
+                select(Model).where(Model.hash != SENTINEL_MODEL_HASH)
+            ).all()
+            == []
+        )
+
+    def test_disabled_setup_does_not_reserve_samples(
+        self, db_session, make_user, monkeypatch
+    ):
+        monkeypatch.setitem(_overlay, "setup_mode", "disabled")
+        admin = make_user(superuser=True)
+
+        assert samples.choose_first_run(db_session, admin.id, include=True) is None
+        assert db_session.exec(select(Job).where(Job.kind == samples.KIND)).all() == []
+
     def test_first_run_reservation_survives_job_retention(self, db_session, make_user):
         admin = make_user(superuser=True)
         config = SystemConfig()

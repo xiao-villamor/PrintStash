@@ -8,6 +8,7 @@ import {
   similarityStatusOptions,
   type NeighborQuery,
 } from "@/lib/queries/similarity";
+import { formatNumber } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { cn } from "@/lib/utils";
@@ -25,7 +26,7 @@ export function SimilaritySearch({ modelId }: { modelId?: number }) {
   const result = useQuery(semanticNeighborsOptions(query));
   if (
     !status.data?.enabled ||
-    status.data.embeddings_enabled === false ||
+    !status.data.embeddings_enabled ||
     !status.data.capabilities.local_embeddings ||
     (modelId === undefined && !status.data.capabilities["text_to_shape"])
   )
@@ -49,7 +50,7 @@ export function SimilaritySearch({ modelId }: { modelId?: number }) {
         }}
       >
         {modelId === undefined && (
-          <label className="min-w-48 flex-1 space-y-1 text-sm">
+          <label className="field-label min-w-48 flex-1">
             {t("similarity.semanticPrompt")}
             <Input
               value={text}
@@ -72,7 +73,7 @@ export function SimilaritySearch({ modelId }: { modelId?: number }) {
       {result.isError && (
         <p role="alert" className="text-sm text-destructive">
           {t("similarity.semanticError")}
-          <Button variant="ghost" size="sm" onClick={() => void result.refetch()}>
+          <Button variant="outline" size="sm" onClick={() => void result.refetch()}>
             {t("similarity.retry")}
           </Button>
         </p>
@@ -90,7 +91,7 @@ export function SimilaritySearch({ modelId }: { modelId?: number }) {
                     className="font-mono text-xs tabular-nums text-muted-foreground"
                     aria-label={t("similarity.semanticScore")}
                   >
-                    {score.toFixed(3)}
+                    {formatNumber(score, { minimumFractionDigits: 3, maximumFractionDigits: 3 })}
                   </span>
                 </li>
               ))}

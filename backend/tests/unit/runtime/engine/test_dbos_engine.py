@@ -232,8 +232,9 @@ class TestLaneConcurrency:
         assert queue.set == [(bound, 5)]
 
     def test_a_lane_without_a_queue_is_a_bug(self) -> None:
-        # Every lane is registered at launch; an unlaunched engine has none.
-        with pytest.raises(KeyError):
+        # Every lane is registered at launch; an unlaunched engine has none,
+        # and nothing is launching, so it refuses at once instead of waiting.
+        with pytest.raises(RuntimeError, match="engine_lane_unregistered"):
             _engine().set_lane_concurrency(LaneName.INGEST, 5)
 
 
@@ -303,6 +304,27 @@ class TestRunner:
 
         assert dbos_engine._DbosRunner().run("step", lambda: 7, RetryPolicy()) == 7
         assert seen == [{"name": "step"}]
+
+    def test_a_retried_step_passes_its_whole_policy(self, monkeypatch) -> None:
+        seen: list[dict] = []
+        monkeypatch.setattr(
+            DBOS, "run_step", lambda options, fn: seen.append(options) or fn()
+        )
+        retry = RetryPolicy(
+            max_attempts=4, interval_seconds=0.5, backoff_rate=3.0, retry_on=(OSError,)
+        )
+
+        assert dbos_engine._DbosRunner().run("step", lambda: 7, retry) == 7
+        assert seen == [
+            {
+                "name": "step",
+                "retries_allowed": True,
+                "max_attempts": 4,
+                "interval_seconds": 0.5,
+                "backoff_rate": 3.0,
+                "should_retry": retry.should_retry,
+            }
+        ]
 
     def test_recognises_a_cancelled_workflow(self) -> None:
         runner = dbos_engine._DbosRunner()

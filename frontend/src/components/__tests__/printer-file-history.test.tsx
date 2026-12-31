@@ -1,9 +1,14 @@
 /** Files browse the provider's exact paths; Jobs presents reported runs and their evidence. */
 import "@testing-library/jest-dom/vitest";
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { PrinterFiles, PrinterJobHistory } from "@/components/printer-file-history";
+import {
+  PrinterFiles,
+  PrinterJobHistory,
+  PrinterRecentRuns,
+} from "@/components/printer-file-history";
+import { printerArtifactInventory } from "@/features/printers/artifact-identity";
 import { printerKeys } from "@/features/printers/queries";
 import {
   aModel,
@@ -14,6 +19,7 @@ import {
   printerAccess,
   printerCapabilities,
 } from "@/test-support/factories";
+import { watchDownloads } from "@/test-support/downloads";
 import { json, renderApp } from "@/test-support/render";
 import type { PrinterFileRead } from "@/types";
 
@@ -114,6 +120,7 @@ describe("Printer files", () => {
     ["vault_marker", "Saved Revision ID"],
     ["upload_history", "Upload history"],
     ["filename", "Original filename"],
+    ["sliced_archive", "Sliced archive name"],
     ["size", "File size"],
     ["future_provider_code", "Other match method"],
   ])("names the %s match method in the inspector", (method, label) => {
@@ -224,6 +231,28 @@ describe("Printer files", () => {
     expect(props.onStart).toHaveBeenCalledWith(project);
   });
 
+  it("deletes a cached Bambu print after asking its owner", async () => {
+    const props = fileProps([file]);
+    renderApp(
+      <PrinterFiles {...props} printer={aPrinter({ ...printer, provider: "bambu_lan" })} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(props.onDelete).toHaveBeenCalledWith(file);
+  });
+
+  it("saves a cached Bambu print from the printer", async () => {
+    const saved = watchDownloads();
+    renderApp(
+      <PrinterFiles
+        {...fileProps([file])}
+        printer={aPrinter({ ...printer, provider: "bambu_lan" })}
+      />,
+      { routes: { [`GET /api/v1/printers/${file.printer_id}/files`]: new Response("print") } },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+  });
+
   it("offers Jobs as the alternative for a transfer-only provider", async () => {
     const user = userEvent.setup();
     const props = fileProps([]);
@@ -269,7 +298,121 @@ describe("Printer files", () => {
   });
 });
 
+const answered = aPrintJob({
+  ...completed,
+  finish_photo_id: 12,
+  can_review: true,
+  review: { verdict: "bad", failure_category: "spaghetti", reviewed_at: started },
+});
+
+describe("PrinterRecentRuns", () => {
+  it("asks in place only about the last print", () => {
+    const earlier = { ...completed, can_review: true };
+    renderApp(
+      <PrinterRecentRuns
+        printerId={4}
+        jobs={[{ ...earlier, id: 8, finished_at: "2026-01-01T04:00:00Z" }, earlier]}
+        inventory={printerArtifactInventory([file])}
+        jobsHref="/printers/4?tab=jobs"
+      />,
+    );
+
+    const [last, before] = screen.getAllByRole("listitem");
+    expect(within(last!).getByRole("group", { name: "Did it come out well?" })).toBeVisible();
+    expect(within(before!).getByRole("button", { name: "Did it come out well?" })).toBeVisible();
+  });
+
+  it("says why a failed print failed", () => {
+    renderApp(
+      <PrinterRecentRuns
+        printerId={4}
+        jobs={[{ ...external, error: "provider_error" }]}
+        inventory={printerArtifactInventory([])}
+        jobsHref="/printers/4?tab=jobs"
+      />,
+    );
+
+    const run = within(screen.getByRole("listitem"));
+    expect(run.getByText("The printer integration reported an error.")).toBeVisible();
+  });
+
+  it("names a print started at the printer after its file", () => {
+    const local = aPrintJob({
+      id: 9,
+      printer_id: 4,
+      source: "external",
+      state: "completed",
+      artifact_evidence: "metadata_only",
+      remote_filename: "local/Bracket.gcode",
+      finished_at: "2026-01-01T03:20:05Z",
+    });
+    renderApp(
+      <PrinterRecentRuns
+        printerId={4}
+        jobs={[local]}
+        inventory={printerArtifactInventory([])}
+        jobsHref="/printers/4?tab=jobs"
+      />,
+    );
+
+    expect(screen.getByRole("listitem")).toHaveTextContent("Bracket.gcode");
+    expect(screen.queryByText("External print evidence")).toBeNull();
+  });
+});
+
 describe("Printer Jobs", () => {
+  it("shows the photo of a print large from its row", async () => {
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[answered, external]} />);
+    const table = within(screen.getByRole("table", { name: "Print history" }));
+    expect(table.getAllByRole("button", { name: /^Open the photo/ })).toHaveLength(1);
+
+    await userEvent.click(
+      table.getByRole("button", { name: "Open the photo of Thermal calibration coupon" }),
+    );
+
+    expect(screen.getByRole("dialog", { name: "Thermal calibration coupon" })).toBeVisible();
+  });
+
+  it("keeps the printer's outcome beside a bad answer", () => {
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[answered]} />);
+
+    const table = within(screen.getByRole("table", { name: "Print history" }));
+    expect(table.getByRole("cell", { name: "Completed Came out badly · Spaghetti" })).toBeVisible();
+  });
+
+  it("asks about the print named in the address", () => {
+    renderApp(
+      <PrinterJobHistory
+        printer={printer}
+        files={[file]}
+        jobs={[external, { ...completed, can_review: true }]}
+      />,
+      { at: "/printers/4?tab=jobs&job=7" },
+    );
+
+    const inspector = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(inspector.getByText("Run #7", { exact: false })).toBeVisible();
+    expect(inspector.getByRole("group", { name: "Did it come out well?" })).toBeVisible();
+  });
+
+  it("reads a linked print that is older than the list", async () => {
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[external]} />, {
+      at: "/printers/4?tab=jobs&job=7",
+      routes: { "GET /api/v1/printers/4/jobs?job_id=7": json([completed]) },
+    });
+
+    const inspector = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(await inspector.findByText("Run #7", { exact: false })).toBeVisible();
+  });
+
+  it("uses the German noun for the print history column", () => {
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[completed]} />, {
+      locale: "de",
+    });
+
+    expect(screen.getByRole("columnheader", { name: "Druck" })).toBeVisible();
+  });
+
   it("qualifies a completed external run with no recorded start", () => {
     renderApp(
       <PrinterJobHistory
@@ -278,11 +421,11 @@ describe("Printer Jobs", () => {
         jobs={[aPrintJob({ ...external, state: "completed", started_at: null })]}
       />,
     );
-    const outcome = "Completed No print start recorded";
+    const outcome = /Completed\s*No print start recorded/;
     const history = within(screen.getByRole("table", { name: "Print history" }));
     expect(history.getByRole("cell", { name: outcome })).toBeVisible();
     expect(history.getByRole("button", { name: "Prime tower" })).toHaveAccessibleDescription(
-      expect.stringContaining(outcome),
+      outcome,
     );
     const inspector = within(screen.getByRole("complementary", { name: "Selected run" }));
     expect(inspector.getByText("No print start recorded")).toBeVisible();
@@ -335,6 +478,23 @@ describe("Printer Jobs", () => {
     expect(within(unknown).getAllByRole("cell").at(-1)).toHaveTextContent("—");
   });
 
+  it("does not call a run failed when nobody saw how it ended", () => {
+    const vanished = { ...external, error: "provider_job_disappeared" };
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[vanished]} />);
+    const row = within(screen.getByRole("row", { name: /Prime tower/ }));
+
+    expect(row.getByRole("cell", { name: "Print outcome unknown" })).toBeVisible();
+    expect(row.queryByText("Failed")).toBeNull();
+  });
+
+  it("says why the selected run failed", () => {
+    const refused = { ...external, error: "provider_error" };
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[refused]} />);
+
+    const detail = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(detail.getByText("The printer integration reported an error.")).toBeVisible();
+  });
+
   it("selects a run from its result cell", async () => {
     const user = userEvent.setup();
     renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[completed, external]} />);
@@ -343,6 +503,26 @@ describe("Printer Jobs", () => {
     const button = within(row).getByRole("button", { name: "Prime tower" });
     expect(button).toHaveFocus();
     expect(button).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("describes each feed's printer-estimated spool use in plain words", () => {
+    const fed = {
+      ...completed,
+      feed_assignment: [
+        {
+          filament_index: 0,
+          slot_key: "ams:0:0",
+          expected_material: "PLA",
+          expected_color: "#445566FF",
+          expected_tray_uuid: null,
+          spool_replaced: false,
+          printer_estimated_usage_pct_points: 12,
+        },
+      ],
+    };
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[fed]} />);
+    const run = within(screen.getByRole("complementary", { name: "Selected run" }));
+    expect(run.getByText("Used about 12% of the spool (printer estimate)")).toBeVisible();
   });
 
   it("retains the full instant behind a compact row timestamp", () => {

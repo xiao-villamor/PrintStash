@@ -1,15 +1,50 @@
 /** Geometry reflects machine coordinates, extrusion deltas and circular interpolation. */
+// @vitest-environment node
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { holds } from "@/test-support/properties";
 import { parseGcode } from "../gcode";
+import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";
+
+const coordinate = fc.integer({ min: -20, max: 20 }).map((tenths) => String(tenths / 10));
+const linearMove = fc
+  .record(
+    { X: coordinate, Y: coordinate, Z: coordinate, E: fc.constantFrom("1", "-1") },
+    { requiredKeys: [] },
+  )
+  .map((axes) => `G1 ${Object.entries(axes).flat().join("")}`);
+const command = fc.oneof(
+  { weight: 6, arbitrary: linearMove },
+  { weight: 1, arbitrary: fc.constantFrom("G20", "G21", "G90", "G91", "G92", "M82", "M83") },
+);
 
 describe("Toolpath geometry", () => {
+  it("puts every extruded vertex of any program on a layer", async () => {
+    await holds(
+      fc.property(fc.array(command, { maxLength: 12 }), (program) => {
+        const result = parseGcode(["M83", ...program].join("\n"), TEST_HEIGHT_RAMP);
+
+        expect(result.cumulativeVertices.at(-1)).toBe(result.extrudePositions.length / 3);
+      }),
+    );
+  });
+
+  it("keeps a layer printed below the bed's zero", () => {
+    const result = parseGcode(
+      "M83\nG1 Z-0.05\nG1 X10 E1\nG1 Y10 E1\nG1 Z0.15\nG1 X0 E1",
+      TEST_HEIGHT_RAMP,
+    );
+
+    expect(result.layerRanges.map((layer) => layer.vertexCount)).toEqual([4, 2]);
+  });
+
   it("previews arc-heavy builds at every printable layer", () => {
     const layers = Array.from(
       { length: 750 },
       (_, index) => `G1 Z${(index + 1) * 0.2}\nG2 I-100 E1\nG2 I-100 E1`,
     );
 
-    const result = parseGcode(`G1 X100\nM83\n${layers.join("\n")}`);
+    const result = parseGcode(`G1 X100\nM83\n${layers.join("\n")}`, TEST_HEIGHT_RAMP);
 
     expect(result.totalLayers).toBe(750);
     expect(result.layerRanges.every((layer) => layer.vertexCount > 0)).toBe(true);
@@ -18,10 +53,11 @@ describe("Toolpath geometry", () => {
     expect(result.bounds.sizeZ).toBeCloseTo(149.8);
   });
 
-  it("previews more than one million linear moves", () => {
+  // Coverage instrumentation adds overhead to this million-line input.
+  it("previews more than one million linear moves", { timeout: 20_000 }, () => {
     const count = 1_000_001;
 
-    const result = parseGcode(`G91\nM83\n${"G1 X.001 E.001\n".repeat(count)}`);
+    const result = parseGcode(`G91\nM83\n${"G1 X.001 E.001\n".repeat(count)}`, TEST_HEIGHT_RAMP);
 
     expect(result.extrudePositions).toHaveLength(count * 6);
     expect(result.totalLayers).toBe(1);
@@ -32,7 +68,10 @@ describe("Toolpath geometry", () => {
   it.each([16383, 16384, 16385, 32769])(
     "preserves geometry across storage chunks (%s moves)",
     (count) => {
-      const result = parseGcode(`G91\nM83\n${"G1 X1 E1\nG1 Y1\n".repeat(count)}G1 Z1\nG1 X1 E1`);
+      const result = parseGcode(
+        `G91\nM83\n${"G1 X1 E1\nG1 Y1\n".repeat(count)}G1 Z1\nG1 X1 E1`,
+        TEST_HEIGHT_RAMP,
+      );
 
       expect(result.extrudePositions).toHaveLength((count + 1) * 6);
       expect(result.travelPositions).toHaveLength((count + 1) * 6);
@@ -70,7 +109,7 @@ describe("Toolpath geometry", () => {
   );
 
   it("includes a full-circle extrusion in its printable layer", () => {
-    const result = parseGcode("G1 X10 Z.2\nG2 I-10 J0 E1");
+    const result = parseGcode("G1 X10 Z.2\nG2 I-10 J0 E1", TEST_HEIGHT_RAMP);
     expect(result.layerRanges).toHaveLength(1);
     expect(result.layerRanges[0].z).toBe(0.2);
     expect(result.layerRanges[0].vertexCount).toBe(result.extrudePositions.length / 3);
@@ -79,13 +118,14 @@ describe("Toolpath geometry", () => {
   it("ignores travel lifts when defining printable layers", () => {
     const result = parseGcode(
       "G1 Z5\nG1 Z.2\nG1 X10 E1\nG1 Z1\nG1 X20\nG1 Z.2\nG1 X30 E2\nG1 Z.4\nG1 X40 E3",
+      TEST_HEIGHT_RAMP,
     );
     expect(result.layerRanges.map((layer) => layer.z)).toEqual([0.2, 0.4]);
     expect(result.layerRanges.map((layer) => layer.vertexCount)).toEqual([4, 2]);
     expect(result.cumulativeVertices.at(-1)).toBe(result.extrudePositions.length / 3);
   });
   it("keeps physical coordinates continuous after G92", () => {
-    const result = parseGcode("G1 X10 Z.2\nG1 X20 E1\nG92 X0 E0\nG1 X10 E1");
+    const result = parseGcode("G1 X10 Z.2\nG1 X20 E1\nG92 X0 E0\nG1 X10 E1", TEST_HEIGHT_RAMP);
     expect(result.bounds.sizeX).toBe(20);
     const expected = [-10, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0];
     result.extrudePositions.forEach((value, index) =>
@@ -93,46 +133,50 @@ describe("Toolpath geometry", () => {
     );
   });
   it("uses the relative extrusion delta to classify a retraction", () => {
-    const result = parseGcode("G1 X10 E10\nM83\nG1 X20 E-1");
+    const result = parseGcode("G1 X10 E10\nM83\nG1 X20 E-1", TEST_HEIGHT_RAMP);
     expect(result.extrudePositions.length).toBe(6);
     expect(result.travelPositions.length).toBe(6);
   });
   it("includes the start of an extrusion in its bounds", () => {
-    expect(parseGcode("G1 X20 E1").bounds.sizeX).toBe(20);
+    expect(parseGcode("G1 X20 E1", TEST_HEIGHT_RAMP).bounds.sizeX).toBe(20);
   });
   it("parses compact G-code without spaces", () => {
-    expect(parseGcode("G1X20Y10E1").bounds.sizeX).toBe(20);
+    expect(parseGcode("G1X20Y10E1", TEST_HEIGHT_RAMP).bounds.sizeX).toBe(20);
   });
   it("tessellates a clockwise semicircle with relative I/J", () => {
-    const result = parseGcode("G1 X10 Z.2\nG2 X-10 Y0 I-10 J0 E1");
+    const result = parseGcode("G1 X10 Z.2\nG2 X-10 Y0 I-10 J0 E1", TEST_HEIGHT_RAMP);
     expect(result.extrudePositions.length).toBeGreaterThan(12);
     expect(result.bounds.sizeX).toBeCloseTo(20);
     expect(result.bounds.sizeY).toBeCloseTo(10, 1);
   });
   it("tessellates a counterclockwise radius arc", () => {
-    const result = parseGcode("G1 X10 Z.2\nG3 X-10 Y0 R10 E1");
+    const result = parseGcode("G1 X10 Z.2\nG3 X-10 Y0 R10 E1", TEST_HEIGHT_RAMP);
     expect(result.bounds.sizeX).toBeCloseTo(20);
     expect(result.bounds.sizeY).toBeCloseTo(10, 1);
   });
   it("rejects an impossible radius rather than drawing a false line", () => {
-    expect(() => parseGcode("G1 X10\nG2 X-10 R1 E1")).toThrow("toolpath_invalid_arc");
+    expect(() => parseGcode("G1 X10\nG2 X-10 R1 E1", TEST_HEIGHT_RAMP)).toThrow(
+      "toolpath_invalid_arc",
+    );
   });
   it("enforces a combined segment limit", () => {
-    expect(() => parseGcode("G1 X1\nG1 X2 E1", 1)).toThrow("toolpath_segment_limit");
+    expect(() => parseGcode("G1 X1\nG1 X2 E1", TEST_HEIGHT_RAMP, 1)).toThrow(
+      "toolpath_segment_limit",
+    );
   });
   it("returns physical bounds after switching from relative to absolute positioning", () => {
-    const result = parseGcode("G91\nG1 X10 E1\nG1 X5 E2\nG90\nG1 X20 E3");
+    const result = parseGcode("G91\nG1 X10 E1\nG1 X5 E2\nG90\nG1 X20 E3", TEST_HEIGHT_RAMP);
 
     expect(result.bounds.sizeX).toBe(20);
   });
   it("classifies retraction after returning to absolute extrusion", () => {
-    const result = parseGcode("G1 X10 E10\nM83\nG1 X20 E1\nM82\nG1 X30 E5");
+    const result = parseGcode("G1 X10 E10\nM83\nG1 X20 E1\nM82\nG1 X30 E5", TEST_HEIGHT_RAMP);
 
     expect(result.extrudePositions).toHaveLength(12);
     expect(result.travelPositions).toHaveLength(6);
   });
   it("converts inch moves before returning to millimetres", () => {
-    const result = parseGcode("G20\nG1 X1 E1\nG21\nG1 X50.8 E30");
+    const result = parseGcode("G20\nG1 X1 E1\nG21\nG1 X50.8 E30", TEST_HEIGHT_RAMP);
 
     expect(result.bounds.sizeX).toBeCloseTo(50.8);
   });
@@ -140,7 +184,7 @@ describe("Toolpath geometry", () => {
     { label: "absolute", mode: "G90.1", center: "I0 J0" },
     { label: "relative", mode: "G90.1\nG91.1", center: "I-10 J0" },
   ])("uses $label arc centers", ({ mode, center }) => {
-    const result = parseGcode(`G1 X10\n${mode}\nG3 X-10 ${center} E1`);
+    const result = parseGcode(`G1 X10\n${mode}\nG3 X-10 ${center} E1`, TEST_HEIGHT_RAMP);
 
     expect(result.bounds.sizeX).toBeCloseTo(20);
     expect(result.bounds.sizeY).toBeCloseTo(10, 1);
@@ -150,17 +194,19 @@ describe("Toolpath geometry", () => {
     { label: "XZ", program: "G18\nG1 X10\nG2 X-10 I-10 E1", width: "sizeX", height: "sizeZ" },
     { label: "YZ", program: "G19\nG1 Y10\nG2 Y-10 J-10 E1", width: "sizeY", height: "sizeZ" },
   ] as const)("interpolates arcs in the $label plane", ({ program, width, height }) => {
-    const result = parseGcode(program);
+    const result = parseGcode(program, TEST_HEIGHT_RAMP);
 
     expect(result.bounds[width]).toBeCloseTo(20);
     expect(result.bounds[height]).toBeCloseTo(10, 1);
   });
   it("resets every logical axis when G92 has no coordinates", () => {
-    const result = parseGcode("G1 X10 Y10 Z10 E1\nG92\nG1 X5 Y5 Z5 E1");
+    const result = parseGcode("G1 X10 Y10 Z10 E1\nG92\nG1 X5 Y5 Z5 E1", TEST_HEIGHT_RAMP);
 
     expect(result.bounds).toMatchObject({ sizeX: 15, sizeY: 15, sizeZ: 15, maxDim: 15 });
   });
   it("rejects coordinates outside finite numeric range", () => {
-    expect(() => parseGcode(`G1 X${"9".repeat(400)} E1`)).toThrow("toolpath_invalid_coordinate");
+    expect(() => parseGcode(`G1 X${"9".repeat(400)} E1`, TEST_HEIGHT_RAMP)).toThrow(
+      "toolpath_invalid_coordinate",
+    );
   });
 });

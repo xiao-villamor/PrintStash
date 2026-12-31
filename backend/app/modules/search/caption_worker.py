@@ -16,7 +16,7 @@ from printstash_core.inference.chat import ChatInput
 from printstash_core.search.passages import SearchSubject, SubjectType
 from printstash_core.search.visual_inputs import VisualRecipe
 from sqlalchemy import or_, update
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.errors import OperationError
 from app.core.time import utcnow
@@ -59,21 +59,21 @@ def _owed_files(session, provider, limit):
     """Sources whose Model has no generated caption, or a stale one."""
     return session.exec(
         select(File)
-        .outerjoin(SubjectCaption, SubjectCaption.model_id == File.model_id)
+        .outerjoin(SubjectCaption, col(SubjectCaption.model_id) == col(File.model_id))
         .where(
-            File.id.in_(eligible(session)),
+            col(File.id).in_(eligible(session)),
             or_(
-                SubjectCaption.id.is_(None),
-                (SubjectCaption.state == "generated")
+                col(SubjectCaption.id).is_(None),
+                (col(SubjectCaption.state) == "generated")
                 & or_(
-                    SubjectCaption.input_hash != File.sha256,
-                    SubjectCaption.source_file_id != File.id,
-                    SubjectCaption.provider_identity != provider.config_hash,
-                    SubjectCaption.recipe != caption_source.RECIPE,
+                    col(SubjectCaption.input_hash) != col(File.sha256),
+                    col(SubjectCaption.source_file_id) != col(File.id),
+                    col(SubjectCaption.provider_identity) != provider.config_hash,
+                    col(SubjectCaption.recipe) != caption_source.RECIPE,
                 ),
             ),
         )
-        .order_by(File.id)
+        .order_by(col(File.id))
         .limit(limit)
     ).all()
 
@@ -119,9 +119,9 @@ def withdraw(session, caption_id: int) -> None:
     session.exec(
         update(SubjectCaption)
         .where(
-            SubjectCaption.id == caption_id,
-            SubjectCaption.state == "generated",
-            SubjectCaption.phase.in_(("pending", "running")),
+            col(SubjectCaption.id) == caption_id,
+            col(SubjectCaption.state) == "generated",
+            col(SubjectCaption.phase).in_(("pending", "running")),
         )
         .values(
             phase="failed",
@@ -150,9 +150,9 @@ class CaptionProcessor:
             .where(
                 SubjectCaption.phase == "running",
                 SubjectCaption.attempts >= 3,
-                SubjectCaption.lease_expires_at < utcnow(),
+                col(SubjectCaption.lease_expires_at) < utcnow(),
             )
-            .order_by(SubjectCaption.id)
+            .order_by(col(SubjectCaption.id))
             .limit(8)
             .with_for_update(skip_locked=True)
         ).all()
@@ -169,13 +169,13 @@ class CaptionProcessor:
             SubjectCaption.state == "generated",
             SubjectCaption.attempts < 3,
             or_(
-                SubjectCaption.phase == "pending",
-                (SubjectCaption.phase == "running")
-                & (SubjectCaption.lease_expires_at < now),
+                col(SubjectCaption.phase) == "pending",
+                (col(SubjectCaption.phase) == "running")
+                & (col(SubjectCaption.lease_expires_at) < now),
             ),
             or_(
-                SubjectCaption.retry_after.is_(None),
-                SubjectCaption.retry_after <= now,
+                col(SubjectCaption.retry_after).is_(None),
+                col(SubjectCaption.retry_after) <= now,
             ),
         )
 
@@ -191,7 +191,7 @@ class CaptionProcessor:
             caption_id = session.exec(
                 select(SubjectCaption.id)
                 .where(*self._due(utcnow()))
-                .order_by(SubjectCaption.id)
+                .order_by(col(SubjectCaption.id))
                 .limit(1)
             ).first()
         if caption_id is None:
@@ -221,11 +221,11 @@ class CaptionProcessor:
                 update(SubjectCaption)
                 .execution_options(synchronize_session="fetch")
                 .where(
-                    SubjectCaption.id == row.id,
-                    SubjectCaption.version_token == row.version_token,
+                    col(SubjectCaption.id) == row.id,
+                    col(SubjectCaption.version_token) == row.version_token,
                     or_(
-                        SubjectCaption.phase == "pending",
-                        SubjectCaption.lease_expires_at < now,
+                        col(SubjectCaption.phase) == "pending",
+                        col(SubjectCaption.lease_expires_at) < now,
                     ),
                 )
                 .values(
@@ -321,15 +321,15 @@ class CaptionProcessor:
                 update(SubjectCaption)
                 .execution_options(synchronize_session="fetch")
                 .where(
-                    SubjectCaption.id == id,
-                    SubjectCaption.version_token == version,
-                    SubjectCaption.lease_token == token,
-                    SubjectCaption.state == "generated",
+                    col(SubjectCaption.id) == id,
+                    col(SubjectCaption.version_token) == version,
+                    col(SubjectCaption.lease_token) == token,
+                    col(SubjectCaption.state) == "generated",
                     select(File.id)
                     .where(
                         File.id == row.source_file_id,
                         File.sha256 == input_hash,
-                        File.id.in_(eligible(session)),
+                        col(File.id).in_(eligible(session)),
                     )
                     .exists(),
                 )
@@ -351,10 +351,10 @@ class CaptionProcessor:
         session.exec(
             update(SubjectCaption)
             .where(
-                SubjectCaption.id == id,
-                SubjectCaption.version_token == version,
-                SubjectCaption.lease_token == token,
-                SubjectCaption.state == "generated",
+                col(SubjectCaption.id) == id,
+                col(SubjectCaption.version_token) == version,
+                col(SubjectCaption.lease_token) == token,
+                col(SubjectCaption.state) == "generated",
             )
             .values(
                 phase="failed",

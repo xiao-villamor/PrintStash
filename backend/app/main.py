@@ -4,6 +4,7 @@ import hmac
 import math
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime
 from enum import Enum
 
@@ -21,12 +22,14 @@ from app.api.errors import (
     operation_error_response,
     storage_access_response,
 )
-from app.api.session_cookie import extract_access_token
+from app.api.slicer import router as slicer_router
 from app.api.v1 import api_router
+from app.api.validation import PrintStashAPI, redacts_validation
 from app.api.vault_generation import VaultGenerationMiddleware
 from app.bootstrap.lifecycle import (
     lifespan,
 )
+from app.bootstrap.mcp_route import RemoteMcpRoute
 from app.core.body_limit import RequestBodyLimitMiddleware
 from app.core.config import settings
 from app.core.errors import OperationError
@@ -44,11 +47,13 @@ from app.core.metrics import (
 )
 from app.core.metrics import registry as _metrics_registry
 from app.core.request_timing import capture_sql_timing
+from app.core.session_cookie import extract_access_token
 from app.db.session import get_session_factory
 from app.modules.administration.audit import (
     clear_audit_context,
     set_audit_context,
 )
+from app.modules.printing.camera_media.capture import PROCESS_SLOTS, CameraCapture
 from app.modules.sources.root_binding import ExternalRootBindingError
 from app.modules.storage.access_errors import StorageAccessError
 
@@ -60,18 +65,25 @@ def _metric_enum_value(value: object) -> str:
     return str(value.value) if isinstance(value, Enum) else str(value)
 
 
-app = FastAPI(
+@asynccontextmanager
+async def app_lifespan(application: FastAPI):
+    async with lifespan(application), remote_mcp.run():
+        yield
+
+
+app = PrintStashAPI(
     title=settings.app_name,
     version=settings.app_version,
     description=(
-        "Self-hosted, Plex-style asset management for 3D printing workflows. "
-        "Stages 1–3: headless API, OrcaSlicer ingestion, categories/tags, and "
-        "Klipper/Moonraker integration with live state + print history."
+        "Self-hosted 3D printing workspace, from model library to printer: "
+        "Models and Revisions, slicer ingestion, printers, filament, and print "
+        "history."
     ),
-    lifespan=lifespan,
+    lifespan=app_lifespan,
 )
 
 
+app.state.camera_capture = CameraCapture(PROCESS_SLOTS)
 app.add_exception_handler(OperationError, operation_error_response)
 app.add_exception_handler(ExternalRootBindingError, external_root_binding_response)
 app.add_exception_handler(StorageAccessError, storage_access_response)
@@ -107,7 +119,7 @@ async def validation_exception_handler(
     _request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     errors = exc.errors()
-    if _request.url.path.startswith("/api/v1/config/ai-search"):
+    if redacts_validation(_request.url.path):
         # Pydantic includes the entire submitted object for a model validator.
         # This boundary accepts credentials, so even invalid inputs stay secret.
         errors = [{"type": error["type"], "loc": error["loc"]} for error in errors]
@@ -122,27 +134,38 @@ async def validation_exception_handler(
     )
 
 
-@app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    if str(settings.log_level).upper() == "DEBUG":
-        logger.exception(
-            "unhandled request error method=%s path=%s request_id=%s",
-            request.method,
-            request.url.path,
-            getattr(request.state, "request_id", "-"),
-        )
-    else:
-        logger.error(
-            "unhandled request error method=%s path=%s request_id=%s error=%s",
-            request.method,
-            request.url.path,
-            getattr(request.state, "request_id", "-"),
-            exc.__class__.__name__,
-        )
+def _internal_error(request_id: str) -> JSONResponse:
+    """The 500 body: a stable code plus the reference that finds its log entry."""
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"detail": "internal_server_error"},
+        content={"detail": "internal_server_error", "request_id": request_id},
+        headers={"X-Request-ID": request_id},
     )
+
+
+def _request_id(request: Request) -> str:
+    return getattr(request.state, "request_id", None) or uuid.uuid4().hex[:12]
+
+
+def _logged_path(request: Request) -> str:
+    """The path without the token that lets somebody in without an account."""
+    path, token = request.url.path, request.path_params.get("token")
+    return path.replace(token, "[token]") if token else path
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    # The traceback is what turns a reported failure into a fix. The response
+    # carries only the request id, which finds this entry in the log.
+    request_id = _request_id(request)
+    logger.error(
+        "unhandled request error method=%s path=%s request_id=%s",
+        request.method,
+        _logged_path(request),
+        request_id,
+        exc_info=exc,
+    )
+    return _internal_error(request_id)
 
 
 @app.middleware("http")
@@ -158,15 +181,15 @@ async def protect_search_error_details(request: Request, call_next):
     try:
         return await call_next(request)
     except Exception as exc:
+        request_id = _request_id(request)
         logger.error(
-            "search request failed method=%s path=%s error=%s",
+            "search request failed method=%s path=%s request_id=%s error=%s",
             request.method,
             request.url.path,
+            request_id,
             type(exc).__name__,
         )
-        return JSONResponse(
-            status_code=500, content={"detail": "internal_server_error"}
-        )
+        return _internal_error(request_id)
 
 
 @app.middleware("http")
@@ -222,6 +245,7 @@ async def log_requests(request: Request, call_next):
                 observe_request(
                     request.method, path_label, status_code, duration_ms / 1000.0
                 )
+            shown_path = _logged_path(request)
             if request.url.path == "/api/v1/health" and status_code < 500:
                 log_fn = logger.debug
             elif status_code >= 500:
@@ -233,7 +257,7 @@ async def log_requests(request: Request, call_next):
             log_fn(
                 "request method=%s path=%s status=%s duration_ms=%.1f request_id=%s",
                 request.method,
-                request.url.path,
+                shown_path,
                 status_code,
                 duration_ms,
                 request_id,
@@ -243,7 +267,7 @@ async def log_requests(request: Request, call_next):
                     "slow request method=%s path=%s status=%s duration_ms=%.1f "
                     "sql_count=%s sql_ms=%.1f request_id=%s",
                     request.method,
-                    request.url.path,
+                    shown_path,
                     status_code,
                     duration_ms,
                     sql_stats.statement_count,
@@ -253,6 +277,7 @@ async def log_requests(request: Request, call_next):
 
 
 app.include_router(api_router)
+app.include_router(slicer_router)
 
 
 def _refresh_printer_gauge() -> None:
@@ -295,7 +320,7 @@ def _refresh_fleet_gauges() -> None:
             ).all()
             blocked = session.exec(
                 select(func.count(col(PrintJob.id))).where(
-                    PrintJob.blocked_reason.is_not(None)  # type: ignore[union-attr]
+                    col(PrintJob.blocked_reason).is_not(None)
                 )
             ).one()
     except Exception:
@@ -366,3 +391,7 @@ def metrics_endpoint(request: Request) -> Response:
     return Response(
         content=generate_latest(_metrics_registry), media_type=CONTENT_TYPE_LATEST
     )
+
+
+remote_mcp = RemoteMcpRoute(app)
+app.router.routes.append(remote_mcp)

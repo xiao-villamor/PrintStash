@@ -12,7 +12,22 @@ export function ModelMoveReview({ moves }: { moves: ReturnType<typeof useModelMo
   const { source, destination, review } = issue;
   const busy = review.phase === "saving" || review.phase === "reviewing";
   return (
-    <Modal open title={uiText("library.moveReview")} onClose={() => moves.dismiss(source.id)}>
+    <Modal
+      open
+      variant="confirmation"
+      title={uiText("library.moveReview")}
+      onClose={() => moves.dismiss(source.id)}
+      footer={
+        <Button
+          variant="outline"
+          loading={review.phase === "reviewing"}
+          disabled={busy}
+          onClick={() => void moves.review(source.id)}
+        >
+          {uiText("library.reviewLatest")}
+        </Button>
+      }
+    >
       <div className="space-y-4">
         {review.phase === "denied" ? (
           <p role="alert">{uiText("library.moveUnavailable")}</p>
@@ -26,7 +41,7 @@ export function ModelMoveReview({ moves }: { moves: ReturnType<typeof useModelMo
             <p>
               {uiText("library.moveIntent", {
                 name: source.name,
-                destination: destination ?? uiText("All Models"),
+                destination: destination ?? uiText("Library"),
               })}
             </p>
             {review.phase === "review-failed" && (
@@ -37,7 +52,7 @@ export function ModelMoveReview({ moves }: { moves: ReturnType<typeof useModelMo
                 <p>{review.model.name}</p>
                 <p>
                   {uiText("library.moveLocation", {
-                    location: review.model.collection ?? uiText("All Models"),
+                    location: review.model.collection ?? uiText("Library"),
                   })}
                 </p>
                 <div className="flex gap-2">
@@ -58,14 +73,6 @@ export function ModelMoveReview({ moves }: { moves: ReturnType<typeof useModelMo
             )}
           </>
         )}
-        <Button
-          variant="outline"
-          loading={review.phase === "reviewing"}
-          disabled={busy}
-          onClick={() => void moves.review(source.id)}
-        >
-          {uiText("library.reviewLatest")}
-        </Button>
       </div>
     </Modal>
   );

@@ -38,6 +38,7 @@ from printstash_core.printers import (
     TemperatureSnapshot,
     ToolSnapshot,
 )
+from printstash_core.printers.models import remaining_minutes
 
 MOONRAKER_PAYLOAD = {
     "result": {
@@ -195,6 +196,55 @@ class TestFromLegacyPayload:
         assert print_snapshot.external_total_layers == 120
         assert print_snapshot.external_nozzle_diameter == 0.4
 
+    def test_round_trips_the_slicer_estimate_separately(self) -> None:
+        snapshot = PrinterSnapshot(print=PrintSnapshot(slicer_filament_g=12.5))
+
+        payload = snapshot.to_legacy_payload()
+        restored = PrinterSnapshot.from_legacy_payload(payload).print
+
+        assert payload == {"print_stats": {"slicer_filament_g": 12.5}}
+        assert restored.slicer_filament_g == 12.5
+        assert restored.filament_used is None
+
+    @pytest.mark.parametrize("minutes", [0, 2])
+    def test_round_trips_the_reported_countdown(self, minutes: int) -> None:
+        snapshot = PrinterSnapshot(print=PrintSnapshot(remaining_minutes=minutes))
+
+        payload = snapshot.to_legacy_payload()
+        restored = PrinterSnapshot.from_legacy_payload(payload).print
+
+        assert payload == {"print_stats": {"remaining_minutes": minutes}}
+        assert restored.remaining_minutes == minutes
+        assert "remaining_minutes" not in restored.extra
+
+    @pytest.mark.parametrize("minutes", [None, True, -1, float("inf"), 1.5])
+    def test_ignores_invalid_minutes_in_a_report(self, minutes: object) -> None:
+        payload = {"print_stats": {"remaining_minutes": minutes}}
+
+        snapshot = PrinterSnapshot.from_legacy_payload(payload)
+
+        assert snapshot.print.remaining_minutes is None
+        assert snapshot.to_legacy_payload() == payload
+
+    def test_types_the_run_identity(self) -> None:
+        print_snapshot = PrinterSnapshot.from_legacy_payload(
+            {"print_stats": {"run_id": "000042", "run_started_at": 1_700_000_000}}
+        ).print
+
+        # The identity is what tells a reprint of the same file apart from the
+        # run that was already recorded.
+        assert print_snapshot.run_id == "000042"
+        assert print_snapshot.run_started_at == 1_700_000_000
+
+    def test_builds_the_run_identity_into_a_payload(self) -> None:
+        snapshot = PrinterSnapshot(
+            print=PrintSnapshot(state="printing", run_id="7", run_started_at=12.5)
+        )
+
+        assert snapshot.to_legacy_payload() == {
+            "print_stats": {"state": "printing", "run_id": "7", "run_started_at": 12.5}
+        }
+
     def test_reads_a_named_temperature_sensor(self) -> None:
         snapshot = PrinterSnapshot.from_legacy_payload(
             {"temperature_sensor chamber": {"temperature": 31.0}}
@@ -203,6 +253,23 @@ class TestFromLegacyPayload:
         # Chamber and other auxiliary sensors are named per printer, so the
         # section key is data rather than a known field.
         assert snapshot.temperatures["temperature_sensor chamber"].temperature == 31.0
+        assert snapshot.chamber is snapshot.temperatures["temperature_sensor chamber"]
+
+    @pytest.mark.parametrize(
+        ("sensor", "expected"), [(0, 0), (None, 34.5), (False, 34.5), ("bad", 34.5)]
+    )
+    def test_uses_the_most_specific_chamber_reading(
+        self, sensor: object, expected: float
+    ) -> None:
+        payload = {
+            "temperature_sensor chamber": {"temperature": sensor},
+            "heater_generic chamber": {"temperature": 34.5},
+        }
+
+        snapshot = PrinterSnapshot.from_legacy_payload(payload)
+
+        assert snapshot.chamber == TemperatureSnapshot(expected)
+        assert snapshot.to_legacy_payload() == payload
 
     def test_drops_a_position_containing_something_that_is_not_a_number(self) -> None:
         snapshot = PrinterSnapshot.from_legacy_payload(
@@ -273,6 +340,41 @@ class TestFromLegacyPayload:
         # Without a slot key there is nothing for the ledger to join on, and a
         # placeholder key would merge two unrelated trays.
         assert snapshot.material_slots == ()
+
+    def test_preserves_material_order_among_incomplete_reports(self) -> None:
+        status = {
+            "material_slots": (
+                {"slot_key": "b", "label": "B", "state": "empty", "remain_percent": 0},
+                {"slot_key": "missing-state", "label": "Unknown"},
+                {
+                    "slot_key": "a",
+                    "label": "A",
+                    "state": "loaded",
+                    "external_spool_id": 41,
+                    "tool_key": "t1",
+                },
+            ),
+            "material_tools": (
+                {"tool_key": "t1", "label": "Right", "nozzle_diameter_mm": 0.6},
+                None,
+                {"tool_key": "t0", "label": "Left", "nozzle_diameter_mm": True},
+            ),
+        }
+        snapshot = PrinterSnapshot.from_legacy_payload({"result": {"status": status}})
+
+        assert snapshot.material_slots == (
+            MaterialSlotSnapshot("b", "B", "empty", remain_percent=0),
+            MaterialSlotSnapshot(
+                "a", "A", "loaded", external_spool_id=41, tool_key="t1"
+            ),
+        )
+        assert snapshot.material_tools == (
+            ToolSnapshot("t1", "Right", 0.6),
+            ToolSnapshot("t0", "Left"),
+        )
+        assert snapshot.to_legacy_payload()["result"]["status"] == {
+            name: list(items) for name, items in status.items()
+        }
 
     def test_types_the_material_tools_a_provider_reported(self) -> None:
         snapshot = PrinterSnapshot.from_legacy_payload(
@@ -491,7 +593,52 @@ class TestTemperatureSnapshot:
         assert TemperatureSnapshot() == TemperatureSnapshot(None, None)
 
 
+class TestRemainingMinutes:
+    @pytest.mark.parametrize(
+        ("seconds", "expected"),
+        [(0, 0), (1, 1), (60, 1), ("60.1", 2), (121, 3), (2**31 - 1, 35791395)],
+    )
+    def test_rounds_remaining_seconds_up_to_a_minute(self, seconds, expected):
+        assert remaining_minutes(seconds) == expected
+
+    @pytest.mark.parametrize(
+        "seconds", [None, False, -1, "unknown", float("nan"), float("inf"), 2**31]
+    )
+    def test_rejects_an_invalid_remaining_duration(self, seconds):
+        assert remaining_minutes(seconds) is None
+
+
 class TestMachineTelemetry:
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            (0, 0),
+            ("4", 4),
+            (2**31 - 1, 2**31 - 1),
+            ("1.0000000000000000000001", None),
+            ("bad", None),
+            (object(), None),
+            (True, None),
+            (2**31, None),
+            (-1, None),
+            (0.25, None),
+            (float("inf"), None),
+        ],
+    )
+    def test_preserves_only_exact_print_counters(self, value, expected):
+        snapshot = PrinterSnapshot.from_legacy_payload(
+            {
+                "print_stats": {
+                    "external_plate_index": value,
+                    "external_current_layer": 0,
+                    "external_total_layers": value,
+                }
+            }
+        )
+        assert snapshot.print.external_plate_index == expected
+        assert snapshot.print.external_current_layer == 0
+        assert snapshot.print.external_total_layers == expected
+
     def test_normalizes_reported_control_telemetry_without_losing_false_or_zero(self):
         status = {
             "toolhead": {

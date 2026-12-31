@@ -6,6 +6,8 @@ import {
 } from "./capture-adapter.ts";
 import { validateCaptureProfile, type CaptureProfile } from "./print-profile.ts";
 import { downloadMarketplaceFile, MarketplaceDownloadError } from "./marketplace-download.ts";
+import type { ProviderAdapter, ProviderPage, VisiblePage } from "./provider-adapter.ts";
+import { resolveEach } from "./provider-adapter.ts";
 
 export type MakerOnlinePageResult =
   | {
@@ -237,6 +239,19 @@ export function makerOnlineCaptureFromPage(
     })),
   };
 }
+/** The download URL MakerOnline issued for one profile, or why it cannot be downloaded. */
+export function makerOnlineDownloadUrl(result: MakerOnlinePageResult): string {
+  if (result.ok && result.kind === "download") return result.url;
+  if (!result.ok && result.code === "verification_required")
+    throw new MarketplaceDownloadError(
+      "MakerOnline requires verification on its page. Complete it there, then retry, or attach the downloaded file.",
+    );
+  throw new MarketplaceDownloadError(
+    "MakerOnline could not authorize this download. Sign in on the source page and retry, or attach the downloaded file.",
+    "sign_in",
+  );
+}
+
 export async function downloadMakerOnlineCandidate(options: {
   candidate: BrowserCaptureMessage["candidates"][number];
   result: MakerOnlinePageResult;
@@ -244,16 +259,61 @@ export async function downloadMakerOnlineCandidate(options: {
   signal?: AbortSignal;
   progress?: ByteProgress;
 }) {
-  if (!options.result.ok || options.result.kind !== "download")
-    throw new MarketplaceDownloadError(
-      !options.result.ok && options.result.code === "verification_required"
-        ? "MakerOnline requires verification on its page. Complete it there, then retry, or attach the downloaded file."
-        : "MakerOnline could not authorize this download. Sign in on the source page and retry, or attach the downloaded file.",
-    );
   return downloadMarketplaceFile({
     ...options,
-    url: options.result.url,
+    url: makerOnlineDownloadUrl(options.result),
     provider: "MakerOnline",
     allowedHosts: ["acop-prod-private.s3-accelerate.amazonaws.com"],
   });
+}
+
+/** A MakerOnline verification is completed by the user on the page; wait for it. */
+const MAKERONLINE_VERIFICATION_DEADLINE_MS = 5 * 60_000;
+
+/** MakerOnline requests one package per print profile inside the page. */
+export function makerOnlineProvider(): ProviderAdapter<MakerOnlinePageResult> {
+  return {
+    label: "MakerOnline",
+    async discover(page: ProviderPage, visible: VisiblePage) {
+      const capture = buildBrowserCaptureMessage({
+        provider: "MakerOnline",
+        pageUrl: page.url,
+        pageTitle: visible.pageTitle,
+        jsonLd: visible.jsonLd,
+      });
+      const publicationId = capture.source.source_item_id;
+      if (!publicationId) return capture;
+      const result = await page.inPage(requestMakerOnlineInMainWorld, [
+        { publicationId, operation: "metadata" },
+      ]);
+      return result ? makerOnlineCaptureFromPage(page.url, result) : capture;
+    },
+    resolve(page, draft, selected) {
+      const publicationId = draft.source.source_item_id;
+      if (!publicationId)
+        throw new MarketplaceDownloadError("Reopen the MakerOnline model page to continue.");
+      return resolveEach(selected, async (candidate) => {
+        page.notify(
+          "Requesting the MakerOnline download. If verification appears, hide this panel and complete it on the source page; the transfer will continue.",
+        );
+        const result = await page.inPage(
+          requestMakerOnlineInMainWorld,
+          [{ publicationId, operation: "download", profileId: candidate.id }],
+          { deadlineMs: MAKERONLINE_VERIFICATION_DEADLINE_MS },
+        );
+        if (!result)
+          throw new MarketplaceDownloadError("MakerOnline did not return a download response.");
+        await page.requireOrigins([`${new URL(makerOnlineDownloadUrl(result)).origin}/*`]);
+        return result;
+      });
+    },
+    download: (page, candidate, result, transfer) =>
+      downloadMakerOnlineCandidate({
+        candidate,
+        result,
+        ensureOriginPermission: (origin) => page.requireOrigins([origin]),
+        signal: transfer.signal,
+        progress: transfer.progress,
+      }),
+  };
 }

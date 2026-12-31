@@ -102,7 +102,7 @@ def cleanup_endpoint(request, webdav_endpoint, tmp_path):
         base = nextcloud_endpoint() + "/remote.php/dav/files/admin"
         auth = ("admin", "contract-only")
     else:
-        assert version("wsgidav") == "4.3.5"
+        assert version("wsgidav") == "4.4.1"
         base = webdav_endpoint
         auth = ("webdav-user", "webdav-password")
     folder = "cleanup-" + uuid.uuid4().hex

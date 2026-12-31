@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+
+from app.db.models.cameras import CameraRole
+from app.db.models.types import ApiKeyAccess, PrinterRole
+from app.schemas.instants import UtcInstant
 
 
 class LoginRequest(BaseModel):
@@ -48,8 +52,32 @@ class UserRead(BaseModel):
     is_superuser: bool
     is_active: bool
     oidc_managed: bool = False
-    created_at: datetime
-    updated_at: datetime
+    avatar_version: str | None = None
+    created_at: UtcInstant
+    updated_at: UtcInstant
+
+
+class UserAccessCounts(BaseModel):
+    """How much one person was given; an administrator opens everything besides."""
+
+    user_id: int
+    collections: int
+    printers: int
+
+
+class UserAccessOverview(BaseModel):
+    printer_count: int
+    users: list[UserAccessCounts]
+
+
+class UserPrinterAccess(BaseModel):
+    """One printer as one person sees it; ``None`` is no grant at all."""
+
+    printer_id: int
+    name: str
+    group: Optional[str]
+    role: Optional[PrinterRole]
+    camera_role: Optional[CameraRole]
 
 
 class UserCreate(BaseModel):
@@ -80,14 +108,32 @@ class ApiKeyRead(BaseModel):
     id: int
     name: str
     prefix: str
-    created_at: datetime
-    last_used_at: Optional[datetime] = None
+    created_at: UtcInstant
+    last_used_at: Optional[UtcInstant] = None
+    access: ApiKeyAccess
+    expires_at: Optional[AwareDatetime]
+
+    @field_validator("expires_at", mode="before")
+    @classmethod
+    def load_utc_expiry(cls, value: object) -> object:
+        if isinstance(value, datetime) and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
 
 class ApiKeyCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(default="Programmatic access", min_length=1, max_length=128)
+    access: ApiKeyAccess = ApiKeyAccess.ACCOUNT
+    expires_at: AwareDatetime | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def require_future_expiry(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value <= datetime.now(timezone.utc):
+            raise ValueError("API key expiry must be in the future")
+        return value
 
 
 class ApiKeyCreateResponse(ApiKeyRead):

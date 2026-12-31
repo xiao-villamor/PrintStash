@@ -24,25 +24,33 @@ from pathlib import Path
 from typing import BinaryIO, Iterator
 
 from printstash_core.files import PublicationStrategy, publish_staged_file
-from sqlalchemy import func
-from sqlmodel import Session, select
+from sqlalchemy import ColumnElement, and_, func, or_
+from sqlalchemy import select as sa_select
+from sqlmodel import Session, col, select
 
 from app.core.cancellation import checkpoint as cancellation_checkpoint
 from app.core.config import settings
+from app.core.private_directory import PrivateDirectoryError, open_private_directory
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
+    ACTIVE_JOB_STATES,
     CaptureUploadSlot,
     CaptureUploadSlotState,
     InboxItem,
     Job,
-    ModelSourceCover,
     StagingLease,
 )
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
     StorageBackend,
 )
+from app.modules.storage.storage_backend.io import fsync_directory
 from app.modules.storage.storage_ownership import provider_ref_for_backend
+from app.modules.work.staging_receipts import (
+    entry_present,
+    matching_path,
+    quarantine_entry_path,
+)
 
 _JOB_INPUT_ACQUIRE_TIMEOUT_SECONDS = 10.0
 _CAPTURE_MARKER = b"user.printstash.capture-slot"
@@ -57,30 +65,6 @@ def capture_slot_staging_path(slot_id: str) -> Path:
     cleanup must not inspect or branch on the backend implementation.
     """
     return settings.incoming_dir / "capture-slots" / f"{slot_id}.upload"
-
-
-def _quarantine_entry_path(path: Path, receipt_id: str) -> Path | None:
-    """Return the deterministic private receipt path, if its id is safe."""
-    if not receipt_id or any(
-        character
-        not in "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
-        for character in receipt_id
-    ):
-        return None
-    return path.parent / ".printstash-staging-quarantine" / f"{receipt_id}.entry"
-
-
-def _entry_present(path: Path | None) -> bool:
-    """Return whether a directory entry exists, including a symlink or error."""
-    if path is None:
-        return False
-    try:
-        path.lstat()
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return True
 
 
 class StagingLeaseError(RuntimeError):
@@ -99,6 +83,10 @@ class StagingLeaseNotFoundError(StagingLeaseError):
     """No lease exists for the requested owner."""
 
 
+class StagingLeaseExpired(StagingLeaseError):
+    """The lease's review window ended before the requested transition."""
+
+
 class StagingLeaseAmbiguousError(StagingLeaseError):
     """Multiple leases exist for an owner that requires exactly one."""
 
@@ -107,25 +95,9 @@ class StagingCapacityExceeded(StagingLeaseError):
     """Staging capacity could not be proven available."""
 
 
-def _matching_path(lease: StagingLease) -> Path | None:
-    """Return the recorded path only when it is still the received file."""
-    if None in (lease.device, lease.inode, lease.ctime_ns):
-        return None
-    path = Path(lease.path)
-    try:
-        current = path.lstat()
-    except OSError:
-        return None
-    if not stat.S_ISREG(current.st_mode):
-        return None
-    if (current.st_dev, current.st_ino, current.st_ctime_ns, current.st_size) != (
-        lease.device,
-        lease.inode,
-        lease.ctime_ns,
-        lease.size_bytes,
-    ):
-        return None
-    return path
+def still_received(lease: StagingLease) -> bool:
+    """Whether the staged file is still the very one the lease recorded."""
+    return matching_path(lease) is not None
 
 
 def _matching_capture_staging_path(lease: StagingLease) -> Path | None:
@@ -176,7 +148,15 @@ def _matching_capture_staging_path(lease: StagingLease) -> Path | None:
     return path
 
 
-def _quarantine_owned_file(
+def carries_capture_marker(path: Path, slot_id: str) -> bool:
+    """Whether the file bears the mark this slot's spool got when it was reserved."""
+    try:
+        return os.getxattr(path, _CAPTURE_MARKER) == slot_id.encode("ascii", "ignore")
+    except AttributeError, OSError:
+        return False
+
+
+def quarantine_owned_file(
     path: Path,
     *,
     receipt_id: str,
@@ -225,7 +205,7 @@ def _quarantine_owned_file(
                 return False
         return True
 
-    quarantine = _quarantine_entry_path(path, receipt_id)
+    quarantine = quarantine_entry_path(path, receipt_id)
     if quarantine is None:
         return False
     parent_fd: int | None = None
@@ -271,25 +251,10 @@ def _quarantine_owned_file(
         except OSError:
             return False
         try:
-            quarantine_dir_info = os.stat(
-                quarantine_dir_name, dir_fd=parent_fd, follow_symlinks=False
+            quarantine_fd = open_private_directory(
+                quarantine_dir_name, dir_fd=parent_fd
             )
-        except OSError:
-            return False
-        if (
-            not stat.S_ISDIR(quarantine_dir_info.st_mode)
-            or stat.S_IMODE(quarantine_dir_info.st_mode) != 0o700
-        ):
-            return False
-        try:
-            quarantine_fd = os.open(
-                quarantine_dir_name,
-                os.O_RDONLY
-                | getattr(os, "O_DIRECTORY", 0)
-                | getattr(os, "O_NOFOLLOW", 0),
-                dir_fd=parent_fd,
-            )
-        except OSError:
+        except PrivateDirectoryError:
             return False
         quarantine = quarantine_dir / quarantine_name
 
@@ -440,13 +405,13 @@ def prepare_capture_slot_staging(session: Session, *, slot_id: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
 
     lease_slot_id = lease.capture_upload_slot_id or lease.capture_upload_slot_origin_id
-    quarantine = _quarantine_entry_path(path, lease.id)
-    if _entry_present(path) or _entry_present(quarantine):
+    quarantine = quarantine_entry_path(path, lease.id)
+    if entry_present(path) or entry_present(quarantine):
         if (
             lease.device is None
             or lease.inode is None
             or lease_slot_id is None
-            or not _quarantine_owned_file(
+            or not quarantine_owned_file(
                 path,
                 receipt_id=lease.id,
                 device=lease.device,
@@ -478,7 +443,7 @@ def prepare_capture_slot_staging(session: Session, *, slot_id: str) -> Path:
         # durable device/inode receipt remains the portable fallback.
         pass
     else:
-        _fsync_directory(path.parent)
+        fsync_directory(path.parent)
     received = path.lstat()
     lease.device = received.st_dev
     lease.inode = received.st_ino
@@ -497,21 +462,11 @@ def prepare_capture_slot_staging(session: Session, *, slot_id: str) -> Path:
                 received.st_ino,
             ):
                 path.unlink()
-                _fsync_directory(path.parent)
+                fsync_directory(path.parent)
         except OSError:
             pass
         raise
     return path
-
-
-def _fsync_directory(path: Path) -> None:
-    """Persist a deterministic spool directory entry without walking it."""
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    fd = os.open(path, flags)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 @dataclass(frozen=True, slots=True)
@@ -616,7 +571,12 @@ def stage_capture_slot_stream(
 def remove_capture_slot_staging(
     session: Session, *, slot_id: str | None = None, lease: StagingLease | None = None
 ) -> bool:
-    """Unlink a capture spool only when its recorded inode still owns the path."""
+    """Unlink a capture spool only when its recorded inode still owns the path.
+
+    A spool that is provably absent leaves nothing to unlink, so its receipt is
+    cleared too, and a repeated cleanup of a cleared receipt succeeds. One that
+    cannot be read, or was replaced, keeps its receipt.
+    """
     if lease is None:
         if slot_id is None:
             raise ValueError("slot_id or lease is required")
@@ -625,9 +585,9 @@ def remove_capture_slot_staging(
         slot_id or lease.capture_upload_slot_id or lease.capture_upload_slot_origin_id
     )
     path = capture_slot_staging_path(slot_id) if slot_id is not None else None
-    quarantine = _quarantine_entry_path(path, lease.id) if path is not None else None
+    quarantine = quarantine_entry_path(path, lease.id) if path is not None else None
     if lease.device is not None and lease.inode is not None and path is not None:
-        if _quarantine_owned_file(
+        if quarantine_owned_file(
             path,
             receipt_id=lease.id,
             device=lease.device,
@@ -638,21 +598,21 @@ def remove_capture_slot_staging(
             session.add(lease)
             session.flush()
             try:
-                lease.path and Path(lease.path).parent.rmdir()
+                if lease.path:
+                    Path(lease.path).parent.rmdir()
             except OSError:
                 pass
             return True
-        if _entry_present(quarantine) or _entry_present(path):
+        if entry_present(quarantine) or entry_present(path):
             return False
-        return False
+        lease.device = lease.inode = lease.ctime_ns = None
+        session.add(lease)
+        session.flush()
+        return True
     if lease.device is None and lease.inode is None:
-        # A previously successful cleanup clears the receipt identity before
-        # its owner row is removed. Treat that exact, already-empty state as an
-        # idempotent success, but never release an identity-bearing lease just
-        # because its path is absent or inaccessible.
         if path is None:
             return True
-        if not _entry_present(path) and not _entry_present(quarantine):
+        if not entry_present(path) and not entry_present(quarantine):
             return True
     return False
 
@@ -662,8 +622,8 @@ def reconcile_capture_staging(session: Session) -> int:
     leases = list(
         session.exec(
             select(StagingLease).where(
-                (StagingLease.capture_upload_slot_id.is_not(None))
-                | (StagingLease.capture_upload_slot_origin_id.is_not(None))
+                (col(StagingLease.capture_upload_slot_id).is_not(None))
+                | (col(StagingLease.capture_upload_slot_origin_id).is_not(None))
             )
         )
     )
@@ -680,10 +640,9 @@ def _one_owner_lease(
     *,
     inbox_item_id: int | None = None,
     job_id: str | None = None,
-    model_source_cover_id: int | None = None,
     capture_upload_slot_id: str | None = None,
 ) -> StagingLease:
-    owners = (inbox_item_id, job_id, model_source_cover_id, capture_upload_slot_id)
+    owners = (inbox_item_id, job_id, capture_upload_slot_id)
     if sum(owner is not None for owner in owners) != 1:
         raise ValueError("provide exactly one lease owner")
     column, owner_id = (
@@ -691,8 +650,6 @@ def _one_owner_lease(
         if inbox_item_id is not None
         else (StagingLease.job_id, job_id)
         if job_id is not None
-        else (StagingLease.model_source_cover_id, model_source_cover_id)
-        if model_source_cover_id is not None
         else (StagingLease.capture_upload_slot_id, capture_upload_slot_id)
     )
     leases = list(session.exec(select(StagingLease).where(column == owner_id)))
@@ -701,39 +658,6 @@ def _one_owner_lease(
     if len(leases) != 1:
         raise StagingLeaseAmbiguousError("staging lease ownership ambiguous")
     return leases[0]
-
-
-def create_cover_lease(
-    session: Session,
-    *,
-    model_source_cover_id: int,
-    owner_user_id: int | None,
-    destination_key: str,
-    size_bytes: int,
-    sha256: str,
-    now: datetime | None = None,
-) -> StagingLease:
-    """Durably reserve one in-flight cover publish without assuming local storage.
-
-    ``path`` is an opaque audit locator for this non-filesystem lease; cleanup
-    never calls the staged-file unlink path for cover-owned leases.
-    """
-    if session.get(ModelSourceCover, model_source_cover_id) is None:
-        raise StagingLeaseError("source cover does not exist")
-    timestamp = now or utcnow()
-    lease = StagingLease(
-        id=uuid.uuid4().hex,
-        path=f"cover:{model_source_cover_id}:{uuid.uuid4().hex}",
-        owner_user_id=owner_user_id,
-        model_source_cover_id=model_source_cover_id,
-        destination_key=destination_key,
-        size_bytes=size_bytes,
-        sha256=sha256,
-        expires_at=timestamp + timedelta(hours=settings.staging_import_lease_hours),
-    )
-    session.add(lease)
-    session.flush()
-    return lease
 
 
 def create_capture_slot_lease(
@@ -1007,7 +931,7 @@ def return_inbox_lease_to_review(
     # expiry validation and the renewed deadline share the same instant.
     current = ensure_utc(now or utcnow())
     if ensure_utc(lease.expires_at) <= current:
-        raise StagingLeaseError("staging lease expired")
+        raise StagingLeaseExpired("staging lease expired")
     lease.job_id = None
     lease.inbox_item_id = inbox_item_id
     lease.expires_at = current + timedelta(days=settings.staging_review_lease_days)
@@ -1015,36 +939,26 @@ def return_inbox_lease_to_review(
     return lease
 
 
-def record_cover_receipt(
-    session: Session, *, lease: StagingLease, receipt: CreationReceipt
-) -> None:
-    if lease.model_source_cover_id is None:
-        raise StagingLeaseError("lease is not cover-owned")
-    lease.destination_key = receipt.key
-    lease.receipt_json = json.dumps(
-        {
-            "key": receipt.key,
-            "size": receipt.size,
-            "token": receipt.token,
-            "backend": receipt.backend,
-            "namespace": receipt.namespace,
-            "etag": receipt.etag,
-            "version_id": receipt.version_id,
-            "device": receipt.device,
-            "inode": receipt.inode,
-            "ctime_ns": receipt.ctime_ns,
-            "provider_ref": receipt.provider_ref,
-        },
-        sort_keys=True,
+def holds_a_slot() -> ColumnElement[bool]:
+    """Whether a staging lease counts toward the staging slot limits.
+
+    ``staging_max_pending`` and ``staging_max_active_per_user`` bound work in
+    flight: an upload being received, a cover being fetched, an import queued,
+    running or about to be resubmitted. A failed or finished import keeps its
+    input for a retry or a review until its lease expires, and a Pending Import
+    waits for its owner; neither is work in flight. Counting them let four
+    ordinary failures refuse every upload by that user for a day. Every staged
+    byte still counts toward ``staging_max_gb`` and the free-space floor.
+    """
+    return and_(
+        col(StagingLease.inbox_item_id).is_(None),
+        or_(
+            col(StagingLease.job_id).is_(None),
+            col(StagingLease.job_id).in_(
+                select(Job.id).where(col(Job.state).in_(ACTIVE_JOB_STATES))
+            ),
+        ),
     )
-    session.add(lease)
-    session.flush()
-
-
-def release_cover_lease(session: Session, *, model_source_cover_id: int) -> None:
-    lease = _one_owner_lease(session, model_source_cover_id=model_source_cover_id)
-    session.delete(lease)
-    session.flush()
 
 
 def _ensure_capacity(
@@ -1060,15 +974,16 @@ def _ensure_capacity(
         # Every file in one browser capture has its own byte-owned lease, but
         # together they represent one active review. Count that review once
         # without weakening the byte cap or the limit on separate captures.
-        leases = session.exec(
-            select(
-                StagingLease.id,
-                StagingLease.owner_user_id,
-                StagingLease.size_bytes,
-                CaptureUploadSlot.inbox_item_id,
+        leases = session.execute(
+            sa_select(
+                col(StagingLease.id),
+                col(StagingLease.owner_user_id),
+                col(StagingLease.size_bytes),
+                col(CaptureUploadSlot.inbox_item_id),
+                holds_a_slot(),
             ).outerjoin(
                 CaptureUploadSlot,
-                CaptureUploadSlot.id
+                col(CaptureUploadSlot.id)
                 == func.coalesce(
                     StagingLease.capture_upload_slot_id,
                     StagingLease.capture_upload_slot_origin_id,
@@ -1078,7 +993,10 @@ def _ensure_capacity(
         all_allocations = set()
         owner_allocations = set()
         used = 0
-        for lease_id, lease_owner, lease_size, capture_item_id in leases:
+        for lease_id, lease_owner, lease_size, capture_item_id, slot in leases:
+            used += lease_size
+            if not slot:
+                continue
             allocation = (
                 ("capture", capture_item_id)
                 if capture_item_id is not None
@@ -1087,7 +1005,6 @@ def _ensure_capacity(
             all_allocations.add(allocation)
             if lease_owner == owner_user_id:
                 owner_allocations.add(allocation)
-            used += lease_size
         candidate = (
             ("capture", capture_inbox_item_id)
             if capture_inbox_item_id is not None
@@ -1248,7 +1165,7 @@ def received_digest(session: Session, job_id: str, path: Path) -> str | None:
     if len(leases) != 1:
         return None
     (lease,) = leases
-    if _matching_path(lease) != path:
+    if matching_path(lease) != path:
         return None
     return lease.sha256
 
@@ -1260,15 +1177,10 @@ def _required_job_lease(session: Session, job_id: str) -> StagingLease:
         raise StagingLeaseNotFoundError("expected one staging lease for job")
     if len(leases) != 1:
         raise StagingLeaseAmbiguousError("expected one staging lease for job")
-    path = _matching_path(leases[0])
+    path = matching_path(leases[0])
     if path is None:
         raise StagingLeaseError("staged path identity does not match receipt")
     return leases[0]
-
-
-def required_job_path(session: Session, job_id: str) -> Path:
-    """Resolve exactly one Job-owned file only while its received identity matches."""
-    return Path(_required_job_lease(session, job_id).path)
 
 
 @dataclass(frozen=True)
@@ -1425,9 +1337,9 @@ def dismiss_review_lease(session: Session, *, inbox_item_id: int) -> bool:
     """
     lease = _one_owner_lease(session, inbox_item_id=inbox_item_id)
     path = Path(lease.path)
-    quarantine = _quarantine_entry_path(path, lease.id)
+    quarantine = quarantine_entry_path(path, lease.id)
     if lease.device is not None and lease.inode is not None:
-        if _quarantine_owned_file(
+        if quarantine_owned_file(
             path,
             receipt_id=lease.id,
             device=lease.device,
@@ -1438,7 +1350,7 @@ def dismiss_review_lease(session: Session, *, inbox_item_id: int) -> bool:
             session.delete(lease)
             session.flush()
             return True
-        if _entry_present(quarantine) or _entry_present(path):
+        if entry_present(quarantine) or entry_present(path):
             return False
     try:
         path.lstat()
@@ -1451,27 +1363,3 @@ def dismiss_review_lease(session: Session, *, inbox_item_id: int) -> bool:
     except OSError:
         return False
     return False
-
-
-def dismiss_capture_slot_leases(session: Session, *, inbox_item_id: int) -> bool:
-    """Release pre-import slot leases by their canonical capture-slot owner id."""
-    slot_ids = session.exec(
-        select(CaptureUploadSlot.id).where(
-            CaptureUploadSlot.inbox_item_id == inbox_item_id
-        )
-    ).all()
-    if not slot_ids:
-        return False
-    leases = list(
-        session.exec(
-            select(StagingLease).where(
-                StagingLease.capture_upload_slot_id.in_(slot_ids)  # type: ignore[attr-defined]
-            )
-        )
-    )
-    if not leases:
-        raise StagingLeaseError("capture upload slot lease missing")
-    for lease in leases:
-        session.delete(lease)
-    session.flush()
-    return True

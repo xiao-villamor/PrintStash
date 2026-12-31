@@ -15,8 +15,8 @@ afterEach(() => {
   document.cookie = "model_token=; max-age=0";
   document.cookie = "model_user_id=; max-age=0";
 });
-function publication() {
-  const data = [
+function publication(extend?: (data: unknown[]) => void) {
+  const data: unknown[] = [
     { urlAlias: 1, groupName: 2, id: 3, model3mfList: 4, userInfo: 5, license: 6 },
     "cube",
     "Cube",
@@ -46,13 +46,112 @@ function publication() {
     2,
     "K1",
   ];
+  extend?.(data);
   const script = document.createElement("script");
   script.type = "application/json";
   script.id = "__NUXT_DATA__";
   script.textContent = JSON.stringify(data);
   document.body.append(script);
 }
+const OTHER_ID = "cccccccccccccccccccccccc";
+function profileList(
+  data: unknown[],
+  options: { foreign?: boolean; list?: readonly number[]; unrelated?: boolean } = {},
+) {
+  const group = options.unrelated ? "another-group" : data[3];
+  data.push(
+    { [`3mf-list_${group}`]: 18 },
+    { list: 19, count: 15 },
+    options.list ?? [7, 20],
+    { id: 21, modelGroupId: options.foreign ? 22 : 3, name: 2, secondName: 23, size: 12 },
+    OTHER_ID,
+    "another-group",
+    "Fast",
+    { [`3mf-list_${group}`]: 25 },
+    null,
+  );
+}
 describe("requestCrealityCloudInMainWorld", () => {
+  it("names a package from a title containing spaced slashes", async () => {
+    publication((data) => {
+      data[2] = "Patches box / First aid / Storage";
+    });
+    const result = await requestCrealityCloudInMainWorld({
+      publicationId: "cube",
+      operation: "metadata",
+    });
+    const capture = crealityCloudCaptureFromPage(PAGE, result);
+    expect(capture.candidates[0]?.filename).toBe("Patches box - First aid - Storage.3mf");
+    expect(capture.source.fields.title?.value).toBe("Patches box / First aid / Storage");
+  });
+
+  it.each(["../Cube", "Box\\Cube", "A / B"])(
+    "refuses path separators outside a title delimiter (%s)",
+    async (name) => {
+      publication((data) => {
+        data[7] = { ...(data[7] as object), name: data.length };
+        data.push(name);
+      });
+      expect(
+        await requestCrealityCloudInMainWorld({ publicationId: "cube", operation: "metadata" }),
+      ).toEqual({ ok: false, code: "contract_changed" });
+    },
+  );
+
+  it("uses the publication's print settings beyond the featured profiles", async () => {
+    publication(profileList);
+    const result = await requestCrealityCloudInMainWorld({
+      publicationId: "cube",
+      operation: "metadata",
+    });
+    const capture = crealityCloudCaptureFromPage(PAGE, result);
+    expect(capture.candidates.map((file) => [file.id, file.profile?.name])).toEqual([
+      [ID, "Fine"],
+      [OTHER_ID, "Fast"],
+    ]);
+    expect(
+      await requestCrealityCloudInMainWorld({
+        publicationId: "cube",
+        operation: "download",
+        profileId: OTHER_ID,
+      }),
+    ).toEqual({ ok: false, code: "sign_in_required" });
+  });
+  it("ignores another publication's print settings", async () => {
+    publication((data) => profileList(data, { unrelated: true }));
+    const result = await requestCrealityCloudInMainWorld({
+      publicationId: "cube",
+      operation: "metadata",
+    });
+    expect(crealityCloudCaptureFromPage(PAGE, result).candidates.map((file) => file.id)).toEqual([
+      ID,
+    ]);
+  });
+  it.each([
+    ["foreign group", { foreign: true }],
+    ["duplicate profile", { list: [7, 7] }],
+    ["invalid reference", { list: [7, 9999] }],
+  ] as const)("rejects invalid print settings (%s)", async (_, options) => {
+    publication((data) => profileList(data, options));
+    expect(
+      await requestCrealityCloudInMainWorld({ publicationId: "cube", operation: "metadata" }),
+    ).toEqual({
+      ok: false,
+      code: "contract_changed",
+    });
+  });
+  it("rejects ambiguous lists of print settings", async () => {
+    publication((data) => {
+      profileList(data);
+      data.push(data[17]);
+    });
+    expect(
+      await requestCrealityCloudInMainWorld({ publicationId: "cube", operation: "metadata" }),
+    ).toEqual({
+      ok: false,
+      code: "contract_changed",
+    });
+  });
   it("extracts only profiles belonging to the displayed publication", async () => {
     publication();
     const result = await requestCrealityCloudInMainWorld({

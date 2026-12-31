@@ -29,10 +29,14 @@ the library by asking for it by name.
 
 from __future__ import annotations
 
+import hashlib
+import os
 import zipfile
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from printstash_core.files import (
     ArchiveLimits,
@@ -77,6 +81,12 @@ def _inspect(path: Path, **overrides: int) -> list:
     )
 
 
+_ENTRY_NAMES = st.one_of(
+    st.text(alphabet="ab./\\:C~ \u2024\u2025\uff0e\uff0f\x00\n", max_size=12),
+    st.text(max_size=12),
+)
+
+
 class TestInspectArchive:
     def test_lists_a_supported_model_file_with_its_type(self, tmp_path: Path) -> None:
         path = _archive(tmp_path / "bundle.zip", {"parts/a.stl": b"a"})
@@ -99,11 +109,13 @@ class TestInspectArchive:
         ]
 
     def test_omits_an_entry_that_is_neither(self, tmp_path: Path) -> None:
-        path = _archive(tmp_path / "bundle.zip", {"a.stl": b"a", "notes.txt": b"n"})
+        path = _archive(
+            tmp_path / "bundle.zip", {"a.stl": b"a", "notes.txt": b"n", "b.stl": b"b"}
+        )
 
         # A README is not something PrintStash can do anything with, and offering
         # it in the picker would invite a user to import it.
-        assert [entry.name for entry in _inspect(path)] == ["a.stl"]
+        assert [entry.name for entry in _inspect(path)] == ["a.stl", "b.stl"]
 
     def test_lists_documents_when_the_caller_accepts_them(self, tmp_path: Path) -> None:
         path = _archive(
@@ -191,6 +203,33 @@ class TestInspectArchive:
         with pytest.raises(ArchivePolicyError, match="archive_duplicate_entry"):
             _inspect(path)
 
+    def test_refuses_one_path_written_with_both_separators(
+        self, tmp_path: Path
+    ) -> None:
+        path = _archive(
+            tmp_path / "separators.zip", {"parts/a.stl": b"one", "parts\\a.stl": b"two"}
+        )
+
+        with pytest.raises(ArchivePolicyError, match="archive_duplicate_entry"):
+            _inspect(path)
+
+    @pytest.mark.parametrize(
+        "limit",
+        [
+            pytest.param({"max_entries": 1}, id="entries"),
+            pytest.param({"max_entry_bytes": 4}, id="entry-bytes"),
+            pytest.param({"max_total_bytes": 4}, id="total-bytes"),
+            pytest.param({"max_path_bytes": len("a/b/c.stl")}, id="path-bytes"),
+            pytest.param({"max_depth": 2}, id="depth"),
+        ],
+    )
+    def test_accepts_an_archive_exactly_at_a_limit(
+        self, tmp_path: Path, limit: dict[str, int]
+    ) -> None:
+        path = _archive(tmp_path / "edge.zip", {"a/b/c.stl": b"data"})
+
+        assert [entry.name for entry in _inspect(path, **limit)] == ["a/b/c.stl"]
+
     def test_refuses_more_entries_than_the_limit(self, tmp_path: Path) -> None:
         path = _archive(tmp_path / "large.zip", {"a.stl": b"12", "b.stl": b"34"})
 
@@ -216,6 +255,57 @@ class TestInspectArchive:
 
 
 class TestVerifyArchiveContents:
+    def test_bounds_review_blocks_before_reporting_each_entry(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "bundle.zip"
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("a.stl", b"a" * (256 * 1024 + 1))
+            archive.writestr("b.stl", b"b")
+        limit = 512 * 1024
+        events = []
+
+        verify_archive_contents(
+            path,
+            _inspect(path, max_entry_bytes=limit, max_total_bytes=limit),
+            max_entry_bytes=limit,
+            on_chunk=lambda: events.append("chunk"),
+            on_entry=lambda i, total: events.append((i, total)),
+        )
+
+        assert events == ["chunk", "chunk", (1, 2), "chunk", (2, 2)]
+        assert list(tmp_path.iterdir()) == [path]
+
+    def test_cancellation_between_review_blocks_stops_before_progress(
+        self, tmp_path: Path
+    ) -> None:
+        path = _archive(
+            tmp_path / "bundle.zip", {"a.stl": bytes(512 * 1024), "b.stl": b"next"}
+        )
+        limit = 1024 * 1024
+        chunks = 0
+
+        class Cancelled(BaseException):
+            pass
+
+        def cancel_on_second_block() -> None:
+            nonlocal chunks
+            chunks += 1
+            if chunks == 2:
+                raise Cancelled
+
+        with pytest.raises(Cancelled):
+            verify_archive_contents(
+                path,
+                _inspect(path, max_entry_bytes=limit, max_total_bytes=limit),
+                max_entry_bytes=limit,
+                on_chunk=cancel_on_second_block,
+                on_entry=lambda *_: pytest.fail("reported an unfinished entry"),
+            )
+
+        assert chunks == 2
+        assert list(tmp_path.iterdir()) == [path]
+
     def test_decompresses_supported_files_before_review(self, tmp_path: Path) -> None:
         path = _archive(
             tmp_path / "bundle.zip",
@@ -260,6 +350,24 @@ class TestVerifyArchiveContents:
                 path,
                 _inspect(path),
                 max_entry_bytes=4,
+                on_chunk=lambda: None,
+                on_entry=lambda _processed, _total: None,
+            )
+
+    def test_refuses_an_entry_shorter_than_its_reviewed_size(
+        self, tmp_path: Path
+    ) -> None:
+        path = _archive(tmp_path / "bundle.zip", {"part.stl": b"solid"})
+        entries = _inspect(path)
+        # The review manifest promised more bytes than the entry holds: the
+        # archive changed or lied after inspection, so nothing is trusted.
+        entries[0].size_bytes += 1
+
+        with pytest.raises(ArchivePolicyError, match="archive_invalid"):
+            verify_archive_contents(
+                path,
+                entries,
+                max_entry_bytes=1024,
                 on_chunk=lambda: None,
                 on_entry=lambda _processed, _total: None,
             )
@@ -319,6 +427,87 @@ class TestExtractSelected:
         # supplies an opaque staged name and keeps the original as metadata.
         assert extracted[0][0].name == "generated.stl"
 
+    def test_refuses_a_digest_across_several_entries(self, tmp_path: Path) -> None:
+        path = _archive(tmp_path / "bundle.zip", {"a.stl": b"a", "b.stl": b"b"})
+        staging = tmp_path / "staging"
+
+        with pytest.raises(ValueError, match="archive_digest_requires_single_entry"):
+            extract_selected(
+                path,
+                ["a.stl", "b.stl"],
+                staging_dir=staging,
+                max_entry_bytes=1024,
+                importable_suffixes=set(FILE_TYPES),
+                digest=hashlib.sha256(),
+            )
+
+        assert not staging.exists()
+
+    def test_stages_one_entry_from_an_already_open_archive(
+        self, tmp_path: Path
+    ) -> None:
+        path = _archive(
+            tmp_path / "bundle.zip", {"a.stl": b"first", "b.stl": b"second"}
+        )
+        staging = tmp_path / "staging"
+        staging.mkdir()
+        digest = hashlib.sha256()
+
+        with zipfile.ZipFile(path) as archive:
+            extracted = extract_selected(
+                archive,
+                ["b.stl"],
+                staging_dir=staging,
+                max_entry_bytes=1024,
+                importable_suffixes=set(FILE_TYPES),
+                name_factory=lambda suffix: f"staged{suffix}",
+                digest=digest,
+            )
+            # The caller keeps ownership of an archive it handed in.
+            assert archive.fp is not None
+
+        assert extracted == [(staging / "staged.stl", "b.stl")]
+        assert extracted[0][0].read_bytes() == b"second"
+        assert digest.hexdigest() == hashlib.sha256(b"second").hexdigest()
+
+    def test_stages_nothing_for_a_name_missing_from_an_open_archive(
+        self, tmp_path: Path
+    ) -> None:
+        path = _archive(tmp_path / "bundle.zip", {"a.stl": b"first"})
+        staging = tmp_path / "staging"
+        staging.mkdir()
+
+        with zipfile.ZipFile(path) as archive:
+            extracted = extract_selected(
+                archive,
+                ["missing.stl"],
+                staging_dir=staging,
+                max_entry_bytes=1024,
+                importable_suffixes=set(FILE_TYPES),
+            )
+
+        assert extracted == []
+        assert list(staging.iterdir()) == []
+
+    def test_skips_a_selected_directory_entry(self, tmp_path: Path) -> None:
+        path = tmp_path / "bundle.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.mkdir("parts.stl")
+            archive.writestr("parts.stl/a.stl", b"solid")
+        staging = tmp_path / "staging"
+        staging.mkdir()
+
+        extracted = extract_selected(
+            path,
+            ["parts.stl/", "parts.stl/a.stl"],
+            staging_dir=staging,
+            max_entry_bytes=1024,
+            importable_suffixes=set(FILE_TYPES),
+            name_factory=lambda suffix: f"staged{suffix}",
+        )
+
+        assert extracted == [(staging / "staged.stl", "parts.stl/a.stl")]
+
 
 class TestSafeEntryName:
     """The path check that stands between an upload and the rest of the disk."""
@@ -335,6 +524,7 @@ class TestSafeEntryName:
             pytest.param("../escape.stl", id="traversal"),
             pytest.param("a/../../escape.stl", id="traversal-mid-path"),
             pytest.param("..\\escape.stl", id="traversal-backslash"),
+            pytest.param(".", id="the-directory-itself"),
         ],
     )
     def test_refuses_a_name_that_could_escape_the_staging_directory(
@@ -343,6 +533,22 @@ class TestSafeEntryName:
         # Every one of these, joined to a staging path, resolves somewhere the
         # archive has no business writing.
         assert safe_entry_name(name) is False
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("part\n.stl", id="newline"),
+            pytest.param("dir/\x1b[31mpart.stl", id="escape-sequence"),
+            pytest.param("part\x00.stl", id="nul"),
+            pytest.param("part\x7f.stl", id="delete"),
+            pytest.param("part\x85.stl", id="c1-next-line"),
+        ],
+    )
+    def test_refuses_a_name_holding_a_control_character(self, name: str) -> None:
+        assert safe_entry_name(name) is False
+
+    def test_accepts_a_name_in_another_script(self) -> None:
+        assert safe_entry_name("piezas/brazo_ñ_日本.stl") is True
 
     @pytest.mark.parametrize(
         "name",
@@ -358,6 +564,15 @@ class TestSafeEntryName:
         # `with..dots.stl` is the interesting one: a substring `..` is not a
         # traversal, and rejecting it would break real slicer output.
         assert safe_entry_name(name) is True
+
+    @settings(deadline=None)
+    @given(name=_ENTRY_NAMES)
+    def test_every_accepted_name_stays_inside_the_staging_directory(
+        self, name: str
+    ) -> None:
+        inside = os.path.normpath("/staging/" + name.replace("\\", "/"))
+
+        assert not safe_entry_name(name) or inside.startswith("/staging/")
 
 
 class TestSafeSubdir:
@@ -406,7 +621,7 @@ class TestInspectArchiveLimits:
             )
 
     def test_refuses_a_path_nested_deeper_than_the_limit(self, tmp_path: Path) -> None:
-        archive = _archive(tmp_path / "deep.zip", {"a/b/c/d/e/part.stl": b"x"})
+        archive = _archive(tmp_path / "deep.zip", {"a/b/c/part.stl": b"x"})
 
         with pytest.raises(ArchivePolicyError, match="archive_path_too_deep"):
             inspect_archive(
@@ -498,21 +713,36 @@ class TestExtractSelectedFailures:
         self, tmp_path: Path
     ) -> None:
         archive = _archive(
-            tmp_path / "readme.zip", {"part.stl": b"x", "notes.txt": b"hello"}
+            tmp_path / "readme.zip",
+            {"part.stl": b"x", "notes.txt": b"hello", "lid.stl": b"y"},
         )
         staging = tmp_path / "staging"
         staging.mkdir()
 
         extracted = extract_selected(
             archive,
-            ["part.stl", "notes.txt"],
+            ["part.stl", "notes.txt", "lid.stl"],
             staging_dir=staging,
             max_entry_bytes=1024,
             importable_suffixes={".stl"},
         )
 
         # Selecting a README is not an error — it is simply not imported.
-        assert [name for _staged, name in extracted] == ["part.stl"]
+        assert [name for _staged, name in extracted] == ["part.stl", "lid.stl"]
+
+    def test_stages_an_entry_exactly_at_the_limit(self, tmp_path: Path) -> None:
+        archive = _archive(tmp_path / "edge.zip", {"part.stl": b"data"})
+        staging = tmp_path / "staging"
+
+        extracted = extract_selected(
+            archive,
+            ["part.stl"],
+            staging_dir=staging,
+            max_entry_bytes=4,
+            importable_suffixes={".stl"},
+        )
+
+        assert [path.read_bytes() for path, _name in extracted] == [b"data"]
 
     def test_names_each_staged_file_uniquely_by_default(self, tmp_path: Path) -> None:
         archive = _archive(
@@ -672,6 +902,38 @@ class TestExtractionCancellation:
         assert raised.value is cancellation
         assert (staging / "first.stl").read_bytes() == b"first"
         assert archive.read_bytes() == original
+
+    def test_tolerates_a_staged_file_already_gone_during_cleanup(self, tmp_path):
+        archive = _archive(
+            tmp_path / "bundle.zip", {"a.stl": b"first", "b.stl": b"second"}
+        )
+        staging = tmp_path / "staging"
+        names = iter(("first.stl", "second.stl"))
+        cancellation = KeyboardInterrupt("cancelled entry")
+        entries = 0
+
+        def checkpoint():
+            nonlocal entries
+            entries += 1
+            if entries == 2:
+                (staging / "first.stl").unlink()
+                raise cancellation
+
+        with pytest.raises(KeyboardInterrupt) as raised:
+            extract_selected(
+                archive,
+                ["a.stl", "b.stl"],
+                staging_dir=staging,
+                max_entry_bytes=1024,
+                importable_suffixes={".stl"},
+                name_factory=lambda _suffix: next(names),
+                on_entry=checkpoint,
+            )
+
+        assert raised.value is cancellation
+        # A file someone else already removed is not a cleanup failure.
+        assert getattr(raised.value, "__notes__", []) == []
+        assert list(staging.iterdir()) == []
 
     def test_preserves_a_collided_destination(self, tmp_path):
         archive = _archive(

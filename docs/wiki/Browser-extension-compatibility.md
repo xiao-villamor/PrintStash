@@ -7,5 +7,5 @@ from the same release tag as your server for browser-specific instructions.
 
 Use the popup's **Version** value to identify the installed build when
 troubleshooting. The server and extension have independent version numbers.
-Create a browser pairing code from **Settings → Imports**, then review
+Create a browser pairing code from **Settings → Browser extension**, then review
 captured files in **Pending Imports**.

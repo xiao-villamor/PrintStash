@@ -1,4 +1,5 @@
 /** Only explicit, unambiguous slicer identities may carry a selection across modes. */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { aFilePlate } from "@/test-support/factories";
 import { matchSlicedPlate } from "../plate-mapping";

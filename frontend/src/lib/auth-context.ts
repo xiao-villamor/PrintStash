@@ -15,15 +15,23 @@ export interface AuthApi {
   getMe: typeof getMe;
 }
 
+export type ExternalSessionCheck =
+  | { phase: "checking" }
+  | { phase: "unavailable"; retry: () => void };
+
 export interface AuthState {
   user: StoredUser | null;
   loading: boolean;
+  verified?: boolean;
+  externalSessionCheck?: ExternalSessionCheck;
   login: (
     username: string,
     password: string,
     remember_me?: boolean,
     signal?: AbortSignal,
   ) => Promise<void>;
+  /** Publish the identity confirmed by a successful server response that established a session. */
+  establishVerifiedSession: (user: StoredUser) => void;
   logout: () => Promise<void>;
   refresh: (signal?: AbortSignal) => Promise<void>;
 }
@@ -36,6 +44,7 @@ export const AuthContext = createContext<AuthState>({
   user: null,
   loading: true,
   login: async () => {},
+  establishVerifiedSession: () => {},
   logout: async () => {},
   refresh: async () => {},
 });

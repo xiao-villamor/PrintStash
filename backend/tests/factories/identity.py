@@ -16,20 +16,26 @@ credential.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import (
+    ApiKey,
+    ApiKeyAccess,
     Collection,
     CollectionPermission,
     CollectionRole,
     Printer,
+    PrinterCameraPermission,
     PrinterPermission,
     PrinterRole,
     User,
 )
-from app.modules.identity.auth import create_access_token, hash_password
+from app.db.models.cameras import CameraRole
+from app.modules.identity.auth import create_access_token, create_api_key, hash_password
 from tests.factories._support import nth, reject_aliases, save
 
 PASSWORD = "Password123"
@@ -125,16 +131,41 @@ def bearer(user: User, *, scope: str | None = None) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def build_api_key(
+    session: Session,
+    user: User,
+    *,
+    access: ApiKeyAccess = ApiKeyAccess.ACCOUNT,
+    revoked: bool = False,
+    expired: bool = False,
+) -> tuple[ApiKey, str]:
+    """A key a client can present, with the secret that is shown only once."""
+    past = utcnow() - timedelta(minutes=1)
+    record, secret = create_api_key(
+        session,
+        user.id,
+        f"key-{nth('api_key')}",
+        access=access,
+        expires_at=past if expired else None,
+    )
+    if revoked:
+        record.revoked_at = past
+        save(session, record)
+    return record, secret
+
+
 def grant_collection_role(
     session: Session,
     user: User,
     collection: Collection | int,
     role: CollectionRole = CollectionRole.VIEW,
+    *,
+    include_descendants: bool = True,
 ) -> CollectionPermission:
     """Share a collection with a user, the way an admin would.
 
     Roles are hierarchical (`view` < `edit` < `admin`) and resolve down the
-    collection tree, so granting on a parent is how a test covers inheritance.
+    collection tree by default. Pass include_descendants=False for a direct-only grant.
 
     An id is accepted as well as a row because several callers only ever hold the
     id — a collection resolved by path, or one read back out of a response body —
@@ -143,7 +174,25 @@ def grant_collection_role(
     collection_id = collection if isinstance(collection, int) else collection.id
     return save(
         session,
-        CollectionPermission(user_id=user.id, collection_id=collection_id, role=role),
+        CollectionPermission(
+            user_id=user.id,
+            collection_id=collection_id,
+            role=role,
+            include_descendants=include_descendants,
+        ),
+    )
+
+
+def grant_camera_role(
+    session: Session,
+    user: User,
+    printer: Printer,
+    role: CameraRole = CameraRole.VIEW,
+) -> PrinterCameraPermission:
+    """Let a user see a printer's cameras. Held apart from the printer role."""
+    return save(
+        session,
+        PrinterCameraPermission(user_id=user.id, printer_id=printer.id, role=role),
     )
 
 

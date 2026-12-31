@@ -1,8 +1,19 @@
 """Name tolerance accepts a single edit without weakening short keyword matching."""
 
+from itertools import product
+
 import pytest
 
-from printstash_core.search.names import candidate_prefixes, one_edit_apart
+from printstash_core.search.names import nearby_spellings, one_edit_apart
+
+
+def _describes(spellings, word):
+    return word in spellings.words or any(
+        len(word) == len(gap.prefix) + 1 + len(gap.suffix)
+        and word.startswith(gap.prefix)
+        and word.endswith(gap.suffix)
+        for gap in spellings.gaps
+    )
 
 
 class TestOneEditApart:
@@ -30,15 +41,35 @@ class TestOneEditApart:
         assert not one_edit_apart(left, right)
 
 
-class TestCandidatePrefixes:
+class TestNearbySpellings:
     @pytest.mark.parametrize(
         "token", ["cat", "", "boat"], ids=["short", "empty", "four"]
     )
-    def test_excludes_short_queries(self, token):
-        assert candidate_prefixes(token) == ()
+    def test_rejects_short_tokens(self, token):
+        with pytest.raises(ValueError, match="search_spelling_token_too_short"):
+            nearby_spellings(token)
 
-    def test_includes_leading_edits(self):
-        prefixes = candidate_prefixes("specter")
-        assert {"sp", "ps", "pe", "sc", "xp", "xs"} <= set(prefixes)
-        assert all(len(prefix) == 2 for prefix in prefixes)
-        assert len(prefixes) < 120
+    @pytest.mark.parametrize("token", ["abcab", "aabbc", "caaaa", "bécab"])
+    def test_describes_exactly_the_single_edits(self, token):
+        spellings = nearby_spellings(token)
+        candidates = [
+            "".join(letters)
+            for length in range(3, 8)
+            for letters in product("abcé" if "é" in token else "abc", repeat=length)
+        ]
+        assert [word for word in candidates if _describes(spellings, word)] == [
+            word for word in candidates if word == token or one_edit_apart(token, word)
+        ]
+
+    @pytest.mark.parametrize(
+        ("word", "described"),
+        [("éracket", False), ("béacket", False), ("brécket", True)],
+        ids=["first", "second", "third"],
+    )
+    def test_accepts_any_character_after_the_first_two(self, word, described):
+        assert _describes(nearby_spellings("bracket"), word) is described
+
+    def test_bounds_probes_for_the_longest_token(self):
+        spellings = nearby_spellings("a" * 128)
+        assert len(spellings.words) < 200
+        assert len(spellings.gaps) == 253

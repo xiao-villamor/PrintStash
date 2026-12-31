@@ -7,16 +7,50 @@ from app.modules.inference.endpoint import EndpointConfig
 
 
 class TestEndpointConfig:
-    def test_preserves_legacy_endpoint_identity(self):
+    @pytest.mark.parametrize(
+        "credentials",
+        [{}, {"api_key": "test-key", "headers": {"X-Test": "test-header"}}],
+        ids=["anonymous", "authenticated"],
+    )
+    def test_preserves_legacy_endpoint_identity(self, credentials):
         endpoint = EndpointConfig(
             base_url="http://inference.test/v1",
             model="fixture",
             configuration_version="1" * 32,
+            **credentials,
         )
         assert (
             endpoint.identity
             == "4809db6aca1e27b2686c2695186986f3ee1a0a837eda16ef22174b33a8ec2f84"
         )
+
+    def test_binds_identity_to_version(self):
+        endpoint = EndpointConfig(
+            base_url="http://test/v1", model="test", configuration_version="1" * 32
+        )
+        rotated = EndpointConfig(
+            base_url="http://test/v1", model="test", configuration_version="2" * 32
+        )
+
+        assert endpoint.identity != rotated.identity
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("kind", "chat"),
+            ("native_dimension", 768),
+            ("supports_images", True),
+            ("inherit_credentials_from_id", 1),
+        ],
+    )
+    def test_rejects_proposal_fields(self, field, value):
+        with pytest.raises(ValidationError) as exc:
+            EndpointConfig.model_validate(
+                {"base_url": "http://test/v1", "model": "test", field: value}
+            )
+
+        assert exc.value.errors()[0]["loc"] == (field,)
+        assert exc.value.errors()[0]["type"] == "extra_forbidden"
 
     @pytest.mark.parametrize(
         "repository",

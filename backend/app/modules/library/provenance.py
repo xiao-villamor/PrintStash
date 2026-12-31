@@ -16,8 +16,9 @@ from typing import Literal, Mapping
 from urllib.parse import urlsplit, urlunsplit
 
 from printstash_core.imports import CapturedField, CaptureManifest, CaptureManifestV3
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
@@ -33,6 +34,7 @@ from app.db.models import (
 )
 from app.db.projections import content_changed
 from app.modules.identity.rbac import effective_collection_role, role_allows
+from app.modules.storage.storage_backend.contracts import StorageTier
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_deletion import (
     PreparedOwnedDeletion,
@@ -205,7 +207,7 @@ class ProvenancePreflightResult:
 
 @dataclass(frozen=True)
 class PortableProvenanceMergeResult:
-    link: ArtifactProvenanceLink
+    link: ArtifactProvenanceLink | None
     imported_override_fields: tuple[str, ...]
     conflicting_override_fields: tuple[str, ...]
     storage_retirements: tuple[PreparedOwnedDeletion, ...]
@@ -291,6 +293,8 @@ def _merge_sources(
             required_proof=True,
             resource_kind="model_source_cover",
             resource_id=obsolete_cover.id,
+            allow_unverified=get_backend().capabilities.tier
+            is not StorageTier.VERIFIED,
         )
         if obsolete_cover is not None and target_cover is not None
         else None
@@ -341,15 +345,17 @@ def _merge_sources(
             captures[row.snapshot_sha256] = row
         else:
             session.exec(
-                ArtifactProvenanceLink.__table__.update()  # type: ignore[attr-defined]
-                .where(ArtifactProvenanceLink.capture_id == row.id)
+                update(ArtifactProvenanceLink)
+                .where(col(ArtifactProvenanceLink.capture_id) == row.id)
                 .values(capture_id=duplicate.id)
+                .execution_options(synchronize_session=False)
             )
             session.delete(row)
     session.exec(
-        ArtifactProvenanceLink.__table__.update()  # type: ignore[attr-defined]
-        .where(ArtifactProvenanceLink.provenance_source_id == obsolete.id)
+        update(ArtifactProvenanceLink)
+        .where(col(ArtifactProvenanceLink.provenance_source_id) == obsolete.id)
         .values(provenance_source_id=target.id)
+        .execution_options(synchronize_session=False)
     )
     session.flush()
 
@@ -394,7 +400,7 @@ def _merge_sources(
             ModelSourceCover.provenance_source_id == obsolete.id,
             ModelSourceCover.position > 0,
         )
-        .order_by(ModelSourceCover.position)
+        .order_by(col(ModelSourceCover.position))
     ).all():
         image.provenance_source_id = target.id
         image.position = next_position
@@ -656,8 +662,8 @@ def preflight_existing_artifact(
     )
     row = session.exec(
         select(ArtifactProvenanceLink, File, Model)
-        .join(File, ArtifactProvenanceLink.file_id == File.id)  # type: ignore[arg-type]
-        .join(Model, File.model_id == Model.id)  # type: ignore[arg-type]
+        .join(File, col(ArtifactProvenanceLink.file_id) == File.id)
+        .join(Model, col(File.model_id) == Model.id)
         .where(ArtifactProvenanceLink.import_key == key)
     ).first()
     if row is None or context.actor_id is None:
@@ -682,6 +688,26 @@ def attach_ingested_artifact(
     update_captured_fields: bool = True,
 ) -> ProvenanceAttachment:
     """Attach capture and link inside the caller's existing ingestion transaction."""
+    result, link = _attach_capture(
+        session, file_row, context, update_captured_fields=update_captured_fields
+    )
+    if link is None:
+        raise ValueError("captured_artifact_already_linked")
+    return ProvenanceAttachment(link, result.storage_retirements)
+
+
+def _attach_capture(
+    session: Session,
+    file_row: File,
+    context: ProvenanceContext,
+    *,
+    update_captured_fields: bool,
+) -> tuple[CaptureUpsertResult, ArtifactProvenanceLink | None]:
+    """Record the capture and link the Artifact to the source file it came from.
+
+    A source file belongs to one Artifact. When another one already holds it, that link
+    stays as it is and none is returned.
+    """
     result = upsert_capture(
         session,
         model_id=file_row.model_id,
@@ -705,9 +731,7 @@ def attach_ingested_artifact(
         select(ArtifactProvenanceLink).where(ArtifactProvenanceLink.import_key == key)
     ).first()
     if existing is not None:
-        if existing.file_id == file_row.id:
-            return ProvenanceAttachment(existing, result.storage_retirements)
-        raise ValueError("captured_artifact_already_linked") from None
+        return result, existing if existing.file_id == file_row.id else None
     source_filename = _bounded(context.source_filename, 512, "source_filename")
     assert source_filename is not None
     link = ArtifactProvenanceLink(
@@ -729,7 +753,7 @@ def attach_ingested_artifact(
         with session.begin_nested():
             session.add(link)
             session.flush()
-        return ProvenanceAttachment(link, result.storage_retirements)
+        return result, link
     except IntegrityError:
         existing = session.exec(
             select(ArtifactProvenanceLink).where(
@@ -738,9 +762,7 @@ def attach_ingested_artifact(
         ).first()
         if existing is None:
             raise
-        if existing.file_id == file_row.id:
-            return ProvenanceAttachment(existing, result.storage_retirements)
-        raise ValueError("captured_artifact_already_linked") from None
+        return result, existing if existing.file_id == file_row.id else None
 
 
 def attach_existing_artifact(
@@ -750,11 +772,16 @@ def attach_existing_artifact(
     *,
     imported_overrides: Mapping[str, object] | None = None,
 ) -> PortableProvenanceMergeResult:
-    """Merge portable provenance onto an existing Artifact without blob I/O or commit."""
-    attachment = attach_ingested_artifact(
+    """Merge portable provenance onto an existing Artifact without blob I/O or commit.
+
+    What the library already has wins. A source file linked to another Artifact, live or
+    in Trash, keeps that link: this Artifact gets the source and its fields without one.
+    """
+    capture, link = _attach_capture(
         session, file_row, context, update_captured_fields=False
     )
-    link = attachment.link
+    source_id = capture.source.id if link is None else link.provenance_source_id
+    assert source_id is not None
     imported: list[str] = []
     conflicts: list[str] = []
     for field_name, value in (imported_overrides or {}).items():
@@ -762,7 +789,7 @@ def attach_existing_artifact(
             raise ValueError("unsupported_provenance_field")
         row = session.exec(
             select(ModelProvenanceField).where(
-                ModelProvenanceField.provenance_source_id == link.provenance_source_id,
+                ModelProvenanceField.provenance_source_id == source_id,
                 ModelProvenanceField.field_name == field_name,
             )
         ).one_or_none()
@@ -774,7 +801,7 @@ def attach_existing_artifact(
             # captured value.
             set_user_override(
                 session,
-                provenance_source_id=link.provenance_source_id,
+                provenance_source_id=source_id,
                 field_name=field_name,
                 value=value,
                 actor_id=context.actor_id,
@@ -792,5 +819,5 @@ def attach_existing_artifact(
         row.user_updated_at = utcnow()
         imported.append(field_name)
     return PortableProvenanceMergeResult(
-        link, tuple(imported), tuple(conflicts), attachment.storage_retirements
+        link, tuple(imported), tuple(conflicts), capture.storage_retirements
     )

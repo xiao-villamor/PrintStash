@@ -1,0 +1,48 @@
+/* Keep the time buckets aligned across printers. At narrow widths the printer
+   and its total share a line above the strip, leaving every bucket in view. */
+@container heatmap (width < 52rem) {
+  .fleet-heatmap,
+  .fleet-heatmap :is(thead, tbody, tfoot) {
+    display: block;
+  }
+
+  .fleet-heatmap tr {
+    display: grid;
+    padding-inline: 12px;
+    align-items: center;
+  }
+
+  .fleet-heatmap tr:has(th[scope="row"]) {
+    padding-block: 4px 8px;
+  }
+
+  .fleet-heatmap th[scope="row"],
+  .fleet-heatmap td:last-child {
+    grid-area: 1 / 1 / 2 / -1;
+    padding-inline: 0;
+  }
+
+  .fleet-heatmap th[scope="row"] {
+    padding-inline-end: 4rem;
+  }
+
+  .fleet-heatmap td:last-child {
+    justify-self: end;
+  }
+
+  .fleet-heatmap td:not(:last-child) {
+    height: auto;
+    padding-inline: 1px;
+  }
+}
+
+/* A rolling week can include eight dates and a localized "100 %" on each. */
+@container heatmap (width < 20rem) {
+  .fleet-heatmap tr {
+    padding-inline: 4px;
+  }
+
+  .fleet-heatmap td:not(:last-child) {
+    padding-inline-end: 0;
+  }
+}

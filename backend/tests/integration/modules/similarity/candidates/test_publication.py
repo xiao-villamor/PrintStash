@@ -166,13 +166,13 @@ class TestPublication:
         elif change == "purge":
             source.purge_token = "gc-claimed"
         else:
-            from app.modules.library.trash import record_source_tombstone
+            from app.modules.library.source_tombstones import record_source_tombstones
 
             library = make_external_library(tmp_path)
             source.is_external = True
             source.external_library_id = library.id
             source.source_key = "removed.stl"
-            record_source_tombstone(db_session, source, "deleted")
+            record_source_tombstones(db_session, [source], "deleted")
         db_session.add(source)
         db_session.commit()
         detail = candidates.project(db_session, row, detail=True)

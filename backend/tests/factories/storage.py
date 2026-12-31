@@ -31,8 +31,10 @@ import hashlib
 import json
 from typing import Any
 
+from sqlalchemy import insert
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db.models import (
     File,
     FileType,
@@ -51,7 +53,10 @@ from app.modules.storage.storage_ownership import (
     record_creation,
 )
 from tests.factories._support import nth, reject_aliases, save, unique_hash
-from tests.factories.library import _demote_current_recommendation
+from tests.factories.library import (
+    _demote_current_recommendation,
+    design_version_id_for,
+)
 
 
 def store_owned_bytes(
@@ -84,7 +89,11 @@ def build_storage_publication_locator(
     **overrides: Any,
 ) -> StoragePublicationLocator:
     """One permanent SQL anchor, scoped to an exact backend namespace/key."""
-    key = key if key is not None else f"files/publication-{nth('storage_publication_locator')}.stl"
+    key = (
+        key
+        if key is not None
+        else f"files/publication-{nth('storage_publication_locator')}.stl"
+    )
     identifier = hashlib.sha256(
         json.dumps([backend, namespace, key], separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -180,6 +189,108 @@ def build_storage_delete_intent(
     return save(session, row)
 
 
+def build_blocked_backup_deletion(
+    session: Session,
+    *,
+    backend: str = "backup-s3",
+    namespace: str = "bucket/printstash-backups/",
+    key: str = "printstash-backups/printstash-backup-20260101-000000-abc123.tar.gz",
+    provider_ref: str | None = "saved-profile",
+    version_id: str | None = "retired-version",
+    last_error: str = "storage_backend_mismatch",
+    proof: StorageObjectState | None = StorageObjectState.RETIRING,
+    **overrides: Any,
+) -> StorageDeleteIntent:
+    """A backup deletion stopped the way 0.15.0 to 0.17.1 left it.
+
+    Those releases let the publication sweep compare the pending row with the
+    Vault's own storage. It wrote these four columns without counting an attempt
+    or calling the provider. ``proof`` is the ledger row the deletion retired;
+    ``None`` leaves the deletion without one.
+    """
+    token = unique_hash("backup-token")
+    owned = (
+        build_owned_storage_object(
+            session,
+            backend=backend,
+            namespace=namespace,
+            key=key,
+            object_kind="backup",
+            state=proof,
+            token=token,
+            size_bytes=4,
+            sha256="a" * 64,
+            provider_ref=provider_ref,
+            version_id=version_id,
+        )
+        if proof is not None
+        else None
+    )
+    overrides.setdefault("status", "blocked")
+    overrides.setdefault("quarantine_state", "blocked")
+    overrides.setdefault("authorization_mode", "verified")
+    return save(
+        session,
+        StorageDeleteIntent(
+            backend=backend,
+            namespace=namespace,
+            key=key,
+            provider_ref=provider_ref,
+            object_kind="backup",
+            token=token,
+            size_bytes=4,
+            sha256="a" * 64,
+            version_id=version_id,
+            resource_kind="backup",
+            resource_id=str(owned.id) if owned is not None else None,
+            last_error=last_error,
+            **overrides,
+        ),
+    )
+
+
+def build_storage_history_at_scale(
+    session: Session,
+    backend: StorageBackend,
+    *,
+    receipts: int = 0,
+    revocations: int = 0,
+) -> None:
+    """Grow the two ledgers independently with unrelated, already retired keys."""
+    now = utcnow()
+    namespace = backend.namespace_for(backend.thumbnail_key(1))
+    provider = provider_ref_for_backend(backend, namespace=namespace)
+
+    def proof():
+        return dict(
+            backend=backend.backend_name,
+            namespace=namespace,
+            provider_ref=provider,
+            key=backend.thumbnail_key(nth("retired-thumbnail")),
+            object_kind="thumbnail",
+            token=unique_hash("retired-token"),
+            size_bytes=1,
+        )
+
+    if receipts:
+        session.execute(
+            insert(OwnedStorageObject),
+            [
+                dict(**proof(), state=StorageObjectState.RETIRING, committed_at=now)
+                for _ in range(receipts)
+            ],
+        )
+    if revocations:
+        session.execute(
+            insert(StorageDeleteIntent),
+            [
+                dict(**proof(), status="completed", completed_at=now)
+                for _ in range(revocations)
+            ],
+        )
+    session.commit()
+
+
 def build_stored_file(
     session: Session,
     backend: StorageBackend,
@@ -219,12 +330,15 @@ def build_stored_file(
         # Same invariant `build_file` maintains: at most one recommended live
         # G-code per model. Two builders disagreeing on this would be its own
         # trap, since a test cannot see which one it happened to use.
-        _demote_current_recommendation(session, model)
+        _demote_current_recommendation(
+            session, model, design_version_id_for(session, model)
+        )
     overrides.setdefault("sha256", hashlib.sha256(data).hexdigest())
     return save(
         session,
         File(
             model_id=model.id,
+            design_version_id=design_version_id_for(session, model),
             path=key,
             original_filename=name,
             file_type=file_type,
@@ -275,6 +389,7 @@ def build_unowned_file(
         session,
         File(
             model_id=model.id,
+            design_version_id=design_version_id_for(session, model),
             path=key,
             original_filename=name,
             file_type=file_type,

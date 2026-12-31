@@ -17,8 +17,9 @@ normalizer and easy to break: a merge that replaced instead of updating would
 make every spool but the one that just changed vanish from the UI, and a
 malformed report would empty the whole panel.
 
-`_normalize_project_request` is the artifact-capture hint. It is the only place
+The `project_file` message is the artifact-capture hint. It is the only place
 the printer tells us where the bytes of an externally-started print live.
+`test_run_start.py` covers which run it belongs to.
 """
 
 from __future__ import annotations
@@ -50,8 +51,26 @@ def slots_by_key(status: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 class TestNormalizeStatus:
+    @pytest.mark.parametrize("started", ["1700000000", 1_700_000_000])
+    def test_reports_the_printer_start_of_the_run(self, started: object) -> None:
+        # Plain G-code started on the LAN has task_id 0, so the printer's own
+        # start time is what tells two runs of one file apart.
+        status = make_client()._normalize_status(
+            {"print": {"gcode_state": "RUNNING", "gcode_start_time": started}}
+        )
+
+        assert status["print_stats"]["run_started_at"] == 1_700_000_000
+
+    @pytest.mark.parametrize("started", ["0", 0, "", "soon", 1.5, None])
+    def test_a_missing_start_is_not_reported(self, started: object) -> None:
+        status = make_client()._normalize_status(
+            {"print": {"gcode_state": "RUNNING", "gcode_start_time": started}}
+        )
+
+        assert "run_started_at" not in status["print_stats"]
+
     def test_normalizes_optional_machine_telemetry_independently(self):
-        client = make_client()
+        client = make_client(serial="00M00A000000001")
         report = client._normalize_status(
             {
                 "print": {
@@ -112,6 +131,38 @@ class TestNormalizeStatus:
         assert status == {
             "print_stats": {"external_current_layer": 0, "external_total_layers": 120}
         }
+
+    @pytest.mark.parametrize("value", [True, float("inf"), -1, 0.25, 2**31, 10**80])
+    def test_ignores_invalid_print_counters(self, value: object) -> None:
+        status = make_client()._normalize_status(
+            {"print": {"plate_num": value, "layer_num": value, "total_layer_num": 120}}
+        )
+        assert status == {"print_stats": {"external_total_layers": 120}}
+
+    @pytest.mark.parametrize(
+        ("reported", "plate"),
+        [
+            pytest.param({"gcode_file": "/data/Metadata/plate_2.gcode"}, 2, id="path"),
+            pytest.param(
+                {"gcode_file": "/data/Metadata/plate_2.gcode", "plate_num": 3},
+                3,
+                id="told-apart",
+            ),
+            pytest.param({"gcode_file": "/cache/plate_2.gcode"}, None, id="own-file"),
+            pytest.param({"gcode_file": "cube.gcode.3mf"}, None, id="project"),
+            pytest.param(
+                {"gcode_file": "/data/Metadata/plate_99999999999.gcode"},
+                None,
+                id="out-of-range",
+            ),
+        ],
+    )
+    def test_reads_the_plate_from_the_file_it_was_taken_from(
+        self, reported: dict[str, Any], plate: int | None
+    ) -> None:
+        status = make_client()._normalize_status({"print": reported})
+
+        assert status["print_stats"].get("external_plate_index") == plate
 
     @pytest.mark.parametrize("value", [-1, 3.5, "invalid", True])
     def test_ignores_invalid_layer_totals(self, value: Any) -> None:
@@ -224,7 +275,7 @@ class TestNormalizeStatus:
         [
             ("IDLE", "standby"),
             ("PREPARE", "printing"),
-            ("SLICING", "standby"),
+            ("SLICING", "printing"),
             ("RUNNING", "printing"),
             ("PAUSE", "paused"),
             ("FINISH", "complete"),
@@ -236,7 +287,7 @@ class TestNormalizeStatus:
 
         # An untranslated terminal state leaves a finished job "printing" and
         # its spool debited forever.
-        assert status["print_stats"] == {"state": normalized}
+        assert status["print_stats"]["state"] == normalized
 
     def test_passes_an_unknown_state_through_lower_cased(self) -> None:
         status = make_client()._normalize_status({"print": {"gcode_state": "CUSTOM"}})
@@ -265,6 +316,11 @@ class TestNormalizeStatus:
 
         assert status["print_stats"]["filename"] == "project-3"
 
+    def test_ids_that_come_alone_rename_nothing(self) -> None:
+        status = make_client()._normalize_status({"print": {"project_id": "project-3"}})
+
+        assert "filename" not in status["print_stats"]
+
     def test_reduces_a_windows_style_path_to_its_filename(self) -> None:
         status = make_client()._normalize_status(
             {"print": {"gcode_file": "\\cache\\plate_1.gcode"}}
@@ -284,25 +340,34 @@ class TestNormalizeStatus:
         # running backwards or past its end.
         assert status["virtual_sdcard"] == {"progress": progress}
 
-    def test_omits_progress_when_the_percentage_is_not_a_number(self) -> None:
-        status = make_client()._normalize_status({"print": {"mc_percent": "N/A"}})
+    @pytest.mark.parametrize(
+        "value", ["N/A", "NaN", "-inf", float("inf"), True, 10**400]
+    )
+    def test_clears_progress_when_the_percentage_is_not_a_number(
+        self, value: object
+    ) -> None:
+        status = make_client()._normalize_status({"print": {"mc_percent": value}})
 
-        assert "virtual_sdcard" not in status
+        assert status["virtual_sdcard"] == {"progress": None}
 
     def test_reports_the_nozzle_as_a_tool(self) -> None:
         status = make_client()._normalize_status({"print": {"nozzle_diameter": "0.4"}})
 
+        assert status["print_stats"]["external_nozzle_diameter"] == 0.4
         assert status["material_tools"] == [
             {"tool_key": "tool0", "label": "Tool 0", "nozzle_diameter_mm": 0.4}
         ]
 
-    @pytest.mark.parametrize("nozzle", [0, "", "unknown", None])
+    @pytest.mark.parametrize(
+        "nozzle", [0, "", "unknown", None, True, -0.5, "NaN", "1e400", 10**400]
+    )
     def test_omits_the_tool_when_no_usable_nozzle_is_reported(
         self, nozzle: object
     ) -> None:
         status = make_client()._normalize_status({"print": {"nozzle_diameter": nozzle}})
 
         assert "material_tools" not in status
+        assert "external_nozzle_diameter" not in status.get("print_stats", {})
 
     def test_exposes_every_material_source_as_a_slot(self) -> None:
         status = make_client()._normalize_status(
@@ -317,7 +382,7 @@ class TestNormalizeStatus:
         assert status["material_slots"] == [
             {
                 "slot_key": "ams:0:0",
-                "label": "AMS 0 tray 0",
+                "label": "A1",
                 "tool_key": "tool0",
                 "state": "loaded",
                 "material_type": "PLA",
@@ -325,7 +390,7 @@ class TestNormalizeStatus:
             },
             {
                 "slot_key": "ams:0:1",
-                "label": "AMS 0 tray 1",
+                "label": "A2",
                 "tool_key": "tool0",
                 "state": "empty",
                 "material_type": None,
@@ -430,14 +495,12 @@ class TestNormalizeAmsSlots:
 
         assert slots == []
 
-    def test_numbers_a_unit_that_reports_no_id(self) -> None:
+    def test_refuses_to_guess_an_unaddressed_unit(self) -> None:
         slots = make_client()._normalize_ams_slots(
             {"ams": {"ams": [{"tray": [{"tray_type": "PLA"}]}]}}
         )
 
-        # The slot key is the identity the UI and the ledger join on, so it has
-        # to exist even for a unit that reports none.
-        assert slots[0]["slot_key"] == "ams:0:0"
+        assert slots == []
 
     def test_drops_a_colour_too_short_to_be_a_hex_triplet(self) -> None:
         slots = make_client()._normalize_ams_slots(
@@ -454,7 +517,7 @@ class TestNormalizeAmsSlots:
         # Bambu sends RGBA; the UI's colour tokens are RGB.
         assert slots[0]["color_hex"] == "#FF0000"
 
-    def test_reports_an_empty_external_spool(self) -> None:
+    def test_treats_an_unpopulated_external_report_as_unknown(self) -> None:
         slots = make_client()._normalize_ams_slots({"vt_tray": {}})
 
         assert slots == [
@@ -462,7 +525,7 @@ class TestNormalizeAmsSlots:
                 "slot_key": "external",
                 "label": "External spool",
                 "tool_key": "tool0",
-                "state": "empty",
+                "state": "unknown",
                 "material_type": None,
                 "color_hex": None,
             }
@@ -471,10 +534,92 @@ class TestNormalizeAmsSlots:
     def test_ignores_a_virtual_tray_that_is_not_a_mapping(self) -> None:
         assert make_client()._normalize_ams_slots({"vt_tray": "none"}) == []
 
+    def test_reads_tray_presence_from_the_existence_bits(self) -> None:
+        trays = [{"id": "0", "tray_type": "PLA"}, {"id": "1", "tray_type": "PETG"}]
+        slots = make_client()._normalize_ams_slots(
+            {"ams": {"tray_exist_bits": "1", "ams": [{"id": "0", "tray": trays}]}}
+        )
 
-class TestNormalizeProjectRequest:
+        assert [(slot["slot_key"], slot["state"]) for slot in slots] == [
+            ("ams:0:0", "loaded"),
+            ("ams:0:1", "empty"),
+        ]
+
+    def test_lists_both_external_feeds_of_a_dual_input_printer(self) -> None:
+        slots = make_client()._normalize_ams_slots(
+            {
+                "vir_slot": [
+                    {"id": "255", "tray_type": "PLA", "tray_color": "11223300"},
+                    {"id": 254, "tray_type": "TPU"},
+                    {"id": "3"},
+                    "not a feed",
+                ]
+            }
+        )
+
+        assert [
+            (slot["slot_key"], slot["label"], slot["tool_key"]) for slot in slots
+        ] == [
+            ("external", "External spool 255", None),
+            ("external:254", "External spool 254", None),
+        ]
+
+    def test_prefers_the_legacy_external_report_for_the_main_feed(self) -> None:
+        slots = make_client()._normalize_ams_slots(
+            {
+                "vt_tray": {"tray_type": "PLA"},
+                "vir_slot": [{"id": "255", "tray_type": "PETG"}],
+            }
+        )
+
+        assert [(slot["slot_key"], slot["material_type"]) for slot in slots] == [
+            ("external", "PLA"),
+        ]
+
+
+class TestFreshRfidReport:
+    def test_reports_tag_readings_from_a_full_status_push(self) -> None:
+        tray = {
+            "id": "0",
+            "tray_type": "PLA",
+            "tray_uuid": "A1B2C3D4E5F60718293A4B5C6D7E8F90",
+            "tag_uid": "1234ABCD",
+            "remain": 80,
+        }
+        status = make_client()._normalize_status(
+            {
+                "print": {
+                    "command": "push_status",
+                    "ams": {"ams": [{"id": "0", "tray": [tray]}]},
+                }
+            }
+        )
+
+        assert status["bambu_rfid"] == {
+            "ams:0:0": {
+                "tray_uuid": "A1B2C3D4E5F60718293A4B5C6D7E8F90",
+                "remain_percent": 80,
+            }
+        }
+
+    def test_omits_tag_readings_when_no_tray_has_one(self) -> None:
+        status = make_client()._normalize_status(
+            {
+                "print": {
+                    "command": "push_status",
+                    "ams": {
+                        "ams": [{"id": "0", "tray": [{"id": "0", "tray_type": "PLA"}]}]
+                    },
+                }
+            }
+        )
+
+        assert "bambu_rfid" not in status
+
+
+class TestProjectFile:
     def test_captures_the_artifact_url_alongside_the_status(self) -> None:
-        status = make_client()._normalize_project_request(
+        status = make_client()._normalize_status(
             {
                 "print": {
                     "command": "project_file",
@@ -500,25 +645,27 @@ class TestNormalizeProjectRequest:
     def test_accepts_the_other_field_names_bambu_uses_for_the_path(
         self, field: str
     ) -> None:
-        status = make_client()._normalize_project_request(
-            {"print": {"command": "project_file", field: "cache/benchy.3mf"}}
+        status = make_client()._normalize_status(
+            {
+                "print": {
+                    "command": "project_file",
+                    "gcode_state": "RUNNING",
+                    field: "cache/benchy.3mf",
+                }
+            }
         )
 
         assert status["print_stats"]["external_artifact_path"] == "cache/benchy.3mf"
 
-    def test_ignores_a_report_that_is_not_a_project_file_command(self) -> None:
-        assert (
-            make_client()._normalize_project_request(
-                {"print": {"command": "pushall", "url": "cache/benchy.3mf"}}
-            )
-            == {}
+    def test_takes_no_path_from_any_other_command(self) -> None:
+        status = make_client()._normalize_status(
+            {"print": {"command": "pushall", "url": "cache/benchy.3mf"}}
         )
 
-    def test_ignores_a_report_with_no_print_section(self) -> None:
-        assert make_client()._normalize_project_request({"print": "broken"}) == {}
+        assert status == {}
 
     def test_returns_the_plain_status_when_the_command_carries_no_path(self) -> None:
-        status = make_client()._normalize_project_request(
+        status = make_client()._normalize_status(
             {"print": {"command": "project_file", "gcode_state": "RUNNING"}}
         )
 

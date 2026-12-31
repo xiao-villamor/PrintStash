@@ -14,6 +14,8 @@ seen before the intent it announces, or every nudge is a second writer again.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -28,10 +30,13 @@ from app.modules.work import submission as submission_module
 from app.modules.work.catalog import WorkCatalog
 from app.modules.work.contracts import (
     Deduplicated,
+    EngineStatus,
+    JobOutcome,
     Partitioned,
     PassSubmission,
     SubmitOutcome,
 )
+from app.modules.work.jobs import jobs
 from app.modules.work.submission import (
     execution_id,
     forget_queued_passes,
@@ -42,6 +47,8 @@ from app.modules.work.submission import (
     stamp,
     submit,
 )
+from tests._statements import StatementLog
+from tests.fakes.sqlite_work import sqlite_work
 
 
 def _passes(engine, source: JobKind) -> list:
@@ -61,7 +68,7 @@ def _cursor(session: Session, source: JobKind) -> ReconcileCursor:
 
 
 @pytest.fixture
-def commits(db_session: Session) -> list[bool]:
+def commits(db_session: Session) -> Iterator[list[bool]]:
     """One entry per transaction the application database commits."""
     seen: list[bool] = []
 
@@ -87,9 +94,7 @@ class TestSubmit:
         from app.db.models import LaneName
         from app.modules.work.catalog import default_lanes
         from app.modules.work.contracts import (
-            EngineStatus,
             JobDefinition,
-            JobOutcome,
             JobSubmission,
             Step,
         )
@@ -212,7 +217,7 @@ class TestSubmit:
         self, work_engine, make_job, make_user, make_model, make_file, db_session
     ):
         from app.db.models import Job
-        from app.modules.derivatives.source import subject_key
+        from app.modules.derivatives.kinds import subject_key
         from app.modules.work import service
 
         actor = make_user()
@@ -278,6 +283,130 @@ class TestSubmit:
         assert work_engine.executions == {}
 
 
+def _settling(
+    make_job, engine, *, kind=JobKind.SEARCH_PROJECT, outcome=JobOutcome.COMPLETED
+):
+    """The application has committed the outcome but the engine still owns the key."""
+    old = make_job(kind=kind)
+    assert submit(old.id) is SubmitOutcome.ACCEPTED
+    wrapper = engine.executions[execution_id(old.id, 1, old.execution_epoch)]
+    wrapper.status = EngineStatus.RUNNING
+    if outcome is JobOutcome.FAILED:
+        jobs.finish(old.id, outcome, error="expected")
+    else:
+        jobs.finish(old.id, outcome)
+    current = make_job(kind=kind, subject=old.subject_key)
+    return old, wrapper, current
+
+
+class TestDedupeRecovery:
+    @pytest.mark.parametrize(
+        "kind,outcome",
+        [
+            (JobKind.SEARCH_PROJECT, JobOutcome.COMPLETED),
+            (JobKind.ANALYTICS_PROJECT, JobOutcome.FAILED),
+        ],
+    )
+    def test_lets_a_settled_execution_acknowledge_before_resubmitting(
+        self, make_job, work_engine, db_session, kind, outcome
+    ):
+        old, wrapper, current = _settling(
+            make_job, work_engine, kind=kind, outcome=outcome
+        )
+
+        db_session.refresh(old)
+        assert submit(current.id, now=old.updated_at) is SubmitOutcome.DEDUPLICATED
+        assert wrapper.status is EngineStatus.RUNNING
+        db_session.refresh(current)
+        assert current.attempts == 0
+        assert current.submitted_epoch is None
+        (wake,) = _passes(work_engine, kind)
+        assert wake.status is EngineStatus.DELAYED
+
+        wrapper.status = EngineStatus.SUCCEEDED
+        work_engine.advance(settings.jobs_paced_discovery_seconds)
+        assert work_engine.run_one() is wake
+        db_session.refresh(old)
+        db_session.refresh(current)
+        assert old.state is outcome.state
+        assert current.attempts == 1
+        assert current.submitted_epoch == current.execution_epoch
+        key = execution_id(current.id, 1, current.execution_epoch)
+        assert work_engine.executions[key].status is EngineStatus.QUEUED
+
+    def test_defers_stranded_settlement_to_the_executor_sweep(
+        self, make_job, work_engine, db_session
+    ):
+        old, wrapper, current = _settling(make_job, work_engine)
+        db_session.refresh(old)
+        old.updated_at = utcnow() - timedelta(
+            seconds=settings.jobs_executor_stale_seconds + 1
+        )
+        db_session.commit()
+
+        assert submit(current.id) is SubmitOutcome.DEDUPLICATED
+        assert wrapper.status is EngineStatus.RUNNING
+        assert _passes(work_engine, current.kind) == []
+
+    def test_releases_a_retired_attempt_without_cancelling_other_subjects(
+        self, make_job, work_engine, db_session, monkeypatch
+    ):
+        _, unrelated, _ = _settling(make_job, work_engine, outcome=JobOutcome.CANCELLED)
+        old, wrapper, current = _settling(make_job, work_engine)
+        db_session.refresh(old)
+        old.attempts = 2
+        db_session.commit()
+        # A burst of in-flight executions can put the holder past a bind batch.
+        active = work_engine.active()
+        burst = [
+            replace(active[0], execution_id=f"other-{i}:epoch:1") for i in range(1000)
+        ]
+        monkeypatch.setattr(work_engine, "active", lambda: burst + active)
+
+        with StatementLog().recording() as sql:
+            assert submit(current.id) is SubmitOutcome.ACCEPTED
+        assert wrapper.status is EngineStatus.CANCELLED
+        assert unrelated.status is EngineStatus.RUNNING
+        assert sql.max_bound_parameters < 999
+        assert sql.count < 12
+
+    def test_bounds_dedupe_recovery_independently_of_history(
+        self, make_job, work_engine, db_session, monkeypatch
+    ):
+        active = work_engine.active
+
+        def loaded_catalogue():
+            (holder,) = active()
+            return [holder] + [
+                replace(holder, execution_id=f"busy-{i}:epoch:1") for i in range(24)
+            ]
+
+        monkeypatch.setattr(work_engine, "active", loaded_catalogue)
+
+        def recover(history):
+            _, wrapper, current = _settling(
+                make_job, work_engine, outcome=JobOutcome.CANCELLED
+            )
+            for _ in range(history):
+                make_job(
+                    kind=current.kind,
+                    subject=current.subject_key,
+                    state=JobState.COMPLETED,
+                )
+            job_id = current.id
+            with StatementLog().recording() as sql, sqlite_work(db_session) as work:
+                assert submit(job_id) is SubmitOutcome.ACCEPTED
+            assert wrapper.status is EngineStatus.CANCELLED
+            return sql, work
+
+        small_sql, small = recover(0)
+        work_engine.reset()
+        large_sql, large = recover(150)
+        assert large_sql.count == small_sql.count
+        assert large_sql.max_bound_parameters == small_sql.max_bound_parameters
+        assert large.instructions <= max(1000, small.instructions * 2)
+
+
 class TestNudge:
     def test_a_nudge_queues_a_pass_of_a_dirty_source(
         self, work_engine, db_session: Session
@@ -337,6 +466,49 @@ class TestNudge:
         assert len(_passes(work_engine, JobKind.SOURCES_SCAN)) == 2
         cursor = _cursor(db_session, JobKind.SOURCES_SCAN)
         assert cursor.pass_queued_at == now.replace(tzinfo=None)
+
+    @pytest.mark.parametrize("delay", [None, 0, -1])
+    def test_rejects_deduplication_for_immediate_passes(self, delay):
+        with pytest.raises(ValueError, match="immediate_pass_cannot_be_deduplicated"):
+            PassSubmission(
+                execution_id="immediate",
+                source=JobKind.ANALYTICS_TELEMETRY,
+                priority=WorkPriority.INTERACTIVE,
+                delay_seconds=delay,
+                routing=Deduplicated("calendar-at-noon"),
+            )
+
+    def test_one_live_alarm_per_scheduled_occurrence(self, work_engine):
+        source = JobKind.ANALYTICS_TELEMETRY
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        nudge(source, now=now, delay=30)
+        nudge(source, now=now + timedelta(milliseconds=610), delay=29.39)
+
+        assert len(_passes(work_engine, source)) == 1
+
+        # A cancelled timer must not prevent a replacement for the same slot.
+        work_engine.cancel(_passes(work_engine, source)[0].submission.execution_id)
+        nudge(source, now=now, delay=30)
+        assert [x.status for x in _passes(work_engine, source)] == [
+            EngineStatus.CANCELLED,
+            EngineStatus.DELAYED,
+        ]
+
+    def test_preserves_independent_wakeups(self, work_engine):
+        source = JobKind.ANALYTICS_TELEMETRY
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        nudge(source, now=now, delay=5)
+        nudge(source, now=now, delay=30)
+        nudge(source, now=now, delay=5, priority=WorkPriority.BACKFILL)
+        nudge(JobKind.SEARCH_REPAIR, now=now, delay=5)
+        nudge(source, now=now)
+        assert [p.submission.delay_seconds for p in _passes(work_engine, source)] == [
+            5,
+            30,
+            5,
+            None,
+        ]
+        assert len(_passes(work_engine, JobKind.SEARCH_REPAIR)) == 1
 
     def test_a_delayed_nudge_keeps_its_wakeup_while_a_pass_is_running(
         self, work_engine, db_session: Session

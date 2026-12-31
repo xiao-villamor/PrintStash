@@ -37,14 +37,20 @@ import pytest
 from printstash_core.printers import (
     BambuConfig,
     Capability,
+    CrealityLanConfig,
+    DuetConfig,
     ElegooCentauriConfig,
+    FlashForgeConfig,
     MoonrakerConfig,
     OctoPrintConfig,
     PrintArtifactFormat,
+    PrinterControl,
     ProviderCapabilities,
     ProviderError,
     ProviderId,
     PrusaLinkConfig,
+    Raise3DConfig,
+    UltiMakerConfig,
 )
 
 # Obviously fake stand-ins for real credentials.
@@ -54,6 +60,10 @@ PASSWORD = "not-a-real-password"
 
 VALID_CONFIGS: list[tuple[Any, ProviderId]] = [
     (MoonrakerConfig("http://printer.local"), ProviderId.MOONRAKER),
+    (CrealityLanConfig("ws://creality.local:9999"), ProviderId.CREALITY_LAN),
+    (Raise3DConfig("http://pro2.local:10800", PASSWORD), ProviderId.RAISE3D),
+    (UltiMakerConfig("http://um.local"), ProviderId.ULTIMAKER),
+    (DuetConfig("http://duet.local", PASSWORD), ProviderId.DUET),
     (BambuConfig("printer.local", "SERIAL", ACCESS_CODE), ProviderId.BAMBU_LAN),
     (
         PrusaLinkConfig(
@@ -66,6 +76,10 @@ VALID_CONFIGS: list[tuple[Any, ProviderId]] = [
         ProviderId.PRUSALINK,
     ),
     (OctoPrintConfig("http://octoprint.local", API_KEY), ProviderId.OCTOPRINT),
+    (
+        FlashForgeConfig("http://flashforge.local:8898", "SERIAL", ACCESS_CODE),
+        ProviderId.FLASHFORGE,
+    ),
     (
         ElegooCentauriConfig("centauri.local", "elegoo_centauri_carbon"),
         ProviderId.ELEGOO_CENTAURI,
@@ -94,6 +108,11 @@ class TestProviderId:
             "prusalink",
             "elegoo_centauri",
             "octoprint",
+            "flashforge",
+            "creality_lan",
+            "duet",
+            "ultimaker",
+            "raise3d",
         ]
 
 
@@ -116,6 +135,7 @@ class TestCapability:
             "server_config",
             "printer_config",
             "material_state",
+            "print_history",
         ]
 
 
@@ -183,15 +203,14 @@ class TestProviderCapabilities:
     def test_accepts_a_plain_iterable_of_support_notes(self) -> None:
         capabilities = ProviderCapabilities(
             supported=frozenset(),
-            support_notes=["beta"],  # type: ignore[arg-type]
+            support_notes=["supervise first prints"],  # type: ignore[arg-type]
         )
 
-        assert capabilities.support_notes == ("beta",)
+        assert capabilities.support_notes == ("supervise first prints",)
 
-    def test_defaults_to_stable_with_no_notes(self) -> None:
+    def test_defaults_to_no_support_notes(self) -> None:
         capabilities = ProviderCapabilities(supported=frozenset())
 
-        assert capabilities.support_level == "stable"
         assert capabilities.support_notes == ()
 
     def test_defaults_to_allowing_a_send_while_busy(self) -> None:
@@ -199,6 +218,12 @@ class TestProviderCapabilities:
         # block legitimate queued uploads.
         assert (
             ProviderCapabilities(supported=frozenset()).requires_ready_before_send
+            is False
+        )
+
+    def test_trusts_no_printer_to_refuse_a_start_over_a_print(self) -> None:
+        assert (
+            ProviderCapabilities(supported=frozenset()).refuses_start_over_print
             is False
         )
 
@@ -215,6 +240,7 @@ class TestProviderCapabilities:
             ("can_send_gcode", Capability.SEND_GCODE),
             ("can_measure_consumption", Capability.MEASURED_CONSUMPTION),
             ("can_report_material_state", Capability.MATERIAL_STATE),
+            ("can_import_history", Capability.PRINT_HISTORY),
         ],
     )
     def test_exposes_each_capability_as_its_own_flag(
@@ -259,20 +285,19 @@ class TestProviderCapabilities:
             "can_send_gcode",
             "can_measure_consumption",
             "can_report_material_state",
+            "can_import_history",
         }
         assert all(flags.values())
 
     def test_serializes_for_the_api_with_json_ready_collections(self) -> None:
         capabilities = ProviderCapabilities(
             supported=frozenset({Capability.START}),
-            support_level="beta",
             support_notes=("supervise first prints",),
         )
 
         payload = capabilities.as_api_dict()
 
         # Lists, not tuples or frozensets: this goes straight into a response.
-        assert payload["support_level"] == "beta"
         assert payload["support_notes"] == ["supervise first prints"]
         assert isinstance(payload["unsupported_actions"], list)
         assert payload["can_start"] is True
@@ -294,6 +319,14 @@ class TestProviderCapabilities:
             "gcode_text",
             "bgcode_binary",
         ]
+
+    def test_serializes_the_declared_controls_in_a_stable_order(self) -> None:
+        capabilities = ProviderCapabilities(
+            supported=frozenset(),
+            controls=frozenset({PrinterControl.SPEED_PROFILE, PrinterControl.LIGHT}),
+        )
+
+        assert capabilities.as_api_dict()["controls"] == ["light", "speed_profile"]
 
 
 class TestConfigIdentity:
@@ -418,6 +451,32 @@ class TestOctoPrintConfig:
             OctoPrintConfig(*arguments)
 
 
+class TestRaise3DConfig:
+    def test_hides_the_developer_password(self) -> None:
+        assert PASSWORD not in repr(Raise3DConfig("http://pro2.local:10800", PASSWORD))
+
+
+class TestFlashForgeConfig:
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            ("", "serial", ACCESS_CODE),
+            ("http://printer", "", ACCESS_CODE),
+            ("http://printer", "serial", " "),
+        ],
+    )
+    def test_refuses_an_incomplete_connection(
+        self, arguments: tuple[str, str, str]
+    ) -> None:
+        with pytest.raises(ProviderError, match="provider_credentials_missing"):
+            FlashForgeConfig(*arguments)
+
+    def test_hides_the_check_code(self) -> None:
+        config = FlashForgeConfig("http://flashforge.local:8898", "SERIAL", ACCESS_CODE)
+        assert config.provider_id is ProviderId.FLASHFORGE
+        assert ACCESS_CODE not in repr(config)
+
+
 class TestElegooCentauriConfig:
     def test_accepts_the_first_generation_without_an_access_code(self) -> None:
         # The Carbon speaks unauthenticated SDCP; requiring a code would make
@@ -464,6 +523,9 @@ class TestCredentialFailureSurface:
     @pytest.mark.parametrize(
         "factory",
         [
+            lambda: UltiMakerConfig(" "),
+            lambda: Raise3DConfig("", PASSWORD),
+            lambda: Raise3DConfig("http://pro2.local", " "),
             lambda: MoonrakerConfig(" "),
             lambda: BambuConfig("printer.local", "", ACCESS_CODE),
             lambda: PrusaLinkConfig("http://prusa.local", "digest", username="user"),

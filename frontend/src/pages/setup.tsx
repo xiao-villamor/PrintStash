@@ -8,8 +8,9 @@ import {
   completeSetupEntry,
   type SetupEntryApi,
 } from "@/features/setup/entry";
+import { SetupFailureModelChoice } from "@/features/printers/failure-alerts";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
-import { AlertTriangle, CheckCircle2, Eye, EyeOff } from "lucide-react";
+import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useRouter } from "@/lib/navigation";
 import {
   beginSetup,
@@ -24,6 +25,7 @@ import {
   storageChoiceLabel,
   type ProviderValues,
 } from "@/components/storage-provider-picker";
+import { PasswordToggle } from "@/components/ui/password-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -32,30 +34,50 @@ import {
   authFieldInput,
   authFieldLabel,
 } from "@/components/auth-field-classes";
-import { storeLogin } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
 import { resetTasksForNewSetup } from "@/lib/task-center";
 import { useI18n } from "@/lib/i18n";
-import { SetupFrame } from "@/components/setup-frame";
+import type { MessageKey } from "@/lib/locale";
+import { SetupFrame, type SetupStep } from "@/components/setup-frame";
+import { PreviewAppearance } from "@/components/preview-appearance";
+import { SetupReview } from "@/components/setup-review";
 import { SetupUnavailable } from "@/components/setup-unavailable";
+import {
+  TelemetrySamplingFields,
+  TelemetryUnavailableNotice,
+} from "@/components/telemetry-sampling";
 import { setupErrorFields, setupErrorMessage, setupStorageBody } from "@/lib/setup-storage";
 import { providerFormError } from "@/lib/storage-provider-form";
 import { formatBytes } from "@/lib/format";
 import type { SetupStorageCheck } from "@/types";
+import type {
+  PreviewAppearance as Appearance,
+  PreviewMode,
+  SetupTelemetrySampling,
+} from "@/types/config";
 
-export interface SetupPageDeps extends SetupEntryApi {
-  storeLogin: typeof storeLogin;
-}
-const LIVE_DEPS: SetupPageDeps = {
+const LIVE_DEPS: SetupEntryApi = {
   getSetupStatus,
   getStorageProviders,
   beginSetup,
   checkSetupStorage,
   completeSetup,
-  storeLogin,
 };
 type AccountField = "username" | "password" | "confirm" | "email";
 const ACCOUNT_FIELDS = ["username", "email", "password", "confirm"] as const;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DEFAULT_APPEARANCE: Appearance = { preview_look: "sky", preview_floor_grid: true };
+const STEPS = ["account", "storage", "appearance", "telemetry", "failures", "review"] as const;
+const HEADING = {
+  account: "setup.accountHeading",
+  storage: "setup.files",
+  appearance: "setup.customizePreviews",
+  telemetry: "setup.telemetry",
+  failures: "failureAlerts.watch",
+  review: "setup.summary",
+} as const satisfies Record<SetupStep, MessageKey>;
+// The server's default, shown only if the status omits the deployment's own.
+const DEFAULT_TELEMETRY: SetupTelemetrySampling = { enabled: false, interval: "30s" };
 
 /** Every account rule that fails, in form order, so all of them are reported at once. */
 function invalidAccountFields(account: Record<AccountField, string>): AccountField[] {
@@ -67,15 +89,16 @@ function invalidAccountFields(account: Record<AccountField, string>): AccountFie
   });
 }
 
-export default function SetupPage({ deps = LIVE_DEPS }: { deps?: SetupPageDeps }) {
+export default function SetupPage({ deps = LIVE_DEPS }: { deps?: SetupEntryApi }) {
   const [port, setPort] = useState({ deps, generation: 0 });
   if (port.deps !== deps) setPort({ deps, generation: port.generation + 1 });
   return <SetupEntry key={port.generation} deps={deps} />;
 }
 
-function SetupEntry({ deps }: { deps: SetupPageDeps }) {
+function SetupEntry({ deps }: { deps: SetupEntryApi }) {
   useUiLocale();
   const router = useRouter();
+  const { establishVerifiedSession } = useAuth();
   const { t } = useI18n();
   const entry = useId();
   const client = useQueryClient();
@@ -85,8 +108,26 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
   const status = bootstrap.data?.status ?? null;
   const existing = bootstrap.data?.kind === "configured";
   const providers = bootstrap.data?.kind === "ready" ? bootstrap.data.providers : [];
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<SetupStep>("account");
+  const failureModel = status?.failure_model;
+  const steps: readonly SetupStep[] = failureModel
+    ? STEPS
+    : STEPS.filter((name) => name !== "failures");
+  const position = steps.indexOf(step);
   const [account, setAccount] = useState({ username: "", password: "", confirm: "", email: "" });
+  const [appearanceDraft, setAppearanceDraft] = useState<Appearance | null>(null);
+  const appearance = appearanceDraft ?? status?.preview_appearance ?? DEFAULT_APPEARANCE;
+  const [previewModeDraft, setPreviewModeDraft] = useState<PreviewMode | null>(null);
+  const previewMode = previewModeDraft ?? status?.preview_mode ?? "single";
+  const [telemetryDraft, setTelemetryDraft] = useState<SetupTelemetrySampling | null>(null);
+  const telemetry: SetupTelemetrySampling =
+    telemetryDraft ??
+    (status?.telemetry_sampling && {
+      enabled: status.telemetry_sampling.enabled,
+      interval: status.telemetry_sampling.interval,
+    }) ??
+    DEFAULT_TELEMETRY;
+  const [watchPrints, setWatchPrints] = useState(false);
   const [visiblePasswords, setVisiblePasswords] = useState({ password: false, confirm: false });
   const initialStorage = useMemo(() => {
     const state = bootstrap.data;
@@ -141,7 +182,7 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
       form.current?.querySelector<HTMLInputElement>(`#setup-${invalid[0]}`)?.focus();
       return;
     }
-    setStep(2);
+    setStep("storage");
     setError("");
   }
   function storageBody() {
@@ -201,6 +242,10 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
       username: account.username.trim(),
       password: account.password,
       email: account.email.trim() || undefined,
+      preview_appearance: appearanceDraft ?? undefined,
+      preview_mode: previewModeDraft ?? undefined,
+      telemetry_sampling: telemetryDraft ?? undefined,
+      watch_prints: watchPrints || undefined,
     };
     command.current = true;
     setOperation("create");
@@ -218,15 +263,15 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
         return;
       }
       const result = completion.response;
-      // This verified publication intentionally starts the authenticated scope.
-      deps.storeLogin(result.access_token, {
+      // Setup creates the administrator and issues the session cookie together.
+      establishVerifiedSession({
         id: result.user_id,
         username: result.username,
         email: body.email ?? null,
         is_superuser: true,
       });
       setAccount({ username: "", password: "", confirm: "", email: "" });
-      router.replace("/setup-appearance");
+      router.replace("/getting-started");
     } catch (error) {
       if (!controller.signal.aborted && version === getSessionVersion())
         setError(describeError(error instanceof Error ? error : new Error()));
@@ -240,7 +285,7 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
   // the values still on screen; anything else leaves its message in place.
   if (advanceWhenChecked && operation === null) {
     setAdvanceWhenChecked(false);
-    if (currentCheck?.ready) setStep(3);
+    if (currentCheck?.ready) setStep("appearance");
   }
   const selectedProvider = providers.find((provider) => provider.id === providerId);
   const filesFree = currentCheck?.checks.find((item) => item.code === "data_writable")?.free_bytes;
@@ -269,31 +314,37 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
   } else if (status.setup_available) {
     actions = (
       <>
-        {step !== 1 && (
+        {step !== "account" && (
           <Button
             type="button"
             variant="outline"
             disabled={busy}
-            onClick={() => setStep(step === 3 ? 2 : 1)}
+            onClick={() => setStep(steps[position - 1] ?? "account")}
           >
             {t("setup.back")}
           </Button>
         )}
         <Button type="submit" form={formId} className="ml-auto" loading={busy}>
-          {t(step === 3 ? "setup.create" : "setup.next")}
+          {t(step === "review" ? "setup.create" : "setup.next")}
         </Button>
       </>
     );
   }
 
   return (
-    <SetupFrame step={step} actions={actions}>
+    <SetupFrame
+      progress={bootstrap.data?.kind === "ready" ? { steps, current: step } : undefined}
+      actions={actions}
+    >
+      {bootstrap.data?.kind !== "ready" && (
+        <h1 className="mb-3 text-xl font-semibold tracking-tight">{t("setup.welcome")}</h1>
+      )}
       {existing ? (
-        <p role="status" className="text-[13px] text-muted-foreground">
+        <p role="status" className="text-sm text-muted-foreground">
           {t("setup.exists")}
         </p>
       ) : !status ? (
-        <p role="status" className="text-[13px] text-muted-foreground">
+        <p role="status" className="text-sm text-muted-foreground">
           {bootstrap.error ? t("setup.failed") : t("setup.loading")}
         </p>
       ) : !status.setup_available ? (
@@ -308,39 +359,41 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
           id={formId}
           ref={form}
           noValidate
-          className={step === 3 ? "space-y-3" : "space-y-5"}
+          className="space-y-5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (step === 1) next();
-            else if (step === 2) {
-              if (currentCheck?.ready) setStep(3);
-              else {
-                setAdvanceWhenChecked(true);
-                void checkStorage();
-              }
-            } else if (step === 3) void submit();
+            if (step === "account") next();
+            else if (step === "review") void submit();
+            else if (step === "storage" && !currentCheck?.ready) {
+              setAdvanceWhenChecked(true);
+              void checkStorage();
+            } else setStep(steps[position + 1] ?? "review");
           }}
         >
           <div>
-            <h2
+            <h1
               ref={heading}
               tabIndex={-1}
-              className="text-base font-semibold tracking-tight text-foreground focus-visible:outline-none"
+              className="text-xl font-semibold tracking-tight text-foreground focus-visible:outline-none"
             >
-              {t(
-                step === 1 ? "setup.accountHeading" : step === 2 ? "setup.files" : "setup.summary",
-              )}
-            </h2>
-            {step !== 3 && (
-              <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
-                {step === 1
+              {t(HEADING[step])}
+            </h1>
+            {step !== "review" && (
+              <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                {step === "account"
                   ? t("setup.accountHelp")
-                  : `${t("setup.defaultHelp")} ${t("setup.existingHelp")}`}
+                  : step === "storage"
+                    ? `${t("setup.defaultHelp")} ${t("setup.existingHelp")}`
+                    : step === "appearance"
+                      ? t("setup.appearanceHelp")
+                      : step === "telemetry"
+                        ? t("setup.telemetryHelp")
+                        : t("failureAlerts.watchHelp")}
               </p>
             )}
           </div>
-          {step === 1 ? (
-            <div className="grid gap-4 md:grid-cols-2">
+          {step === "account" ? (
+            <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
               {ACCOUNT_FIELDS.map((field) => {
                 const invalid = fieldErrors.includes(field);
                 const secret = field === "password" || field === "confirm";
@@ -383,30 +436,20 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
                         }}
                       />
                       {secret && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="absolute inset-y-0 right-0 h-full w-10 text-muted-foreground"
-                          aria-label={t(
-                            visiblePasswords[field] ? "setup.hideField" : "setup.showField",
-                            { field: t(`setup.${field}`) },
-                          )}
-                          aria-controls={`setup-${field}`}
-                          aria-pressed={visiblePasswords[field]}
-                          onClick={() =>
+                        <PasswordToggle
+                          visible={visiblePasswords[field]}
+                          onToggle={() =>
                             setVisiblePasswords((current) => ({
                               ...current,
                               [field]: !current[field],
                             }))
                           }
-                        >
-                          {visiblePasswords[field] ? (
-                            <EyeOff className="h-4 w-4" aria-hidden />
-                          ) : (
-                            <Eye className="h-4 w-4" aria-hidden />
+                          label={t(
+                            visiblePasswords[field] ? "setup.hideField" : "setup.showField",
+                            { field: t(`setup.${field}`) },
                           )}
-                        </Button>
+                          controls={`setup-${field}`}
+                        />
                       )}
                     </div>
                     {described && (
@@ -422,7 +465,7 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
                 );
               })}
             </div>
-          ) : step === 2 ? (
+          ) : step === "storage" ? (
             <>
               <StorageProviderPicker
                 onboarding
@@ -453,8 +496,8 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
                 }}
               />
               <div className="space-y-2">
-                <p className="text-[13px] text-muted-foreground">{t("setup.checkFirst")}</p>
-                <div role="status" aria-live="polite" className="text-[13px]">
+                <p className="text-sm text-muted-foreground">{t("setup.checkFirst")}</p>
+                <div role="status" aria-live="polite" className="text-sm">
                   {busy ? (
                     <p className="text-muted-foreground">
                       {t(operation === "check" ? "setup.checking" : "setup.creating")}
@@ -498,7 +541,7 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
                                     ? t("setup.files")
                                     : t("setup.previews")}
                                 </dt>
-                                <dd className="font-mono text-xs leading-5 text-foreground">
+                                <dd className="text-xs leading-5 text-foreground">
                                   {formatBytes(item.free_bytes)} {t("setup.availableSpace")}
                                 </dd>
                               </div>
@@ -511,97 +554,51 @@ function SetupEntry({ deps }: { deps: SetupPageDeps }) {
                 </div>
               </div>
             </>
+          ) : step === "appearance" ? (
+            <PreviewAppearance
+              firstRun
+              layout="setup"
+              value={appearance}
+              onChange={setAppearanceDraft}
+              views={{ value: previewMode, onChange: setPreviewModeDraft }}
+            />
+          ) : step === "telemetry" ? (
+            <div className="space-y-3">
+              {status.telemetry_sampling && (
+                <TelemetryUnavailableNotice sampling={status.telemetry_sampling} />
+              )}
+              <TelemetrySamplingFields value={telemetry} onChange={setTelemetryDraft} />
+            </div>
+          ) : step === "failures" ? (
+            failureModel && (
+              <SetupFailureModelChoice
+                model={failureModel}
+                chosen={watchPrints}
+                onChange={setWatchPrints}
+              />
+            )
           ) : (
-            <dl
-              aria-label={t("setup.summary")}
-              className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 divide-y divide-border text-[13px] md:gap-x-3"
-            >
-              {(
-                [
-                  {
-                    key: "username",
-                    label: t("setup.username"),
-                    value: account.username.trim(),
-                    edit: { step: 1, label: t("setup.editAccount") },
-                  },
-                  {
-                    key: "email",
-                    label: t("setup.reviewEmail"),
-                    value: account.email.trim() || "—",
-                  },
-                  {
-                    key: "files",
-                    label: t("setup.files"),
-                    value: [
-                      selectedProvider ? storageChoiceLabel(selectedProvider) : providerId,
-                      values.data_dir ? String(values.data_dir) : null,
-                      filesFree != null
-                        ? // Kept as one unit so the size never splits from its unit.
-                          `${formatBytes(filesFree)} ${t("setup.availableSpace")}`.replace(
-                            / /g,
-                            "\u00a0",
-                          )
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · "),
-                    edit: { step: 2, label: t("setup.editStorage") },
-                  },
-                  ...(values.thumb_dir
-                    ? [
-                        {
-                          key: "previews",
-                          label: t("setup.previews"),
-                          value: String(values.thumb_dir),
-                        },
-                      ]
-                    : []),
-                ] as const satisfies readonly {
-                  key: string;
-                  label: string;
-                  value: string;
-                  edit?: { step: 1 | 2; label: string };
-                }[]
-              ).map((row) => (
-                <div
-                  key={row.key}
-                  className="col-span-3 grid min-h-12 grid-cols-subgrid items-center py-2"
-                >
-                  <dt className="text-muted-foreground">{row.label}</dt>
-                  <dd
-                    title={row.value}
-                    className={
-                      row.key === "files" || row.key === "previews"
-                        ? "truncate text-right font-mono text-xs"
-                        : "truncate text-right"
-                    }
-                  >
-                    {row.value}
-                  </dd>
-                  {"edit" in row && (
-                    <dd className="justify-self-end">
-                      <Button
-                        type="button"
-                        variant="link"
-                        size="xs"
-                        className="px-0 text-muted-foreground hover:text-foreground"
-                        disabled={busy}
-                        onClick={() => setStep(row.edit.step)}
-                      >
-                        {row.edit.label}
-                      </Button>
-                    </dd>
-                  )}
-                </div>
-              ))}
-            </dl>
+            <SetupReview
+              username={account.username.trim()}
+              email={account.email.trim()}
+              provider={selectedProvider ? storageChoiceLabel(selectedProvider) : providerId}
+              files={values.data_dir ? String(values.data_dir) : undefined}
+              previews={values.thumb_dir ? String(values.thumb_dir) : undefined}
+              freeBytes={filesFree}
+              appearance={appearance}
+              previewMode={previewMode}
+              telemetry={telemetry}
+              watchPrints={failureModel && watchPrints}
+              busy={busy}
+              onEdit={setStep}
+            />
           )}
-          {error && step !== 2 && (
+          {error && step !== "storage" && (
             <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
           )}
-          {step === 3 && busy && (
+          {step === "review" && busy && (
             <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
               {t("setup.creating")}
             </p>

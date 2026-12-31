@@ -137,6 +137,12 @@ class TestResolveCollectionUrl:
         )
 
     @pytest.mark.asyncio
+    async def test_resolve_makerworld_china_requires_browser_extension(self) -> None:
+        with pytest.raises(r.ImportError_) as exc:
+            await r.resolve_page_url("https://makerworld.com.cn/zh/models/1123776-x")
+        assert str(exc.value) == "makerworld_extension_required"
+
+    @pytest.mark.asyncio
     async def test_resolve_makerworld_collection_requires_browser_extension(
         self,
     ) -> None:
@@ -964,6 +970,8 @@ class TestPublicationIdentity:
                 ("makeronline", "123"),
             ),
             ("https://makeronline.com/es/model/Cubo/123.html", ("makeronline", "123")),
+            ("https://makerworld.com/en/models/123-cube", ("makerworld", "123")),
+            ("https://makerworld.com.cn/zh/models/123-cube", ("makerworld_cn", "123")),
         ],
         ids=[
             "thangs-name",
@@ -972,6 +980,8 @@ class TestPublicationIdentity:
             "creality-profile",
             "makeronline-en",
             "makeronline-es",
+            "makerworld",
+            "makerworld-china",
         ],
     )
     def test_identifies_browser_publications(self, url, expected):

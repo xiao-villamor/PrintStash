@@ -14,6 +14,8 @@ import {
   searchSimilarModels,
   previewSimilaritySelection,
 } from "@/lib/api/similarity";
+import { aSimilarityCandidate, aSimilarityRun } from "@/test-support/similarity";
+import type { SimilarityCandidateDetail, SimilarityQueryResult } from "@/types/similarity";
 import { expectRequest, fetchMock, lastBody, lastCall, respondWith } from "./_wire";
 
 beforeEach(() => {
@@ -27,6 +29,19 @@ afterEach(() => {
 });
 
 describe("listSimilarityCandidates", () => {
+  it("keeps the cursor opaque when reading summaries", async () => {
+    const candidate = aSimilarityCandidate({ observations: undefined, summary: {} });
+    fetchMock.mockResolvedValueOnce(Response.json({ items: [candidate], next_cursor: "[1,7]" }));
+
+    const page = await listSimilarityCandidates({ limit: 1 });
+
+    expectRequest("/api/v1/similarity/candidates?limit=1");
+    expect(page.next_cursor).toBe("[1,7]");
+    expect(page.items[0].model_a.name).toBe(candidate.model_a.name);
+    expect(page.items[0].summary).toEqual({});
+    expect(page.items[0]).not.toHaveProperty("observations");
+  });
+
   it("retains all candidate filters", async () => {
     await listSimilarityCandidates({
       collection_id: 3,
@@ -57,6 +72,105 @@ describe("listSimilarityCandidates", () => {
     });
   });
 });
+describe("getSimilarityCandidate", () => {
+  it("preserves comparison evidence when a source has disappeared", async () => {
+    const transform = [
+      [1, 0, 0, 2],
+      [0, 1, 0, 3],
+      [0, 0, 1, 4],
+      [0, 0, 0, 1],
+    ];
+    const candidate = {
+      ...aSimilarityCandidate({
+        primary_lineage_key: "original",
+        freshness: "stale",
+        allowed_actions: ["reject", "later", "reopen"],
+        summary: { transform, voxel_iou: null },
+      }),
+      observations: [
+        {
+          id: 12,
+          lineage_key: "original",
+          kind: "whole",
+          fingerprint_a_id: null,
+          fingerprint_b_id: 7,
+          source_a: null,
+          source_b: {
+            file_id: 9,
+            component_index: 0,
+            surface_area: null,
+            volume: 12,
+            face_count: 30,
+            watertight: false,
+          },
+          input_hash_a: "a".repeat(64),
+          input_hash_b: "b".repeat(64),
+          multiplicity_a: 1,
+          multiplicity_b: 1,
+          evidence: { transform, voxel_iou: null },
+        },
+      ],
+      observations_truncated: false,
+    } satisfies SimilarityCandidateDetail;
+    fetchMock.mockResolvedValueOnce(Response.json(candidate));
+
+    const detail = await getSimilarityCandidate(candidate.id);
+    const primary = detail.observations.find(
+      (item) => item.lineage_key === detail.primary_lineage_key,
+    );
+
+    expectRequest(`/api/v1/similarity/candidates/${candidate.id}`);
+    expect(primary?.source_a).toBeNull();
+    expect(primary?.source_b?.watertight).toBe(false);
+    expect(primary?.evidence.transform).toEqual(transform);
+    expect(detail.summary.transform).toEqual(transform);
+    expect(detail.summary.voxel_iou).toBeNull();
+    expect(detail.summary).not.toHaveProperty("scale_factor");
+    expect(detail.observations_truncated).toBe(false);
+  });
+});
+
+describe("findModelSimilar", () => {
+  it("returns the page together with the run to follow", async () => {
+    const candidate = aSimilarityCandidate({ observations: undefined, summary: {} });
+    const answer = {
+      items: [candidate],
+      next_cursor: "[1,7]",
+      run: aSimilarityRun({ id: 9, scope: "models", scope_ids: [3], counters: { ready: 1 } }),
+    } satisfies SimilarityQueryResult;
+    fetchMock.mockResolvedValueOnce(Response.json(answer));
+
+    const result = await findModelSimilar(3);
+
+    expectRequest("/api/v1/models/3/similar/query", "POST");
+    expect(result.next_cursor).toBe("[1,7]");
+    expect(result.items[0].model_a.name).toBe(candidate.model_a.name);
+    expect(result.run).toEqual(answer.run);
+    expect(result.run.counters.verified).toBeUndefined();
+    expect(result.run.checkpoint.embedding_failure_code).toBeUndefined();
+  });
+
+  it("reports an empty page while its run is queued", async () => {
+    const run = aSimilarityRun({ scope: "models", scope_ids: [3] });
+    fetchMock.mockResolvedValueOnce(Response.json({ items: [], next_cursor: null, run }));
+
+    const result = await findModelSimilar(3);
+
+    expect(result.items).toEqual([]);
+    expect(result.next_cursor).toBeNull();
+    expect(result.run.state).toBe("queued");
+    expect(result.run.finished_at).toBeNull();
+  });
+
+  it("surfaces an unavailable Model", async () => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ detail: "similarity_scope_unavailable" }, { status: 404 }),
+    );
+
+    await expect(findModelSimilar(3)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
 describe("similarity reads", () => {
   it.each([
     { label: "status", load: () => getSimilarityStatus(), path: "/api/v1/similarity/status" },
@@ -91,10 +205,6 @@ describe("similarity commands", () => {
   it("requests cancellation", async () => {
     await cancelSimilarityRun(8);
     expectRequest("/api/v1/similarity/runs/8/cancel", "POST");
-  });
-  it("queries missing Model work", async () => {
-    await findModelSimilar(3);
-    expectRequest("/api/v1/models/3/similar/query", "POST");
   });
   it("patches only changed settings", async () => {
     await saveSimilaritySettings({ enabled: false });

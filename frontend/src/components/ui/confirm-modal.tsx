@@ -3,25 +3,27 @@
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { ConfirmModal as SharedConfirmModal } from "@printstash/ui";
+import {
+  ConfirmModal as SharedConfirmModal,
+  type ConfirmModalProps as SharedConfirmModalProps,
+} from "@printstash/ui";
 
 import { useOptionalI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
 
-export interface ConfirmModalProps {
-  open: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-  title: string;
-  description: string;
+export interface ConfirmModalProps extends Omit<
+  SharedConfirmModalProps,
+  "closeLabel" | "cancelLabel" | "confirmLabel"
+> {
   confirmLabel?: string;
-  busy?: boolean;
+  cancelLabel?: string;
 }
 
 export function ConfirmModal({
   title,
   description,
   confirmLabel = "Delete",
+  cancelLabel = "Cancel",
   ...props
 }: ConfirmModalProps) {
   useUiLocale();
@@ -33,7 +35,7 @@ export function ConfirmModal({
       title={translateUiText(locale, title)}
       description={translateUiText(locale, description)}
       closeLabel={i18n?.t("nav.close") ?? uiText("Close")}
-      cancelLabel={translateUiText(locale, "Cancel")}
+      cancelLabel={translateUiText(locale, cancelLabel)}
       confirmLabel={translateUiText(locale, confirmLabel)}
     />
   );

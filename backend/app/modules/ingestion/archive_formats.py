@@ -5,6 +5,9 @@ ZIP directory and each selected entry is opened by name. Rather than teach that
 flow a second random-access reader, a non-ZIP archive is read once, in its own
 order, into an uncompressed ZIP under the same entry, size and path limits. The
 output is deterministic, so a review and its later selection see the same ids.
+
+A ZIP inside the upload is rewritten the same way, so every inner archive
+reaches the review checked against the same limits (``nested_archives``).
 """
 
 from __future__ import annotations
@@ -12,14 +15,16 @@ from __future__ import annotations
 import bz2
 import gzip
 import lzma
+import stat
 import unicodedata
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import IO, BinaryIO, Protocol
+from typing import BinaryIO, Protocol
 
 from printstash_core.files.archives import (
     ArchiveLimits,
@@ -36,6 +41,8 @@ _CHUNK = 1024 * 1024
 _MEMBER_OVERHEAD = 256
 _DIRECTORY_OVERHEAD = 1024
 _SEVEN_ZIP_MAGIC = b"7z\xbc\xaf\x27\x1c"
+# General purpose flag bit 0: the member is encrypted.
+_ZIP_ENCRYPTED = 0x1
 _RAR_MAGICS = (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")
 
 
@@ -99,28 +106,44 @@ class _Member:
     size: int
 
 
+class Writable(Protocol):
+    """Where one member's bytes go: written in order, then closed."""
+
+    def write(self, chunk: bytes, /) -> int: ...
+
+    def close(self) -> None: ...
+
+
+OpenTarget = Callable[[str, int], AbstractContextManager[Writable]]
+
+
 class _Writer:
-    """Copy kept members into a stored ZIP while enforcing archive limits."""
+    """Copy kept members to their targets while enforcing archive limits."""
 
     def __init__(
         self,
-        archive: zipfile.ZipFile | None,
+        open_target: OpenTarget | None,
         *,
         limits: ArchiveLimits,
-        keep: Callable[[str], bool],
+        keep: Callable[[str, int], bool],
         on_chunk: Callable[[], None],
+        on_encrypted: Callable[[str, int], None] | None = None,
     ) -> None:
-        # Without an output ZIP the writer only plans: it admits every member
-        # under the same limits and sums the bytes the ZIP will need.
-        self._archive = archive
+        # Without targets the writer only plans: it admits every member under
+        # the same limits and sums the bytes a stored ZIP of them will need.
+        self._open_target = open_target
         self.planned_bytes = _DIRECTORY_OVERHEAD
         self._limits = limits
         self._keep = keep
         self._on_chunk = on_chunk
+        # Without a handler an encrypted member refuses the whole archive.
+        self._on_encrypted = on_encrypted
         self._entries = 0
         self._total = 0
+        self.files = 0
+        self.max_central_directory_bytes = limits.max_central_directory_bytes
         self._names: set[str] = set()
-        self._handle: IO[bytes] | None = None
+        self._handle: Writable | None = None
         # A streamed archive may decompress no more than the uncompressed
         # archive limit in all, plus room for every member's headers.
         self.stream_budget = limits.max_total_bytes + (limits.max_entries + 1) * (
@@ -147,15 +170,18 @@ class _Writer:
         self._names.add(folded)
         if member.size > self._limits.max_entry_bytes:
             raise ArchivePolicyError("archive_entry_too_large")
-        if not self._keep(member.name):
+        if not self._keep(member.name, member.size):
             return False
         self._total += member.size
         if self._total > self._limits.max_total_bytes:
             raise ArchivePolicyError("archive_too_large")
-        self.planned_bytes += (
-            member.size + _MEMBER_OVERHEAD + 2 * len(member.name.encode("utf-8"))
-        )
-        return self._archive is not None
+        self.files += 1
+        self.planned_bytes += stored_member_bytes(member.name, member.size)
+        return self._open_target is not None
+
+    @property
+    def inflated_bytes(self) -> int:
+        return self._total
 
     def count(self) -> None:
         """Count a member that carries no file (a directory, link or device)."""
@@ -163,13 +189,17 @@ class _Writer:
         if self._entries > self._limits.max_entries:
             raise ArchivePolicyError("archive_too_many_entries")
 
+    def encrypted(self, member: _Member) -> None:
+        """Skip one encrypted member, or refuse the archive without a handler."""
+        if self._on_encrypted is None:
+            raise ArchivePolicyError("archive_encrypted")
+        self.count()
+        self._on_encrypted(member.name, member.size)
+
     @contextmanager
     def member(self, member: _Member) -> Iterator[_BoundedTarget]:
-        assert self._archive is not None
-        info = zipfile.ZipInfo(member.name, date_time=_FIXED_TIME)
-        info.compress_type = zipfile.ZIP_STORED
-        info.external_attr = 0o644 << 16
-        with self._archive.open(info, "w", force_zip64=True) as target:
+        assert self._open_target is not None
+        with self._open_target(member.name, member.size) as target:
             self._handle = target
             yield _BoundedTarget(target, member, self._on_chunk)
         self._handle = None
@@ -191,7 +221,7 @@ class _BoundedTarget:
     """A ZIP member that refuses more bytes than its archive declared."""
 
     def __init__(
-        self, target: IO[bytes], member: _Member, on_chunk: Callable[[], None]
+        self, target: Writable, member: _Member, on_chunk: Callable[[], None]
     ):
         self._target = target
         self._member = member
@@ -210,6 +240,51 @@ class _BoundedTarget:
             raise ArchivePolicyError("archive_invalid")
 
 
+def _stored_info(name: str) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
+    info.compress_type = zipfile.ZIP_STORED
+    info.external_attr = 0o644 << 16
+    return info
+
+
+def stored_member_bytes(name: str, size: int) -> int:
+    """Bytes one member of *size* takes in a stored ZIP, headers included."""
+    return size + _MEMBER_OVERHEAD + 2 * len(name.encode("utf-8"))
+
+
+STORED_DIRECTORY_BYTES = _DIRECTORY_OVERHEAD
+
+
+@dataclass(frozen=True)
+class ZipPlan:
+    """What transcoding an archive will write, known before any member is copied."""
+
+    zip_bytes: int
+    files: int
+    inflated_bytes: int
+
+
+def plan_zip(
+    source: Path,
+    archive: ArchiveFormat,
+    *,
+    limits: ArchiveLimits,
+    keep: Callable[[str], bool],
+    on_chunk: Callable[[], None],
+) -> ZipPlan:
+    """Plan the stored ZIP of *source*, refusing it as transcoding would.
+
+    The plan reads only the archive's own directory, except for TAR, whose
+    member headers are spread through the (possibly compressed) stream; that
+    read calls *on_chunk* as it goes, so a cancelled Job stops it.
+    """
+    writer = _Writer(
+        None, limits=limits, keep=lambda name, _size: keep(name), on_chunk=on_chunk
+    )
+    _READERS[archive](source, writer)
+    return ZipPlan(writer.planned_bytes, writer.files, writer.inflated_bytes)
+
+
 def planned_zip_bytes(
     source: Path,
     archive: ArchiveFormat,
@@ -218,15 +293,34 @@ def planned_zip_bytes(
     keep: Callable[[str], bool],
     on_chunk: Callable[[], None],
 ) -> int:
-    """Bytes the stored ZIP of *source* will take, refusing it as transcoding would.
+    """Bytes the stored ZIP of *source* will take; see :func:`plan_zip`."""
+    return plan_zip(
+        source, archive, limits=limits, keep=keep, on_chunk=on_chunk
+    ).zip_bytes
 
-    The plan reads only the archive's own directory, except for TAR, whose
-    member headers are spread through the (possibly compressed) stream; that
-    read calls *on_chunk* as it goes, so a cancelled Job stops it.
-    """
-    writer = _Writer(None, limits=limits, keep=keep, on_chunk=on_chunk)
-    _READERS[archive](source, writer)
-    return writer.planned_bytes
+
+class StoredZip:
+    """A stored ZIP assembled from members whose sizes are already known."""
+
+    def __init__(self, archive: zipfile.ZipFile, on_chunk: Callable[[], None]):
+        self._archive = archive
+        self._on_chunk = on_chunk
+
+    def add(self, name: str, size: int, source: _Readable) -> None:
+        """Copy exactly *size* bytes of *source* into a new member *name*."""
+        member = _Member(name, size)
+        with self._archive.open(_stored_info(name), "w", force_zip64=True) as target:
+            bounded = _BoundedTarget(target, member, self._on_chunk)
+            while chunk := source.read(_CHUNK):
+                bounded.write(chunk)
+            bounded.close()
+
+
+@contextmanager
+def stored_zip(destination: Path, on_chunk: Callable[[], None]) -> Iterator[StoredZip]:
+    """Write a deterministic stored ZIP at *destination*."""
+    with zipfile.ZipFile(destination, "w", allowZip64=True) as output:
+        yield StoredZip(output, on_chunk)
 
 
 def transcode_to_zip(
@@ -245,12 +339,86 @@ def transcode_to_zip(
     counts toward the entry limit and must have a safe, unique path.
     """
     with zipfile.ZipFile(destination, "w", allowZip64=True) as output:
-        writer = _Writer(output, limits=limits, keep=keep, on_chunk=on_chunk)
+        writer = _Writer(
+            lambda name, _size: output.open(
+                _stored_info(name), "w", force_zip64=True
+            ),
+            limits=limits,
+            keep=lambda name, _size: keep(name),
+            on_chunk=on_chunk,
+        )
         try:
             _READERS[archive](source, writer)
         except BaseException:
             writer.abort()
             raise
+
+
+@dataclass(frozen=True)
+class MemberCounts:
+    """What one archive holds under its limits: kept files and their bytes."""
+
+    files: int
+    inflated_bytes: int
+
+
+def count_members(
+    source: Path,
+    archive: ArchiveFormat,
+    *,
+    limits: ArchiveLimits,
+    keep: Callable[[str, int], bool],
+    on_chunk: Callable[[], None],
+    skip_encrypted: bool = False,
+) -> MemberCounts:
+    """Check *source* under the archive limits and count the members *keep*s.
+
+    Nothing is written; like :func:`plan_zip`, only a TAR is read through.
+    With ``skip_encrypted`` an encrypted member is passed over rather than
+    refusing the archive (ZIP and RAR mark members; 7z encrypts whole).
+    """
+    writer = _Writer(
+        None,
+        limits=limits,
+        keep=keep,
+        on_chunk=on_chunk,
+        on_encrypted=(lambda _name, _size: None) if skip_encrypted else None,
+    )
+    _READERS[archive](source, writer)
+    return MemberCounts(writer.files, writer.inflated_bytes)
+
+
+def read_members(
+    source: Path,
+    archive: ArchiveFormat,
+    *,
+    limits: ArchiveLimits,
+    keep: Callable[[str, int], bool],
+    open_target: OpenTarget,
+    on_chunk: Callable[[], None],
+    on_encrypted: Callable[[str, int], None] | None = None,
+) -> MemberCounts:
+    """Stream each member *keep* accepts into the target opened for it.
+
+    Members are read once, in the archive's own order, under the same limits
+    as transcoding; a target receives exactly the member's declared size and
+    is then closed. A member *keep* refuses is never inflated (a TAR still
+    streams past it). ``on_encrypted`` receives each encrypted member that
+    is passed over; without it, an encrypted member refuses the archive.
+    """
+    writer = _Writer(
+        open_target,
+        limits=limits,
+        keep=keep,
+        on_chunk=on_chunk,
+        on_encrypted=on_encrypted,
+    )
+    try:
+        _READERS[archive](source, writer)
+    except BaseException:
+        writer.abort()
+        raise
+    return MemberCounts(writer.files, writer.inflated_bytes)
 
 
 _BLOCK = 512
@@ -560,7 +728,7 @@ def _copy_seven_zip(source: Path, writer: _Writer) -> None:
         # only one open write handle.
         with source.open("rb") as handle, py7zr.SevenZipFile(handle, mode="r") as archive:
             if archive.needs_password():
-                raise ArchivePolicyError("archive_invalid")
+                raise ArchivePolicyError("archive_encrypted")
             sizes: dict[str, int] = {}
             for info in archive.list():
                 if info.is_directory or info.is_symlink:
@@ -582,23 +750,66 @@ def _copy_rar(source: Path, writer: _Writer) -> None:
     try:
         # Strict parsing: a damaged header is a broken archive, not its end.
         with rarfile.RarFile(source, errors="strict") as archive:
-            if archive.needs_password():
-                raise ArchivePolicyError("archive_invalid")
             for info in archive.infolist():
                 if info.is_dir() or info.is_symlink():
                     continue
                 member = _Member(info.filename, int(info.file_size))
+                if info.needs_password():
+                    writer.encrypted(member)
+                    continue
                 if not writer.admit(member):
                     continue
                 with archive.open(info) as extracted:
                     writer.copy(member, extracted)
     except rarfile.RarCannotExec as exc:
         raise ArchivePolicyError("archive_format_unavailable") from exc
+    except rarfile.PasswordRequired as exc:
+        # Encrypted headers: not even the member names can be read.
+        raise ArchivePolicyError("archive_encrypted") from exc
     except (rarfile.Error, OSError) as exc:
         raise ArchivePolicyError("archive_invalid") from exc
 
 
+def _copy_zip(source: Path, writer: _Writer) -> None:
+    """Copy a ZIP's regular members, reading each to its end to check its CRC.
+
+    A ZIP reaches this reader only as an archive inside another one: the
+    uploaded ZIP is reviewed in place. Links and device entries are counted
+    and dropped like a TAR's, and an encrypted member refuses the archive.
+    """
+    try:
+        with zipfile.ZipFile(source) as archive:
+            central_size = max(source.stat().st_size - int(archive.start_dir), 0)
+            if central_size > writer.max_central_directory_bytes:
+                raise ArchivePolicyError("archive_too_large")
+            for info in archive.infolist():
+                kind = stat.S_IFMT(info.external_attr >> 16)
+                if info.flag_bits & _ZIP_ENCRYPTED and not info.is_dir():
+                    writer.encrypted(_Member(info.filename, info.file_size))
+                    continue
+                if info.is_dir() or kind not in (0, stat.S_IFREG):
+                    writer.count()
+                    continue
+                member = _Member(info.filename, info.file_size)
+                if not writer.admit(member):
+                    continue
+                with archive.open(info) as extracted:
+                    writer.copy(member, extracted)
+    except ArchivePolicyError:
+        raise
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        NotImplementedError,
+        RuntimeError,
+        zlib.error,
+        *_STREAM_ERRORS,
+    ) as exc:
+        raise ArchivePolicyError("archive_invalid") from exc
+
+
 _READERS: dict[ArchiveFormat, Callable[[Path, _Writer], None]] = {
+    ArchiveFormat.ZIP: _copy_zip,
     ArchiveFormat.TAR: _copy_tar,
     ArchiveFormat.SEVEN_ZIP: _copy_seven_zip,
     ArchiveFormat.RAR: _copy_rar,

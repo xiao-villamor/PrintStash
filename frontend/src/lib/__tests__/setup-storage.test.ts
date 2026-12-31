@@ -7,6 +7,7 @@
  * nothing. And a refused setup step has to say what to change: "try again" on a
  * populated directory is advice that can never work.
  */
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import { uiText, type MessageKey } from "@/lib/locale";

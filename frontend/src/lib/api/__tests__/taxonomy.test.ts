@@ -22,7 +22,6 @@ import {
   deleteTag,
   getCollectionReadme,
   listCollectionChildren,
-  listCollectionPermissions,
   lookupCollection,
   lookupCollectionById,
   listTags,
@@ -35,6 +34,7 @@ import {
   uploadCollectionImage,
 } from "@/lib/api/taxonomy";
 
+import { anEditingBase } from "@/test-support/factories";
 import { expectRequest, fetchMock, lastBody, lastCall, respondWith } from "./_wire";
 
 beforeEach(() => {
@@ -47,6 +47,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+const BASE = anEditingBase({ edit_version: 4 });
+const SAVED = anEditingBase({ edit_version: 5 });
 
 describe("collections", () => {
   it("looks up a saved collection by id", async () => {
@@ -102,9 +105,9 @@ describe("collections", () => {
   });
 
   it("renames one by changing only its name", async () => {
-    respondWith({ id: 1, name: "Renamed" });
+    respondWith({ id: 1, name: "Renamed", ...SAVED });
 
-    await renameCollection(1, "Renamed");
+    await renameCollection(1, "Renamed", BASE);
 
     // A separate call from the move: a rename re-computes every descendant's
     // path and a move must not pay for that.
@@ -112,12 +115,36 @@ describe("collections", () => {
   });
 
   it("replaces direct collection tags", async () => {
-    respondWith({ id: 1, tags: ["Workshop"] });
+    respondWith({ id: 1, tags: ["Workshop"], ...SAVED });
 
-    await replaceCollectionTags(1, ["Workshop"]);
+    await replaceCollectionTags(1, ["Workshop"], BASE);
 
     expectRequest("/api/v1/collections/1/tags", "PUT");
     expect(lastBody()).toEqual({ tags: ["Workshop"] });
+  });
+});
+
+describe("saving a collection someone else may have changed", () => {
+  const saves = [
+    { part: "name", save: () => renameCollection(1, "Renamed", BASE) },
+    { part: "tags", save: () => replaceCollectionTags(1, ["Workshop"], BASE) },
+    { part: "description", save: () => setCollectionReadme(1, "# Edited", BASE) },
+  ];
+
+  it.each(saves)("sends the version the $part was edited from", async ({ save }) => {
+    respondWith({ ...SAVED });
+
+    await save();
+
+    const headers = new Headers(lastCall().init.headers);
+    expect(headers.get("If-Match")).toBe(`"collection-1-e${BASE.edit_epoch}-v4"`);
+    expect(headers.get("X-PrintStash-Edit-Contract")).toBe("conditional-v1");
+  });
+
+  it.each(saves)("does not confirm the $part from an older version", async ({ save }) => {
+    respondWith({ ...BASE });
+
+    await expect(save()).rejects.toThrow("Invalid editing acknowledgement");
   });
 });
 
@@ -181,18 +208,18 @@ describe("collection readme", () => {
   });
 
   it("PUTs an edit", async () => {
-    respondWith({ readme: "# Edited" });
+    respondWith({ readme: "# Edited", ...SAVED });
 
-    await setCollectionReadme(1, "# Edited");
+    await setCollectionReadme(1, "# Edited", BASE);
 
     expectRequest("/api/v1/collections/1/readme", "PUT");
     expect(lastBody()).toEqual({ readme: "# Edited" });
   });
 
   it("clears it with an explicit null", async () => {
-    respondWith({ readme: null });
+    respondWith({ readme: null, ...SAVED });
 
-    await setCollectionReadme(1, null);
+    await setCollectionReadme(1, null, BASE);
 
     expect(lastBody()).toEqual({ readme: null });
   });
@@ -208,16 +235,6 @@ describe("collection readme", () => {
 });
 
 describe("collection permissions", () => {
-  it("lists them fresh", async () => {
-    respondWith([]);
-
-    await listCollectionPermissions(1);
-
-    // Who can see a shelf is the answer most likely to have just changed.
-    expectRequest("/api/v1/collections/1/permissions");
-    expect(lastCall().init).toMatchObject({ cache: "no-store" });
-  });
-
   it("PUTs a role for one user", async () => {
     const permission = aCollectionPermission({ collection_id: 1, user_id: 7 });
     respondWith({ ...permission });
@@ -260,24 +277,5 @@ describe("tags", () => {
     await deleteTag(1);
 
     expectRequest("/api/v1/tags/1", "DELETE");
-  });
-});
-
-describe("permission caller cancellation", () => {
-  it("cancels an active permission read", async () => {
-    let signal: AbortSignal | null | undefined;
-    fetchMock.mockImplementation(
-      (_url, init) =>
-        new Promise<Response>((_resolve, reject) => {
-          signal = init?.signal;
-          signal?.addEventListener("abort", () => reject(signal?.reason), { once: true });
-        }),
-    );
-    const controller = new AbortController();
-    const pending = listCollectionPermissions(3, { signal: controller.signal });
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(signal?.aborted).toBe(true);
   });
 });

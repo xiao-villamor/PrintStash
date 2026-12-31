@@ -11,6 +11,8 @@ import {
   aRevision,
   aMultipartModel,
   aPrinter,
+  aFlashforgePrinter,
+  printerAccess,
 } from "@/test-support/factories";
 import { adminSession, json, renderApp, type RouteTable } from "@/test-support/render";
 import { Link } from "@/lib/link";
@@ -104,7 +106,8 @@ describe("Multipart manufacturing", () => {
     expect(screen.getByRole("button", { name: "Correct result" })).toBeDisabled();
   });
 
-  it("confirms a reviewed result against its new base", async () => {
+  it("confirms a reviewed result against its new base over plain HTTP", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
     const app = renderBuild(aBuild({ parts: [aBuildPart({ attempts: [aBuildAttempt()] })] }));
     fireEvent.change(await screen.findByLabelText("Confirmed usable"), { target: { value: "3" } });
     app.route({
@@ -136,7 +139,7 @@ describe("Multipart manufacturing", () => {
     expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
       version: 1,
       valid_units: 3,
-      idempotency_key: expect.any(String),
+      idempotency_key: expect.stringMatching(/^[a-f0-9]{32}$/),
     });
   });
 
@@ -358,6 +361,32 @@ describe("Multipart manufacturing", () => {
     );
     expect(await screen.findByLabelText("Confirmed usable")).toHaveValue(4);
   });
+  it("confirms the suggested count over plain HTTP", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    const attempt = aBuildAttempt({ state: "completed", suggested_valid_units: 4 });
+    const app = renderBuild(aBuild({ parts: [aBuildPart({ attempts: [attempt] })] }), {
+      "POST /api/v1/multipart-builds/1/attempts/1/confirm": json(
+        aBuild({
+          version: 1,
+          parts: [
+            aBuildPart({
+              valid_units: 4,
+              missing_units: 0,
+              attempts: [{ ...attempt, valid_units: 4, version: 1 }],
+            }),
+          ],
+        }),
+      ),
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm result" }));
+
+    expect(await screen.findByRole("button", { name: "Correct result" })).toBeVisible();
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+      valid_units: 4,
+      idempotency_key: expect.stringMatching(/^[a-f0-9]{32}$/),
+    });
+  });
   it("confirms a partial result through the versioned API", async () => {
     const updated: MultipartBuild = aBuild({
       version: 1,
@@ -446,9 +475,17 @@ describe("Multipart manufacturing", () => {
     );
   });
   it.each([
-    { label: "empty", history: [] },
-    { label: "populated", history: [aBuild()] },
-  ])("offers a multipart selection entry from $label build history", async ({ history }) => {
+    {
+      label: "empty",
+      history: [],
+      help: "A build tracks the pieces of a multipart set.",
+    },
+    {
+      label: "populated",
+      history: [aBuild()],
+      help: "Open a multipart set, then choose Create build to plan its pieces.",
+    },
+  ])("offers a multipart selection entry from $label build history", async ({ history, help }) => {
     renderApp(<MultipartBuildsPage />, {
       at: "/builds",
       routePath: "/builds",
@@ -460,9 +497,7 @@ describe("Multipart manufacturing", () => {
       "href",
       "/?type=multipart",
     );
-    expect(
-      screen.getByText("Open a multipart set, then choose Create build to plan its pieces."),
-    ).toBeVisible();
+    expect(screen.getByText(help)).toBeVisible();
   });
 
   it("keeps a selected multipart creation flow focused", async () => {
@@ -489,7 +524,8 @@ describe("Multipart manufacturing", () => {
         "GET /api/v1/multipart-builds": json([]),
       },
     });
-    await waitFor(() => expect(screen.getByText(/No builds here yet/)).toBeVisible());
+    await waitFor(() => expect(screen.getByText(/No builds yet/)).toBeVisible());
+    expect(screen.getAllByRole("link", { name: "Choose a multipart set" })).toHaveLength(1);
   });
   it("queues the proposed physical pieces through the shared routing contract", async () => {
     const app = renderBuild(aBuild(), {
@@ -599,7 +635,7 @@ describe("Multipart manufacturing", () => {
       routes: { "GET /api/v1/multipart-builds": json([]) },
     });
     const user = userEvent.setup();
-    await screen.findByText(/No builds here yet/);
+    await screen.findByText(/No builds yet/);
     await user.click(screen.getByRole("checkbox"));
     await waitFor(() =>
       expect(app.requests().some((request) => request.url.includes("archived=true"))).toBe(true),
@@ -639,7 +675,7 @@ describe("Manufacturing discovery", () => {
   });
   it("omits pagination for empty build history", async () => {
     renderList({}, "/builds");
-    await screen.findByText(/No builds here yet/);
+    await screen.findByText(/No builds yet/);
     expect(screen.queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
   });
@@ -686,7 +722,7 @@ describe("Manufacturing discovery", () => {
 
     await screen.findByRole("alert");
     expect(screen.queryByRole("link", { name: "Kitchen table" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/No builds here yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No builds yet/)).not.toBeInTheDocument();
   });
 
   it("distinguishes failed build history from empty history", async () => {
@@ -694,7 +730,7 @@ describe("Manufacturing discovery", () => {
 
     await screen.findByRole("alert");
 
-    expect(screen.queryByText(/No builds here yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No builds yet/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
   });
 
@@ -784,7 +820,7 @@ describe("Manufacturing discovery", () => {
   });
   it("reports failure when refreshing the history list", async () => {
     const app = renderList({}, "/builds");
-    await screen.findByText(/No builds here yet/);
+    await screen.findByText(/No builds yet/);
     app.route({ "GET /api/v1/multipart-builds": json({ detail: "unreachable" }, 503) });
     await userEvent.setup().click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be completed");
@@ -828,6 +864,47 @@ describe("Manufacturing discovery", () => {
     );
     expect(screen.getByLabelText("Revision for the next jobs")).toBeDisabled();
   });
+  it("offers only permitted dispatch destinations for build parts", async () => {
+    const access = printerAccess({
+      role: "view",
+      can_print: false,
+      can_control: false,
+      can_admin: false,
+    });
+    renderBuild(aBuild(), {
+      "GET /api/v1/printers": json([
+        aPrinter(),
+        aFlashforgePrinter({ id: 2 }),
+        aPrinter({ id: 3, name: "Restricted", access }),
+      ]),
+    });
+
+    expect(await screen.findByRole("option", { name: "Voron" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "AD5X" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Restricted" })).toBeNull();
+  });
+
+  it("blocks a build destination that became a monitor during editing", async () => {
+    const app = renderBuild(aBuild(), {
+      "GET /api/v1/printers": json([aPrinter(), aPrinter({ id: 2, name: "Spare" })]),
+    });
+    const user = userEvent.setup();
+    await user.selectOptions(
+      await screen.findByLabelText("Printer"),
+      await screen.findByRole("option", { name: "Voron" }),
+    );
+    app.route({
+      "GET /api/v1/printers": json([aFlashforgePrinter(), aPrinter({ id: 2, name: "Spare" })]),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(screen.queryByRole("option", { name: "Voron" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Queue pieces" })).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("Printer"), "2");
+    expect(screen.getByRole("button", { name: "Queue pieces" })).toBeEnabled();
+  });
+
   it("queues a manual printer with an explicit job count", async () => {
     const app = renderBuild(aBuild(), {
       "GET /api/v1/printers": json([aPrinter({ id: 5, name: "Workshop" })]),

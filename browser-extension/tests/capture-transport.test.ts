@@ -28,7 +28,7 @@ describe("capture upload-slot transport", () => {
           ],
         }),
       )
-      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     await expect(
       captureRichFiles({
@@ -447,7 +447,7 @@ describe("capture upload-slot transport", () => {
               },
             ],
           });
-        if (options.method === "PUT") return new Response(null, { status: 503 });
+        if (options.method === "PUT") return new Response(null, { status: 500 });
         if (options.method === "DELETE") {
           entered();
           return new Promise<Response>(() => {});

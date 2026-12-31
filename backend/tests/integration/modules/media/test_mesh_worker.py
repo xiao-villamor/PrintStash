@@ -145,3 +145,119 @@ class TestMain:
         assert image is not None
         with Image.open(io.BytesIO(image)) as decoded:
             assert decoded.size == (320, 240)
+
+
+def _load_reader(reply: bytes, path):
+    from app.modules.media.mesh_contracts import ThumbnailRequest
+    from app.modules.media.mesh_protocol import FrameDecoder
+    from app.modules.media.mesh_telemetry import MeshPhase
+
+    decoder = FrameDecoder(
+        ThumbnailRequest(path, file_type="3mf", include_thumbnail=False)
+    )
+    list(decoder.feed(reply))
+    final = decoder.finish()
+    (load,) = (stage for stage in final.phase_stats if stage.phase is MeshPhase.LOAD)
+    return load.reader
+
+
+class TestAdmittedThreeMFPreflight:
+    """The supervisor's admission answer reaches the worker's 3MF reader."""
+
+    @pytest.fixture
+    def package(self, tmp_path):
+        from tests.factories.geometry import three_mf
+
+        path = tmp_path / "part.3mf"
+        path.write_bytes(three_mf(unit="inch"))
+        return path
+
+    def _admitted(self, path):
+        from app.modules.media import three_mf_bounds, three_mf_native
+
+        measured = three_mf_bounds.bounds(
+            path,
+            face_cap=2_000_000,
+            max_model_bytes=three_mf_native.max_model_bytes(),
+            wall_seconds=60.0,
+            cpu_seconds=60.0,
+        )
+        assert measured is not None and measured.preflight is not None
+        return measured.preflight.encode()
+
+    def _spec(self, path, **extra):
+        return {
+            "path": str(path),
+            "file_type": "3mf",
+            "include_thumbnail": False,
+            "check_embedded_3mf_preview": False,
+            **extra,
+        }
+
+    def test_reads_with_the_answer_instead_of_scanning(
+        self, run_worker, package, monkeypatch
+    ):
+        from app.modules.media import three_mf_native
+        from app.modules.media.mesh_telemetry import NativePreflight, ThreeMFReader
+
+        admitted = self._admitted(package)
+
+        def scanned(_path):
+            raise AssertionError("the worker scanned a package admission proved")
+
+        monkeypatch.setattr(three_mf_native, "_preflight", scanned)
+
+        status, reply = run_worker(**self._spec(package, three_mf_preflight=admitted))
+
+        reader = _load_reader(reply, package)
+        assert status == 0
+        assert (reader.reader, reader.preflight) == (
+            ThreeMFReader.LIB3MF,
+            NativePreflight.ADMISSION,
+        )
+
+    def test_produces_the_geometry_of_its_own_scan(self, run_worker, package):
+        from app.modules.media.mesh_protocol import FrameDecoder, GeometryOutput
+
+        def geometry(reply):
+            from app.modules.media.mesh_contracts import ThumbnailRequest
+
+            decoder = FrameDecoder(
+                ThumbnailRequest(package, file_type="3mf", include_thumbnail=False)
+            )
+            frames = list(decoder.feed(reply))
+            decoder.finish()
+            (output,) = (f for f in frames if isinstance(f, GeometryOutput))
+            return output.geometry, output.volume
+
+        _status, scanned = run_worker(**self._spec(package))
+        _status, admitted = run_worker(
+            **self._spec(package, three_mf_preflight=self._admitted(package))
+        )
+
+        assert geometry(admitted) == geometry(scanned)
+        assert geometry(admitted)[0]["triangle_count"] == 4
+
+    def test_scans_without_an_answer(self, run_worker, package):
+        from app.modules.media.mesh_telemetry import NativePreflight
+
+        _status, reply = run_worker(**self._spec(package))
+
+        assert _load_reader(reply, package).preflight is NativePreflight.WORKER
+
+    def test_scans_a_package_changed_after_admission(self, run_worker, package):
+        from app.modules.media.mesh_telemetry import NativePreflight
+        from tests.factories.geometry import three_mf
+
+        admitted = self._admitted(package)
+        package.write_bytes(three_mf(unit="millimeter"))
+
+        _status, reply = run_worker(**self._spec(package, three_mf_preflight=admitted))
+
+        assert _load_reader(reply, package).preflight is NativePreflight.WORKER
+
+    def test_refuses_a_malformed_answer(self, run_worker, package):
+        admitted = {**self._admitted(package), "unit": "parsec"}
+
+        with pytest.raises(ValueError, match="admitted preflight"):
+            run_worker(**self._spec(package, three_mf_preflight=admitted))

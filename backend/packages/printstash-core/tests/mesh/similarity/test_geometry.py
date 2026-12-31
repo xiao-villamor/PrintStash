@@ -59,6 +59,17 @@ class TestPrepareSurface:
         assert result.radius > 0
         assert np.linalg.det(result.frame) == pytest.approx(1)
 
+    def test_restores_positions_when_cleanup_removes_the_origin(self, tetra):
+        vertices, faces = tetra
+        points = np.vstack((vertices, [-10.0, 0, 0], [-1e9, 0, 0]))
+        triangles = np.vstack((faces, [4, 4, 0]))
+
+        surface = prepare_surface(points, triangles)
+
+        np.testing.assert_allclose(
+            surface.vertices + surface.centroid, vertices[[0, 2, 3, 1]], atol=1e-12
+        )
+
     def test_rejects_numeric_range(self, tetra):
         vertices, faces = tetra
 

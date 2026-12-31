@@ -1,0 +1,255 @@
+/* The MCP consent page, which the server renders outside the app. The build
+   prepends the theme tokens of globals.css and the Inter face, so this file
+   names roles only. It mirrors AuthFrame, the screen people arrive from. */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  margin: 0;
+  color: var(--foreground);
+  background: var(--background);
+  font: 400 0.875rem/1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 64px;
+  padding: 0 24px;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  background: url("/icon-light.svg") center / contain no-repeat;
+}
+
+.dark .brand-mark {
+  background-image: url("/icon-dark.svg");
+}
+
+main {
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* Keeps the card centred on the page, not on the space under the header. */
+body::after {
+  flex: 0 1 64px;
+  content: "";
+}
+
+h1,
+h2,
+p,
+ul {
+  margin: 0;
+}
+
+h1 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.quiet {
+  color: var(--muted-foreground);
+}
+
+.message {
+  display: grid;
+  gap: 8px;
+  width: min(28rem, 100% - 32px);
+  padding: 32px;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: 5fr 6fr;
+  width: min(60rem, 100% - 32px);
+}
+
+.who {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 40px 40px 0;
+  border-inline-end: 1px solid var(--border);
+  background: var(--plate);
+}
+
+.who h1 {
+  font-size: 1.875rem;
+}
+
+/* The sign-in print, resting on the bottom edge and running past the sides. */
+.who svg {
+  --art-fill: var(--plate);
+  --art-grid: color-mix(in srgb, var(--muted-foreground) 28%, transparent);
+  --art-line: var(--foreground);
+
+  width: calc(100% + 80px);
+  margin: auto -40px -24px;
+  padding-top: 24px;
+}
+
+.dark .who {
+  background: var(--background);
+}
+
+.dark .who svg {
+  --art-fill: var(--background);
+}
+
+.what {
+  display: flex;
+  flex-direction: column;
+  padding: 40px;
+}
+
+section {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  padding-bottom: 16px;
+}
+
+section + section,
+section + .quiet {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+h2 {
+  color: var(--muted-foreground);
+  font-size: inherit;
+  font-weight: 400;
+}
+
+ul {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.answer {
+  margin-top: auto;
+  padding-top: 32px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.actions > * {
+  flex: 1 1 0;
+}
+
+.terms {
+  margin-top: 12px;
+  color: var(--muted-foreground);
+}
+
+button,
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--primary-foreground);
+  background: var(--primary);
+  font: 500 0.8125rem/1.25 var(--font-sans);
+  text-decoration: none;
+  transition:
+    background-color var(--duration-press) var(--ease-out),
+    transform var(--duration-press) var(--ease-out);
+}
+
+.outline {
+  border-color: var(--border);
+  color: var(--card-foreground);
+  background: var(--card);
+}
+
+@media (hover: hover) {
+  button:hover,
+  .button:hover {
+    background: var(--primary-hover);
+  }
+
+  .outline:hover {
+    background: var(--muted);
+  }
+}
+
+button:active,
+.button:active {
+  transform: scale(0.98);
+}
+
+button:focus-visible,
+.button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  opacity: 0.65;
+}
+
+@media (max-width: 48rem) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .who {
+    padding: 24px;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .who h1 {
+    font-size: 1.5rem;
+  }
+
+  .who svg {
+    display: none;
+  }
+
+  .what {
+    padding: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .button {
+    transition: none;
+  }
+
+  button:active,
+  .button:active {
+    transform: none;
+  }
+}

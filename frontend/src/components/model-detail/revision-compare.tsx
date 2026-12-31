@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { formatPlateEstimate } from "./format-plate-estimate";
-import type { GcodePlateMetadata } from "@/lib/api/plates";
+import type { GcodePlateEstimateMetric } from "@/lib/api/plates";
 import { useFilePlates, useGcodePlates } from "@/lib/queries/file-plates";
 import { HashValue } from "./file-hashes";
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { Localized } from "@/components/ui/localized";
 import {
   formatBytes,
@@ -149,11 +150,23 @@ function ComparisonTable({
   );
 }
 
+function OutcomesError({ onRetry }: { onRetry: (() => void) | undefined }) {
+  if (!onRetry) return null;
+  return (
+    <ErrorState
+      message={uiText("Failed to load print jobs.")}
+      retryLabel={uiText("Retry")}
+      onRetry={onRetry}
+    />
+  );
+}
+
 /** Compare only recorded values; an absent outcome or metadata value never becomes zero. */
 export function RevisionCompare({
   left,
   right,
   outcomes = [],
+  onRetryOutcomes,
   files = [left, right],
   onSelectLeft,
   onSelectRight,
@@ -166,6 +179,7 @@ export function RevisionCompare({
   left: FileRead;
   right: FileRead;
   outcomes?: ArtifactOutcomeRead[];
+  onRetryOutcomes?: () => void;
   files?: FileRead[];
   onSelectLeft?: (id: number) => void;
   onSelectRight?: (id: number) => void;
@@ -238,7 +252,7 @@ export function RevisionCompare({
   const rightSliced = useGcodePlates(selectedRight.model_id, slicedId(selectedRight));
   function estimate(
     file: FileRead,
-    metric: keyof GcodePlateMetadata,
+    metric: GcodePlateEstimateMetric,
     format: (value: number) => string,
   ): Value {
     const data = file.id === selectedLeft.id ? leftSliced : rightSliced;
@@ -275,9 +289,15 @@ export function RevisionCompare({
     left: read(selectedLeft, leftOutcome),
     right: read(selectedRight, rightOutcome),
   });
+  const measured = (
+    labelKey: ComparisonRow["labelKey"],
+    figure: "average_duration_s" | "total_filament_g" | "total_cost",
+    format: (value: number) => string,
+  ) => row(labelKey, (_file, outcome) => numeric(outcome?.[figure], format));
   const emptyHistory =
     mode !== "source" && leftOutcome?.print_count === 0 && rightOutcome?.print_count === 0;
   const summarizeHistory = emptyHistory && !showAllFields;
+  const hideResults = summarizeHistory || onRetryOutcomes !== undefined;
   const metadata = [
     row("Type", (file) => file.file_type.toUpperCase()),
     row("Version", (file) => String(file.version)),
@@ -310,7 +330,7 @@ export function RevisionCompare({
           {
             titleKey: "Printer results & file history",
             rows: [
-              ...(summarizeHistory
+              ...(hideResults
                 ? []
                 : [
                     row("Recorded printer results", (_file, outcome) =>
@@ -322,7 +342,7 @@ export function RevisionCompare({
               row("Manual label", (file) =>
                 file.revision_status === null ? null : revisionStatusLabel(file.revision_status),
               ),
-              ...(summarizeHistory
+              ...(hideResults
                 ? []
                 : [
                     row("Print count", (_file, outcome) => numeric(outcome?.print_count)),
@@ -343,13 +363,13 @@ export function RevisionCompare({
               row("Revision / version", (file) =>
                 String(file.gcode_revision_number ?? file.version),
               ),
-              row("Average actual duration", (_file, outcome) =>
-                numeric(outcome?.average_duration_s, formatDuration),
-              ),
-              row("Measured filament", (_file, outcome) =>
-                numeric(outcome?.total_filament_g, formatGrams),
-              ),
-              row("Actual cost", (_file, outcome) => numeric(outcome?.total_cost, formatCost)),
+              ...(onRetryOutcomes
+                ? []
+                : [
+                    measured("Average actual duration", "average_duration_s", formatDuration),
+                    measured("Measured filament", "total_filament_g", formatGrams),
+                    measured("Actual cost", "total_cost", formatCost),
+                  ]),
             ],
           },
           {
@@ -386,8 +406,16 @@ export function RevisionCompare({
               row("Bed temperature", (file) =>
                 numeric(file.metadata?.bed_temperature_c, formatTemperature),
               ),
-              row("Estimated time", (file) => estimate(file, "estimated_time_s", formatDuration)),
-              row("Filament weight", (file) => estimate(file, "filament_weight_g", formatGrams)),
+              row("Estimated time", (file) =>
+                estimate(file, "estimated_time_s", (value) =>
+                  formatPlateEstimate("estimated_time_s", value),
+                ),
+              ),
+              row("Filament weight", (file) =>
+                estimate(file, "filament_weight_g", (value) =>
+                  formatPlateEstimate("filament_weight_g", value),
+                ),
+              ),
               row("Filament cost", (file) => estimate(file, "filament_cost", formatCost)),
               row("LAYERS", (file) => numeric(file.metadata?.layer_count, formatNumber)),
               ...(selectedLeft.file_type === "resin" || selectedRight.file_type === "resin"
@@ -508,6 +536,7 @@ export function RevisionCompare({
                 {uiText("Show all comparison fields")}
               </label>
             )}
+            {mode !== "source" && <OutcomesError onRetry={onRetryOutcomes} />}
             {summarizeHistory && (
               <p className="text-sm text-muted-foreground">
                 {uiText("Neither file has recorded prints.")}

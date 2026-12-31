@@ -1,17 +1,31 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   CollectionsPaneContext,
   CollectionsPaneOpenContext,
+  CollectionsPanePresenceContext,
   useCollectionsPane,
   type CollectionsPaneState,
 } from "@/lib/collections-pane-context";
+import { useLibraryStartup } from "@/lib/library-startup-context";
 import { useAuth } from "@/lib/auth-context";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { lastVaultHref } from "@/lib/last-collection";
+import { useLastVaultHref } from "@/lib/last-collection";
 import { readLibraryLocation } from "@/features/library/url";
-import { readLibraryFilters } from "@/features/library/filters";
-import { collectionIdentity, treeModelFolderHref } from "@/features/library/collection-navigation";
+import { narrowsLibrary, readLibraryFilters } from "@/features/library/filters";
+import {
+  collectionIdentity,
+  rememberedLibraryView,
+  rememberLibraryView,
+  treeModelFolderHref,
+} from "@/features/library/collection-navigation";
 import { FilterSidebar } from "@/components/filter-sidebar";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { LibrarySearch } from "@/components/library-search";
@@ -20,6 +34,7 @@ import { useUiLocale } from "@/lib/i18n";
 import { useContentReveal } from "@/lib/use-content-reveal";
 import { useCollectionsPaneMotion } from "./use-collections-pane-motion";
 import { PendingSidebar, SavedViewsSidebar } from "@/components/context-panels";
+import { usePersisted } from "@/lib/use-persisted";
 
 declare module "react" {
   interface CSSProperties {
@@ -35,6 +50,18 @@ function storedWidth() {
   } catch {
     return 320;
   }
+}
+
+function watchViewport(notify: () => void) {
+  window.addEventListener("resize", notify);
+  return () => window.removeEventListener("resize", notify);
+}
+
+function maximumPaneWidth() {
+  // Give the tree at most a third of a tablet. On larger screens it can grow
+  // further as long as a tablet's width remains for the rail and the page.
+  const width = window.innerWidth;
+  return Math.min(520, Math.max(256, Math.floor(width / 3), width - 768));
 }
 
 function storedPreference(key: string): boolean | null {
@@ -54,24 +81,19 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
   const searchParams = useSearchParams();
   if (!user) throw new Error("Collections pane requires a private session");
   const storageKey = `printstash.collections-pane.${user.id}`;
-  const [width, updateWidth] = useState(storedWidth);
+  const [preferredWidth, updateWidth] = useState(storedWidth);
+  const maximumWidth = useSyncExternalStore(watchViewport, maximumPaneWidth);
+  const width = Math.min(preferredWidth, maximumWidth);
   const setWidth = useCallback(
-    (value: number) => updateWidth(Math.max(0, Math.min(520, value))),
-    [],
+    (value: number) => updateWidth(Math.max(0, Math.min(maximumWidth, value))),
+    [maximumWidth],
   );
-  useEffect(() => {
-    try {
-      localStorage.setItem("ps-sidebar-width", String(width));
-    } catch {
-      /* Session preference remains usable. */
-    }
-  }, [width]);
+  usePersisted("local", "ps-sidebar-width", String(preferredWidth));
   const [preference, setPreference] = useState(() => storedPreference(storageKey));
   const [host, attach] = useState<HTMLDivElement | null>(null);
   const [breadcrumbHost, attachBreadcrumbs] = useState<HTMLDivElement | null>(null);
-  const settings =
-    pathname === "/settings" &&
-    (searchParams.get("section") !== "trash" || searchParams.get("view") === "settings");
+  const home = pathname === "/home";
+  const settings = pathname === "/settings" && searchParams.get("section") !== "trash";
   const routeScope = `${pathname}:${settings}`;
   const [requestedMode, setRequestedMode] = useState<{
     scope: string;
@@ -90,19 +112,14 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
       ? requestedMode.mode
       : pathname === "/search"
         ? "search"
-        : settings
-          ? "settings"
-          : "collections";
-  // Section navigation never changes the user's sidebar geometry.
-  const open = preference ?? true;
-  useEffect(() => {
-    if (preference === null) return;
-    try {
-      localStorage.setItem(storageKey, preference ? "open" : "closed");
-    } catch {
-      /* The pane remains usable without persistent preferences. */
-    }
-  }, [storageKey, preference]);
+        : "collections";
+  const requestedHere = requestedMode?.scope === routeScope;
+  const open = home ? requestedHere : (!settings || requestedHere) && (preference ?? true);
+  usePersisted(
+    "local",
+    storageKey,
+    preference === null ? undefined : preference ? "open" : "closed",
+  );
   const value = useMemo<CollectionsPaneState>(
     () => ({
       host,
@@ -111,14 +128,27 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
       attachBreadcrumbs,
       open,
       width,
+      maximumWidth,
       setWidth,
-      toggle: () => setPreference(!open),
+      toggle: () => {
+        if (home) {
+          setRequestedMode(open ? null : { scope: routeScope, mode: "collections" });
+          return;
+        }
+        if (!open && settings && requestedMode?.scope !== routeScope)
+          setRequestedMode({ scope: routeScope, mode: "collections" });
+        setPreference(!open);
+      },
       mode,
       showCollections: () => {
-        setPreference(true);
+        if (!home) setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "collections" });
       },
       showSearch: () => {
+        if (home) {
+          router.push("/search");
+          return;
+        }
         setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "search" });
         // Opening the tool keeps the displayed Library: the current collection
@@ -129,34 +159,66 @@ export function CollectionsPaneProvider({ children }: { children: ReactNode }) {
         router.push(`/?${next}`);
       },
       showPending: () => {
-        setPreference(true);
+        if (!home) setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "pending" });
       },
+      dismissTool: () => setRequestedMode(null),
       showSavedViews: () => {
-        setPreference(true);
+        if (!home) setPreference(true);
         setRequestedMode({ scope: routeScope, mode: "views" });
       },
-      showSettings: () => {
-        setPreference(true);
-        setRequestedMode(null);
-      },
     }),
-    [host, breadcrumbHost, open, mode, routeScope, width, setWidth, pathname, searchParams, router],
+    [
+      host,
+      breadcrumbHost,
+      home,
+      open,
+      mode,
+      routeScope,
+      width,
+      maximumWidth,
+      setWidth,
+      pathname,
+      searchParams,
+      router,
+      requestedMode,
+      settings,
+    ],
   );
   return (
     <CollectionsPaneContext.Provider value={value}>
       <CollectionsPaneOpenContext.Provider value={open}>
-        <div className="contents" style={{ "--workbench-sidebar-width": `${width}px` }}>
-          {children}
-        </div>
+        <CollectionsPanePresenceContext.Provider value={true}>
+          <div className="contents" style={{ "--workbench-sidebar-width": `${width}px` }}>
+            {children}
+          </div>
+        </CollectionsPanePresenceContext.Provider>
       </CollectionsPaneOpenContext.Provider>
     </CollectionsPaneContext.Provider>
   );
 }
 
+// A closed pane needs no data on first load. Once revealed, keep the same
+// tree through the closing animation and subsequent toggles so its filter,
+// expansion and scroll state survive.
+function useRevealed(visible: boolean) {
+  const [revealed, setRevealed] = useState(visible);
+  if (visible && !revealed) setRevealed(true);
+  return visible || revealed;
+}
+
 /** Feature owners retain their navigation data while the shell owns the frame. */
 export function WorkbenchSidebarContent({ children }: { children: ReactNode }) {
   const pane = useCollectionsPane();
+  const revealed = useRevealed(!pane || (pane.open && pane.mode === "collections"));
+  const desktop = useMediaQuery("(min-width: 768px)");
+  const { settle } = useLibraryStartup();
+  useEffect(() => {
+    // The drawer owns readiness on phones. A desktop with no visible tree
+    // must still release secondary reads once cards and media are ready.
+    if (desktop && !revealed) settle("tree", "ready");
+  }, [desktop, revealed, settle]);
+  if (!revealed) return null;
   if (!pane) return children;
   return pane.host ? createPortal(children, pane.host) : null;
 }
@@ -170,11 +232,18 @@ export function LibraryBreadcrumbs({ children }: { children: ReactNode }) {
   return pane.breadcrumbHost ? createPortal(children, pane.breadcrumbHost) : null;
 }
 
-function NavigationCollections() {
+function NavigationCollections({ fromRoot, open }: { fromRoot: boolean; open: boolean }) {
+  const revealed = useRevealed(open);
+  return revealed ? <NavigationTree fromRoot={fromRoot} /> : null;
+}
+
+function NavigationTree({ fromRoot }: { fromRoot: boolean }) {
   const { user } = useAuth();
   const router = useRouter();
-  const source = new URL(lastVaultHref(), window.location.origin);
-  const location = readLibraryLocation(source.searchParams);
+  const lastVaultHref = useLastVaultHref();
+  const source = new URL(fromRoot ? "/" : lastVaultHref, window.location.origin);
+  const [preferredView, setPreferredView] = useState(rememberedLibraryView);
+  const location = readLibraryLocation(source.searchParams, { view: preferredView, sort: null });
   const parsed = readLibraryFilters(source.searchParams, location, user?.is_superuser === true);
   const { filters, baseFilters, params } = parsed;
   function navigate(change: (params: URLSearchParams) => void) {
@@ -205,7 +274,10 @@ function NavigationCollections() {
         })
       }
       onModelOpen={(model) =>
-        router.push(treeModelFolderHref(model, location.sort), { state: { treeModelId: model.id } })
+        router.push(
+          treeModelFolderHref(model, { ...location, narrowed: narrowsLibrary(baseFilters) }),
+          { state: { treeModelId: model.id } },
+        )
       }
       onTagsChange={(tags) =>
         navigate((next) => {
@@ -231,7 +303,10 @@ function NavigationCollections() {
       canViewPrinters={user?.is_superuser === true}
       canManageLibrary={user?.is_superuser === true}
       libraryView={location.view}
-      onLibraryViewChange={(view) => navigate((next) => next.set("type", view))}
+      onLibraryViewChange={(view) => {
+        rememberLibraryView(view);
+        setPreferredView(view);
+      }}
     />
   );
 }
@@ -242,7 +317,7 @@ export function CollectionsPaneHost() {
   const pathname = usePathname();
   if (!pane) throw new Error("Collections pane host requires its shell provider");
   const { attach, open, mode } = pane;
-  const { viewport, content } = useCollectionsPaneMotion(open);
+  const { viewport, content } = useCollectionsPaneMotion(open, pathname);
   const sectionMotion = useContentReveal(`${mode}:${pathname === "/" ? "library" : "navigation"}`, {
     enabled: open,
     timing: "press",
@@ -261,9 +336,11 @@ export function CollectionsPaneHost() {
         <div ref={sectionMotion} className="workbench-section-content flex h-full w-full min-h-0">
           <div
             ref={attach}
-            className={`flex h-full w-full min-h-0 ${mode !== "collections" && mode !== "settings" ? "hidden" : ""}`}
+            className={`flex h-full w-full min-h-0 ${mode !== "collections" ? "hidden" : ""}`}
           >
-            {pathname !== "/" && mode === "collections" ? <NavigationCollections /> : null}
+            {pathname !== "/" && mode === "collections" && (pathname !== "/home" || open) ? (
+              <NavigationCollections fromRoot={pathname === "/home"} open={open} />
+            ) : null}
           </div>
           {mode === "search" ? <SearchSidebar /> : null}
           {mode === "pending" ? <PendingSidebar /> : null}
@@ -310,16 +387,10 @@ function SearchSidebar() {
     if (!trimmed || trimmed.length > 512) return;
     setRecent((previous) => [trimmed, ...previous.filter((item) => item !== trimmed)].slice(0, 8));
   }
-  useEffect(() => {
-    try {
-      localStorage.setItem(key, JSON.stringify(recent));
-    } catch {
-      /* Recent queries remain usable in this tab when storage is unavailable. */
-    }
-  }, [key, recent]);
+  usePersisted("local", key, JSON.stringify(recent));
   return (
     <aside aria-label={uiText("Search panel")} className="flex h-full w-full shrink-0 flex-col">
-      <h2 className="flex h-12 shrink-0 items-center px-4 font-mono text-2xs font-medium uppercase tracking-[.06em] text-muted-foreground">
+      <h2 className="flex h-12 shrink-0 items-center px-4 text-xs font-medium text-muted-foreground">
         {uiText("Search")}
       </h2>
       <LibrarySearch

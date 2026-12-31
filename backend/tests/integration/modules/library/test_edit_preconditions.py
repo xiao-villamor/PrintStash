@@ -356,8 +356,9 @@ class TestMultipartCoverEdit:
         ("model", "Model", "build_model"),
         ("multipart", "MultipartModel", "build_multipart_model"),
         ("document", "Document", "build_document"),
+        ("collection", "Collection", "build_collection"),
     ],
-    ids=["model", "multipart", "document"],
+    ids=["model", "multipart", "document", "collection"],
 )
 def edit_database(request, tmp_path):
     from sqlalchemy import event

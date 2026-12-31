@@ -30,6 +30,15 @@ it an extended attribute carries the slot id — so a *replacement* at the same
 deterministic path, even one that reuses the inode number, is refused. On a
 filesystem without xattrs the device/inode proof is the fallback, and the path is
 still never recursively scanned.
+
+A browser upload writes into a deterministic path in the staging directory, so a
+process killed mid-upload leaves a partial file exactly where the next attempt
+wants to write. Recovery has to remove that partial — otherwise the slot is stuck
+forever — and it must do so on the evidence of the *lease*, not the path. It removes
+a partial it can prove it owns by device and inode, and **preserves** a file at the
+same path that it cannot: either a foreign file, or a replacement written after the
+lease was recorded. Deleting on path alone would make a predictable staging path a
+way to delete arbitrary files.
 """
 
 from __future__ import annotations
@@ -37,7 +46,8 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -48,10 +58,14 @@ from sqlmodel import Session, select
 
 import app.modules.ingestion.staging_cleanup as staging_cleanup
 from alembic import command
+from app.core.config import _overlay, settings
 from app.core.time import utcnow
-from app.db.models import InboxItem, JobKind, StagingLease, User
+from app.db.models import InboxItem, JobKind, JobState, StagingLease, User
 from app.modules.ingestion import staging_leases
+from app.modules.ingestion.inbox import capture_sessions
+from app.modules.work import staging_receipts
 from tests.factories import build_job, build_user
+from tests.integration.api.v1.inbox.conftest import slot_payload
 from tests.paths import ALEMBIC_DIR, ALEMBIC_INI
 
 
@@ -72,7 +86,7 @@ class TestEntryHelpers:
             raise OSError(errno.EPERM, "no hard links")
 
         monkeypatch.setattr(os, "link", unsupported)
-        assert staging_leases._quarantine_owned_file(
+        assert staging_leases.quarantine_owned_file(
             path,
             receipt_id="receipt-1",
             device=info.st_dev,
@@ -83,17 +97,73 @@ class TestEntryHelpers:
         assert not path.exists()
         assert not (tmp_path / ".printstash-staging-quarantine").exists()
 
+    @pytest.mark.parametrize("origin", ["created-now", "left-by-earlier-run"])
+    def test_cleans_when_inherited_acl_grants_group_access(
+        self, tmp_path: Path, inherited_group_access: None, origin: str
+    ) -> None:
+        path = tmp_path / "capture-slot.upload"
+        path.write_bytes(b"owned partial")
+        info = path.stat()
+        if origin == "left-by-earlier-run":
+            (tmp_path / ".printstash-staging-quarantine").mkdir()
+        real_rmdir = os.rmdir
+        modes: list[int] = []
+
+        def observe(name, *args, **kwargs):
+            modes.append(os.stat(name, **kwargs).st_mode & 0o7777)
+            return real_rmdir(name, *args, **kwargs)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(os, "rmdir", observe)
+            assert staging_leases.quarantine_owned_file(
+                path,
+                receipt_id="slot-1",
+                device=info.st_dev,
+                inode=info.st_ino,
+                ctime_ns=info.st_ctime_ns,
+                size_bytes=info.st_size,
+            )
+        assert modes == [0o700]
+        assert not path.exists()
+        assert not (tmp_path / ".printstash-staging-quarantine").exists()
+
+    def test_keeps_the_file_when_the_quarantine_cannot_be_made_private(
+        self,
+        tmp_path: Path,
+        inherited_group_access: None,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        path = tmp_path / "capture-slot.upload"
+        path.write_bytes(b"owned partial")
+        info = path.stat()
+
+        def refuse(fd: int, mode: int) -> None:
+            raise PermissionError(errno.EPERM, "chmod refused by the ACL mode")
+
+        monkeypatch.setattr(os, "fchmod", refuse)
+
+        assert not staging_leases.quarantine_owned_file(
+            path,
+            receipt_id="slot-1",
+            device=info.st_dev,
+            inode=info.st_ino,
+            ctime_ns=info.st_ctime_ns,
+            size_bytes=info.st_size,
+        )
+        assert path.read_bytes() == b"owned partial"
+        assert list((tmp_path / ".printstash-staging-quarantine").iterdir()) == []
+
     @pytest.mark.parametrize("receipt_id", ["", "unsafe/receipt"])
     def test_unsafe_receipt_id_has_no_quarantine_destination(
         self, tmp_path: Path, receipt_id: str
     ) -> None:
         assert (
-            staging_leases._quarantine_entry_path(tmp_path / "upload", receipt_id)
+            staging_receipts.quarantine_entry_path(tmp_path / "upload", receipt_id)
             is None
         )
 
     def test_absent_quarantine_destination_is_not_present(self) -> None:
-        assert staging_leases._entry_present(None) is False
+        assert staging_receipts.entry_present(None) is False
 
     def test_quarantines_owned_file_without_xattrs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -107,7 +177,7 @@ class TestEntryHelpers:
 
         monkeypatch.setattr(staging_leases.os, "getxattr", unsupported, raising=False)
 
-        assert staging_leases._quarantine_owned_file(
+        assert staging_leases.quarantine_owned_file(
             path,
             receipt_id="slot-1",
             device=info.st_dev,
@@ -161,6 +231,100 @@ class TestTransfer:
             )
             db_session.commit()
         db_session.rollback()
+
+
+def _job_lease(
+    session: Session, user: User, tmp_path: Path, name: str, state: JobState
+) -> StagingLease:
+    staged = tmp_path / name
+    staged.write_bytes(b"staged")
+    job = build_job(session, kind=JobKind.INGESTION_UPLOAD, owner=user, state=state)
+    return staging_leases.create_job_lease(
+        session,
+        job_id=job.id,
+        owner_user_id=user.id,
+        path=staged,
+        size_bytes=6,
+        sha256="a" * 64,
+    )
+
+
+class TestSlotLimits:
+    """Which staged inputs count toward the per-user and instance slot limits.
+
+    The slot limits bound work in flight. Failed imports keep their input for a
+    retry, and Pending Imports wait for review, so neither is work in flight:
+    counting them let four ordinary failures block every upload by that user for
+    a day (benchmark A). The byte cap still counts every staged byte.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _two_slots(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(_overlay, "staging_max_active_per_user", 2)
+        monkeypatch.setitem(_overlay, "staging_max_pending", 2)
+        # The test directory may sit on a small tmpfs; only the slots are tested.
+        monkeypatch.setitem(_overlay, "staging_min_free_gb", 0)
+
+    @pytest.mark.parametrize(
+        "state", [JobState.FAILED, JobState.COMPLETED, JobState.CANCELLED]
+    )
+    def test_a_settled_import_frees_its_slot(
+        self, db_session: Session, tmp_path: Path, state: JobState
+    ) -> None:
+        user = build_user(db_session, "slot-user")
+        _job_lease(db_session, user, tmp_path, "one.stl", state)
+        _job_lease(db_session, user, tmp_path, "two.stl", state)
+
+        lease = _job_lease(db_session, user, tmp_path, "three.stl", JobState.QUEUED)
+
+        assert lease.job_id is not None
+
+    def test_a_pending_import_awaiting_review_frees_its_slot(
+        self, db_session: Session, tmp_path: Path
+    ) -> None:
+        user = build_user(db_session, "slot-user")
+        for name in ("one.stl", "two.stl"):
+            staged = tmp_path / name
+            staged.write_bytes(b"staged")
+            staging_leases.create_review_lease(
+                db_session,
+                inbox_item_id=_inbox(db_session, user).id,
+                owner_user_id=user.id,
+                path=staged,
+                size_bytes=6,
+                sha256="b" * 64,
+            )
+
+        lease = _job_lease(db_session, user, tmp_path, "three.stl", JobState.QUEUED)
+
+        assert lease.job_id is not None
+
+    @pytest.mark.parametrize(
+        "state", [JobState.QUEUED, JobState.RUNNING, JobState.INTERRUPTED]
+    )
+    def test_an_import_in_flight_holds_its_slot(
+        self, db_session: Session, tmp_path: Path, state: JobState
+    ) -> None:
+        user = build_user(db_session, "slot-user")
+        _job_lease(db_session, user, tmp_path, "one.stl", state)
+        _job_lease(db_session, user, tmp_path, "two.stl", state)
+
+        with pytest.raises(staging_leases.StagingCapacityExceeded):
+            _job_lease(db_session, user, tmp_path, "three.stl", JobState.QUEUED)
+
+    def test_a_failed_import_still_counts_toward_the_byte_cap(
+        self, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        user = build_user(db_session, "slot-user")
+        failed = _job_lease(db_session, user, tmp_path, "one.stl", JobState.FAILED)
+        db_session.exec(
+            text("UPDATE staging_leases SET size_bytes = :size WHERE id = :id"),
+            params={"size": 1024**3, "id": failed.id},
+        )
+        monkeypatch.setitem(_overlay, "staging_max_gb", 1)
+
+        with pytest.raises(staging_leases.StagingCapacityExceeded):
+            _job_lease(db_session, user, tmp_path, "two.stl", JobState.QUEUED)
 
 
 class TestCascade:
@@ -799,7 +963,7 @@ class TestMatchingPath:
         path = tmp_path / "staged.bin"
         path.write_bytes(b"payload")
 
-        assert staging_leases._matching_path(_lease_for(path)) == path
+        assert staging_receipts.matching_path(_lease_for(path)) == path
 
     def test_refuses_a_lease_with_no_identity_recorded(self, tmp_path: Path) -> None:
         path = tmp_path / "staged.bin"
@@ -807,7 +971,7 @@ class TestMatchingPath:
 
         # A lease from before identity was recorded proves nothing about the
         # file at its path, so it is never a licence to unlink.
-        assert staging_leases._matching_path(_lease_for(path, device=None)) is None
+        assert staging_receipts.matching_path(_lease_for(path, device=None)) is None
 
     def test_refuses_a_file_that_is_gone(self, tmp_path: Path) -> None:
         path = tmp_path / "staged.bin"
@@ -815,7 +979,7 @@ class TestMatchingPath:
         lease = _lease_for(path)
         path.unlink()
 
-        assert staging_leases._matching_path(lease) is None
+        assert staging_receipts.matching_path(lease) is None
 
     def test_refuses_a_path_that_is_now_a_directory(self, tmp_path: Path) -> None:
         path = tmp_path / "staged.bin"
@@ -824,7 +988,7 @@ class TestMatchingPath:
         path.unlink()
         path.mkdir()
 
-        assert staging_leases._matching_path(lease) is None
+        assert staging_receipts.matching_path(lease) is None
 
     def test_refuses_a_path_that_is_now_a_symlink(self, tmp_path: Path) -> None:
         target = tmp_path / "somebodys-library.stl"
@@ -837,7 +1001,7 @@ class TestMatchingPath:
 
         # This is the whole reason `lstat` is used rather than `stat`: following
         # the link would delete the user's file.
-        assert staging_leases._matching_path(lease) is None
+        assert staging_receipts.matching_path(lease) is None
         assert target.exists()
 
     def test_refuses_a_replacement_at_the_same_path(self, tmp_path: Path) -> None:
@@ -848,7 +1012,7 @@ class TestMatchingPath:
         replacement.write_bytes(b"payload")
         replacement.replace(path)
 
-        assert staging_leases._matching_path(lease) is None
+        assert staging_receipts.matching_path(lease) is None
 
     def test_refuses_a_file_whose_size_changed(self, tmp_path: Path) -> None:
         path = tmp_path / "staged.bin"
@@ -857,7 +1021,7 @@ class TestMatchingPath:
 
         # An ordinary lease is taken on a finished file; a size change means it
         # is not the file the lease describes.
-        assert staging_leases._matching_path(lease) is None
+        assert staging_receipts.matching_path(lease) is None
 
 
 class TestMatchingCaptureStagingPath:
@@ -1029,14 +1193,16 @@ class TestCaptureSpoolContext:
         self, db_session, make_user, tmp_path, monkeypatch
     ):
         from app.core.config import _overlay
-        from app.modules.ingestion import inbox
-        from tests.integration.api.v1.inbox.conftest import slot_payload
+        from app.modules.ingestion import importer
+        from app.modules.ingestion.inbox import capture_sessions
 
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
         owner = make_user("descriptor-only-capture")
         payload = slot_payload(b"owned bytes")
-        _item, slots = inbox.create_capture_upload_slots(db_session, owner, payload)
+        _item, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, payload
+        )
         slot_id = slots[0].id
         path = staging_leases.prepare_capture_slot_staging(db_session, slot_id=slot_id)
         with Session(db_session.get_bind()) as session:
@@ -1052,13 +1218,13 @@ class TestCaptureSpoolContext:
         self, db_session, make_user, tmp_path, monkeypatch
     ):
         from app.core.config import _overlay
-        from app.modules.ingestion import inbox
-        from tests.integration.api.v1.inbox.conftest import slot_payload
+        from app.modules.ingestion import importer
+        from app.modules.ingestion.inbox import capture_sessions
 
         monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
-        monkeypatch.setattr(inbox.importer, "validate_public_url", lambda _url: None)
+        monkeypatch.setattr(importer, "validate_public_url", lambda _url: None)
         owner = make_user("capture-foreign-inode")
-        _item, slots = inbox.create_capture_upload_slots(
+        _item, slots = capture_sessions.create_capture_upload_slots(
             db_session, owner, slot_payload(b"owned bytes")
         )
         slot_id = slots[0].id
@@ -1265,3 +1431,261 @@ class TestOpenJobInput:
             staging_leases.open_job_input(
                 db_session, "unregistered-job", acquire_timeout_seconds=timeout
             )
+
+
+class TestRecoverCaptureStaging:
+    def test_staging_recovery_removes_only_what_it_owns(
+        self, db_session: Session, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        owner = build_user(db_session, "staging-recovery", superuser=True)
+        data = b"complete upload bytes"
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(data)
+        )
+        slot = slots[0]
+
+        owned = staging_leases.prepare_capture_slot_staging(db_session, slot_id=slot.id)
+        with owned.open("ab") as stream:
+            stream.write(b"partial")
+        foreign = owned.parent / "foreign.tmp"
+        foreign.write_bytes(b"leave me")
+
+        db_session.expire_all()
+        with db_session.begin():
+            removed = staging_leases.reconcile_capture_staging(db_session)
+
+        assert removed == 1
+        assert not owned.exists()
+        assert foreign.read_bytes() == b"leave me"
+
+    def test_capture_staging_recovery_preserves_replaced_path(
+        self, db_session: Session, tmp_path: Path, monkeypatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        owner = build_user(db_session, "staging-replaced", superuser=True)
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(b"upload bytes")
+        )
+        slot = slots[0]
+        owned = staging_leases.prepare_capture_slot_staging(db_session, slot_id=slot.id)
+        owned.unlink()
+        owned.write_bytes(b"foreign replacement")
+
+        db_session.expire_all()
+        with db_session.begin():
+            removed = staging_leases.reconcile_capture_staging(db_session)
+
+        assert removed == 0
+        assert owned.read_bytes() == b"foreign replacement"
+
+
+class TestCaptureStagingLeaseEdges:
+    def test_stream_staging_preserves_declared_bytes(
+        self, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        owner = build_user(db_session, "staging-stream", superuser=True)
+        data = b"streamed payload"
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(data)
+        )
+        slot = slots[0]
+        path = staging_leases.prepare_capture_slot_staging(db_session, slot_id=slot.id)
+
+        staged, size, digest = staging_leases.stage_capture_slot_stream(
+            db_session,
+            slot_id=slot.id,
+            stream=BytesIO(data),
+            max_bytes=len(data),
+        )
+
+        assert staged == path
+        assert size == len(data)
+        assert digest == hashlib.sha256(data).hexdigest()
+        assert path.read_bytes() == data
+
+    def test_stream_staging_rejects_an_oversizedslot_payload(
+        self, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        owner = build_user(db_session, "staging-too-large", superuser=True)
+        data = b"too large"
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(data)
+        )
+        slot = slots[0]
+        staging_leases.prepare_capture_slot_staging(db_session, slot_id=slot.id)
+
+        from printstash_core.files import UploadTooLarge
+
+        with pytest.raises(UploadTooLarge, match="upload_too_large"):
+            staging_leases.stage_capture_slot_stream(
+                db_session,
+                slot_id=slot.id,
+                stream=BytesIO(data),
+                max_bytes=len(data) - 1,
+            )
+
+        assert staging_leases.capture_slot_staging_path(slot.id).exists()
+
+    def test_prepare_rejects_a_lease_with_an_invalid_path(
+        self, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        owner = build_user(db_session, "staging-invalid-path", superuser=True)
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(b"payload")
+        )
+        lease = db_session.exec(
+            select(StagingLease).where(
+                StagingLease.capture_upload_slot_id == slots[0].id
+            )
+        ).one()
+        lease.path = str(tmp_path / "unexpected.upload")
+        db_session.add(lease)
+        db_session.commit()
+
+        with pytest.raises(
+            staging_leases.StagingLeaseError,
+            match="capture_upload_staging_path_invalid",
+        ):
+            staging_leases.prepare_capture_slot_staging(db_session, slot_id=slots[0].id)
+
+    def test_open_staging_rejects_a_path_mismatch(
+        self, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        owner = build_user(db_session, "staging-open-mismatch", superuser=True)
+        _, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(b"payload")
+        )
+        slot = slots[0]
+        staging_leases.prepare_capture_slot_staging(db_session, slot_id=slot.id)
+        lease = db_session.exec(
+            select(StagingLease).where(StagingLease.capture_upload_slot_id == slot.id)
+        ).one()
+        lease.path = str(tmp_path / "not-the-slot.upload")
+        db_session.add(lease)
+        db_session.commit()
+
+        with pytest.raises(
+            staging_leases.StagingLeaseError,
+            match="capture_upload_staging_collision",
+        ):
+            with staging_leases.open_capture_slot_staging(db_session, slot_id=slot.id):
+                pass
+
+    def test_review_creation_rejects_a_missing_inbox_item(
+        self, db_session: Session, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "missing-inbox.stl"
+        path.write_bytes(b"payload")
+
+        with pytest.raises(
+            staging_leases.StagingLeaseError, match="inbox item does not exist"
+        ):
+            staging_leases.create_review_lease(
+                db_session,
+                inbox_item_id=999_999,
+                owner_user_id=None,
+                path=path,
+                size_bytes=path.stat().st_size,
+                sha256="a" * 64,
+            )
+
+    def test_review_creation_rejects_a_non_regular_path(
+        self, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path / "staging")
+        owner = build_user(db_session, "staging-review-directory", superuser=True)
+        row, _slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(b"payload")
+        )
+        directory = tmp_path / "not-a-file"
+        directory.mkdir()
+
+        with pytest.raises(
+            staging_leases.StagingLeaseError,
+            match="staged path identity does not match receipt",
+        ):
+            staging_leases.create_review_lease(
+                db_session,
+                inbox_item_id=row.id,
+                owner_user_id=owner.id,
+                path=directory,
+                size_bytes=0,
+                sha256="b" * 64,
+            )
+
+    def test_a_captured_file_waits_for_the_whole_review_period(
+        self, db_session: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_review_lease_days", 45)
+        owner = build_user(db_session, "staging-review-length", superuser=True)
+        before = datetime.now(timezone.utc)
+
+        _row, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(b"payload")
+        )
+
+        lease = db_session.exec(
+            select(StagingLease).where(
+                StagingLease.capture_upload_slot_id == slots[0].id
+            )
+        ).one()
+        assert lease.expires_at.replace(tzinfo=timezone.utc) >= before + timedelta(
+            days=45
+        )
+
+    def test_review_lease_renews_until_the_review_deadline(
+        self, db_session: Session, tmp_path: Path
+    ) -> None:
+        owner = build_user(db_session, "staging-renew-review", superuser=True)
+        row, _slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(b"payload")
+        )
+        path = tmp_path / "review.stl"
+        path.write_bytes(b"payload")
+        lease = staging_leases.create_review_lease(
+            db_session,
+            inbox_item_id=row.id,
+            owner_user_id=owner.id,
+            path=path,
+            size_bytes=path.stat().st_size,
+            sha256="c" * 64,
+        )
+        now = datetime(2026, 1, 2, tzinfo=timezone.utc)
+
+        renewed = staging_leases.renew_review_lease(
+            db_session, inbox_item_id=row.id, now=now
+        )
+
+        assert renewed.id == lease.id
+        assert renewed.expires_at == now + timedelta(
+            days=settings.staging_review_lease_days
+        )
+
+    def test_job_lease_renews_for_every_capture_slot(
+        self, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(_overlay, "staging_dir", tmp_path)
+        owner = build_user(db_session, "staging-renew-job", superuser=True)
+        row, slots = capture_sessions.create_capture_upload_slots(
+            db_session, owner, slot_payload(b"payload")
+        )
+        job = build_job(db_session, kind=JobKind.INGESTION_INBOX_IMPORT, owner=owner)
+        staging_leases.transfer_capture_slots_to_job(
+            db_session, inbox_item_id=row.id, job_id=job.id
+        )
+        now = datetime(2026, 1, 3, tzinfo=timezone.utc)
+
+        renewed = staging_leases.renew_job_lease(db_session, job_id=job.id, now=now)
+
+        assert renewed.job_id == job.id
+        assert renewed.expires_at == now + timedelta(
+            hours=settings.staging_import_lease_hours
+        )
+        assert db_session.exec(
+            select(StagingLease).where(StagingLease.job_id == job.id)
+        ).all()

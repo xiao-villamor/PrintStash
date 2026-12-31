@@ -2,11 +2,8 @@
  * A document: the one thing in the library that is written here rather than
  * uploaded.
  *
- * Everything about this page turns on a single distinction — a *markdown*
- * document is editable in place and a *binary* one is only downloadable — and
- * the two share a route. Offering an editor for a PDF produces a save that
- * destroys the file; offering a download for markdown hands the user a file they
- * were trying to edit.
+ * Markdown supports editing the text. A binary document supports changes to
+ * its name and visibility while keeping the original bytes intact.
  *
  * `/documents/new` is the same page again with no row behind it. The document
  * exists only in this render until the first save POSTs it, so the save has to
@@ -18,7 +15,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentType } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +36,7 @@ function aDocument(over: Partial<DocumentRead> = {}): DocumentRead {
     kind: "markdown",
     collection: "parts",
     collection_id: 1,
+    model_visibility: "direct",
     multipart_model_id: null,
     model_id: null,
     filename: null,
@@ -53,16 +51,18 @@ function renderDocument(
   options: RenderAppOptions & {
     document?: DocumentRead;
     pdfViewer?: ComponentType<{ file: Blob }>;
+    embedded?: { documentId: number; actionsSlot: HTMLElement | null };
   } = {},
 ) {
   const {
     document: doc = aDocument(),
     pdfViewer,
+    embedded,
     at = "/documents/3",
     routes = {},
     ...rest
   } = options;
-  return renderApp(<DocumentDetailPage pdfViewer={pdfViewer} />, {
+  return renderApp(<DocumentDetailPage pdfViewer={pdfViewer} embedded={embedded} />, {
     at,
     routePath: "/documents/:id",
     routes: {
@@ -87,6 +87,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.dispatchEvent(new Event("afterprint"));
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -103,14 +105,14 @@ describe("DocumentDetailPage", () => {
       // the reader only meant to consult.
       renderDocument();
 
-      expect(await screen.findByRole("button", { name: /Edit/ })).toBeInTheDocument();
+      expect(await screen.findByRole("tab", { name: /Edit/ })).toBeInTheDocument();
     });
 
     it("offers the editor to someone with write access", async () => {
       const user = userEvent.setup();
       renderDocument();
 
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       expect(await screen.findByPlaceholderText(/Write markdown/)).toHaveValue("# Notes");
     });
@@ -122,15 +124,15 @@ describe("DocumentDetailPage", () => {
       });
 
       await screen.findByText("Assembly notes");
-      expect(screen.queryByRole("button", { name: /Edit/ })).toBeNull();
+      expect(screen.queryByRole("tab", { name: /Edit/ })).toBeNull();
     });
 
     it("returns to preview from the editor", async () => {
       const user = userEvent.setup();
       renderDocument();
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
-      await user.click(screen.getByRole("button", { name: /Preview/ }));
+      await user.click(screen.getByRole("tab", { name: /Preview/ }));
 
       expect(screen.queryByPlaceholderText(/Write markdown/)).toBeNull();
     });
@@ -138,24 +140,104 @@ describe("DocumentDetailPage", () => {
     it("announces the active document mode", async () => {
       const user = userEvent.setup();
       renderDocument();
-      const edit = await screen.findByRole("button", { name: "Edit" });
-      const preview = screen.getByRole("button", { name: "Preview" });
+      const edit = await screen.findByRole("tab", { name: "Edit" });
+      const preview = screen.getByRole("tab", { name: "Preview" });
 
-      expect(edit).toHaveAttribute("aria-pressed", "false");
-      expect(preview).toHaveAttribute("aria-pressed", "true");
+      expect(edit).toHaveAttribute("aria-selected", "false");
+      expect(preview).toHaveAttribute("aria-selected", "true");
       await user.click(edit);
-      expect(edit).toHaveAttribute("aria-pressed", "true");
-      expect(preview).toHaveAttribute("aria-pressed", "false");
+      expect(edit).toHaveAttribute("aria-selected", "true");
+      expect(preview).toHaveAttribute("aria-selected", "false");
+    });
+
+    it("links the embedded document to its full-page editor", async () => {
+      const actionsSlot = document.body.appendChild(document.createElement("div"));
+      renderDocument({ embedded: { documentId: 3, actionsSlot } });
+
+      expect(await within(actionsSlot).findByRole("link", { name: "Edit" })).toHaveAttribute(
+        "href",
+        "/documents/3?edit=1",
+      );
+      expect(screen.queryByRole("tab", { name: "Edit" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Back to model" })).toBeNull();
+      actionsSlot.remove();
+    });
+
+    it("exports the rendered document through the browser print dialog", async () => {
+      const user = userEvent.setup();
+      const print = vi.spyOn(window, "print").mockImplementation(() => {});
+      renderDocument();
+
+      await user.click(await screen.findByRole("button", { name: "Export as PDF" }));
+
+      expect(print).toHaveBeenCalledOnce();
+      const sheet = document.querySelector("article.document-print-sheet");
+      expect(sheet?.querySelector("h1")).toHaveTextContent("Assembly notes");
+      expect(sheet).toHaveTextContent("Notes");
+    });
+
+    it("makes PDF export available again when the browser print dialog fails", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(window, "print").mockImplementation(() => {
+        throw new Error("Print unavailable");
+      });
+      renderDocument();
+      const button = await screen.findByRole("button", { name: "Export as PDF" });
+
+      await user.click(button);
+
+      expect(
+        await screen.findByText("This request could not be completed. Try again."),
+      ).toBeVisible();
+      expect(button).toBeEnabled();
+      expect(document.querySelector("article.document-print-sheet")).toBeNull();
     });
   });
 
   describe("saving an edit", () => {
+    it("keeps a visibility draft when an uncertain save only matches the text", async () => {
+      const user = userEvent.setup();
+      renderDocument({
+        routes: { "PUT /api/v1/documents/3": json({ detail: "unavailable" }, 503) },
+      });
+      await user.click(await screen.findByRole("tab", { name: "Edit" }));
+      const choice = screen.getByRole("combobox", { name: "Show in" });
+      await user.selectOptions(choice, "collection");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByRole("button", { name: "Use latest version as edit base" }),
+      ).toBeVisible();
+      expect(choice).toHaveValue("collection");
+    });
+
+    it("saves the chosen scope with a new collection note", async () => {
+      const user = userEvent.setup();
+      const { requestsWithMethod } = renderDocument({
+        at: "/documents/new?c=parts&cid=1",
+        routes: {
+          "POST /api/v1/documents": json(aDocument({ id: 9, model_visibility: "subtree" })),
+        },
+      });
+      const choice = await screen.findByRole("combobox", { name: "Show in" });
+      expect(choice).toHaveValue("direct");
+      await user.selectOptions(choice, "subtree");
+      await user.type(screen.getByPlaceholderText(/Write markdown/), "# Kit");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(JSON.parse(requestsWithMethod("POST")[0]?.body ?? "{}")).toMatchObject({
+          model_visibility: "subtree",
+          body: "# Kit",
+          collection_id: 1,
+        }),
+      );
+    });
+
     it("PUTs what the user wrote", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderDocument({
         routes: { "PUT /api/v1/documents/3": json(aDocument({ body: "# Edited" })) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       const editor = await screen.findByPlaceholderText(/Write markdown/);
       await user.clear(editor);
       await user.type(editor, "# Edited");
@@ -180,7 +262,7 @@ describe("DocumentDetailPage", () => {
           },
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       app.route({
         "GET /api/v1/documents/3": json(aDocument({ edit_version: 2, body: "Remote" })),
       });
@@ -200,7 +282,7 @@ describe("DocumentDetailPage", () => {
       const app = renderDocument({
         routes: { "PUT /api/v1/documents/3": json({ detail: "edit_conflict" }, 412) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.clear(screen.getByPlaceholderText(/Write markdown/));
       await user.type(screen.getByPlaceholderText(/Write markdown/), "My local draft");
       app.route({
@@ -227,7 +309,7 @@ describe("DocumentDetailPage", () => {
           },
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.clear(screen.getByPlaceholderText(/Write markdown/));
       await user.type(screen.getByPlaceholderText(/Write markdown/), "Saved despite disconnect");
       app.route({
@@ -254,7 +336,7 @@ describe("DocumentDetailPage", () => {
           },
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.type(screen.getByPlaceholderText(/Write markdown/), " recovered");
       app.route({ "GET /api/v1/documents/3": json({ detail: "offline" }, 500) });
       await user.click(screen.getByRole("button", { name: "Save" }));
@@ -278,7 +360,7 @@ describe("DocumentDetailPage", () => {
       const app = renderDocument({
         routes: { "PUT /api/v1/documents/3": json({ detail: "forbidden" }, 403) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.type(screen.getByPlaceholderText(/Write markdown/), " private draft");
       app.route({ "GET /api/v1/documents/3": json({ detail: "forbidden" }, 403) });
 
@@ -291,12 +373,33 @@ describe("DocumentDetailPage", () => {
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     });
 
+    it("retains a draft when access is revoked during save recovery", async () => {
+      const user = userEvent.setup();
+      const app = renderDocument({
+        routes: { "PUT /api/v1/documents/3": json({ detail: "unavailable" }, 503) },
+      });
+      await user.click(await screen.findByRole("tab", { name: "Edit" }));
+      const editor = screen.getByRole("textbox", { name: "Markdown source" });
+      await user.type(editor, " recovered draft");
+      app.route({ "GET /api/v1/documents/3": json({ detail: "forbidden" }, 403) });
+
+      await user.click(screen.getByRole("button", { name: "Save" }));
+
+      expect(
+        await screen.findByText("Document access changed. Your draft is kept here for copying."),
+      ).toBeVisible();
+      expect(editor).toHaveValue("# Notes recovered draft");
+      expect(editor).toHaveAttribute("readonly");
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(app.requestsWithMethod("PUT")).toHaveLength(1);
+    });
+
     it("never dispatches a retired document gesture", async () => {
       const user = userEvent.setup();
       const app = renderDocument({
         routes: { "PUT /api/v1/documents/3": json(aDocument({ edit_version: 2 })) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -313,7 +416,7 @@ describe("DocumentDetailPage", () => {
       const app = renderDocument({
         routes: { "PUT /api/v1/documents/3": json(aDocument({ edit_version: 2 })) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       let resume!: () => void;
       const paused = new Promise<void>((resolve) => {
         resume = resolve;
@@ -344,7 +447,7 @@ describe("DocumentDetailPage", () => {
       renderDocument({
         routes: { "PUT /api/v1/documents/3": json({ detail: "forbidden" }, 403) },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       await user.click(screen.getByRole("button", { name: /Save/ }));
 
@@ -367,7 +470,7 @@ describe("DocumentDetailPage", () => {
     it("preserves a document draft on background read", async () => {
       const user = userEvent.setup();
       const app = renderDocument();
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       const editor = screen.getByPlaceholderText(/Write markdown/);
       await user.clear(editor);
       await user.type(editor, "# My draft");
@@ -395,13 +498,13 @@ describe("DocumentDetailPage", () => {
       expect(await screen.findByRole("alert")).toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "Assembly notes" })).toBeNull();
       expect(screen.queryByText("Notes")).toBeNull();
-      expect(screen.queryByRole("button", { name: /Edit/ })).toBeNull();
+      expect(screen.queryByRole("tab", { name: /Edit/ })).toBeNull();
     });
 
     it("keeps a captured document base before the first keystroke", async () => {
       const user = userEvent.setup();
       const app = renderDocument();
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       app.route({ "GET /api/v1/documents/3": json(aDocument({ body: "# Changed remotely" })) });
       await act(async () => {
         await app.client.invalidateQueries({ queryKey: documentKeys.detail(3) });
@@ -414,7 +517,7 @@ describe("DocumentDetailPage", () => {
     it("keeps an editor draft available after a failed refetch", async () => {
       const user = userEvent.setup();
       const app = renderDocument();
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.type(screen.getByPlaceholderText(/Write markdown/), " locally edited");
       app.route({ "GET /api/v1/documents/3": json({ detail: "offline" }, 500) });
       await act(async () => {
@@ -435,7 +538,7 @@ describe("DocumentDetailPage", () => {
       });
       const user = userEvent.setup();
       const app = renderDocument({ routes: { "PUT /api/v1/documents/3": () => write } });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       const name = screen.getByDisplayValue("Assembly notes");
       await user.clear(name);
       await user.type(name, "Saved title");
@@ -478,10 +581,10 @@ describe("DocumentDetailPage", () => {
           },
         },
       );
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.click(screen.getByRole("button", { name: "Save" }));
       await user.click(screen.getByRole("link", { name: "Next document" }));
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.type(screen.getByPlaceholderText(/Write markdown/), " next draft");
 
       await act(async () => {
@@ -589,6 +692,59 @@ describe("DocumentDetailPage", () => {
         }),
       );
     });
+
+    function renderUnansweredCreate(answers: (() => Response | Promise<Response>)[]) {
+      const keys: (string | null)[] = [];
+      renderDocument({
+        at: "/documents/new",
+        routes: {
+          "POST /api/v1/documents": (_url, init) => {
+            keys.push(new Headers(init?.headers).get("Idempotency-Key"));
+            const answer = answers.shift();
+            if (!answer) throw new Error("One save more than the test expects");
+            return answer();
+          },
+          "GET /api/v1/documents/9": json(aDocument({ id: 9, name: "Created once" })),
+        },
+      });
+      return keys;
+    }
+    const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+    const created = () => json(aDocument({ id: 9, name: "Created once" }));
+
+    it("saves again under the same request when the answer was lost", async () => {
+      const user = userEvent.setup();
+      const keys = renderUnansweredCreate([lost, created]);
+      await user.type(await screen.findByPlaceholderText(/Write markdown/), "Oil the parts");
+      const save = screen.getByRole("button", { name: /Save/ });
+
+      await user.click(save);
+      await waitFor(() => expect(keys).toHaveLength(1));
+      await waitFor(() => expect(save).toBeEnabled());
+      await user.click(save);
+
+      expect(await screen.findByDisplayValue("Created once")).toBeInTheDocument();
+      expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+      expect(keys).toEqual([keys[0], keys[0]]);
+    });
+
+    it("starts a new request once the server says the first one is spent", async () => {
+      const user = userEvent.setup();
+      const spent = () => json({ detail: "document_request_conflict" }, 409);
+      const keys = renderUnansweredCreate([lost, spent, created]);
+      await user.type(await screen.findByPlaceholderText(/Write markdown/), "Oil the parts");
+      const save = screen.getByRole("button", { name: /Save/ });
+
+      for (const attempt of [1, 2, 3]) {
+        await waitFor(() => expect(save).toBeEnabled());
+        await user.click(save);
+        await waitFor(() => expect(keys).toHaveLength(attempt));
+      }
+
+      expect(await screen.findByDisplayValue("Created once")).toBeInTheDocument();
+      expect(keys[1]).toBe(keys[0]);
+      expect(keys[2]).not.toBe(keys[0]);
+    });
   });
 
   describe("a binary document", () => {
@@ -598,7 +754,35 @@ describe("DocumentDetailPage", () => {
       });
 
       expect(await screen.findByRole("button", { name: /Download/ })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /Edit/ })).toBeNull();
+      expect(screen.queryByRole("tab", { name: /Edit/ })).toBeNull();
+    });
+
+    it("downloads the protected attachment using its original filename", async () => {
+      const user = userEvent.setup();
+      const objectUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:attachment");
+      const releaseUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+      const downloads: string[] = [];
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+        function (this: HTMLAnchorElement) {
+          downloads.push(this.download);
+        },
+      );
+      renderDocument({
+        document: aDocument({ kind: "other", filename: "parts-list.csv", body: null }),
+        routes: {
+          "GET /api/v1/documents/3/file": new Response("nut,bolt", {
+            headers: { "content-type": "text/csv" },
+          }),
+        },
+      });
+
+      await user.click(await screen.findByRole("button", { name: "Download" }));
+
+      await waitFor(() => expect(downloads).toEqual(["parts-list.csv"]));
+      expect(objectUrl).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ size: 8, type: "text/csv" }),
+      );
+      expect(releaseUrl).toHaveBeenCalledWith("blob:attachment");
     });
 
     it("previews an uploaded guide image", async () => {
@@ -636,6 +820,44 @@ describe("DocumentDetailPage", () => {
 
       expect(await screen.findByText("PDF bytes: application/pdf:9")).toBeInTheDocument();
     });
+
+    it("opens the protected preview after retrying a failed read", async () => {
+      const user = userEvent.setup();
+      const app = renderDocument({
+        document: aDocument({ kind: "pdf", filename: "manual.pdf", body: null }),
+        pdfViewer: PdfBytes,
+        routes: { "GET /api/v1/documents/3/file": json({ detail: "unavailable" }, 503) },
+      });
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      app.route({
+        "GET /api/v1/documents/3/file": new Response("pdf-bytes", {
+          headers: { "content-type": "application/pdf" },
+        }),
+      });
+
+      await user.click(retry);
+
+      expect(await screen.findByText("PDF bytes: application/pdf:9")).toBeVisible();
+      expect(retry).not.toBeInTheDocument();
+    });
+
+    it("keeps the download available when a video cannot be decoded", async () => {
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:build-video");
+      renderDocument({
+        document: aDocument({
+          name: "Build video",
+          kind: "other",
+          filename: "build.MP4",
+          body: null,
+        }),
+        routes: { "GET /api/v1/documents/3/file": new Response("not a video") },
+      });
+
+      fireEvent.error(await screen.findByLabelText("Build video"));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Use Download to open it.");
+      expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+    });
   });
 
   describe("a route that names nothing", () => {
@@ -663,7 +885,7 @@ describe("DocumentDetailPage", () => {
           "POST /api/v1/documents/3/images": json({ url: "/api/v1/documents/3/images/1" }),
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       fireEvent.paste(screen.getByPlaceholderText(/Write markdown/), {
         clipboardData: { files: [anImage()], types: ["Files"] },
@@ -681,7 +903,7 @@ describe("DocumentDetailPage", () => {
           "POST /api/v1/documents/3/images": json({ url: "/api/v1/documents/3/images/1" }),
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       fireEvent.paste(screen.getByPlaceholderText(/Write markdown/), {
         clipboardData: { files: [anImage()], types: ["Files"] },
@@ -715,14 +937,14 @@ describe("DocumentDetailPage", () => {
           },
         },
       );
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       fireEvent.paste(screen.getByPlaceholderText(/Write markdown/), {
         clipboardData: { files: [anImage()] },
       });
       await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
       await user.click(screen.getByRole("link", { name: "Next document" }));
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
       await user.type(screen.getByPlaceholderText(/Write markdown/), " next draft");
 
       await act(async () => {
@@ -741,7 +963,7 @@ describe("DocumentDetailPage", () => {
           "POST /api/v1/documents/3/images": json({ url: "/api/v1/documents/3/images/1" }),
         },
       });
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       fireEvent.drop(screen.getByPlaceholderText(/Write markdown/), {
         dataTransfer: { files: [anImage()], types: ["Files"] },
@@ -770,7 +992,7 @@ describe("DocumentDetailPage", () => {
     it("ignores a pasted file that is not an image", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderDocument();
-      await user.click(await screen.findByRole("button", { name: /Edit/ }));
+      await user.click(await screen.findByRole("tab", { name: /Edit/ }));
 
       fireEvent.paste(screen.getByPlaceholderText(/Write markdown/), {
         clipboardData: {

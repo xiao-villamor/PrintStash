@@ -1,10 +1,20 @@
 "use client";
 
 import { uiText } from "@/lib/locale";
+import { ViewerGestureGuard, ViewerGestures } from "@/components/viewer-gestures";
 import { useUiLocale } from "@/lib/i18n";
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+import React, {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
+import { useThree } from "@react-three/fiber";
 import { OrbitControls, PerspectiveCamera } from "@react-three/drei";
 import * as THREE from "three";
 import { type OrbitControls as OrbitControlsImpl } from "three-stdlib";
@@ -16,18 +26,17 @@ import {
   type ComparisonCamera,
   type MeshComparison,
 } from "@/lib/comparison-camera";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
+import { ReadFailure } from "@/components/read-failure";
+import { userMessage, type ApiError } from "@/lib/errors";
 
 import { geometryDimensions, trianglesOnPlate } from "@/lib/plate-geometry";
 import { useParsedStl, type ParsedStl } from "@/lib/use-parsed-stl";
-import { createMeshRenderer, type MeshRenderer, type RendererFallback } from "@/lib/mesh-renderer";
+import type { MeshRenderer } from "@/lib/mesh-renderer";
+import { MeshRendererCanvas } from "@/components/mesh-renderer-canvas";
 import type { CameraPose } from "@/lib/comparison-camera";
 import type { MeshRendererPreference } from "@/lib/preview-preferences";
-import {
-  previewPixelRatio,
-  usePreviewPreferences,
-  type ScreenshotScale,
-} from "@/lib/preview-preferences";
+import { usePreviewPreferences, type ScreenshotScale } from "@/lib/preview-preferences";
 import {
   fitCameraToBounds,
   heroCameraDirection,
@@ -35,13 +44,16 @@ import {
   VIEWER_POLE_MARGIN,
 } from "@/lib/thumbnail-camera";
 import { useViewerReadiness } from "@/lib/use-viewer-readiness";
+import { useSceneColors } from "@/lib/theme-tokens";
 import { useStlPreview, stlPreviewMessage, type StlPreviewFailure } from "@/lib/use-stl-preview";
+import { useMeshSource } from "@/lib/use-mesh-source";
 import type { PlateRegion } from "@/types";
 import type { PreviewLook } from "@/types/config";
 import { useQuery } from "@tanstack/react-query";
 import { getPreviewLook } from "@/lib/api/config";
 import { queryKeys } from "@/lib/query-client";
 import { DEFAULT_PREVIEW_LOOK, studioMatcap } from "@/lib/studio-matcap";
+import { useLatest } from "@/lib/use-latest";
 
 export type ViewerDisplayMode = "solid" | "xray" | "wireframe";
 
@@ -67,9 +79,12 @@ export interface STLPreviewFeedback {
 
 export interface STLViewerProps {
   url: string;
+  /** The compact mesh a read names once derived; the viewer reads it instead
+   * of `url`, and falls back to `url` when it cannot. */
+  meshUrl?: string | null;
   modelId?: number;
   previewFetcher?: NonNullable<Parameters<typeof useStlPreview>[2]>;
-  onControlsReady?: (api: STLViewerControls) => void;
+  controls?: Ref<STLViewerControls>;
   onReadyChange?: (ready: boolean) => void;
   onFailureChange?: (feedback: STLPreviewFeedback) => void;
   /** Largest loaded dimension, before viewer normalization, in source units. */
@@ -112,8 +127,10 @@ function Mesh({
   comparison,
   overlay = false,
   look,
+  color,
 }: {
   look: PreviewLook;
+  color?: string;
   geometry: THREE.BufferGeometry;
   displayMode: ViewerDisplayMode;
   onSized: (size: THREE.Vector3) => void;
@@ -123,11 +140,17 @@ function Mesh({
   overlay?: boolean;
 }) {
   useUiLocale();
+  const sceneColors = useSceneColors();
   const meshRef = useRef<THREE.Mesh>(null);
-  const geometrySizeRef = useRef(onGeometrySize);
-  useEffect(() => {
-    geometrySizeRef.current = onGeometrySize;
-  }, [onGeometrySize]);
+  const filamentColor = useMemo(() => {
+    if (!color) return undefined;
+    const material = new THREE.Color(color);
+    // Filament black still reflects light. Lift very dark display colors without
+    // changing the source color or washing out the rest of the palette.
+    const luminance = 0.2126 * material.r + 0.7152 * material.g + 0.0722 * material.b;
+    return material.addScalar(Math.max(0, 0.1 - luminance));
+  }, [color]);
+  const geometrySizeRef = useLatest(onGeometrySize);
 
   useEffect(() => {
     if (!meshRef.current) return;
@@ -158,19 +181,28 @@ function Mesh({
     mesh.position.sub(centerVec.multiplyScalar(scale));
 
     onSized(sizeVec.clone().multiplyScalar(scale));
-  }, [geometry, onSized, comparison]);
+  }, [geometry, onSized, comparison, geometrySizeRef]);
 
   return (
     <mesh ref={meshRef} geometry={geometry} onAfterRender={onRendered}>
       {overlay ? (
         <meshStandardMaterial
-          color="#497bbd"
+          color={sceneColors.overlay}
           roughness={0.45}
           metalness={0.1}
           wireframe={displayMode === "wireframe"}
           transparent
           opacity={0.42}
           depthWrite={false}
+        />
+      ) : filamentColor ? (
+        <meshStandardMaterial
+          color={filamentColor}
+          roughness={0.75}
+          wireframe={displayMode === "wireframe"}
+          transparent={displayMode === "xray"}
+          opacity={displayMode === "xray" ? 0.3 : 1}
+          depthWrite={displayMode !== "xray"}
         />
       ) : (
         // The card thumbnails' studio shade, keyed by the camera-relative
@@ -195,7 +227,7 @@ function Scene({
   renderer,
   restoredPose,
   rememberPose,
-  onControlsReady,
+  controls,
   onLoadedChange,
   onGeometrySize,
   onOrbit,
@@ -207,12 +239,14 @@ function Scene({
   comparisonCamera,
   overlay,
   look,
+  color,
 }: Required<
   Omit<
     STLViewerProps,
+    | "meshUrl"
     | "modelId"
     | "previewFetcher"
-    | "onControlsReady"
+    | "controls"
     | "onReadyChange"
     | "onFailureChange"
     | "onGeometrySize"
@@ -225,10 +259,11 @@ function Scene({
   >
 > &
   Pick<STLViewerProps, "comparison" | "comparisonCamera" | "overlay" | "onOrbit"> & {
-    onControlsReady?: (api: STLViewerControls) => void;
+    controls?: Ref<STLViewerControls>;
     onLoadedChange?: (loaded: boolean) => void;
     onGeometrySize?: (size: number) => void;
     screenshotScale: ScreenshotScale;
+    color?: string;
     geometry: THREE.BufferGeometry;
     overlayGeometry: THREE.BufferGeometry | null;
     renderer: MeshRenderer;
@@ -236,6 +271,7 @@ function Scene({
     rememberPose: (pose: CameraPose) => void;
   }) {
   useUiLocale();
+  const sceneColors = useSceneColors();
   const orbitRef = useRef<OrbitControlsImpl>(null);
   const interactionStart = useRef<THREE.Quaternion | null>(null);
   const syncing = useRef(false);
@@ -283,10 +319,7 @@ function Scene({
   );
 
   const visible = useRef(false);
-  const loadedChangeRef = useRef(onLoadedChange);
-  useEffect(() => {
-    loadedChangeRef.current = onLoadedChange;
-  }, [onLoadedChange]);
+  const loadedChangeRef = useLatest(onLoadedChange);
   // Ref so fit() always reads the latest size without stale closure
   const sizeRef = useRef(modelSize);
   useEffect(() => {
@@ -308,7 +341,7 @@ function Scene({
       visible.current = true;
       loadedChangeRef.current?.(true);
     }
-  }, [loaded]);
+  }, [loaded, loadedChangeRef]);
 
   const gridSize = Math.max(modelSize.x, modelSize.z) * 2.6 || NORMALIZED_SIZE * 2.6;
   const floorY = -modelSize.y / 2;
@@ -368,6 +401,7 @@ function Scene({
     },
     captureImage: async () => {
       if (!loaded) throw new Error("preview_not_ready");
+      const sourceCanvas = renderer.renderer.domElement;
       let captured;
       try {
         captured = await renderer.capture(scene, camera, screenshotScale);
@@ -387,6 +421,8 @@ function Scene({
           else reject(new Error("screenshot_encoding_failed"));
         }, "image/png");
       });
+      // PNG encoding can outlive the source canvas even after readback succeeded.
+      if (!sourceCanvas.isConnected) throw new Error("renderer_disposed");
       return blob;
     },
     screenshot: async () => {
@@ -402,25 +438,12 @@ function Scene({
     },
   };
 
-  useEffect(() => {
-    onControlsReady?.(controlsApi);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    onControlsReady,
-    modelSize,
-    comparisonSize,
-    comparisonCamera,
-    loaded,
-    canvasSize.width,
-    canvasSize.height,
-    renderer,
-    screenshotScale,
-  ]);
+  useImperativeHandle(controls, () => controlsApi);
 
   useLayoutEffect(() => {
     visible.current = false;
     loadedChangeRef.current?.(false);
-  }, [url]);
+  }, [loadedChangeRef, url]);
 
   // Re-fit when the source or viewport changes so tall/narrow layouts retain
   // the same safe framing as the generated thumbnail.
@@ -452,14 +475,15 @@ function Scene({
     <>
       <PerspectiveCamera ref={cameraRef} makeDefault position={DEFAULT_CAMERA_POSITION} />
       <ambientLight intensity={0.5} />
-      <hemisphereLight args={["#d4e8ff", "#1a1a2e", 0.4]} />
+      <hemisphereLight args={[sceneColors.lightSky, sceneColors.lightGround, 0.65]} />
       <directionalLight position={[8, 12, 6]} intensity={1.2} castShadow />
-      <directionalLight position={[-6, -4, -8]} intensity={0.25} />
-      <directionalLight position={[0, -8, 0]} intensity={0.15} color="#8899bb" />
+      <directionalLight position={[-6, 3, -8]} intensity={0.5} />
+      <directionalLight position={[0, -8, 0]} intensity={0.15} color={sceneColors.lightGround} />
       <>
         <Mesh
           key={url}
           look={look}
+          color={color}
           geometry={geometry}
           displayMode={displayMode}
           onSized={handleSized}
@@ -479,7 +503,10 @@ function Scene({
         )}
       </>
       {showGrid && (
-        <gridHelper args={[gridSize, 26, "#94a3b8", "#475569"]} position={[0, floorY, 0]} />
+        <gridHelper
+          args={[gridSize, 26, sceneColors.gridMajor, sceneColors.grid]}
+          position={[0, floorY, 0]}
+        />
       )}
       <OrbitControls
         ref={orbitRef}
@@ -516,134 +543,31 @@ function Scene({
   );
 }
 
-interface MeshErrorBoundaryProps {
-  children: React.ReactNode;
-  fallback?: React.ReactNode;
-  onFailure?: () => void;
-}
-
-interface MeshErrorBoundaryState {
-  hasError: boolean;
-}
-
-class MeshErrorBoundary extends React.Component<MeshErrorBoundaryProps, MeshErrorBoundaryState> {
-  constructor(props: MeshErrorBoundaryProps) {
-    super(props);
-    this.state = { hasError: false };
-  }
-
-  static getDerivedStateFromError(): MeshErrorBoundaryState {
-    return { hasError: true };
-  }
-
-  componentDidCatch() {
-    this.props.onFailure?.();
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        this.props.fallback ?? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-on-surface-variant">
-            <AlertTriangle className="h-8 w-8" />
-            <span className="font-mono text-xs">{uiText("Failed to load 3D preview")}</span>
-          </div>
-        )
-      );
-    }
-    return this.props.children;
-  }
-}
-
 type SceneProps = React.ComponentProps<typeof Scene>;
-
-function RendererCanvas({
-  preference,
-  onFailure,
-  fallback,
-  onLoadedChange,
-  ...props
-}: Omit<SceneProps, "renderer"> & {
-  preference: MeshRendererPreference;
-  onFailure: (reason: RendererFallback) => void;
-  fallback: RendererFallback | null;
-}) {
-  const [controller] = useState(() => new AbortController());
-  const adapter = useRef<MeshRenderer | null>(null);
-  const canvas = useRef<HTMLCanvasElement | null>(null);
-  const [renderer, setRenderer] = useState<MeshRenderer | null>(null);
-  useEffect(
-    () => () => {
-      // StrictMode replays effects while the same canvas remains mounted.
-      if (canvas.current === null || canvas.current.isConnected) return;
-      controller.abort();
-      void adapter.current?.dispose().catch((error: Error) => {
-        console.warn("Mesh renderer cleanup failed", error);
-      });
-    },
-    [controller],
-  );
-  const factory = useCallback(
-    async (defaults: { canvas: EventTarget }) => {
-      if (!(defaults.canvas instanceof HTMLCanvasElement))
-        throw new Error("mesh_canvas_unavailable");
-      canvas.current = defaults.canvas;
-      const created = await createMeshRenderer(defaults.canvas, preference, controller.signal, () =>
-        onFailure("device_lost"),
-      );
-      adapter.current = created;
-      setRenderer(created);
-      return created.renderer;
-    },
-    [preference, controller, onFailure],
-  );
-  return (
-    <MeshErrorBoundary onFailure={() => onFailure("initialization_failed")}>
-      <Canvas
-        aria-label={uiText("3D model preview")}
-        className="h-full w-full touch-none overscroll-contain"
-        dpr={previewPixelRatio(usePreviewPreferences().previewQuality)}
-        frameloop="demand"
-        data-mesh-backend={renderer?.backend}
-        data-renderer-fallback={renderer?.fallback ?? fallback ?? undefined}
-        gl={factory}
-      >
-        {renderer && <Scene {...props} renderer={renderer} onLoadedChange={onLoadedChange} />}
-      </Canvas>
-    </MeshErrorBoundary>
-  );
-}
 
 function MeshCanvas(
   props: Omit<SceneProps, "renderer" | "restoredPose" | "rememberPose"> & {
     preference: MeshRendererPreference;
   },
 ) {
-  const [recovered, setRecovered] = useState<RendererFallback | null>(null);
   const restoredPose = useRef<CameraPose | null>(null);
-  const { preference, onLoadedChange } = props;
-  const recover = useCallback(
-    (reason: RendererFallback) => {
-      if (!recovered && preference !== "webgl") {
-        onLoadedChange?.(false);
-        setRecovered(reason);
-      }
-    },
-    [recovered, preference, onLoadedChange],
-  );
+  const { preference, onLoadedChange, ...scene } = props;
   const rememberPose = useCallback((pose: CameraPose) => {
     restoredPose.current = pose;
   }, []);
+  const recover = useCallback(() => onLoadedChange?.(false), [onLoadedChange]);
   return (
-    <RendererCanvas
-      key={recovered ? "recovered" : "initial"}
-      {...props}
-      preference={recovered ? "webgl" : props.preference}
-      onFailure={recover}
-      fallback={recovered}
-      restoredPose={restoredPose}
-      rememberPose={rememberPose}
-    />
+    <MeshRendererCanvas preference={preference} onRecover={recover}>
+      {(renderer) => (
+        <Scene
+          {...scene}
+          renderer={renderer}
+          onLoadedChange={onLoadedChange}
+          restoredPose={restoredPose}
+          rememberPose={rememberPose}
+        />
+      )}
+    </MeshRendererCanvas>
   );
 }
 
@@ -665,11 +589,16 @@ function usePlateGeometry(
   return plate ?? parsed.geometry;
 }
 
+function isPreviewRequestError(error: ApiError) {
+  return error.status >= 500 || error.code === "network_unreachable";
+}
+
 export function STLViewer({
   url,
+  meshUrl = null,
   modelId,
   previewFetcher,
-  onControlsReady,
+  controls,
   onReadyChange,
   onFailureChange,
   onGeometrySize,
@@ -696,32 +625,30 @@ export function STLViewer({
   // Tracking *which* url has loaded, rather than a bare boolean, makes the url
   // swap reset the overlay during render instead of through a reset effect.
   const previewPreferences = usePreviewPreferences();
-  const preview = useStlPreview(url, modelId, previewFetcher);
+  const { preview, parsed, parseFailed } = useMeshSource(url, meshUrl, modelId, previewFetcher);
   const { loaded: meshLoaded, setLoaded: setMeshLoaded } = useViewerReadiness(
     (preview.state === "ready" ? preview.url : url) + ":" + previewPreferences.meshRenderer,
   );
   const overlayPreview = useStlPreview(overlay?.url ?? null, undefined, previewFetcher);
-  const parsed = useParsedStl(preview.state === "ready" ? preview.url : null);
-  const parsedOverlay = useParsedStl(overlayPreview.state === "ready" ? overlayPreview.url : null);
+  const parsedOverlay = useParsedStl(
+    overlayPreview.state === "ready" ? { url: overlayPreview.url, format: "stl" } : null,
+  );
   const shownGeometry = usePlateGeometry(parsed, plate);
   const dimensions = useMemo(() => geometryDimensions(shownGeometry), [shownGeometry]);
-  const dimensionsCallback = useRef(onGeometryDimensions);
-  useEffect(() => {
-    dimensionsCallback.current = onGeometryDimensions;
-  }, [onGeometryDimensions]);
+  const dimensionsCallback = useLatest(onGeometryDimensions);
   useEffect(() => {
     dimensionsCallback.current?.(dimensions);
-  }, [dimensions]);
+  }, [dimensions, dimensionsCallback]);
 
   useEffect(() => {
     onReadyChange?.(meshLoaded && preview.state === "ready");
   }, [meshLoaded, onReadyChange, preview.state]);
 
-  // Share this existing read with the owning file row; do not probe storage again.
+  // The file row reports Artifact failures. Transient preview reads recover in the viewer.
   const primaryFailure =
-    preview.state === "failed"
+    preview.state === "failed" && !isPreviewRequestError(preview.error)
       ? preview.reason
-      : parsed.state === "failed"
+      : parseFailed
         ? "invalid_source"
         : null;
   useEffect(() => {
@@ -736,24 +663,25 @@ export function STLViewer({
         : null;
   if (failure !== null)
     return (
-      <div
-        role="status"
-        className="flex h-full min-w-0 flex-col items-center justify-center gap-2 p-6 text-center text-on-surface-variant"
-      >
-        <AlertTriangle className="h-8 w-8" aria-hidden />
-        <p className="text-sm font-medium text-on-surface">{uiText("Failed to load 3D preview")}</p>
-        <p className="max-w-md break-words text-xs leading-relaxed">
-          {stlPreviewMessage(failure.reason)}
-        </p>
+      <div className="w-full min-w-0 px-4">
+        <ReadFailure
+          title={uiText("Failed to load 3D preview")}
+          description={
+            isPreviewRequestError(failure.error)
+              ? userMessage(failure.error)
+              : stlPreviewMessage(failure.reason)
+          }
+          onRetry={failure.retry}
+        />
       </div>
     );
-  if (parsed.state === "failed" || (overlay !== undefined && parsedOverlay.state === "failed"))
+  if (parseFailed || (overlay !== undefined && parsedOverlay.state === "failed"))
     return (
-      <div
-        role="status"
-        className="flex h-full items-center justify-center text-on-surface-variant"
-      >
-        {uiText("Failed to load 3D preview")}
+      <div className="w-full min-w-0 px-4">
+        <ReadFailure
+          title={uiText("Failed to load 3D preview")}
+          description={stlPreviewMessage("invalid_source")}
+        />
       </div>
     );
   if (
@@ -768,7 +696,7 @@ export function STLViewer({
         aria-label={uiText("Preparing 3D preview…")}
         className="flex h-full items-center justify-center gap-2 text-on-surface-variant"
       >
-        <Loader2 className="h-8 w-8 animate-spin" aria-hidden />
+        <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
         <span className="text-xs">{uiText("Preparing 3D preview…")}</span>
       </div>
     );
@@ -784,14 +712,14 @@ export function STLViewer({
     );
 
   return (
-    <div className="relative h-full w-full touch-none overscroll-contain">
+    <div className="relative h-full w-full">
       <MeshCanvas
         key={`${preview.url}:${previewPreferences.meshRenderer}`}
         url={preview.url}
         geometry={shownGeometry}
         overlayGeometry={parsedOverlay.state === "ready" ? parsedOverlay.geometry : null}
         preference={previewPreferences.meshRenderer}
-        onControlsReady={onControlsReady}
+        controls={controls}
         onLoadedChange={setMeshLoaded}
         onGeometrySize={onGeometrySize}
         onOrbit={onOrbit}
@@ -802,12 +730,14 @@ export function STLViewer({
         comparison={comparison}
         comparisonCamera={comparisonCamera}
         look={shownLook}
+        color={parsed.color}
         overlay={
           overlay !== undefined && overlayPreview.state === "ready"
             ? { ...overlay, url: overlayPreview.url }
             : undefined
         }
       />
+      {meshLoaded ? <ViewerGestures /> : <ViewerGestureGuard />}
       {/* Keep a loading indicator until the mounted scene has fitted the mesh. */}
       {!meshLoaded && (
         <div
@@ -815,7 +745,7 @@ export function STLViewer({
           aria-label={uiText("Loading 3D preview")}
           className="pointer-events-none absolute inset-0 flex items-center justify-center"
         >
-          <Loader2 className="h-8 w-8 animate-spin text-on-surface-variant" />
+          <Loader2 className="h-5 w-5 animate-spin text-on-surface-variant" />
         </div>
       )}
     </div>

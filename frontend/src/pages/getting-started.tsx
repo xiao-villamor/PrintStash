@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Activity,
   ArrowLeft,
-  ArrowRight,
-  Box,
-  Check,
   ChevronRight,
+  Box,
+  Camera,
+  Check,
   Clock3,
+  Eye,
   FolderOpen,
   Loader2,
-  Printer,
+  Plus,
   Upload,
 } from "lucide-react";
+import { Printer3D } from "@/components/ui/printer-3d";
 import { Link } from "@/lib/link";
 import { useRouter } from "@/lib/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { FoundCountNote } from "@/features/printers/discovery";
 import { useI18n } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -21,12 +25,51 @@ import {
   guideLocationsOptions,
   usePrepareGuideStorage,
 } from "@/features/setup/guide";
-import { listTasks, subscribeTasks, taskDetail, type TaskItem } from "@/lib/task-center";
+import { taskDetail } from "@/lib/task-center";
+import { useTasks } from "@/lib/use-tasks";
+import { readStartupPage, type StartupPage } from "@/features/workshop-home/entry";
+import { StartupSetting } from "@/features/workshop-home/startup-setting";
 import { SetupFolder } from "@/components/setup-folder";
 import { SetupStorageChoice } from "@/components/setup-storage-choice";
+import { addSampleCollection } from "@/lib/api/config";
 import { ApiError } from "@/lib/errors";
+import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
+import { PageContainer } from "@/components/ui/page-container";
+import { PageHeader } from "@/components/ui/page-header";
 import { UploadModal } from "@/components/upload-modal";
+
+function SampleModels() {
+  const { t } = useI18n();
+  const [adding, setAdding] = useState(false);
+  async function add() {
+    setAdding(true);
+    try {
+      const { job_id } = await addSampleCollection();
+      toast.success(t(job_id ? "Sample collection queued" : "Sample collection already exists"));
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setAdding(false);
+    }
+  }
+  return (
+    <button
+      type="button"
+      disabled={adding}
+      className="flex items-center gap-3 py-3 text-start text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground"
+      onClick={() => void add()}
+    >
+      <Box className="h-4 w-4 text-muted-foreground" aria-hidden />
+      <span className="flex-1">{t("setup.sampleModels")}</span>
+      {adding ? (
+        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden />
+      ) : (
+        <Plus className="h-4 w-4 text-muted-foreground" aria-hidden />
+      )}
+    </button>
+  );
+}
 
 export default function GettingStartedPage() {
   const { user, loading } = useAuth();
@@ -48,7 +91,8 @@ export default function GettingStartedPage() {
   const catalogBusy = catalog.isFetching;
   const { refetch } = catalog;
   const [taskId, setTaskId] = useState<string | null>(null);
-  const [task, setTask] = useState<TaskItem | undefined>();
+  const tasks = useTasks();
+  const task = taskId === null ? undefined : tasks.find((item) => item.id === taskId);
   const refresh = useCallback(async () => {
     const result = await refetch();
     return result.isError ? null : (result.data?.total ?? null);
@@ -79,21 +123,15 @@ export default function GettingStartedPage() {
     void prepare().then(handlePrepared, handleUnprepared);
   }, [loading, userId, isAdmin, router, prepare, handlePrepared, handleUnprepared]);
   useEffect(() => {
-    if (!taskId) return;
-    const update = () => setTask(listTasks().find((item) => item.id === taskId));
-    update();
-    return subscribeTasks(update);
-  }, [taskId]);
-  useEffect(() => {
     heading.current?.focus();
   }, [folder]);
-  function finish() {
+  function finish(destination: StartupPage) {
     try {
       localStorage.setItem("printstash.getting-started", "deferred");
     } catch {
       /* Optional preference. */
     }
-    router.push("/");
+    router.push(destination);
   }
   const uploading = task?.status === "running" || task?.status === "pending";
   // The owner provisioned from VAULT_SETUP_ADMIN_* is still on the storage step.
@@ -109,20 +147,17 @@ export default function GettingStartedPage() {
           : "setup.firstTitle";
   if (!user?.is_superuser) return null;
   return (
-    <div className="h-full overflow-y-auto bg-background">
-      <div className="w-full space-y-5 p-4 sm:p-6">
-        <header>
-          <h1 className="text-xl font-semibold tracking-tight">{t("nav.gettingStarted")}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t("setup.guideSubtitle")}</p>
-        </header>
+    <PageContainer>
+      <div className="space-y-5">
+        <PageHeader title={t("nav.gettingStarted")} description={t("setup.guideSubtitle")} />
         <div
           className={
             !folder && !choosing && storage === "ready"
-              ? "grid max-w-[1120px] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]"
+              ? "grid items-start gap-5 @min-[54rem]/page:grid-cols-[minmax(0,1fr)_20rem]"
               : "grid items-start gap-4"
           }
         >
-          <section className="min-w-0 space-y-6 border border-border bg-card p-4 sm:p-6">
+          <section className="min-w-0 space-y-6 rounded-lg border border-border bg-card p-4 sm:p-6">
             {folder && (
               <Button
                 variant="ghost"
@@ -136,7 +171,7 @@ export default function GettingStartedPage() {
             )}
             <div className="space-y-3">
               {!folder && storage === "ready" && (
-                <div className="flex items-start gap-2 border border-success/30 bg-success/10 px-3 py-2 text-xs text-foreground">
+                <div className="flex items-start gap-2 rounded-md bg-success/10 px-3 py-2 text-sm text-foreground">
                   <Check className="h-4 w-4 text-success" aria-hidden />
                   <div>
                     <p className="font-medium">{t("setup.accountReady")}</p>
@@ -189,6 +224,7 @@ export default function GettingStartedPage() {
                 <p>{t(storage === "checking" ? "setup.checking" : "setup.pending")}</p>
                 {storage === "pending" && (
                   <Button
+                    variant="outline"
                     onClick={() => {
                       setStorage("checking");
                       void prepare().then(handlePrepared, handleUnprepared);
@@ -203,6 +239,15 @@ export default function GettingStartedPage() {
                 <div hidden={!folder}>
                   <SetupFolder
                     locations={locations}
+                    locationsUnavailable={
+                      discovery.isError
+                        ? {
+                            error: discovery.error,
+                            retry: () => void discovery.refetch(),
+                            retrying: discovery.isFetching,
+                          }
+                        : undefined
+                    }
                     onBusyChange={setFolderBusy}
                     onIndexed={async (complete) => {
                       const count = await refresh();
@@ -222,7 +267,7 @@ export default function GettingStartedPage() {
                           {models.map((model) => (
                             <li key={model.id}>
                               <Link
-                                className="flex min-h-16 items-center gap-3 px-4 py-3 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="flex min-h-16 items-center gap-3 px-4 py-3 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 href={`/models/${model.id}`}
                               >
                                 <Box
@@ -232,7 +277,7 @@ export default function GettingStartedPage() {
                                 <span className="min-w-0 flex-1 break-words text-sm font-medium">
                                   {model.name}
                                 </span>
-                                <ArrowRight
+                                <ChevronRight
                                   className="h-4 w-4 shrink-0 text-muted-foreground"
                                   aria-hidden
                                 />
@@ -240,9 +285,9 @@ export default function GettingStartedPage() {
                             </li>
                           ))}
                         </ul>
-                        <Button className="h-11 w-full" onClick={finish}>
+                        <Button className="h-11 w-full" onClick={() => finish("/")}>
                           {t("setup.library")}
-                          <ArrowRight className="h-4 w-4" aria-hidden />
+                          <ChevronRight className="h-4 w-4" aria-hidden />
                         </Button>
                         <div className="flex flex-wrap gap-2">
                           <Button
@@ -263,16 +308,16 @@ export default function GettingStartedPage() {
                       </div>
                     ) : (
                       <div className="space-y-5">
-                        <section className="flex flex-wrap items-center gap-4 border border-dashed border-border bg-muted/30 p-5">
+                        <section className="flex flex-wrap items-center gap-4 rounded-md border border-dashed border-border bg-muted/30 p-5">
                           <Upload className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 flex-1 basis-40">
                             <h3 className="text-sm font-semibold">{t("setup.upload")}</h3>
                             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                               {t("setup.fileFormats")}
                             </p>
                           </div>
                           <Button
-                            className="h-11 max-sm:w-full"
+                            className="h-11 @max-[32rem]/page:w-full"
                             aria-label={t("setup.upload")}
                             disabled={uploading}
                             onClick={() => setUpload(true)}
@@ -285,7 +330,7 @@ export default function GettingStartedPage() {
                             className="h-5 w-5 shrink-0 text-muted-foreground"
                             aria-hidden
                           />
-                          <span className="min-w-0 flex-1">
+                          <span className="min-w-0 flex-1 basis-40">
                             <span className="block text-sm font-medium">{t("setup.connect")}</span>
                             <span className="mt-1 block text-xs font-normal leading-relaxed text-muted-foreground">
                               {t("setup.connectHelp")}
@@ -338,9 +383,10 @@ export default function GettingStartedPage() {
           </section>
           {/* Deferring is not offered before storage exists: every page leads back here. */}
           {!folder && !choosing && storage === "ready" && (
-            <aside className="space-y-4 border border-border bg-card p-4 text-sm">
+            <aside className="space-y-4 rounded-lg border border-border bg-card p-4 text-sm">
               <h2 className="font-semibold">{t("setup.nextOptional")}</h2>
               <nav className="flex flex-col divide-y divide-border">
+                <SampleModels />
                 <Link
                   className="flex items-center gap-3 py-3 text-foreground hover:text-primary"
                   href="/settings?section=backup"
@@ -353,16 +399,44 @@ export default function GettingStartedPage() {
                   className="flex items-center gap-3 py-3 text-foreground hover:text-primary"
                   href="/printers"
                 >
-                  <Printer className="h-4 w-4 text-muted-foreground" aria-hidden />
-                  <span className="flex-1">{t("setup.printer")}</span>
+                  <Printer3D className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  <span className="grid flex-1">
+                    {t("setup.printer")}
+                    <FoundCountNote />
+                  </span>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+                </Link>
+                <Link
+                  className="flex items-center gap-3 py-3 text-foreground hover:text-primary"
+                  href="/setup-appearance"
+                >
+                  <Eye className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  <span className="flex-1">{t("setup.customizePreviews")}</span>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+                </Link>
+                <Link
+                  className="flex items-center gap-3 py-3 text-foreground hover:text-primary"
+                  href="/setup-telemetry"
+                >
+                  <Activity className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  <span className="flex-1">{t("setup.telemetry")}</span>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
+                </Link>
+                <Link
+                  className="flex items-center gap-3 py-3 text-foreground hover:text-primary"
+                  href="/settings?section=failure-alerts"
+                >
+                  <Camera className="h-4 w-4 text-muted-foreground" aria-hidden />
+                  <span className="flex-1">{t("failureAlerts.watch")}</span>
                   <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden />
                 </Link>
               </nav>
+              <StartupSetting layout="setup" />
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {t("setup.resumeHelp")}
               </p>
               {!models.length && (
-                <Button variant="ghost" onClick={finish}>
+                <Button variant="ghost" onClick={() => finish(readStartupPage(user.id))}>
                   {t("setup.later")}
                 </Button>
               )}
@@ -370,6 +444,6 @@ export default function GettingStartedPage() {
           )}
         </div>
       </div>
-    </div>
+    </PageContainer>
   );
 }

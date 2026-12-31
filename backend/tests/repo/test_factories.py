@@ -37,12 +37,14 @@ from printstash_core.mesh.measurements import (
     encode_volume,
 )
 from printstash_core.search.passages import SearchSubject, SubjectType
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     Collection,
     CollectionTagLink,
+    ExternalLibraryArchiveMode,
     File,
     FileRevisionStatus,
     FileTagLink,
@@ -51,12 +53,28 @@ from app.db.models import (
     MultipartModel,
     MultipartModelStar,
     MultipartModelTagLink,
+    NotificationChannel,
     PrinterProvider,
     PrintJobState,
+    PrintPhotoKind,
+    TelegramChatKind,
 )
 from app.db.scopes import live, trashed
+from app.modules.identity.rbac import accessible_collection_ids
 from app.modules.library import taxonomy
 from app.modules.library.model_views.projections import metadata_read
+from app.modules.notifications import bot_chats
+from app.modules.printing import cameras, print_photos
+from app.modules.printing.failure_alerts.alerts import open_alerts
+from app.modules.printing.failure_alerts.watches import WatchSource
+from app.modules.printing.native_dispatch import (
+    Authorization,
+    GrantSource,
+    authorization,
+)
+from app.modules.storage.storage_backend.runtime import get_backend
+from app.modules.telegram import buttons as telegram_buttons
+from app.modules.telegram import links as telegram_links
 from tests import factories
 from tests.factories.library_scale import build_library_at_scale
 
@@ -71,6 +89,57 @@ class TestGeneratedIdentities:
         assert model.thumbnail_file_id is None
         assert cover.size_bytes > 0
         assert len(cover.sha256) == 64
+
+    def test_print_photo_builder_gives_a_print_one_finish_photo(self, db_session):
+        job = factories.build_print_job(
+            db_session,
+            factories.build_file(db_session, factories.build_model(db_session)),
+        )
+        photo = factories.build_print_photo(db_session, job)
+
+        with pytest.raises(IntegrityError):
+            factories.build_print_photo(db_session, job)
+
+        db_session.rollback()
+        assert photo.kind is PrintPhotoKind.FINISH
+
+    def test_stored_print_photo_builder_owns_readable_bytes(self, db_session):
+        backend = get_backend()
+        job = factories.build_print_job(
+            db_session,
+            factories.build_file(db_session, factories.build_model(db_session)),
+        )
+
+        photo = factories.build_stored_print_photo(db_session, backend, job)
+
+        assert print_photos.read_photo(photo).data == factories.jpeg_bytes()
+
+    def test_camera_grant_builder_opens_the_camera(self, db_session):
+        printer = factories.build_printer(db_session)
+        viewer = factories.build_user(db_session)
+
+        factories.grant_camera_role(db_session, viewer, printer)
+
+        cameras.require_view(db_session, viewer, printer.id)
+
+    def test_failure_alert_builders_describe_a_watched_print(self, db_session):
+        printer = factories.build_printer(db_session)
+        job = factories.build_print_job(
+            db_session,
+            factories.build_file(db_session, factories.build_model(db_session)),
+            printer=printer,
+            state=PrintJobState.PRINTING,
+        )
+        factories.build_failure_detector(db_session)
+        factories.build_failure_settings(db_session, printer)
+        factories.build_failure_watch(db_session, job, due=False)
+
+        alert = factories.build_failure_alert(db_session, job)
+
+        source = WatchSource()
+        assert source.pending(db_session, now=utcnow(), limit=1) == []
+        assert source.next_due(db_session, now=utcnow()) is not None
+        assert open_alerts(db_session) == [(alert, job)]
 
     def test_search_dependency_builder_tracks_removed_sources(self, db_session):
         from app.db.projections import ContentSource
@@ -256,6 +325,22 @@ class TestBuildModel:
         model = factories.build_model(db_session, collection=collection)
 
         assert model.collection_id == collection.id
+
+
+class TestGrantCollectionRole:
+    def test_direct_only_collection_grant_factory_limits_access(
+        self,
+        db_session: Session,
+    ) -> None:
+        target = factories.build_user(db_session)
+        root = factories.build_collection(db_session, "Projects")
+        factories.build_collection(db_session, "Parts", parent=root)
+
+        factories.grant_collection_role(
+            db_session, target, root, include_descendants=False
+        )
+
+        assert accessible_collection_ids(db_session, target) == {root.id}
 
 
 class TestBuildFile:
@@ -478,6 +563,65 @@ class TestBuildPrintJob:
         assert job.model_id == model.id
 
 
+class TestBuildPrinterDispatchGrant:
+    def test_allows_the_connection_it_was_built_for(self, db_session: Session) -> None:
+        printer = factories.build_printer(
+            db_session, provider=PrinterProvider.FLASHFORGE
+        )
+
+        factories.build_printer_dispatch_grant(db_session, printer)
+
+        assert authorization(printer) == Authorization(GrantSource.PRINTER)
+
+
+class TestBuildDiscoveredPrinter:
+    def test_is_offered_until_it_is_added(self, db_session: Session) -> None:
+        from app.modules.printing.discovery import store
+
+        found = factories.build_discovered_printer(db_session)
+        assert store.candidates(db_session) == [found]
+
+        factories.build_printer(
+            db_session, moonraker_url=f"http://{found.host}:{found.port}"
+        )
+
+        assert store.candidates(db_session) == []
+
+
+class TestBuildOctoPrintKeyRequest:
+    def test_gives_its_key_to_its_owner_once_allowed(self, db_session: Session) -> None:
+        from app.core.errors import OperationError
+        from app.modules.printing import octoprint_keys
+
+        owner = factories.build_user(db_session)
+        waiting = factories.build_octoprint_key_request(db_session, owner)
+        allowed = factories.build_octoprint_key_request(db_session, owner, allowed=True)
+
+        with pytest.raises(OperationError):
+            octoprint_keys.key_for(
+                db_session, waiting.owner_user_id, waiting.id, waiting.address
+            )
+        assert (
+            octoprint_keys.key_for(
+                db_session, allowed.owner_user_id, allowed.id, allowed.address
+            )
+            == allowed.api_key
+        )
+
+
+class TestBuildPrinterBedLabel:
+    def test_opens_the_bed_of_its_printer(self, db_session: Session) -> None:
+        from app.modules.printing import bed_labels
+
+        printer = factories.build_printer(db_session)
+        label = factories.build_printer_bed_label(db_session, printer)
+
+        visit = bed_labels.visit(db_session, label.token, None)
+
+        assert visit.printer.id == printer.id
+        assert not visit.show_photos
+
+
 class TestBuildPrinterFile:
     @pytest.mark.parametrize("plate", [None, 10])
     def test_preserves_selected_plate(self, db_session: Session, plate) -> None:
@@ -505,6 +649,43 @@ class TestBuildExternalLibrary:
         library = factories.build_external_library(db_session, tmp_path)
 
         assert library.scan_claim_token is None
+
+
+class TestBuildSourceArchive:
+    def test_files_an_archive_in_its_collection_folder(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        from app.modules.sources import source_archives
+
+        admin = factories.build_user(db_session, superuser=True)
+        library = factories.build_external_library(
+            db_session, tmp_path, archive_mode=ExternalLibraryArchiveMode.LIST
+        )
+        collection = factories.build_collection(db_session, "parts")
+        archive = factories.build_source_archive(
+            db_session, library, "parts/arm.zip", collection=collection
+        )
+
+        listed, _ = source_archives.folder_archives(
+            db_session, admin, collection.id, limit=10, offset=0
+        )
+        assert [item.archive.id for item in listed] == [archive.id]
+
+    def test_files_an_archive_at_the_root_without_a_collection(
+        self, tmp_path: Path, db_session: Session
+    ) -> None:
+        from app.modules.sources import source_archives
+
+        admin = factories.build_user(db_session, superuser=True)
+        library = factories.build_external_library(
+            db_session, tmp_path, archive_mode=ExternalLibraryArchiveMode.LIST
+        )
+        archive = factories.build_source_archive(db_session, library)
+
+        listed, _ = source_archives.folder_archives(
+            db_session, admin, None, limit=10, offset=0
+        )
+        assert [item.archive.id for item in listed] == [archive.id]
 
 
 class TestBuildShareLink:
@@ -604,6 +785,28 @@ class TestBuildCaptureSlot:
         assert slot.storage_key is not None
 
 
+class TestBuildCoverLease:
+    def test_marks_a_cover_the_startup_recovery_picks_up(
+        self, db_session: Session
+    ) -> None:
+        from app.db.models import ModelSourceCover
+        from app.modules.library import source_covers
+        from app.modules.storage.storage_backend.runtime import get_backend
+
+        model = factories.build_model(db_session)
+        source = factories.build_provenance_source(db_session, model)
+        backend = get_backend()
+        assert source.id is not None
+        cover = factories.build_cover(
+            db_session, source, storage_key=backend.source_cover_key(source.id)
+        )
+
+        factories.build_cover_lease(db_session, cover)
+
+        assert source_covers.reconcile_pending(db_session, backend) == 1
+        assert db_session.exec(select(ModelSourceCover)).all() == []
+
+
 class TestBuildAuditFinding:
     def test_an_open_namespace_escape_blocks_every_purge(
         self, db_session: Session
@@ -621,7 +824,7 @@ class TestBuildAuditFinding:
         # That code plus OPEN is a switch rather than a record: while it stands,
         # no ownership proof is trustworthy and nothing may be deleted.
         with pytest.raises(UnsafeStorageDeleteError):
-            trash._require_destructive_maintenance_safe(db_session)
+            trash.require_destructive_maintenance_safe(db_session)
 
     def test_another_open_finding_does_not(self, db_session: Session) -> None:
         from app.modules.library import trash
@@ -631,7 +834,7 @@ class TestBuildAuditFinding:
 
         factories.build_audit_finding(db_session, run, code="orphan_blob")
 
-        trash._require_destructive_maintenance_safe(db_session)
+        trash.require_destructive_maintenance_safe(db_session)
 
 
 class TestScenarios:
@@ -1229,6 +1432,66 @@ class TestPrinterPurgeFactories:
         )
 
         assert delivery.printer_id == printer.id
+
+
+class TestBuildTelegram:
+    def test_a_private_chat_speaks_for_its_person(self, db_session):
+        user = factories.build_user(db_session)
+
+        chat = factories.build_telegram_chat(db_session, user)
+
+        person = telegram_links.person_of(db_session, chat.chat_id)
+        assert person is not None
+        assert person.user_id == user.id
+
+    def test_a_group_speaks_for_nobody(self, db_session):
+        chat = factories.build_telegram_chat(db_session)
+
+        assert telegram_links.person_of(db_session, chat.chat_id) is None
+
+    @pytest.mark.parametrize("private", [True, False], ids=["private", "group"])
+    def test_a_chat_is_reached_through_its_channel(self, db_session, private):
+        bot = factories.build_telegram_bot(db_session)
+        user = factories.build_user(db_session) if private else None
+        chat = factories.build_telegram_chat(db_session, user)
+        channel = db_session.get_one(NotificationChannel, chat.channel_id)
+
+        assert bot_chats.chat_of(db_session, channel) == chat
+        assert bot_chats.credentials(db_session, chat) == {
+            "bot_token": bot.access_token,
+            "chat_id": str(chat.chat_id),
+        }
+
+    def test_groups_never_collide(self, db_session):
+        chats = [factories.build_telegram_chat(db_session) for _ in range(2)]
+
+        assert len({chat.chat_id for chat in chats}) == len(chats)
+
+    def test_a_button_works_once(self, db_session):
+        user = factories.build_user(db_session)
+        chat = factories.build_telegram_chat(db_session, user)
+        button = factories.build_telegram_button(db_session, chat=chat)
+        now = utcnow()
+
+        assert button.chat_id == chat.chat_id
+        assert not telegram_buttons.is_expired(button, now)
+        assert telegram_buttons.claim(db_session, button.token, user.id, now)
+
+    def test_a_pairing_links_the_chat_of_its_user(self, db_session):
+        user = factories.build_user(db_session)
+        factories.build_telegram_pairing(db_session, user, code="open-sesame")
+
+        chat = telegram_links.redeem(
+            db_session,
+            1,
+            "open-sesame",
+            kind=TelegramChatKind.PERSON,
+            chat_id=77,
+            title=None,
+        )
+
+        assert chat is not None
+        assert chat.user_id == user.id
 
 
 class TestBuildTrashedMultipartModel:

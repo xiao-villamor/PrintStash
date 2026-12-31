@@ -1,3 +1,10 @@
+export interface WorkshopImport {
+  id: number;
+  display_title: string | null;
+  state: Extract<InboxItemState, "review" | "failed">;
+  updated_at: string;
+}
+
 export type InboxItemState =
   | "captured"
   | "resolving"
@@ -7,6 +14,8 @@ export type InboxItemState =
   | "failed"
   | "dismissed";
 
+/** What the files of one import become: a Model each, or one Multipart Model. */
+export type InboxGrouping = "separate" | "multipart" | "parts";
 export type InboxItemCompletion = "complete" | "partial";
 export type InboxItemResultState = "imported" | "deduplicated" | "failed";
 
@@ -90,14 +99,18 @@ export interface InboxItem {
   source_hostname: string | null;
   state: InboxItemState;
   on_ready?: "import" | "review";
+  grouping: InboxGrouping;
   review_reason?: "files_need_review" | "destination_not_editable" | "already_imported" | null;
   thumbnail_url?: string | null;
 
   manifest: InboxManifest;
   target_collection_id: number | null;
   requested_tags: string[];
+  /** The stored manifest or tags are damaged; import, edit, and retry refuse the item. */
+  data_unreadable: boolean;
   job_id: string | null;
   resulting_model_id: number | null;
+  resulting_multipart_model_id: number | null;
   results: InboxItemResult[];
   error_code: string | null;
   retryable: boolean;

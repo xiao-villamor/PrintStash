@@ -39,7 +39,7 @@ describe("VaultMigrationPanel", () => {
     );
 
     await act(async () => retired.resolve(json([])));
-    expect(screen.getByRole("status", { name: "Loading migrations…" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "Loading moves…" })).toBeVisible();
     expect(screen.queryByLabelText("Data directory")).not.toBeInTheDocument();
     await act(async () => current.resolve(json([])));
     expect(await screen.findByLabelText("Data directory")).toBeVisible();
@@ -72,39 +72,41 @@ describe("VaultMigrationPanel", () => {
     });
     setup([], { "GET /api/v1/storage/migrations": () => pending });
 
-    expect(screen.getByRole("status", { name: "Loading migrations…" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "Loading moves…" })).toBeVisible();
     finish(json([]));
-    expect(await screen.findByRole("heading", { name: "Destination storage" })).toBeVisible();
-    expect(screen.queryByRole("status", { name: "Loading migrations…" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "New place" })).toBeVisible();
+    expect(screen.queryByRole("status", { name: "Loading moves…" })).toBeNull();
   });
 
   it("requires a backup before preflight", async () => {
     setup();
-    expect(await screen.findByRole("button", { name: "Check migration plan" })).toBeDisabled();
-    expect(screen.getByText(/verified during preflight/)).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Check the plan" })).toBeDisabled();
+    expect(screen.getByText(/checks this backup now/)).toBeVisible();
   });
   it("confirms the final write pause", async () => {
     setup([aVaultMigration({ state: "ready", verified_objects: 10 })]);
     await userEvent
       .setup()
-      .click(await screen.findByRole("button", { name: "Switch Vault storage" }));
-    expect(await screen.findByRole("dialog")).toHaveTextContent("writes are paused");
+      .click(await screen.findByRole("button", { name: "Switch to the new place" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("You cannot add or change files");
   });
   it("requires recovery before resuming a stopped copy", async () => {
     setup([aVaultMigration({ state: "copying", recovery_required: true })]);
-    expect(await screen.findByRole("button", { name: "Recover migration" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Resume copy" })).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Continue the interrupted move" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Resume copying" })).not.toBeInTheDocument();
   });
 });
 
 describe("Migration safeguards", () => {
   it("renders unknown remote capacity", async () => {
     setup([aVaultMigration({ capacity_warnings: ["capacity_unknown"] })]);
-    expect(await screen.findByText(/provider does not report free capacity/)).toBeVisible();
+    expect(await screen.findByText(/does not say how much free space/)).toBeVisible();
   });
   it("blocks an expired plan", async () => {
     setup([aVaultMigration({ expires_at: "2020-01-01T00:00:00Z" })]);
-    expect(await screen.findByRole("button", { name: "Start verified copy" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Start copying" })).toBeDisabled();
     expect(screen.getByText(/plan has expired/)).toBeVisible();
   });
   it("retains the source throughout its grace period", async () => {
@@ -112,13 +114,13 @@ describe("Migration safeguards", () => {
     await userEvent
       .setup()
       .selectOptions(await screen.findByLabelText("Recent backup"), "backup-1:exact-backup-source");
-    expect(screen.getByRole("button", { name: "Clean up retained source" })).toBeDisabled();
-    expect(screen.getByText(/will not be deleted automatically/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Delete the old files" })).toBeDisabled();
+    expect(screen.getByText(/does not delete them on its own/)).toBeVisible();
   });
   it("keeps candidate bytes when discard is cancelled", async () => {
     const app = setup([aVaultMigration()]);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Discard copied destination" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel the move" }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
   });
@@ -137,9 +139,9 @@ describe("Migration safeguards", () => {
       await screen.findByLabelText("Recent backup"),
       "backup-1:exact-backup-source",
     );
-    await user.click(screen.getByRole("button", { name: "Clean up retained source" }));
-    await user.click(screen.getAllByRole("button", { name: "Clean up retained source" }).at(-1)!);
-    expect(await screen.findByText(/Some objects were retained/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Delete the old files" }));
+    await user.click(screen.getAllByRole("button", { name: "Delete the old files" }).at(-1)!);
+    expect(await screen.findByText(/Some old files were kept/)).toBeVisible();
   });
   it("rechecks state after an uncertain cutover response", async () => {
     const current = aVaultMigration({ state: "ready", verified_objects: 10 });
@@ -150,18 +152,20 @@ describe("Migration safeguards", () => {
         json({ ...current, state: "activating", recovery_required: true }),
     });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Switch Vault storage" }));
-    await user.click(screen.getAllByRole("button", { name: "Switch Vault storage" }).at(-1)!);
-    expect(await screen.findByRole("button", { name: "Recover migration" })).toBeVisible();
-    expect(screen.queryByText("Destination is active")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Switch to the new place" }));
+    await user.click(screen.getAllByRole("button", { name: "Switch to the new place" }).at(-1)!);
+    expect(
+      await screen.findByRole("button", { name: "Continue the interrupted move" }),
+    ).toBeVisible();
+    expect(screen.queryByText("The new place is in use")).not.toBeInTheDocument();
   });
   it("resumes a bounded copy to readiness", async () => {
     setup([aVaultMigration({ state: "paused" })], {
       "POST /api/v1/storage/migrations/migration-1/resume": () =>
         json(aVaultMigration({ state: "ready", verified_objects: 10 })),
     });
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Resume copy" }));
-    expect(await screen.findByRole("button", { name: "Switch Vault storage" })).toBeVisible();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Resume copying" }));
+    expect(await screen.findByRole("button", { name: "Switch to the new place" })).toBeVisible();
   });
   it("preflights the selected destination", async () => {
     const app = setup([], {
@@ -174,8 +178,8 @@ describe("Migration safeguards", () => {
       screen.getByLabelText("Recent backup"),
       "backup-1:exact-backup-source",
     );
-    await user.click(screen.getByRole("button", { name: "Check migration plan" }));
-    expect(await screen.findByRole("button", { name: "Start verified copy" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Check the plan" }));
+    expect(await screen.findByRole("button", { name: "Start copying" })).toBeVisible();
     expect(app.requestsWithMethod("POST")[0].body).toBe(
       JSON.stringify({
         destination: { data_dir: "/new/files", thumb_dir: "/new/thumbs", provider: "local" },
@@ -186,8 +190,8 @@ describe("Migration safeguards", () => {
     );
   });
   it.each([
-    { code: "storage_capacity_exceeded", message: "There is not enough available storage" },
-    { code: "migration_destination_collision", message: "The destination is not empty" },
+    { code: "storage_capacity_exceeded", message: "There is not enough space for this move" },
+    { code: "migration_destination_collision", message: "The new place is not empty" },
     {
       code: "migration_verified_compatible_backup_required",
       message: "Choose a recent, verified, compatible backup",
@@ -201,7 +205,7 @@ describe("Migration safeguards", () => {
       screen.getByLabelText("Recent backup"),
       "backup-1:exact-backup-source",
     );
-    await user.click(screen.getByRole("button", { name: "Check migration plan" }));
+    await user.click(screen.getByRole("button", { name: "Check the plan" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
   });
 });
@@ -213,10 +217,8 @@ describe("Migration execution", () => {
       "POST /api/v1/storage/migrations/migration-1/pause": () =>
         json({ ...current, state: "paused" }),
     });
-    await userEvent
-      .setup()
-      .click(await screen.findByRole("button", { name: "Pause after this batch" }));
-    expect(await screen.findByRole("button", { name: "Resume copy" })).toBeVisible();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Pause" }));
+    expect(await screen.findByRole("button", { name: "Resume copying" })).toBeVisible();
     expect(app.requestsWithMethod("POST")).toHaveLength(1);
   });
   it("starts the reviewed plan before copying", async () => {
@@ -228,12 +230,12 @@ describe("Migration execution", () => {
         json({ ...current, state: "ready", verified_objects: 10 }),
     });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Start verified copy" }));
+    await user.click(await screen.findByRole("button", { name: "Start copying" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("source-identity");
     expect(screen.getByRole("dialog")).toHaveTextContent("destination-identity");
-    expect(screen.getByRole("dialog")).toHaveTextContent("Backup backup-1 was verified");
-    await user.click(screen.getAllByRole("button", { name: "Start verified copy" }).at(-1)!);
-    expect(await screen.findByRole("button", { name: "Switch Vault storage" })).toBeVisible();
+    expect(screen.getByRole("dialog")).toHaveTextContent("Backup backup-1 was checked");
+    await user.click(screen.getAllByRole("button", { name: "Start copying" }).at(-1)!);
+    expect(await screen.findByRole("button", { name: "Switch to the new place" })).toBeVisible();
     expect(app.requestsWithMethod("POST")[0].body).toBe(
       JSON.stringify({ plan_digest: current.plan_digest }),
     );
@@ -244,8 +246,10 @@ describe("Migration execution", () => {
       "POST /api/v1/storage/migrations/migration-1/recover": () =>
         json({ ...current, recovery_required: false }),
     });
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Recover migration" }));
-    expect(await screen.findByRole("button", { name: "Resume copy" })).toBeVisible();
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Continue the interrupted move" }));
+    expect(await screen.findByRole("button", { name: "Resume copying" })).toBeVisible();
     expect(app.requestsWithMethod("POST")).toHaveLength(1);
   });
   it("shows completed source cleanup", async () => {
@@ -263,17 +267,17 @@ describe("Migration execution", () => {
       await screen.findByLabelText("Recent backup"),
       "backup-1:exact-backup-source",
     );
-    await user.click(screen.getByRole("button", { name: "Clean up retained source" }));
-    await user.click(screen.getAllByRole("button", { name: "Clean up retained source" }).at(-1)!);
-    expect(
-      await screen.findByText("Retained source cleanup completed", { exact: true }),
-    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Delete the old files" }));
+    await user.click(screen.getAllByRole("button", { name: "Delete the old files" }).at(-1)!);
+    expect(await screen.findByText("Old files deleted", { exact: true })).toBeVisible();
   });
   it("loads recoverable runs when backup listing fails", async () => {
     setup([aVaultMigration({ state: "activating", recovery_required: true })], {
       "GET /api/v1/backups/sources": () => json({ detail: "maintenance" }, 503),
     });
-    expect(await screen.findByRole("button", { name: "Recover migration" })).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "Continue the interrupted move" }),
+    ).toBeVisible();
   });
   it("shows a failed status request", async () => {
     setup([], { "GET /api/v1/storage/migrations": () => json({ detail: "unavailable" }, 503) });
@@ -286,7 +290,7 @@ describe("Migration execution", () => {
       await screen.findByLabelText("Recent backup"),
       "backup-1:exact-backup-source",
     );
-    await user.click(screen.getByRole("button", { name: "Check migration plan" }));
+    await user.click(screen.getByRole("button", { name: "Check the plan" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Complete the required destination fields",
     );
@@ -294,13 +298,13 @@ describe("Migration execution", () => {
   });
   it("refreshes a completed operation after a response was lost", async () => {
     const app = setup([aVaultMigration({ state: "activating" })]);
-    await screen.findByText("Final switch in progress", { exact: true });
+    await screen.findByText("Switching to the new place", { exact: true });
     app.route({
       "GET /api/v1/storage/migrations": () => json([aVaultMigration({ state: "active" })]),
     });
-    await userEvent.setup().click(screen.getByRole("button", { name: "Refresh migration status" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Refresh status" }));
     await waitFor(() =>
-      expect(screen.getByText("Destination is active", { exact: true })).toBeVisible(),
+      expect(screen.getByText("The new place is in use", { exact: true })).toBeVisible(),
     );
   });
 });
@@ -313,17 +317,17 @@ describe("Migration policy and completion evidence", () => {
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Data directory"), "/new/files");
     await user.type(screen.getByLabelText("Thumbnail directory"), "/new/thumbs");
-    await user.clear(screen.getByLabelText("Retain source for days"));
-    await user.type(screen.getByLabelText("Retain source for days"), "14");
-    await user.clear(screen.getByLabelText("Concurrent copies"));
-    await user.type(screen.getByLabelText("Concurrent copies"), "3");
-    await user.type(screen.getByLabelText(/Bandwidth limit/), "1048576");
+    await user.clear(screen.getByLabelText("Keep the old files for (days)"));
+    await user.type(screen.getByLabelText("Keep the old files for (days)"), "14");
+    await user.clear(screen.getByLabelText("Files copied at once"));
+    await user.type(screen.getByLabelText("Files copied at once"), "3");
+    await user.type(screen.getByLabelText(/Speed limit/), "1048576");
     await user.selectOptions(
       screen.getByLabelText("Recent backup"),
       "backup-1:exact-backup-source",
     );
-    await user.click(screen.getByRole("button", { name: "Check migration plan" }));
-    await screen.findByRole("button", { name: "Start verified copy" });
+    await user.click(screen.getByRole("button", { name: "Check the plan" }));
+    await screen.findByRole("button", { name: "Start copying" });
     expect(JSON.parse(String(app.requestsWithMethod("POST")[0].body))).toMatchObject({
       policy: { retention_days: 14, concurrency: 3, bandwidth_bytes_per_second: 1048576 },
     });
@@ -333,13 +337,13 @@ describe("Migration policy and completion evidence", () => {
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Data directory"), "/new/files");
     await user.type(screen.getByLabelText("Thumbnail directory"), "/new/thumbs");
-    await user.type(screen.getByLabelText(/Bandwidth limit/), "100");
+    await user.type(screen.getByLabelText(/Speed limit/), "100");
     await user.selectOptions(
       screen.getByLabelText("Recent backup"),
       "backup-1:exact-backup-source",
     );
-    await user.click(screen.getByRole("button", { name: "Check migration plan" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("at least 1024 bytes/second");
+    await user.click(screen.getByRole("button", { name: "Check the plan" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("at least 1024 bytes per second");
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
   });
   it("shows persisted migration evidence", async () => {
@@ -368,14 +372,14 @@ describe("Migration policy and completion evidence", () => {
     expect(await screen.findByText(/source-safe-identity/)).toHaveTextContent(
       "destination-safe-identity",
     );
-    expect(screen.getByText("8 objects · 8,192 bytes")).toBeVisible();
-    expect(screen.getByText("7 objects · 7,168 bytes")).toBeVisible();
-    expect(screen.getByText("2 objects · 2,048 bytes")).toBeVisible();
-    expect(screen.getByText("1 objects · 1,024 bytes")).toBeVisible();
-    expect(screen.getByText(/destination: 32,768 bytes peak · Not measured/)).toBeVisible();
-    expect(screen.getByText(/Preflight Quick audit/)).toBeVisible();
-    await userEvent.setup().click(screen.getByText("Phase history"));
-    expect(screen.getByText(/Copying and verifying ·/)).toBeVisible();
+    expect(screen.getByText("8 files · 8,192 bytes")).toBeVisible();
+    expect(screen.getByText("7 files · 7,168 bytes")).toBeVisible();
+    expect(screen.getByText("2 files · 2,048 bytes")).toBeVisible();
+    expect(screen.getByText("1 files · 1,024 bytes")).toBeVisible();
+    expect(screen.getByText(/destination: needs 32,768 bytes · Not measured/)).toBeVisible();
+    expect(screen.getByText(/Quick check before the move/)).toBeVisible();
+    await userEvent.setup().click(screen.getByText("Steps so far"));
+    expect(screen.getByText(/Copying and checking files ·/)).toBeVisible();
   });
   it("keeps cleanup disabled without successful Full audit even after grace", async () => {
     setup([
@@ -388,8 +392,8 @@ describe("Migration policy and completion evidence", () => {
     await userEvent
       .setup()
       .selectOptions(await screen.findByLabelText("Recent backup"), "backup-1:exact-backup-source");
-    expect(screen.getByRole("button", { name: "Clean up retained source" })).toBeDisabled();
-    expect(screen.getByText(/Source cleanup requires a successful Full audit/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Delete the old files" })).toBeDisabled();
+    expect(screen.getByText(/run a successful full check of the new place/)).toBeVisible();
   });
   it("shows the requested Full audit result", async () => {
     const run = aVaultMigration({ state: "active" });
@@ -400,10 +404,10 @@ describe("Migration policy and completion evidence", () => {
           full_audit: { id: 4, state: "completed", critical_count: 0, warning_count: 0 },
         }),
     });
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Run Full audit" }));
-    expect(await screen.findByText("completed · 0 critical · 0 warnings")).toBeVisible();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Run full check" }));
+    expect(await screen.findByText("completed · 0 serious · 0 warnings")).toBeVisible();
     expect(app.requestsWithMethod("POST")).toHaveLength(1);
-    expect(screen.getByText(/previous source is retained/)).toBeVisible();
+    expect(screen.getByText(/The old files are still there/)).toBeVisible();
   });
   it("retains source indefinitely through an explicit action", async () => {
     const run = aVaultMigration({ state: "active" });
@@ -413,10 +417,8 @@ describe("Migration policy and completion evidence", () => {
     });
     await userEvent
       .setup()
-      .click(await screen.findByRole("button", { name: "Retain source indefinitely" }));
-    expect(
-      await screen.findByText("Source retained indefinitely by operator choice."),
-    ).toBeVisible();
+      .click(await screen.findByRole("button", { name: "Keep the old files for good" }));
+    expect(await screen.findByText("You chose to keep the old files.")).toBeVisible();
     expect(JSON.parse(String(app.requestsWithMethod("POST")[0].body))).toEqual({
       remove_credentials: false,
     });
@@ -429,21 +431,19 @@ describe("Migration policy and completion evidence", () => {
     });
     const user = userEvent.setup();
     await user.click(
-      await screen.findByRole("button", { name: "Remove retained credentials for manual cleanup" }),
+      await screen.findByRole("button", { name: "Remove access and delete them myself" }),
     );
-    expect(screen.getByRole("dialog")).toHaveTextContent("Source files are retained");
+    expect(screen.getByRole("dialog")).toHaveTextContent("The old files stay");
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
     await user.click(
-      screen
-        .getAllByRole("button", { name: "Remove retained credentials for manual cleanup" })
-        .at(-1)!,
+      screen.getAllByRole("button", { name: "Remove access and delete them myself" }).at(-1)!,
     );
     expect(
-      await screen.findByText("Credentials removed. Source files require manual cleanup."),
+      await screen.findByText(
+        "PrintStash no longer has access to the old place. Delete the old files there yourself.",
+      ),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: "Clean up retained source" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete the old files" })).not.toBeInTheDocument();
     expect(JSON.parse(String(app.requestsWithMethod("POST")[0].body))).toEqual({
       remove_credentials: true,
     });
@@ -463,9 +463,9 @@ describe("Migration policy and completion evidence", () => {
         json({ ...run, state: "copying", failed_objects: 0 }),
     });
     expect(await screen.findByText("Recent failures")).toBeVisible();
-    expect(screen.getByText(/destination is not empty/)).toBeVisible();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Retry failed objects" }));
-    expect(await screen.findByText(/durable worker continues/)).toBeVisible();
+    expect(screen.getByText(/The new place is not empty/)).toBeVisible();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try failed files again" }));
+    expect(await screen.findByText(/Copying goes on if you close/)).toBeVisible();
     expect(app.requestsWithMethod("POST")).toHaveLength(1);
   });
   it("polls durable worker progress without issuing copy or pause mutations", async () => {
@@ -474,9 +474,9 @@ describe("Migration policy and completion evidence", () => {
       "GET /api/v1/storage/migrations/migration-1": () =>
         json({ ...current, state: "ready", verified_objects: 10 }),
     });
-    expect(await screen.findByText(/durable worker continues/)).toBeVisible();
+    expect(await screen.findByText(/Copying goes on if you close/)).toBeVisible();
     expect(
-      await screen.findByRole("button", { name: "Switch Vault storage" }, { timeout: 4000 }),
+      await screen.findByRole("button", { name: "Switch to the new place" }, { timeout: 4000 }),
     ).toBeVisible();
     app.unmount();
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
@@ -494,8 +494,8 @@ describe("Migration report projection", () => {
           resource_kind_totals: [{ resource_type: "artifact", objects: 8, bytes: 16384 }],
         }),
     });
-    await userEvent.setup().click(await screen.findByText("Owned objects by resource kind"));
-    expect(screen.getByText("artifact · 8 objects · 16,384 bytes")).toBeVisible();
+    await userEvent.setup().click(await screen.findByText("Files by type"));
+    expect(screen.getByText("artifact · 8 files · 16,384 bytes")).toBeVisible();
   });
   it("permits cleanup after a successful Full audit with noncritical warnings", async () => {
     setup([
@@ -508,7 +508,7 @@ describe("Migration report projection", () => {
     await userEvent
       .setup()
       .selectOptions(await screen.findByLabelText("Recent backup"), "backup-1:exact-backup-source");
-    expect(screen.getByRole("button", { name: "Clean up retained source" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Delete the old files" })).toBeEnabled();
   });
 });
 
@@ -516,7 +516,7 @@ describe("Migration recovery navigation", () => {
   it("offers recovery instructions during maintenance", async () => {
     setup([aVaultMigration({ state: "recovery_required", recovery_required: true })]);
     expect(
-      await screen.findByRole("link", { name: "Recovery and reverse migration instructions" }),
+      await screen.findByRole("link", { name: "How to recover or move back" }),
     ).toHaveAttribute(
       "href",
       "https://github.com/xiao-villamor/PrintStash/blob/main/docs/storage-migration.md",
@@ -526,17 +526,15 @@ describe("Migration recovery navigation", () => {
     setup([aVaultMigration(), aVaultMigration({ id: "older-run", state: "discarded" })]);
     await userEvent
       .setup()
-      .selectOptions(await screen.findByLabelText("Migration history"), "older-run");
-    expect(screen.getByText("Migration candidate discarded", { selector: "h4" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Start verified copy" })).not.toBeInTheDocument();
+      .selectOptions(await screen.findByLabelText("Previous moves"), "older-run");
+    expect(screen.getByText("Move cancelled", { selector: "h4" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Start copying" })).not.toBeInTheDocument();
   });
   it("prepares a fresh destination after completed cleanup", async () => {
     setup([aVaultMigration({ state: "cleaned", source_retained: false })]);
-    await userEvent
-      .setup()
-      .click(await screen.findByRole("button", { name: "Prepare another migration" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Plan another move" }));
     expect(screen.getByLabelText("Data directory")).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Check migration plan" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Check the plan" })).toBeDisabled();
   });
   it("discards only the confirmed candidate", async () => {
     const run = aVaultMigration({ state: "paused" });
@@ -545,11 +543,9 @@ describe("Migration recovery navigation", () => {
         json({ ...run, state: "discarded" }),
     });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Discard copied destination" }));
-    await user.click(screen.getAllByRole("button", { name: "Discard copied destination" }).at(-1)!);
-    expect(
-      await screen.findByText("Migration candidate discarded", { selector: "h4" }),
-    ).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Cancel the move" }));
+    await user.click(screen.getAllByRole("button", { name: "Cancel the move" }).at(-1)!);
+    expect(await screen.findByText("Move cancelled", { selector: "h4" })).toBeVisible();
     expect(JSON.parse(String(app.requestsWithMethod("POST")[0].body))).toEqual({
       confirmation: run.id,
       source: false,
@@ -560,11 +556,9 @@ describe("Migration recovery navigation", () => {
       "GET /api/v1/storage/migrations/migration-1/report": () =>
         json({ detail: "unavailable" }, 503),
     });
-    await userEvent
-      .setup()
-      .click(await screen.findByRole("button", { name: "Download migration report" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Download report" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("could not finish");
-    expect(screen.getByRole("button", { name: "Start verified copy" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start copying" })).toBeVisible();
   });
 });
 
@@ -611,8 +605,8 @@ describe("Migration candidate credentials", () => {
       screen.getByLabelText("Recent backup"),
       "backup-1:exact-backup-source",
     );
-    await user.click(screen.getByRole("button", { name: "Check migration plan" }));
-    await screen.findByRole("button", { name: "Start verified copy" });
+    await user.click(screen.getByRole("button", { name: "Check the plan" }));
+    await screen.findByRole("button", { name: "Start copying" });
     expect(JSON.parse(String(app.requestsWithMethod("POST")[0].body))).toMatchObject({
       destination: {
         provider: "s3",
@@ -632,7 +626,7 @@ describe("Migration candidate credentials", () => {
     await userEvent
       .setup()
       .selectOptions(await screen.findByLabelText("Recent backup"), "backup-1:exact-backup-source");
-    expect(screen.getByRole("button", { name: "Check migration plan" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Check the plan" })).toBeDisabled();
   });
 });
 
@@ -656,14 +650,14 @@ describe("Migration read ownership", () => {
     setup([aVaultMigration({ state: "paused", recovery_required: true })], {
       "GET /api/v1/backups/sources": () => json({ detail: "unavailable" }, 503),
     });
-    expect(await screen.findByRole("button", { name: "Recover migration" })).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "Continue the interrupted move" }),
+    ).toBeVisible();
     expect(screen.getByRole("alert")).toBeVisible();
   });
   it("retires migration confirmations with their private session", async () => {
     const app = setup([aVaultMigration()]);
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Discard copied destination" }),
-    );
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel the move" }));
     act(() => clearLogin());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
@@ -679,40 +673,38 @@ describe("Migration read ownership", () => {
       },
       "POST /api/v1/storage/migrations/migration-1/pause": () => json({ ...run, state: "paused" }),
     });
-    await screen.findByRole("button", { name: "Pause after this batch" });
+    await screen.findByRole("button", { name: "Pause" });
     let pending: Promise<void>;
     act(() => {
       pending = app.client.invalidateQueries({ queryKey: migrationKeys.run(run.id), exact: true });
     });
     await waitFor(() => expect(signal).toBeDefined());
-    await userEvent.click(screen.getByRole("button", { name: "Pause after this batch" }));
-    expect(await screen.findByRole("button", { name: "Resume copy" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(await screen.findByRole("button", { name: "Resume copying" })).toBeVisible();
     expect(signal?.aborted).toBe(true);
     await act(async () => {
       held.resolve(json(run));
       await pending;
     });
-    expect(screen.getByRole("button", { name: "Resume copy" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Resume copying" })).toBeVisible();
   });
   it("keeps migration commands disabled after access is denied", async () => {
     const app = setup([aVaultMigration()]);
-    await screen.findByRole("button", { name: "Start verified copy" });
+    await screen.findByRole("button", { name: "Start copying" });
     app.route({ "GET /api/v1/storage/migrations": () => json({ detail: "forbidden" }, 403) });
-    await userEvent.click(screen.getByRole("button", { name: "Refresh migration status" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Start verified copy" })).toBeNull(),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Start copying" })).toBeNull());
     expect(screen.queryByText("source-identity")).toBeNull();
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
   });
   it("requires renewed review after the confirmed migration changes", async () => {
     const run = aVaultMigration();
     const app = setup([run]);
-    await userEvent.click(await screen.findByRole("button", { name: "Start verified copy" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Start copying" }));
     act(() =>
       app.client.setQueryData(migrationKeys.run(run.id), { ...run, plan_digest: "different-plan" }),
     );
-    await userEvent.click(screen.getAllByRole("button", { name: "Start verified copy" }).at(-1)!);
+    await userEvent.click(screen.getAllByRole("button", { name: "Start copying" }).at(-1)!);
     expect(await screen.findByRole("alert")).toBeVisible();
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
   });
@@ -720,9 +712,9 @@ describe("Migration read ownership", () => {
     const app = setup();
     await userEvent.type(await screen.findByLabelText("Data directory"), "/new/kept");
     app.route({ "GET /api/v1/storage/providers": () => json([aMigrationProvider()]) });
-    await userEvent.click(screen.getByRole("button", { name: "Refresh migration status" }));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh status" }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Refresh migration status" })).toBeEnabled(),
+      expect(screen.getByRole("button", { name: "Refresh status" })).toBeEnabled(),
     );
     expect(screen.getByLabelText("Data directory")).toHaveValue("/new/kept");
   });
@@ -750,8 +742,8 @@ describe("Migration read ownership", () => {
     app.route({
       "GET /api/v1/storage/migrations": () => json([aVaultMigration({ state: "ready" })]),
     });
-    await userEvent.click(screen.getByRole("button", { name: "Refresh migration status" }));
-    expect(await screen.findByRole("button", { name: "Switch Vault storage" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+    expect(await screen.findByRole("button", { name: "Switch to the new place" })).toBeEnabled();
   }, 10000);
   it("preserves the selected migration across history reorder", async () => {
     const current = aVaultMigration({ source_provider_ref: "selected-source" });
@@ -762,9 +754,9 @@ describe("Migration read ownership", () => {
     });
     await screen.findByText(/selected-source/);
     app.route({ "GET /api/v1/storage/migrations": () => json([another, current]) });
-    await userEvent.click(screen.getByRole("button", { name: "Refresh migration status" }));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh status" }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Refresh migration status" })).toBeEnabled(),
+      expect(screen.getByRole("button", { name: "Refresh status" })).toBeEnabled(),
     );
     expect(screen.getByText(/selected-source/)).toBeVisible();
     expect(screen.queryByText(/other-source/)).toBeNull();
@@ -798,8 +790,8 @@ describe("Migration read ownership", () => {
       screen.getByLabelText("Recent backup"),
       "backup-1:exact-backup-source",
     );
-    await userEvent.click(screen.getByRole("button", { name: "Check migration plan" }));
-    expect(await screen.findByRole("button", { name: "Start verified copy" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Check the plan" }));
+    expect(await screen.findByRole("button", { name: "Start copying" })).toBeVisible();
     expect(JSON.parse(app.requestsWithMethod("POST")[0].body).destination).toEqual({
       provider: "local",
       root: "vault-data",
@@ -813,10 +805,8 @@ describe("Migration read ownership", () => {
       "POST /api/v1/storage/migrations/migration-1/pause": () => json({ detail: "forbidden" }, 403),
       "GET /api/v1/storage/migrations/migration-1": () => json({ detail: "forbidden" }, 403),
     });
-    await userEvent.click(await screen.findByRole("button", { name: "Pause after this batch" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Pause after this batch" })).toBeNull(),
-    );
+    await userEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pause" })).toBeNull());
     expect(screen.queryByText(/source-identity/)).toBeNull();
   });
 });

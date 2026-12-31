@@ -16,11 +16,17 @@ from sqlmodel import Session
 
 from app.core.time import utcnow
 from app.db.models import InboxItem, InboxItemState, JobKind, WorkPriority
-from app.modules.ingestion import inbox
-from app.modules.ingestion.inbox import ResolveSource
+from app.modules.ingestion.inbox import (
+    batch_import,
+    capture_slots,
+    completion,
+    disposal,
+)
+from app.modules.ingestion.inbox import jobs as inbox_jobs
+from app.modules.ingestion.inbox.jobs import ResolveSource
 
 SOURCE = ResolveSource()
-DEFINITIONS = {definition.name: definition for definition in inbox.definitions()}
+DEFINITIONS = {definition.name: definition for definition in inbox_jobs.definitions()}
 RESOLVE = DEFINITIONS[JobKind.INGESTION_INBOX_RESOLVE]
 IMPORT = DEFINITIONS[JobKind.INGESTION_INBOX_IMPORT]
 
@@ -196,7 +202,7 @@ class TestCompletionOwnership:
         db_session.add(item)
         db_session.commit()
 
-        inbox._finish_import(item.id, execution, get_session_factory())
+        completion.finish_import(item.id, execution, get_session_factory())
 
         db_session.refresh(item)
         assert item.state is InboxItemState.IMPORTING
@@ -276,8 +282,8 @@ class TestCompletionOwnership:
                 content_type="image/png",
             )
 
-        monkeypatch.setattr(inbox, "_attach_capture_cover", publish_cover)
-        inbox._finish_import(item.id, execution, get_session_factory())
+        monkeypatch.setattr(completion, "_attach_capture_cover", publish_cover)
+        completion.finish_import(item.id, execution, get_session_factory())
 
         db_session.expire_all()
         preserved = db_session.get(InboxItem, item.id)
@@ -328,6 +334,7 @@ class TestSourceCoverCompletionFence:
         from app.modules.library import source_covers
         from app.modules.storage.storage_backend.runtime import get_backend
         from app.modules.work.contracts import JobExecution
+        from tests.factories import publish_source_cover
 
         model = make_model()
         source = make_provenance_source(model)
@@ -342,7 +349,7 @@ class TestSourceCoverCompletionFence:
         key = None
         original_bytes = None
         if existing:
-            written = source_covers.put(
+            written = publish_source_cover(
                 db_session,
                 backend,
                 provenance_source_id=source_id,
@@ -351,7 +358,7 @@ class TestSourceCoverCompletionFence:
                 content_type="image/png",
             )
             db_session.commit()
-            key = written.cover.storage_key
+            key = written.storage_key
             original_bytes = backend.read_bytes(key)
         item = make_inbox_item(owner, state=InboxItemState.IMPORTING)
         retired = make_job(
@@ -374,7 +381,7 @@ class TestSourceCoverCompletionFence:
         db_session.add(item)
         db_session.commit()
         monkeypatch.setattr(
-            inbox,
+            completion,
             "_attach_capture_cover",
             lambda session, row: source_covers.prepare_candidate(
                 session,
@@ -385,7 +392,7 @@ class TestSourceCoverCompletionFence:
                 content_type="image/png",
             ),
         )
-        inbox._finish_import(item.id, execution, get_session_factory())
+        completion.finish_import(item.id, execution, get_session_factory())
         db_session.expire_all()
         covers = db_session.exec(
             select(ModelSourceCover).where(
@@ -493,7 +500,7 @@ class TestResolveStep:
 
         monkeypatch.setattr(importer, "inspect_archive", inspect_with_cleanup)
 
-        inbox._resolve_step(context)
+        inbox_jobs._resolve_step(context)
 
         fresh = _item(db_session, item.id)
         assert fresh.state == InboxItemState.REVIEW, fresh.error_code
@@ -555,7 +562,7 @@ class TestResolveStep:
         )
         context = build_job_context(job.id)
 
-        inbox._resolve_step(context)
+        inbox_jobs._resolve_step(context)
 
         assert observed == [True]
         assert _item(db_session, item.id).state == InboxItemState.REVIEW
@@ -633,7 +640,7 @@ class TestImportStepInputCustody:
         factory = get_session_factory()
         entered, resume = Event(), Event()
         module, name = {
-            "copy": (inbox, "_copy_import_source"),
+            "copy": (batch_import, "_copy_import_source"),
             "archive": (importer, "archive_entry_specs"),
         }[mode]
         produce = getattr(module, name)
@@ -663,7 +670,7 @@ class TestImportStepInputCustody:
                 fresh = _item(db_session, item.id)
                 assert fresh.state == InboxItemState.FAILED
                 with pytest.raises(OperationError, match="staging_cleanup_failed"):
-                    inbox.dismiss(db_session, fresh)
+                    disposal.dismiss(db_session, fresh)
                 db_session.rollback()
 
                 assert not running.done()
@@ -675,8 +682,183 @@ class TestImportStepInputCustody:
                 running.result(timeout=15)
 
         fresh = _item(db_session, item.id)
-        inbox.dismiss(db_session, fresh)
+        disposal.dismiss(db_session, fresh)
         assert fresh.state == InboxItemState.DISMISSED
         assert not source.exists()
         with factory.scoped_session() as session:
             assert session.get(StagingLease, lease.id) is None
+
+
+class TestImportingAgainWithFewerImages:
+    """The latest capture of a source decides its gallery."""
+
+    def _png(self, color: str) -> bytes:
+        import io
+
+        from PIL import Image
+
+        output = io.BytesIO()
+        Image.new("RGB", (8, 8), color).save(output, format="PNG")
+        return output.getvalue()
+
+    def _import_again(
+        self, db_session, make_job, make_inbox_item, make_model, owner, monkeypatch
+    ):
+        import hashlib
+        import json
+
+        from sqlmodel import select
+
+        from app.db.models import (
+            CaptureUploadSlot,
+            CaptureUploadSlotState,
+            InboxSourceKind,
+            JobState,
+            ModelSourceCover,
+            OwnedStorageObject,
+            StorageDeleteIntent,
+            StorageObjectState,
+        )
+        from app.db.session import get_session_factory
+        from app.modules.library import source_covers
+        from app.modules.storage.storage_backend.runtime import get_backend
+        from app.modules.work.contracts import JobExecution
+        from tests.factories.capture import manifest_for_source
+        from tests.factories.provenance import build_provenance_source
+
+        backend = get_backend()
+        model = make_model()
+        source = build_provenance_source(
+            db_session,
+            model,
+            provider="makerworld",
+            source_item_id="1234",
+            canonical_url="https://makerworld.com/en/models/1234-widget",
+        )
+        db_session.commit()
+        earlier = ["red", "green", "blue", "white"]
+        for position, color in enumerate(earlier):
+            candidate = source_covers.prepare_candidate(
+                db_session,
+                backend,
+                provenance_source_id=source.id,
+                actor_id=None,
+                data=self._png(color),
+                content_type="image/png",
+                position=position,
+            )
+            source_covers.attach_candidate(db_session, candidate)
+            source_covers.adopt_candidate(db_session, candidate)
+            db_session.commit()
+        dropped = source_covers.get(db_session, source.id, position=3)
+        assert dropped is not None
+        dropped_key = dropped.storage_key
+
+        item = make_inbox_item(
+            owner,
+            state=InboxItemState.IMPORTING,
+            source_kind=InboxSourceKind.BROWSER,
+            manifest=manifest_for_source(source),
+        )
+        for position, color in enumerate(["green", "red", "white"]):
+            data = self._png(color)
+            key = f"capture-slots/{item.id}/{position}.png"
+            backend.create_bytes(data, key)
+            db_session.add(
+                CaptureUploadSlot(
+                    id=f"image-{position}",
+                    inbox_item_id=item.id,
+                    role="cover",
+                    image_position=position or None,
+                    filename=f"{position}.png",
+                    media_type="image/png",
+                    size_bytes=len(data),
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    state=CaptureUploadSlotState.UPLOADED,
+                    storage_key=key,
+                )
+            )
+        job = make_job(
+            kind=JobKind.INGESTION_INBOX_IMPORT,
+            subject=f"inbox_item/{item.id}",
+            owner=owner,
+            state=JobState.COMPLETED,
+            attempts=1,
+            status_json=json.dumps({"model_id": model.id}),
+        )
+        item.job_id = job.id
+        db_session.add(item)
+        db_session.commit()
+        monkeypatch.setattr(
+            capture_slots, "cleanup_capture_slots", lambda *_args, **_kwargs: True
+        )
+
+        completion.finish_import(
+            item.id,
+            JobExecution(job.id, job.attempts, job.execution_epoch),
+            get_session_factory(),
+        )
+
+        db_session.expire_all()
+        assert _item(db_session, item.id).state is InboxItemState.COMPLETED
+        covers = db_session.exec(
+            select(ModelSourceCover)
+            .where(ModelSourceCover.provenance_source_id == source.id)
+            .order_by(ModelSourceCover.position)
+        ).all()
+        assert [cover.position for cover in covers] == [0, 1, 2]
+        assert [
+            nearest(backend.read_bytes(cover.storage_key), earlier) for cover in covers
+        ] == ["green", "red", "white"]
+        intents = db_session.exec(select(StorageDeleteIntent)).all()
+        assert dropped_key in {intent.key for intent in intents}
+        owned = db_session.exec(
+            select(OwnedStorageObject).where(OwnedStorageObject.key == dropped_key)
+        ).one()
+        assert owned.state is StorageObjectState.RETIRING
+
+    def test_an_image_left_out_of_the_new_capture_leaves_the_gallery(
+        self,
+        db_session,
+        local_storage,
+        make_job,
+        make_inbox_item,
+        make_model,
+        owner,
+        monkeypatch,
+    ):
+        self._import_again(
+            db_session, make_job, make_inbox_item, make_model, owner, monkeypatch
+        )
+
+    def test_an_image_left_out_also_leaves_storage_without_file_identity(
+        self,
+        db_session,
+        storage_without_file_identity,
+        make_job,
+        make_inbox_item,
+        make_model,
+        owner,
+        monkeypatch,
+    ):
+        self._import_again(
+            db_session, make_job, make_inbox_item, make_model, owner, monkeypatch
+        )
+
+
+def nearest(data: bytes, names: list[str]) -> str:
+    """The named colour closest to the centre pixel of a lossy, resized cover."""
+    import io
+
+    from PIL import Image, ImageColor
+
+    with Image.open(io.BytesIO(data)) as image:
+        rgb = image.convert("RGB")
+        pixel = rgb.getpixel((rgb.width // 2, rgb.height // 2))
+    assert isinstance(pixel, tuple)
+    return min(
+        names,
+        key=lambda name: sum(
+            (a - b) ** 2 for a, b in zip(pixel, ImageColor.getrgb(name), strict=False)
+        ),
+    )

@@ -22,13 +22,26 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.core.time import utcnow
-from app.db.models import FileType, LibrarySourceKind, Model
+from app.db.models import (
+    ApiKeyAccess,
+    DesignVersion,
+    File,
+    FileType,
+    LibrarySourceKind,
+    Model,
+)
 from app.db.session import get_session_factory, override_session_factory
+from app.modules.identity.auth import create_api_key
 from app.modules.storage import storage
-from tests.factories import build_external_library, build_file
+from tests.factories import (
+    build_design_version,
+    build_external_library,
+    build_file,
+    design_version_id_for,
+)
 from tests.fakes.thread_sessions import ThreadBoundSessionFactory
 from tests.fixtures.three_mf_projects import build_sliced_project
 
@@ -49,6 +62,16 @@ def _large_gcode(min_bytes: int = 1_200_000) -> bytes:
 @pytest.fixture
 def model(make_model) -> Model:
     return make_model("Bracket")
+
+
+@pytest.fixture
+def key_headers(db_session, make_user):
+    def build(access: ApiKeyAccess) -> dict[str, str]:
+        owner = make_user(superuser=True)
+        _, raw_key = create_api_key(db_session, owner.id, "Script", access=access)
+        return {"Authorization": f"Bearer {raw_key}"}
+
+    return build
 
 
 @pytest.fixture
@@ -130,6 +153,75 @@ class TestAddGcodeRevision:
         finally:
             override_session_factory(previous)
 
+    @pytest.mark.parametrize(
+        "access", [ApiKeyAccess.LIBRARY_UPLOAD, ApiKeyAccess.LIBRARY_WRITE]
+    )
+    def test_library_key_adds_a_revision_that_needs_a_test(
+        self, client, key_headers, model, local_storage, access
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=key_headers(access),
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+        )
+
+        assert response.status_code == 200, response.text
+        (revision,) = _gcode_files(response.json())
+        assert revision["revision_status"] == "needs_test"
+
+    @pytest.mark.parametrize(
+        "outcome",
+        [
+            pytest.param({"revision_status": "known_good"}, id="known-good"),
+            pytest.param({"revision_status": "failed"}, id="failed"),
+            pytest.param({"is_recommended": "true"}, id="recommended"),
+        ],
+    )
+    def test_library_key_cannot_record_an_outcome(
+        self, client, key_headers, model, local_storage, db_session, outcome
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=key_headers(ApiKeyAccess.LIBRARY_WRITE),
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+            data=outcome,
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == "revision_outcome_denied"
+        assert (
+            db_session.exec(select(File).where(File.model_id == model.id)).all() == []
+        )
+
+    @pytest.mark.parametrize(
+        "access", [ApiKeyAccess.LIBRARY_READ, ApiKeyAccess.LIBRARY_EDIT]
+    )
+    def test_refuses_a_library_key_without_upload_access(
+        self, client, key_headers, model, access
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=key_headers(access),
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == "api_key_permission_denied"
+
+    def test_signed_in_user_records_an_outcome(
+        self, client, auth_headers, model, local_storage
+    ):
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=auth_headers,
+            files={"file": ("tuned.gcode", GCODE, "text/plain")},
+            data={"revision_status": "known_good", "is_recommended": "true"},
+        )
+
+        assert response.status_code == 200, response.text
+        (revision,) = _gcode_files(response.json())
+        assert revision["revision_status"] == "known_good"
+
     def test_adds_the_revision_to_the_model(
         self, client: TestClient, auth_headers, model: Model, local_storage
     ) -> None:
@@ -142,74 +234,37 @@ class TestAddGcodeRevision:
         assert response.status_code == 200, response.text
         assert len(_gcode_files(response.json())) == 1
 
-    def test_refuses_a_revision_for_a_model_in_a_remote_source(
-        self,
-        client: TestClient,
-        auth_headers,
-        model: Model,
-        local_storage,
-        db_session: Session,
-    ) -> None:
-        # Nothing is written back to a remote source, so the bytes have nowhere
-        # to go; that is a conflict the caller can read, not a server fault.
-        config = client.put(
-            "/api/v1/config",
-            headers=auth_headers,
-            json={"external_libraries_enabled": True},
-        )
-        assert config.status_code == 200, config.text
-        library = build_external_library(
-            db_session, "source://1", source_kind=LibrarySourceKind.S3
-        )
-        build_file(
-            db_session,
-            model,
-            filename="part.stl",
-            external=True,
-            external_library_id=library.id,
-        )
-
-        response = client.post(
-            f"/api/v1/models/{model.id}/gcode-revisions",
-            headers=auth_headers,
-            files={"file": ("tighter-fit.gcode", GCODE, "text/plain")},
-        )
-
-        assert (response.status_code, response.json()) == (
-            409,
-            {"detail": "remote_writeback_disabled"},
-        )
-
     @pytest.mark.parametrize(
-        ("vault_file", "status"),
-        [("live", 200), ("trashed", 409)],
-        ids=["vault-artifact-keeps-it-in-the-vault", "trashed-vault-artifact-does-not"],
+        "source",
+        ["remote", "read-only-mounted"],
+        ids=["remote-source", "read-only-mounted-source"],
     )
-    def test_a_vault_model_a_remote_source_also_indexes_takes_revisions_in_the_vault(
+    def test_a_revision_for_a_model_in_a_read_only_source_goes_to_the_vault(
         self,
         client: TestClient,
         auth_headers,
         model: Model,
         local_storage,
         db_session: Session,
-        vault_file: str,
-        status: int,
+        tmp_path,
+        source: str,
     ) -> None:
-        # The model was uploaded here; a remote source later indexed the same
-        # mesh. The source only references the model, so the revision belongs
-        # in the vault the model already lives in, not in the read-only source.
+        # A read-only source keeps the files it indexed; what is added to its
+        # Model is stored in the vault, whether or not the vault holds any of
+        # the Model's other files.
         config = client.put(
             "/api/v1/config",
             headers=auth_headers,
             json={"external_libraries_enabled": True},
         )
         assert config.status_code == 200, config.text
-        build_file(
-            db_session, model, filename="part.stl", trashed=vault_file == "trashed"
-        )
-        library = build_external_library(
-            db_session, "source://1", source_kind=LibrarySourceKind.S3
-        )
+        if source == "remote":
+            library = build_external_library(
+                db_session, "source://1", source_kind=LibrarySourceKind.S3
+            )
+        else:
+            (tmp_path / "share").mkdir()
+            library = build_external_library(db_session, tmp_path / "share")
         build_file(
             db_session,
             model,
@@ -224,10 +279,43 @@ class TestAddGcodeRevision:
             files={"file": ("tighter-fit.gcode", GCODE, "text/plain")},
         )
 
-        assert response.status_code == status, response.text
-        if status == 200:
-            (revision,) = _gcode_files(response.json())
-            assert revision["is_external"] is False
+        assert response.status_code == 200, response.text
+        (revision,) = _gcode_files(response.json())
+        assert revision["is_external"] is False
+
+    def test_a_read_only_mounted_source_receives_no_revision_bytes(
+        self,
+        client: TestClient,
+        auth_headers,
+        model: Model,
+        local_storage,
+        db_session: Session,
+        tmp_path,
+    ) -> None:
+        config = client.put(
+            "/api/v1/config",
+            headers=auth_headers,
+            json={"external_libraries_enabled": True},
+        )
+        assert config.status_code == 200, config.text
+        share = tmp_path / "share"
+        share.mkdir()
+        library = build_external_library(db_session, share)
+        build_file(
+            db_session,
+            model,
+            filename="part.stl",
+            external=True,
+            external_library_id=library.id,
+        )
+
+        client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=auth_headers,
+            files={"file": ("tighter-fit.gcode", GCODE, "text/plain")},
+        )
+
+        assert list(share.iterdir()) == []
 
     def test_numbers_revisions_in_upload_order(
         self,
@@ -457,6 +545,88 @@ class TestAddGcodeRevision:
 
 
 class TestUpdateRevision:
+    @pytest.mark.parametrize(
+        "selection",
+        [
+            pytest.param({}, id="omitted"),
+            pytest.param({"is_recommended": False}, id="false"),
+            pytest.param({"is_recommended": None}, id="null"),
+        ],
+    )
+    @pytest.mark.parametrize("another", [False, True], ids=["only", "with-newer"])
+    def test_keeps_the_recommendation_when_recording_a_failure(
+        self,
+        client: TestClient,
+        auth_headers,
+        model: Model,
+        make_file,
+        selection,
+        another,
+    ) -> None:
+        chosen = make_file(model, recommended=True)
+        if another:
+            make_file(model)
+        path = f"/api/v1/models/{model.id}"
+
+        updated = client.patch(
+            f"{path}/files/{chosen.id}/revision",
+            headers=auth_headers,
+            json={
+                "revision_status": "failed",
+                "revision_notes": "Layer shift",
+                **selection,
+            },
+        )
+
+        assert updated.status_code == 200, updated.text
+        fresh = client.get(path, headers=auth_headers)
+        assert fresh.status_code == 200, fresh.text
+        for result in (updated, fresh):
+            files = _gcode_files(result.json())
+            assert [f["id"] for f in files if f["is_recommended"]] == [chosen.id]
+            row = next(f for f in files if f["id"] == chosen.id)
+            assert row["revision_status"] == "failed"
+            assert row["revision_notes"] == "Layer shift"
+
+    def test_preserves_another_editors_recommendation(
+        self,
+        client: TestClient,
+        auth_headers,
+        model: Model,
+        make_file,
+        make_user,
+        headers_for,
+    ) -> None:
+        opened = make_file(model, recommended=True)
+        next_revision = make_file(model)
+        second_editor = headers_for(make_user("second-editor", superuser=True))
+        path = f"/api/v1/models/{model.id}"
+        initial = client.get(path, headers=auth_headers)
+        assert [
+            f["id"] for f in _gcode_files(initial.json()) if f["is_recommended"]
+        ] == [opened.id]
+        promoted = client.patch(
+            f"{path}/files/{next_revision.id}/revision",
+            headers=second_editor,
+            json={"is_recommended": True},
+        )
+        assert promoted.status_code == 200, promoted.text
+
+        updated = client.patch(
+            f"{path}/files/{opened.id}/revision",
+            headers=auth_headers,
+            json={"revision_status": "failed", "revision_notes": "Layer shift"},
+        )
+
+        assert updated.status_code == 200, updated.text
+        fresh = client.get(path, headers=second_editor)
+        assert fresh.status_code == 200, fresh.text
+        files = _gcode_files(fresh.json())
+        assert [f["id"] for f in files if f["is_recommended"]] == [next_revision.id]
+        saved = next(f for f in files if f["id"] == opened.id)
+        assert saved["revision_status"] == "failed"
+        assert saved["revision_notes"] == "Layer shift"
+
     def test_records_a_status_change_with_its_justification(
         self, client: TestClient, auth_headers, model: Model, make_file
     ) -> None:
@@ -477,6 +647,36 @@ class TestUpdateRevision:
         assert revision["revision_status"] == "known_good"
         assert revision["revision_notes"] == "Printed cleanly in PETG"
         assert revision["is_recommended"] is True
+
+    def test_marking_one_version_leaves_another_versions_recommendation(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers,
+        model: Model,
+        make_file,
+    ) -> None:
+        v1 = db_session.get(DesignVersion, design_version_id_for(db_session, model))
+        assert v1 is not None
+        v2 = build_design_version(db_session, model, parents=(v1,))
+        first = make_file(model, recommended=True, design_version=v1)
+        other = make_file(model, recommended=True, design_version=v2)
+        sibling = make_file(model, design_version=v2)
+
+        response = client.patch(
+            f"/api/v1/models/{model.id}/files/{sibling.id}/revision",
+            headers=auth_headers,
+            json={"is_recommended": True},
+        )
+
+        assert response.status_code == 200, response.text
+        for row in (first, other, sibling):
+            db_session.refresh(row)
+        assert (first.is_recommended, other.is_recommended, sibling.is_recommended) == (
+            True,
+            False,
+            True,
+        )
 
     def test_records_the_label_it_was_given(
         self, client: TestClient, auth_headers, model: Model, make_file

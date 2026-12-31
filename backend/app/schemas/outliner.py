@@ -15,6 +15,8 @@ from app.schemas.models import (
 
 class OutlinerView(str, Enum):
     ALL = "all"
+    GROUPED = "grouped"
+    """Every set, and the Models that no listed set already stands for."""
     ORGANIZED = "organized"
     MULTIPART = "multipart"
     COMPONENTS = "components"

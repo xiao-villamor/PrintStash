@@ -3,9 +3,9 @@ import { selectModelDetailTab } from "../model-detail-navigation";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { test, expect } from "./helpers";
-import { collapseNavigationSidebar, openModelPage, uploadGcodeModel } from "./util";
+import { collapseNavigationSidebar, openModelPage, uploadGcodeModel, uploadModel } from "./util";
 import type { Locator, Page } from "@playwright/test";
-import type { PrintJobRead } from "@/types";
+import type { FilePlates, ModelRead, PrinterStatusResponse, PrintJobRead } from "@/types";
 
 async function clippedControls(panel: Locator): Promise<string[]> {
   return panel.evaluate((element) => {
@@ -77,11 +77,13 @@ async function uploadSlicedFixture(page: Page, name: string): Promise<number> {
 async function hasRenderedPixels(canvas: Locator): Promise<boolean> {
   return canvas.evaluate((source: HTMLCanvasElement) => {
     const snapshot = document.createElement("canvas");
-    snapshot.width = source.width;
-    snapshot.height = source.height;
+    // Sample the frame at a bounded size to keep software-rendered readbacks cheap.
+    const scale = Math.min(1, 256 / Math.max(source.width, source.height));
+    snapshot.width = Math.max(1, Math.round(source.width * scale));
+    snapshot.height = Math.max(1, Math.round(source.height * scale));
     const context = snapshot.getContext("2d");
     if (context === null) throw new Error("Canvas readback unavailable");
-    context.drawImage(source, 0, 0);
+    context.drawImage(source, 0, 0, snapshot.width, snapshot.height);
     return context
       .getImageData(0, 0, snapshot.width, snapshot.height)
       .data.some((value, index) => index % 4 === 3 && value > 0);
@@ -115,7 +117,147 @@ sys.stdout.buffer.write(original)`,
   );
 }
 
+function namedPlateProject(name: string, count: number, sliced: boolean): Buffer {
+  const backend = resolve("../backend");
+  return execFileSync(
+    resolve(backend, ".venv/bin/python"),
+    [
+      "-c",
+      `import io, math, sys, zipfile
+from xml.etree import ElementTree as ET
+from tests.fixtures.three_mf_projects import build_multi_plate_project, build_sliced_project
+marker, count, sliced = sys.argv[1], int(sys.argv[2]), sys.argv[3] == 'true'
+columns = math.ceil(math.sqrt(count))
+project = io.BytesIO(build_multi_plate_project(
+    marker=marker, names=tuple(f'Part {i+1}' for i in range(count)),
+    placements=tuple((128 + i % columns * 307.2, 128 - i // columns * 307.2) for i in range(count)),
+))
+if sliced:
+    gcode = build_sliced_project(marker=marker, plate_numbers=tuple(range(1, count+1)))
+    sliced_project = io.BytesIO()
+    with zipfile.ZipFile(project) as mesh, zipfile.ZipFile(io.BytesIO(gcode)) as source, zipfile.ZipFile(sliced_project, 'w') as target:
+        slice_info = ET.Element('config')
+        for member in mesh.namelist():
+            content = mesh.read(member)
+            if member == 'Metadata/model_settings.config':
+                config = ET.fromstring(content)
+                for i, plate in enumerate(config.findall('plate'), 1):
+                    ET.SubElement(plate, 'metadata', key='gcode_file', value=f'Metadata/plate_{i}.gcode')
+                    info = ET.SubElement(slice_info, 'plate')
+                    ET.SubElement(info, 'metadata', key='index', value=str(i))
+                    ET.SubElement(info, 'object', id=str(i))
+                content = ET.tostring(config)
+            target.writestr(member, content)
+        for member in source.namelist():
+            target.writestr(member, source.read(member))
+        target.writestr('Metadata/slice_info.config', ET.tostring(slice_info))
+    project = sliced_project
+sys.stdout.buffer.write(project.getvalue())`,
+      name,
+      String(count),
+      String(sliced),
+    ],
+    { cwd: backend },
+  );
+}
+
 test.describe("Sliced G-code plates", () => {
+  for (const count of [2, 9]) {
+    test(`keeps the selected plate visible with ${count} plates`, async ({ page }, testInfo) => {
+      const name = `e2e-plate-tray-${count}-${Date.now()}`;
+      await page.emulateMedia({ colorScheme: "dark" });
+      await uploadModel(page, name, {
+        gcode: false,
+        meshFile: {
+          name: `${name}.3mf`,
+          mimeType: "model/3mf",
+          buffer: namedPlateProject(name, count, false),
+        },
+      });
+      await openModelPage(page, name);
+      await collapseNavigationSidebar(page);
+      const modelId = Number(new URL(page.url()).pathname.split("/").pop());
+      const preview = page.getByRole("region", { name: "Preview", exact: true });
+      const source = preview.getByRole("group", { name: "Plates", exact: true });
+      const sliced = preview.getByRole("group", { name: "Sliced plates", exact: true });
+      const last = new RegExp(`^Plate ${String(count).padStart(2, "0")}\\b`);
+
+      async function assertTray(group: Locator) {
+        const canvas = (await preview.locator(".detail-preview-canvas").boundingBox())!;
+        const dock = (await preview.locator(".detail-viewer-dock").boundingBox())!;
+        const tray = (await group.boundingBox())!;
+        expect(canvas.y + canvas.height).toBeCloseTo(dock.y, 0);
+        expect(dock.y + dock.height).toBeCloseTo(tray.y, 0);
+        expect(tray.width).toBeCloseTo(dock.width, 0);
+        if (count > 2) {
+          expect(
+            await group
+              .locator(".model-plate-options")
+              .evaluate((list) => list.scrollHeight > list.clientHeight),
+          ).toBe(true);
+        }
+        const selected = group.getByRole("button", { name: last });
+        await expect(selected).toHaveAttribute("aria-pressed", "true");
+        await expect(selected).toBeInViewport({ ratio: 0.99 });
+      }
+
+      try {
+        const detail: ModelRead = await (
+          await page.request.get(`/api/v1/models/${modelId}`)
+        ).json();
+        const mesh = detail.files.find((file) => file.original_filename === `${name}.3mf`);
+        if (!mesh) throw new Error("Missing uploaded 3MF source");
+        await expect
+          .poll(
+            async () => {
+              const response = await page.request.get(`/api/v1/files/${mesh.id}/plates`);
+              if (!response.ok()) return null;
+              const layout: FilePlates = await response.json();
+              return { state: layout.state, count: layout.plates.length };
+            },
+            { timeout: 60_000 },
+          )
+          .toEqual({ state: "ready", count });
+        const attached = await page.request.post(`/api/v1/models/${modelId}/gcode-revisions`, {
+          multipart: {
+            file: {
+              name: `${name}.gcode.3mf`,
+              mimeType: "model/3mf",
+              buffer: namedPlateProject(name, count, true),
+            },
+            is_recommended: "true",
+          },
+        });
+        expect(attached.ok(), await attached.text()).toBe(true);
+        await page.reload();
+        const lastSourcePlate = source.getByRole("button", { name: last });
+        await expect(lastSourcePlate).toBeVisible();
+        await lastSourcePlate.click();
+        await expect(
+          preview.getByText("Selected plate mesh bounds", { exact: false }),
+        ).toBeVisible();
+        await assertTray(source);
+        await page.screenshot({ path: testInfo.outputPath("plates-mesh.png") });
+
+        const toolpath = page.waitForResponse(
+          (response) => response.url().includes(`/embedded-gcode?plate_index=${count}`),
+          { timeout: 25_000 },
+        );
+        await preview.getByRole("button", { name: "G-code", exact: true }).click();
+        expect((await toolpath).ok()).toBe(true);
+        await expect(preview.getByRole("spinbutton", { name: "Layer number" })).toHaveValue("2");
+        await assertTray(sliced);
+        await page.screenshot({ path: testInfo.outputPath("plates-gcode.png") });
+
+        await preview.getByRole("button", { name: "3D model", exact: true }).click();
+        await assertTray(source);
+      } finally {
+        expect((await page.request.delete(`/api/v1/models/${modelId}`)).status()).toBe(204);
+        expect((await page.request.delete(`/api/v1/models/${modelId}/purge`)).ok()).toBe(true);
+      }
+    });
+  }
+
   for (const viewport of [
     { width: 1280, height: 720, theme: "light" },
     { width: 1440, height: 1000, theme: "light" },
@@ -153,28 +295,35 @@ test.describe("Sliced G-code plates", () => {
           previewBox!.y + previewBox!.height,
         );
         const information = await page
-          .getByRole("region", { name: "About this model", exact: true })
+          .getByRole("region", { name: "Model details", exact: true })
           .boundingBox();
         expect(information!.x).toBeGreaterThanOrEqual(previewBox!.x + previewBox!.width);
-        await page.getByRole("button", { name: "Expand", exact: true }).click();
-        await expect(page.getByRole("heading", { name: "About this model" })).toBeHidden();
+        await page.keyboard.press("Control+Alt+b");
+        await expect(page.getByRole("heading", { name: "Model details" })).toBeHidden();
+        const travel = panel.getByRole("button", { name: "Travel", exact: true });
+        await travel.click();
+        await expect(travel).toHaveAttribute("aria-pressed", "true");
+        await expect(travel).toBeInViewport({ ratio: 0.98 });
+        await travel.click();
+        await expect(travel).toHaveAttribute("aria-pressed", "false");
         expect(await clippedControls(panel)).toEqual([]);
-        expect(await coveredControls(panel)).toEqual([]);
         await preview.scrollIntoViewIfNeeded();
         await page.screenshot({
           path: test.info().outputPath("expanded-view-controls.png"),
           fullPage: true,
         });
 
-        await page.getByRole("button", { name: "Collapse preview", exact: true }).click();
-        await expect(page.getByRole("heading", { name: "About this model" })).toBeVisible();
-        await selectModelDetailTab(page, "Source info");
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("heading", { name: "Model details" })).toBeVisible();
+        await selectModelDetailTab(page, /^Files/);
+        const sources = page.getByRole("tabpanel", { name: "Files", exact: true });
+        await expect(sources.getByText(/No source files for this Model/)).toBeVisible();
         await expect(panel.getByRole("tab", { name: "View", exact: true })).toHaveAttribute(
           "aria-selected",
           "true",
         );
         expect(await clippedControls(panel)).toEqual([]);
-        await page.getByRole("tab", { name: "Files", exact: true }).click();
+        await selectModelDetailTab(page, "Overview");
         expect(await clippedControls(panel)).toEqual([]);
         await panel.getByRole("tab", { name: "Layers", exact: true }).click();
         await preview
@@ -224,7 +373,8 @@ test.describe("Sliced G-code plates", () => {
     try {
       await page.goto(`/models/${modelId}`);
       await collapseNavigationSidebar(page);
-      await page.getByRole("button", { name: "Layers", exact: true }).click();
+      const preview = page.getByRole("region", { name: "Preview", exact: true });
+      await preview.getByRole("button", { name: "G-code", exact: true }).click();
       const panel = page.getByRole("complementary", { name: "Toolpath controls" });
       const entry = panel.getByRole("spinbutton", { name: "Layer number" });
       await expect(entry).toHaveValue("750");
@@ -243,27 +393,28 @@ test.describe("Sliced G-code plates", () => {
         "true",
       );
       await panel.getByRole("tab", { name: "View", exact: true }).click();
-      await panel.getByRole("combobox", { name: "Camera view" }).selectOption("top");
-      await panel.getByRole("button", { name: "Build plate grid" }).click();
-      await expect(panel.getByRole("button", { name: "Build plate grid" })).toHaveAttribute(
-        "aria-pressed",
-        "false",
-      );
+      const top = preview.getByRole("button", { name: "Top", exact: true });
+      await top.click();
+      await expect(top).toHaveAttribute("aria-pressed", "true");
+      const grid = preview.getByRole("button", { name: "Build plate grid", exact: true });
+      await grid.click();
+      await expect(grid).toHaveAttribute("aria-pressed", "false");
       await expect(page.getByRole("button", { name: "Solid", exact: true })).toHaveCount(0);
-      await page.getByRole("button", { name: "Expand", exact: true }).scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Screenshot", exact: true }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: test.info().outputPath("dense-sidebar.png") });
 
       await panel.getByRole("tab", { name: "Layers", exact: true }).click();
-      const second = panel.getByRole("button", { name: "Plate 02", exact: true });
+      const plates = preview.getByRole("group", { name: "Sliced plates", exact: true });
+      const second = plates.getByRole("button", { name: "Plate 02", exact: true });
       await second.focus();
       await second.press("Enter");
       await expect(second).toBeFocused();
       await expect(entry).toHaveValue("2");
       await expect.poll(() => hasRenderedPixels(page.locator("canvas"))).toBe(true);
-      await panel.getByRole("button", { name: "Plate 01", exact: true }).click();
+      await plates.getByRole("button", { name: "Plate 01", exact: true }).click();
       await expect(entry).toHaveValue("750");
       await panel.getByRole("tab", { name: "View", exact: true }).click();
-      await panel.getByRole("button", { name: "Fit to view" }).click();
+      await preview.getByRole("button", { name: "Fit to view", exact: true }).press("Enter");
       expect(await clippedControls(panel)).toEqual([]);
       expect(await coveredControls(panel)).toEqual([]);
       await expect.poll(() => hasRenderedPixels(page.locator("canvas"))).toBe(true);
@@ -289,7 +440,7 @@ test.describe("Sliced G-code plates", () => {
     expect(addedPrinter.status()).toBe(201);
     const printerId = (await addedPrinter.json()).id;
     try {
-      await page.getByRole("tab", { name: /Revisions/ }).click();
+      await page.getByRole("tab", { name: /Print/ }).click();
       await page.getByRole("button", { name: "Add revision", exact: true }).click();
       const upload = page.getByRole("dialog", { name: "Add G-code revision" });
       await upload.locator("input[type=file]").setInputFiles({
@@ -308,18 +459,37 @@ test.describe("Sliced G-code plates", () => {
       expect(revision.gcode_revision_number).toBe(2);
       expect(revision.is_recommended).toBe(true);
       await page.getByRole("button", { name: "Preview G-code", exact: true }).click();
-      await page
+      const preview = page.getByRole("region", { name: "Preview", exact: true });
+      await preview
         .getByRole("group", { name: "Sliced plates" })
         .getByRole("button", { name: "Plate 02" })
         .click();
-      await expect(page.getByRole("slider")).toBeVisible();
-      await page.getByRole("button", { name: "Send to printer", exact: true }).last().click();
-      const send = page.getByRole("dialog", { name: "Send Rev 2 to printer" });
+      const layers = preview.getByRole("slider", { name: "Current layer", exact: true });
+      const busy = preview
+        .getByRole("alert")
+        .filter({ hasText: "Other previews are being prepared" });
+      // An overlapping preview can briefly exhaust the server's conversion slots.
+      await expect(async () => {
+        if (await busy.isVisible()) {
+          await busy.getByRole("button", { name: "Try preview again", exact: true }).click();
+        }
+        await expect(layers).toBeVisible({ timeout: 1_000 });
+      }).toPass({ timeout: 15_000, intervals: [500, 1_000, 2_000] });
+      await page.getByRole("button", { name: "Prepare print", exact: true }).click();
+      const send = page.getByRole("dialog", { name: "Prepare print", exact: true });
       await expect(
         send
           .getByRole("group", { name: "Sliced plate", exact: true })
           .getByRole("radio", { name: /^Plate 02/ }),
       ).toBeChecked();
+      await send.getByRole("button", { name: "Destination", exact: true }).click();
+      const destination = page.getByRole("dialog", { name: "Destination", exact: true });
+      // Prepare print preselects the printer when it is the only eligible one;
+      // clicking it again would remove it from the destination list.
+      const option = destination.getByRole("option", { name: new RegExp(`^${name}-printer\\b`) });
+      if ((await option.getAttribute("aria-selected")) !== "true") await option.click();
+      await expect(option).toHaveAttribute("aria-selected", "true");
+      await destination.getByRole("button", { name: "Done", exact: true }).click();
       await send.getByRole("checkbox", { name: "Start print immediately" }).check();
       await page.screenshot({ path: test.info().outputPath("sliced-revision-send.png") });
       const sent = page.waitForResponse(
@@ -372,6 +542,17 @@ test.describe("Sliced G-code plates", () => {
     const { id: printerId } = await addedPrinter.json();
 
     try {
+      await expect
+        .poll(
+          async () => {
+            const response = await page.request.get(`/api/v1/printers/${printerId}/status`);
+            expect(response.ok()).toBe(true);
+            const { snapshot }: PrinterStatusResponse = await response.json();
+            return ["standby", "complete", "cancelled"].includes(snapshot.print_stats?.state ?? "");
+          },
+          { timeout: 30_000 },
+        )
+        .toBe(true);
       const first = await page.request.post("/api/v1/fleet/queue", {
         data: { file_id: fileId, plate_index: 2, strategy: "manual", printer_id: printerId },
       });
@@ -402,7 +583,7 @@ test.describe("Sliced G-code plates", () => {
       await expect(repeat.getByText(`${name} · Revision 1`)).toBeVisible();
       await expect(repeat.getByText("Sliced plate: 2")).toBeVisible();
       await expect(repeat.getByText(`${name}-printer`, { exact: true })).toBeVisible();
-      await expect(repeat.getByRole("button", { name: "Save job" })).toBeEnabled();
+      await expect(repeat.getByRole("button", { name: "Add to queue" })).toBeEnabled();
       expect(
         (await readJobs()).filter((run) => run.file_id === fileId).map(({ id }) => id),
       ).toEqual([job.id]);
@@ -412,7 +593,7 @@ test.describe("Sliced G-code plates", () => {
         (response) =>
           response.url().endsWith("/api/v1/fleet/queue") && response.request().method() === "POST",
       );
-      await repeat.getByRole("button", { name: "Save job" }).click();
+      await repeat.getByRole("button", { name: "Add to queue" }).click();
       const receipt = await queued;
       expect(receipt.status()).toBe(201);
       const duplicate: PrintJobRead = await receipt.json();
@@ -466,13 +647,16 @@ test.describe("Sliced G-code plates", () => {
         )
         .toBe("completed");
       try {
+        const firstRequest = page.waitForResponse(
+          (response) => response.url().includes("/embedded-gcode?plate_index=1"),
+          { timeout: 25_000 },
+        );
         await page.goto(`/models/${modelId}`);
         await collapseNavigationSidebar(page);
-        const firstRequest = page.waitForResponse((response) =>
-          response.url().includes("/embedded-gcode?plate_index=1"),
-        );
 
-        await page.getByRole("button", { name: "Layers", exact: true }).click();
+        const toolpath = page.getByRole("button", { name: "G-code", exact: true });
+        if ((await toolpath.getAttribute("aria-pressed")) !== "true") await toolpath.click();
+        await expect(toolpath).toHaveAttribute("aria-pressed", "true");
 
         const first = await firstRequest;
         expect(first.status()).toBe(200);

@@ -7,13 +7,11 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from printstash_core.files import slugify
 from sqlmodel import Session, select
 
 from app.core.cancellation import OperationCancelled
 from app.core.errors import OperationError
 from app.db.models import (
-    Collection,
     CollectionRole,
     Document,
     JobState,
@@ -22,7 +20,13 @@ from app.db.models import (
 )
 from app.db.projections import content_changed
 from app.db.scopes import live
-from app.modules.library import document_uploads, multipart_covers, multipart_models
+from app.modules.identity import rbac
+from app.modules.library import (
+    document_uploads,
+    multipart_covers,
+    multipart_models,
+    taxonomy,
+)
 from app.modules.library.edit_preconditions import EditKind, etag
 from app.modules.media.source_cover_processing import (
     MAX_SOURCE_COVER_BYTES,
@@ -40,15 +44,13 @@ from .batch_session import BatchSession, import_failure_code
 
 
 def _fence(session: Session, ctx: JobContext) -> None:
-    if (
-        jobs.lock_execution(
-            session,
-            ctx.job_id,
-            epoch=ctx.execution_epoch,
-            attempt=ctx.attempt,
-            states=(JobState.RUNNING,),
-        )
-        is None
+    if not jobs.owns_execution(
+        session,
+        ctx.job_id,
+        epoch=ctx.execution_epoch,
+        attempt=ctx.attempt,
+        state=JobState.RUNNING,
+        for_update=True,
     ):
         raise OperationCancelled()
 
@@ -101,18 +103,13 @@ def finalize(
         user = session.get(User, actor_user_id)
         if user is None or not user.is_active:
             raise OperationError("archive_actor_unavailable")
-        path = "/".join(
-            slugify(part.strip()) for part in collection_path.split("/") if part.strip()
-        )
-        collection = session.exec(
-            select(Collection).where(Collection.path == path, live(Collection))
-        ).first()
+        collection = taxonomy.find_collection(session, collection_path)
         if collection is None:
             raise OperationError("archive_collection_unavailable")
         collection_id = collection.id
         receipt = _receipt(session, ctx)
         if receipt.get("multipart_model_id") is not None:
-            aggregate = multipart_models.require(
+            aggregate = rbac.require_multipart_model(
                 session, user, receipt["multipart_model_id"], CollectionRole.EDIT
             )
             return _finish_cover(
@@ -149,8 +146,8 @@ def finalize(
                     found = next(entries, None)
                     if found is None:
                         raise OperationError("archive_document_missing")
-                    entry, (staged, _) = found
-                    with staged.open("rb") as stream:
+                    entry, staged = found
+                    with staged.path.open("rb") as stream:
                         document = document_uploads.publish(
                             session,
                             user,
@@ -262,14 +259,14 @@ def _finish_cover(
             found = next(entries, None)
             if found is None:
                 raise OperationError("archive_cover_missing")
-            entry, (staged, _) = found
+            entry, staged = found
             content_type = {
                 ".png": "image/png",
                 ".jpg": "image/jpeg",
                 ".jpeg": "image/jpeg",
                 ".webp": "image/webp",
             }.get(Path(entry.name).suffix.lower())
-            with staged.open("rb") as stream:
+            with staged.path.open("rb") as stream:
                 processed = process_source_cover_upload(
                     stream.read(MAX_SOURCE_COVER_BYTES + 1), content_type
                 )

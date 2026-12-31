@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextvars
 import os
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.core.config import ProcessRole, settings
@@ -38,18 +39,37 @@ def definitions() -> list[JobDefinition]:
         inference_available,
         similarity_available,
     )
+    from app.bootstrap.telegram import photograph
     from app.modules.administration import audit_jobs
+    from app.modules.analytics import insight_jobs, telemetry_jobs, thermal_jobs
+    from app.modules.analytics import jobs as analytics_jobs
     from app.modules.backups import gc_jobs
     from app.modules.backups import jobs as backup_jobs
     from app.modules.derivatives import jobs as derivative_jobs
     from app.modules.identity import jobs as identity_jobs
-    from app.modules.ingestion import inbox, library_transfer
     from app.modules.ingestion import jobs as ingest_jobs
     from app.modules.ingestion.artifact_uploads import handoff
+    from app.modules.ingestion.inbox import jobs as inbox_jobs
+    from app.modules.ingestion.library_transfer import jobs as library_transfer_jobs
+    from app.modules.library.multipart_export import jobs as export_jobs
     from app.modules.notifications import notifications
+    from app.modules.printing import (
+        attempt_backfill,
+        estimated_consumption,
+        finish_photos,
+        print_photos,
+        slicer_queue,
+        timelapses,
+    )
     from app.modules.printing import jobs as printing_jobs
+    from app.modules.printing.discovery import jobs as discovery_jobs
+    from app.modules.printing.energy import jobs as energy_jobs
+    from app.modules.printing.expenses import jobs as settlement_jobs
+    from app.modules.printing.failure_alerts import jobs as failure_alert_jobs
+    from app.modules.sharing import jobs as sharing_jobs
     from app.modules.sources import external_library
     from app.modules.storage import jobs as storage_jobs
+    from app.modules.telegram import messages
     from app.modules.work import housekeeping
 
     optional: list[JobDefinition] = []
@@ -70,18 +90,35 @@ def definitions() -> list[JobDefinition]:
         housekeeping.definition(),
         *ingest_jobs.definitions(),
         *handoff.definitions(),
-        *library_transfer.definitions(),
-        *inbox.definitions(),
+        *library_transfer_jobs.definitions(),
+        *inbox_jobs.definitions(),
         *derivative_jobs.definitions(),
         *optional,
         *external_library.definitions(),
         *backup_jobs.definitions(),
         *gc_jobs.definitions(),
         *audit_jobs.definitions(),
+        analytics_jobs.definition(),
+        insight_jobs.definition(),
+        telemetry_jobs.definition(),
+        thermal_jobs.definition(),
         *storage_jobs.definitions(),
-        *notifications.definitions(),
+        *export_jobs.definitions(),
+        *notifications.definitions(
+            print_photos.read_original, photograph, messages.notice
+        ),
         *printing_jobs.definitions(),
+        slicer_queue.definition(),
+        settlement_jobs.definition(),
+        *energy_jobs.definitions(),
+        *discovery_jobs.definitions(),
+        *failure_alert_jobs.definitions(),
+        attempt_backfill.definition(),
+        finish_photos.definition(),
+        timelapses.definition(),
+        estimated_consumption.definition(),
         *identity_jobs.definitions(),
+        *sharing_jobs.definitions(),
     ]
 
 
@@ -113,6 +150,29 @@ def validate_topology() -> None:
     thumbnails.
     """
     from sqlalchemy.engine import make_url
+
+    from app.modules.analytics.configuration import (
+        AnalyticsUnavailableReason,
+        analytics_configuration,
+    )
+
+    config = analytics_configuration()
+    if config is AnalyticsUnavailableReason.LEGACY_CONFIGURATION:
+        logger.warning(
+            "Analytics paused because VAULT_ANALYTICS_URL names a retired engine. "
+            "See UPGRADE.md for preserving telemetry before switching to DuckDB."
+        )
+    elif config is AnalyticsUnavailableReason.UNSUPPORTED_TOPOLOGY:
+        logger.warning(
+            "Embedded DuckDB analytics requires one unified PrintStash process. "
+            "This process will run with analytics disabled."
+        )
+    elif config is AnalyticsUnavailableReason.UNSUPPORTED_CPU:
+        logger.warning(
+            "Analytics paused because this CPU lacks x86-64-v3 (AVX2, BMI2, FMA) "
+            "and no baseline DuckDB build is installed. The PrintStash amd64 "
+            "image selects its baseline build automatically."
+        )
 
     role = settings.process_role
     split = listen_lanes() == [] or role is ProcessRole.WORKER
@@ -160,7 +220,11 @@ _held: dict | None = None
 _held_lock = threading.Lock()
 
 
-def _heartbeat_loop(stop: threading.Event, lanes: list[LaneName]) -> None:
+def _heartbeat_loop(
+    stop: threading.Event,
+    lanes: list[LaneName],
+    on_heartbeat: Callable[[], None] | None = None,
+) -> None:
     """Renew this executor's row and fences until the process stops."""
     from app.db.session import get_session_factory
     from app.modules.storage.capacity import CapacityManager
@@ -179,6 +243,8 @@ def _heartbeat_loop(stop: threading.Event, lanes: list[LaneName]) -> None:
             # The burst that raised this process's capacity lease has passed
             # by the next beat: hand back what it no longer holds.
             CapacityManager(get_session_factory()).trim_lease()
+            if on_heartbeat is not None:
+                on_heartbeat()
         except Exception:  # noqa: BLE001 - the next beat retries
             logger.warning("work heartbeat failed")
 
@@ -189,16 +255,18 @@ def start(
     catalog: WorkCatalog | None = None,
     publisher=None,
     sole_api: bool = False,
+    on_heartbeat: Callable[[], None] | None = None,
 ) -> WorkRuntime:
     """Bind and launch this process's engine, then reconcile everything once.
 
     ``publisher`` is where Job and derivative notices go (the API's event
     bus, or a worker's NOTIFY publisher); ``None`` publishes nothing.
-    ``sole_api`` says this process holds the vault's API lock, so any earlier
+    ``sole_api`` says this process holds the exclusive API lock, so any earlier
     API process is dead and its work is rerun now rather than after the
     stale window.
     """
     global _runtime
+    from app.modules.printing.history_wait import mark_all_unread
     from app.modules.work import events
     from app.modules.work.jobs import jobs
 
@@ -216,6 +284,7 @@ def start(
         role=settings.process_role,
         lanes=list(catalog.lanes) if lanes is None else lanes,
     )
+    mark_all_unread()
     engine.launch(listen_lanes=lanes)
     if sole_api:
         retired = executors.retire_predecessors()
@@ -249,6 +318,7 @@ def start(
             _heartbeat_loop,
             stop,
             list(catalog.lanes) if lanes is None else lanes,
+            on_heartbeat,
         ),
         name="work-heartbeat",
         daemon=True,
@@ -342,6 +412,7 @@ def after_restore() -> None:
     A process that held its work behind an interrupted restore starts it
     now, on the restored database.
     """
+    from app.modules.printing.history_wait import mark_all_unread
     from app.modules.work.service import supersede_restored
     from app.modules.work.submission import forget_queued_passes, nudge_all
 
@@ -361,6 +432,7 @@ def after_restore() -> None:
         role=settings.process_role,
         lanes=list(runtime.catalog.lanes) if lanes is None else lanes,
     )
+    mark_all_unread()
     runtime.engine.launch(listen_lanes=lanes)
     # The snapshot's "a pass is already queued" marks belong to the engine of
     # the process that took it; the reset engine will never run those passes.

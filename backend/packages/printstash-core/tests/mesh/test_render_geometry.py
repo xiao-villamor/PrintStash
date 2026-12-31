@@ -10,9 +10,14 @@ import numpy as np
 import pytest
 
 from printstash_core.mesh.render_geometry import (
+    _crease_normals,
+    face_frame_reference,
+    normal_kernels,
+    prepare_mesh,
     prepare_mesh_render,
     prepare_scene,
     prepare_scene_render,
+    weld_positions,
 )
 from printstash_core.mesh.similarity import GeometryError
 from printstash_core.mesh.similarity.components import (
@@ -284,3 +289,100 @@ class TestDeferredNormalHelpers:
             render_geometry.prepare_normals(
                 geometry, position_ids=np.asarray(identities)
             )
+
+
+class TestPrepareNormals:
+    def test_scopes_face_batches_to_one_render(self, source_mesh):
+        batches = []
+
+        class Capture:
+            def weld_ids(self, vertices, step):
+                return None
+
+            def crease_normals(self, *args):
+                return None
+
+            def face_frame(self, points):
+                batches.append(points)
+                return face_frame_reference(points)
+
+        with (
+            pytest.raises(RuntimeError, match="interrupted"),
+            normal_kernels(Capture()),
+        ):
+            captured = prepare_mesh_render(source_mesh, face_chunk_size=1)
+            raise RuntimeError("interrupted")
+
+        reference = prepare_mesh_render(source_mesh)
+
+        assert captured is not None and reference is not None
+        assert [len(block) for block in batches] == [1, 1, 1, 1]
+        np.testing.assert_array_equal(
+            np.concatenate(batches), reference.vertices[source_mesh.faces]
+        )
+        assert captured.corner_normals.tobytes() == reference.corner_normals.tobytes()
+
+    @pytest.mark.parametrize("chunk_size", [1, 2, 8])
+    def test_preserves_corner_normal_bits_across_creases(self, chunk_size):
+        vertices = np.array([[0, 0, 0], [4, 0, 0], [1, 3, 0], [1, 3, 0.7], [1, 3, 2.1]])
+        faces = np.array([[0, 1, 2], [0, 1, 3], [0, 1, 4], [0, 1, 1]])
+        source = SimpleNamespace(vertices=vertices, faces=faces)
+        geometry = prepare_mesh(source)
+        assert geometry is not None
+
+        # Use the previous vectorized arithmetic as an oracle on the same
+        # NumPy build. The mesh contains a smooth join, a crease and a zero edge.
+        points = geometry.vertices[faces].astype(np.float64)
+        edges = points[:, [1, 2, 0]] - points
+        cross = np.cross(edges[:, 0], -edges[:, 2])
+        lengths = np.linalg.norm(cross, axis=1, keepdims=True)
+        face_normals = (cross / np.where(lengths == 0, 1, lengths)).astype(np.float32)
+        edge_lengths = np.linalg.norm(edges, axis=2, keepdims=True)
+        edges /= np.where(edge_lengths == 0, 1, edge_lengths)
+        cosines = -np.sum(edges * edges[:, [2, 0, 1]], axis=2)
+        angles = np.arccos(np.clip(cosines, -1, 1)).astype(np.float32)
+        identities = weld_positions(geometry)
+        expected = _crease_normals(
+            face_normals,
+            angles.ravel(),
+            identities[faces].astype(np.int32).ravel(),
+            int(identities.max()) + 1,
+        )
+
+        actual = prepare_mesh_render(source, face_chunk_size=chunk_size)
+
+        assert actual is not None
+        np.testing.assert_array_equal(
+            actual.corner_normals.view(np.uint32), expected.view(np.uint32)
+        )
+
+    def test_blends_a_dense_fan_of_faces_at_a_shared_vertex(self):
+        # 510 shared faces exceed the pair budget. Their tips meet at a
+        # shallow crease, so matching normals must still be averaged.
+        vertices = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0.2]])
+        faces = np.tile([[0, 1, 2], [0, 1, 3]], (255, 1))
+
+        result = prepare_mesh_render(SimpleNamespace(vertices=vertices, faces=faces))
+
+        tilted = np.array([0, -0.2, 1]) / np.sqrt(1.04)
+        mean = tilted + [0, 0, 1]
+        expected = mean / np.linalg.norm(mean)
+        np.testing.assert_allclose(
+            result.corner_normals[:, 0],
+            np.broadcast_to(expected, (510, 3)),
+            atol=1e-6,
+        )
+
+    def test_rejects_a_geometry_stream_shorter_than_its_declared_face_count(self):
+        from printstash_core.mesh.render_geometry import (
+            PreparedRenderGeometry,
+            prepare_normals,
+        )
+
+        vertices = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
+        geometry = PreparedRenderGeometry(
+            vertices, 2, lambda _: iter([np.array([[0, 1, 2]])])
+        )
+
+        with pytest.raises(ValueError, match="invalid_render_face_count"):
+            prepare_normals(geometry)

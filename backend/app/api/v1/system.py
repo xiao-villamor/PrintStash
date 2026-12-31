@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 
 from app.core.config import settings
+from app.core.host_load import HostLoad, host_load
 from app.core.restart import request_restart
 from app.core.security import require_superuser
 from app.runtime.compute.contracts import ComputeStatus
@@ -38,3 +39,10 @@ def compute_status() -> ComputeStatus:
     from app.runtime.compute.client import status
 
     return status()
+
+
+@router.get("/load", summary="Read how busy the host machine is")
+def read_load(response: Response) -> HostLoad:
+    """The host's load average, memory in use and uptime, read as asked."""
+    response.headers["Cache-Control"] = "no-store"
+    return host_load()

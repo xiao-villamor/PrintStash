@@ -170,13 +170,23 @@ class TestQueryStatus:
                     "print_stats": {
                         "state": "printing",
                         "filename": "cube.gcode",
+                        "short_filename": None,
                         "message": "",
                         "print_duration": 120,
+                        "remaining_minutes": 6,
+                        "run_id": "42",
+                        "external_display_name": None,
+                        "external_nozzle_diameter": None,
                     },
-                    "virtual_sdcard": {"progress": 0.25},
+                    "gcode_move": {"speed_factor": None, "extrude_factor": None},
+                    "virtual_sdcard": {"progress": 0.25, "file_size": None},
                     "heater_bed": {"temperature": 59.5, "target": 60},
                     "extruder": {"temperature": 214, "target": 215},
-                    "prusalink": {"job_id": 42, "time_remaining": 360},
+                    "prusalink": {
+                        "job_id": 42,
+                        "time_remaining": 360,
+                        "attention": False,
+                    },
                 }
             }
         }
@@ -219,8 +229,9 @@ class TestQueryStatus:
                     "print_stats": {
                         "state": "printing",
                         "filename": "cube.gcode",
-                        "message": "Printing",
+                        "message": "",
                         "print_duration": 120,
+                        "remaining_minutes": None,
                     },
                     "virtual_sdcard": {"progress": 0.25},
                     "heater_bed": {"temperature": 59.5, "target": 60},
@@ -266,13 +277,22 @@ class TestQueryStatus:
                 "status": {
                     "print_stats": {
                         "state": "printing",
+                        "stage": None,
                         "filename": "cube.gcode",
                         "message": "Printing",
                         "print_duration": 120,
+                        "remaining_minutes": None,
+                        "external_current_layer": None,
+                        "external_total_layers": None,
+                        # No TaskId reported: a full snapshot clears the run.
+                        "run_id": None,
                     },
+                    "faults": {"active": [], "maintenance": []},
                     "virtual_sdcard": {"progress": 0.25},
                     "heater_bed": {"temperature": 59.5, "target": 60.0},
                     "extruder": {"temperature": 214.5, "target": 215.0},
+                    "fan": {"speed": None},
+                    "gcode_move": {"speed_factor": None},
                     "temperature_sensor chamber": {"temperature": 31.0},
                 }
             }
@@ -314,7 +334,7 @@ class TestCaptureArtifact:
     def test_bambu_project_request_exposes_current_capture_hint_shape(self) -> None:
         provider = BambuLanProvider("192.0.2.10", "TEST-SERIAL", "test-code")
 
-        assert provider._normalize_project_request(
+        assert provider._normalize_status(
             {
                 "print": {
                     "command": "project_file",
@@ -337,9 +357,9 @@ class TestCaptureArtifact:
 
 class TestCapability:
     @pytest.mark.parametrize(
-        ("provider", "supported", "support_level", "requires_ready_before_send"),
+        ("provider", "supported", "requires_ready_before_send"),
         [
-            (PrinterProvider.MOONRAKER, frozenset(Capability), "stable", False),
+            (PrinterProvider.MOONRAKER, frozenset(Capability), False),
             (
                 PrinterProvider.BAMBU_LAN,
                 frozenset(
@@ -351,10 +371,10 @@ class TestCapability:
                         Capability.LIVE_STATUS,
                         Capability.UPLOAD,
                         Capability.LIST_FILES,
+                        Capability.DELETE_FILE,
                         Capability.MATERIAL_STATE,
                     }
                 ),
-                "beta",
                 True,
             ),
             (
@@ -372,7 +392,6 @@ class TestCapability:
                         Capability.SERVER_INFO,
                     }
                 ),
-                "beta",
                 False,
             ),
             (
@@ -388,9 +407,9 @@ class TestCapability:
                         Capability.LIST_FILES,
                         Capability.DELETE_FILE,
                         Capability.SERVER_INFO,
+                        Capability.PRINT_HISTORY,
                     }
                 ),
-                "beta",
                 False,
             ),
             (
@@ -404,9 +423,9 @@ class TestCapability:
                         Capability.LIVE_STATUS,
                         Capability.SERVER_INFO,
                         Capability.UPLOAD,
+                        Capability.PRINT_HISTORY,
                     }
                 ),
-                "beta",
                 False,
             ),
         ],
@@ -415,14 +434,22 @@ class TestCapability:
         self,
         provider: PrinterProvider,
         supported: frozenset[Capability],
-        support_level: str,
         requires_ready_before_send: bool,
     ) -> None:
         capabilities = capabilities_for_provider(provider)
 
         assert capabilities.supported == supported
-        assert capabilities.support_level == support_level
         assert capabilities.requires_ready_before_send is requires_ready_before_send
+
+    def test_providers_that_refuse_a_start_over_a_print_by_themselves(self) -> None:
+        """Klipper replaces a paused print, and Elegoo documents no refusal."""
+        refusing = {
+            provider
+            for provider in PrinterProvider
+            if capabilities_for_provider(provider).refuses_start_over_print
+        }
+
+        assert refusing == {PrinterProvider.OCTOPRINT, PrinterProvider.PRUSALINK}
 
 
 class TestDownloadArtifact:

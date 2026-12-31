@@ -1,12 +1,18 @@
+import type { FailureCategory, PrintOutcomeFields } from "./print-outcomes";
+import type { JobProductionCost, PrinterExpenses } from "./production-costing";
+import type { LeftOutPieces } from "./multipart-exports";
 import type { ModelPreviews } from "./previews";
 import type { EditingBase } from "./editing";
+import type { PlannedSpoolRead, ReportedSpoolRead } from "./print-spools";
 import type { PreviewLook } from "./config";
+import type { ReadyFilter } from "./ready-filter";
 import type {
   PrintJobIdentityRead,
   PrintJobReportedMetadataRead,
   PrintJobReproducibilityRead,
   PrintJobState,
   ReproducibilityLevel,
+  PrinterFault,
 } from "./printers";
 
 /** Volume evidence uses cubic millimetres; legacy values carry no topology proof. */
@@ -51,6 +57,7 @@ export type VolumeMeasurement =
     };
 
 export interface MetadataRead {
+  native_context?: { source_match: "ambiguous" | null } | null;
   slicer_name: string | null;
   slicer_version: string | null;
   printer_model: string | null;
@@ -104,6 +111,7 @@ export interface FileRead {
     | "dxf"
     | "resin";
   version: number;
+  design_version_id: number;
   gcode_revision_number?: number | null;
   size_bytes: number;
   sha256: string;
@@ -115,8 +123,60 @@ export interface FileRead {
   is_external?: boolean;
   uploaded_at: string;
   metadata: MetadataRead | null;
+  /** The compact mesh the 3D viewer reads, once derived. */
+  viewer_mesh_url?: string;
   tags: string[];
 }
+
+/** How a Design Version came to exist: recorded on upload or reconstructed by the upgrade. */
+export type DesignVersionOrigin = "created" | "migrated";
+
+export interface DesignVersionParentRead {
+  id: number;
+  number: number;
+}
+
+export interface DesignVersionRead {
+  id: number;
+  model_id: number;
+  number: number;
+  label: string | null;
+  notes: string | null;
+  origin: DesignVersionOrigin;
+  created_at: string;
+  created_by: number | null;
+  created_by_name: string | null;
+  archived_at: string | null;
+  is_active: boolean;
+  parents: DesignVersionParentRead[];
+  file_count: number;
+  gcode_count: number;
+  primary_file_id: number | null;
+  recommended_file_id: number | null;
+  prints: { completed: number; failed: number; last_printed_at: string | null };
+  estimated_filament_g: number | null;
+  estimated_time_s: number | null;
+  dimensions: { x_mm: number; y_mm: number; z_mm: number } | null;
+}
+
+export interface DesignVersionPage {
+  model_id: number;
+  active_design_version_id: number | null;
+  total: number;
+  items: DesignVersionRead[];
+  next_before: number | null;
+}
+
+export interface DesignVersionUpdate {
+  label?: string | null;
+  notes?: string | null;
+  archived?: boolean;
+}
+
+export type DesignVersionPreflightRead =
+  | { status: "available" }
+  | { status: "duplicate"; design_version_id: number; design_version_number: number }
+  | { status: "conflict"; model_id: number | null; model_name: string | null };
 
 export interface TrashedSourceFileRead {
   id: number;
@@ -133,6 +193,12 @@ export interface FileRevisionUpdate {
 export interface ModelSimilarityRead {
   open_candidates: number;
   confirmed: number;
+}
+
+/** writeback_enabled false: new revisions of the Model are saved to the vault. */
+export interface ModelLibrarySource {
+  name: string;
+  writeback_enabled: boolean;
 }
 
 export interface ModelRead {
@@ -157,9 +223,13 @@ export interface ModelRead {
   updated_at: string;
   files: FileRead[];
   trashed_source_files?: TrashedSourceFileRead[];
+  /** Detail reads only: the Library source this Model's files are indexed from. */
+  library_source?: ModelLibrarySource | null;
   starred: boolean;
   /** Opaque; equal to a later `subscribed` acknowledgement's `revision` when no derivative changed. */
   derivatives_revision: string;
+  active_design_version_id: number | null;
+  design_version_count: number;
 }
 
 export interface ModelPrinterFileRead {
@@ -184,7 +254,7 @@ export interface ModelBoundingBoxRead {
   z_mm: number;
 }
 
-export interface ModelPrintJobRead {
+export interface ModelPrintJobRead extends PrintOutcomeFields {
   id: number;
   printer_id: number | null;
   printer_name: string;
@@ -205,13 +275,21 @@ export interface ModelPrintJobRead {
   gcode_revision_number: number | null;
   revision_label: string | null;
   state: PrintJobState;
+  failure_category: FailureCategory | null;
   material_type: string | null;
   error: string | null;
+  fault: Pick<PrinterFault, "code" | "part" | "cause"> | null;
   filament_used_g: number | null;
   actual_duration_s: number | null;
   filament_cost: number | null;
+  production_cost?: JobProductionCost | null;
   spool_id: number | null;
   spool_name: string | null;
+  planned_spools: PlannedSpoolRead[];
+  reported_spools: ReportedSpoolRead[];
+  plate_index: number | null;
+  batch_id: number | null;
+  is_print: boolean;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
@@ -285,6 +363,18 @@ export interface TrashedModelRead {
   expires_at: string | null;
 }
 
+/** A trashed collection under a live parent; its trashed descendants go with it. */
+export interface TrashedCollectionRead {
+  id: number;
+  name: string;
+  path: string;
+  /** Where a restore puts it back; null at the library root. */
+  parent_path: string | null;
+  descendant_count: number;
+  deleted_at: string;
+  expires_at: string | null;
+}
+
 export interface TrashPurgeRead {
   purged_model_ids: number[];
   purged_count: number;
@@ -293,6 +383,10 @@ export interface TrashPurgeRead {
   storage_completed?: number;
   storage_pending?: number;
   storage_blocked?: number;
+}
+
+export interface CollectionTrashPurgeRead extends TrashPurgeRead {
+  purged_collection_ids: number[];
 }
 
 export type StorageCleanupStatus = "completed" | "pending" | "blocked" | "partial";
@@ -435,6 +529,25 @@ export interface PrintStatisticsRead {
   top_models: ModelStatRead[];
   top_printers: PrinterStatRead[];
   cost_over_time: TimeBucketRead[];
+  outcomes: { failed: number; cancelled: number };
+  printer_failures: {
+    printer_id: number | null;
+    name: string | null;
+    failed: number;
+    completed: number;
+  }[];
+  data_coverage: {
+    recorded_time: number;
+    slicer_time: number;
+    recorded_filament: number;
+    slicer_filament: number;
+    known_cost: number;
+  };
+  printer_filaments: (Pick<FilamentStatRead, "material_type" | "material_brand" | "print_count"> & {
+    printer_id: number | null;
+    printer_name: string | null;
+    total_g: number;
+  })[];
 }
 
 export interface ModelUpdate {
@@ -456,6 +569,7 @@ export interface ManualPrintJobCreate {
   started_at?: string | null;
   finished_at?: string | null;
   error?: string | null;
+  failure_category?: FailureCategory;
 }
 
 export interface ImportedPrintJobRead {
@@ -487,16 +601,23 @@ export interface JobAccepted {
  */
 export type JobKind =
   | "administration.audit"
+  | "analytics.project"
+  | "analytics.telemetry"
+  | "analytics.telemetry_summary"
+  | "analytics.insights"
   | "backups.automatic"
   | "backups.create"
   | "backups.retry_destination"
   | "backups.trash_gc"
+  | "derivatives.canonical_3mf"
   | "derivatives.gcode"
   | "derivatives.mesh"
   | "derivatives.previews"
+  | "derivatives.project_conversion"
   | "derivatives.plates"
   | "derivatives.project_profile"
   | "derivatives.toolpath"
+  | "derivatives.viewer_mesh"
   | "derivatives.viewer_stl"
   | "identity.retention"
   | "inference.model_download"
@@ -514,9 +635,23 @@ export type JobKind =
   | "ingestion.url_selection"
   | "ingestion.samples"
   | "ingestion.scratch_cleanup"
+  | "library.export_cleanup"
+  | "library.multipart_export"
   | "notifications.deliver"
   | "notifications.retention"
   | "printing.dispatch"
+  | "printing.history_sync"
+  | "printing.energy"
+  | "printing.settle"
+  | "printing.backfill"
+  | "printing.slicer_queue"
+  | "printing.finish_photo"
+  | "printing.timelapse"
+  | "printing.spool_estimate"
+  | "printing.energy_retention"
+  | "printing.discover"
+  | "printing.failure_watch"
+  | "printing.failure_model"
   | "search.caption"
   | "search.caption_queue"
   | "search.expand"
@@ -524,6 +659,7 @@ export type JobKind =
   | "search.index"
   | "search.project"
   | "search.repair"
+  | "sharing.request_retention"
   | "similarity.analyze"
   | "similarity.verify"
   | "sources.scan"
@@ -541,6 +677,7 @@ export type LaneName =
   | "maintenance"
   | "network"
   | "notify"
+  | "periodic"
   | "printing"
   | "reconcile"
   | "search"
@@ -554,7 +691,10 @@ export type DerivativeKind =
   | "previews"
   | "thumbnail"
   | "toolpath"
-  | "viewer_stl";
+  | "viewer_stl"
+  | "viewer_mesh"
+  | "canonical_3mf"
+  | "project_conversion";
 
 export type WorkPriority = "interactive" | "backfill";
 
@@ -636,22 +776,32 @@ export interface PlateRegion {
   max_y: number;
 }
 
-/** One plate of a slicer project 3MF: the backend's `FilePlateRead`. */
-export interface FilePlate {
+/** What the slicer saved about one plate of a project 3MF. */
+export interface DeclaredFilePlate {
   number: number;
   /** The slicer leaves a plate unnamed until the user names it. */
   name: string | null;
   object_count: number;
   /** Only a plate whose slicer saved a preview has one. */
   image_url: string | null;
+}
+
+/** A plate whose objects the build confirms: the backend's `FilePlateRead`. */
+export interface FilePlate extends DeclaredFilePlate {
   region: PlateRegion;
 }
 
-/** A 3MF's plates; empty until the `plates` derivative is `ready`. */
-export interface FilePlates {
-  state: DerivativeState;
-  plates: FilePlate[];
+/** A plate the build does not confirm, so no part of it can be shown alone. */
+export interface UnplacedFilePlate extends DeclaredFilePlate {
+  region: null;
 }
+
+export type PlatePlacementIssue = "plate_layout_mismatch" | "plate_bed_unknown";
+
+/** A 3MF's plates; empty until the `plates` derivative is `ready`. */
+export type FilePlates =
+  | { state: DerivativeState; placement_issue: null; plates: FilePlate[] }
+  | { state: "ready"; placement_issue: PlatePlacementIssue; plates: UnplacedFilePlate[] };
 
 export interface DerivativeRead {
   kind: DerivativeKind;
@@ -709,6 +859,7 @@ export interface PreviewActivity {
   remaining: number;
   skipped: number;
   failed: number;
+  latest_failure: { reason: string; at: string } | null;
 }
 
 /** `GET /api/v1/admin/work`: the Background work settings page. */
@@ -716,7 +867,11 @@ export interface WorkOverview {
   lanes: WorkLane[];
   definitions: WorkDefinition[];
   executors: WorkExecutor[];
-  failed_jobs: JobStatus[];
+  failed_jobs: Array<
+    JobStatus & {
+      artifact?: { model_id: number; model_name: string; filename: string } | null;
+    }
+  >;
   failed_derivatives: number;
 }
 
@@ -752,6 +907,9 @@ export interface IngestJobResult {
   archive_id?: string;
   archive_name?: string;
   entries?: ArchiveEntry[];
+  /** Absent from manifests reviewed before inner archives were opened. */
+  expanded_archives?: ExpandedArchive[];
+  skipped_archives?: SkippedArchive[];
   // kind === "model_files_manifest"
   files_token?: string;
   page_title?: string;
@@ -785,6 +943,9 @@ export interface IngestJobResult {
   namespace?: string | null;
   run_id?: string | null;
   outcome?: "running" | "completed" | "partial" | "failed" | null;
+  export_id?: string;
+  filename?: string;
+  left_out?: LeftOutPieces[];
 }
 
 export interface ArchiveEntry {
@@ -796,10 +957,40 @@ export interface ArchiveEntry {
   is_image: boolean;
 }
 
+/** Why an archive inside the uploaded archive was not opened. */
+export type ArchiveSkipReason =
+  | "layer_limit"
+  | "encrypted"
+  | "corrupt"
+  | "unsupported_format"
+  | "format_unavailable"
+  | "too_many_entries"
+  | "too_large"
+  | "compression_ratio"
+  | "path_too_deep"
+  | "unsafe_entry"
+  | "duplicate_entry";
+
+/** An archive inside the uploaded archive, opened as the folder `path`. */
+export interface ExpandedArchive {
+  path: string;
+  layer: number;
+}
+
+/** An archive inside the uploaded archive that was not opened, and why. */
+export interface SkippedArchive {
+  path: string;
+  layer: number;
+  size_bytes: number;
+  reason: ArchiveSkipReason;
+}
+
 export interface ArchiveManifest {
   archive_id: string;
   archive_name: string;
   entries: ArchiveEntry[];
+  expanded_archives: ExpandedArchive[];
+  skipped_archives: SkippedArchive[];
 }
 
 export interface ModelFile {
@@ -860,8 +1051,15 @@ export interface PublicFileRead {
   filament_cost: number | null;
   material_type: string | null;
   material_brand: string | null;
+  /** The compact mesh the public 3D viewer reads; omitted until derived. */
+  viewer_mesh_url?: string | null;
 }
 
+/**
+ * The anonymous share page's reading of backend `PublicModelRead`. It declares
+ * only what the page uses; `tests/repo/public-share-contract.test.ts` checks it
+ * against the published OpenAPI schema.
+ */
 export interface PublicModelRead {
   name: string;
   description: string | null;
@@ -876,9 +1074,10 @@ export interface ShareLinkRead {
   id: number;
   model_id: number;
   expires_at: string;
-  revoked_at: string | null;
+  revoked_at?: string | null;
   allow_download: boolean;
-  revision_file_ids: number[] | null;
+  revision_file_ids?: number[] | null;
+  design_version_id?: number | null;
   access_count: number;
   created_at: string;
   is_active: boolean;
@@ -893,6 +1092,7 @@ export interface ShareLinkCreate {
   expires_in_days: number;
   allow_download: boolean;
   revision_file_ids?: number[] | null;
+  design_version_id?: number;
 }
 
 export interface ListModelsParams {
@@ -959,7 +1159,7 @@ export interface ListModelPageParams extends Omit<ListModelsParams, "offset"> {
   cursor?: string;
 }
 
-export type LibraryViewMode = "all" | "multipart";
+export type LibraryViewMode = "all" | "grouped" | "multipart";
 
 export interface SavedViewFilters {
   library_view: LibraryViewMode;
@@ -986,6 +1186,7 @@ export interface SavedViewFilters {
   printed_before?: string | null;
   print_duration_min_s?: number | null;
   print_duration_max_s?: number | null;
+  ready?: ReadyFilter | null;
 }
 
 export type ArtifactFileType =
@@ -1040,7 +1241,7 @@ export interface TagCreate {
   name: string;
 }
 
-export interface CollectionRead {
+export interface CollectionRead extends EditingBase {
   id: number;
   name: string;
   slug: string;
@@ -1052,6 +1253,11 @@ export interface CollectionRead {
   /** False lets a folder view skip the readme request entirely. */
   has_readme: boolean;
   has_custom_cover?: boolean;
+}
+
+/** A Collection's description, with the version of the Collection it was read at. */
+export interface CollectionReadmeRead extends EditingBase {
+  readme: string | null;
 }
 
 export type CollectionCover =
@@ -1087,10 +1293,12 @@ export interface CollectionPermissionRead {
   collection_id: number;
   role: CollectionRole;
   inherited: boolean;
+  include_descendants: boolean;
 }
 
 export interface CollectionPermissionUpdate {
   role: CollectionRole;
+  include_descendants?: boolean;
 }
 
 export interface FilamentProfileRead extends EditingBase {
@@ -1134,6 +1342,7 @@ export interface PrinterProfileRead extends EditingBase {
   usage_count: number;
   created_at: string;
   updated_at: string;
+  expenses: PrinterExpenses | null;
 }
 
 export interface PrinterProfileCreate {
@@ -1142,6 +1351,7 @@ export interface PrinterProfileCreate {
   slicer_name?: string | null;
   nozzle_diameter_mm?: number | null;
   notes?: string | null;
+  expenses?: PrinterExpenses | null;
 }
 
 export interface PrinterProfileUpdate {
@@ -1150,6 +1360,7 @@ export interface PrinterProfileUpdate {
   slicer_name?: string | null;
   nozzle_diameter_mm?: number | null;
   notes?: string | null;
+  expenses?: PrinterExpenses | null;
 }
 
 export interface TagRead {

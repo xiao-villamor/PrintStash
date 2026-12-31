@@ -9,14 +9,44 @@
 import { test, expect } from "./helpers";
 import { openModelPage, uploadGcodeModel } from "./util";
 
-// The compact table keeps one row group per Revision; its selected actionbar owns editing.
+// The revision picker keeps each recommendation next to its numbered revision.
 function revRow(page: import("@playwright/test").Page, n: number) {
   return page
-    .locator("tbody")
+    .getByRole("list", { name: "Revisions", exact: true })
+    .getByRole("listitem")
     .filter({ has: page.getByRole("button", { name: new RegExp(`^Rev ${n}\\b`) }) });
 }
 
-test.describe("revisions", () => {
+test.describe("revisions", { tag: "@pr-smoke" }, () => {
+  test("keeps the recommended Revision after a failed print", async ({ page }) => {
+    const name = `e2e-keep-revision-${Date.now()}`;
+    await uploadGcodeModel(page, name);
+    await openModelPage(page, name);
+    const print = page.getByRole("tab", { name: /^Print(?: \d+)?$/ });
+    await print.press("Enter");
+    const revision = revRow(page, 1);
+    await expect(revision.getByText("Recommended", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Edit revision", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "Edit revision", exact: true });
+    await expect(editor.getByRole("radio", { name: "Keep current recommendation" })).toBeChecked();
+    await editor.getByRole("radio", { name: "Failed", exact: true }).check();
+    const saved = page.waitForResponse(
+      (response) =>
+        response.request().method() === "PATCH" &&
+        /^\/api\/v1\/models\/\d+\/files\/\d+\/revision$/.test(new URL(response.url()).pathname),
+    );
+    await editor.getByRole("button", { name: "Save Revision", exact: true }).click();
+    const receipt = await saved;
+    expect(receipt.status()).toBe(200);
+    expect(receipt.request().postDataJSON()).not.toHaveProperty("is_recommended");
+    await expect(editor).toBeHidden();
+
+    await page.reload();
+    await print.press("Enter");
+    await expect(revision.getByText("Failed", { exact: true })).toBeVisible();
+    await expect(revision.getByText("Recommended", { exact: true })).toBeVisible();
+  });
+
   test("g-code revision workflow: auto-recommend, re-recommend, status, compare", async ({
     page,
   }) => {
@@ -26,10 +56,11 @@ test.describe("revisions", () => {
     await expect(page.getByRole("heading", { name })).toBeVisible();
 
     // The first uploaded G-code is auto-marked recommended.
-    await page.getByRole("button", { name: /Recommended revision.*Rev 1/ }).press("Enter");
-    const revisions = page.getByRole("tabpanel", { name: "Revisions" });
-    await expect(revisions).toBeFocused();
-    await expect(revisions.getByRole("heading", { name: /Rev 1.*Recommended/ })).toBeVisible();
+    const print = page.getByRole("tab", { name: /^Print(?: \d+)?$/ });
+    await print.press("Enter");
+    const revisions = page.getByRole("tabpanel", { name: /^Print(?: \d+)?$/ });
+    await expect(revisions).toBeVisible();
+    await expect(revRow(page, 1).getByText("Recommended", { exact: true })).toBeVisible();
 
     // Add a second revision (unique bytes so the content-hash dedupe keeps it).
     await page.getByRole("button", { name: "Add revision", exact: true }).click();
@@ -61,11 +92,11 @@ test.describe("revisions", () => {
     await expect(revRow(page, 2).getByText("Recommended")).toBeVisible();
     await expect(revRow(page, 1).getByText("Recommended")).toHaveCount(0);
 
-    await expect(revisions.getByRole("heading", { name: /Rev 2.*Known good/ })).toBeVisible();
+    await expect(revRow(page, 2).getByText("Known good", { exact: false })).toBeVisible();
 
     await page.getByRole("tab", { name: "Overview", exact: true }).click();
-    await page.getByRole("button", { name: /Recommended revision.*Rev 2/ }).click();
-    await expect(revisions.getByRole("heading", { name: /^Rev 2/ })).toBeVisible();
+    await print.click();
+    await expect(revRow(page, 2).getByText("Recommended", { exact: true })).toBeVisible();
 
     // Comparison is an explicit command in the compact Revisions toolbar.
     await page.getByRole("button", { name: "Compare", exact: true }).click();

@@ -208,10 +208,26 @@ describe("Getting started", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Use this storage" }));
     expect(await screen.findByRole("button", { name: "Upload my first files" })).toBeVisible();
   });
-  it("lets an administrator postpone the guide", async () => {
+  it("opens Home when an administrator postpones the guide", async () => {
     renderGuide();
     await userEvent.click(await screen.findByRole("button", { name: "I'll do this later" }));
+    expect(screen.getByTestId("path")).toHaveTextContent("/home");
+  });
+  it("opens Library when chosen before postponing setup", async () => {
+    renderGuide({}, adminSession({ verified: true }));
+    await userEvent.selectOptions(
+      await screen.findByRole("combobox", { name: "On startup" }),
+      "Library",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "I'll do this later" }));
     expect(screen.getByTestId("path")).toHaveTextContent(/^\/$/);
+  });
+  it("offers preview customization after storage is ready", async () => {
+    renderGuide();
+    expect(await screen.findByRole("link", { name: "Customize previews" })).toHaveAttribute(
+      "href",
+      "/setup-appearance",
+    );
   });
   it("links to a verified Model in the library", async () => {
     renderGuide({
@@ -250,6 +266,25 @@ describe("Getting started", () => {
     await userEvent.click(await screen.findByRole("button", { name: "/libraries/models" }));
     expect(screen.getByLabelText("Folder path on the server")).toHaveValue("/libraries/models");
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+  it("reads the suggested folders again after a failed read", async () => {
+    const guide = renderGuide({
+      "GET /api/v1/libraries/locations": json({ detail: "boom" }, 500),
+      "GET /api/v1/config": json(aVaultConfig({ external_libraries_enabled: false })),
+      "GET /api/v1/libraries": json([]),
+      "GET /api/v1/storage-connections": json([]),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Connect folder" }));
+
+    expect(await screen.findByText("Couldn't load suggested folders.")).toBeVisible();
+    // Typing a path still works while the suggestions are missing.
+    expect(screen.getByLabelText("Folder path on the server")).toBeEnabled();
+
+    guide.route({ "GET /api/v1/libraries/locations": json(["/libraries/models"]) });
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("button", { name: "/libraries/models" })).toBeVisible();
+    expect(screen.queryByText("Couldn't load suggested folders.")).toBeNull();
   });
   it("prioritizes the first Model while keeping optional setup links available", async () => {
     renderGuide();
@@ -485,5 +520,35 @@ describe("Getting started", () => {
     expect(guide.requestsWithMethod("POST").some((r) => r.url === "/api/v1/libraries")).toBe(false);
     expect(screen.getByRole("button", { name: "Connect and find models" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Review latest version" })).toBeEnabled();
+  });
+});
+
+describe("sample models", () => {
+  it.each([
+    { job: "sample-job", says: "Sample collection queued" },
+    { job: null, says: "Sample collection already exists" },
+  ])("says $says", async ({ job, says }) => {
+    const app = renderGuide({ "POST /api/v1/config/sample-collection": json({ job_id: job }) });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Add sample models" }));
+
+    expect(await screen.findByText(says)).toBeVisible();
+    expect(
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/sample-collection")),
+    ).toHaveLength(1);
+  });
+
+  it("can be asked for again after a failure", async () => {
+    renderGuide({
+      "POST /api/v1/config/sample-collection": json({ detail: "Command unavailable" }, 503),
+    });
+    const add = await screen.findByRole("button", { name: "Add sample models" });
+
+    await userEvent.click(add);
+
+    expect(
+      await screen.findByText("The server had a problem. Try again in a moment."),
+    ).toBeVisible();
+    expect(add).toBeEnabled();
   });
 });

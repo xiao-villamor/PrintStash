@@ -90,11 +90,13 @@ test.describe("Visible navigation reveals", () => {
           next_cursor: null,
           browse_revision: "r1",
           authorization_revision: "a1",
+          geometry_revision: null,
         },
       });
     });
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Root model", exact: true })).toBeVisible();
+    await expect(page.locator(".library-card-fill-frame")).toHaveCSS("opacity", "1");
     await visibleHandoff(page, "library-card-fill-frame", () =>
       page
         .getByRole("main")
@@ -115,7 +117,9 @@ test.describe("Visible navigation reveals", () => {
 
   test("repeats sidebar reveals while preserving the Library", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+    ).toBeVisible();
     const rail = page.getByRole("navigation", { name: "Navigation", exact: true });
     for (let visit = 0; visit < 2; visit++) {
       await visibleHandoff(page, "workbench-section-content", () =>
@@ -126,7 +130,9 @@ test.describe("Visible navigation reveals", () => {
       await visibleHandoff(page, "workbench-section-content", () =>
         rail.getByRole("link", { name: "Pending", exact: true }).click(),
       );
-      await expect(page.getByRole("heading", { name: "All Models", exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Library", level: 1, exact: true }),
+      ).toBeVisible();
     }
   });
 

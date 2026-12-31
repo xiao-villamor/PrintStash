@@ -3,6 +3,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { setLocale } from "@/lib/locale";
 import { SimilaritySearch } from "@/components/similarity-search";
 import { similarityStatus } from "@/test-support/similarity";
 import { json, renderApp } from "@/test-support/render";
@@ -39,11 +40,13 @@ function renderSearch({
     routes: {
       "GET /api/v1/similarity/status": json(
         similarityStatus({
+          embeddings_enabled: true,
           capabilities: {
             multipart_resolution: true,
             step: true,
             local_embeddings: available,
             ["text_to_shape"]: text,
+            embedding_reason: available ? null : "embedding_not_validated",
           },
         }),
       ),
@@ -52,6 +55,17 @@ function renderSearch({
   });
 }
 describe("SimilaritySearch", () => {
+  it("keeps three decimal places when the app locale changes", async () => {
+    const response = { ...neighbors, items: [{ ...neighbors.items[0], score: 0.87 }] };
+    renderSearch({ response });
+    await userEvent.type(await screen.findByRole("textbox"), "a cup");
+    await userEvent.click(screen.getByRole("button", { name: "Search by description" }));
+    expect(await screen.findByText("0.870")).toBeVisible();
+
+    act(() => setLocale("de"));
+
+    expect(await screen.findByText("0,870")).toBeVisible();
+  });
   it("retries the submitted semantic description", async () => {
     const app = renderSearch({ code: 503 });
     await userEvent.type(await screen.findByRole("textbox"), "a cup");
@@ -86,7 +100,14 @@ describe("SimilaritySearch", () => {
       routes: {
         "GET /api/v1/similarity/status": json(
           similarityStatus({
-            capabilities: { multipart_resolution: true, step: true, local_embeddings: true },
+            embeddings_enabled: true,
+            capabilities: {
+              multipart_resolution: true,
+              step: true,
+              local_embeddings: true,
+              ["text_to_shape"]: false,
+              embedding_reason: null,
+            },
           }),
         ),
         "POST /api/v1/similarity/search": (_url, init) => {

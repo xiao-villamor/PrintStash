@@ -113,6 +113,39 @@ class TestPhaseStats:
         assert phases["load"].elapsed_ns > 0
         assert phases["measurements"].triangle_count is None
 
+    def test_large_stl_honors_the_requested_webp_without_a_png_round_trip(
+        self, tmp_path, monkeypatch
+    ):
+        import io
+
+        from PIL import Image
+
+        from app.modules.media import thumbnail
+
+        source = tmp_path / "large.stl"
+        source.write_bytes(
+            trimesh.creation.box(extents=[1, 2, 3]).export(file_type="stl")
+        )
+        monkeypatch.setitem(_overlay, "mesh_max_render_triangles", 1)
+        result = ThumbnailEngine().generate(
+            ThumbnailRequest(
+                source,
+                width=320,
+                height=240,
+                include_fingerprint=False,
+                output_format="WEBP",
+            )
+        )
+        assert result.strategy is ThumbnailStrategy.STREAMING
+        assert result.image is not None
+        with Image.open(io.BytesIO(result.image)) as image:
+            assert image.format == "WEBP"
+            assert image.size == (320, 240)
+        assert (
+            thumbnail.to_webp(result.image, width=320, renderer_encoded=True)
+            == result.image
+        )
+
     def test_streamed_preview_retains_separate_stage(
         self, cube: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -9,6 +9,8 @@ module.exports = {
         "overlay-scrim": "var(--overlay-scrim)",
         plate: "var(--plate)",
         input: "var(--input)",
+        "field-surface": "var(--field-surface)",
+        "field-edge": "var(--field-edge)",
         ring: "var(--ring)",
         background: "var(--background)",
         foreground: "var(--foreground)",
@@ -23,6 +25,11 @@ module.exports = {
         destructive: {
           DEFAULT: "var(--destructive)",
           foreground: "var(--destructive-foreground)",
+          action: {
+            DEFAULT: "var(--destructive-action)",
+            foreground: "var(--destructive-action-foreground)",
+            hover: "var(--destructive-action-hover)",
+          },
         },
         muted: {
           DEFAULT: "var(--muted)",
@@ -61,7 +68,7 @@ module.exports = {
       },
       borderRadius: {
         DEFAULT: "var(--radius)",
-        lg: "var(--radius)",
+        lg: "var(--radius-popover)",
         md: "var(--radius)",
         sm: "var(--radius)",
       },
@@ -71,6 +78,8 @@ module.exports = {
         "3xs": "0.625rem",
       },
       zIndex: {
+        floating: "30",
+        nav: "40",
         dropdown: "50",
         overlay: "100",
       },

@@ -34,7 +34,6 @@ import {
   homePrinter,
   listPrinterFiles,
   listPrinterJobs,
-  listPrinterPermissions,
   listPrinters,
   openPrinterWS,
   pausePrinter,
@@ -48,7 +47,7 @@ import {
   updatePrinterPermission,
 } from "@/lib/api/printers";
 import { queryClient } from "@/lib/query-client";
-import { aPrinter, anEditingBase } from "@/test-support/factories";
+import { aPrinter, aPrinterFile, anEditingBase } from "@/test-support/factories";
 import { clearLogin } from "@/lib/auth-store";
 import { aPrinterPermission } from "@/test-support/permissions";
 
@@ -156,9 +155,8 @@ describe("live reads", () => {
     ["config", () => getMoonrakerConfig(3), "/api/v1/printers/3/config"],
     ["status", () => getPrinterStatus(3), "/api/v1/printers/3/status"],
     ["material state", () => getPrinterMaterialState(3), "/api/v1/printers/3/material-state"],
-    ["permissions", () => listPrinterPermissions(3), "/api/v1/printers/3/permissions"],
   ])("reads %s without touching the cache", async (_name, call, url) => {
-    respondWith(_name === "permissions" ? [] : {});
+    respondWith({});
 
     await call();
 
@@ -217,6 +215,7 @@ describe("sending work to a printer", () => {
 
     // A different endpoint from `send`: nothing is uploaded here.
     expectRequest("/api/v1/printers/3/start", "POST");
+    expect(lastBody()).toEqual({ remote_filename: "part.gcode" });
   });
 });
 
@@ -279,12 +278,24 @@ describe("printer files", () => {
     expectRequest("/api/v1/printers/3/files/sync", "POST");
   });
 
+  it.each([undefined, "", "*"])("refuses deletion without a valid file tag (%s)", async (tag) => {
+    const row = { ...aPrinterFile(), delete_etag: tag };
+    fetchMock.mockResolvedValueOnce(Response.json([row]));
+    const [file] = await listPrinterFiles(3);
+    fetchMock.mockClear();
+    respondWith([]);
+
+    await expect(deletePrinterFile(3, file)).rejects.toThrow("Invalid printer file ETag");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("deletes one from the machine", async () => {
     respondWith([]);
 
-    await deletePrinterFile(3, 9);
+    await deletePrinterFile(3, { id: 9, delete_etag: '"file-9"' });
 
     expectRequest("/api/v1/printers/3/files/9", "DELETE");
+    expect(new Headers(lastCall().init.headers).get("If-Match")).toBe('"file-9"');
   });
 });
 
@@ -401,30 +412,11 @@ describe("printer file transport isolation", () => {
       write: () => startPrinterFile(4, { remote_filename: "bracket.gcode", file_id: 20 }),
     },
     { label: "sync", write: () => syncPrinterFiles(4) },
-    { label: "delete", write: () => deletePrinterFile(4, 50) },
+    { label: "delete", write: () => deletePrinterFile(4, { id: 50, delete_etag: '"file-50"' }) },
   ])("leaves caches untouched after printer file transport writes ($label)", async ({ write }) => {
     queryClient.setQueryData(["printers", 99], aPrinter({ id: 99 }));
     respondWith([]);
     await write();
     expect(queryClient.getQueryState(["printers", 99])?.isInvalidated).toBe(false);
-  });
-});
-
-describe("permission caller cancellation", () => {
-  it("cancels an active permission read", async () => {
-    let signal: AbortSignal | null | undefined;
-    fetchMock.mockImplementation(
-      (_url, init) =>
-        new Promise<Response>((_resolve, reject) => {
-          signal = init?.signal;
-          signal?.addEventListener("abort", () => reject(signal?.reason), { once: true });
-        }),
-    );
-    const controller = new AbortController();
-    const pending = listPrinterPermissions(3, { signal: controller.signal });
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(signal?.aborted).toBe(true);
   });
 });

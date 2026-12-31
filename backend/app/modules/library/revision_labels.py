@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import (
@@ -25,7 +25,7 @@ def set_revision_labels(
         session.add(file_row)
         touched_models.add(file_row.model_id)
     for model in session.exec(
-        select(Model).where(Model.id.in_(touched_models), live(Model))  # type: ignore[union-attr]
+        select(Model).where(col(Model.id).in_(touched_models), live(Model))
     ).all():
         model.updated_at = utcnow()
         session.add(model)

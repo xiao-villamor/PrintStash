@@ -981,6 +981,140 @@ class TestTelemetry:
         )
 
 
+def _three_mf_reader(result):
+    from app.modules.media.mesh_telemetry import MeshPhase
+
+    (load,) = (stage for stage in result.phase_stats if stage.phase is MeshPhase.LOAD)
+    return load.reader
+
+
+def _part_package() -> bytes:
+    """A root placing an object, twice, from a part the root links."""
+    import zipfile
+
+    from tests.factories.geometry import tetrahedron
+
+    with zipfile.ZipFile(
+        io.BytesIO(three_mf(meshes={7: tetrahedron()}, build=(), unit="centimeter"))
+    ) as source:
+        part = source.read("3D/3dmodel.model")
+    return three_mf(
+        meshes={},
+        assemblies={2: [(7, "1 0 0 0 1 0 0 0 1 5 0 0")]},
+        build=((2, None), (2, "1 0 0 0 1 0 0 0 1 0 30 0")),
+        external_paths={7: "/3D/Objects/part.model"},
+        unit="centimeter",
+        extras={
+            "3D/Objects/part.model": part,
+            "3D/_rels/3dmodel.model.rels": (
+                b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                b'<Relationship Id="part" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"'
+                b' Target="/3D/Objects/part.model"/></Relationships>'
+            ),
+        },
+    )
+
+
+class TestAdmittedThreeMFPreflight:
+    """Admission's 3MF preflight answer crosses the real worker boundary."""
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param(lambda: three_mf(unit="inch"), id="inch"),
+            pytest.param(
+                lambda: three_mf(
+                    assemblies={2: [(1, "1 0 0 0 1 0 0 0 1 20 0 0")]},
+                    build=((2, "0 1 0 -1 0 0 0 0 1 0 40 0"), (1, None)),
+                ),
+                id="placed-components",
+            ),
+        ],
+    )
+    def test_the_worker_reuses_it_with_unchanged_outputs(
+        self, tmp_path, monkeypatch, payload
+    ):
+        from app.modules.media.mesh_telemetry import NativePreflight, ThreeMFReader
+
+        monkeypatch.setattr(
+            mesh_isolation, "memory_budget_bytes", lambda: 2048 * 1024**2
+        )
+        path = tmp_path / "part.3mf"
+        original = payload()
+        path.write_bytes(original)
+        request = _request(
+            path, file_type="3mf", width=64, height=48, include_fingerprint=False
+        )
+        scanned = ThumbnailEngine().generate(request)
+
+        isolated = mesh_isolation.generate(request)
+
+        assert _three_mf_reader(scanned).preflight is NativePreflight.WORKER
+        reader = _three_mf_reader(isolated)
+        assert (reader.reader, reader.preflight) == (
+            ThreeMFReader.LIB3MF,
+            NativePreflight.ADMISSION,
+        )
+        assert isolated.image is not None
+        assert isolated.image == scanned.image
+        assert isolated.geometry == scanned.geometry
+        assert isolated.volume == scanned.volume
+        assert path.read_bytes() == original
+
+    def test_the_worker_scans_a_package_with_several_model_parts(
+        self, tmp_path, monkeypatch
+    ):
+        from app.modules.media.mesh_telemetry import NativePreflight, ThreeMFReader
+
+        monkeypatch.setattr(
+            mesh_isolation, "memory_budget_bytes", lambda: 2048 * 1024**2
+        )
+        path = tmp_path / "parts.3mf"
+        path.write_bytes(_part_package())
+        request = _request(path, file_type="3mf", include_fingerprint=False)
+
+        isolated = mesh_isolation.generate(request)
+
+        reader = _three_mf_reader(isolated)
+        assert (reader.reader, reader.preflight) == (
+            ThreeMFReader.LIB3MF,
+            NativePreflight.WORKER,
+        )
+        assert isolated.geometry == ThumbnailEngine().generate(request).geometry
+
+    def test_the_worker_scans_a_build_too_large_to_carry(self, tmp_path, monkeypatch):
+        # One printable placement among more items than the worker's argument
+        # carries: lib3mf still reads it, after the worker's own scan.
+        import zipfile
+
+        from app.modules.media import three_mf_native
+        from app.modules.media.mesh_telemetry import NativePreflight, ThreeMFReader
+
+        monkeypatch.setattr(
+            mesh_isolation, "memory_budget_bytes", lambda: 2048 * 1024**2
+        )
+        count = three_mf_native.MAX_ADMITTED_ITEMS + 1
+        payload = three_mf(build=((1, None),) * count)
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+        entries["3D/3dmodel.model"] = entries["3D/3dmodel.model"].replace(
+            b"<item ", b'<item printable="0" ', count - 1
+        )
+        path = tmp_path / "unprinted.3mf"
+        path.write_bytes(content.zip_bytes(entries))
+        request = _request(path, file_type="3mf", include_fingerprint=False)
+
+        isolated = mesh_isolation.generate(request)
+
+        reader = _three_mf_reader(isolated)
+        assert (reader.reader, reader.preflight) == (
+            ThreeMFReader.LIB3MF,
+            NativePreflight.WORKER,
+        )
+        assert isolated.geometry == ThumbnailEngine().generate(request).geometry
+        assert isolated.geometry["triangle_count"] == 4
+
+
 @pytest.fixture
 def abandoned_caller_output(tmp_path):
     import subprocess

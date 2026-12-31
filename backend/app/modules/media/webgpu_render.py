@@ -5,11 +5,14 @@ arrays enter this owner; authoritative geometry remains unchanged. Qualification
 recipe and physical adapter before the broker can select it.
 """
 
+from __future__ import annotations
+
 import hashlib
 import struct
 import time
 from collections import OrderedDict
-from typing import Any
+from collections.abc import Buffer
+from typing import TYPE_CHECKING
 
 import numpy as np
 from printstash_core.mesh import rasterizer as core
@@ -32,6 +35,9 @@ from .gpu_render_layout import (
     view_bounds_sizes,
 )
 from .gpu_views import FRAME_STRUCT, ViewPipeline, frame_config
+
+if TYPE_CHECKING:
+    from wgpu import GPUBuffer, GPUTexture
 
 OUTPUT_CACHE_BYTES = 32 * 1024**2
 
@@ -186,12 +192,16 @@ class Renderer:
                 "targets": [{"format": "rgba8unorm"}],
             },
         )
-        self.color = self.depth = self.projected = self.uniform = self.visible = None
-        self.view_bounds: list[Any] = []
+        self.color: GPUTexture | None = None
+        self.depth: GPUTexture | None = None
+        self.projected: GPUBuffer | None = None
+        self.uniform: GPUBuffer | None = None
+        self.visible: GPUBuffer | None = None
+        self.view_bounds: list[GPUBuffer] = []
         self.view_bounds_size = 0
-        self.readback = None
+        self.readback: GPUBuffer | None = None
         self.readback_size = 0
-        self.size = None
+        self.size: tuple[int, int] | None = None
         self.projected_size = 0
         self.workspace_limit = self.memory.capacity
         self.postprocessor = None
@@ -238,40 +248,47 @@ class Renderer:
 
             raise ComputeUnavailable(Reason.CAPACITY)
         if self.size != (width, height):
-            for texture in (self.color, self.depth):
-                if texture is not None:
-                    texture.destroy()
-            self.color = self.device.create_texture(
+            self._destroy_textures()
+            color = self.device.create_texture(
                 size=(width, height, 1),
                 format="rgba8unorm",
                 usage=wgpu.TextureUsage.RENDER_ATTACHMENT
                 | wgpu.TextureUsage.COPY_SRC
                 | wgpu.TextureUsage.TEXTURE_BINDING,
             )
-            self.depth = self.device.create_texture(
-                size=(width, height, 1),
-                format="depth32float",
-                usage=wgpu.TextureUsage.RENDER_ATTACHMENT,
-            )
+            try:
+                depth = self.device.create_texture(
+                    size=(width, height, 1),
+                    format="depth32float",
+                    usage=wgpu.TextureUsage.RENDER_ATTACHMENT,
+                )
+            except BaseException:
+                color.destroy()
+                raise
+            self.color, self.depth = color, depth
             self.size = width, height
         readback_size = frame_bytes * self.readback_frames
         if readback_size > self.readback_size:
-            if self.readback is not None:
-                self.readback.destroy()
+            self._destroy_readback()
             self.readback = self.device.create_buffer(
                 size=readback_size,
                 usage=wgpu.BufferUsage.MAP_READ | wgpu.BufferUsage.COPY_DST,
             )
             self.readback_size = readback_size
         if self.uniform is None:
-            self.uniform = self.device.create_buffer(
+            uniform = self.device.create_buffer(
                 size=FRAME_STRIDE * MAX_FRAMES,
                 usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.STORAGE,
             )
-            self.visible = self.device.create_buffer(
-                size=FRAME_STRIDE * MAX_FRAMES,
-                usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST,
-            )
+            try:
+                visible = self.device.create_buffer(
+                    size=FRAME_STRIDE * MAX_FRAMES,
+                    usage=wgpu.BufferUsage.UNIFORM | wgpu.BufferUsage.COPY_DST,
+                )
+            except BaseException:
+                uniform.destroy()
+                raise
+            self.uniform, self.visible = uniform, visible
 
         if bounds_bytes > self.view_bounds_size:
             self._destroy_view_bounds()
@@ -287,6 +304,20 @@ class Renderer:
                 raise
             self.view_bounds_size = bounds_bytes
 
+    def _destroy_textures(self):
+        textures = self.color, self.depth
+        self.size = self.color = self.depth = None
+        for texture in textures:
+            if texture is not None:
+                texture.destroy()
+
+    def _destroy_readback(self):
+        readback = self.readback
+        self.readback = None
+        self.readback_size = 0
+        if readback is not None:
+            readback.destroy()
+
     def _destroy_view_bounds(self):
         for buffer in self.view_bounds:
             buffer.destroy()
@@ -294,6 +325,16 @@ class Renderer:
         self.view_bounds_size = 0
 
     def draw(self, encoder, prepared, key, frame_index, width, height, *, grid=False):
+        if (
+            self.size != (width, height)
+            or self.color is None
+            or self.depth is None
+            or self.readback is None
+            or self.uniform is None
+            or self.visible is None
+            or not self.view_bounds
+        ):
+            raise RuntimeError("compute_render_unprepared")
         geometry = self.geometry[key]
         vertex_count = len(prepared.vertices)
         levels = len(bounds_scratch_sizes(vertex_count))
@@ -331,7 +372,6 @@ class Renderer:
         draw_group = self.device.create_bind_group(
             layout=self.pipeline.get_bind_group_layout(0), entries=entries
         )
-        assert self.color is not None and self.depth is not None
         frame = encoder.begin_render_pass(
             color_attachments=[
                 {
@@ -510,6 +550,7 @@ class Renderer:
             spans = {}
             if missing:
                 assert self.packer is not None and self.readback is not None
+                assert self.visible is not None
                 configs = b"".join(
                     frame_config(view, w, h, decoded[i][4], samples=factor)
                     for i in missing
@@ -543,12 +584,14 @@ class Renderer:
                 self.readback.map_sync(wgpu.MapMode.READ)
                 fence_complete = True
                 try:
-                    pixels = bytes(
-                        self.readback.read_mapped(
-                            size=frame_count * frame_bytes,
-                            copy=False,
-                        )
-                    )
+                    expected = frame_count * frame_bytes
+                    mapped = self.readback.read_mapped(size=expected, copy=False)
+                    if (
+                        not isinstance(mapped, Buffer)
+                        or memoryview(mapped).nbytes != expected
+                    ):
+                        raise RuntimeError("compute_readback_invalid")
+                    pixels = bytes(mapped)
                 finally:
                     self.readback.unmap()
                 self.transfer_seconds += time.monotonic() - started
@@ -639,18 +682,10 @@ class Renderer:
         self._destroy_view_bounds()
         self.outputs.clear()
         self.output_bytes = 0
-        for resource in (
-            self.color,
-            self.depth,
-            self.projected,
-            self.uniform,
-            self.visible,
-            self.readback,
-        ):
+        self._destroy_textures()
+        self._destroy_readback()
+        for resource in (self.projected, self.uniform, self.visible):
             if resource is not None:
                 resource.destroy()
-        self.color = self.depth = self.projected = self.uniform = self.visible = None
-        self.readback = None
-        self.readback_size = 0
-        self.size = None
+        self.projected = self.uniform = self.visible = None
         self.projected_size = 0

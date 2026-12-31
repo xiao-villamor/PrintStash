@@ -1,4 +1,5 @@
 /** Review copy distinguishes physical equivalence, approximate evidence and stale inputs. */
+// @vitest-environment node
 import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "@/lib/locale";
 import {

@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.editing import EditingBase
 from app.schemas.inbox import CaptureProfileDraft
+from app.schemas.instants import UtcInstant
 
 PROVENANCE_FIELD_NAMES = frozenset(MAX_FIELD_VALUE_LENGTHS)
 
@@ -30,8 +31,8 @@ class ProvenanceFieldRead(BaseModel):
     user_override_set: bool
     effective_value: str
     effective_origin: Literal["confirmed", "inferred", "user"]
-    captured_at: datetime | None = None
-    user_updated_at: datetime | None = None
+    captured_at: UtcInstant | None = None
+    user_updated_at: UtcInstant | None = None
 
 
 class ProvenanceCaptureSummaryRead(BaseModel):
@@ -39,8 +40,8 @@ class ProvenanceCaptureSummaryRead(BaseModel):
     snapshot_sha256: str
     adapter_version: str
     source_revision: str | None = None
-    captured_at: datetime
-    checked_at: datetime
+    captured_at: UtcInstant
+    checked_at: UtcInstant
 
 
 class ModelSourceCoverRead(BaseModel):
@@ -50,7 +51,7 @@ class ModelSourceCoverRead(BaseModel):
     provenance_source_id: int
     content_type: Literal["image/webp"]
     size_bytes: int
-    updated_at: datetime
+    updated_at: UtcInstant
 
 
 class ProvenanceSourceRead(BaseModel):
@@ -60,8 +61,8 @@ class ProvenanceSourceRead(BaseModel):
     canonical_url: str
     source_revision: str | None = None
     tags: list[str] = Field(default_factory=list)
-    first_captured_at: datetime
-    last_checked_at: datetime
+    first_captured_at: UtcInstant
+    last_checked_at: UtcInstant
     fields: list[ProvenanceFieldRead] = Field(default_factory=list)
     captures: list[ProvenanceCaptureSummaryRead] = Field(default_factory=list)
     cover: ModelSourceCoverRead | None

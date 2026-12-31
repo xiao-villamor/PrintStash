@@ -1,21 +1,29 @@
-import { inboxFiles, inboxProviderLabel } from "./inbox-summary";
+import {
+  inboxCanGroup,
+  inboxFiles,
+  inboxProfileCount,
+  inboxProviderLabel,
+  inboxResultPath,
+  inboxNeedsExtension,
+  inboxRetryScope,
+} from "./inbox-summary";
+import { GetExtensionAction, ImportStateChip } from "./inbox-state";
 import { ProfileFacts } from "@/components/model-detail/profile-facts";
 import { CaptureSourceSummary } from "@/components/model-detail/source-summary";
 import { useTaxonomyCommands } from "@/features/library/taxonomy";
-import { knownUiText } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { getErrorMessage, userMessage } from "@/lib/errors";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowLeft, ArrowUpRight, RefreshCw, Trash2 } from "lucide-react";
 import { useParams } from "@tanstack/react-router";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Chip } from "@/components/ui/chip";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { CollectionPicker } from "@/components/collection-picker";
-import { Input } from "@/components/ui/input";
+import { Input, inputClasses } from "@/components/ui/input";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import {
@@ -35,8 +43,11 @@ import { useRouter } from "@/lib/navigation";
 import { useCollectionLookupById } from "@/lib/queries";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
+import type { PendingImportUpdate } from "@/lib/api/inbox";
 import type { CollectionNodeRead, InboxItem } from "@/types";
+import type { InboxGrouping } from "@/types/inbox";
 import { safeHttpUrl } from "@/components/model-detail/source-url";
+import { useLatest } from "@/lib/use-latest";
 
 export interface InboxDetailApi {
   createCollection: typeof createCollection;
@@ -62,26 +73,6 @@ const NEW_COLLECTION = "new";
 const NO_COLLECTION = "none";
 const PICK_COLLECTION = "pick";
 
-function statusLabel(item: InboxItem, t: ReturnType<typeof useI18n>["t"]): string {
-  if (item.completion === "partial") return t("inbox.partial");
-  switch (item.state) {
-    case "review":
-      return t("inbox.needsReview");
-    case "completed":
-      return t("inbox.completed");
-    case "captured":
-      return t("inbox.state.captured");
-    case "resolving":
-      return t("inbox.state.resolving");
-    case "importing":
-      return t("inbox.state.importing");
-    case "failed":
-      return t("inbox.state.failed");
-    default:
-      return knownUiText(item.state);
-  }
-}
-
 function resultLabel(result: InboxItem["results"][number], t: ReturnType<typeof useI18n>["t"]) {
   switch (result.state) {
     case "imported":
@@ -101,14 +92,80 @@ function capturedTitle(item: InboxItem): string | null {
   return item.display_title?.trim() || null;
 }
 
+function ReviewOption({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="grid cursor-action grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 text-sm">
+      <Checkbox checked={checked} onChange={() => onChange(!checked)} ariaLabel={label} />
+      <span className="min-w-0">
+        <span className="block font-medium">{label}</span>
+        <span className="mt-0.5 block text-muted-foreground">{hint}</span>
+      </span>
+    </label>
+  );
+}
+
+function GroupingOptions({
+  grouping,
+  hasProfiles,
+  onChange,
+}: {
+  grouping: InboxGrouping;
+  hasProfiles: boolean;
+  onChange: (grouping: InboxGrouping) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="space-y-3 border-t border-border px-5 py-4">
+      <ReviewOption
+        label={t("inbox.group")}
+        hint={t("inbox.groupHint")}
+        checked={grouping !== "separate"}
+        onChange={(grouped) => onChange(grouped ? "multipart" : "separate")}
+      />
+      {hasProfiles && grouping !== "separate" && (
+        <div className="pl-9">
+          <ReviewOption
+            label={t("inbox.pieces")}
+            hint={t("inbox.piecesHint")}
+            checked={grouping === "parts"}
+            onChange={(pieces) => onChange(pieces ? "parts" : "multipart")}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ResultLink({ item }: { item: InboxItem }) {
+  const { t } = useI18n();
+  const path = inboxResultPath(item);
+  if (path === null) return null;
+  return (
+    <Button size="sm" asChild>
+      <Link href={path}>
+        {item.resulting_multipart_model_id === null
+          ? t("inbox.openModel")
+          : t("inbox.openMultipart")}
+      </Link>
+    </Button>
+  );
+}
+
 export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?: InboxDetailApi }) {
   const { locale, t } = useI18n();
   const { id } = useParams({ strict: false });
   const inboxId = Number(id);
-  const routeRef = useRef(inboxId);
-  useLayoutEffect(() => {
-    routeRef.current = inboxId;
-  }, [inboxId]);
+  const routeRef = useLatest(inboxId);
   const router = useRouter();
   const [submittedId, setSubmittedId] = useState<number | null>(null);
   const remote = useInboxItem(
@@ -124,6 +181,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
     base: InboxItem;
     selected: string[];
     tags: string;
+    grouping: InboxGrouping;
     destination: string;
     pickedCollection: CollectionNodeRead | null;
     collectionName: string;
@@ -143,6 +201,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                 : (item.manifest.selected_ids ??
                   (inboxFiles(item).length === 1 ? inboxFiles(item).map((file) => file.id) : [])),
             tags: item.requested_tags.join(", "),
+            grouping: item.grouping,
             destination:
               item.target_collection_id === null
                 ? NEW_COLLECTION
@@ -204,19 +263,20 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
     setSelected((current) =>
       current.includes(fileId) ? current.filter((value) => value !== fileId) : [...current, fileId],
     );
+  const selectedFiles = choices.filter((file) => selected.includes(file.id));
+  const canGroup = inboxCanGroup(item, selectedFiles);
+  const grouping = review?.grouping ?? "separate";
   const saveReview = async (collectionId: number | null, session: number) => {
-    await commands.update.mutateAsync({
-      session,
-      id: item.id,
-      payload: {
-        collection_id: collectionId,
-        tags: tags
-          .split(",")
-          .map((tag) => tag.trim())
-          .filter(Boolean),
-        selected_ids: selected,
-      },
-    });
+    const payload: PendingImportUpdate = {
+      collection_id: collectionId,
+      tags: tags
+        .split(",")
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+      selected_ids: selected,
+    };
+    if (canGroup) payload.grouping = grouping;
+    await commands.update.mutateAsync({ session, id: item.id, payload });
   };
   const resolveDestination = async (session: number): Promise<number | null> => {
     requireSessionVersion(session);
@@ -295,15 +355,18 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
       if (getSessionVersion() === session && routeRef.current === inboxId) toast.error(error);
     }
   };
-  const title = capturedTitle(item) || t("inbox.detailTitle");
+  const title = capturedTitle(item) || item.source_hostname || t("inbox.pendingImport");
   const sourceUrl = item.source_url ? safeHttpUrl(item.source_url) : null;
-  const selectedFiles = choices.filter((file) => selected.includes(file.id));
+  // A damaged item may have no failure code yet; it still cannot be imported.
+  const problem =
+    item.error_code ?? (item.data_unreadable ? "pending_import_data_unreadable" : null);
   const selectedBytes = selectedFiles.reduce((total, file) => total + (file.size ?? 0), 0);
   const allSelected = choices.length > 0 && selected.length === choices.length;
   const collectionNameMissing =
     destination === NEW_COLLECTION && collectionName.trim().length === 0;
   const collectionNameId = `inbox-collection-name-${item.id}`;
   const collectionNameHintId = `${collectionNameId}-hint`;
+  const retryScope = inboxRetryScope(item);
   return (
     <PageContainer>
       {remote.isError && (
@@ -315,21 +378,21 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
         </div>
       )}
       <PageHeader
-        title={t("inbox.title")}
+        title={title}
         description={t("inbox.detailDescription")}
         actions={
           <>
             <Button variant="outline" size="sm" asChild>
-              <Link href="/inbox">{t("inbox.back")}</Link>
+              <Link href="/inbox">
+                <ArrowLeft className="h-4 w-4" aria-hidden />
+                {t("inbox.back")}
+              </Link>
             </Button>
-            {item.state === "completed" && item.resulting_model_id && (
-              <Button size="sm" asChild>
-                <Link href={`/models/${item.resulting_model_id}`}>{t("inbox.openModel")}</Link>
-              </Button>
-            )}
+            <ResultLink item={item} />
             {sourceUrl && (
               <Button variant="outline" size="sm" asChild>
                 <a href={sourceUrl} target="_blank" rel="noreferrer">
+                  <ArrowUpRight className="h-4 w-4" aria-hidden />
                   {uiText("Open source")}
                 </a>
               </Button>
@@ -337,11 +400,10 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
           </>
         }
       />
-      <div className="overflow-hidden border border-border bg-card">
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
         <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-5">
           <div className="min-w-0">
-            <h2 className="break-words text-sm font-semibold">{title}</h2>
-            <p className="mt-2 text-xs text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {inboxProviderLabel(item) || t("inbox.sourcePreparing")} ·{" "}
               <time
                 dateTime={item.created_at}
@@ -356,15 +418,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
             )}
           </div>
           <div className="flex items-center gap-2">
-            <span
-              className={
-                item.state === "failed"
-                  ? "text-xs text-destructive"
-                  : "text-xs text-muted-foreground"
-              }
-            >
-              {statusLabel(item, t)}
-            </span>
+            <ImportStateChip item={item} />
             <Button
               variant="ghost"
               size="icon-sm"
@@ -372,20 +426,29 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
               title={t("inbox.delete")}
               onClick={() => setConfirmDeleteId(inboxId)}
             >
-              <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
+              <Trash2 className="h-4 w-4 text-muted-foreground" />
             </Button>
           </div>
         </div>
-        {item.error_code && (
+        {problem && (
           <div
             role="alert"
-            className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+            className="mx-5 mb-5 flex flex-wrap items-center gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
           >
-            {getErrorMessage(item.error_code)}
-            {item.error_code === "staging_expired" && sourceUrl && (
-              <a className="ml-2 underline" href={sourceUrl} target="_blank" rel="noreferrer">
-                {uiText("Return to the source and capture the files again")}
-              </a>
+            <span className="min-w-0 flex-1">
+              {getErrorMessage(problem)}
+              {item.error_code === "staging_expired" && sourceUrl && (
+                <a className="ml-2 underline" href={sourceUrl} target="_blank" rel="noreferrer">
+                  {uiText("Return to the source and capture the files again")}
+                </a>
+              )}
+            </span>
+            {inboxNeedsExtension(item) && <GetExtensionAction />}
+            {retryScope === "import" && (
+              <Button variant="outline" size="xs" onClick={() => void retry()}>
+                <RefreshCw className="h-4 w-4" aria-hidden />
+                {t("inbox.retry")}
+              </Button>
             )}
           </div>
         )}
@@ -421,12 +484,15 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                 </Button>
               </CardHeader>
               <CardContent className="p-0">
-                <fieldset aria-label={t("inbox.filesToImport")}>
+                <fieldset
+                  aria-label={t("inbox.filesToImport")}
+                  className="@container/files min-w-0"
+                >
                   <div className="divide-y divide-border/70">
                     {choices.map((file) => (
                       <label
                         key={file.id}
-                        className="flex cursor-action items-center gap-3 px-5 py-4 hover:bg-muted/50"
+                        className="grid cursor-action grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-5 py-4 hover:bg-muted/50 @min-[24rem]/files:grid-cols-[auto_minmax(0,1fr)_auto]"
                       >
                         <Checkbox
                           checked={selected.includes(file.id)}
@@ -434,15 +500,18 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                           ariaLabel={t("inbox.selectFile", { name: file.name })}
                         />
 
-                        <div className="min-w-0 flex-1 text-sm font-medium">
-                          <span className="block truncate">{file.name}</span>
+                        <div className="min-w-0 text-sm font-medium">
+                          <span className="block wrap-anywhere">{file.name}</span>
                           {item.manifest.schema_version === 3 &&
                             item.manifest.profiles[file.id] && (
                               <ProfileFacts profile={item.manifest.profiles[file.id]} />
                             )}
                         </div>
-                        <span className="shrink-0 text-xs uppercase text-muted-foreground">
-                          {[file.file_type, file.size === null ? null : formatBytes(file.size)]
+                        <span className="text-xs font-medium text-muted-foreground @max-[24rem]/files:col-start-2">
+                          {[
+                            file.file_type.toUpperCase(),
+                            file.size === null ? null : formatBytes(file.size),
+                          ]
                             .filter(Boolean)
                             .join(" · ")}
                         </span>
@@ -450,6 +519,13 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                     ))}
                   </div>
                 </fieldset>
+                {canGroup && (
+                  <GroupingOptions
+                    grouping={grouping}
+                    hasProfiles={inboxProfileCount(item, selectedFiles) > 1}
+                    onChange={(grouping) => editReview({ grouping })}
+                  />
+                )}
               </CardContent>
             </Card>
 
@@ -484,12 +560,12 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                   </dl>
                 ) : (
                   <>
-                    <label className="block text-sm font-medium">
+                    <label className="field-label">
                       {uiText("Collection")}
                       <select
                         value={destination}
                         onChange={(event) => setDestination(event.target.value)}
-                        className="mt-1.5 block h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                        className={inputClasses}
                       >
                         <option value={NEW_COLLECTION}>{t("inbox.newCollectionFromTitle")}</option>
                         <option value={NO_COLLECTION}>{t("inbox.noCollection")}</option>
@@ -525,7 +601,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                     )}
                     {destination === NEW_COLLECTION && (
                       <div>
-                        <label htmlFor={collectionNameId} className="block text-sm font-medium">
+                        <label htmlFor={collectionNameId} className="block text-field font-medium">
                           {t("inbox.collectionName")}
                         </label>
                         <Input
@@ -544,7 +620,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                         </p>
                       </div>
                     )}
-                    <label className="block text-sm font-medium">
+                    <label className="field-label">
                       <span>{t("inbox.tags")}</span>
                       <Input
                         className="mt-1.5"
@@ -567,6 +643,7 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                     size="sm"
                     onClick={() => void importSelected()}
                     disabled={
+                      item.data_unreadable ||
                       selected.length === 0 ||
                       collectionNameMissing ||
                       destination === PICK_COLLECTION
@@ -586,9 +663,9 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
               <h2 className="text-sm font-medium">{t("inbox.results")}</h2>
               {item.results.map((result) => (
                 <div key={result.id} className="flex flex-wrap items-center gap-2 text-sm">
-                  <Badge variant={result.state === "failed" ? "destructive" : "success"}>
+                  <Chip tone={result.state === "failed" ? "destructive" : "success"}>
                     {resultLabel(result, t)}
-                  </Badge>
+                  </Chip>
                   <span>{result.original_filename}</span>
                   {result.error_code && (
                     <p className="w-full text-sm text-destructive">
@@ -610,22 +687,25 @@ export default function InboxDetailPage({ api = defaultInboxDetailApi }: { api?:
                     )}
                 </div>
               ))}
-              {item.completion === "partial" &&
-                item.retryable &&
-                item.error_code !== "staging_expired" &&
-                item.results.some((result) => result.state === "failed" && result.retryable) && (
-                  <Button size="sm" variant="outline" onClick={() => void retry()}>
-                    {t("inbox.retryFailedFiles")}
-                  </Button>
-                )}
+              {retryScope === "files" && (
+                <Button size="sm" variant="outline" onClick={() => void retry()}>
+                  {t("inbox.retryFailedFiles")}
+                </Button>
+              )}
             </CardContent>
           </Card>
         )}
-        {item.state === "failed" && item.retryable && item.error_code !== "staging_expired" && (
-          <Button variant="outline" onClick={() => void retry()}>
-            {t("inbox.retry")}
-          </Button>
-        )}
+        {item.state === "failed" &&
+          item.retryable &&
+          item.error_code !== "staging_expired" &&
+          !item.error_code && (
+            <div className="px-5 pb-5">
+              <Button variant="outline" size="xs" onClick={() => void retry()}>
+                <RefreshCw className="h-4 w-4" aria-hidden />
+                {t("inbox.retry")}
+              </Button>
+            </div>
+          )}
       </div>
       <ConfirmModal
         open={confirmDelete}

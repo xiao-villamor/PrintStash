@@ -71,21 +71,15 @@ class TestMoonrakerClientHTTP:
             assert "/printer/objects/query?" in url
             assert "print_stats=" in url
             assert calls[1][0][1].endswith("/server/spoolman/spool_id")
-            assert result == {
-                "result": {
-                    "status": {
-                        "material_slots": [
-                            {
-                                "slot_key": "tool0",
-                                "label": "Moonraker active spool",
-                                "tool_key": "tool0",
-                                "state": "unknown",
-                                "external_spool_id": None,
-                            }
-                        ]
-                    }
+            assert result["result"]["status"]["material_slots"] == [
+                {
+                    "slot_key": "tool0",
+                    "label": "Moonraker active spool",
+                    "tool_key": "tool0",
+                    "state": "unknown",
+                    "external_spool_id": None,
                 }
-            }
+            ]
 
     def test_list_gcode_files_uses_gcodes_root(self):
         client = MoonrakerClient("http://printer.local:7125")
@@ -158,19 +152,6 @@ class TestMoonrakerClientHTTP:
                 mock_get_client.return_value.request = AsyncMock(return_value=mock_resp)
                 result = asyncio.run(getattr(client, method)())
                 assert result == {"result": "ok"}
-
-    def test_api_key_sent_in_headers(self):
-        client = MoonrakerClient("http://printer.local:7125", api_key="secret123")
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"result": {}}
-
-        with patch("app.modules.printing.moonraker.get_http_client") as mock_get_client:
-            mock_get_client.return_value.request = AsyncMock(return_value=mock_resp)
-            asyncio.run(client.info())
-            call_kwargs = mock_get_client.return_value.request.call_args
-            headers = call_kwargs[1].get("headers", {})
-            assert headers.get("X-Api-Key") == "secret123"
 
     def test_request_transport_error_wraps_httpx_error(self):
         client = MoonrakerClient("http://printer.local:7125")
@@ -288,25 +269,20 @@ class TestMoonrakerClientHTTP:
             call_args = mock_get_client.return_value.request.call_args
             assert call_args[0][1].endswith("/printer/emergency_stop")
 
-    def test_get_print_history_returns_jobs_list(self):
-        client = MoonrakerClient("http://printer.local:7125")
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"result": {"jobs": [{"filename": "a.gcode"}]}}
-
-        with patch("app.modules.printing.moonraker.get_http_client") as mock_get_client:
-            mock_get_client.return_value.request = AsyncMock(return_value=mock_resp)
-            result = asyncio.run(client.get_print_history(limit=5))
-            assert result == [{"filename": "a.gcode"}]
-            call_args = mock_get_client.return_value.request.call_args
-            assert call_args[1]["params"] == {"limit": 5}
-
     def test_ws_url_falls_back_for_unknown_scheme(self):
         client = MoonrakerClient("printer.local:7125")
         assert client._ws_url() == "printer.local:7125/websocket"
 
 
 class TestMoonrakerWS:
+    @pytest.fixture(autouse=True)
+    def without_http(self):
+        """A printer whose optional components are missing still streams status."""
+        missing = AsyncMock(return_value=httpx.Response(404, text="not found"))
+        with patch("app.modules.printing.moonraker.get_http_client") as http:
+            http.return_value.request = missing
+            yield
+
     def _make_ws_messages(self, *payloads):
         """Yield raw WS message generators that feed to a mock WS."""
         for payload in payloads:
@@ -393,7 +369,7 @@ class TestMoonrakerWS:
             task.cancel()
             try:
                 await task
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except asyncio.CancelledError, asyncio.TimeoutError:
                 pass
 
         assert len(received) >= 1
@@ -541,7 +517,7 @@ class TestMoonrakerWS:
             except asyncio.CancelledError:
                 pass
 
-        assert received == [{"print_stats": {"state": "printing"}}]
+        assert [status["print_stats"] for status in received] == [{"state": "printing"}]
 
     @pytest.mark.asyncio
     async def test_subscribe_pings_on_recv_timeout(self):

@@ -14,15 +14,19 @@ from sqlmodel import Session, select
 from app.core.time import utcnow
 from app.db.models import (
     ExternalLibrary,
+    ExternalLibraryCheckpoint,
     ExternalLibraryTombstone,
     File,
     JobKind,
     JobState,
     LibrarySourceKind,
 )
-from app.modules.library import trash
+from app.db.scopes import live
+from app.modules.library import source_tombstones, trash
 from app.modules.sources import external_library
+from app.modules.sources.external_library import remote_scan, remote_slice
 from app.modules.sources.library_source import SourceContent, SourceEntry, SourcePage
+from app.modules.sources.library_source import timestamp as source_timestamp
 from app.modules.sources.remote_discovery import progress_reporter
 from app.modules.work.jobs import jobs
 from app.schemas.jobs import JobStage
@@ -84,7 +88,7 @@ class TestRemoteScanSafety:
     ):
         import asyncio
 
-        from app.db.models import ExternalLibraryCheckpoint, ExternalLibraryScanStatus
+        from app.db.models import ExternalLibraryScanStatus
 
         library = make_external_library("", source_kind=LibrarySourceKind.S3)
         existing = _indexed(db_session, library, "models/retained.gcode")
@@ -93,9 +97,7 @@ class TestRemoteScanSafety:
             def list_page(self, *_args, **_kwargs):
                 raise asyncio.CancelledError()
 
-        monkeypatch.setattr(
-            external_library, "source_for_library", lambda _lib: Source()
-        )
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: Source())
         with pytest.raises(asyncio.CancelledError):
             external_library.scan_remote_library(library.id)
         db_session.refresh(existing)
@@ -108,13 +110,13 @@ class TestRemoteScanSafety:
             )
         ).one()
         assert checkpoint.complete is False
-        assert external_library._REMOTE_SCAN_LOCK.acquire(blocking=False)
-        external_library._REMOTE_SCAN_LOCK.release()
+        assert remote_scan.REMOTE_SCAN_LOCK.acquire(blocking=False)
+        remote_scan.REMOTE_SCAN_LOCK.release()
 
     def test_completed_scan_keeps_seen_keys_out_of_json(
         self, db_session, monkeypatch, make_external_library
     ):
-        from app.db.models import ExternalLibraryCheckpoint, ExternalLibraryObservation
+        from app.db.models import ExternalLibraryObservation
 
         library = make_external_library(
             "", source_kind=LibrarySourceKind.S3, source_prefix="models"
@@ -124,7 +126,7 @@ class TestRemoteScanSafety:
         source = _Source(
             SourcePage((SourceEntry(key, path.stat().st_size),), None, True, 1), path
         )
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
         result = external_library.scan_remote_library(library.id)
         assert result.get("error") is None, result
         checkpoint = db_session.exec(
@@ -170,7 +172,7 @@ class TestRemoteScanSafety:
             version_id="changed-version" if marker == "version" else None,
         )
         source = _Source(SourcePage((entry,), None, True, metadata_ops=1), source_path)
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -179,9 +181,7 @@ class TestRemoteScanSafety:
         assert result["updated"] == 1, result
         assert existing.sha256 == hashlib.sha256(after).hexdigest()
         assert source.materialize_count == 1
-        assert existing.source_mtime == external_library.source_timestamp(
-            entry.modified_at
-        )
+        assert existing.source_mtime == source_timestamp(entry.modified_at)
         assert existing.source_etag == entry.etag
         assert existing.source_version_id == entry.version_id
 
@@ -213,7 +213,7 @@ class TestRemoteScanSafety:
             else None,
         )
         source = _Source(SourcePage((entry,), None, True, metadata_ops=1), path)
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         first = external_library.scan_remote_library(library.id)
         second = external_library.scan_remote_library(library.id)
@@ -227,7 +227,7 @@ class TestRemoteScanSafety:
             select(File).where(File.external_library_id == library.id)
         ).one()
         assert row.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
-        assert row.source_mtime == external_library.source_timestamp(entry.modified_at)
+        assert row.source_mtime == source_timestamp(entry.modified_at)
         assert row.source_etag == entry.etag
         assert row.source_version_id == entry.version_id
 
@@ -255,7 +255,7 @@ class TestRemoteScanSafety:
         source = ObservedSource(
             SourcePage((listing,), None, True, metadata_ops=1), path
         )
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -288,14 +288,14 @@ class TestRemoteScanSafety:
         self, db_session: Session
     ) -> None:
         library = _remote_library(db_session, "remote-coalesced")
-        assert external_library._REMOTE_SCAN_LOCK.acquire(blocking=False)  # noqa: SLF001
+        assert remote_scan.REMOTE_SCAN_LOCK.acquire(blocking=False)
         try:
             assert external_library.scan_remote_library(library.id) == {
                 "coalesced": True,
                 "reason": "remote_scan_busy",
             }
         finally:
-            external_library._REMOTE_SCAN_LOCK.release()  # noqa: SLF001
+            remote_scan.REMOTE_SCAN_LOCK.release()
 
     def test_wall_clock_slice_stops_between_objects_without_provider_backoff(
         self,
@@ -312,8 +312,8 @@ class TestRemoteScanSafety:
             )
         )
         ticks = iter((0.0, 0.0, 901.0))
-        monkeypatch.setattr(external_library, "monotonic", lambda: next(ticks))
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_slice, "monotonic", lambda: next(ticks))
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -321,8 +321,8 @@ class TestRemoteScanSafety:
         assert result["error"] == "remote_scan_slice_deadline"
         assert library.last_scan_status == "partial"
         checkpoint = db_session.exec(
-            select(external_library.ExternalLibraryCheckpoint).where(
-                external_library.ExternalLibraryCheckpoint.library_id == library.id
+            select(ExternalLibraryCheckpoint).where(
+                ExternalLibraryCheckpoint.library_id == library.id
             )
         ).one()
         assert checkpoint.backoff_until is None
@@ -339,7 +339,7 @@ class TestRemoteScanSafety:
                 raise RuntimeError("provider unavailable")
 
         monkeypatch.setattr(
-            external_library, "source_for_library", lambda _lib: FailingSource()
+            remote_scan, "source_for_library", lambda _lib: FailingSource()
         )
 
         build_job(
@@ -353,8 +353,8 @@ class TestRemoteScanSafety:
         )
 
         checkpoint = db_session.exec(
-            select(external_library.ExternalLibraryCheckpoint).where(
-                external_library.ExternalLibraryCheckpoint.library_id == library.id
+            select(ExternalLibraryCheckpoint).where(
+                ExternalLibraryCheckpoint.library_id == library.id
             )
         ).one()
         assert result["error"] == "provider unavailable"
@@ -380,8 +380,8 @@ class TestRemoteScanSafety:
                 metadata_ops=1,
             )
         )
-        monkeypatch.setattr(external_library, "_REMOTE_SLICE_MAX_BYTES", 10)
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_slice, "SLICE_MAX_BYTES", 10)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -405,7 +405,7 @@ class TestRemoteScanSafety:
             ),
             path,
         )
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -423,7 +423,7 @@ class TestRemoteScanSafety:
     ) -> None:
         library = _remote_library(db_session, "remote-completed-job")
         source = _Source(SourcePage((), None, True, metadata_ops=2))
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         build_job(
             db_session,
@@ -465,7 +465,7 @@ class TestRemoteScanSafety:
                 return getattr(self.inner, name)
 
         monkeypatch.setattr(
-            external_library,
+            remote_scan,
             "source_for_library",
             lambda _lib: _Reporting(SourcePage((), None, True, metadata_ops=1)),
         )
@@ -494,7 +494,7 @@ class TestRemoteScanSafety:
     ) -> None:
         library = _remote_library(db_session, "remote-nothing-found")
         source = _Source(SourcePage((), None, True, metadata_ops=1))
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -512,7 +512,7 @@ class TestRemoteScanSafety:
                 (SourceEntry("models/readme.txt", 10),), None, True, metadata_ops=1
             )
         )
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -534,7 +534,7 @@ class TestRemoteScanSafety:
             ),
             path,
         )
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -556,7 +556,7 @@ class TestRemoteScanSafety:
                 metadata_ops=1,
             )
         )
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -572,13 +572,83 @@ class TestRemoteScanSafety:
         library = _remote_library(db_session, "remote-empty")
         existing = _indexed(db_session, library, "models/precious.gcode")
         source = _Source(SourcePage((), None, True, metadata_ops=1))
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
         db_session.refresh(existing)
-        assert result["error"] == "remote_mass_removal_blocked"
+        assert result["error"] == "mass_removal_blocked"
         assert existing.deleted_at is None
+
+    def test_a_blocked_remote_scan_proposes_its_removals(
+        self,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        library = _remote_library(db_session, "remote-proposal")
+        _indexed(db_session, library, "models/precious.gcode")
+        source = _Source(SourcePage((), None, True, metadata_ops=1))
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
+
+        result = external_library.scan_remote_library(library.id)
+
+        db_session.refresh(library)
+        assert library.pending_removal_count == 1
+        assert result["missing_sample"] == ["models/precious.gcode"]
+
+    def test_an_approved_removal_unblocks_a_remote_source(
+        self,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        library = _remote_library(db_session, "remote-approved")
+        existing = _indexed(db_session, library, "models/precious.gcode")
+        library.pending_removal_count = 1
+        library.approved_removal_count = 1
+        db_session.add(library)
+        db_session.commit()
+        source = _Source(SourcePage((), None, True, metadata_ops=1))
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
+
+        result = external_library.scan_remote_library(library.id)
+
+        db_session.refresh(existing)
+        db_session.refresh(library)
+        assert result["removed"] == 1
+        assert existing.deleted_at is not None
+        assert (library.pending_removal_count, library.approved_removal_count) == (
+            None,
+            None,
+        )
+
+    def test_a_moved_remote_key_keeps_its_file(
+        self,
+        db_session: Session,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        library = _remote_library(db_session, "remote-move")
+        path = FIXTURES_DIR / "sample.gcode"
+        existing = _indexed(db_session, library, "models/old/sample.gcode")
+        existing.sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+        existing.size_bytes = path.stat().st_size
+        db_session.add(existing)
+        db_session.commit()
+        key = "models/new/sample.gcode"
+        source = _Source(
+            SourcePage(
+                (SourceEntry(key, path.stat().st_size),), None, True, metadata_ops=1
+            ),
+            path,
+        )
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
+
+        result = external_library.scan_remote_library(library.id)
+
+        live_rows = db_session.exec(
+            select(File).where(File.external_library_id == library.id, live(File))
+        ).all()
+        assert (result["moved"], result["added"], result["removed"]) == (1, 0, 0)
+        assert [(row.id, row.source_key) for row in live_rows] == [(existing.id, key)]
 
     def test_tombstone_suppresses_reimport_until_explicitly_cleared(
         self,
@@ -596,7 +666,7 @@ class TestRemoteScanSafety:
         source = _Source(
             SourcePage((SourceEntry(key, 12),), None, True, metadata_ops=1)
         )
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -640,7 +710,7 @@ class TestRemoteScanSafety:
             ),
             source_path,
         )
-        monkeypatch.setattr(external_library, "source_for_library", lambda _lib: source)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: source)
 
         result = external_library.scan_remote_library(library.id)
 
@@ -659,7 +729,9 @@ class TestRemoteScanSafety:
         existing = _indexed(db_session, library, key)
         existing.deleted_at = utcnow()
         db_session.add(existing)
-        trash.record_source_tombstone(db_session, existing, "revision_trashed")
+        source_tombstones.record_source_tombstones(
+            db_session, [existing], "revision_trashed"
+        )
         db_session.commit()
 
         trash.restore_resource(db_session, existing)
@@ -701,10 +773,8 @@ class TestRemoteContentSlice:
                 assert cursor == "one"
                 return SourcePage(entries[1:], None, True, 0, entry_cursors=("two",))
 
-        monkeypatch.setattr(
-            external_library, "source_for_library", lambda _lib: Source()
-        )
-        monkeypatch.setattr(external_library, "_REMOTE_SLICE_MAX_BYTES", 10)
+        monkeypatch.setattr(remote_scan, "source_for_library", lambda _lib: Source())
+        monkeypatch.setattr(remote_slice, "SLICE_MAX_BYTES", 10)
         first = external_library.scan_remote_library(library.id)
         second = external_library.scan_remote_library(library.id)
         assert first.get("error") is None, first

@@ -38,7 +38,7 @@ MeshFingerprintPublication = (
 
 
 class MeshDerivatives(Protocol):
-    def extraction_options(self, sessions: SessionFactory) -> MeshExtractionOptions: ...
+    def extraction_options(self, session: Session) -> MeshExtractionOptions: ...
 
     def publish_mesh_fingerprint_continuation(
         self, session: Session, file: File, result: FingerprintResult
@@ -64,8 +64,8 @@ def bind_derivatives(provider: MeshDerivatives | None) -> None:
     _derivatives = provider
 
 
-def extraction_options(sessions: SessionFactory) -> MeshExtractionOptions:
-    return _derivatives.extraction_options(sessions) if _derivatives else {}
+def extraction_options(session: Session) -> MeshExtractionOptions:
+    return _derivatives.extraction_options(session) if _derivatives else {}
 
 
 def after_commit(

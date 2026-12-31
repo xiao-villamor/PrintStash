@@ -5,13 +5,14 @@ from datetime import datetime, timedelta
 from importlib.util import find_spec
 from pathlib import Path
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import func, text
+from fastapi import APIRouter, Depends, Request
+from printstash_core.printers import ProviderRegistry
+from sqlalchemy import func
 from sqlalchemy.engine.url import make_url
-from sqlmodel import select
+from sqlmodel import col, select
 
 from app.core.config import settings
-from app.core.security import require_superuser
+from app.core.security import allow_mcp_administration, require_superuser
 from app.core.time import ensure_utc, utcnow
 from app.db.models import (
     ArtifactUploadSession,
@@ -29,6 +30,7 @@ from app.db.models import (
 )
 from app.db.scopes import live
 from app.db.session import get_session_factory
+from app.db.setup_state import spoolman_enabled
 from app.modules.administration.release_check import get_release_status
 from app.modules.printing.printer_provider import provider_diagnostic_summary
 from app.modules.storage.materializer_runtime import cache_health
@@ -44,10 +46,24 @@ def _runtime_capabilities() -> dict[str, bool | str]:
         "restart": bool(settings.restart_enabled),
         "browser": find_spec("patchright") is not None,
         "step": find_spec("cascadio") is not None,
+        "canonical_3mf": _canonical_3mf_available(),
+        "project_conversion": _project_conversion_available(),
         "thumbnails": all(
             find_spec(module) is not None for module in ("numpy", "PIL", "trimesh")
         ),
     }
+
+
+def _canonical_3mf_available() -> bool:
+    from app.modules.media import canonical_3mf
+
+    return canonical_3mf.available()
+
+
+def _project_conversion_available() -> bool:
+    from app.modules.media import project_conversion
+
+    return project_conversion.available()
 
 
 def _mark_degraded(out: dict) -> None:
@@ -58,12 +74,12 @@ def _database_probe() -> dict:
     try:
         url = make_url(settings.db_url)
         with get_session_factory().session() as session:
-            session.exec(text("SELECT 1"))
+            session.exec(select(1))
             counts = {
-                "models": session.exec(select(func.count(Model.id))).one(),
-                "files": session.exec(select(func.count(File.id))).one(),
-                "printers": session.exec(select(func.count(Printer.id))).one(),
-                "print_jobs": session.exec(select(func.count(PrintJob.id))).one(),
+                "models": session.exec(select(func.count(col(Model.id)))).one(),
+                "files": session.exec(select(func.count(col(File.id)))).one(),
+                "printers": session.exec(select(func.count(col(Printer.id)))).one(),
+                "print_jobs": session.exec(select(func.count(col(PrintJob.id)))).one(),
             }
         return {
             "ok": True,
@@ -91,13 +107,13 @@ def _artifact_uploads_probe() -> dict:
         )
         with get_session_factory().session() as session:
             stuck = session.exec(
-                select(func.count(ArtifactUploadSession.id)).where(
-                    ArtifactUploadSession.state.in_(active_states),
+                select(func.count(col(ArtifactUploadSession.id))).where(
+                    col(ArtifactUploadSession.state).in_(active_states),
                     ArtifactUploadSession.updated_at <= stale_before,
                 )
             ).one()
             cleanup_failures = session.exec(
-                select(func.count(ArtifactUploadSession.id)).where(
+                select(func.count(col(ArtifactUploadSession.id))).where(
                     ArtifactUploadSession.state == ArtifactUploadState.FAILED,
                     ArtifactUploadSession.error_code
                     == "artifact_upload_cleanup_unproven",
@@ -159,6 +175,7 @@ def _storage_probe() -> dict:
         backend = get_backend()
         result = backend.health_probe()
         result["delivery"] = backend.delivery_diagnostics()
+        result["write_state"] = backend.write_state().value
         result["provider"] = settings.storage_provider or backend.backend_name
         result["tier"] = backend.capabilities.tier.value
         result["warnings"] = list(backend.capabilities.warnings)
@@ -184,15 +201,20 @@ def _capacity_probe() -> dict:
         with get_session_factory().session() as session:
             latest = session.exec(
                 select(StorageInventorySample)
-                .order_by(StorageInventorySample.sampled_at.desc())  # type: ignore[attr-defined]
+                .order_by(
+                    col(StorageInventorySample.sampled_at).desc(),
+                    col(StorageInventorySample.id).desc(),
+                )
                 .limit(1)
             ).first()
             active = int(
-                session.exec(select(func.count(CapacityReservation.operation_id))).one()
+                session.exec(
+                    select(func.count(col(CapacityReservation.operation_id)))
+                ).one()
             )
             recent_denials = int(
                 session.exec(
-                    select(func.count(CapacityAdmissionEvent.id)).where(
+                    select(func.count(col(CapacityAdmissionEvent.id))).where(
                         CapacityAdmissionEvent.occurred_at
                         >= utcnow() - timedelta(days=1)
                     )
@@ -247,18 +269,16 @@ def _capacity_probe() -> dict:
         return {"ok": False, "error": exc.__class__.__name__}
 
 
-def _provider_probe() -> dict:
+def _provider_probe(registry: ProviderRegistry | None = None) -> dict:
     providers = [
-        provider_diagnostic_summary(PrinterProvider.MOONRAKER),
-        provider_diagnostic_summary(PrinterProvider.BAMBU_LAN),
-        provider_diagnostic_summary(PrinterProvider.PRUSALINK),
-        provider_diagnostic_summary(PrinterProvider.ELEGOO_CENTAURI),
-        provider_diagnostic_summary(PrinterProvider.OCTOPRINT),
+        provider_diagnostic_summary(provider, registry=registry)
+        for provider in PrinterProvider
+        if registry is None or provider.value in registry.providers
     ]
     try:
         with get_session_factory().session() as session:
             rows = session.exec(
-                select(Printer.provider, Printer.status).where(live(Printer))
+                select(col(Printer.provider), col(Printer.status)).where(live(Printer))
             ).all()
         provider_counts: dict[str, int] = {}
         status_counts: dict[str, int] = {}
@@ -309,7 +329,9 @@ def _fleet_scheduler_probe() -> dict:
     try:
         with get_session_factory().session() as session:
             rows = session.exec(
-                select(PrintJob.state, func.count(PrintJob.id)).group_by(PrintJob.state)
+                select(col(PrintJob.state), func.count(col(PrintJob.id))).group_by(
+                    PrintJob.state
+                )
             ).all()
         counts = {state.value: count for state, count in rows}
         for state in PrintJobState:
@@ -363,7 +385,7 @@ def _spoolman_probe() -> dict:
         from app.modules.administration import runtime_config
 
         with get_session_factory().session() as session:
-            if not runtime_config.spoolman_enabled(session):
+            if not spoolman_enabled(session):
                 return {"ok": True, "enabled": False}
             config = runtime_config.spoolman_config(session)
         base_url = config.get("base_url")
@@ -382,7 +404,7 @@ def _spoolman_probe() -> dict:
             )
             reachable = 200 <= resp.status_code < 300
             version = resp.json().get("version") if reachable else None
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             return {
                 "ok": True,
                 "enabled": True,
@@ -411,8 +433,9 @@ def _spoolman_probe() -> dict:
         "self-hosted release verification."
     ),
 )
-def health_details() -> dict:
+def health_details(request: Request) -> dict:
     from app.modules.administration.vault_audit_policy import health as audit_health
+    from app.modules.analytics.health import projection_health
     from app.modules.storage.migration_progress import health as migration_health
 
     try:
@@ -425,6 +448,11 @@ def health_details() -> dict:
             migrations = migration_health(session)
     except Exception:
         migrations = {"ok": False, "error": "migration_health_unavailable"}
+    try:
+        with get_session_factory().scoped_session() as session:
+            analytics = projection_health(session)
+    except Exception:
+        analytics = {"ok": False, "available": False, "reason": "probe_failed"}
     out = {
         "status": "ok",
         "name": settings.app_name,
@@ -439,12 +467,15 @@ def health_details() -> dict:
     components = {
         "vault_audits": audits,
         "vault_migration": migrations,
+        "analytics": analytics,
         "database": _database_probe(),
         "storage": _storage_probe(),
         "capacity": _capacity_probe(),
         "artifact_cache": cache_health(),
         "backup": _backup_probe(),
-        "printer_providers": _provider_probe(),
+        "printer_providers": _provider_probe(
+            request.app.state.printer_provider_registry
+        ),
         "jobs": _jobs_probe(),
         "artifact_uploads": _artifact_uploads_probe(),
         "fleet_scheduler": _fleet_scheduler_probe(),
@@ -481,5 +512,6 @@ def health() -> dict:
     dependencies=[Depends(require_superuser)],
     summary="Check for a newer PrintStash release",
 )
+@allow_mcp_administration
 async def latest_release(refresh: bool = False) -> dict:
     return await get_release_status(settings.app_version, force=refresh)

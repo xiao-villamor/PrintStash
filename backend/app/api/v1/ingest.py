@@ -15,8 +15,7 @@ from an async handler while passing its Session across execution boundaries.
 
 from __future__ import annotations
 
-import hashlib
-import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -25,30 +24,35 @@ from fastapi import (
     Depends,
     Form,
     HTTPException,
+    Request,
     UploadFile,
     status,
 )
 from fastapi import (
     File as UploadFileParam,
 )
-from printstash_core.files import slugify
-from sqlmodel import Session, select
+from sqlmodel import Session
 
-from app.api.command_actor import CommandActor, command_session, require_command_writer
+from app.api.command_actor import (
+    CommandActor,
+    command_session,
+    require_command_writer,
+    upload_ticket_actor,
+)
 from app.api.command_execution import bounded_command
+from app.api.upload_intake import accept_staged as _accept_staged
+from app.api.upload_intake import stage_upload as _stage_upload
+from app.api.v1.ingest_target import require_ingest_target
 from app.core.config import settings
 from app.core.errors import OperationError
 from app.core.logging import get_logger
+from app.core.security import ApiKeyOperation, allow_scoped_api_key, get_token_payload
 from app.db.models import (
     SUFFIX_TO_FILE_TYPE,
-    Collection,
-    CollectionRole,
     FileRevisionStatus,
     IngestRequestKind,
-    User,
 )
-from app.db.scopes import live
-from app.modules.identity import rbac
+from app.modules.identity import mcp_upload
 from app.modules.ingestion import (
     archive_formats,
     importer,
@@ -57,7 +61,7 @@ from app.modules.ingestion import (
     staging_leases,
 )
 from app.modules.ingestion import background as ingest_background
-from app.modules.storage import storage
+from app.modules.library import design_versions
 from app.modules.work import service as work_service
 from app.schemas.ingest import (
     ArchiveSelectRequest,
@@ -72,125 +76,54 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
 
-def _collection_path_for(raw_path: str) -> str:
-    segments = [slugify(s.strip()) for s in raw_path.split("/") if s.strip()]
-    return "/".join(segments)
+@dataclass(frozen=True)
+class ModelUploadActor:
+    actor: CommandActor
+    collection_id: int | None = None
 
 
-def _require_ingest_collection(
-    session: Session,
-    user: User,
-    collection: str | None,
-) -> None:
-    if not collection or not collection.strip():
-        if not user.is_superuser:
-            raise HTTPException(status_code=403, detail="collection_required")
-        return
-    collection_path = _collection_path_for(collection)
-    row = session.exec(
-        select(Collection).where(Collection.path == collection_path, live(Collection))
-    ).first()
-    if row is None:
-        if not user.is_superuser:
-            raise HTTPException(
-                status_code=403,
-                detail="collection_permission_denied",
-            )
-        return
-    rbac.require_collection_role(session, user, row.id, CollectionRole.EDIT)
-
-
-def _validate_target_library(session: Session, library_id: int | None) -> None:
-    """Reject a write-back target unless mirroring is on and the library exists."""
-    if library_id is None:
-        return
-    from app.db.models import ExternalLibrary
-    from app.modules.administration.runtime_config import external_libraries_enabled
-
-    if not external_libraries_enabled(session):
-        raise HTTPException(status_code=400, detail="external_libraries_disabled")
-    library = session.get(ExternalLibrary, library_id)
-    if library is None or not library.enabled:
-        raise HTTPException(status_code=400, detail="library_not_found")
-
-
-def _stage_upload(upload: UploadFile, suffix: str) -> tuple[Path, int, str]:
-    """Stream an UploadFile into the staging dir; reject if it exceeds the limit."""
-    staged = settings.incoming_dir / f"{uuid.uuid4().hex}{suffix}"
-    digest = hashlib.sha256()
-    from app.db.session import get_session_factory
-    from app.modules.storage.capacity import CapacityManager, CapacityResource
-
-    declared_size = getattr(upload, "size", None)
-    estimate = declared_size if declared_size is not None else settings.max_upload_bytes
-    try:
-        with CapacityManager(get_session_factory()).hold(
-            f"upload:{staged.name}",
-            [CapacityResource.for_path(staged.parent, estimate, role="upload staging")],
-            transient=True,
-        ):
-            size = storage.stream_to_path(
-                upload.file,
-                staged,
-                max_bytes=settings.max_upload_bytes,
-                digest=digest,
-            )
-    except storage.UploadTooLarge as exc:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="upload_too_large",
-        ) from exc
-    return staged, size, digest.hexdigest()
-
-
-def _accept_staged(
-    session: Session,
-    *,
-    kind: IngestRequestKind,
-    user: User,
-    staged: Path,
-    size: int,
-    sha256: str,
-    **columns,
-) -> JobAccepted:
-    """Record the request, its Job and its lease together; then dispatch.
-
-    Capacity is checked by the lease before anything is recorded. A request
-    that cannot be recorded leaves no staged bytes behind.
-    """
-    assert user.id is not None
-    try:
-        request = requests.create(session, kind=kind, owner_user_id=user.id, **columns)
-        staging_leases.create_job_lease(
-            session,
-            job_id=request.job_id,
-            owner_user_id=user.id,
-            path=staged,
-            size_bytes=size,
-            sha256=sha256,
-        )
-        # Read before the commit expires the row: afterwards it is a second
-        # transaction.
-        job_id = request.job_id
-        session.commit()
-    except staging_leases.StagingCapacityExceeded as exc:
-        session.rollback()
-        staged.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=507, detail="staging_capacity_exceeded"
-        ) from exc
-    except Exception:
-        session.rollback()
-        staged.unlink(missing_ok=True)
-        raise
-    work_service.dispatch(job_id, requests.DEFINITIONS[kind])
-    return JobAccepted(job_id=job_id)
+def authorize_model_upload(
+    request: Request,
+    payload: dict | None = Depends(get_token_payload),
+) -> ModelUploadActor:
+    credential = request.headers.get(mcp_upload.UPLOAD_TICKET_HEADER)
+    if credential is None:
+        return ModelUploadActor(require_command_writer(payload))
+    resource = settings.mcp_public_url
+    grant = mcp_upload.verify_upload_ticket(credential, resource) if resource else None
+    if grant is None:
+        raise HTTPException(status_code=401, detail="invalid_mcp_upload_ticket")
+    return ModelUploadActor(upload_ticket_actor(grant), grant.collection_id)
 
 
 def _resolve_name(model_name: Optional[str], original_filename: str) -> str:
     """Return a non-empty display name, falling back to the file stem."""
     stem = Path(original_filename).stem
     return (model_name or stem).strip() or stem
+
+
+def _sliced_design_version(
+    session: Session, resolution: orca.SourceResolution, source_hash: str | None
+) -> int:
+    """The Design Version sliced G-code belongs to, proven or refused.
+
+    A verified source digest names its version exactly. Without one, the
+    source filename must occur in a single version: two versions with the same
+    filename are never told apart by guessing, and neither is the active one
+    nor the newest assumed.
+    """
+    assert resolution.model is not None
+    if source_hash:
+        owner = design_versions.source_owner(session, source_hash.lower())
+        if owner is None or owner[0] != resolution.model.id:
+            raise HTTPException(status_code=422, detail="orca_source_identity_conflict")
+        if owner[1] is not None:
+            return owner[1]
+    if len(resolution.design_version_ids) > 1:
+        raise HTTPException(status_code=409, detail="orca_source_version_ambiguous")
+    if not resolution.design_version_ids:
+        raise HTTPException(status_code=404, detail="orca_source_not_found")
+    return resolution.design_version_ids[0]
 
 
 def _orca_suffix(original_filename: str) -> str:
@@ -282,10 +215,9 @@ def ingest_orca(
             resolution = orca.resolve_source_model(session, current_user, context)
             if resolution.status == "matched":
                 assert resolution.model is not None
-                if source_hash and source_hash.lower() != resolution.model.hash.lower():
-                    raise HTTPException(
-                        status_code=422, detail="orca_source_identity_conflict"
-                    )
+                design_version_id = _sliced_design_version(
+                    session, resolution, source_hash
+                )
                 resolved_source_hash = resolution.model.hash
                 attached_to_source = True
             elif (
@@ -307,6 +239,8 @@ def ingest_orca(
                     status_code=422, detail="orca_source_identity_conflict"
                 )
             selection = {"native_context": orca.stored_context(context)}
+            if attached_to_source:
+                selection["design_version_id"] = design_version_id
             if submission_id is not None:
                 assert current_user.id is not None
                 try:
@@ -331,8 +265,9 @@ def ingest_orca(
                 "is_recommended": is_recommended,
             }
         )
-        _require_ingest_collection(session, current_user, collection)
-        _validate_target_library(session, target_library_id)
+        require_ingest_target(
+            session, current_user, collection, target_library_id=target_library_id
+        )
 
         staged, staged_size, staged_hash = _stage_upload(file, suffix)
         return _accept_staged(
@@ -366,6 +301,7 @@ def ingest_orca(
     ),
 )
 @bounded_command
+@allow_scoped_api_key(ApiKeyOperation.UPLOAD)
 def ingest_model(
     file: UploadFile = UploadFileParam(
         ...,
@@ -382,9 +318,9 @@ def ingest_model(
         None,
         description="Write the blob into this external (NAS) library instead of vault",
     ),
-    actor: CommandActor = Depends(require_command_writer),
+    authorization: ModelUploadActor = Depends(authorize_model_upload),
 ) -> JobAccepted:
-    with command_session(actor) as (session, current_user):
+    with command_session(authorization.actor) as (session, current_user):
         if not file.filename:
             raise HTTPException(status_code=400, detail="filename_required")
 
@@ -392,8 +328,13 @@ def ingest_model(
         suffix = Path(original_filename).suffix.lower()
         if suffix not in ingest_background.SOURCE_SUFFIXES:
             raise HTTPException(status_code=400, detail="unsupported_file_type")
-        _require_ingest_collection(session, current_user, collection)
-        _validate_target_library(session, target_library_id)
+        require_ingest_target(
+            session,
+            current_user,
+            collection,
+            target_library_id=target_library_id,
+            expected_collection_id=authorization.collection_id,
+        )
 
         staged, staged_size, staged_hash = _stage_upload(file, suffix)
         return _accept_staged(
@@ -436,7 +377,7 @@ def ingest_url(
             importer.validate_public_url(req.url.strip())
         except importer.ImportError_ as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        _require_ingest_collection(session, current_user, req.collection)
+        require_ingest_target(session, current_user, req.collection)
 
         assert current_user.id is not None
         request = requests.create(
@@ -524,7 +465,7 @@ def select_archive_entries(
         )
         if not req.names and not req.entry_ids:
             raise HTTPException(status_code=400, detail="no_entries_selected")
-        _require_ingest_collection(session, current_user, req.collection)
+        require_ingest_target(session, current_user, req.collection)
         entries = list(manifest.get("entries", []))
         selected_names = list(req.names)
         if req.entry_ids:
@@ -557,6 +498,16 @@ def select_archive_entries(
             selection={
                 "names": chosen,
                 "archive_name": manifest.get("archive_name"),
+                # A manifest reviewed before nested archives opened only the
+                # uploaded archive and recorded neither field.
+                "archive_layers": manifest["archive_layers"]
+                if "archive_layers" in manifest
+                else 1,
+                "archive_folders": [
+                    archive["path"] for archive in manifest["expanded_archives"]
+                ]
+                if "expanded_archives" in manifest
+                else [],
                 **(
                     {"intake": req.intake.model_dump()}
                     if req.intake is not None
@@ -611,7 +562,7 @@ def select_model_files(
         chosen = [f for f in manifest.get("files", []) if f.get("file_id") in wanted]
         if not chosen:
             raise HTTPException(status_code=400, detail="no_files_selected")
-        _require_ingest_collection(session, current_user, req.collection)
+        require_ingest_target(session, current_user, req.collection)
 
         assert current_user.id is not None
         request = requests.create(
@@ -671,7 +622,7 @@ def select_collection_members(
             if req.collection
             else str(manifest.get("target_collection") or "")
         )
-        _require_ingest_collection(session, current_user, req.collection)
+        require_ingest_target(session, current_user, req.collection)
 
         assert current_user.id is not None
         request = requests.create(

@@ -32,6 +32,8 @@ test.describe("instrumented startup resources", () => {
       ]);
     await page.addInitScript((user) => {
       localStorage.setItem("printstash.user", user);
+      const { id }: { id: number } = JSON.parse(user);
+      localStorage.setItem(`printstash.startup-page.${id}`, "/");
       localStorage.setItem("printstash.locale", "en");
       const state = { commits: 0, blobBytes: 0, blobUrls: 0 };
       window.__startupResources = state;
@@ -115,18 +117,21 @@ test.describe("instrumented startup resources", () => {
     });
     await page.locator("main article img").evaluateAll(async (images) => {
       await Promise.all(
-        images
-          .filter(
-            (image) =>
-              image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0,
-          )
-          .map((image) => (image instanceof HTMLImageElement ? image.decode() : undefined)),
+        images.flatMap((image) =>
+          image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0
+            ? [image.decode()]
+            : [],
+        ),
       );
     });
     const first = await snapshot();
     expect(first.commits).toBeGreaterThan(0);
     expect(first.cpu.ScriptDuration).toBeGreaterThan(0);
-    expect(first.blobBytes).toBeGreaterThan(0);
+    // Card thumbnails are plain same-origin images the browser schedules and
+    // decodes itself; a first render that retains object URLs has regressed to
+    // fetching each one into a Blob.
+    expect(first.blobUrls).toBe(0);
+    expect(first.blobBytes).toBe(0);
     await visitDenseModels(page);
     await page.waitForLoadState("networkidle");
     const expanded = await snapshot();

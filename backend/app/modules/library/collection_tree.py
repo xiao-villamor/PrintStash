@@ -6,10 +6,9 @@ work behind a page is bounded by the page: a fixed number of statements, none
 binding a parameter per collection in the library. Subtree totals still cover
 the whole subtree, counted in one grouped query per page.
 
-Visibility is the RBAC scope as a subquery. A grant reaches every descendant,
-so a collection the caller can see has a subtree the caller can see; the
-"roots" of a non-administrator's tree are the visible collections whose parent
-they cannot see.
+Visibility is the RBAC scope as a subquery. Recursive grants reach descendants.
+The roots of a non-administrator's tree are the visible collections whose
+parents they cannot see.
 """
 
 from __future__ import annotations
@@ -21,8 +20,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Iterable, Sequence
 
-from sqlalchemy import and_, bindparam, func, or_
+from sqlalchemy import Select, and_, bindparam, func, or_
 from sqlalchemy import select as sa_select
+from sqlalchemy.orm import Session as SASession
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, select
 from sqlmodel.sql.expression import SelectOfScalar
@@ -30,6 +30,7 @@ from sqlmodel.sql.expression import SelectOfScalar
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
     Collection,
+    CollectionPermission,
     CollectionRole,
     CollectionTagLink,
     Model,
@@ -37,8 +38,11 @@ from app.db.models import (
     User,
 )
 from app.db.scopes import live
+from app.db.text_search import contains_text
 from app.modules.identity import rbac
 from app.schemas.models import (
+    CollectionGrantPage,
+    CollectionGrantRead,
     CollectionLookupRead,
     CollectionNodeRead,
     CollectionPage,
@@ -57,6 +61,8 @@ class _Row:
     parent_id: int | None
     has_readme: bool
     has_custom_cover: bool
+    edit_epoch: str
+    edit_version: int
     sort_name: str
 
 
@@ -70,6 +76,8 @@ def _columns() -> tuple[Any, ...]:
         # Only whether a readme exists; the text can be large.
         func.coalesce(func.length(Collection.readme), 0) > 0,
         col(Collection.cover_selection).is_not(None),
+        Collection.edit_epoch,
+        Collection.edit_version,
         func.lower(Collection.name),
     )
 
@@ -87,10 +95,17 @@ def _after_cursor(cursor: str | None):
         sort_name, row_id = json.loads(base64.urlsafe_b64decode(cursor.encode()))
     except (binascii.Error, ValueError, TypeError) as exc:
         raise OperationError("collection_cursor_invalid") from exc
-    if not isinstance(sort_name, str) or not isinstance(row_id, int):
+    if not isinstance(sort_name, str) or type(row_id) is not int:
         raise OperationError("collection_cursor_invalid")
     key = func.lower(Collection.name)
-    return or_(key > sort_name, and_(key == sort_name, Collection.id > row_id))
+    return or_(key > sort_name, and_(key == sort_name, col(Collection.id) > row_id))
+
+
+def _collection_rows(
+    session: SASession,
+    stmt: Select[int, str, str, str, int | None, bool, bool, str, int, str],
+) -> list[_Row]:
+    return [_Row(*row) for row in session.execute(stmt).all()]
 
 
 def _page(
@@ -99,12 +114,10 @@ def _page(
     after = _after_cursor(cursor)
     if after is not None:
         stmt = stmt.where(after)
-    rows = [
-        _Row(*row)
-        for row in session.execute(
-            stmt.order_by(func.lower(Collection.name), Collection.id).limit(limit + 1)
-        ).all()
-    ]
+    rows = _collection_rows(
+        session,
+        stmt.order_by(func.lower(Collection.name), col(Collection.id)).limit(limit + 1),
+    )
     if len(rows) > limit:
         return rows[:limit], _encode_cursor(rows[limit - 1])
     return rows, None
@@ -125,41 +138,43 @@ class SubtreeCounts:
 def _subtree_counts_template():
     """Immutable traversal structure; roots and current visibility are applied per read."""
     descendants = (
-        sa_select(Collection.id.label("root_id"), Collection.id.label("below_id"))
-        .where(Collection.id.in_(bindparam("count_root_ids", expanding=True)))
+        sa_select(
+            col(Collection.id).label("root_id"), col(Collection.id).label("below_id")
+        )
+        .where(col(Collection.id).in_(bindparam("count_root_ids", expanding=True)))
         .cte("descendants", recursive=True)
     )
     child = aliased(Collection)
     descendants = descendants.union_all(
-        sa_select(descendants.c.root_id, child.id).join(
-            child, child.parent_id == descendants.c.below_id
+        sa_select(descendants.c.root_id, col(child.id)).join(
+            child, col(child.parent_id) == descendants.c.below_id
         )
     )
     page, below = aliased(Collection), aliased(Collection)
     direct = (
-        sa_select(Model.collection_id, func.count(Model.id).label("models"))
+        sa_select(col(Model.collection_id), func.count(col(Model.id)).label("models"))
         .where(live(Model))
-        .group_by(Model.collection_id)
+        .group_by(col(Model.collection_id))
         .subquery()
     )
     statement = (
         sa_select(
-            page.path,
+            col(page.path),
             func.coalesce(func.sum(direct.c.models), 0),
-            func.count(below.id) - 1,
+            func.count(col(below.id)) - 1,
         )
         .select_from(descendants)
-        .join(page, page.id == descendants.c.root_id)
-        .join(below, below.id == descendants.c.below_id)
-        .outerjoin(direct, direct.c.collection_id == below.id)
+        .join(page, col(page.id) == descendants.c.root_id)
+        .join(below, col(below.id) == descendants.c.below_id)
+        .outerjoin(direct, direct.c.collection_id == col(below.id))
         .where(live(below))
-        .group_by(page.path)
+        .group_by(col(page.path))
     )
     return statement, below
 
 
 def _subtree_counts(
-    session: Session, rows: Sequence[_Row], visible: SelectOfScalar[int]
+    session: SASession, rows: Sequence[_Row], visible: SelectOfScalar[int]
 ) -> dict[str, SubtreeCounts]:
     """Count live, authorized descendants without materializing the whole tree."""
     if not rows:
@@ -168,19 +183,29 @@ def _subtree_counts(
     counts = {
         path: SubtreeCounts(models=int(models), collections=int(collections))
         for path, models, collections in session.execute(
-            statement.where(below.id.in_(visible)),
+            statement.where(col(below.id).in_(visible)),
             {"count_root_ids": [row.id for row in rows]},
         ).all()
     }
     return {row.path: counts[row.path] for row in rows}
 
 
-def _child_counts(session: Session, ids: list[int]) -> dict[int, int]:
+def _child_counts(session: SASession, ids: list[int]) -> dict[int, int]:
     return dict(
         session.execute(
-            sa_select(Collection.parent_id, func.count(Collection.id))
-            .where(live(Collection), Collection.parent_id.in_(ids))  # type: ignore[union-attr]
-            .group_by(Collection.parent_id)
+            sa_select(col(Collection.parent_id), func.count(col(Collection.id)))
+            .where(live(Collection), col(Collection.parent_id).in_(ids))
+            .group_by(col(Collection.parent_id))
+        ).all()
+    )
+
+
+def _direct_model_counts(session: SASession, ids: list[int]) -> dict[int, int]:
+    return dict(
+        session.execute(
+            sa_select(col(Model.collection_id), func.count(col(Model.id)))
+            .where(live(Model), col(Model.collection_id).in_(ids))
+            .group_by(col(Model.collection_id))
         ).all()
     )
 
@@ -192,12 +217,12 @@ def collection_tags(
     result: dict[int, list[str]] = {}
     rows = session.exec(
         select(CollectionTagLink.collection_id, Tag.name)
-        .join(Tag, Tag.id == CollectionTagLink.tag_id)
+        .join(Tag, col(Tag.id) == CollectionTagLink.tag_id)
         .where(
-            CollectionTagLink.collection_id.in_(ids),  # type: ignore[union-attr]
+            col(CollectionTagLink.collection_id).in_(ids),
             live(Tag),
         )
-        .order_by(CollectionTagLink.collection_id.asc(), Tag.name.asc())  # type: ignore[attr-defined]
+        .order_by(col(CollectionTagLink.collection_id).asc(), col(Tag.name).asc())
     ).all()
     for collection_id, tag_name in rows:
         if collection_id is not None:
@@ -211,32 +236,31 @@ def _label_ancestry():
     # the caller appends its current authorization scope on every read.
     lineage = (
         sa_select(
-            Collection.path.label("target_path"),
-            Collection.id.label("ancestor_id"),
-            Collection.parent_id.label("parent_id"),
+            col(Collection.path).label("target_path"),
+            col(Collection.id).label("ancestor_id"),
+            col(Collection.parent_id).label("parent_id"),
         )
-        .where(Collection.path.in_(bindparam("label_paths", expanding=True)))  # type: ignore[union-attr]
+        .where(col(Collection.path).in_(bindparam("label_paths", expanding=True)))
         .cte("lineage", recursive=True)
     )
     parent = aliased(Collection)
     lineage = lineage.union_all(
-        sa_select(lineage.c.target_path, parent.id, parent.parent_id).join(
-            parent, parent.id == lineage.c.parent_id
+        sa_select(lineage.c.target_path, col(parent.id), col(parent.parent_id)).join(
+            parent, col(parent.id) == lineage.c.parent_id
         )
     )
     ancestor = aliased(Collection)
     return (
-        sa_select(lineage.c.target_path, ancestor.path, ancestor.name)
+        sa_select(lineage.c.target_path, col(ancestor.path), col(ancestor.name))
         .select_from(lineage)
-        .join(ancestor, ancestor.id == lineage.c.ancestor_id)
+        .join(ancestor, col(ancestor.id) == lineage.c.ancestor_id)
         .where(live(ancestor)),
-        ancestor.id,
+        col(ancestor.id),
+        select(lineage.c.ancestor_id),
     )
 
 
-def _labels(
-    session: Session, paths: Iterable[str], visible: SelectOfScalar[int]
-) -> dict[str, str]:
+def _labels(session: SASession, user: User, paths: Iterable[str]) -> dict[str, str]:
     """Each path's visible ancestry as names, root first: ``Parts/Brackets``.
 
     Follow indexed parent ids from each requested path. Ancestors above what
@@ -246,7 +270,8 @@ def _labels(
     wanted = sorted(set(paths))
     if not wanted:
         return {}
-    statement, ancestor_id = _label_ancestry()
+    statement, ancestor_id, candidates = _label_ancestry()
+    visible = rbac.accessible_candidate_collection_ids_stmt(user, candidates)
     chains: dict[str, list[tuple[str, str]]] = {}
     for path, ancestor_path, name in session.execute(
         statement.where(ancestor_id.in_(visible)), {"label_paths": wanted}
@@ -270,8 +295,8 @@ def collection_labels(
     """
     return _labels(
         session,
+        user,
         (path for path in paths if path is not None),
-        rbac.accessible_collection_ids_stmt(session, user),
     )
 
 
@@ -290,7 +315,7 @@ def _nodes(
         session, user, ((row.id, row.path) for row in rows)
     )
     tags = collection_tags(session, ids) if ids else {}
-    display = _labels(session, (row.path for row in rows), visible)
+    display = _labels(session, user, (row.path for row in rows))
     return [
         CollectionNodeRead(
             id=row.id,
@@ -303,6 +328,8 @@ def _nodes(
             tags=tags.get(row.id, []),
             has_readme=row.has_readme,
             has_custom_cover=row.has_custom_cover,
+            edit_epoch=row.edit_epoch,
+            edit_version=row.edit_version,
             child_count=children.get(row.id, 0),
             descendant_count=subtrees[row.path].collections,
             display_path=display[row.path],
@@ -326,24 +353,24 @@ def children(
     else. A parent the caller cannot see is not found, whether or not it exists.
     """
     visible = rbac.accessible_collection_ids_stmt(session, user)
-    stmt = sa_select(*_columns()).where(Collection.id.in_(visible))  # type: ignore[union-attr]
+    stmt = sa_select(*_columns()).where(col(Collection.id).in_(visible))
     if parent_id is None:
         stmt = stmt.where(
             or_(
-                Collection.parent_id.is_(None),  # type: ignore[union-attr]
-                Collection.parent_id.not_in(visible),  # type: ignore[union-attr]
+                col(Collection.parent_id).is_(None),
+                col(Collection.parent_id).not_in(visible),
             )
         )
     else:
         parent_visible = session.exec(
-            select(Collection.id).where(
-                Collection.id == parent_id,
-                Collection.id.in_(visible),  # type: ignore[union-attr]
+            select(col(Collection.id)).where(
+                col(Collection.id) == parent_id,
+                col(Collection.id).in_(visible),
             )
         ).first()
         if parent_visible is None:
             raise OperationError("collection_not_found", kind=ErrorKind.NOT_FOUND)
-        stmt = stmt.where(Collection.parent_id == parent_id)
+        stmt = stmt.where(col(Collection.parent_id) == parent_id)
     rows, next_cursor = _page(session, stmt, cursor, limit)
     return CollectionPage(
         items=_nodes(session, user, rows, visible), next_cursor=next_cursor
@@ -353,17 +380,15 @@ def children(
 def lookup(session: Session, user: User, path: str) -> CollectionLookupRead:
     """The collection at *path* and its visible ancestors, root first."""
     visible = rbac.accessible_collection_ids_stmt(session, user)
-    rows = [
-        _Row(*row)
-        for row in session.execute(
-            sa_select(*_columns())
-            .where(
-                Collection.id.in_(visible),  # type: ignore[union-attr]
-                Collection.path.in_(_prefixes(path)),  # type: ignore[union-attr]
-            )
-            .order_by(Collection.path)
-        ).all()
-    ]
+    rows = _collection_rows(
+        session,
+        sa_select(*_columns())
+        .where(
+            col(Collection.id).in_(visible),
+            col(Collection.path).in_(_prefixes(path)),
+        )
+        .order_by(Collection.path),
+    )
     if not rows or rows[-1].path != path:
         raise OperationError("collection_not_found", kind=ErrorKind.NOT_FOUND)
     nodes = _nodes(session, user, rows, visible)
@@ -377,8 +402,8 @@ def lookup_by_id(
     visible = rbac.accessible_collection_ids_stmt(session, user)
     path = session.exec(
         select(Collection.path).where(
-            Collection.id == collection_id,
-            Collection.id.in_(visible),  # type: ignore[union-attr]
+            col(Collection.id) == collection_id,
+            col(Collection.id).in_(visible),
         )
     ).first()
     if path is None:
@@ -402,13 +427,69 @@ def search(
     """
     visible = rbac.accessible_collection_ids_stmt(session, user)
     allowed = rbac.accessible_collection_ids_stmt(session, user, minimum)
-    stmt = sa_select(*_columns()).where(Collection.id.in_(allowed))  # type: ignore[union-attr]
-    needle = query.strip().lower()
+    stmt = sa_select(*_columns()).where(col(Collection.id).in_(allowed))
+    needle = query.strip()
     if needle:
-        stmt = stmt.where(func.lower(Collection.name).contains(needle, autoescape=True))
+        stmt = stmt.where(contains_text(col(Collection.name), needle))
     rows, next_cursor = _page(session, stmt, cursor, limit)
     return CollectionPage(
         items=_nodes(session, user, rows, visible), next_cursor=next_cursor
+    )
+
+
+def granted(
+    session: Session,
+    administrator: User,
+    *,
+    user_id: int,
+    cursor: str | None,
+    limit: int,
+) -> CollectionGrantPage:
+    """One page of the live collections shared directly with one person.
+
+    The count is what the grant opens: the whole subtree when it includes
+    sub-collections, otherwise the collection's own Models.
+    """
+    stmt = (
+        sa_select(*_columns())
+        .join(
+            CollectionPermission,
+            col(CollectionPermission.collection_id) == Collection.id,
+        )
+        .where(col(CollectionPermission.user_id) == user_id, live(Collection))
+    )
+    rows, next_cursor = _page(session, stmt, cursor, limit)
+    ids = [row.id for row in rows]
+    grants = {
+        grant.collection_id: grant
+        for grant in session.exec(
+            select(CollectionPermission).where(
+                col(CollectionPermission.user_id) == user_id,
+                col(CollectionPermission.collection_id).in_(ids),
+            )
+        ).all()
+    }
+    visible = rbac.accessible_collection_ids_stmt(session, administrator)
+    subtrees = _subtree_counts(session, rows, visible)
+    direct = _direct_model_counts(session, ids)
+    display = _labels(session, administrator, (row.path for row in rows))
+    return CollectionGrantPage(
+        items=[
+            CollectionGrantRead(
+                collection_id=row.id,
+                name=row.name,
+                display_path=display[row.path],
+                role=grants[row.id].role,
+                include_descendants=grants[row.id].include_descendants,
+                model_count=(
+                    subtrees[row.path].models
+                    if grants[row.id].include_descendants
+                    else direct.get(row.id, 0)
+                ),
+            )
+            for row in rows
+        ],
+        next_cursor=next_cursor,
     )
 
 
@@ -421,15 +502,11 @@ def nodes_for_ids(
     """Project an already bounded page through the canonical collection read model."""
     if not ids:
         return []
-    visible = rbac.accessible_collection_ids_stmt(session, user)
-    rows = [
-        _Row(*row)
-        for row in session.execute(
-            sa_select(*_columns()).where(
-                Collection.id.in_(ids), Collection.id.in_(visible)
-            )
-        ).all()
-    ]
+    candidates = select(col(Collection.id)).where(col(Collection.id).in_(ids))
+    visible = rbac.accessible_candidate_collection_ids_stmt(user, candidates)
+    rows = _collection_rows(
+        session, sa_select(*_columns()).where(col(Collection.id).in_(visible))
+    )
     return _nodes(
         session, user, rows, visible, {row.path: subtrees[row.id] for row in rows}
     )

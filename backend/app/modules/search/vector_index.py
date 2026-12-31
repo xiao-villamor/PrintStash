@@ -8,7 +8,7 @@ from printstash_core.inference import EmbeddingError
 from printstash_core.inference.transforms import IndexTransform
 from sqlalchemy import Integer, Select, and_, column, func, literal, or_, table, text
 from sqlalchemy.exc import DBAPIError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import settings
 from app.db.models import (
@@ -17,6 +17,7 @@ from app.db.models import (
     PassageVector,
     SearchReconciliationState,
 )
+from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write
 from app.db.vector_extensions import load_sqlite_vector_extension
 from app.modules.search import code_index
@@ -72,7 +73,7 @@ def _postgres_value(transform: IndexTransform, code: bytes) -> str:
     return "[" + ",".join(str(value) for value in values) + "]"
 
 
-def table_name(generation_id: int, dialect: str) -> str:
+def table_name(generation_id: int | None, dialect: str) -> str:
     if type(generation_id) is not int or not 1 <= generation_id < 2**63:
         raise EmbeddingError("embedding_generation_invalid")
     return ("vec_gen_" if dialect == "sqlite" else "gen_vectors_") + str(generation_id)
@@ -129,7 +130,8 @@ def prepare(session: Session, generation: IndexGeneration) -> bool:
         raise EmbeddingError("embedding_dimension_invalid")
     try:
         with session.begin_nested():
-            session.execute(text(f"DROP TABLE IF EXISTS {name}"))
+            connection = session.connection()
+            connection.execute(text(f"DROP TABLE IF EXISTS {name}"))
             if session.get_bind().dialect.name == "sqlite":
                 kind = {"float32": "float", "int8": "int8", "binary": "bit"}[
                     transform.quantization
@@ -139,7 +141,7 @@ def prepare(session: Session, generation: IndexGeneration) -> bool:
                     if transform.quantization == "binary"
                     else " distance_metric=cosine"
                 )
-                session.execute(
+                connection.execute(
                     text(
                         f"CREATE VIRTUAL TABLE {name} USING vec0(embedding {kind}[{dimension}]{metric})"
                     )
@@ -151,31 +153,31 @@ def prepare(session: Session, generation: IndexGeneration) -> bool:
                         *([0] * (transform.native_dimension - 1)),
                     )
                 )
-                session.execute(
+                connection.execute(
                     text(
                         f"INSERT INTO {name}(rowid,embedding) VALUES (0,{_sqlite_value(transform.quantization)})"
                     ),
                     {"v": probe},
                 )
                 assert (
-                    session.execute(
+                    connection.execute(
                         text(f"SELECT vec_length(embedding) FROM {name} WHERE rowid=0")
                     ).scalar_one()
                     == dimension
                 )
-                session.execute(text(f"DELETE FROM {name} WHERE rowid=0"))
+                connection.execute(text(f"DELETE FROM {name} WHERE rowid=0"))
             else:
                 # Availability alone is insufficient: permission or extension
                 # installation can fail. Only this explicit prepare attempts it.
-                session.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+                connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
                 kind = "bit" if transform.quantization == "binary" else "vector"
                 opclass = "bit_hamming_ops" if kind == "bit" else "vector_cosine_ops"
-                session.execute(
+                connection.execute(
                     text(
                         f"CREATE TABLE {name} (id INTEGER PRIMARY KEY, embedding {kind}({dimension}) NOT NULL)"
                     )
                 )
-                session.execute(
+                connection.execute(
                     text(
                         f"CREATE INDEX {name}_hnsw ON {name} USING hnsw (embedding {opclass})"
                     )
@@ -186,7 +188,7 @@ def prepare(session: Session, generation: IndexGeneration) -> bool:
                     else "[1" + ",0" * (dimension - 1) + "]"
                 )
                 length = "bit_length" if kind == "bit" else "vector_dims"
-                actual = session.execute(
+                actual = connection.execute(
                     text(f"SELECT {length}(CAST(:v AS {kind}({dimension})))"),
                     {"v": probe},
                 ).scalar_one()
@@ -199,7 +201,7 @@ def prepare(session: Session, generation: IndexGeneration) -> bool:
             session.add(generation)
             session.flush()
         return True
-    except (DBAPIError, EmbeddingError):
+    except DBAPIError, EmbeddingError:
         _fallback(session, generation, "embedding_native_unavailable")
         return False
 
@@ -210,10 +212,11 @@ def replace(session: Session, generation: IndexGeneration, row: PassageVector) -
         return
     transform = transform_for(session, generation)
     if portable(generation, transform):
+        begin_write(session)
         try:
             with session.begin_nested():
                 code_index.replace(session, generation, transform, row)
-        except (DBAPIError, EmbeddingError):
+        except DBAPIError, EmbeddingError:
             _fallback(session, generation, "embedding_portable_index_unavailable")
         return
     if generation.index_backend == "numpy":
@@ -222,14 +225,16 @@ def replace(session: Session, generation: IndexGeneration, row: PassageVector) -
     if generation.vector_table_name != name:
         _fallback(session, generation, "embedding_native_unavailable")
         return
+    begin_write(session)
     try:
         with session.begin_nested():
+            connection = session.connection()
             code = transform.encode(row.vector_blob)
             if session.get_bind().dialect.name == "sqlite":
-                session.execute(
+                connection.execute(
                     text(f"DELETE FROM {name} WHERE rowid=:id"), {"id": row.id}
                 )
-                session.execute(
+                connection.execute(
                     text(
                         f"INSERT INTO {name}(rowid,embedding) VALUES (:id,{_sqlite_value(transform.quantization)})"
                     ),
@@ -238,13 +243,13 @@ def replace(session: Session, generation: IndexGeneration, row: PassageVector) -
             else:
                 encoded = _postgres_value(transform, code)
                 kind = "bit" if transform.quantization == "binary" else "vector"
-                session.execute(
+                connection.execute(
                     text(
                         f"INSERT INTO {name}(id,embedding) VALUES (:id,CAST(:v AS {kind}({transform.storage_dimension}))) ON CONFLICT (id) DO UPDATE SET embedding=EXCLUDED.embedding"
                     ),
                     {"id": row.id, "v": encoded},
                 )
-    except (DBAPIError, struct.error, EmbeddingError):
+    except DBAPIError, struct.error, EmbeddingError:
         _fallback(session, generation, "embedding_native_unavailable")
 
 
@@ -269,9 +274,10 @@ def remove(session: Session, generation: IndexGeneration, vector_id: int) -> Non
         and name != code_index.table_name(generation.id)
         else "id"
     )
+    begin_write(session)
     try:
         with session.begin_nested():
-            session.execute(
+            session.connection().execute(
                 text(f"DELETE FROM {name} WHERE {column}=:id"), {"id": vector_id}
             )
     except DBAPIError:
@@ -295,9 +301,9 @@ def rebuild_partition(
         select(PassageVector)
         .where(
             PassageVector.generation_id == generation.id,
-            PassageVector.id > generation.indexed_after_id,
+            col(PassageVector.id) > generation.indexed_after_id,
         )
-        .order_by(PassageVector.id)
+        .order_by(col(PassageVector.id))
         .limit(limit)
     ).all()
     for row in rows:
@@ -305,7 +311,7 @@ def rebuild_partition(
         if generation.index_state == "unavailable":
             return 0
     if rows:
-        generation.indexed_after_id = rows[-1].id
+        generation.indexed_after_id = stored_id(rows[-1])
     if len(rows) < limit:
         generation.index_state = "ready"
     session.add(generation)
@@ -343,7 +349,7 @@ def shortlist(
                     limit=limit,
                     max_scan=max_scan,
                 )
-        except (DBAPIError, EmbeddingError):
+        except DBAPIError, EmbeddingError:
             return None
     if (
         not settings.search_native_vectors_enabled
@@ -406,8 +412,8 @@ def shortlist(
                     .order_by(distance, authorized.c.id)
                     .limit(limit)
                 )
-            return tuple(session.execute(statement).scalars())
-    except (DBAPIError, struct.error, EmbeddingError):
+            return tuple(session.exec(statement))
+    except DBAPIError, struct.error, EmbeddingError:
         return None
 
 
@@ -432,7 +438,8 @@ def drop(session: Session, generation: IndexGeneration) -> None:
         table_name(generation.id, session.get_bind().dialect.name),
         code_index.table_name(generation.id),
     }:
-        session.execute(text(f"DROP TABLE IF EXISTS {name}"))
+        begin_write(session)
+        session.connection().execute(text(f"DROP TABLE IF EXISTS {name}"))
     generation.vector_table_name = None
     generation.index_state = "absent"
     session.add(generation)
@@ -451,36 +458,36 @@ def repair_partition(session: Session) -> int:
         session.add(checkpoint)
         session.flush()
     compressed = or_(
-        IndexGeneration.quantization != "float32",
-        IndexGeneration.index_dimension != EmbeddingSpace.native_dimension,
+        col(IndexGeneration.quantization) != "float32",
+        col(IndexGeneration.index_dimension) != EmbeddingSpace.native_dimension,
     )
     portable_index = and_(
         or_(
-            IndexGeneration.index_backend == "numpy",
+            col(IndexGeneration.index_backend) == "numpy",
             and_(
-                IndexGeneration.index_backend == "pgvector",
-                IndexGeneration.quantization == "int8",
+                col(IndexGeneration.index_backend) == "pgvector",
+                col(IndexGeneration.quantization) == "int8",
             ),
         ),
         compressed,
     )
     eligible = (
         select(IndexGeneration)
-        .join(EmbeddingSpace, EmbeddingSpace.id == IndexGeneration.space_id)
+        .join(EmbeddingSpace, col(EmbeddingSpace.id) == IndexGeneration.space_id)
         .where(
-            IndexGeneration.state.in_(("active", "building", "ready")),
+            col(IndexGeneration.state).in_(("active", "building", "ready")),
             or_(
                 portable_index,
                 and_(
                     settings.search_native_vectors_enabled,
-                    IndexGeneration.index_backend != "numpy",
+                    col(IndexGeneration.index_backend) != "numpy",
                 ),
             ),
         )
     )
     generation = session.exec(
-        eligible.where(IndexGeneration.id > checkpoint.partition_after_id)
-        .order_by(IndexGeneration.id)
+        eligible.where(col(IndexGeneration.id) > checkpoint.partition_after_id)
+        .order_by(col(IndexGeneration.id))
         .limit(1)
     ).first()
     if generation is None:
@@ -488,7 +495,7 @@ def repair_partition(session: Session) -> int:
         session.add(checkpoint)
         session.flush()
         return 0
-    checkpoint.partition_after_id = generation.id
+    checkpoint.partition_after_id = stored_id(generation)
     session.add(checkpoint)
     if generation.index_state == "ready":
         transform = transform_for(session, generation)
@@ -499,7 +506,9 @@ def repair_partition(session: Session) -> int:
         )
         try:
             with session.begin_nested():
-                session.execute(text(f"SELECT embedding FROM {name} LIMIT 0"))
+                session.connection().execute(
+                    text(f"SELECT embedding FROM {name} LIMIT 0")
+                )
         except DBAPIError:
             generation.index_state = "absent"
             session.add(generation)

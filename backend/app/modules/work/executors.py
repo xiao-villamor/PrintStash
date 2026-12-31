@@ -161,12 +161,10 @@ API_ROLES = (ProcessRole.ALL, ProcessRole.API)
 def retire_predecessors(*, now: datetime | None = None) -> int:
     """Mark every other API-process executor stale, now.
 
-    Only the process holding the vault's API lock may call this: one API per
-    vault means any other API-role executor is a process that already died
-    (a crash, an upgrade, a restart), so the work it held is rerun at once
-    instead of after the stale window. Workers are never touched; they share
-    no lock and may be alive. The rows stay, backdated, because an executor
-    only counts as lost while its row says so.
+    Only an exclusive API lock proves that every previous API has exited.
+    Shared processes rely on heartbeats. Keep worker rows untouched because
+    their owners may still be alive. Backdate retired rows so recovery can
+    distinguish a lost executor from one that has never been seen.
     """
     now = now or utcnow()
     backdated = now - timedelta(seconds=settings.jobs_executor_stale_seconds + 1)

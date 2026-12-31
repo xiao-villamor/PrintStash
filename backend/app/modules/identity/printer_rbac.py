@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import Printer, PrinterPermission, PrinterRole, User
@@ -44,11 +44,11 @@ def effective_roles_for_printers(
     ids = {int(printer_id) for printer_id in printer_ids}
     if user.is_superuser:
         return {printer_id: PrinterRole.ADMIN for printer_id in ids}
-    roles = {printer_id: None for printer_id in ids}
+    roles: dict[int, PrinterRole | None] = {printer_id: None for printer_id in ids}
     if not ids:
         return roles
     for printer_id, role in session.exec(
-        select(PrinterPermission.printer_id, PrinterPermission.role)
+        select(PrinterPermission.printer_id, col(PrinterPermission.role))
         .join(Printer, Printer.id == PrinterPermission.printer_id)  # type: ignore[arg-type]
         .where(
             PrinterPermission.user_id == user.id,

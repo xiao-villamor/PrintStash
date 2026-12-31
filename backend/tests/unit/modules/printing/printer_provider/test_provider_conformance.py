@@ -9,10 +9,17 @@ file only enforces the contract they share.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from pathlib import Path
 
 import pytest
+from printstash_core.printers import (
+    CONTROL_CLIENTS,
+    PrinterClient,
+    PrinterSnapshot,
+    ProviderCapabilities,
+)
 
 from app.db.models import Printer, PrinterProvider
 from app.modules.printing.printer_provider import (
@@ -47,6 +54,18 @@ FULL_CREDENTIALS: dict[PrinterProvider, dict[str, str]] = {
         "octoprint_url": "http://octopi.local",
         "octoprint_api_key": "key",
     },
+    PrinterProvider.CREALITY_LAN: {"creality_url": "ws://k1.invalid:9999"},
+    PrinterProvider.RAISE3D: {
+        "raise3d_url": "http://pro2.invalid:10800",
+        "raise3d_password": "developer-example",
+    },
+    PrinterProvider.ULTIMAKER: {"ultimaker_url": "http://um.invalid"},
+    PrinterProvider.DUET: {"duet_url": "http://duet.invalid"},
+    PrinterProvider.FLASHFORGE: {
+        "flashforge_url": "http://printer.local:8898",
+        "flashforge_serial": "TEST-5M",
+        "flashforge_check_code": "not-a-real-check-code",
+    },
     PrinterProvider.ELEGOO_CENTAURI: {
         "elegoo_centauri_host": "192.168.1.60",
         "provider_variant": "elegoo_centauri_carbon",
@@ -68,7 +87,10 @@ METHOD_ARGS: dict[str, tuple] = {
     "server_info": (),
     "server_config": (),
     "printer_config": (),
+    "print_history": (),
 }
+# Keyword-only arguments, for the methods that take them.
+METHOD_KWARGS: dict[str, dict] = {"print_history": {"since": None, "limit": 1}}
 
 ALL_PROVIDERS = list(PrinterProvider)
 
@@ -96,7 +118,9 @@ DELEGATING_PROVIDERS = [
 
 @pytest.mark.parametrize("provider", ALL_PROVIDERS)
 class TestProviderConformance:
-    def test_registry_builds_the_registered_adapter_from_its_typed_config(self, provider):
+    def test_registry_builds_the_registered_adapter_from_its_typed_config(
+        self, provider
+    ):
         adapter = PROVIDERS[provider]
         config = adapter.config_from_model(_printer(provider))
         assert config.provider_id.value == provider.value
@@ -104,6 +128,19 @@ class TestProviderConformance:
 
     def test_implements_the_provider_protocol(self, provider):
         assert isinstance(_build(provider), PrinterProviderClient)
+
+    def test_registry_supplies_the_core_contract(self, provider):
+        config = PROVIDERS[provider].config_from_model(_printer(provider))
+        assert isinstance(REGISTRY.build(config.provider_id, config), PrinterClient)
+
+    def test_implements_exactly_the_controls_it_declares(self, provider):
+        client = _build(provider)
+        implemented = {
+            control
+            for control, protocol in CONTROL_CLIENTS.items()
+            if isinstance(client, protocol)
+        }
+        assert client.capabilities.controls == implemented
 
     def test_missing_credentials_are_rejected(self, provider):
         with pytest.raises(ProviderError) as exc:
@@ -115,9 +152,6 @@ class TestProviderConformance:
 
     def test_capability_metadata_is_honest(self, provider):
         caps = capabilities_for_provider(provider)
-        assert caps.support_level in {"stable", "beta", "experimental"}
-        if caps.support_level != "stable":
-            assert caps.support_notes, "non-stable providers must explain themselves"
         # Every advertised gap is a capability the provider really lacks.
         for action in caps.unsupported_actions:
             assert not caps.supports(Capability(action))
@@ -139,7 +173,9 @@ class TestProviderConformance:
             if caps.supports(capability):
                 continue
             with pytest.raises(ProviderError) as exc:
-                await getattr(client, method)(*METHOD_ARGS[method])
+                await getattr(client, method)(
+                    *METHOD_ARGS[method], **METHOD_KWARGS.get(method, {})
+                )
             assert exc.value.code == "operation_not_supported_for_provider", method
 
     def test_methods_are_awaitable(self, provider):
@@ -160,6 +196,80 @@ class TestProviderRegistry:
         """A new PrinterProvider enum member must be registered and credentialed."""
         assert set(PROVIDERS) == set(ALL_PROVIDERS)
         assert set(FULL_CREDENTIALS) == set(ALL_PROVIDERS)
+
+
+@pytest.mark.parametrize("provider", DELEGATING_PROVIDERS)
+@pytest.mark.asyncio
+class TestSnapshots:
+    async def test_reads_the_normalized_snapshot(self, provider, monkeypatch):
+        client = _build(provider)
+
+        async def status():
+            return {"result": {"status": {"print_stats": {"state": "paused"}}}}
+
+        monkeypatch.setattr(client.client, "query_status", status)
+        snapshot = await client.query_snapshot()
+        assert isinstance(snapshot, PrinterSnapshot)
+        assert snapshot.print.state == "paused"
+
+    async def test_observes_snapshots_until_stopped(self, provider, monkeypatch):
+        client = _build(provider)
+        stop = asyncio.Event()
+        sample = PrinterSnapshot.from_legacy_payload(
+            {"print_stats": {"state": "printing"}}
+        )
+        received = []
+
+        async def publish(on_snapshot, *, stop_event):
+            assert stop_event is stop
+            await on_snapshot(sample)
+            assert stop_event.is_set()
+
+        async def receive(snapshot):
+            received.append(snapshot)
+            stop.set()
+
+        monkeypatch.setattr(client.client, "subscribe_snapshots", publish)
+        await client.subscribe_snapshots(receive, stop_event=stop)
+        assert received == [sample]
+
+    async def test_requires_live_status_before_contacting_the_client(self, provider):
+        client = _build(provider)
+        client.capabilities = ProviderCapabilities(supported=frozenset())
+
+        class NoTransport:
+            def __getattr__(self, name):
+                pytest.fail(f"unexpected client access: {name}")
+
+        async def receive(snapshot):
+            pytest.fail("unexpected status")
+
+        client.client = NoTransport()
+        with pytest.raises(ProviderError) as query:
+            await client.query_snapshot()
+        with pytest.raises(ProviderError) as subscription:
+            await client.subscribe_snapshots(receive)
+        with pytest.raises(ProviderError) as legacy:
+            await client.subscribe_status(receive)
+        assert legacy.value.code == "operation_not_supported_for_provider"
+        assert (
+            query.value.code
+            == subscription.value.code
+            == "operation_not_supported_for_provider"
+        )
+
+    async def test_translates_snapshot_failures(self, provider, monkeypatch):
+        client = _build(provider)
+        cause = type(client).client_error("snapshot failed")
+
+        async def fail():
+            raise cause
+
+        monkeypatch.setattr(client.client, "query_snapshot", fail)
+        with pytest.raises(ProviderError) as failure:
+            await client.query_snapshot()
+        assert failure.value.__cause__ is cause
+        assert failure.value.code == getattr(cause, "code", "provider_transport_error")
 
 
 class TestTransportFaults:
@@ -200,5 +310,7 @@ class TestTransportFaults:
             if not caps.supports(capability):
                 continue
             with pytest.raises(ProviderError) as exc:
-                await getattr(client, method)(*METHOD_ARGS[method])
+                await getattr(client, method)(
+                    *METHOD_ARGS[method], **METHOD_KWARGS.get(method, {})
+                )
             assert exc.value.code, method
