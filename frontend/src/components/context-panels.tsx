@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ListFilter, MoreHorizontal } from "lucide-react";
+import { ArrowRight, Inbox, ListFilter, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Link } from "@/lib/link";
@@ -35,11 +35,13 @@ export function PendingSidebar() {
   }
   return (
     <aside aria-label={t("inbox.title")} className="flex h-full w-full shrink-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
+      <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 pl-4 pr-2">
         <h2 className="text-xs font-medium text-muted-foreground">{t("inbox.title")}</h2>
         {pathname !== "/inbox" && (
-          <Button asChild size="xs" variant="outline">
-            <Link href="/inbox">{t("inbox.openInbox")}</Link>
+          <Button asChild size="icon-sm" variant="ghost" className="shrink-0">
+            <Link href="/inbox" aria-label={t("inbox.openInbox")} title={t("inbox.openInbox")}>
+              <ArrowRight className="size-4" aria-hidden />
+            </Link>
           </Button>
         )}
       </div>
@@ -58,7 +60,10 @@ export function PendingSidebar() {
           </div>
         )}
         {!query.isPending && !query.isError && pending.length === 0 && (
-          <p className="py-2 text-xs text-muted-foreground">{t("inbox.emptyQueueTitle")}</p>
+          <div className="flex flex-col items-center gap-2 px-3 py-8 text-center text-sm text-muted-foreground">
+            <Inbox className="size-6" aria-hidden />
+            <p>{t("inbox.emptyQueueTitle")}</p>
+          </div>
         )}
         {pending.map((item) => (
           <article key={item.id} className="border-b border-border py-3 first:pt-0">

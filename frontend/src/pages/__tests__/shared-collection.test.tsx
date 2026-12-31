@@ -138,7 +138,10 @@ describe("the shared collection", () => {
         }),
       },
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    const more = await screen.findByRole("button", { name: "Load more" });
+    expect(screen.queryByText("1 model")).toBeNull();
+    await userEvent.click(more);
+    expect(await screen.findByText("2 models")).toBeVisible();
     expect(await screen.findByRole("link", { name: "Lamp" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Wall hook" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
@@ -164,6 +167,7 @@ describe("a Model of the shared collection", () => {
     expect(
       await screen.findByText("Downloads are disabled for this link — view only."),
     ).toBeVisible();
+    expect(screen.queryByLabelText("Dimensions")).toBeNull();
     expect(screen.queryByRole("link", { name: /Download/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Ask for a print" })).toBeNull();
   });

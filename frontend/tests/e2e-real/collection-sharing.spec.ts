@@ -7,13 +7,14 @@
  */
 import type { Browser, Page } from "@playwright/test";
 import type { PrinterRead } from "@/types";
+import { DESKTOP_CHROMIUM } from "../playwright-desktop";
 import { expect, test } from "./helpers";
 import { collapseNavigationSidebar, ingestModelFixture } from "./util";
 
 const emulator = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? 7530}`;
 
 async function withVisitor(browser: Browser, use: (page: Page) => Promise<void>) {
-  const context = await browser.newContext();
+  const context = await browser.newContext(DESKTOP_CHROMIUM);
   try {
     await use(await context.newPage());
   } finally {
@@ -108,6 +109,31 @@ test.describe("shared collections", () => {
     } finally {
       expect((await page.request.delete(`/api/v1/printers/${printer.id}`)).ok()).toBe(true);
     }
+  });
+
+  test("preserves the filtered list when returning from a model", async ({ page, browser }) => {
+    const name = `fittings-${Date.now()}`;
+    const model = "Gauge Ø 10.0 mm · STL";
+    await ingestModelFixture(page, model, "stl", { collection: name });
+    const link = await shareCollection(page, name);
+    await withVisitor(browser, async (visitor) => {
+      await visitor.goto(link);
+      const grid = visitor.getByRole("button", { name: "Grid view" });
+      const list = visitor.getByRole("button", { name: "List view" });
+      await expect(grid).toHaveAttribute("aria-pressed", "true");
+      await list.click();
+      const search = visitor.getByRole("searchbox");
+      await search.fill("Gauge");
+      await search.press("Enter");
+      await expect(visitor).toHaveURL((url) => url.searchParams.get("q") === "Gauge");
+      await visitor.getByRole("link", { name: model, exact: true }).click();
+      await visitor.getByRole("link", { name, exact: true }).click();
+      await expect(search).toHaveValue("Gauge");
+      await expect(list).toHaveAttribute("aria-pressed", "true");
+      await grid.click();
+      await expect(grid).toHaveAttribute("aria-pressed", "true");
+      await expect(visitor.getByRole("link", { name: model, exact: true })).toBeVisible();
+    });
   });
 
   test("a revoked link stops answering", async ({ page, browser }) => {

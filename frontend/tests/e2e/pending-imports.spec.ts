@@ -9,6 +9,29 @@ import { captureFixtureForReview, collectPageProblems, useMockApi } from "./_set
 useMockApi();
 
 test.describe("pending imports", () => {
+  test("keeps the Spanish queue heading on one line", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("printstash.locale", "es"));
+    await page.goto("/");
+    await page
+      .getByRole("navigation", { name: "Navegación" })
+      .getByRole("link", { name: "Pendientes", exact: true })
+      .click();
+    const sidebar = page.getByRole("complementary", { name: "Importaciones pendientes" });
+    await expect(sidebar.getByText("No hay importaciones en la cola")).toBeVisible();
+    const heading = sidebar.getByRole("heading", { name: "Importaciones pendientes" });
+    expect(
+      await heading.evaluate(
+        (el) =>
+          el.scrollHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)) &&
+          el.scrollWidth <= el.clientWidth,
+      ),
+    ).toBe(true);
+    const open = sidebar.getByRole("link", { name: "Abrir importaciones pendientes" });
+    await open.focus();
+    await open.press("Enter");
+    await expect(page).toHaveURL((url) => url.pathname === "/inbox");
+  });
+
   test("desktop Pending sidebar links to the full inbox", async ({ page }) => {
     for (const route of ["/", "/inbox/41"]) {
       await page.goto(route);

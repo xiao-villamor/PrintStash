@@ -50,7 +50,6 @@ function Connections({ scope }: { scope: string }) {
     <SettingsCard
       id="energy"
       title={t("energy.connections")}
-      description={t("energy.connectionsHelp")}
       action={
         <Button size="sm" disabled={!query.isSuccess} onClick={() => setEditor({ kind: "create" })}>
           {t("energy.add")}
