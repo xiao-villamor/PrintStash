@@ -77,6 +77,15 @@ afterEach(() => {
 });
 
 describe("the shared collection", () => {
+  it("leaves the collection when the browser scrolls asynchronously", async () => {
+    const scroll = vi.fn<(x: number, y: number) => Promise<void>>().mockResolvedValue();
+    vi.stubGlobal("scrollTo", scroll);
+    const view = renderList();
+    await screen.findByRole("link", { name: "Wall hook" });
+    expect(scroll).toHaveBeenCalledWith(0, 0);
+    view.unmount();
+  });
+
   it("links each Model by its reference in this link", async () => {
     renderList();
     expect(await screen.findByRole("heading", { name: "Workshop gifts" })).toBeVisible();

@@ -15,6 +15,7 @@ import type {
   LibraryFacets,
   useLibraryStatusCounts,
 } from "./use-library-filter-options";
+import type { LibraryNavigation } from "./use-library-navigation";
 import type { LibrarySelection } from "./use-library-selection";
 import type { ToolbarMenu } from "./use-toolbar-menu";
 
@@ -87,12 +88,14 @@ export function LibraryFilterButton({
   catalogs,
   facets,
   activeCount,
+  onReadyChange,
   onReset,
 }: {
   address: LibraryAddress;
   catalogs: LibraryCatalogs;
   facets: LibraryFacets;
   activeCount: number;
+  onReadyChange: LibraryNavigation["changeReady"];
   onReset: () => void;
 }) {
   const { enabled, tags, tagsQuery, printers } = catalogs;
@@ -114,6 +117,7 @@ export function LibraryFilterButton({
         void facets.refetch();
         void tagsQuery.refetch();
       }}
+      onReadyChange={onReadyChange}
       onChange={address.setStructured}
       onReset={onReset}
     />

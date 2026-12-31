@@ -173,6 +173,7 @@ export function BottomNavBar({ canBrowsePrinters = false }: { canBrowsePrinters?
           pathname={pathname}
           username={user?.username ?? t("nav.account")}
           userId={user?.id ?? null}
+          avatarVersion={user?.avatar_version}
           printersInQuickAccess={printersInQuickAccess}
           isAdmin={!!user?.is_superuser}
           onNavigate={() => {

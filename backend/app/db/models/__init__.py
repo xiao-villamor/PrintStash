@@ -97,6 +97,7 @@ from .base import (
     SQLModel as SQLModel,
 )
 from .bed_labels import BedLabelAccess as BedLabelAccess
+from .bed_labels import BedPhotoAccess as BedPhotoAccess
 from .bed_labels import PrinterBedLabel as PrinterBedLabel
 from .cameras import PrinterCamera as PrinterCamera
 from .cameras import PrinterCameraPermission as PrinterCameraPermission
@@ -164,9 +165,8 @@ from .identity import (
 from .identity import (
     ShareLink as ShareLink,
 )
-from .identity import (
-    User as User,
-)
+from .identity import User as User
+from .identity import UserAvatar as UserAvatar
 from .identity import WebSocketTicket as WebSocketTicket
 from .inference import EmbeddingSpace as EmbeddingSpace
 from .inference import IndexGeneration as IndexGeneration

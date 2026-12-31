@@ -39,7 +39,6 @@ interface MobileFilterDrawerProps {
   canViewPrinters?: boolean;
   loading?: boolean;
   structuredFilters?: React.ReactNode;
-  readyFilter?: React.ReactNode;
   libraryView: LibraryViewMode;
   onLibraryViewChange: (view: LibraryViewMode) => void;
 }
@@ -82,7 +81,6 @@ export function MobileFilterDrawer({ open, onClose, ...filterProps }: MobileFilt
           </button>
         </div>
       </div>
-      {filterProps.readyFilter}
       <div id="mobile-collections-pane" className="min-h-0 flex-1 overflow-y-auto">
         <FilterSidebarContent
           {...filterProps}

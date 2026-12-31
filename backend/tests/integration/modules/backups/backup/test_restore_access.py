@@ -538,7 +538,7 @@ class TestRestoredCredentials:
             vault.client().patch(
                 f"/api/v1/printers/{printer_id}/bed-label",
                 headers=vault.admin,
-                json={"access": "account"},
+                json={"access": "account", "photo_access": "camera"},
             )
         )
 
@@ -546,6 +546,12 @@ class TestRestoredCredentials:
 
         response = vault.client().get(f"/api/v1/bed-labels/{label.secret}")
         assert response.status_code == 401
+        current = _ok(
+            vault.client().get(
+                f"/api/v1/printers/{printer_id}/bed-label", headers=vault.headers()
+            )
+        )
+        assert current["photo_access"] == "camera"
 
     def test_stays_the_same_when_restored_again(self, vault: Vault) -> None:
         kept, revoked = (_account_key(vault, vault.admin) for _ in range(2))

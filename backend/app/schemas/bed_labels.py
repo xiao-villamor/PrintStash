@@ -4,7 +4,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.db.models.bed_labels import BedLabelAccess
+from app.db.models.bed_labels import BedLabelAccess, BedPhotoAccess
 from app.db.models.types import PrinterStatus, PrintVerdict
 from app.schemas.instants import UtcInstant
 
@@ -16,6 +16,7 @@ class BedLabelRead(BaseModel):
 
     path: str
     access: BedLabelAccess
+    photo_access: BedPhotoAccess
     created_at: UtcInstant
 
 
@@ -23,6 +24,7 @@ class BedLabelWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     access: BedLabelAccess
+    photo_access: BedPhotoAccess = BedPhotoAccess.HIDDEN
 
 
 class BedPrintEnd(StrEnum):
@@ -40,6 +42,7 @@ class BedPrint(BaseModel):
     ended: BedPrintEnd
     finished_at: UtcInstant | None
     has_image: bool
+    has_finish_photo: bool
     can_judge: bool = Field(
         description="Whether nobody has said yet how it came out, and it can be said."
     )

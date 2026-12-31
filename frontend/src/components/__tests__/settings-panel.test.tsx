@@ -733,6 +733,24 @@ describe("SettingsPanel", () => {
       expect(await screen.findByRole("navigation", { name: "Settings sections" })).toBeVisible();
     });
 
+    it("keeps the Telegram bot token separate from notification channels", async () => {
+      renderSettings({
+        at: "/settings?section=telegram",
+        routes: {
+          "GET /api/v1/telegram/bot": json({ bot: null }),
+          "GET /api/v1/telegram/me": json({ bot_username: null, linked_at: null }),
+        },
+      });
+      expect(await screen.findByLabelText("Bot token")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Add channel" })).toBeNull();
+      await userEvent.click(screen.getByRole("link", { name: "Notifications" }));
+      expect(await screen.findByRole("link", { name: "Telegram bot" })).toHaveAttribute(
+        "href",
+        "/settings?section=telegram",
+      );
+      expect(screen.queryByLabelText("Bot token")).toBeNull();
+    });
+
     it("opens energy connections independently of Spoolman", async () => {
       renderSettings({ at: "/settings?section=energy" });
       expect(await screen.findByRole("button", { name: "Add connection" })).toBeVisible();
@@ -767,6 +785,7 @@ describe("SettingsPanel", () => {
       "maintenance",
       "libraries",
       "notifications",
+      "telegram",
       "sso",
       "spoolman",
       "energy",

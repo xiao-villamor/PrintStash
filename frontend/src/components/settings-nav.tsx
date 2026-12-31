@@ -1,3 +1,5 @@
+import type { StoredUser } from "@/lib/auth-store";
+import { UserAvatar } from "@/components/user-avatar";
 import { ChevronLeft, List, Search, X, type LucideIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Input } from "@/components/ui/input";
@@ -35,7 +37,7 @@ interface SettingsNavProps {
   shortcuts?: readonly SettingsNavShortcut[];
   active: string;
   onChange: (id: string) => void;
-  account?: { name: string; role: string };
+  account?: { user: StoredUser; role: string };
   onBack?: () => void;
   className?: string;
 }
@@ -175,15 +177,10 @@ export function SettingsNav({
         )}
         {account && (
           <div className="flex items-center gap-2.5 px-2">
-            <span
-              aria-hidden
-              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-xs font-semibold uppercase text-foreground"
-            >
-              {account.name.slice(0, 1)}
-            </span>
+            <UserAvatar user={account.user} className="size-7 text-xs text-foreground" />
             <span className="min-w-0 leading-tight">
               <span className="block truncate text-sm font-semibold text-foreground">
-                {account.name}
+                {account.user.username}
               </span>
               <span className="block truncate text-sm text-muted-foreground">{account.role}</span>
             </span>

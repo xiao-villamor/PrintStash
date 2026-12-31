@@ -6,7 +6,7 @@ import {
   getBedLabel,
   removeBedLabel,
   type BedLabel,
-  type BedLabelAccess,
+  type BedLabelPolicy,
 } from "@/lib/api/bed-labels";
 
 const labelKey = (printer: number) => ["printers", printer, "bed-label"] as const;
@@ -24,11 +24,11 @@ export function useBedLabelCommands(printer: number) {
   const accept = (label: BedLabel | null) => client.setQueryData(labelKey(printer), label);
   return {
     create: useMutation({
-      mutationFn: (access: BedLabelAccess) => createBedLabel(printer, access),
+      mutationFn: (policy: BedLabelPolicy) => createBedLabel(printer, policy),
       onSuccess: accept,
     }),
     change: useMutation({
-      mutationFn: (access: BedLabelAccess) => changeBedLabel(printer, access),
+      mutationFn: (policy: BedLabelPolicy) => changeBedLabel(printer, policy),
       onSuccess: accept,
     }),
     remove: useMutation({

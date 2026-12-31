@@ -8,7 +8,7 @@
 import type { Browser, Page } from "@playwright/test";
 import type { PrinterRead } from "@/types";
 import { expect, test } from "./helpers";
-import { ingestModelFixture } from "./util";
+import { collapseNavigationSidebar, ingestModelFixture } from "./util";
 
 const emulator = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? 7530}`;
 
@@ -31,11 +31,25 @@ async function addPrinter(page: Page, name: string): Promise<PrinterRead> {
 
 async function shareCollection(page: Page, collection: string): Promise<string> {
   await page.goto(`/?c=${encodeURIComponent(collection)}`);
+  await page.waitForURL((url) => url.searchParams.has("cid"));
+  await collapseNavigationSidebar(page);
   await expect(page.getByRole("heading", { name: collection, level: 1 })).toBeVisible();
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Share collection" }).click();
-  const dialog = page.getByRole("dialog", { name: `Share ${collection}` });
+  const dialog = page.getByRole("dialog", { name: `Share collection “${collection}”` });
+  const switches = dialog.getByRole("switch");
+  await expect(switches).toHaveCount(3);
+  const positions = () =>
+    switches.evaluateAll((items) =>
+      items.map((item) => {
+        if (!(item instanceof HTMLButtonElement)) throw new Error("Missing switch button");
+        return item.offsetLeft;
+      }),
+    );
+  const before = await positions();
+  expect(new Set(before).size).toBe(1);
   await dialog.getByRole("switch", { name: "Allow print requests" }).click();
+  expect(await positions()).toEqual(before);
   await dialog.getByRole("button", { name: "Create link" }).click();
   const link = dialog.locator("input[readonly]");
   await expect(link).toBeVisible();
@@ -98,11 +112,16 @@ test.describe("shared collections", () => {
 
   test("a revoked link stops answering", async ({ page, browser }) => {
     const name = `revoked-${Date.now()}`;
-    await ingestModelFixture(page, name, "stl", { collection: name });
+    const modelName = `Gauge ${name}`;
+    await ingestModelFixture(page, modelName, "stl", { collection: name });
     const link = await shareCollection(page, name);
     await withVisitor(browser, async (visitor) => {
       await visitor.goto(link);
-      await expect(visitor.getByRole("link", { name, exact: true })).toBeVisible();
+      const model = visitor.getByRole("link", { name: modelName, exact: true });
+      await model.click();
+      await expect(visitor.getByRole("heading", { name: modelName, exact: true })).toBeVisible();
+      await visitor.getByRole("link", { name, exact: true }).click();
+      await expect(model).toBeVisible();
       await page.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
       await expect(page.getByText("No share links yet.")).toBeVisible();
       await visitor.reload();

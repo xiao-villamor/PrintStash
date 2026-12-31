@@ -35,6 +35,7 @@ from app.db.models import (
     PrinterStatus,
     PrintJob,
     PrintJobState,
+    PrintPhotoKind,
     PrintReview,
     PrintVerdict,
     RestoreHoldReason,
@@ -50,6 +51,7 @@ from tests.factories import (
     build_print_job,
     build_printer,
     build_printer_maintenance_window,
+    build_stored_print_photo,
     build_user,
 )
 
@@ -144,6 +146,7 @@ class TestReadBed:
                 "ended": "completed",
                 "finished_at": bed["prints"][0]["finished_at"],
                 "has_image": False,
+                "has_finish_photo": False,
                 "can_judge": True,
             }
         ]
@@ -513,6 +516,150 @@ class TestBedPrintImage:
         self, client: TestClient, ended: PrintJob
     ) -> None:
         assert client.get(f"{BED}/prints/{ended.id}/image").status_code == 404
+
+
+class TestBedPhoto:
+    @pytest.fixture
+    def photo_url(self, db_session: Session, ended: PrintJob) -> str:
+        build_stored_print_photo(db_session, get_backend(), ended)
+        return f"{BED}/prints/{ended.id}/finish-photo"
+
+    @pytest.mark.parametrize("access", ["hidden", "camera"])
+    def test_suppresses_private_photos(
+        self,
+        client: TestClient,
+        printer: Printer,
+        photo_url: str,
+        auth_headers: dict[str, str],
+        access: str,
+    ) -> None:
+        saved = client.patch(
+            _label(printer), headers=auth_headers, json={**OPEN, "photo_access": access}
+        )
+        assert saved.status_code == 200, saved.text
+
+        assert not _bed(client)["prints"][0]["has_finish_photo"]
+        assert client.get(photo_url).status_code == 404
+
+    def test_shares_only_until_the_bed_is_cleared(
+        self,
+        client: TestClient,
+        printer: Printer,
+        photo_url: str,
+        ended: PrintJob,
+        auth_headers: dict[str, str],
+    ) -> None:
+        saved = client.patch(
+            _label(printer),
+            headers=auth_headers,
+            json={**OPEN, "photo_access": "label"},
+        )
+        assert saved.json()["path"] == f"/bed/{TOKEN}"
+        assert _bed(client)["prints"][0]["has_finish_photo"]
+
+        response = client.get(photo_url)
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/webp"
+        assert "no-store" in response.headers["cache-control"]
+        assert response.content.startswith(b"RIFF")
+        assert _clear(client, ended).status_code == 200
+        assert client.get(photo_url).status_code == 404
+
+    def test_requires_camera_access_in_camera_mode(
+        self,
+        client: TestClient,
+        printer: Printer,
+        photo_url: str,
+        auth_headers: dict[str, str],
+        db_session: Session,
+    ) -> None:
+        client.patch(
+            _label(printer),
+            headers=auth_headers,
+            json={**OPEN, "photo_access": "camera"},
+        )
+        headers = user_headers(db_session, "printing")
+        grant_printer(db_session, "printing", printer, PrinterRole.PRINT)
+
+        assert client.get(photo_url, headers=headers).status_code == 404
+        assert client.get(photo_url, headers=auth_headers).status_code == 200
+
+    def test_does_not_bypass_label_login(
+        self,
+        client: TestClient,
+        printer: Printer,
+        photo_url: str,
+        auth_headers: dict[str, str],
+    ) -> None:
+        client.patch(
+            _label(printer),
+            headers=auth_headers,
+            json={**ACCOUNT, "photo_access": "label"},
+        )
+
+        assert client.get(photo_url).status_code == 401
+        assert client.get(photo_url, headers=auth_headers).status_code == 200
+
+    def test_only_a_camera_manager_can_share_with_the_label(
+        self, client: TestClient, db_session: Session, printer: Printer, photo_url: str
+    ) -> None:
+        headers = user_headers(db_session, "manager")
+        grant_printer(db_session, "manager", printer, PrinterRole.ADMIN)
+
+        saved = client.patch(
+            _label(printer), headers=headers, json={**OPEN, "photo_access": "label"}
+        )
+
+        assert saved.status_code == 403
+        assert client.get(photo_url).status_code == 404
+
+    def test_hides_other_printers(
+        self,
+        client: TestClient,
+        printer: Printer,
+        artifact: File,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        make_printer,
+    ) -> None:
+        other = make_printer("Elsewhere")
+        job = build_print_job(
+            db_session,
+            artifact,
+            printer=other,
+            state=PrintJobState.COMPLETED,
+            finished_at=utcnow(),
+            operator_gate_state=PENDING,
+        )
+        build_stored_print_photo(db_session, get_backend(), job)
+        client.patch(
+            _label(printer),
+            headers=auth_headers,
+            json={**OPEN, "photo_access": "label"},
+        )
+
+        assert client.get(f"{BED}/prints/{job.id}/finish-photo").status_code == 404
+
+    def test_never_shares_alerts(
+        self,
+        client: TestClient,
+        printer: Printer,
+        ended: PrintJob,
+        auth_headers: dict[str, str],
+        db_session: Session,
+    ) -> None:
+        build_stored_print_photo(
+            db_session, get_backend(), ended, kind=PrintPhotoKind.ALERT
+        )
+        client.patch(
+            _label(printer),
+            headers=auth_headers,
+            json={**OPEN, "photo_access": "label"},
+        )
+
+        assert not _bed(client)["prints"][0]["has_finish_photo"]
+        assert client.get(f"{BED}/prints/{ended.id}/finish-photo").status_code == 404
 
 
 class TestBedLabel:

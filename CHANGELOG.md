@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Profile photos.** Add a photo in Settings → My profile. You and your administrators can see it. Remove it to use your initial again.
 - **Bambu timelapses.** Save a recording from the memory card with a completed print and download it later from history. [Printer guide](docs/provider-support.md#light-speed-start-options-and-memory-card)
 
 - **Send from your slicer.** The Upload button of OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer and Cura sends G-code to PrintStash. A printer's own address also queues the print, with a key that can only read, upload and print. [Connect a slicer](docs/slicers.md)
@@ -14,7 +15,7 @@
 - **Share a collection.** Visitors browse it from a link without an account and, if you allow it, ask you for a print. Answer in **Requests**. A new notification event, off by default, tells you when a request arrives. [Sharing](docs/sharing.md)
 - **Printer needs you.** A new notification event, off by default, tells you when a print pauses by itself, when a full bed keeps the next print waiting, and when a queued print is put on hold. [Notifications](docs/known-limitations.md#notifications)
 - **Telegram bot.** Connect your Telegram with a QR code and get a photo when a print ends, fails or may be failing, with buttons to pause it, say how it came out, release the bed or print it again. Its keys show your printers with their cameras, the queue, past prints and charts of prints, filament, failures and costs. Each person sees and controls only their own printers, in the language they use in PrintStash. [Telegram bot](docs/notifications.md#telegram-bot)
-- **Bed label.** Print a QR code for a printer that waits for a clear bed. Whoever takes the part off scans it with a phone, says how it came out and confirms the bed, and the queue goes on. You choose if the label is enough or the phone has to sign in. [Bed label](docs/provider-support.md#bed-label)
+- **Bed label.** Print a QR code for a printer that waits for a clear bed. Whoever takes the part off scans it with a phone, says how it came out and confirms the bed, and the queue goes on. Choose who can open the label and, separately, who sees the finish photo until the bed is clear. Photos are hidden by default. [Bed label](docs/provider-support.md#bed-label)
 - **Backups from the start.** Home's setup list turns on nightly backups with one press.
 - **Printer discovery.** **Add printer** lists the printers on your network and asks only for the missing password or key. Docker's default network needs an address range or [host networking](docs/deployment.md#printer-discovery-and-host-networking). [Find printers](docs/printer-discovery.md)
 - **OctoPrint keys.** Add an OctoPrint by pressing **Allow** in OctoPrint instead of copying an API key.
@@ -39,6 +40,10 @@
 - **Export a set as 3MF.** Export a Multipart Model as one file, with each part named and laid out on your bed ([#1072](https://github.com/xiao-villamor/PrintStash/issues/1072)). [Export a set](docs/multipart-builds.md#export-a-set-as-one-3mf)
 
 ### Changed
+
+- **Library filters.** Find **Ready to print** in **Filters** alongside the other quick filters.
+- **Printer tabs.** Open **Energy** for meter readings, plugs, tariffs and alerts. The reminder to clear the bed is shorter.
+- **Telegram bot.** Set up the bot and connect chats in **Settings → Telegram bot**. Manage channels and deliveries in **Notifications**.
 
 - **Easier to read.** Text uses three weights and is never smaller than 12 px, words such as "Unavailable" no longer look like figures, and labels are no longer in capitals. Icons share one line thickness, each has one meaning, and those that only decorated a title are gone.
 - **Empty screens say what to do.** Builds, Materials, the queue, printers, documents and cost reports show what goes there and the button that starts it.
@@ -65,6 +70,7 @@
 
 ### Fixed
 
+- **Shared collections.** Open a Model and return to the collection without a page error in browsers that scroll asynchronously. The sharing dialog names the collection and keeps the switches aligned.
 - **Retry in your language.** The Retry button of a failed read is translated on every screen.
 - **Printer screens.** Fleet, Home and Status show the filament loaded in Klipper, Snapmaker, Creality and Elegoo stations. A failed print says why in the queue and the history. A printer that takes no jobs says the reason and what to do, and waiting jobs say what they wait for.
 - **Prints that end unseen.** A print whose end was missed is closed when the printer begins the next one. Sending the same file twice no longer skips the second print. An Elegoo Centauri print keeps its duration, its failure and a single record. Found with simulated printers of ten brands.

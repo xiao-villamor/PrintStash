@@ -971,8 +971,8 @@ goes on after 5 minutes. This was tested against simulators, not tried on a prin
 
 ### Bed label
 
-A printer that waits for a clear bed has a **Bed label** on its page, under **Current
-job**, and in its settings. Select **Create label**, print it and stick it next to the
+When a printer waits for a clear bed, its administrators can open **Bed label**
+under **Current job** or in its settings. Select **Create label**, print it and stick it next to the
 printer. Whoever takes the part off scans it with a phone and selects **The bed is
 clear**.
 
@@ -983,10 +983,17 @@ Choose who can use it. You can change this later without printing another label:
 - **Only people who sign in**: the phone asks for an account that can print on this
   printer, and the decision is recorded in its name.
 
+Under **Finish photo**, choose who sees a [saved photo](cameras.md#photo-when-a-print-ends)
+while the print waits on the bed. The default is **Hidden**, including for existing
+labels. **People with camera access** requires a signed-in account with camera
+permission. **Anyone who can open this label** follows the sign-in choice above.
+Only a printer administrator who can also manage its cameras can turn on this
+last option. With an open label, anyone with a copy of the QR code can see the photo.
+
 The label opens one screen for that printer: its state, the prints on its bed, the
 current print and the next one. There a person can say how a print came out and confirm
 the bed. Scanning alone changes nothing. The label cannot pause or cancel a print, show
-the camera or open anything else, and it never replaces what somebody already said about
+live video or open anything else, and it never replaces what somebody already said about
 a print.
 
 With **Anyone with the label**, a photo of it works too if the phone reaches PrintStash.

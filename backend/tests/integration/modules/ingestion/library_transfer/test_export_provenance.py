@@ -609,7 +609,7 @@ class TestBuildProvenance:
             make_capture(
                 source, **snapshot(f"tied-{i}"), captured_at=capture.captured_at
             )
-            with sqlite_work(db_session) as work:
+            with sqlite_work(db_session, exact=True) as work:
                 archive = library_export.create_archive(db_session, user)
             instructions.append(work.instructions)
             try:

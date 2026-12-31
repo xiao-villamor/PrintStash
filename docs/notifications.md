@@ -59,7 +59,7 @@ also come without a code when a printer pauses.
 An administrator sets it up once:
 
 1. In Telegram, open **@BotFather**, send `/newbot` and choose a name.
-2. Paste the token it gives into **Settings → Notifications → Telegram**.
+2. Paste the token it gives into **Settings → Telegram bot**.
 
 Then each person presses **Connect my Telegram** and scans the code with their
 phone. Administrators can also connect a group.

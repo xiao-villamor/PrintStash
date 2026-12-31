@@ -18,6 +18,7 @@ export interface StoredUser {
   username: string;
   email: string | null;
   is_superuser: boolean;
+  avatar_version?: string | null;
 }
 
 function isBrowser(): boolean {
@@ -48,12 +49,17 @@ function parseStoredUser(raw: string): StoredUser | null {
   }
   const id = Number(candidate.id);
   if (!Number.isInteger(id)) return null;
-  return {
+  const user: StoredUser = {
     id,
     username: String(candidate.username),
     email: "email" in candidate && candidate.email !== null ? String(candidate.email) : null,
     is_superuser: "is_superuser" in candidate && candidate.is_superuser === true,
   };
+  if ("avatar_version" in candidate) {
+    const version = String(candidate.avatar_version);
+    if (/^[a-f0-9]{32}$/.test(version)) user.avatar_version = version;
+  }
+  return user;
 }
 
 export function getUser(): StoredUser | null {

@@ -6,7 +6,6 @@ import { uiText } from "@/lib/locale";
 import {
   FilePlate,
   FileRead,
-  FileRevisionStatus,
   MetadataRead,
   type ModelPrintJobRead,
   type ModelRead,
@@ -115,22 +114,13 @@ export function normalizeRecommendedGcodeFiles<
   );
 }
 
-const REVISION_STATUS_LABELS = {
-  known_good: "Known good",
-  needs_test: "Needs test",
-  failed: "revision.failed",
-  archived: "Archived",
-} as const satisfies Record<FileRevisionStatus, string>;
+export { revisionStatusLabel } from "@/lib/revision-status";
 
 export function slicerDisplayName(meta: MetadataRead | null | undefined) {
   const name = meta?.slicer_name?.trim();
   const version = meta?.slicer_version?.trim();
   if (!name || !version) return name || version || null;
   return version.toLowerCase().startsWith(name.toLowerCase()) ? version : `${name} ${version}`;
-}
-
-export function revisionStatusLabel(status: FileRevisionStatus | null): string {
-  return uiText(status ? REVISION_STATUS_LABELS[status] : "Unmarked");
 }
 
 export type PrintJobTone = "success" | "error" | "progress";

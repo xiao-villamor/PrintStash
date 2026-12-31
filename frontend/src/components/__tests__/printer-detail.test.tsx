@@ -1210,6 +1210,21 @@ describe("PrinterDetailPage", () => {
     expect(chart).not.toHaveTextContent("Bed observed range");
   });
 
+  it("loads the meter only when the Energy tab opens", async () => {
+    const { requests } = renderPrinter({
+      routes: {
+        "GET /api/v1/printers/4/energy": json({ detail: "missing" }, 404),
+        "GET /api/v1/printers/4/energy-alerts": json({ detail: "missing" }, 404),
+      },
+    });
+    await userEvent.click(await screen.findByRole("tab", { name: "Telemetry" }));
+    expect(screen.queryByRole("region", { name: "Energy" })).toBeNull();
+    expect(requests().some((r) => r.url.includes("/4/energy"))).toBe(false);
+    await userEvent.click(screen.getByRole("tab", { name: "Energy" }));
+    expect(await screen.findByRole("region", { name: "Energy" })).toBeVisible();
+    await waitFor(() => expect(requests().some((r) => r.url.includes("/4/energy"))).toBe(true));
+  });
+
   it("labels recorded temperatures separately from observed live telemetry", async () => {
     renderPrinter({
       routes: {
@@ -1578,6 +1593,7 @@ describe("PrinterDetailPage", () => {
 
     it.each([
       "Telemetry",
+      "Energy",
       "Files",
       "Jobs",
       "Materials & maintenance",
@@ -3467,9 +3483,7 @@ describe("PrinterDetailPage", () => {
       await pushSnapshot(READY);
 
       const current = within(screen.getByRole("region", { name: "Current job" }));
-      expect(
-        await current.findByText(/Remove the finished part and release the bed/),
-      ).toBeVisible();
+      expect(await current.findByText("Remove the part.")).toBeVisible();
       expect(current.queryByText("Ready")).not.toBeInTheDocument();
       expect(current.getByRole("link", { name: "Release the bed" })).toHaveAttribute(
         "href",

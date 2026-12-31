@@ -1,5 +1,6 @@
 "use client";
 
+import { UserAvatar } from "@/components/user-avatar";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 
 import {
@@ -35,6 +36,7 @@ export function WorkspaceMenu({
   pathname,
   username,
   userId,
+  avatarVersion,
   printersInQuickAccess,
   isAdmin,
   onNavigate,
@@ -44,6 +46,7 @@ export function WorkspaceMenu({
   pathname: string;
   username: string;
   userId: number | null;
+  avatarVersion?: string | null;
   printersInQuickAccess: boolean;
   isAdmin: boolean;
   onNavigate: () => void;
@@ -155,15 +158,15 @@ export function WorkspaceMenu({
             : "mb-1 gap-2.5 border-b border-border px-2 pb-2.5 pt-2",
         )}
       >
-        <span
-          aria-hidden
-          className={cn(
-            "flex shrink-0 items-center justify-center rounded-full border border-input bg-accent font-semibold text-accent-foreground",
-            mobile ? "size-10 text-base" : "size-7 text-xs",
-          )}
-        >
-          {username.charAt(0).toUpperCase()}
-        </span>
+        {userId !== null && (
+          <UserAvatar
+            user={{ id: userId, username, avatar_version: avatarVersion }}
+            className={cn(
+              "rounded-full border border-input bg-accent text-accent-foreground",
+              mobile ? "size-10 text-base" : "size-7 text-xs",
+            )}
+          />
+        )}
         <div className="min-w-0">
           <p
             className={cn("truncate font-semibold", mobile ? "text-base" : "text-field")}

@@ -4,7 +4,8 @@ import { ChevronRight, Plus } from "lucide-react";
 import { formatDate } from "@/components/settings/settings-format";
 import type { UserDirectory } from "@/components/settings/use-user-administration";
 import { UserMenu } from "@/components/settings/user-dialogs";
-import { UserAvatar, UserStatus } from "@/components/settings/user-identity";
+import { UserAvatar } from "@/components/user-avatar";
+import { UserStatus } from "@/components/settings/user-identity";
 import { SettingsCard } from "@/components/settings-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -66,7 +67,7 @@ function PersonRow({
   return (
     <div role="row" aria-label={row.username} className="settings-table-row settings-table-link">
       <div role="cell" className="flex min-w-0 items-center gap-3">
-        <UserAvatar name={row.username} />
+        <UserAvatar user={row} />
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <button

@@ -16,6 +16,7 @@ from app.core.errors import ErrorKind, OperationError
 from app.core.opaque_tokens import token_digest
 from app.db.models import (
     BedLabelAccess,
+    BedPhotoAccess,
     Model,
     OperatorGateState,
     Printer,
@@ -23,6 +24,8 @@ from app.db.models import (
     PrinterRole,
     PrintJob,
     PrintJobState,
+    PrintPhoto,
+    PrintPhotoKind,
     User,
 )
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED
@@ -36,12 +39,20 @@ from app.modules.identity.printer_rbac import (
     role_allows,
 )
 from app.modules.identity.rbac import accessible_live_model_ids_stmt
-from app.modules.printing import fleet, job_names, observations, print_reviews
+from app.modules.printing import (
+    cameras,
+    fleet,
+    job_names,
+    observations,
+    print_photos,
+    print_reviews,
+)
 from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
 from app.modules.printing.fleet_summary import fleet_summary
 from app.schemas.bed_labels import (
     MOST_PRINTS,
     BedLabelRead,
+    BedLabelWrite,
     BedNextPrint,
     BedPrint,
     BedPrintEnd,
@@ -60,7 +71,10 @@ def _not_found() -> OperationError:
 
 def _read(label: PrinterBedLabel) -> BedLabelRead:
     return BedLabelRead(
-        path=f"/bed/{label.token}", access=label.access, created_at=label.created_at
+        path=f"/bed/{label.token}",
+        access=label.access,
+        photo_access=label.photo_access,
+        created_at=label.created_at,
     )
 
 
@@ -70,42 +84,64 @@ def read(session: Session, user: User, printer_id: int) -> BedLabelRead | None:
     return None if label is None else _read(label)
 
 
+def _authorize_policy(
+    session: Session, user: User, printer_id: int, policy: BedLabelWrite
+) -> None:
+    require_printer_role(session, user, printer_id, PrinterRole.ADMIN)
+    if policy.photo_access is BedPhotoAccess.LABEL:
+        cameras.require_manage(session, user, printer_id)
+
+
 def issue(
-    session: Session, user: User, printer_id: int, access: BedLabelAccess
+    session: Session, user: User, printer_id: int, policy: BedLabelWrite
 ) -> BedLabelRead:
     """Give the printer a new label. The one it had stops working."""
     begin_write(session, immediate=True)
-    require_printer_role(session, user, printer_id, PrinterRole.ADMIN)
+    _authorize_policy(session, user, printer_id, policy)
     token = secrets.token_urlsafe(_TOKEN_BYTES)
     label = session.merge(
         PrinterBedLabel(
             printer_id=printer_id,
             token=token,
             token_hash=token_digest(token),
-            access=access,
+            access=policy.access,
+            photo_access=policy.photo_access,
             created_by=user.id,
         )
     )
     session.flush()
     receipt = _read(label)
-    _record(session, "printer.bed_label_created", printer_id, access=access)
+    _record(
+        session,
+        "printer.bed_label_created",
+        printer_id,
+        access=policy.access,
+        photo_access=policy.photo_access,
+    )
     return receipt
 
 
 def set_access(
-    session: Session, user: User, printer_id: int, access: BedLabelAccess
+    session: Session, user: User, printer_id: int, policy: BedLabelWrite
 ) -> BedLabelRead:
     """Change who may use the label. The printed one stays valid."""
     begin_write(session, immediate=True)
-    require_printer_role(session, user, printer_id, PrinterRole.ADMIN)
+    _authorize_policy(session, user, printer_id, policy)
     label = session.get(PrinterBedLabel, printer_id)
     if label is None:
         raise _not_found()
-    label.access = access
+    label.access = policy.access
+    label.photo_access = policy.photo_access
     session.add(label)
     session.flush()
     receipt = _read(label)
-    _record(session, "printer.bed_label_changed", printer_id, access=access)
+    _record(
+        session,
+        "printer.bed_label_changed",
+        printer_id,
+        access=policy.access,
+        photo_access=policy.photo_access,
+    )
     return receipt
 
 
@@ -141,6 +177,7 @@ class Visit:
 
     printer: Printer
     user: User | None
+    show_photos: bool
     reader: User | None
     """Whose Library access decides what is shown. An open label shows it to anybody."""
 
@@ -152,13 +189,13 @@ def visit(session: Session, token: str, user: User | None) -> Visit:
     so what they do is not recorded as theirs.
     """
     found = session.exec(
-        select(PrinterBedLabel.access, Printer)
+        select(PrinterBedLabel.access, PrinterBedLabel.photo_access, Printer)
         .join(Printer, col(PrinterBedLabel.printer_id) == col(Printer.id))
         .where(PrinterBedLabel.token_hash == token_digest(token), live(Printer))
     ).first()
     if found is None:
         raise _not_found()
-    access, printer = found
+    access, photo_access, printer = found
     may_print = user is not None and role_allows(
         effective_printer_role(session, user, stored_id(printer)), PrinterRole.PRINT
     )
@@ -167,7 +204,14 @@ def visit(session: Session, token: str, user: User | None) -> Visit:
             raise SignInRequired
         raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
     asks = access is BedLabelAccess.ACCOUNT
-    return Visit(printer, user if may_print else None, user if asks else None)
+    show_photos = photo_access is BedPhotoAccess.LABEL or (
+        photo_access is BedPhotoAccess.CAMERA
+        and user is not None
+        and cameras.can_view(session, user, stored_id(printer))
+    )
+    return Visit(
+        printer, user if may_print else None, show_photos, user if asks else None
+    )
 
 
 def _lock_label(session: Session, token: str) -> None:
@@ -267,18 +311,23 @@ def describe(session: Session, visitor: Visit) -> BedRead:
         remaining_minutes=board.remaining_minutes,
         paused_queue=board.drain_mode,
         maintenance=board.maintenance,
-        prints=_prints(session, reader, ended, images),
+        prints=_prints(session, visitor, ended, images),
         next_print=_next(board, upcoming, images),
     )
 
 
 def _prints(
     session: Session,
-    reader: User | None,
+    visitor: Visit,
     ended: list[PrintJob],
     images: Mapping[int, Model],
 ) -> list[BedPrint]:
-    files = job_names.job_files(session, reader, ended)
+    files = job_names.job_files(session, visitor.reader, ended)
+    photos = (
+        print_photos.finish_photo_ids(session, [stored_id(job) for job in ended])
+        if visitor.show_photos
+        else {}
+    )
     reviews = print_reviews.for_jobs(
         session, {stored_id(job): print_reviews.Run.of(job) for job in ended}
     )
@@ -289,6 +338,7 @@ def _prints(
             ended=_ended(job),
             finished_at=job.finished_at,
             has_image=job.model_id in images,
+            has_finish_photo=stored_id(job) in photos,
             can_judge=_open(reviews[stored_id(job)]),
         )
         for job in ended
@@ -312,6 +362,27 @@ def _next(
         hold_reason=job.hold_reason,
         blocked_reason=job.blocked_reason,
     )
+
+
+def finish_photo(
+    session: Session, visitor: Visit, job_id: int
+) -> print_photos.PhotoContent:
+    if not visitor.show_photos:
+        raise _not_found()
+    photo = session.exec(
+        select(PrintPhoto)
+        .join(PrintJob, col(PrintJob.id) == PrintPhoto.job_id)
+        .where(
+            PrintJob.id == job_id,
+            PrintJob.printer_id == stored_id(visitor.printer),
+            PrintJob.operator_gate_state == OperatorGateState.PENDING,
+            live(PrintJob),
+            PrintPhoto.kind == PrintPhotoKind.FINISH,
+        )
+    ).one_or_none()
+    if photo is None:
+        raise _not_found()
+    return print_photos.read_thumbnail(photo)
 
 
 def pictured(session: Session, visitor: Visit, job_id: int) -> Model:
