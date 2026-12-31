@@ -79,6 +79,7 @@ from app.modules.printing.printer_reports import (
     reported_duration,
     reported_float,
     reported_text,
+    slice_facts,
 )
 from app.modules.printing.run_matching import (
     OBSERVED_ACTIVE_JOB_STATES,
@@ -975,7 +976,10 @@ def _apply_report(
     last_seen = job.updated_at
     changed |= _fill_reported_fields(job, print_stats)
     changed |= direct_prints.observe(
-        session, job, telemetry_counter(print_stats.get("_file_size"))
+        session,
+        job,
+        telemetry_counter(print_stats.get("_file_size")),
+        slice_facts(print_stats),
     )
     changed |= _fill_run_identity(job, report, pending_start)
     capture = _request_capture(job, print_stats)

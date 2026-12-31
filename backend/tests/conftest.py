@@ -704,6 +704,27 @@ def db_factory() -> None:
     override_session_factory(_test_factory)
 
 
+@pytest.fixture(autouse=True)
+def _keep_held_progress_off_the_shared_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Leave held progress to the attempt's own thread where all share a connection.
+
+    The flusher writes from another thread once an attempt has run for a second. On
+    a slow machine that commit ended the savepoint the attempt had open, and the
+    result it was settling was lost.
+    """
+    from app.modules.work import runner
+
+    watch = runner._flusher.watch
+
+    def watch_own_connections(context: runner.ExecutionContext, due: float) -> None:
+        if get_session_factory() is not _test_factory:
+            watch(context, due)
+
+    monkeypatch.setattr(runner._flusher, "watch", watch_own_connections)
+
+
 @pytest.fixture
 def threaded_hub_db() -> Iterator[None]:
     """Switch the active DB to the shared-cache engine for real cross-thread access.

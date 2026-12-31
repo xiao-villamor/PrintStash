@@ -27,6 +27,7 @@ from .history import (
     RunEnergyField,
     RunOutcome,
     RunSpools,
+    SliceFacts,
 )
 from .models import telemetry_counter
 
@@ -41,6 +42,7 @@ _OUTCOMES = {
     "interrupted": RunOutcome.FAILED,
 }
 IN_PROGRESS = "in_progress"
+RUN_FIELDS = ("run_id", "run_started_at", "file_seconds", "file_filament_mm")
 _ENDED_BY_MOONRAKER = frozenset({"interrupted", "server_exit"})
 _ACTIVE_PRINT_STATES = frozenset({"printing", "paused"})
 _SHOWN_ENDINGS = {"completed": "complete", "cancelled": "cancelled", "error": "error"}
@@ -184,6 +186,16 @@ def _file_size(metadata: object) -> int | None:
     return telemetry_counter(metadata.get("size")) or None
 
 
+def _slice_facts(metadata: object) -> SliceFacts:
+    if not isinstance(metadata, Mapping):
+        return SliceFacts()
+    seconds = _number(metadata.get("estimated_time"))
+    return SliceFacts(
+        seconds=round(seconds) if seconds else None,
+        filament_mm=_number(metadata.get("filament_total")) or None,
+    )
+
+
 def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
     """One finished run, or None for a run still in progress or unknown.
 
@@ -225,6 +237,7 @@ def run_from_history_job(job: Mapping[str, Any]) -> ProviderRun | None:
         cut_short=may_still_print(job),
         corrected_start=corrected_start,
         file_size=_file_size(job.get("metadata")),
+        sliced=_slice_facts(job.get("metadata")),
     )
 
 
@@ -234,6 +247,7 @@ class AnnouncedRun:
     filename: str
     started_at: float | None
     in_progress: bool
+    sliced: SliceFacts = SliceFacts()
 
     def is_run(self, other: AnnouncedRun | None) -> bool:
         return other is not None and (self.run_id, self.started_at) == (
@@ -337,7 +351,7 @@ class RunTracker:
         self._next: AnnouncedRun | None = None
         self._print_has_run = False
         self._elapsed = 0.0
-        self._reported: tuple[str | None, float | None] = (None, None)
+        self._reported: dict[str, Any] = dict.fromkeys(RUN_FIELDS)
 
     def lost_run(self, status: Mapping[str, Any]) -> AnnouncedRun | None:
         """The run whose print this delta clears before showing how it ended."""
@@ -347,7 +361,7 @@ class RunTracker:
         )
         if not cleared or self._state not in _ACTIVE_PRINT_STATES:
             return None
-        return self._run if self._current()[0] is not None else None
+        return self._run if self._current() is not None else None
 
     def observe_status(self, status: Mapping[str, Any]) -> None:
         print_stats = status.get("print_stats")
@@ -393,6 +407,7 @@ class RunTracker:
             filename=filename,
             started_at=_number(job.get("start_time")),
             in_progress=job.get("status") == IN_PROGRESS,
+            sliced=_slice_facts(job.get("metadata")),
         )
         if run.is_run(self._run):
             self._run = run
@@ -405,20 +420,25 @@ class RunTracker:
         else:
             self._next = run
 
-    def _current(self) -> tuple[str | None, float | None]:
+    def _current(self) -> AnnouncedRun | None:
         run = self._run
         if run is None or not self._filename or run.filename != self._filename:
-            return (None, None)
+            return None
         if self._state in _ACTIVE_PRINT_STATES:
             # A finished job cannot describe a run that is printing now.
-            return (run.run_id, run.started_at) if run.in_progress else (None, None)
-        if self._state in _FINISHED_PRINT_STATES:
-            return (run.run_id, run.started_at)
-        return (None, None)
+            return run if run.in_progress else None
+        return run if self._state in _FINISHED_PRINT_STATES else None
 
     def changed(self) -> dict[str, Any] | None:
-        current = self._current()
+        run = self._current()
+        sliced = run.sliced if run is not None else SliceFacts()
+        current = {
+            "run_id": run.run_id if run is not None else None,
+            "run_started_at": run.started_at if run is not None else None,
+            "file_seconds": sliced.seconds,
+            "file_filament_mm": sliced.filament_mm,
+        }
         if current == self._reported:
             return None
         self._reported = current
-        return {"run_id": current[0], "run_started_at": current[1]}
+        return dict(current)

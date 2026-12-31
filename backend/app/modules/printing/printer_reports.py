@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Dict, SupportsFloat, SupportsIndex
 
-from printstash_core.printers.models import telemetry_number
+from printstash_core.printers.history import SliceFacts
+from printstash_core.printers.models import telemetry_counter, telemetry_number
 from sqlalchemy import ColumnElement, true
 from sqlmodel import col
 
@@ -213,6 +214,14 @@ class ReportedRun:
     def names(self, job: PrintJob) -> bool:
         """Whether ``job`` already carries this report's run ID."""
         return self.run_id is not None and job.provider_job_id == self.run_id
+
+
+def slice_facts(print_stats: Mapping[str, object]) -> SliceFacts:
+    """What the printer read in the file it prints."""
+    return SliceFacts(
+        seconds=telemetry_counter(print_stats.get("file_seconds")),
+        filament_mm=reported_float(print_stats.get("file_filament_mm")),
+    )
 
 
 def reset_prusalink_estimate(

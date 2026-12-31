@@ -2,7 +2,8 @@
 
 The slicer sends its G-code to a Klipper printer and to PrintStash by itself, and the
 same path is sliced again with other settings. Each print must end on the revision it
-used, also when PrintStash receives the file after the print is over.
+used, also when PrintStash receives the file after the print is over, and when the
+printer adds lines to the files it receives.
 """
 
 from __future__ import annotations
@@ -24,8 +25,21 @@ from tests.fakes.mock_printer import create_app
 from tests.fakes.server import start_server
 
 NAME = "bracket_PLA_12m.gcode"
-FIRST = b"; first slice\nG28\nG1 X10 E1\n"
-SECOND = b"; second slice with more walls\nG28\nG1 X10 E1\nG1 X20 E2\n"
+FIRST = (
+    b"; first slice\nG28\nG1 X10 E1\n"
+    b"; filament used [mm] = 2110.54\n"
+    b"; estimated printing time (normal mode) = 24m 0s\n"
+)
+SECOND = (
+    b"; second slice with more walls\nG28\nG1 X10 E1\nG1 X20 E2\n"
+    b"; filament used [mm] = 2530.10\n"
+    b"; estimated printing time (normal mode) = 30m 12s\n"
+)
+
+
+def _labelled(content: bytes) -> bytes:
+    """The file as Moonraker keeps it after naming its objects."""
+    return b"EXCLUDE_OBJECT_DEFINE NAME=part\n" + content + b"EXCLUDE_OBJECT_END\n"
 
 
 async def _print(state, content: bytes) -> None:
@@ -40,9 +54,10 @@ async def _print(state, content: bytes) -> None:
 
 
 class TestDirectPrints:
+    @pytest.mark.parametrize("stored", [bytes, _labelled], ids=["as-sent", "rewritten"])
     @pytest.mark.asyncio
     async def test_each_print_ends_on_the_revision_it_used(
-        self, api, superuser_headers, e2e_db
+        self, api, superuser_headers, e2e_db, stored
     ) -> None:
         emulator, state = create_app(total_seconds=600.0, print_seconds=0.2)
         server = start_server(emulator)
@@ -66,7 +81,7 @@ class TestDirectPrints:
 
             await upload(FIRST)
             for content in (SECOND, FIRST, SECOND):
-                await _print(state, content)
+                await _print(state, stored(content))
             history_sync.request_for(get_session_factory(), stored_id(printer))
             settle()
             await upload(SECOND)

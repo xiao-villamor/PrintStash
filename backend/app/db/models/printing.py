@@ -705,6 +705,15 @@ class PrintJob(SQLModel, table=True):
             "The size in bytes of the file on the printer; null when it did not say."
         ),
     )
+    printer_file_seconds: int | None = Field(
+        default=None,
+        index=True,
+        description="The print time the printer read in its file; null if unknown.",
+    )
+    printer_file_filament_mm: float | None = Field(
+        default=None,
+        description="The filament the printer read in its file; null if unknown.",
+    )
     # Measured by an energy sensor the printer host tracks per job (Moonraker
     # ``[sensor]`` history fields). Null when no sensor reported it.
     energy_kwh: Optional[float] = None

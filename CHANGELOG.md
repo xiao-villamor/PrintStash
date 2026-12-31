@@ -102,7 +102,7 @@ the history may now show **Not recorded**. Closed receipts stay unchanged.
 
 ### Fixed
 
-- **Prints sent from the slicer.** A print you start from OrcaSlicer on a Klipper printer appears on its Model while it prints, on the Revision it used, even if another slice has the same name or PrintStash was off. [Printer files](docs/provider-support.md)
+- **Prints sent from the slicer.** A print you start from OrcaSlicer on a Klipper printer appears on its Model while it prints, on the Revision it used, even if another slice has the same name or PrintStash was off. This also works when Moonraker adds object labels to the file. [Printer files](docs/provider-support.md)
 - **Uploads that changed other Models.** Uploading a known file no longer restores a Model from Trash or adds your tags to it without asking. A slicer, which cannot ask, creates another Model.
 - **Two people editing a guide.** Saving a new title no longer replaces a paragraph that someone else saved. If both changed the text, you see the two versions and choose. [Edit a guide](docs/vault-maintenance-and-capture.md#edit-a-guide)
 - **Accents in searches.** `calibracion` finds `Calibración` in Search, folders and documents. The text index is rebuilt once after the update.
