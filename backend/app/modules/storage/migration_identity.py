@@ -31,6 +31,7 @@ def validate_isolation(source: StorageBackend, destination: StorageBackend) -> N
         excluded = [
             Path(settings.staging_dir).resolve(),
             Path(settings.backup_dir).resolve(),
+            Path(settings.rustic_root).resolve(),
             Path(settings.artifact_cache_root).resolve(),
         ]
         if isinstance(source, LocalStorageBackend):

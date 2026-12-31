@@ -209,6 +209,12 @@ for published builds.
   and archive hash. Google Drive is beta and cannot prove an immutable delete,
   so automatic remote retention is disabled and its replicas never satisfy the
   independent S3 witness required for automatic Vault garbage collection.
+- [Incremental backups](disaster-recovery.md#incremental-backups) require the
+  full image, a local source Vault and a private staging copy of the library.
+  A snapshot can share data with many others. Its added bytes do not predict
+  how much space removing it would reclaim. Snapshot repositories do not
+  satisfy the independent backup rule for automatic Vault garbage collection.
+  Keep a qualifying conventional S3 archive for that purpose.
 - The built-in scheduler supports one opt-in backup per UTC day. It records the
   day's attempt before creating the archive so a failing destination cannot
   trigger an unbounded retry loop; operators should monitor backup availability

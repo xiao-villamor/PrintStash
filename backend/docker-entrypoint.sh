@@ -105,7 +105,7 @@ if [ "$(id -u)" = "0" ]; then
   # Named volumes are created by Docker, while bind mounts may not exist yet.
   # Creating the configured roots here keeps the ownership repair below
   # deterministic and preserves the local-first defaults.
-  mkdir -p "$data_root/db" "$files_dir" "$thumb_dir" "$staging_dir" "$backup_dir" \
+  mkdir -p "$data_root/db" "$data_root/repositories" "$files_dir" "$thumb_dir" "$staging_dir" "$backup_dir" \
     "$artifact_cache_dir" "$embedding_cache_dir" "$failure_model_dir"
 
   # Numeric ownership works for host-created bind mounts even when the
@@ -122,7 +122,7 @@ if [ "$(id -u)" = "0" ]; then
   find "$data_root" -maxdepth 0 \
     \( ! -uid "$PUID" -o ! -gid "$PGID" \) \
     -exec chown -h "$requested_identity" {} +
-  for managed_root in "$data_root/db" "$files_dir" "$thumb_dir" "$staging_dir" \
+  for managed_root in "$data_root/db" "$data_root/repositories" "$files_dir" "$thumb_dir" "$staging_dir" \
     "$backup_dir" "$artifact_cache_dir" "$embedding_cache_dir" "$failure_model_dir"; do
     find "$managed_root" -xdev \
       \( ! -uid "$PUID" -o ! -gid "$PGID" \) \
@@ -132,7 +132,7 @@ if [ "$(id -u)" = "0" ]; then
   # camera gateway as one, and files are created world-readable, so close each
   # root to others; PGID keeps whatever access the operator gave it. Change
   # only a root that differs, as above.
-  find "$data_root" "$data_root/db" "$files_dir" "$thumb_dir" "$staging_dir" \
+  find "$data_root" "$data_root/db" "$data_root/repositories" "$files_dir" "$thumb_dir" "$staging_dir" \
     "$backup_dir" "$artifact_cache_dir" "$embedding_cache_dir" "$failure_model_dir" -maxdepth 0 \
     \( -perm -o=r -o -perm -o=w -o -perm -o=x \) -exec chmod o-rwx {} +
   # A dropped numeric identity has no group memberships of its own, so a GPU

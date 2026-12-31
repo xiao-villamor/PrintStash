@@ -305,6 +305,12 @@ the successful replicas. A retry attempt copies the exact verified surviving
 archive to the failed result's original target, or reconciles an already committed
 publication; it never creates a replacement archive.
 
+**Backup snapshot**:
+One recoverable version of a Vault in an encrypted Rustic repository. A snapshot
+is identified by repository ID and full snapshot ID. Several snapshots may share
+data. Each replica has its own identity and publication result. Verification
+checks the selected snapshot as a standalone PrintStash archive.
+
 **Storage connection**:
 A reusable remote-location profile. Non-secret configuration is stored separately
 from encrypted credentials, and API reads never return secret values. A

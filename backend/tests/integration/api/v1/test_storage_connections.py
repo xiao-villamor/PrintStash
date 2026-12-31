@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -12,7 +13,12 @@ from sqlalchemy import text
 from sqlmodel import Session
 
 from app.api.v1 import storage_connections as storage_connections_api
-from app.db.models import LibraryRevision, StorageConnection
+from app.db.models import (
+    LibraryRevision,
+    StorageConnection,
+    StorageConnectionPurpose,
+)
+from app.db.models.rustic import RepositoryState, RusticRepository
 from app.modules.backups.backup_destination import BackupDestinationError
 from app.modules.identity.auth import create_access_token
 from app.modules.sources.library_source import LibrarySourceError
@@ -22,6 +28,7 @@ from tests.factories import (
     build_storage_connection,
     build_user,
 )
+from tests.factories.credentials import build_rustic_repository
 from tests.integration.modules.sources.external_library._helpers import enable_feature
 
 
@@ -1071,6 +1078,204 @@ class TestConnectionEditing:
         assert response.status_code == 403
         db_session.expire_all()
         assert db_session.get(StorageConnection, identifier).secret_json == before
+
+
+class TestRepositoryConnection:
+    """A snapshot repository keeps the connection it was enrolled on."""
+
+    @pytest.fixture
+    def connection(self, db_session: Session) -> StorageConnection:
+        return build_storage_connection(
+            db_session, "Offsite", purpose=StorageConnectionPurpose.BOTH
+        )
+
+    @pytest.fixture
+    def repository(
+        self, db_session: Session, connection: StorageConnection
+    ) -> RusticRepository:
+        return build_rustic_repository(db_session, connection_id=connection.id)
+
+    @staticmethod
+    def _url(connection: StorageConnection) -> str:
+        return f"/api/v1/storage-connections/{connection.id}"
+
+    @pytest.mark.parametrize("state", list(RepositoryState), ids=str)
+    def test_cannot_be_deleted(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        connection: StorageConnection,
+        repository: RusticRepository,
+        state: RepositoryState,
+    ) -> None:
+        repository.state = state
+        db_session.commit()
+
+        response = client.delete(self._url(connection), headers=auth_headers)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "storage_connection_in_use"
+        db_session.expire_all()
+        assert db_session.get(StorageConnection, connection.id) is not None
+
+    @pytest.mark.usefixtures("repository")
+    @pytest.mark.parametrize(
+        ("change", "detail"),
+        [
+            pytest.param({"enabled": False}, "storage_connection_in_use", id="disable"),
+            pytest.param(
+                {"purpose": "library"},
+                "storage_connection_in_use",
+                id="stop-backing-up",
+            ),
+            pytest.param(
+                {"configuration": {"bucket": "another"}},
+                "storage_connection_target_in_use",
+                id="bucket",
+            ),
+            pytest.param(
+                {"configuration": {"root": "another"}},
+                "storage_connection_target_in_use",
+                id="root",
+            ),
+            pytest.param(
+                {"configuration": {"endpoint_url": "https://s3.example.test"}},
+                "storage_connection_target_in_use",
+                id="endpoint",
+            ),
+            pytest.param(
+                {
+                    "configuration": {"bucket": "another"},
+                    "secrets": {"access_key": "new", "secret_key": "new"},
+                },
+                "storage_connection_target_in_use",
+                id="bucket-with-new-keys",
+            ),
+        ],
+    )
+    def test_refuses_a_change_that_strands_the_repository(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        connection: StorageConnection,
+        change: dict[str, object],
+        detail: str,
+    ) -> None:
+        db_session.refresh(connection)
+        before = connection.model_dump()
+
+        response = client.patch(
+            self._url(connection), headers=auth_headers, json=change
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == detail
+        db_session.expire_all()
+        left = db_session.get(StorageConnection, connection.id)
+        assert left is not None
+        assert left.model_dump() == before
+
+    @pytest.mark.usefixtures("repository")
+    @pytest.mark.parametrize(
+        "saved",
+        [
+            pytest.param(None, id="rotation"),
+            pytest.param("{}", id="after-a-restore-lost-them"),
+        ],
+    )
+    def test_accepts_new_keys_for_the_same_target(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        connection: StorageConnection,
+        saved: str | None,
+    ) -> None:
+        if saved is not None:
+            connection.secret_json = saved
+            db_session.commit()
+        keys = {"access_key": "rotated-access", "secret_key": "rotated-secret"}
+
+        response = client.patch(
+            self._url(connection),
+            headers=auth_headers,
+            json={"configuration": {"bucket": "test-backups"}, "secrets": keys},
+        )
+
+        assert response.status_code == 200, response.text
+        db_session.expire_all()
+        left = db_session.get(StorageConnection, connection.id)
+        assert left is not None
+        assert json.loads(left.secret_json) == keys
+
+    @pytest.mark.usefixtures("repository")
+    def test_can_stop_serving_libraries(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        connection: StorageConnection,
+    ) -> None:
+        response = client.patch(
+            self._url(connection), headers=auth_headers, json={"purpose": "backup"}
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["purpose"] == "backup"
+
+    @pytest.mark.usefixtures("repository")
+    @pytest.mark.parametrize("enabled", [False, True], ids=["still-off", "on-again"])
+    def test_can_be_edited_while_it_is_off(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        connection: StorageConnection,
+        enabled: bool,
+    ) -> None:
+        connection.enabled = False
+        db_session.commit()
+
+        response = client.patch(
+            self._url(connection), headers=auth_headers, json={"enabled": enabled}
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["enabled"] is enabled
+
+    def test_is_released_by_disconnecting_the_repository(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        connection: StorageConnection,
+        repository: RusticRepository,
+    ) -> None:
+        db_session.delete(repository)
+        db_session.commit()
+
+        paused = client.patch(
+            self._url(connection), headers=auth_headers, json={"enabled": False}
+        )
+        deleted = client.delete(self._url(connection), headers=auth_headers)
+
+        assert (paused.status_code, deleted.status_code) == (200, 204)
+
+    def test_ignores_a_repository_that_lives_elsewhere(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        connection: StorageConnection,
+    ) -> None:
+        build_rustic_repository(db_session, "Local")
+        other = build_storage_connection(db_session, "Other")
+        build_rustic_repository(db_session, "Remote", connection_id=other.id)
+
+        response = client.delete(self._url(connection), headers=auth_headers)
+
+        assert response.status_code == 204, response.text
 
 
 class TestDefaultS3Connection:

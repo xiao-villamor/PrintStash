@@ -72,6 +72,88 @@ Automatic backups are opt-in and off by default. When enabled, the daily
 schedule claims at most one backup attempt per UTC day and uses the same backup
 Job path for SQLite and PostgreSQL.
 
+## Incremental backups
+
+In **Settings → Backups → Incremental backups**, a snapshot gives you a complete
+recovery point. Rustic encrypts the data and reuses chunks already in the
+repository. Keep the whole repository together. A single missing pack can
+damage several dates.
+
+### Protect the first snapshot
+
+1. Use the full image with a local Vault. Choose a [separate disk](deployment.md#data-and-host-folders)
+   or a [backup-capable S3 connection](storage-providers.md). Reserve room on
+   the server for a temporary copy of all managed files and the database, even
+   when only a few files have changed.
+2. Select **Create repository** and give PrintStash an empty, dedicated folder.
+   Save the generated password off the server before confirming. Also record
+   the repository ID, folder, original Vault paths and any S3 endpoint,
+   bucket, prefix and credentials. Keep your PrintStash secrets key separately.
+   You need the repository password to open the backup and the secrets key
+   to recover saved credentials. A lost repository password can lock you out.
+3. Choose **Create snapshot**, then **Check this snapshot**. A completed
+   upload records publication. Checking a snapshot also downloads and validates
+   its contents. **Check all data** checks the repository's packs.
+4. To keep another copy, add a second location after the first snapshot
+   succeeds. It starts with the latest snapshot and follows future ones.
+   A failed copy leaves the primary intact. **Retry copy** uses the original
+   source snapshot. Keep separate recovery details for each location.
+5. Turn on daily snapshots if desired. Set the time in UTC. Scheduled
+   repositories also get a periodic data check. The archive schedule is
+   independent. If you enable both, allow time for two reads of the Vault.
+
+### Recover on a replacement server
+
+1. Stop other writers. Install the full image, recreate the original Vault
+   paths and mount the repository disk. For S3, recreate the connection with
+   the same endpoint, bucket and prefix. Restore the secrets key before
+   startup if you have it. Set up an administrator on the replacement server.
+2. Select **Open existing**, enter the folder and recovery password, then
+   compare the repository ID with your records. Opening starts in read-only
+   mode. For a surviving replica, open it directly as its own repository.
+3. Select the desired date and **Prepare restore**. PrintStash verifies the
+   database, manifest and files before offering restore. Leave space for
+   both the downloaded archive and the restored files. You can also download
+   a standalone archive. A prepared export expires after 24 hours.
+4. Confirm the date and replacement of your current installation. If
+   interrupted, leave the backup directory in place and restart PrintStash.
+   Sign in as an administrator, go to **Settings → Backups** and confirm
+   the pending restore again. If its prepared archive is damaged, preserve
+   the backup directory and restore journal. Keep the affected installation
+   offline and recover from the intact repository on a clean server. Follow
+   the [restore checks](#everyone-signs-in-again).
+5. Sign back in and inspect the restored files. Repository writes and schedules
+   are paused. For a locked repository, choose **Enter password** to keep
+   its identity and replica links. Disconnecting it loses its cleanup history.
+   Reconnect any missing repositories and select **Look for
+   snapshots** to find dates newer than the restored database. Only allow
+   writes after confirming the ID and exclusive ownership.
+
+### Reclaim space
+
+PrintStash never deletes snapshots automatically. First check a recent
+snapshot you intend to keep. Review the daily, weekly and monthly counts
+and each proposed date. The newest scheduled point in each selected period
+is kept. Manual snapshots, unknown publications, active recovery exports and
+sources needed for a pending copy are protected. Only the installation that
+created the repository can authorize cleanup. Opening it on another server
+does not transfer that authority.
+
+An administrator must confirm each removal within 15 minutes. A changed
+inventory requires another preview. Removing dates does not immediately free
+shared data. After at least 24 hours, preview again and confirm pruning
+separately. The preview shows stored data and the upper bound on data
+already marked for deletion. Rustic decides which additional packs to mark
+during the run. After another 24 hours, review and confirm a second cleanup
+to reclaim eligible space.
+Never run another writer or a separate pruning tool against this repository.
+
+Making a repository read only stops new writes. Disconnecting leaves its
+files intact and removes the saved password from the active configuration.
+Before downgrading, stop scheduled writes, let Jobs and pending restores
+finish and verify a compatible standalone archive. Keep the entire repository,
+passwords, secrets key and original paths.
+
 ## Run History And Exact Replica Retry
 
 **Settings → Backups → Run history** shows each run as running, completed, partial or failed.

@@ -64,6 +64,7 @@ from app.api.v1 import (
     shared_collections,
     shipments,
     slicer_profiles,
+    snapshots,
     source_archives,
     spool_reservations,
     spoolman,
@@ -142,6 +143,7 @@ api_router.include_router(printer_inspection.router)
 api_router.include_router(printer_discovery.router)
 api_router.include_router(octoprint_keys.router)
 api_router.include_router(backup.router)
+api_router.include_router(snapshots.router)
 api_router.include_router(config.router)
 api_router.include_router(artifact_cache.router)
 api_router.include_router(mcp_access.router)

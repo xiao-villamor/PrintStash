@@ -18,6 +18,9 @@ docker run --rm --entrypoint /app/.venv/bin/python "$full_image" -c \
 docker run --rm --entrypoint /app/.venv/bin/python "$lite_image" -c \
   'import importlib.util as i; assert not i.find_spec("patchright"); assert not i.find_spec("cascadio"); assert not i.find_spec("aiosqlite"); assert not i.find_spec("asyncssh"); assert not i.find_spec("opendal"); assert all(i.find_spec(x) for x in ("numpy", "PIL", "trimesh"))'
 
+docker run --rm --user 10001:10001 --entrypoint rustic "$full_image" --version
+docker run --rm --entrypoint sh "$lite_image" -c '! command -v rustic'
+
 startup_median_ms() {
   local image="$1"
   local prefix="$2"

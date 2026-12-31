@@ -20,6 +20,11 @@ purging a Model and restoring it through Settings, then compares the recovered
 Artifact bytes. Historical release archives are checked separately by the
 [backup compatibility script](../../../scripts/check-backup-compatibility.sh).
 
+`snapshot-recovery.spec.ts` creates an incremental backup repository in Settings,
+takes one snapshot before purging a Model and one after, restores the older one and
+compares the recovered Artifact bytes. It needs a supported `rustic` on `PATH`
+(`scripts/install-rustic.sh <directory>`).
+
 `playwright.real.config.ts` chooses three free loopback ports for the API,
 Vite and the Moonraker/Spoolman emulator. You can pin them with
 `PLAYWRIGHT_REAL_API_PORT`, `PLAYWRIGHT_REAL_PORT` and

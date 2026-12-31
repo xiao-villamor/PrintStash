@@ -59,10 +59,13 @@ def bind_restored_database(
     database_path: Path,
     applied: list[AppliedBlob],
     *,
-    archive_ownership: OwnedStorageObject,
+    archive_ownership: OwnedStorageObject | None,
     cache_ownership: OwnedStorageObject | None,
 ) -> None:
-    """Make a staged database describe this installation and the files it now has."""
+    """Make a staged database describe this installation and the files it now has.
+
+    ``archive_ownership`` is ``None`` for a private export, which no ledger owns.
+    """
     _sync_restored_ownership(
         database_path,
         applied,
@@ -76,7 +79,7 @@ def _sync_restored_ownership(
     database_path: Path,
     applied: list[AppliedBlob],
     *,
-    archive_ownership: OwnedStorageObject,
+    archive_ownership: OwnedStorageObject | None,
     cache_ownership: OwnedStorageObject | None = None,
 ) -> None:
     """Replace archived fingerprints with proof from this restore operation."""
@@ -135,7 +138,8 @@ def _sync_restored_ownership(
                     secrets.token_hex(32),
                 ),
             )
-        _replace_restore_receipt(connection, archive_ownership)
+        if archive_ownership is not None:
+            _replace_restore_receipt(connection, archive_ownership)
         if cache_ownership is not None:
             # The cache is a rebuildable derivative, but while this restore is
             # unresolved it is still an exact source locator.  Carrying its

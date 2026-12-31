@@ -1466,6 +1466,29 @@ describe("syncImportJobs", () => {
     expect(tc.taskDetail(tc.listTasks()[0])).toBe("Backup created; some destinations failed");
   });
 
+  it.each([
+    { outcome: "a finished one", job: { state: "completed" }, expected: "completed" },
+    {
+      outcome: "a failed one",
+      job: { state: "failed", error: "rustic_repository_damaged" },
+      expected: "The task failed. Settings, Backups says why.",
+    },
+    {
+      outcome: "a stopped one",
+      job: { state: "cancelled", error: "rustic_cancelled" },
+      expected: "Cancelled",
+    },
+  ] as const)("describes an incremental backup task: $outcome", async ({ job, expected }) => {
+    tc.trackImportJob("snapshot-job", "Snapshot");
+    listJobs.mockResolvedValue([
+      aJob({ job_id: "snapshot-job", kind: "backups.snapshot", ...job }),
+    ]);
+
+    await tc.syncImportJobs();
+
+    expect(tc.taskDetail(tc.listTasks()[0])).toBe(expected);
+  });
+
   it("titles a discovered scratch cleanup Job with its supplied label", async () => {
     listJobs.mockResolvedValue([
       aJob({

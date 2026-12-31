@@ -49,6 +49,7 @@ _REDACTED_FIELDS = {
     "flashforge_check_code",
     "duet_password",
     "raise3d_password",
+    "password_secret",
     "hashed_password",
     "key_hash",
     "token_hash",

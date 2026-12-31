@@ -332,6 +332,8 @@ class JobKind(StrEnum):
     BACKUPS_AUTOMATIC = "backups.automatic"
     BACKUPS_CREATE = "backups.create"
     BACKUPS_RETRY_DESTINATION = "backups.retry_destination"
+    BACKUPS_SNAPSHOT = "backups.snapshot"
+    BACKUPS_SNAPSHOT_SCHEDULE = "backups.snapshot_schedule"
     BACKUPS_TRASH_GC = "backups.trash_gc"
     DERIVATIVES_CANONICAL_3MF = "derivatives.canonical_3mf"
     DERIVATIVES_GCODE = "derivatives.gcode"

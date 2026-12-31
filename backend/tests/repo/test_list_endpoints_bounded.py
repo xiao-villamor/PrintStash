@@ -54,6 +54,7 @@ SMALL_BY_NATURE = {
     "/api/v1/provider-connections": "configured provider connections",
     "/api/v1/saved-views": "one user's saved views",
     "/api/v1/search/generations": "retained index generations",
+    "/api/v1/snapshots/exports": "snapshots prepared in the last 24 hours",
     "/api/v1/spoolman/spools": "the spools Spoolman reports",
     "/api/v1/storage-connections": "configured storage connections",
     "/api/v1/storage/migrations": "vault migrations, a handful per install",

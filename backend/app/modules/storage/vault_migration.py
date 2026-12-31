@@ -32,6 +32,7 @@ from app.db.models import (
     VaultMigrationRun,
 )
 from app.db.session import SessionFactory
+from app.db.transactions import begin_write
 from app.modules.administration.runtime_config import (
     activate_config,
     update_storage_provider,
@@ -47,6 +48,7 @@ from app.modules.storage.migration_identity import namespace_ref, validate_isola
 from app.modules.storage.migration_progress import transition
 from app.modules.storage.migration_transfer import validate_destination_limits
 from app.modules.storage.native_upload_receipts import completion_receipt
+from app.modules.storage.s3_prefixes import validate_migration_destination
 from app.modules.storage.storage_backend import generations
 from app.modules.storage.storage_backend.contracts import (
     CreationReceipt,
@@ -230,6 +232,8 @@ class VaultMigrations:
             candidate = build_configured_backend(candidate_config)
             source = get_bound_backend()
             validate_isolation(source, candidate)
+            with self.factory.scoped_session() as session:
+                validate_migration_destination(session, candidate)
             if not source.health_probe().get("ok"):
                 raise ValueError("migration_source_unhealthy")
             pre_audit_id = self._run_audit(actor_id)
@@ -264,6 +268,9 @@ class VaultMigrations:
             ):
                 raise ValueError("migration_destination_exact_receipts_required")
             with self.factory.scoped_session() as session:
+                begin_write(session, immediate=True)
+                session.get(SystemConfig, 1, with_for_update=True)
+                validate_migration_destination(session, candidate)
                 if any(
                     run.state not in {"active", "cleaned", "discarded", "complete"}
                     for run in session.exec(select(VaultMigrationRun)).all()

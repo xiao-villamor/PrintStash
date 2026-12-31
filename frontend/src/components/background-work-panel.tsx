@@ -70,6 +70,8 @@ const JOB_LABELS = {
   "backups.automatic": "Automatic backups",
   "backups.create": "Backups",
   "backups.retry_destination": "Backup destination retries",
+  "backups.snapshot": "snapshots.job",
+  "backups.snapshot_schedule": "snapshots.scheduleJob",
   "backups.trash_gc": "Deleting what left the trash",
   "derivatives.canonical_3mf": "Compact 3MF downloads",
   "derivatives.gcode": "Sliced files",

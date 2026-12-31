@@ -278,6 +278,30 @@ class TestUnifiedImage(unittest.TestCase):
 
         self.assertIn("4343", api[1].split(","))
 
+    def test_backs_up_with_rustic_as_the_configured_identity(self) -> None:
+        container = self.start("PUID=12345", "PGID=23456")
+
+        restored = docker(
+            "exec",
+            "--user",
+            "12345:23456",
+            "-e",
+            "HOME=/tmp",
+            "-e",
+            "RUSTIC_PASSWORD=image-test-password-1",
+            container,
+            "sh",
+            "-ec",
+            "work=$(mktemp -d /data/staging/rustic-XXXXXX); cd $work; "
+            "mkdir source; printf 'image bytes' > source/member; "
+            "export RUSTIC_REPOSITORY=$work/repository; "
+            "for step in init \"backup $work/source\" 'check --read-data'; do "
+            "rustic --no-cache $step > log 2>&1 || { cat log; exit 1; }; done; "
+            "rustic --no-cache dump latest:$work/source/member 2> log",
+        )
+
+        self.assertEqual(restored, "image bytes")
+
     def test_serves_spa_deep_links(self) -> None:
         self.start()
 

@@ -437,7 +437,10 @@ export function taskTitle(task: TaskItem): string {
 export function taskDetail(task: TaskItem): string | undefined {
   if (task.detailMessage) return uiText(task.detailMessage.key, task.detailMessage.values);
   if (task.archiveReviewDone) return uiText("Files selected for import");
-  if (task.status === "failed" && task.error) return getErrorMessage(task.error);
+  if (task.status === "failed" && task.error)
+    return task.jobKind === "backups.snapshot"
+      ? detailForJob({ kind: task.jobKind, state: task.jobState ?? "failed" })
+      : getErrorMessage(task.error);
   if (
     (task.jobId || task.jobIds?.length) &&
     (task.stage || task.jobState) &&
@@ -637,6 +640,9 @@ function detailForJob(job: Pick<JobStatus, "state"> & Partial<JobStatus>): strin
         throw new Error(`invalid_backup_stage:${job.stage}`);
     }
   }
+  if (job.kind === "backups.snapshot" && job.state === "completed") return uiText("completed");
+  if (job.kind === "backups.snapshot" && job.state === "failed")
+    return uiText("snapshots.jobFailed");
   if (job.kind === "sources.scan" && job.stage === "discovering") {
     const found = job.processed ?? 0;
     const where = job.current_item ? listingLocation(job.current_item) : null;

@@ -63,6 +63,25 @@ def backup_create(size_bytes: int, destination: Path) -> list[CapacityResource]:
     return resources
 
 
+def snapshot_capture(
+    size_bytes: int, file_count: int, *, repository: Path | None
+) -> list[CapacityResource]:
+    """One staged copy of the Vault, and the most a local repository can grow.
+
+    Each file is charged two filesystem blocks for its allocation and its part
+    of the manifest.
+    """
+    peak = size_bytes + file_count * 8 * 1024 + 16 * 1024**2
+    resources = [
+        CapacityResource.for_path(settings.backup_dir, peak, role="snapshot staging")
+    ]
+    if repository is not None:
+        resources.append(
+            CapacityResource.for_path(repository, peak, role="snapshot repository")
+        )
+    return resources
+
+
 def backup_restore(size_bytes: int) -> list[CapacityResource]:
     return [
         CapacityResource.for_path(
