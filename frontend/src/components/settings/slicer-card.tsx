@@ -14,7 +14,7 @@ import { useSearchParams } from "@/lib/navigation";
 import { isDispatchDestination } from "@/lib/printer-providers";
 import { usePrinters } from "@/lib/queries";
 import { cn } from "@/lib/utils";
-import { SLICER_GUIDE, slicerAddress } from "@/lib/slicer-address";
+import { ORCA_PLUGIN, ORCA_PLUGIN_GUIDE, SLICER_GUIDE, slicerAddress } from "@/lib/slicer-address";
 
 const LIBRARY = "library";
 
@@ -25,6 +25,27 @@ function SetupSteps() {
       <li>{uiText("slicer.stepTest")}</li>
       <li>{uiText("slicer.stepUpload")}</li>
     </ol>
+  );
+}
+
+function OrcaPlugin() {
+  return (
+    <div className="settings-list-row">
+      <div>
+        <p className="text-sm font-medium">{uiText("slicer.pluginTitle")}</p>
+        <p className="text-field text-muted-foreground">{uiText("slicer.pluginHint")}</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button asChild variant="ghost" size="sm">
+          <a href={ORCA_PLUGIN_GUIDE} target="_blank" rel="noopener noreferrer">
+            {uiText("slicer.pluginGuide")}
+          </a>
+        </Button>
+        <Button asChild variant="outline" size="sm">
+          <a href={ORCA_PLUGIN}>{uiText("slicer.pluginDownload")}</a>
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -120,6 +141,7 @@ export function SlicerCard({
           {uiText("slicer.createKey")}
         </Button>
       </div>
+      <OrcaPlugin />
     </SettingsCard>
   );
 }

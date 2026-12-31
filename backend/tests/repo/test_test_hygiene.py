@@ -38,6 +38,8 @@ import re
 from functools import cache
 from pathlib import Path
 
+import pytest
+
 TESTS_ROOT = Path(__file__).resolve().parents[1]
 
 # Row constructions the factories cover. Anything here built inline is either a
@@ -220,6 +222,8 @@ def _mirror_of(module: Path) -> Path | None:
       code lives in its own `__init__`, named for itself.
     * `<tier>/scripts/test_<script>.py` → `<backend or repo>/scripts/<script>.py` — shipped
       standalone hooks live outside the application package by design.
+    * `<tier>/integrations/<name>/test_<mod>.py` → `<repo>/integrations/<name>/printstash/<mod>.py`
+      — what runs inside another program; `test_<name>.py` is the package itself.
     """
     for tests_root, source_root in MIRROR_ROOTS.items():
         if not module.is_relative_to(tests_root):
@@ -242,6 +246,15 @@ def _mirror_of(module: Path) -> Path | None:
                     ),
                     None,
                 )
+            if relative.parts[1:2] == ("integrations",):
+                name = relative.parts[2]
+                stem = relative.name.removeprefix("test_").removesuffix(".py")
+                package = (
+                    TESTS_ROOT.parent.parent / "integrations" / name / "printstash"
+                )
+                module_file = "__init__.py" if stem == name else f"{stem}.py"
+                shipped = package / module_file
+                return shipped if shipped.exists() else None
             relative = Path(*relative.parts[1:])
         stem = relative.name.removeprefix("test_").removesuffix(".py")
         candidates = [
@@ -300,6 +313,21 @@ class TestSuiteHygiene:
         assert (
             _mirror_of(TESTS_ROOT / "integration/scripts/test_bench_thumbnails.py")
             == TESTS_ROOT.parent / "scripts/bench_thumbnails.py"
+        )
+
+    @pytest.mark.parametrize(
+        ("test_file", "module"),
+        [
+            pytest.param("test_outbox.py", "outbox.py", id="module"),
+            pytest.param("test_orcaslicer.py", "__init__.py", id="package"),
+        ],
+    )
+    def test_integration_retains_its_mirror(self, test_file, module):
+        integration = TESTS_ROOT.parent.parent / "integrations/orcaslicer/printstash"
+
+        assert (
+            _mirror_of(TESTS_ROOT / "unit/integrations/orcaslicer" / test_file)
+            == integration / module
         )
 
     def test_every_test_belongs_to_a_group(self) -> None:

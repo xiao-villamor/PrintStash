@@ -1,15 +1,68 @@
-# OrcaSlicer native upload hook
+# OrcaSlicer
 
-PrintStash's dependency-free OrcaSlicer hook uploads an exported G-code file and,
+The PrintStash plugin adds a tab to OrcaSlicer. Connect once, and every G-code you
+export is saved in your library, on the Model it was sliced from.
+
+It needs OrcaSlicer 2.5.1 or later and was tried on 2.5.5 for Linux. For older
+versions, or to send prints to a printer's queue, use
+[Send G-code from your slicer](slicers.md). The [upload script](#upload-script) gives
+more control over source matching.
+
+## Install the plugin
+
+1. Download [PrintStash.whl](https://github.com/xiao-villamor/PrintStash/releases/latest/download/PrintStash.whl). Keep that file name: OrcaSlicer treats another name as another plugin.
+2. In OrcaSlicer, open the menu next to **File** and choose **Plugins**.
+3. Open the arrow beside **Install plugin**, choose **Install local plugin**, press the button and pick the file.
+4. Turn on **Activate** beside PrintStash and allow it to create a thread. It uploads in the background with it.
+5. Open the **PrintStash** tab. Enter the address you use in the browser, your username and your password, then allow the connection to that server.
+
+The password is used once to create a key that can only read the library and add files.
+OrcaSlicer keeps the key in its own settings, without encryption. You can revoke it in
+**Settings → API & assistants**. If you sign in with single sign-on, choose **Use an API
+key** and paste a key with **Read and upload** access.
+
+To update, install the new file over the old one and activate it again. The connection
+stays; OrcaSlicer asks for its permissions again.
+
+## What it saves
+
+- **Exports.** Each exported G-code appears in the tab and is uploaded at once. If
+  PrintStash is off, the file waits on your computer and is sent later, even after you
+  restart OrcaSlicer.
+- **Bambu Lab printers.** OrcaSlicer does not tell plugins when a plate is exported, so
+  each slice appears as **Sliced, not saved**. Press **Save** to keep it. Printing or
+  sending saves it by itself when only one slice is waiting. Not tried with a printer.
+- **Which Model.** A plate with one source file goes to the Model that holds a file with
+  that name. See [where the file goes](slicers.md#where-the-file-goes). Everything else
+  goes to the **Collection** you choose in the tab.
+
+Turn **Save exports** off to stop without disconnecting.
+
+## Good to know
+
+- The plugin adds its step to the process preset in use, so OrcaSlicer marks the preset
+  as modified. If it asks when you change presets, any answer works: the plugin adds
+  the step again.
+- On Linux, **View** opens your browser, and OrcaSlicer asks once for each Model. On
+  Windows and macOS it opens a window inside OrcaSlicer. The plugin was not tried on
+  those two yet.
+- If you did not allow the thread, OrcaSlicer turns the plugin off. Activate it again in
+  **Plugins**.
+
+| Message | What to do |
+| --- | --- |
+| OrcaSlicer needs your permission to reach PrintStash. | Press **Connect** or **Try again** and allow it. |
+| PrintStash no longer accepts this key. | The key was revoked or expired. Disconnect and connect again. |
+| The certificate of this address is not trusted by this computer. | Use an address with a trusted certificate, or `http://` inside your network. |
+| Update PrintStash. | The server is older than the plugin needs. |
+
+## Upload script
+
+This dependency-free script uploads an exported G-code file and,
 when Orca identifies exactly one source object, attaches it to the existing Model
 as a new G-code Revision. The source STL, 3MF, OBJ, STEP/STP, or DXF must already
-exist in PrintStash. The hook never creates source lineage from the output G-code
+exist in PrintStash. The script never creates source lineage from the output G-code
 name, a fuzzy match, or a user-maintained mapping file.
-
-To use the slicer's own upload button, without a script, see
-[Send G-code from your slicer](slicers.md).
-
-## Configure OrcaSlicer
 
 Use Python 3 to run [`scripts/printstash_orca_push.py`](../scripts/printstash_orca_push.py)
 as a post-processing script under **Process → Others**. Orca appends the exported
@@ -45,7 +98,7 @@ Unexpanded placeholders are ignored safely. Where Orca supplies equivalent
 precedence over native G-code object labels. `.gcode.3mf` exports are accepted
 and contribute their embedded G-code labels and project metadata.
 
-## Mapping behavior
+### Mapping behavior
 
 - A single-object export with one exact, live, editable source filename attaches
   to that existing Model, in the [Design Version](design-versions.md) that holds

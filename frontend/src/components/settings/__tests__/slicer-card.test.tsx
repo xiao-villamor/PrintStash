@@ -45,6 +45,18 @@ describe("SlicerCard", () => {
     expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/slicer`);
   });
 
+  it("downloads the OrcaSlicer plugin under the name every release keeps", async () => {
+    renderCard();
+    const shown = await card();
+
+    const download = shown.getByRole("link", { name: "Download plugin" });
+
+    expect(download).toHaveAttribute(
+      "href",
+      "https://github.com/xiao-villamor/PrintStash/releases/latest/download/PrintStash.whl",
+    );
+  });
+
   it("gives the address of the printer chosen", async () => {
     renderCard({ [PRINTERS]: () => json([aPrinter({ id: 7, name: "Voron" })]) });
 

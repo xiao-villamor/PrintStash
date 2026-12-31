@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="__LANGUAGE__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrintStash</title>
+<style>
+:root {
+  --page: #fafafa; --card: #ffffff; --ink: #171717; --quiet: #666666; --line: #e5e5e5;
+  --edge: #d4d4d4; --field: #f5f5f5; --hover: #f5f5f5; --primary: #171717; --on-primary: #ffffff;
+  --primary-hover: #404040; --focus: #2d7eac; --good: #3d704c; --bad: #9d523d; --busy: #2d7eac; --hold: #896027;
+}
+html[data-orca-theme="dark"] {
+  --page: #0a0a0a; --card: #171717; --ink: #fafafa; --quiet: #a1a1a1; --line: #262626;
+  --edge: #404040; --field: #262626; --hover: #262626; --primary: #fafafa; --on-primary: #171717;
+  --primary-hover: #e5e5e5; --focus: #4682b8; --good: #83c1a0; --bad: #d08a6c; --busy: #add0e8; --hold: #deb77a;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 var(--orca-font, system-ui, sans-serif); -webkit-font-smoothing: antialiased; }
+h1, h2, p, ul { margin: 0; padding: 0; }
+h1, h2 { color: var(--ink); font-weight: 600; }
+h2 { font-size: 14px; }
+.quiet { color: var(--quiet); font-size: 13px; }
+
+button { font: inherit; font-weight: 500; height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--edge); background: var(--card); color: var(--ink); cursor: default; white-space: nowrap; }
+button:hover:not(:disabled) { background: var(--hover); filter: none; }
+button:disabled { opacity: .5; }
+button.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+button.plain { border-color: transparent; background: transparent; color: var(--quiet); }
+button.plain:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+button.icon { width: 32px; padding: 0; display: grid; place-items: center; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+input { font: inherit; width: 100%; height: 36px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--edge); background: var(--field); color: var(--ink); }
+input:focus { outline: 2px solid var(--focus); outline-offset: -1px; border-color: transparent; }
+input::placeholder { color: var(--quiet); }
+
+#connect { min-height: 100%; display: grid; place-items: center; padding: 32px 16px; }
+#connect form { width: 100%; max-width: 380px; display: grid; gap: 16px; }
+#connect .mark { width: 44px; height: 44px; border-radius: 10px; }
+#connect h1 { font-size: 20px; letter-spacing: -.01em; margin-top: 16px; }
+#connect header p { margin-top: 6px; color: var(--quiet); }
+#connect header { margin-bottom: 8px; }
+.field { display: grid; gap: 6px; }
+.field label { font-weight: 500; font-size: 13px; }
+.actions { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.actions .plain { margin-left: -12px; }
+.problem { color: var(--bad); font-size: 13px; }
+.problem:empty { display: none; }
+
+#home { max-width: 880px; margin: 0 auto; padding: 28px 24px 48px; display: grid; gap: 24px; }
+.top { display: flex; align-items: center; gap: 12px; }
+.top .mark { width: 32px; height: 32px; border-radius: 7px; flex: none; }
+.top h1 { font-size: 16px; }
+.top > div { flex: 1; min-width: 0; }
+.top p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.row { display: flex; align-items: center; gap: 16px; padding: 14px 16px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row > div:first-child { flex: 1; min-width: 0; }
+.row strong { font-weight: 500; overflow-wrap: anywhere; }
+
+.switch { appearance: none; flex: none; width: 36px; height: 20px; padding: 0; border: 0; border-radius: 10px; background: var(--edge); position: relative; transition: background-color 150ms ease-out; }
+.switch:hover:not(:disabled) { background: var(--edge); }
+.switch::after { content: ""; position: absolute; inset: 2px auto auto 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform 150ms ease-out; }
+.switch[aria-checked="true"], .switch[aria-checked="true"]:hover:not(:disabled) { background: var(--focus); }
+.switch[aria-checked="true"]::after { transform: translateX(16px); }
+
+.picker { position: relative; flex: none; width: min(260px, 45%); }
+.picker > button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 400; background: var(--field); }
+.picker > button svg { flex: none; }
+.picker > button span { overflow: hidden; text-overflow: ellipsis; }
+.menu { position: absolute; z-index: 1; top: 36px; right: 0; width: 300px; max-width: 80vw; padding: 6px; background: var(--card); border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .16); }
+.menu ul { list-style: none; max-height: 224px; overflow-y: auto; margin-top: 6px; }
+.menu li button { width: 100%; border: 0; text-align: left; font-weight: 400; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; background: transparent; }
+.menu li button[aria-current="true"] { font-weight: 500; background: var(--hover); }
+.menu .note { padding: 8px; }
+
+#exports-title { margin-bottom: 10px; }
+.empty { text-align: center; padding: 40px 16px; }
+.empty strong { font-weight: 500; display: block; margin-bottom: 4px; }
+.export { min-height: 60px; padding: 10px 8px 10px 16px; gap: 12px; }
+.export .name { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.export .why { font-size: 13px; color: var(--quiet); }
+.export .buttons { display: flex; gap: 4px; align-items: center; flex: none; }
+.state { flex: none; font-size: 13px; display: inline-flex; align-items: center; gap: 7px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.state.saved::before { background: var(--good); }
+.state.failed { color: var(--bad); }
+.state.sending::before, .state.filing::before { background: var(--busy); }
+.state.sliced::before, .state.waiting::before { background: var(--hold); }
+@media (max-width: 560px) { .row { flex-wrap: wrap; } .export { flex-wrap: nowrap; } .picker { width: 100%; } .menu { left: 0; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mark" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#13171e"/><g transform="translate(1.8 1.8) scale(.85)"><path fill="#f1f4fa" d="M3 3.8h12.9a2 2 0 0 1 1.4.6l3.8 3.8a1.15 1.15 0 0 1 0 1.6l-3.8 3.8h-2.8l-4.2-4.2H5.4A2.4 2.4 0 0 1 3 7V3.8Zm0 9.2h5.8l3.95 3.95h8.15v1a2.35 2.35 0 0 1-2.35 2.35H5.4A2.4 2.4 0 0 1 3 17.9V13Z"/><path fill="#b7bbc1" d="M10.3 9.4h6.6l.4 4.2h-2.8l-4.2-4.2Z"/></g></symbol></svg>
+
+<main id="connect" hidden>
+  <form novalidate>
+    <header>
+      <svg class="mark" aria-hidden="true"><use href="#mark"/></svg>
+      <h1 data-text="connect.title"></h1>
+      <p data-text="connect.lead"></p>
+    </header>
+    <div class="field">
+      <label for="url" data-text="connect.address"></label>
+      <input id="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="url-hint">
+      <p class="quiet" id="url-hint" data-text="connect.addressHint"></p>
+    </div>
+    <div class="field" data-with="password">
+      <label for="username" data-text="connect.username"></label>
+      <input id="username" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </div>
+    <div class="field" data-with="password">
+      <label for="password" data-text="connect.password"></label>
+      <input id="password" type="password" autocomplete="off" aria-describedby="password-hint">
+      <p class="quiet" id="password-hint" data-text="connect.passwordHint"></p>
+    </div>
+    <div class="field" data-with="key" hidden>
+      <label for="key" data-text="connect.key"></label>
+      <input id="key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-hint">
+      <p class="quiet" id="key-hint" data-text="connect.keyHint"></p>
+    </div>
+    <p class="problem" id="connect-problem" role="alert"></p>
+    <div class="actions">
+      <button class="plain" type="button" id="other-way"></button>
+      <button class="primary" type="submit" id="submit"></button>
+    </div>
+  </form>
+</main>
+
+<main id="home" hidden>
+  <header class="top">
+    <svg class="mark" aria-hidden="true"><use href="#mark"/></svg>
+    <div><h1>PrintStash</h1><p class="quiet" id="where"></p></div>
+    <button class="plain" type="button" id="disconnect" data-text="connected.disconnect"></button>
+    <button type="button" id="open" data-text="connected.open"></button>
+  </header>
+  <section class="card">
+    <div class="row">
+      <div><strong id="saving-title" data-text="save.title"></strong><p class="quiet" id="saving-detail"></p></div>
+      <button class="switch" type="button" role="switch" id="saving" aria-labelledby="saving-title" aria-describedby="saving-detail"></button>
+    </div>
+    <div class="row">
+      <div><strong id="collection-title" data-text="collection.title"></strong><p class="quiet" data-text="collection.hint"></p></div>
+      <div class="picker" id="picker">
+        <button type="button" id="collection" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="collection-title collection-name"><span id="collection-name"></span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button>
+        <div class="menu" id="menu" role="dialog" aria-labelledby="collection-title" hidden>
+          <input id="query" autocomplete="off" spellcheck="false">
+          <ul id="found"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section>
+    <h2 id="exports-title" data-text="exports.title"></h2>
+    <div class="card" id="exports"></div>
+  </section>
+</main>
+
+<script>
+const messages = __MESSAGES__;
+const $ = (id) => document.getElementById(id);
+const send = (type, rest) => window.orca.postMessage({ type, ...rest });
+function say(name, values = {}) {
+  return Object.entries(values).reduce((text, [key, value]) => text.replace(`{${key}}`, value), messages[name] ?? name);
+}
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+for (const node of document.querySelectorAll("[data-text]")) node.textContent = say(node.dataset.text);
+$("query").placeholder = say("collection.search");
+$("query").setAttribute("aria-label", say("collection.search"));
+
+let state = null;
+let withKey = false;
+let denied = false;
+let filled = false;
+
+function problemText(code, detail, connecting) {
+  if (code === "key_refused" && connecting) return say("problem.key_new_refused");
+  if (code === "refused" && detail) return detail;
+  return say(`problem.${code}`, { detail });
+}
+
+function showWay() {
+  for (const field of document.querySelectorAll("[data-with]")) field.hidden = (field.dataset.with === "key") !== withKey;
+  $("other-way").textContent = say(withKey ? "connect.usePassword" : "connect.useKey");
+}
+function showConnect() {
+  if (!filled) {
+    $("url").value = state.url;
+    $("username").value = state.username;
+    filled = true;
+    (state.url ? (state.username ? $("password") : $("username")) : $("url")).focus();
+  }
+  $("submit").disabled = state.connecting;
+  $("submit").textContent = say(state.connecting ? "connect.busy" : "connect.submit");
+  $("connect-problem").textContent = state.connecting ? "" : denied ? say("problem.permission")
+    : state.problem ? problemText(state.problem.code, state.problem.detail, true) : "";
+}
+$("other-way").onclick = () => { withKey = !withKey; showWay(); $(withKey ? "key" : "username").focus(); };
+document.querySelector("#connect form").onsubmit = (event) => {
+  event.preventDefault();
+  const empty = ["url", ...(withKey ? ["key"] : ["username", "password"])].find((id) => !$(id).value.trim());
+  if (empty) { $(empty).focus(); return; }
+  denied = false;
+  send("connect", {
+    url: $("url").value,
+    username: withKey ? "" : $("username").value,
+    password: withKey ? "" : $("password").value,
+    key: withKey ? $("key").value : "",
+  });
+};
+
+let searching = 0;
+function toggleMenu(open) {
+  $("menu").hidden = !open;
+  $("collection").setAttribute("aria-expanded", String(open));
+  if (open) { $("query").value = ""; $("query").focus(); send("collections", { query: "" }); }
+}
+function closeMenu() { if (!$("menu").hidden) { toggleMenu(false); $("collection").focus(); } }
+$("collection").onclick = () => toggleMenu($("menu").hidden);
+$("query").oninput = () => { clearTimeout(searching); searching = setTimeout(() => send("collections", { query: $("query").value }), 200); };
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenu(); });
+document.addEventListener("pointerdown", (event) => { if (!$("picker").contains(event.target)) toggleMenu(false); });
+function choice(path, label) {
+  const item = element("li");
+  const button = element("button", "", label);
+  button.type = "button";
+  button.title = label;
+  button.setAttribute("aria-current", String(path === "" ? !state.collection : label === state.collection));
+  button.onclick = () => { closeMenu(); send("collection", { path, label: path && label }); };
+  item.append(button);
+  return item;
+}
+function showCollections(reply) {
+  if (reply.query !== $("query").value.trim()) return;
+  const items = (reply.items ?? []).map(({ path, label }) => choice(path, label));
+  if (!reply.query) items.unshift(choice("", say("collection.none")));
+  if (reply.problem || !items.length) items.push(element("li", "note quiet", reply.problem ? problemText(reply.problem) : say("collection.empty")));
+  $("found").replaceChildren(...items);
+}
+
+const CROSS = '<svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 3 8 8M11 3l-8 8"/></svg>';
+function size(bytes) {
+  const mega = bytes / 1048576;
+  return mega >= 0.1 ? `${mega.toLocaleString(document.documentElement.lang, { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+function moment(seconds) {
+  const date = new Date(seconds * 1000);
+  const today = date.toDateString() === new Date().toDateString();
+  return date.toLocaleString(document.documentElement.lang, today ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" });
+}
+function exportRow(entry) {
+  const row = element("div", "row export");
+  row.dataset.id = entry.id;
+  const about = element("div");
+  const name = element("span", "name", entry.name);
+  name.title = entry.name;
+  const why = entry.problem ? problemText(entry.problem, entry.detail) : `${moment(entry.created)} · ${size(entry.size)}`;
+  about.append(name, element("span", "why", why));
+  const buttons = element("div", "buttons");
+  const action = (text, type, className = "") => {
+    const button = element("button", className, text);
+    button.type = "button";
+    button.dataset.action = type;
+    button.onclick = () => send(type, { id: entry.id });
+    buttons.append(button);
+    return button;
+  };
+  if (entry.state === "saved" && entry.viewable) action(say("action.view"), "view");
+  if (entry.state === "sliced") action(say("action.save"), "retry");
+  if (entry.state === "failed" || (entry.state === "waiting" && entry.problem)) action(say("action.retry"), "retry");
+  if (entry.state !== "sending" && entry.state !== "filing") {
+    const remove = action("", "remove", "plain icon");
+    remove.innerHTML = CROSS;
+    remove.setAttribute("aria-label", say("action.remove", { name: entry.name }));
+  }
+  row.append(about, element("span", `state ${entry.state}`, say(`state.${entry.state}`, { percent: Math.round(entry.progress * 100) })), buttons);
+  return row;
+}
+function showExports() {
+  if (!state.exports.length) {
+    const empty = element("div", "empty");
+    empty.append(element("strong", "", say("exports.empty")), element("p", "quiet", say("exports.emptyHint")));
+    $("exports").replaceChildren(empty);
+    return;
+  }
+  const active = document.activeElement?.closest?.(".export button");
+  const held = active && [active.closest(".export").dataset.id, active.dataset.action];
+  $("exports").replaceChildren(...state.exports.map(exportRow));
+  if (held) document.querySelector(`.export[data-id="${held[0]}"] [data-action="${held[1]}"]`)?.focus();
+}
+
+function showHome() {
+  const host = state.url.replace(/^https?:\/\//, "");
+  $("where").textContent = state.username ? say("connected.as", { host, user: state.username }) : say("connected.to", { host });
+  $("saving").setAttribute("aria-checked", String(state.saving));
+  $("saving-detail").textContent = say(state.saving ? "save.on" : "save.off");
+  $("collection-name").textContent = state.collection || say("collection.none");
+  showExports();
+}
+$("saving").onclick = () => send("saving", { on: !state.saving });
+$("disconnect").onclick = () => { filled = false; $("password").value = $("key").value = ""; send("disconnect"); };
+$("open").onclick = () => send("view", { id: "" });
+
+window.orca.onMessage((message) => {
+  if (message.type === "denied") { denied = true; showConnect(); return; }
+  if (message.type === "collections") { showCollections(message); return; }
+  if (message.type !== "state") return;
+  const arrived = state?.connecting && message.connected;
+  state = message;
+  $("connect").hidden = state.connected;
+  $("home").hidden = !state.connected;
+  if (state.connected) { $("password").value = $("key").value = ""; showHome(); } else showConnect();
+  if (arrived) send("refresh");
+});
+showWay();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) send("refresh"); });
+send("refresh");
+</script>
+</body>
+</html>
