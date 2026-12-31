@@ -567,11 +567,11 @@ async def create_batch(
     request_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
     authorization: dict | None = Depends(get_token_payload),
 ) -> PrintBatchRead:
-    _authorize_batch(session, current_user, payload)
     if payload.spool_selection_target is not None and is_library_credential(
         authorization
     ):
-        payload = payload.model_copy(update={"spool_selection_target": None})
+        raise HTTPException(status_code=403, detail="mcp_permission_denied")
+    _authorize_batch(session, current_user, payload)
     try:
         created = fleet.batch_replay(session, payload, current_user, request_id)
         if created is None:

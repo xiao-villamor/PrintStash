@@ -292,7 +292,8 @@ the target. The printer can become busy after a preview. An estimate does not
 reserve it. After you confirm, `queue_print_batch` needs the queue grant and a
 new request UUID. Reuse that UUID with identical arguments if the reply is
 lost. Without a scheduled start, dispatch can begin immediately. Only an
-administrator can let the fleet choose the printers.
+administrator can let the fleet choose the printers. To reserve a specific
+spool for a batch, use PrintStash directly.
 
 ## Build dashboards
 
