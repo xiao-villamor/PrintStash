@@ -22,7 +22,6 @@ from app.db.models import Printer, PrinterProvider
 from app.modules.analytics import telemetry_jobs
 from app.modules.analytics.duckdb_projection import connect
 from app.modules.analytics.telemetry import append_duckdb
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
     build_provider_registry,
     status_from_reply,
@@ -31,6 +30,7 @@ from tests.factories import build_printer
 from tests.fakes import mock_octoprint, mock_printer, mock_prusalink
 from tests.fakes.mock_centauri import start_cc1_server
 from tests.fakes.print_sim import PrintSim
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import RunningServer, start_server
 
 _START = datetime(2026, 3, 1, tzinfo=UTC)
@@ -388,7 +388,7 @@ class TestPrinterTelemetry:
     async def test_shows_the_printer_countdown_in_the_fleet(
         self, api, superuser_headers, printing_device
     ):
-        await _poll(PrinterHub(), printing_device)
+        await _poll(build_hub(), printing_device)
 
         summary = await api.get("/api/v1/fleet/summary", headers=superuser_headers)
         assert summary.status_code == 200, summary.text
@@ -410,7 +410,7 @@ class TestPrinterTelemetry:
     async def test_forgets_a_withdrawn_centauri_estimate(
         self, api, superuser_headers, printing_device, carbon_counters
     ):
-        hub = PrinterHub()
+        hub = build_hub()
         await _poll(hub, printing_device)
         before = await api.get("/api/v1/fleet/summary", headers=superuser_headers)
         assert before.json()["printers"][0]["remaining_minutes"] == 2
@@ -430,7 +430,7 @@ class TestPrinterTelemetry:
     async def test_preserves_centauri_layer_evidence(
         self, api, superuser_headers, printing_device, carbon_counters
     ):
-        hub = PrinterHub()
+        hub = build_hub()
         await _poll(hub, printing_device)
         carbon_counters.clear()
         await _poll(hub, printing_device)

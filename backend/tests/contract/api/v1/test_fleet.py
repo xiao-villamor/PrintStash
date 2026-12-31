@@ -27,13 +27,13 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.session import get_session_factory
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
     build_provider_registry,
     get_provider_client,
 )
 from tests.factories import a_gcode_artifact, build_printer
 from tests.fakes.mock_printer import MockState, create_app
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 
@@ -64,7 +64,7 @@ def _provider_builder(printer: Printer):
 
 
 async def _run_hub(printer_id: int, body) -> None:
-    hub = PrinterHub(provider_builder=_provider_builder)
+    hub = build_hub(provider_builder=_provider_builder)
     stop = asyncio.Event()
     task = asyncio.create_task(hub._run_printer(printer_id, stop))
     try:
@@ -250,7 +250,7 @@ class TestPrinter:
                         assert row1.printer_id == printer_a.id
                         assert row2.printer_id == printer_b.id
 
-                    hub = PrinterHub(provider_builder=_provider_builder)
+                    hub = build_hub(provider_builder=_provider_builder)
                     stop = asyncio.Event()
                     tasks = [
                         asyncio.create_task(hub._run_printer(printer_a.id, stop)),

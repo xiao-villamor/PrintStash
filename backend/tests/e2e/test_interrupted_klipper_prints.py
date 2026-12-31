@@ -49,6 +49,7 @@ from tests.factories import (
     build_user,
 )
 from tests.fakes.mock_printer import create_app
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 FILE = "bracket.gcode"
@@ -91,7 +92,7 @@ class Bench:
 
     @contextlib.asynccontextmanager
     async def watched(self) -> AsyncGenerator[PrinterHub]:
-        hub = PrinterHub(provider_builder=self._client)
+        hub = build_hub(provider_builder=self._client)
         await hub.add_printer(self.printer_id)
         try:
             yield hub
@@ -100,7 +101,7 @@ class Bench:
 
     async def read_history(self) -> None:
         def read() -> history_sync.SyncReport:
-            history_sync.request_for(self.printer_id)
+            history_sync.request_for(get_session_factory(), self.printer_id)
             return history_sync.sync_printer(self.printer_id, self._client)
 
         report = await asyncio.to_thread(read)

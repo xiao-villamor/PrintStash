@@ -46,6 +46,7 @@ from tests.factories import (
     printer_config,
 )
 from tests.factories.print_history_scale import build_print_history_at_scale
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.sqlite_work import sqlite_work
 from tests.integration.api.v1.printers._helpers import user_headers
 
@@ -344,9 +345,7 @@ class TestDashboard:
             status=PrinterStatus.UNKNOWN,
         )
 
-        from app.modules.printing.printer_hub import PrinterHub
-
-        hub = PrinterHub()
+        hub = build_hub()
         asyncio.run(hub._mark_status(p1.id, status="printing", error=None))
         asyncio.run(hub._mark_status(p2.id, status="ready", error=None))
 

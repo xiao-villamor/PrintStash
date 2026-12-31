@@ -26,7 +26,6 @@ from app.db.models import (
 )
 from app.modules.printing import printer_hub, run_reconciliation
 from app.modules.printing.expenses.attempt_costs import compose_attempt
-from app.modules.printing.printer_hub import PrinterHub
 from tests.factories import (
     a_gcode_artifact,
     build_model,
@@ -44,6 +43,7 @@ from tests.fakes.bambu_run import (
     Reporting,
     SentJob,
 )
+from tests.fakes.printer_hub import build_hub
 
 OLD = SentJob("bracket", "1501", layers=60)
 NEW = SentJob("cube", "1742")
@@ -68,7 +68,7 @@ class Watched:
 
     def __init__(self, session):
         self._session = session
-        self._hub = PrinterHub()
+        self._hub = build_hub()
         self.client = PrinterWithoutTheFile()
         self.report_taken = asyncio.Event()
         self._read = 0
@@ -123,7 +123,7 @@ class Watched:
 
     async def restart(self, printer):
         """Stop PrintStash and start it again with only what it has recorded."""
-        self._hub = PrinterHub()
+        self._hub = build_hub()
         self.client = PrinterWithoutTheFile()
         self._read = len(printer.reports)
         printer.full()

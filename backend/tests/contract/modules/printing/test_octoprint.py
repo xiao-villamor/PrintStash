@@ -24,7 +24,6 @@ from app.db.models import (
 )
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.session import get_session_factory
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
     build_provider_registry,
     get_provider_client,
@@ -38,6 +37,7 @@ from tests.factories import (
     printer_config,
 )
 from tests.fakes.mock_octoprint import PrinterLink, create_app
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 
@@ -91,7 +91,7 @@ def _seed(
 
 
 async def _run_hub(printer_id: int, body) -> None:
-    hub = PrinterHub(
+    hub = build_hub(
         provider_builder=lambda printer: get_provider_client(printer, registry=REGISTRY)
     )
     stop = asyncio.Event()

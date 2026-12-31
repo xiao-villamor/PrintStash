@@ -43,7 +43,6 @@ from app.modules.printing import (
     spoolman_editing,
 )
 from app.modules.printing.moonraker import MoonrakerClient, MoonrakerError
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import (
     ProviderError,
     build_provider_registry,
@@ -58,6 +57,7 @@ from tests.factories import (
 )
 from tests.factories.stock_reservations import build_plain_demand
 from tests.fakes.mock_printer import create_app
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 
@@ -234,7 +234,7 @@ async def _run_hub(printer_id: int, body, *, wait_for_live_idle: bool = False) -
     waits on job state; the hub task is always torn down afterward.
     """
     registry = build_provider_registry()
-    hub = PrinterHub(
+    hub = build_hub(
         provider_builder=lambda printer: get_provider_client(printer, registry=registry)
     )
     live_idle = asyncio.Event()
@@ -415,7 +415,7 @@ class TestKlipperRestart:
         printer = build_printer(db_session, moonraker_url=running.base_url)
         printer_id = stored_id(printer)
         messages: list[dict[str, Any]] = []
-        hub = PrinterHub(
+        hub = build_hub(
             provider_builder=lambda row: get_provider_client(
                 row, registry=build_provider_registry()
             )

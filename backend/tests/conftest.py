@@ -758,9 +758,9 @@ def client(app: FastAPI) -> TestClient:
 
 @pytest.fixture
 def hub() -> PrinterHub:
-    from app.runtime.realtime import InProcessBus
+    from tests.fakes.printer_hub import build_hub
 
-    return PrinterHub(InProcessBus(), session_factory=get_session_factory())
+    return build_hub()
 
 
 @pytest.fixture

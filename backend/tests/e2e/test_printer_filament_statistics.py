@@ -8,7 +8,6 @@ import pytest
 
 from app.db.models import FileType, PrinterProvider
 from app.modules.derivatives.producers import derive_gcode
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import (
     BambuLanProvider,
@@ -21,6 +20,7 @@ from tests.factories import build_file, build_model, build_printer
 from tests.fakes.mock_bambu import FakeFtpTls, make_mqtt_factory
 from tests.fakes.mock_prusalink import create_app
 from tests.fakes.print_sim import PrintSim
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 from tests.paths import FIXTURES_DIR, require_fixtures
 
@@ -114,7 +114,7 @@ class TestPrinterFilamentStatistics:
         )
         ftp = FakeFtpTls()
         monkeypatch.setattr(provider, "_ftps_client", lambda: ftp)
-        hub = PrinterHub()
+        hub = build_hub()
         printer_id, file_id = printer.id, artifact.id
         e2e_db.close()
 
@@ -154,7 +154,7 @@ class TestPrinterFilamentStatistics:
         self, api, superuser_headers, e2e_db, prusalink
     ):
         printer_id, client, sim, metadata = prusalink
-        hub = PrinterHub()
+        hub = build_hub()
         e2e_db.close()
 
         await client.start("demo.gcode")
@@ -188,7 +188,7 @@ class TestPrinterFilamentStatistics:
         derive_gcode(artifact.id)
         file_id = artifact.id
         e2e_db.close()
-        hub = PrinterHub()
+        hub = build_hub()
 
         queued = await api.post(
             "/api/v1/fleet/queue",

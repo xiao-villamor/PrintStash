@@ -19,9 +19,11 @@ from app.db.models import (
     PrintJobState,
 )
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
+from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
 from app.modules.printing import printer_hub
 from app.modules.printing.printer_hub import PrinterHub
+from tests.fakes.printer_hub import ready_printer
 
 FILE = "cube.gcode"
 
@@ -107,7 +109,15 @@ class TestEndSeenAfterReconnecting:
     ):
         await _answer(hub, printer, "PRINTING", job_id=7)
 
-        await _answer(PrinterHub(hub.bus), printer, "FINISHED")
+        await _answer(
+            PrinterHub(
+                hub.bus,
+                session_factory=get_session_factory(),
+                provider_builder=ready_printer,
+            ),
+            printer,
+            "FINISHED",
+        )
 
         [job] = _printer_history(db_session, printer)
         assert job.state is PrintJobState.COMPLETED

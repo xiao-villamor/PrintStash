@@ -14,10 +14,8 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
-from app.db.session import get_session_factory
 from app.modules.administration.runtime_config import set_notifications_enabled
-from app.modules.printing.printer_hub import PrinterHub
-from app.runtime.realtime import InProcessBus
+from tests.fakes.printer_hub import build_hub
 
 
 @pytest.fixture
@@ -72,7 +70,7 @@ class TestSyncActiveJobDb:
         original = db_session.exec(
             select(PrintJob).where(PrintJob.printer_id == printer.id)
         ).one()
-        restarted = PrinterHub(InProcessBus(), session_factory=get_session_factory())
+        restarted = build_hub()
 
         restarted._sync_active_job_db(
             printer.id, state, "holder", 0.5, identityless_stats

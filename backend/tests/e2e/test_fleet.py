@@ -33,7 +33,6 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import (
     dispatch_next,
     reconcile_stranded_dispatches,
@@ -50,6 +49,7 @@ from tests.factories import (
     printer_config,
 )
 from tests.fakes.mock_printer import create_app
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 REGISTRY = build_provider_registry()
@@ -216,7 +216,7 @@ class TestFleetOverRealApi:
                 dispatched_2 = await dispatch_next(_provider_builder)
                 assert {dispatched_1, dispatched_2} == {job1["id"], job2["id"]}
 
-            hub = PrinterHub(provider_builder=_provider_builder)
+            hub = build_hub(provider_builder=_provider_builder)
             stop = asyncio.Event()
             tasks = [
                 asyncio.create_task(hub._run_printer(printer_a.id, stop)),

@@ -36,6 +36,7 @@ from app.db.session import get_session_factory
 from app.modules.printing import dispatch_leases
 from app.modules.printing.printer_hub import PrinterHub
 from tests.factories import a_gcode_artifact, build_print_job, build_printer
+from tests.fakes.printer_hub import build_hub
 
 FILE = "cube.gcode"
 START = 1_700_000_000
@@ -545,7 +546,7 @@ class TestRunStart:
         dispatched = _confirmed(db_session, printer, START + 6 * 3600)
 
         _tick(hub, printer, "printing", run_started_at=START)
-        _tick(PrinterHub(), printer, "complete", run_started_at=START)
+        _tick(build_hub(), printer, "complete", run_started_at=START)
 
         db_session.refresh(dispatched)
         assert dispatched.state is PrintJobState.COMPLETED

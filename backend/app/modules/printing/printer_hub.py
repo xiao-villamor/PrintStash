@@ -43,7 +43,7 @@ from app.db.models import (
 )
 from app.db.models.types import MONITORING_PROVIDERS
 from app.db.scopes import live
-from app.db.session import SessionFactory, get_session_factory
+from app.db.session import SessionFactory
 from app.modules.notifications import notifications
 from app.modules.printing import (
     dispatch_leases,
@@ -93,7 +93,7 @@ from app.modules.printing.spool_usage_windows import (
     unwatched_completion_evidence,
 )
 from app.runtime.maintenance import begin_mutating_operation, end_mutating_operation
-from app.runtime.realtime import InProcessBus, MessageSink, RealtimeBus
+from app.runtime.realtime import MessageSink, RealtimeBus
 
 from . import observations
 from .observations import LivePrintObservation
@@ -296,11 +296,20 @@ def _answered(status: PrinterStatus, error: str | None) -> bool:
 class PrinterHub:
     def __init__(
         self,
-        bus: RealtimeBus | None = None,
+        bus: RealtimeBus,
         *,
-        session_factory: SessionFactory | None = None,
-        provider_builder: Callable[[Printer], PrinterProviderClient] | None = None,
+        session_factory: SessionFactory,
+        provider_builder: Callable[[Printer], PrinterProviderClient],
     ) -> None:
+        if bus is None:
+            raise TypeError("bus is required")
+        if session_factory is None:
+            raise TypeError("session_factory is required")
+        if not callable(provider_builder):
+            raise TypeError("provider_builder must be callable")
+        self.bus = bus
+        self._session_factory = session_factory
+        self._provider_builder = provider_builder
         self.snapshots: dict[int, dict[str, dict[str, Any]]] = {}
         self.live_print_observations: dict[int, LivePrintObservation] = {}
         self._live_runs: dict[int, _LiveRun] = {}
@@ -310,11 +319,6 @@ class PrinterHub:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._refresh: Future[None] | None = None
         self._subscriptions: dict[int, tuple[int, str]] = {}
-        self.bus: RealtimeBus = bus if bus is not None else InProcessBus()
-        self._session_factory = (
-            session_factory if session_factory is not None else get_session_factory()
-        )
-        self._provider_builder = provider_builder
         self._usage = SpoolUsageWatch(self._session_factory, self._is_connected)
         self._runs = RunMemory()
         self._unsettled_idle: set[int] = set()
@@ -530,10 +534,6 @@ class PrinterHub:
                 log = self._message_logs.setdefault(printer_id, MessageLog())
                 log.protect(secrets_of(printer))
                 try:
-                    if self._provider_builder is None:
-                        raise RuntimeError(
-                            "PrinterHub requires a provider builder from the composition root"
-                        )
                     client = self._provider_builder(printer)
                 except ProviderError as exc:
                     log.problem(exc)
@@ -656,7 +656,9 @@ class PrinterHub:
         if printer_id in self._history_requested or not begin_mutating_operation():
             return
         try:
-            await finish_in_thread(history_wait.mark_unread, printer_id)
+            await finish_in_thread(
+                history_wait.mark_unread, self._session_factory, printer_id
+            )
         finally:
             end_mutating_operation()
 
@@ -669,7 +671,9 @@ class PrinterHub:
         if printer_id in self._history_requested or not begin_mutating_operation():
             return
         try:
-            await finish_in_thread(history_sync.request_for, printer_id)
+            await finish_in_thread(
+                history_sync.request_for, self._session_factory, printer_id
+            )
             self._history_requested.add(printer_id)
         except Exception:
             logger.exception(

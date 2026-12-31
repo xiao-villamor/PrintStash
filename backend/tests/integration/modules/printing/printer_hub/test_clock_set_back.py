@@ -12,8 +12,8 @@ from app.core.time import utcnow
 from app.db.models import PrinterProvider
 from app.db.stored_ids import stored_id
 from app.modules.printing import observations, printer_hub
-from app.modules.printing.printer_hub import PrinterHub
 from tests.factories.printers import record_observation
+from tests.fakes.printer_hub import build_hub
 
 SET_BACK = timedelta(hours=2)
 
@@ -57,7 +57,7 @@ class TestClockSetBack:
 
         clock.now -= SET_BACK
         if restarted:
-            hub = PrinterHub()
+            hub = build_hub()
         for temperature in (210, 215):
             clock.now += timedelta(seconds=1)
             await self._report(hub, printer, temperature)

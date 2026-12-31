@@ -11,8 +11,8 @@ from sqlmodel import select
 from app.db.models import File, FileType, PrinterProvider, PrintJob
 from app.db.session import get_session_factory
 from app.modules.printing.external_artifacts import persist_external_artifact
-from app.modules.printing.printer_hub import PrinterHub
 from tests.factories import build_printer
+from tests.fakes.printer_hub import build_hub
 
 
 class TestExternalCapture:
@@ -28,7 +28,7 @@ class TestExternalCapture:
             bambu_serial="01P00A123456",
             bambu_access_code="12345678",
         )
-        hub = PrinterHub()
+        hub = build_hub()
 
         reconciled = hub._sync_active_job_db(
             int(printer.id),

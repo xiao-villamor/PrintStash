@@ -101,6 +101,7 @@ from tests.factories import (
 from tests.factories.energy_meters import Meter
 from tests.factories.printers import record_observation
 from tests.factories.protocols import HeadersFor, MakePrinter, MakeUser
+from tests.fakes.printer_hub import build_hub
 
 
 def _provider_builder(provider: PrinterProviderClient):
@@ -1002,7 +1003,6 @@ class TestQueueScheduler:
                 yield target
 
         provider = AsyncMock()
-        from app.modules.printing.printer_hub import PrinterHub
         from app.modules.printing.printer_jobs import dispatch_next
         from app.modules.printing.printer_provider import capabilities_for_provider
 
@@ -1019,7 +1019,7 @@ class TestQueueScheduler:
                 asyncio.run(dispatch_next(_provider_builder(provider))) == queued["id"]
             )
 
-        hub = PrinterHub()
+        hub = build_hub()
         hub._sync_active_job_db(  # noqa: SLF001 - lifecycle integration seam
             printer.id,
             "printing",
