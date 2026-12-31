@@ -937,7 +937,7 @@ describe("UploadModal ingestion", () => {
       if (!task) throw new Error("ZIP task was not created");
       renderApp(<TaskList tasks={[task]} onClear={() => {}} />);
 
-      await user.click(screen.getByRole("button", { name: "Cancel upload" }));
+      await user.click(await screen.findByRole("button", { name: "Cancel upload" }));
 
       expect(listTasks().find((item) => item.id === task.id)).toMatchObject({
         status: "failed",
