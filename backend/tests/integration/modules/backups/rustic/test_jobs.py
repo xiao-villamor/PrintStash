@@ -14,7 +14,14 @@ from app.db.models.rustic import (
     SnapshotAction,
     SnapshotState,
 )
-from app.modules.backups.rustic import bindings, catalog, commands, jobs, recovery
+from app.modules.backups.rustic import (
+    bindings,
+    catalog,
+    commands,
+    jobs,
+    recovery,
+    tasks,
+)
 from app.modules.backups.rustic.cli import Rustic, RusticError, Snapshot
 from tests.factories.ops import build_job_context
 from tests.integration._backup_harness import BackupEnv
@@ -135,7 +142,7 @@ class TestSnapshotJobs:
     ) -> None:
         with backup_env.new_session() as session:
             abandoned = session.exec(select(RusticTask)).one()
-            jobs._abort(session, abandoned, SnapshotState.CANCELLED, "rustic_cancelled")
+            tasks.abort(session, abandoned, SnapshotState.CANCELLED, "rustic_cancelled")
             row = session.exec(select(RusticRepository)).one()
             from app.db.models import Job, JobState
 

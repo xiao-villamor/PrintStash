@@ -17,7 +17,7 @@ from app.db.models.rustic import (
 )
 from app.modules.backups.backup import creation, snapshot
 from app.modules.backups.backup.recovery import inspect_restore_recovery
-from app.modules.backups.rustic import exports, jobs, recovery
+from app.modules.backups.rustic import exports, jobs, recovery, tasks
 from app.modules.backups.rustic.cli import Rustic
 from app.runtime import maintenance
 from tests.integration._backup_harness import (
@@ -217,7 +217,7 @@ class TestSnapshotAdministration:
             assert jobs._due(session, enrolled, now)
             session.commit()
             assert not jobs._due(session, enrolled, now)
-            jobs.pause_restored_jobs(session)
+            tasks.pause_restored_jobs(session)
             session.commit()
             scheduled = session.exec(
                 select(RusticTask).where(RusticTask.action == SnapshotAction.CREATE)

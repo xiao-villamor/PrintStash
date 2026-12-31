@@ -30,57 +30,12 @@ from app.modules.work.contracts import (
 from app.modules.work.sources import ScheduleSource
 from app.runtime.maintenance import exclusive_backup_operation
 
-from . import bindings, catalog, commands, operations, recovery
+from . import bindings, catalog, commands, operations, recovery, tasks
 from .cli import RusticError
 
 
 class BackupBusy(Exception):
     pass
-
-
-def _abort(
-    session: Session, task: RusticTask, state: SnapshotState, reason: str
-) -> None:
-    if task.state not in commands.ACTIVE:
-        return
-    task.state = state
-    task.error_code = reason
-    row = session.get(RusticRepository, task.repository_id)
-    if row and row.latest_job_id == task.id:
-        row.error_code = reason
-        if row.state == RepositoryState.PENDING:
-            _close(row)
-    if task.action == SnapshotAction.CREATE:
-        for copy in _copies(session, task):
-            copy.state = SnapshotState.CANCELLED
-            copy.error_code = "rustic_primary_failed"
-
-
-def _close(row: RusticRepository) -> None:
-    if row.rustic_id is None:
-        row.state = RepositoryState.FAILED
-    else:
-        row.state = RepositoryState.LOCKED
-        row.password_secret = None
-
-
-def _copies(session: Session, task: RusticTask) -> list[RusticTask]:
-    return list(
-        session.exec(
-            select(RusticTask).where(
-                RusticTask.run_id == task.run_id,
-                RusticTask.action == SnapshotAction.COPY,
-                RusticTask.state == SnapshotState.QUEUED,
-            )
-        )
-    )
-
-
-def pause_restored_jobs(session: Session) -> None:
-    for task in session.exec(
-        select(RusticTask).where(col(RusticTask.state).in_(commands.ACTIVE))
-    ).all():
-        _abort(session, task, SnapshotState.CANCELLED, "rustic_restored")
 
 
 def _settle(session: Session, subject: str, reason: str | None = None) -> None:
@@ -89,9 +44,9 @@ def _settle(session: Session, subject: str, reason: str | None = None) -> None:
         task = session.get(RusticTask, row.latest_job_id)
         if task:
             if reason is None:
-                _abort(session, task, SnapshotState.CANCELLED, "rustic_cancelled")
+                tasks.abort(session, task, SnapshotState.CANCELLED, "rustic_cancelled")
             else:
-                _abort(session, task, SnapshotState.FAILED, "rustic_interrupted")
+                tasks.abort(session, task, SnapshotState.FAILED, "rustic_interrupted")
 
 
 def _result(task: RusticTask) -> dict:
@@ -135,7 +90,7 @@ def _complete(job_id: str, result: operations.Result) -> dict:
     with get_session_factory().scoped_session() as session:
         begin_write(session, immediate=True)
         task = session.get(RusticTask, job_id, with_for_update=True)
-        if task is None or task.state not in commands.ACTIVE:
+        if task is None or task.state not in tasks.ACTIVE:
             raise RusticError("rustic_cancelled")
         row = commands.repository(session, task.repository_id, lock=True)
         if row.target != task.target or row.revision != task.revision:
@@ -169,7 +124,7 @@ def _complete(job_id: str, result: operations.Result) -> dict:
         task.export_id = result.export_id
         task.state = SnapshotState.COMPLETED
         if task.action == SnapshotAction.CREATE:
-            for copy in _copies(session, task):
+            for copy in tasks.queued_copies(session, task):
                 replica = commands.repository(session, copy.repository_id, lock=True)
                 copy.source_snapshot_id = task.snapshot_id
                 copy.manifest_sha256 = task.manifest_sha256
@@ -187,7 +142,7 @@ def _execute(ctx: JobContext) -> dict:
             raise RusticError("rustic_task_missing")
         if task.state == SnapshotState.COMPLETED:
             return _result(task)
-        if task.state not in commands.ACTIVE:
+        if task.state not in tasks.ACTIVE:
             raise RusticError("rustic_cancelled")
         row = commands.repository(session, task.repository_id)
         repo = bindings.resolve(session, row)
@@ -228,7 +183,7 @@ def _run(ctx: JobContext) -> None:
         begin_write(session, immediate=True)
         task = session.get(RusticTask, ctx.job_id, with_for_update=True)
         if task:
-            _abort(session, task, SnapshotState.FAILED, reason)
+            tasks.abort(session, task, SnapshotState.FAILED, reason)
             session.commit()
     ctx.finish(JobOutcome.FAILED, error=reason)
 

@@ -1115,6 +1115,7 @@ class TestQuickGate:
         assert tagged == {
             "models.spec.ts": 1,
             "backup-recovery.spec.ts": 1,
+            "snapshot-recovery.spec.ts": 1,
             "documents.spec.ts": 1,
             "printer-cameras.spec.ts": 1,
             "printer-file-history.spec.ts": 1,

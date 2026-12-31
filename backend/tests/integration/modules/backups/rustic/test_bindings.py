@@ -24,7 +24,7 @@ from app.db.models.rustic import (
     SnapshotAction,
     SnapshotState,
 )
-from app.modules.backups.rustic import bindings, jobs
+from app.modules.backups.rustic import bindings, tasks
 from app.modules.backups.rustic.cli import Repository, RusticError
 from app.modules.storage.s3_prefixes import validate_migration_destination
 from app.modules.storage.storage_backend.runtime import bind_backend, get_bound_backend
@@ -550,7 +550,7 @@ class TestPauseRestoredRepositories:
         def fail(_session: Session) -> None:
             raise RuntimeError("withdrawal failed")
 
-        monkeypatch.setattr(jobs, "pause_restored_jobs", fail)
+        monkeypatch.setattr(tasks, "pause_restored_jobs", fail)
 
         with pytest.raises(RuntimeError, match="withdrawal failed"):
             bindings.pause_restored_repositories(backup_env.db_file)

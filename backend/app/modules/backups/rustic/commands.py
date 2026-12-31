@@ -21,10 +21,9 @@ from app.db.transactions import begin_write
 from app.modules.work import service
 from app.schemas.snapshots import Enrollment, RepositoryUpdate, Unlock
 
-from . import bindings
+from . import bindings, tasks
 from .cli import RusticError
 
-ACTIVE = (SnapshotState.QUEUED, SnapshotState.PUBLISHING)
 RETENTION = (SnapshotAction.PREVIEW, SnapshotAction.FORGET, SnapshotAction.PRUNE)
 
 
@@ -50,7 +49,7 @@ def is_busy(session: Session, key: str) -> bool:
                     col(RusticTask.repository_id) == key,
                     col(RusticTask.source_id) == key,
                 ),
-                col(RusticTask.state).in_(ACTIVE),
+                col(RusticTask.state).in_(tasks.ACTIVE),
             )
             .limit(1)
         ).first()

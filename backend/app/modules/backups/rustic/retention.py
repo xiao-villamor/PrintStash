@@ -41,7 +41,7 @@ from app.modules.backups.backup.recovery import restore_journal_pending
 from app.runtime.maintenance import exclusive_backup_operation, restore_in_progress
 from app.schemas.snapshots import RetentionRequest
 
-from . import bindings, catalog, commands, exports, recovery
+from . import bindings, catalog, commands, exports, recovery, tasks
 from .cli import Repository, Rustic, RusticError, Snapshot, Storage
 
 REVIEW_LIFETIME = timedelta(minutes=15)
@@ -529,7 +529,7 @@ def _require_current(
         select(RusticTask.id)
         .where(
             or_(RusticTask.repository_id == row.id, RusticTask.source_id == row.id),
-            col(RusticTask.state).in_(commands.ACTIVE),
+            col(RusticTask.state).in_(tasks.ACTIVE),
             RusticTask.id != task.id,
         )
         .limit(1)

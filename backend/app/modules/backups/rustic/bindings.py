@@ -44,6 +44,7 @@ from app.modules.storage.target_identity import StorageTargetIdentity
 from app.modules.storage.transports.base import TransportSpec
 from app.modules.storage.transports.s3 import s3_target
 
+from . import tasks
 from .cli import S3_LOCATION, Repository, Rustic, RusticError
 
 _LOCATION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
@@ -121,8 +122,6 @@ def require_empty(repo: Repository) -> None:
 
 def pause_restored_repositories(database_path: Path) -> None:
     """Stop a restored database from writing to repositories until reconfirmed."""
-    from .jobs import pause_restored_jobs
-
     engine = create_engine(
         URL.create("sqlite", database=str(database_path)), hide_parameters=True
     )
@@ -142,7 +141,7 @@ def pause_restored_repositories(database_path: Path) -> None:
                     revision=col(RusticRepository.revision) + 1,
                 )
             )
-            pause_restored_jobs(session)
+            tasks.pause_restored_jobs(session)
     finally:
         engine.dispose()
 
