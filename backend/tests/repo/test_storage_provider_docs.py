@@ -46,3 +46,14 @@ class TestStorageProviderDocumentation:
         assert "components.storage.diagnostics.staging" in docs
         assert "Unraid `/mnt/user` (SHFS/FUSE)" in docs
         assert "A staging copy warning does not change the Vault's safety tier." in docs
+
+    def test_documents_incremental_backup_destinations(self) -> None:
+        docs = " ".join(render_storage_provider_docs().split())
+
+        assert "The **Backup destination** column covers standalone archives." in docs
+        assert "[Incremental backups](disaster-recovery.md#incremental-backups)" in docs
+        assert "require the full image and a local Vault" in docs
+        assert (
+            "a dedicated folder on disk or a prefix on an enabled S3-compatible backup connection"
+            in docs
+        )
