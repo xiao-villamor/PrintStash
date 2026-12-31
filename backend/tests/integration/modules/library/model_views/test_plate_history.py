@@ -101,7 +101,7 @@ class TestMatching:
 
 
 class TestRevisions:
-    def test_shows_the_settings_and_how_the_prints_ended(
+    def test_shows_what_is_known_about_a_revision(
         self, client, plugin, bracket, slice_of, make_print_job, make_revision_project
     ) -> None:
         revision = slice_of(
@@ -168,7 +168,7 @@ class TestRevisions:
             failed.id,
         ]
 
-    def test_shows_a_bounded_number_and_says_how_many(
+    def test_lists_five_of_many(
         self, client, plugin, bracket, slice_of
     ) -> None:
         for version in range(2, 10):
