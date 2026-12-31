@@ -13,6 +13,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from app.bootstrap.mcp_batches import register_batch_print_tools
+from app.bootstrap.mcp_filament import register_filament_tools
 from app.db.models import JobPriority, RoutingStrategy
 from app.schemas.feed_assignments import FeedSelection
 from app.schemas.fleet import QueueJobCreate, QueueJobUpdate
@@ -45,6 +47,16 @@ def register_printer_tools(
         reply = await request("GET", "printers")
         printers = [{key: row[key] for key in PRINTER_FIELDS} for row in reply.json()]
         return {"printers": printers}
+
+    @server.tool(annotations=ReadOnly)
+    async def get_fleet_overview() -> dict[str, object]:
+        """Read what is printing now and what needs a person across the accessible printers. Each list holds at most six entries, most urgent first, so it is not a full inventory: use list_printers or list_print_queue for that. A null progress or finish time is unknown."""
+        overview = (await request("GET", "fleet/overview")).json()
+        for row in [*overview["attention"], *overview["running"]]:
+            for key in ("job", "current_job", "next_job"):
+                if (job := row.get(key)) and job["model"]:
+                    del job["model"]["thumbnail_url"]
+        return overview
 
     @server.tool(annotations=ReadOnly)
     async def get_printer_status(printer_id: RecordId) -> dict[str, Any]:
@@ -101,6 +113,8 @@ def register_printer_tools(
 
     _register_printable_search(server, request)
     _register_queue_writes(server, request)
+    register_batch_print_tools(server, request)
+    register_filament_tools(server, request)
 
     @server.tool(annotations=Write)
     async def control_print(

@@ -729,7 +729,7 @@ def _require_live_artifact(session: Session, actor: User, artifact: File) -> Non
     )
 
 
-def _plate_to_queue(
+def plate_to_queue(
     session: Session,
     actor: User,
     artifact: File,
@@ -746,7 +746,7 @@ def _plate_to_queue(
     return reading.plate_of(artifact)
 
 
-def _refuse_admission(reason: str | None) -> None:
+def refuse_admission(reason: str | None) -> None:
     """Turn a reason that only a change of the request removes into an error."""
     if reason is not None and (
         reason == materials.CONFIRMATION_REQUIRED or reason in FeedHoldReason
@@ -785,7 +785,7 @@ def _require_bound_manual_confirmation(
         raise FleetError(exc.code) from exc
 
 
-def _check_feeds(
+def check_feeds(
     session: Session,
     printer: Printer | None,
     artifact_id: int,
@@ -808,7 +808,7 @@ def _check_feeds(
         raise FleetError(exc.code) from exc
 
 
-def _start_target(
+def start_target(
     payload: QueueJobCreate | BatchCreate, plate_index: int | None
 ) -> start_schedule.StartTarget:
     return start_schedule.StartTarget(
@@ -865,7 +865,7 @@ def enqueue_job(
     assert artifact.id is not None
     if artifact.file_type != FileType.GCODE:
         raise FleetError("file_not_gcode")
-    plate_index = _plate_to_queue(
+    plate_index = plate_to_queue(
         session, current_user, artifact, payload, stock or plate
     )
     print_spools.check_plan(session, int(artifact.id), plan, plate_index)
@@ -887,7 +887,7 @@ def enqueue_job(
         check_manual_compatibility=selection is None,
         confirmation=payload.compatibility_confirmation,
     )
-    _refuse_admission(blocked_reason)
+    refuse_admission(blocked_reason)
     confirmation = None
     if selection is not None and payload.strategy == RoutingStrategy.MANUAL:
         assert printer is not None and printer.id is not None
@@ -899,11 +899,11 @@ def enqueue_job(
             payload.compatibility_policy,
             payload.compatibility_confirmation,
         )
-    _check_feeds(session, printer, int(artifact.id), plate_index, payload)
+    check_feeds(session, printer, int(artifact.id), plate_index, payload)
     start = start_schedule.plan(
         session,
         payload.start,
-        _start_target(payload, plate_index),
+        start_target(payload, plate_index),
         capabilities=capabilities,
     )
     position = _queue_tail(session)
@@ -976,6 +976,20 @@ def enqueue_job(
     return job
 
 
+def require_batch_quantity(payload: BatchCreate) -> None:
+    if payload.quantity > settings.fleet_batch_max_quantity:
+        raise FleetError("batch_quantity_exceeds_limit")
+
+
+def batch_artifact(session: Session, file_id: int, *, refresh: bool = False) -> File:
+    artifact = session.get(File, file_id, populate_existing=refresh)
+    if artifact is None or artifact.deleted_at is not None:
+        raise FleetError("file_not_found")
+    if artifact.file_type != FileType.GCODE:
+        raise FleetError("file_not_gcode")
+    return artifact
+
+
 def create_batch(
     session: Session,
     payload: BatchCreate,
@@ -994,8 +1008,7 @@ def create_batch(
         if replayed is not None:
             return replayed
         key, fingerprint = _queue_request_identity(payload, current_user, request_id)
-    if payload.quantity > settings.fleet_batch_max_quantity:
-        raise FleetError("batch_quantity_exceeds_limit")
+    require_batch_quantity(payload)
     requested_plan = print_spools.plan_from_legacy(
         payload.spool_id, payload.spool_name, payload.spool_filament_id
     )
@@ -1012,21 +1025,15 @@ def create_batch(
         and payload.spool_selection_target is not None
         else None
     )
-    artifact = session.get(
-        File, payload.file_id, populate_existing=selection is not None
-    )
-    if artifact is None or artifact.deleted_at is not None:
-        raise FleetError("file_not_found")
+    artifact = batch_artifact(session, payload.file_id, refresh=selection is not None)
     assert artifact.id is not None
-    if artifact.file_type != FileType.GCODE:
-        raise FleetError("file_not_gcode")
-    plate_index = _plate_to_queue(
+    plate_index = plate_to_queue(
         session, current_user, artifact, payload, stock or plate
     )
     start = start_schedule.plan(
         session,
         payload.start,
-        _start_target(payload, plate_index),
+        start_target(payload, plate_index),
         capabilities=capabilities,
     )
     now = utcnow()
@@ -1065,7 +1072,7 @@ def create_batch(
             confirmation=payload.compatibility_confirmation,
         )
         try:
-            _refuse_admission(blocked)
+            refuse_admission(blocked)
         except FleetError:
             session.rollback()
             raise
@@ -1079,7 +1086,7 @@ def create_batch(
                 payload.compatibility_policy,
                 payload.compatibility_confirmation,
             )
-        _check_feeds(session, printer, int(artifact.id), plate_index, payload)
+        check_feeds(session, printer, int(artifact.id), plate_index, payload)
         plan = (
             print_spools.plan_from_legacy(
                 *_unambiguous_tracking_spool(printer, int(artifact.id), snapshot)
@@ -1388,7 +1395,7 @@ def update_queue_job(
             check_manual_compatibility=not bound,
             confirmation=evidence,
         )
-        _refuse_admission(blocked)
+        refuse_admission(blocked)
         job.routing_strategy = strategy
         job.printer_id = printer.id if printer else None
         job.printer_name = printer.name if printer else None

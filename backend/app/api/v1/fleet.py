@@ -44,6 +44,7 @@ from app.modules.analytics.queue_advice import QueueAdvice, read_queue_advice
 from app.modules.identity import printer_rbac, rbac
 from app.modules.library import design_versions
 from app.modules.printing import (
+    batch_preview,
     feed_assignments,
     fleet,
     fleet_overview,
@@ -55,6 +56,7 @@ from app.modules.printing import (
     materials,
     observations,
     plate_reading,
+    print_notices,
     print_options,
     print_spools,
     queue_page,
@@ -64,6 +66,7 @@ from app.modules.printing import (
 )
 from app.modules.printing.dispatch_wake import wake_dispatch
 from app.modules.printing.printer_jobs import reproducibility_payload
+from app.schemas.batch_preview import BatchPreviewRead, BatchPreviewRequest
 from app.schemas.feed_assignments import FeedAssignmentRead
 from app.schemas.fleet import (
     ActiveJobResolution,
@@ -87,6 +90,7 @@ from app.schemas.fleet import (
     QueueJobUpdate,
 )
 from app.schemas.materials import CompatibilityRead, CompatibilityRequest
+from app.schemas.print_alerts import AlertInstant, PrintAlertPage
 from app.schemas.print_options import PrintCostBasis, PrintOptionsRead
 from app.schemas.print_reviews import PrintReviewFields
 from app.schemas.print_spools import PrintJobSpoolsRead
@@ -173,6 +177,7 @@ def _job_item(
 
 
 @router.get("/overview", response_model=FleetOverviewRead)
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def get_fleet_overview(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
@@ -180,7 +185,20 @@ def get_fleet_overview(
     return fleet_overview.read_overview(session, current_user)
 
 
+@router.get("/print-alerts")
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
+def print_alerts(
+    after: Annotated[AlertInstant, Query()],
+    after_job_id: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> PrintAlertPage:
+    return print_notices.alerts_since(session, current_user, after, after_job_id, limit)
+
+
 @router.get("/spool-levels", response_model=FleetSpoolLevels)
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 async def get_fleet_spool_levels(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
@@ -191,6 +209,7 @@ async def get_fleet_spool_levels(
 
 
 @router.get("/summary", response_model=FleetSummary)
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
 def get_fleet_summary(
     current_user: User = Depends(require_user),
     session: Session = Depends(get_session),
@@ -471,20 +490,9 @@ def check_compatibility(
         raise HTTPException(status_code=404, detail=exc.code) from exc
 
 
-@router.post(
-    "/batches",
-    response_model=PrintBatchRead,
-    status_code=status.HTTP_201_CREATED,
-    responses={409: {"model": BatchConflict}},
-)
-async def create_batch(
-    request: Request,
-    payload: BatchCreate,
-    current_user: User = Depends(require_user),
-    session: Session = Depends(get_session),
-    request_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
-    authorization: dict | None = Depends(get_token_payload),
-) -> PrintBatchRead:
+def _authorize_batch(
+    session: Session, current_user: User, payload: BatchCreate | BatchPreviewRequest
+) -> None:
     if not current_user.is_superuser:
         if payload.strategy != RoutingStrategy.MANUAL or payload.printer_id is None:
             raise HTTPException(status_code=403, detail="printer_permission_denied")
@@ -502,6 +510,64 @@ async def create_batch(
             rbac.require_model_collection_role(
                 session, current_user, model.collection_id, CollectionRole.EDIT
             )
+
+
+def _batch_error(exc: fleet.FleetError) -> HTTPException:
+    status_code = 404 if exc.code in {"file_not_found", "printer_not_found"} else 400
+    if exc.code.startswith("feed_") or exc.code in {
+        "material_mismatch_confirmation_required",
+        "enqueue_request_conflict",
+        START_OPTION_UNSUPPORTED,
+    }:
+        status_code = 409
+    return HTTPException(status_code=status_code, detail=exc.code)
+
+
+@router.post(
+    "/batches/preview",
+    response_model=BatchPreviewRead,
+    summary="Preview a batch's start, print time and printer without queueing it",
+    responses={409: {"model": BatchConflict}},
+)
+@allow_mcp_printer_operation(McpPrinterOperation.READ)
+async def preview_batch(
+    request: Request,
+    payload: BatchPreviewRequest,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> BatchPreviewRead:
+    _authorize_batch(session, current_user, payload)
+    plate = await plate_reading.read_plate(
+        session, file_id=payload.file_id, plate_index=payload.plate_index
+    )
+    try:
+        return batch_preview.preview_batch(
+            session,
+            payload,
+            current_user,
+            capabilities=request.app.state.printer_provider_registry.capabilities,
+            plate=plate,
+        )
+    except fleet.FleetError as exc:
+        raise _batch_error(exc) from exc
+
+
+@router.post(
+    "/batches",
+    response_model=PrintBatchRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={409: {"model": BatchConflict}},
+)
+@allow_mcp_printer_operation(McpPrinterOperation.QUEUE)
+async def create_batch(
+    request: Request,
+    payload: BatchCreate,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+    request_id: Annotated[UUID | None, Header(alias="Idempotency-Key")] = None,
+    authorization: dict | None = Depends(get_token_payload),
+) -> PrintBatchRead:
+    _authorize_batch(session, current_user, payload)
     if payload.spool_selection_target is not None and is_library_credential(
         authorization
     ):
@@ -537,16 +603,7 @@ async def create_batch(
             )
         batch, jobs = created
     except fleet.FleetError as exc:
-        status_code = (
-            404 if exc.code in {"file_not_found", "printer_not_found"} else 400
-        )
-        if exc.code.startswith("feed_") or exc.code in {
-            "material_mismatch_confirmation_required",
-            "enqueue_request_conflict",
-            START_OPTION_UNSUPPORTED,
-        }:
-            status_code = 409
-        raise HTTPException(status_code=status_code, detail=exc.code) from exc
+        raise _batch_error(exc) from exc
     if request_id is not None:
         for job in jobs:
             assert job.id is not None

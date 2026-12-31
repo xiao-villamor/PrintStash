@@ -38,8 +38,13 @@ class McpOAuthBrowser:
             return consent_page(self.provider.issuer, nonce, grant, user)
         if request.headers.get("origin") != self.provider.issuer:
             return invalid_origin_page(self.provider.issuer)
+        decision = request.query_params.get("decision")
         target = self.provider.decide(
-            nonce, grant, user, request.query_params.get("decision") == "allow"
+            nonce,
+            grant,
+            user,
+            decision in {"allow", "read_only"},
+            read_only=decision == "read_only",
         )
         if target is None:
             return expired_page(self.provider.issuer)

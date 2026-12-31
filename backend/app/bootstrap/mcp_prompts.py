@@ -6,9 +6,12 @@ import json
 from typing import Annotated, Any, override
 
 from mcp import GetPromptResult, MCPError
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import Context, MCPServer
-from mcp.types import INVALID_PARAMS, InputRequiredResult
+from mcp.types import INVALID_PARAMS, InputRequiredResult, Tool
 from pydantic import Field
+
+from app.modules.identity.mcp_oauth import CAMERA_SCOPE, PRINTER_READ_SCOPE, READ_SCOPE
 
 Collection = Annotated[
     str, Field(min_length=1, max_length=512, description="Collection path")
@@ -21,7 +24,58 @@ ProjectName = Annotated[
 ]
 
 
+_READER_TOOLS = {
+    READ_SCOPE: {
+        "search_models",
+        "find_models",
+        "find_similar_models",
+        "get_similarity_status",
+        "get_collection",
+        "search_collections",
+        "get_model",
+        "get_home_overview",
+        "list_design_versions",
+        "get_design_version",
+        "get_download_link",
+        "list_projects",
+        "get_project",
+        "prepare_startup_page",
+    },
+    PRINTER_READ_SCOPE: {
+        "list_printers",
+        "get_printer_status",
+        "get_fleet_overview",
+        "get_loaded_filament",
+        "list_print_alerts",
+        "plan_print_batch",
+        "get_artifact_cost",
+        "get_print_options",
+        "list_print_queue",
+        "list_printer_jobs",
+        "get_print_job",
+        "get_print_job_spools",
+        "find_printable_now",
+    },
+    CAMERA_SCOPE: {"list_printer_cameras", "get_camera_snapshot"},
+}
+
+
 class PrintStashMCPServer(MCPServer[Any]):
+    @override
+    async def list_tools(self) -> list[Tool]:
+        tools = await super().list_tools()
+        token = get_access_token()
+        if token is None or not set(token.scopes) <= _READER_TOOLS.keys():
+            return tools
+        names = {name for scope in token.scopes for name in _READER_TOOLS[scope]}
+        return [
+            tool
+            for tool in tools
+            if tool.name in names
+            and tool.annotations
+            and tool.annotations.read_only_hint
+        ]
+
     @override
     async def get_prompt(
         self,
