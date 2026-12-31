@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { padding: 20px; font-size: 13px; line-height: 1.5; color: var(--orca-fg); background: var(--orca-bg); font-family: var(--orca-font); }
+  p { max-width: 52ch; margin: 0 0 8px; }
+</style>
+<p id="text"></p>
+<script>
+const texts = {
+  en: "Open the PrintStash tab at the top of OrcaSlicer to connect and choose what is saved.",
+  es: "Abre la pestaña PrintStash, en la parte superior de OrcaSlicer, para conectarte y elegir qué se guarda.",
+  zh: "请打开 OrcaSlicer 顶部的 PrintStash 标签页，在那里连接并选择要保存的内容。",
+};
+document.getElementById("text").textContent = texts[navigator.language.slice(0, 2)] ?? texts.en;
+</script>

@@ -126,6 +126,7 @@ export interface FileRead {
   is_external?: boolean;
   uploaded_at: string;
   metadata: MetadataRead | null;
+  project?: { size_bytes: number; created_at: string };
   /** The compact mesh the 3D viewer reads, once derived. */
   viewer_mesh_url?: string;
   tags: string[];

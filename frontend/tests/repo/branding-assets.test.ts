@@ -38,6 +38,8 @@ describe("PrintStash monogram", () => {
     "public/logo-dark.svg",
     "public/icon-maskable.svg",
     "../browser-extension/icon.svg",
+    "../integrations/orcaslicer/printstash/icon.svg",
+    "../integrations/orcaslicer/printstash/page.html",
   ])("uses the same shape in %s", (path) => {
     const asset = readFileSync(resolve(root, path), "utf8");
     expect(asset).toContain(`d="${brandMarkOutline}"`);

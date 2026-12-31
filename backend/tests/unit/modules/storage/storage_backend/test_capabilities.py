@@ -112,6 +112,7 @@ class TestUnavailableStorageBackend:
             ("document_image_key", (1, "figure.webp")),
             ("multipart_model_cover_key", (1, "cover.webp")),
             ("print_photo_key", (1, "photo.jpg")),
+            ("revision_project_key", (1, "plate.3mf")),
         ],
     )
     def test_rejects_key_derivation(
@@ -221,6 +222,9 @@ class _ProbeBackend(StorageBackend):
 
     def print_photo_key(self, job_id: int, name: str) -> str:
         return f"print-photo/{job_id}/{name}"
+
+    def revision_project_key(self, file_id: int, name: str) -> str:
+        return f"revision-project/{file_id}/{name}"
 
     def exists(self, key: str) -> bool:
         return key == "present"

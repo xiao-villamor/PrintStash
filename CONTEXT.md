@@ -120,6 +120,12 @@ recommended revision promotes the newest surviving revision of the same
 Design Version (or leaves none when it was the last). Nothing ever falls back
 to another Design Version's G-code.
 
+**Revision project**:
+The slicer's 3MF project kept with the Revision it was sliced from, so the
+print can be opened and repeated. It belongs to the Revision, is not an
+Artifact, and the first one a Revision receives stays.
+_Avoid_: Project Version (a slicer project save), source file
+
 **Model views**:
 The read-model module (`modules/library/model_views`) — single owner of every
 Model → response-schema composition (browse list, detail, export, trash

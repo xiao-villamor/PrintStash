@@ -58,6 +58,7 @@ from app.api.v1 import (
     printer_profiles,
     printers,
     provider_connections,
+    revision_projects,
     saved_views,
     setup,
     share,
@@ -114,6 +115,7 @@ api_router.include_router(multipart_builds.router)
 api_router.include_router(saved_views.router)
 install_search_routes(api_router)
 api_router.include_router(files.router)
+api_router.include_router(revision_projects.router)
 api_router.include_router(filaments.router)
 api_router.include_router(printer_profiles.router)
 api_router.include_router(pricing_templates.router)

@@ -156,6 +156,7 @@ def _photos(session: Session) -> None:
     assert printed is not None
     job = factories.build_print_job(session, printed)
     factories.build_print_photo(session, job, size_bytes=47)
+    factories.build_revision_project(session, printed, size_bytes=53)
 
 
 def _evidence_without_an_owner(session: Session, backend: StorageBackend) -> None:
@@ -214,6 +215,7 @@ class TestMixedVaultInventory:
             (("model_cover", "owned"), (1, 19, 0)),
             (("multipart_model_cover", "owned"), (1, 23, 0)),
             (("print_photo", "owned"), (1, 47, 0)),
+            (("revision_project", "owned"), (1, 53, 0)),
             (("thumbnail", "owned"), (7, 18, 0)),
             (("legacy_thumbnail", "owned"), (7, 0, 0)),
             (("stl_cache", "owned"), (7, 9, 0)),
@@ -232,9 +234,9 @@ class TestMixedVaultInventory:
             exclude={"generated_at", "target_ref", "buckets", "volumes", "locations"}
         ) == {
             "schema_version": 1,
-            "logical_bytes": 4750,
+            "logical_bytes": 4803,
             "external_referenced_bytes": 4000,
-            "unique_owned_bytes": 802,
+            "unique_owned_bytes": 855,
             "unknown_object_count": 23,
             "temporary_bytes": 0,
             "backup_bytes": 41,
@@ -258,7 +260,7 @@ class TestMixedVaultInventory:
         assert [
             (place.kind, place.count, place.logical_bytes, place.unknown_size_count)
             for place in current.locations
-        ] == [("vault", 0, 802, 23), ("library", 1, 4000, 0)]
+        ] == [("vault", 0, 855, 23), ("library", 1, 4000, 0)]
 
     def test_counts_what_the_ownership_census_claims(self, db_session, mixed_vault):
         snapshot = ownership_snapshot(db_session, discover=False)

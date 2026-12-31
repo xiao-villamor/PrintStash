@@ -536,6 +536,10 @@ class TestOpenDALStorageBackend:
             backend.print_photo_key(13, "photo.jpg")
             == "vault/data/print-photos/13/photo.jpg"
         )
+        assert (
+            backend.revision_project_key(9, "plate.3mf")
+            == "vault/data/revision-projects/9/plate.3mf"
+        )
 
     def test_missing_remote_object_raises_file_not_found(self) -> None:
         backend = _backend(_spec(), operator=_MemoryOperator())

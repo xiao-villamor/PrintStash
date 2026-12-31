@@ -77,6 +77,7 @@ from app.modules.library import (
     collection_covers,
     design_purge,
     part_options,
+    revision_projects,
     source_tombstones,
 )
 from app.modules.library.restore_destination import restore_destination
@@ -628,6 +629,7 @@ def prepare_purge_deletions(
             raise ValueError("purge_resource_unsupported")
     if files:
         keys.extend(print_photos.owned_keys(session, col(PrintJob.file_id).in_(files)))
+        keys.extend(revision_projects.owned_keys(session, list(files)))
     prepared: list[PurgeDeletion] = []
     for identifier, file_row in files.items():
         if not file_row.is_external:
@@ -689,6 +691,7 @@ def prepare_purge_deletions(
                     "model_cover",
                     "print_photo",
                     "print_timelapse",
+                    "revision_project",
                 }
                 or backend.capabilities.tier is not StorageTier.VERIFIED
             ),

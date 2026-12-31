@@ -13,6 +13,7 @@ const CATEGORY_LABELS = new Map<string, MessageKey>([
   ["gltf", "storage.category.gltf"],
   ["3dm", "storage.category.3dm"],
   ["fbx", "storage.category.fbx"],
+  ["revision_project", "storage.category.projects"],
   ["thumbnail", "Preview images"],
   ["legacy_thumbnail", "storage.category.olderPreviews"],
   ["legacy_webp_thumbnail", "storage.category.olderPreviews"],

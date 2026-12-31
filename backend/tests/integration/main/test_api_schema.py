@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException
@@ -27,6 +28,7 @@ from fastapi.responses import JSONResponse
 
 from app.db.models import Collection
 from app.db.session import get_session_factory
+from app.modules.storage.capacity import CapacityManager, CapacityResource
 from app.schemas.documents import DocumentListItem, DocumentRead
 from app.schemas.printer_send_errors import SendDomainError, SendValidationError
 from tests.api_fuzz.campaign import Campaign, Network, Report, Verdict
@@ -373,6 +375,38 @@ class TestCampaign:
         )
         assert "a" * 64 not in str(report)
         assert "b" * 64 not in str(report)
+
+    @pytest.mark.parametrize(
+        ("transient", "found"),
+        [(True, []), (False, [Rule.REFUSED_CHANGE])],
+        ids=["process-lease", "own-reservation"],
+    )
+    def test_a_refusal_may_only_raise_the_lease_of_the_process(
+        self, campaign_on, tmp_path: Path, transient: bool, found: list[Rule]
+    ) -> None:
+        application = FastAPI()
+
+        @application.post("/upload/{row}")
+        def upload(row: int) -> int:
+            reservation = CapacityManager(get_session_factory()).reserve(
+                f"upload:{uuid4().hex}",
+                [CapacityResource.for_path(tmp_path, 1, role="upload staging")],
+                transient=transient,
+            )
+            if transient:
+                reservation.release()
+            raise HTTPException(409, "refused")
+
+        with campaign_on(application) as campaign:
+            report = campaign.explore(
+                [Role.ADMINISTRATOR],
+                campaign.labels(),
+                seed=SEED,
+                depth=Depth(0, 0),
+                seconds=SECONDS,
+            )
+
+        assert [finding.rule for finding in report.findings] == found
 
     def test_flags_document_timestamps_without_offsets(self, campaign_on) -> None:
         application = FastAPI()

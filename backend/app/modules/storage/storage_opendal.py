@@ -82,6 +82,9 @@ class OpenDALStorageBackend(_RemoteAdapter, StorageBackend):
     def print_photo_key(self, job_id: int, name: str) -> str:
         return self._key(f"print-photos/{job_id}/{name}")
 
+    def revision_project_key(self, file_id: int, name: str) -> str:
+        return self._key(f"revision-projects/{file_id}/{name}")
+
     @guarded_storage_destruction
     def move(self, src_key: str, dest_key: str) -> None:
         source = self._relative(src_key)

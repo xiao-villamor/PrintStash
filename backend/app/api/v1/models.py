@@ -1082,6 +1082,7 @@ def patch_model_provenance(
 
 
 @router.get("/{model_id}/cover/content", summary="Read the Model's chosen cover")
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def get_model_cover(
     model_id: int,
     size: Literal["thumbnail", "original"] = "original",

@@ -16,6 +16,15 @@ class OrcaObjectLabel(BaseModel):
     copy_index: int = Field(ge=0, le=100_000)
 
 
+class PlateSource(BaseModel):
+    """A part on the plate, by the name the G-code gives it, and its library file."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=512)
+    file_id: int = Field(ge=1)
+
+
 class OrcaSourceContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

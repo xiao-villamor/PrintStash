@@ -143,6 +143,11 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("scripts/ci_timings.py", REPOSITORY | {"backend:e2e-b"}),
     ("scripts/backup_compatibility.py", REPOSITORY | {"backend:unit"}),
     ("scripts/printstash_orca_push.py", REPOSITORY | {"backend:unit"}),
+    (
+        "integrations/orcaslicer/*",
+        REPOSITORY
+        | {"backend:unit", "backend:contract", "backend:e2e-b", "frontend-tests"},
+    ),
     ("scripts/install-rustic.sh", BACKEND | {"browser-smoke"}),
     (".agents/*", REPOSITORY),
     (".claude/*", REPOSITORY),

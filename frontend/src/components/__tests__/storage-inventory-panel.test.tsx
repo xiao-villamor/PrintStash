@@ -163,6 +163,7 @@ describe("Space in use", () => {
     ["model_source_cover", "Covers from the source page"],
     ["multipart_model_cover", "Multipart set covers"],
     ["print_timelapse", "Print timelapses"],
+    ["revision_project", "Slicer projects"],
     ["legacy_webp_thumbnail", "Older preview images"],
     ["hologram_cache", "Other stored files"],
   ])("names the %s category for people", async (category, label) => {

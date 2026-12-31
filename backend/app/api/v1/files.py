@@ -703,6 +703,7 @@ def slicer_download_url(
     "/{file_id}/thumbnail",
     summary="Get the thumbnail extracted from the file (if any)",
 )
+@allow_scoped_api_key(ApiKeyOperation.READ)
 def file_thumbnail(
     file_id: int,
     request: Request,

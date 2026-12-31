@@ -100,6 +100,7 @@ from app.db.models import (
     PrintReview,
     PrintVerdict,
     ProvenanceCapture,
+    RevisionProject,
     SearchGenerationLease,
     SearchIndexFailure,
     SearchLexicalPosting,
@@ -391,6 +392,10 @@ class MakePrintPhoto(Protocol):
         kind: PrintPhotoKind = ...,
         **overrides: Any,
     ) -> PrintPhoto: ...
+
+
+class MakeRevisionProject(Protocol):
+    def __call__(self, revision: File, **overrides: Any) -> RevisionProject: ...
 
 
 class MakeFailureDetector(Protocol):
@@ -713,6 +718,7 @@ __all__ = [
     "GrantCameraRole",
     "MakePrintJob",
     "MakePrintPhoto",
+    "MakeRevisionProject",
     "MakePrintReview",
     "MakeFailureAlert",
     "MakeFailureDetector",

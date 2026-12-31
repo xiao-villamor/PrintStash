@@ -1,4 +1,8 @@
 (function () {
+  ["orca-plugin-defaults", "orca-host-theme-vars"].forEach(function (id) {
+    var added = document.getElementById(id);
+    if (added) added.remove();
+  });
   try {
     var theme =
       localStorage.getItem("printstash.theme") ||

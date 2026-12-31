@@ -8,6 +8,7 @@ must never read as one that was.
 from __future__ import annotations
 
 import io
+import json
 import logging
 import re
 import zipfile
@@ -40,6 +41,10 @@ from tests.integration.api.v1._ingest_assertions import drain_work
 
 LIBRARY = "/slicer"
 GCODE = b"; printing object bracket.stl id:0 copy 0\nG28\nG1 X10 Y10 E1\n"
+SEVERAL = (
+    b"; printing object body.stl id:0 copy 0\nG28\n"
+    b"; printing object lid.stl id:1 copy 0\nG1 X10 Y10 E1\n"
+)
 SOURCELESS = b"G28\nG1 X10 Y10 E1\n"
 LIBRARY_KEYS = [ApiKeyAccess.LIBRARY_UPLOAD, ApiKeyAccess.LIBRARY_WRITE]
 PRINT_KEYS = [ApiKeyAccess.SLICER_PRINT, ApiKeyAccess.ACCOUNT]
@@ -564,6 +569,166 @@ class TestFiling:
         assert discarded.deleted_at is not None
         live_models = {row.model_id for row in revisions(db_session)}
         assert len(live_models - {discarded.id}) == 1
+
+
+class TestKnownSources:
+    """The plugin says which library files lie on the plate."""
+
+    @pytest.fixture
+    def twins(self, make_model, make_file) -> list[File]:
+        return [
+            make_file(make_model(name), file_type=FileType.STL, filename="bracket.stl")
+            for name in ("Left", "Right")
+        ]
+
+    @staticmethod
+    def named(*sources: tuple[str, File]) -> str:
+        return json.dumps(
+            [{"name": name, "file_id": file.id} for name, file in sources]
+        )
+
+    def test_decides_between_models_with_the_same_file_name(
+        self, client, db_session, owner_key, twins
+    ) -> None:
+        response = upload(
+            client, owner_key, sources=self.named(("bracket.stl", twins[1]))
+        )
+
+        assert response.status_code == 201, response.text
+        drain_work()
+        revision = only_revision(db_session)
+        assert (revision.model_id, revision.design_version_id) == (
+            twins[1].model_id,
+            twins[1].design_version_id,
+        )
+
+    def test_returns_to_the_model_of_the_project_it_was_opened_from(
+        self, client, db_session, owner_key, twins, make_file
+    ) -> None:
+        project_of = make_file(
+            db_session.get(Model, twins[1].model_id), file_type=FileType.GCODE
+        )
+
+        response = upload(
+            client, owner_key, sources=self.named(("bracket.stl", project_of))
+        )
+
+        assert response.status_code == 201, response.text
+        drain_work()
+        db_session.expire_all()
+        assert {file.model_id for file in revisions(db_session)} == {twins[1].model_id}
+
+    def test_files_a_plate_of_several_parts_on_their_model(
+        self, client, db_session, owner_key, make_model, make_file
+    ) -> None:
+        model = make_model("Box")
+        body, lid = (
+            make_file(model, file_type=FileType.STL, filename=name)
+            for name in ("body.stl", "lid.stl")
+        )
+
+        upload(
+            client,
+            owner_key,
+            content=SEVERAL,
+            sources=self.named(("body.stl", body), ("lid.stl", lid)),
+        )
+
+        drain_work()
+        assert only_revision(db_session).model_id == model.id
+
+    @pytest.mark.parametrize("known", [1, 2], ids=["a-stranger", "two-models"])
+    def test_keeps_a_mixed_plate_on_its_own(
+        self, client, db_session, owner_key, make_model, make_file, known
+    ) -> None:
+        parts = [
+            (name, make_file(make_model(name), file_type=FileType.STL, filename=name))
+            for name in ("body.stl", "lid.stl")
+        ]
+
+        upload(client, owner_key, content=SEVERAL, sources=self.named(*parts[:known]))
+
+        drain_work()
+        assert only_revision(db_session).model_id not in {
+            file.model_id for _, file in parts
+        }
+
+    def test_ignores_a_source_that_is_gone(
+        self, client, db_session, owner_key, make_model, make_file
+    ) -> None:
+        trashed, live_source = (
+            make_file(
+                make_model(name),
+                file_type=FileType.STL,
+                filename="bracket.stl",
+                trashed=trashed,
+            )
+            for name, trashed in (("Old", True), ("New", False))
+        )
+
+        upload(client, owner_key, sources=self.named(("bracket.stl", trashed)))
+
+        drain_work()
+        assert only_revision(db_session).model_id == live_source.model_id
+
+    def test_does_not_add_to_a_model_the_user_only_sees(
+        self,
+        client,
+        db_session,
+        member,
+        make_api_key,
+        make_collection,
+        make_model,
+        make_file,
+        grant_role,
+    ) -> None:
+        seen, own = make_collection("Seen"), make_collection("Own")
+        grant_role(member, seen, CollectionRole.VIEW)
+        grant_role(member, own, CollectionRole.EDIT)
+        source = make_file(
+            make_model(collection=seen), file_type=FileType.STL, filename="bracket.stl"
+        )
+        _, key = make_api_key(member)
+
+        response = upload(
+            client, key, path="Own", sources=self.named(("bracket.stl", source))
+        )
+
+        assert response.status_code == 201, response.text
+        drain_work()
+        assert only_revision(db_session).model_id != source.model_id
+
+    @pytest.mark.parametrize("sources", ["{", "[1]", '[{"name": "a", "file_id": 0}]'])
+    def test_refuses_a_list_it_cannot_read(self, client, owner_key, sources) -> None:
+        response = upload(client, owner_key, sources=sources)
+
+        assert_shown(response, 400, "source files is not valid")
+
+
+class TestRevisionNote:
+    @pytest.mark.parametrize("known", [True, False], ids=["attached", "own-model"])
+    def test_keeps_what_was_written_at_the_slicer(
+        self, client, db_session, owner_key, make_model, make_file, known
+    ) -> None:
+        if known:
+            make_file(make_model(), file_type=FileType.STL, filename="bracket.stl")
+
+        upload(client, owner_key, revision_label=" Strong ", revision_notes="Brim 5 mm")
+
+        drain_work()
+        revision = only_revision(db_session)
+        assert (revision.revision_label, revision.revision_notes) == (
+            "Strong",
+            "Brim 5 mm",
+        )
+
+    @pytest.mark.parametrize(
+        "note",
+        [{"revision_label": "x" * 129}, {"revision_notes": "x" * 4097}],
+        ids=["label", "notes"],
+    )
+    def test_refuses_a_note_that_does_not_fit(self, client, owner_key, note) -> None:
+        assert_shown(upload(client, owner_key, **note), 400, "too long")
 
 
 class TestRefusedFiles:

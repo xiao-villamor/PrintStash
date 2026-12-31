@@ -83,6 +83,19 @@ _WRITTEN_BY_REFUSALS = {
 }
 """Tables a refused request may write, each with its reason."""
 
+
+def _is_process_lease(row: RowChange) -> bool:
+    """The room a process keeps for its uploads, raised by the first larger one.
+
+    It belongs to the process, not to the request that needed it, and outlives both
+    outcomes. A reservation of the request's own must be gone.
+    """
+    kept = row.after or row.before or {}
+    return row.table == "capacity_reservations" and str(
+        kept["operation_id"]
+    ).startswith("process:")
+
+
 _UNAVAILABLE = {
     "oidc_not_configured": "the vault has no single sign-on, and says so",
     "provider_not_configured": "the vault has no provider credentials, and says so",
@@ -219,7 +232,9 @@ def _refused_change(exchange: Exchange) -> Iterator[Violation]:
     if not 400 <= exchange.response.status_code < 500:
         return
     rows = tuple(
-        row for row in exchange.changes.rows if row.table not in _WRITTEN_BY_REFUSALS
+        row
+        for row in exchange.changes.rows
+        if row.table not in _WRITTEN_BY_REFUSALS and not _is_process_lease(row)
     )
     left = Changes(rows, exchange.changes.files, exchange.changes.process)
     if left:

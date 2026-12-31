@@ -378,6 +378,7 @@ from .provenance import (
 from .provenance import (
     ProvenanceCapture as ProvenanceCapture,
 )
+from .revision_projects import RevisionProject as RevisionProject
 from .rustic import RusticRepository as RusticRepository
 from .rustic import RusticSnapshot as RusticSnapshot
 from .rustic import RusticTask as RusticTask

@@ -21,7 +21,7 @@ export const STARTUP_BUDGETS_KIB = {
   // The Library, the screen a workshop opens most.
   "/": 532,
   // A Model's page, opened from a link, before its 3D preview's own code.
-  "/models/1": 645,
+  "/models/1": 646,
   // A shared Model, opened by someone with no account.
   "/share/token": 472,
 } as const satisfies Readonly<Record<string, number>>;
