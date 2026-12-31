@@ -81,15 +81,14 @@ class ReleaseHost:
         (root / "tmp").mkdir()
         _executable(
             root / "bin/curl",
-            f'echo "$2" >> {self.requests}\ncp {root}/served/"${{4##*/}}" "$4"',
+            'echo "$2" >> requests\ncp served/"${4##*/}" "$4"',
         )
 
     def build(self, architecture: str) -> subprocess.CompletedProcess[str]:
         for name, body in self.files.items():
             (self.root / "served" / name).write_bytes(body)
         script = _script("rustic-builder", "sha256sum")
-        script = script.replace("/opt/rustic", str(self.installed))
-        script = script.replace("/tmp/", f"{self.root}/tmp/")
+        script = script.replace("/opt/rustic", "opt/rustic").replace("/tmp/", "tmp/")
         digests = {
             "RUSTIC_AMD64_SHA256": "0" * 64,
             "RUSTIC_ARM64_SHA256": "0" * 64,
@@ -99,6 +98,7 @@ class ReleaseHost:
         }
         return subprocess.run(
             ["sh", "-c", script],
+            cwd=self.root,
             env=digests
             | {
                 "PATH": f"{self.root}/bin:{os.environ['PATH']}",
@@ -113,7 +113,9 @@ class ReleaseHost:
 
 @pytest.fixture
 def host(tmp_path: Path) -> ReleaseHost:
-    return ReleaseHost(tmp_path)
+    root = tmp_path / "tmp" / "runner"
+    root.mkdir(parents=True)
+    return ReleaseHost(root)
 
 
 def _check_image(
