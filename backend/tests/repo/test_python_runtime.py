@@ -26,7 +26,7 @@ PROJECT_PATHS = (
 MESH_VERSIONS = {
     "numpy": "2.5.5",
     "scipy": "1.18.1",
-    "trimesh": "5.2.5",
+    "trimesh": "5.2.6",
     "pillow": "13.0.0",
     "lxml": "6.2.1",
 }
