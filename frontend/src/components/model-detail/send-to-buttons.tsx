@@ -151,6 +151,7 @@ export function SendToButtons({
   initialDeliveryMode = "send",
   initialCopies = 1,
   dialogTitle,
+  continues,
   onDelivered,
   onJobs,
 }: {
@@ -181,6 +182,7 @@ export function SendToButtons({
   initialCopies?: number;
   /** Matches the entry action that opened the composer, e.g. "Prepare print". */
   dialogTitle?: string;
+  continues?: boolean;
   onDelivered?: (fileId: number, message: string) => void;
   onJobs?: (jobIds: number[]) => void;
 }) {
@@ -1132,6 +1134,7 @@ export function SendToButtons({
 
         <Modal
           open={showSend}
+          continues={continues}
           onClose={() => {
             if (!sending) setShowSend(false);
           }}

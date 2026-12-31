@@ -405,6 +405,8 @@ opens one printer in two tabs and silences one of them. `failed-destination.spec
 asks before a file that failed on one printer goes to another, from the Library card,
 the inspector and Model detail. `library-revision.spec.ts` checks that the card, the
 inspector and their print dialogs all use the recommended Revision when a newer one exists.
+On the Model page it delays the dialog download and checks that Prepare print keeps
+the inspected Revision, holds its position and returns focus on Escape.
 
 `library-inspector.spec.ts` uploads a real G-code Model, selects a loopback printer
 emulator, records a failed outcome through the inline inspector's revision shortcut

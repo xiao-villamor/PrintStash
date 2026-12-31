@@ -1,5 +1,6 @@
 import { useState, type ComponentProps } from "react";
 import { CodeUnavailable } from "@/components/code-unavailable";
+import { printDialogSize } from "@/components/print-dialog";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useOnDemand } from "@/lib/lazy-component";
@@ -13,15 +14,21 @@ type SendDialogProps = ComponentProps<typeof SendToButtons> & {
 };
 
 function OpenedSendDialog(props: SendDialogProps) {
+  const [waited] = useState(() => sendDialog.loaded() === null);
   const code = useOnDemand(sendDialog);
-  if (code.status === "ready") return <code.module.SendToButtons {...props} />;
+  if (code.status === "ready") return <code.module.SendToButtons {...props} continues={waited} />;
   return (
-    <Modal open={props.open} title={props.dialogTitle} onClose={() => props.onOpenChange(false)}>
+    <Modal
+      open={props.open}
+      title={props.dialogTitle}
+      onClose={() => props.onOpenChange(false)}
+      {...printDialogSize}
+    >
       {code.status === "failed" ? (
         <CodeUnavailable />
       ) : (
-        <div aria-busy="true">
-          <Skeleton className="h-64 w-full" />
+        <div aria-busy="true" className="h-full p-(--dialog-inset)">
+          <Skeleton className="size-full" />
         </div>
       )}
     </Modal>

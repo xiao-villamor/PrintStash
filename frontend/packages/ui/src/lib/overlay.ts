@@ -14,9 +14,12 @@ export const bottomSheetMotion =
  * the same commit that opens it. The two pieces of state are the transitions
  * themselves — the frame the enter styles land on, and the exit window that
  * outlives `open` — and only their timer callbacks write them.
+ *
+ * `continues` starts an overlay mounted open as already entered, for one that
+ * replaces an overlay on screen. Later openings play the entrance.
  */
-export function useMountTransition(open: boolean, exitMs: number) {
-  const [entered, setEntered] = useState(false);
+export function useMountTransition(open: boolean, exitMs: number, continues = false) {
+  const [entered, setEntered] = useState(open && continues);
   const [exiting, setExiting] = useState(false);
   const [previousOpen, setPreviousOpen] = useState(open);
 
