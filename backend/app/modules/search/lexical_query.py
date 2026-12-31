@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from printstash_core.search.folding import fold
 from printstash_core.search.lexical import fts_query, query_terms
 from sqlalchemy import (
     Float,
@@ -24,23 +25,21 @@ from app.db.models import (
     SearchLexicalTerm,
     SearchPassage,
 )
+from app.db.text_search import contains_text, folded_text
 from app.modules.search.access import passage_in_scope
 from app.modules.search.lexical_index import canonical_passage, capability
 from app.modules.search.vocabulary import nearby_terms
 
 
-def escaped_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def ranked_like(query: str, allowed_ids):
     query = query.strip()
-    pattern = "%" + escaped_like(query) + "%"
+    title = folded_text(col(SearchPassage.title))
+    tags = contains_text(col(SearchPassage.tags_text), query)
     score = case(
-        (func.lower(SearchPassage.title) == query.lower(), 100.0),
-        (col(SearchPassage.title).ilike(escaped_like(query) + "%", escape="\\"), 80.0),
-        (col(SearchPassage.tags_text).ilike(pattern, escape="\\"), 60.0),
-        (col(SearchPassage.title).ilike(pattern, escape="\\"), 40.0),
+        (title == fold(query), 100.0),
+        (title.startswith(fold(query), autoescape=True), 80.0),
+        (tags, 60.0),
+        (contains_text(col(SearchPassage.title), query), 40.0),
         else_=10.0,
     )
     return select(
@@ -48,9 +47,9 @@ def ranked_like(query: str, allowed_ids):
     ).where(
         passage_in_scope(allowed_ids),
         or_(
-            col(SearchPassage.title).ilike(pattern, escape="\\"),
-            col(SearchPassage.tags_text).ilike(pattern, escape="\\"),
-            col(SearchPassage.text).ilike(pattern, escape="\\"),
+            contains_text(col(SearchPassage.title), query),
+            tags,
+            contains_text(col(SearchPassage.text), query),
         ),
     )
 
@@ -58,6 +57,12 @@ def ranked_like(query: str, allowed_ids):
 def _original_statement(
     session: Session, query: str, allowed_ids, *, force_like: bool = False
 ):
+    """Score the passages holding any term.
+
+    On PostgreSQL the postings and corpus statistics implement BM25; ``ts_rank`` is
+    intentionally not the scorer, and the stored tsvector keeps its accents, so it
+    cannot supply the candidates.
+    """
     terms = query_terms(query)
     backend = "ranked_like" if force_like else capability(session)
     if not query.strip():
@@ -76,8 +81,6 @@ def _original_statement(
             )
             .params(lexical_query=fts_query(query))
         )
-    # GIN tsvector supplies candidates. These postings and corpus statistics
-    # implement BM25; PostgreSQL's ts_rank is intentionally not the scorer.
     corpus = session.get(SearchLexicalState, 1)
     if corpus is None or corpus.document_count <= 0 or corpus.total_length <= 0:
         return ranked_like(query, allowed_ids)
@@ -91,7 +94,6 @@ def _original_statement(
         / (corpus.total_length / corpus.document_count)
     )
     score = func.sum(idf * frequency * 2.2 / denominator)
-    tsquery = " | ".join("'" + term.replace("'", "''") + "'" for term in terms)
     return (
         select(col(SearchPassage.id).label("passage_id"), score.label("score"))
         .join(
@@ -105,7 +107,6 @@ def _original_statement(
         .where(
             passage_in_scope(allowed_ids),
             col(SearchLexicalPosting.term).in_(terms),
-            col(SearchPassage.lexemes).op("@@")(func.to_tsquery("simple", tsquery)),
         )
         .group_by(col(SearchPassage.id))
     )
@@ -199,7 +200,7 @@ def name_candidates(session: Session, query: str, allowed_ids, *, limit: int = 2
             ),
         )
         .order_by(
-            case((func.lower(SearchPassage.title) == token, 0), else_=1),
+            case((folded_text(col(SearchPassage.title)) == token, 0), else_=1),
             col(SearchPassage.id),
         )
         .limit(limit)

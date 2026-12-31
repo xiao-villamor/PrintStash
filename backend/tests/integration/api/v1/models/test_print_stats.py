@@ -30,6 +30,8 @@ from app.db.models import (
     Model,
     PrintJob,
     PrintJobState,
+    PrintReview,
+    PrintVerdict,
 )
 from app.modules.printing import print_results
 from app.modules.printing.unattributed import ensure_unattributed_artifact
@@ -689,3 +691,119 @@ class TestFarmPanels:
             ("North", "PETG", 8),
             ("Workshop", "PLA", 5),
         ]
+
+
+class TestPrintsLeftOut:
+    """A total that skips prints says how many, and why."""
+
+    @staticmethod
+    def _read(client: TestClient, auth_headers: dict, period: str = "30d") -> dict:
+        response = client.get(
+            f"/api/v1/models/stats/prints?period={period}", headers=auth_headers
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def test_counts_the_prints_of_a_removed_printer(
+        self, client: TestClient, auth_headers: dict, db_session: Session
+    ) -> None:
+        file = build_file(db_session, build_model(db_session), file_type=FileType.GCODE)
+        removed = build_printer(db_session, "Retired", deleted_at=utcnow())
+        for state in [PrintJobState.COMPLETED] * 5 + [PrintJobState.FAILED]:
+            build_print_job(db_session, file, printer=removed, state=state)
+        build_print_job(db_session, file, state=PrintJobState.COMPLETED)
+
+        result = self._read(client, auth_headers)
+
+        assert result["total_prints"] == 1
+        assert result["left_out"] == [
+            {"reason": "removed_printer", "completed": 5, "failed": 1, "cancelled": 0}
+        ]
+
+    def test_counts_the_prints_of_a_trashed_model(
+        self, client: TestClient, auth_headers: dict, db_session: Session
+    ) -> None:
+        trashed = build_model(db_session, deleted_at=utcnow())
+        file = build_file(db_session, trashed, file_type=FileType.GCODE)
+        build_print_job(db_session, file, state=PrintJobState.CANCELLED)
+
+        assert self._read(client, auth_headers)["left_out"] == [
+            {"reason": "trashed_model", "completed": 0, "failed": 0, "cancelled": 1}
+        ]
+
+    def test_counts_a_print_under_one_reason(
+        self, client: TestClient, auth_headers: dict, db_session: Session
+    ) -> None:
+        trashed = build_model(db_session, deleted_at=utcnow())
+        file = build_file(db_session, trashed, file_type=FileType.GCODE)
+        removed = build_printer(db_session, "Retired", deleted_at=utcnow())
+        build_print_job(
+            db_session, file, printer=removed, state=PrintJobState.COMPLETED
+        )
+
+        assert self._read(client, auth_headers)["left_out"] == [
+            {"reason": "removed_printer", "completed": 1, "failed": 0, "cancelled": 0}
+        ]
+
+    def test_counts_a_cancelled_print_as_its_review_says(
+        self, client: TestClient, auth_headers: dict, db_session: Session
+    ) -> None:
+        file = build_file(db_session, build_model(db_session), file_type=FileType.GCODE)
+        removed = build_printer(db_session, "Retired", deleted_at=utcnow())
+        job = build_print_job(
+            db_session, file, printer=removed, state=PrintJobState.CANCELLED
+        )
+        db_session.add(PrintReview(job_id=job.id, verdict=PrintVerdict.GOOD))
+        db_session.commit()
+
+        assert self._read(client, auth_headers)["left_out"] == [
+            {"reason": "removed_printer", "completed": 1, "failed": 0, "cancelled": 0}
+        ]
+
+    def test_ignores_prints_outside_the_window(
+        self, client: TestClient, auth_headers: dict, db_session: Session
+    ) -> None:
+        file = build_file(db_session, build_model(db_session), file_type=FileType.GCODE)
+        removed = build_printer(db_session, "Retired", deleted_at=utcnow())
+        build_print_job(
+            db_session,
+            file,
+            printer=removed,
+            state=PrintJobState.COMPLETED,
+            finished_at=utcnow() - timedelta(days=31),
+        )
+
+        assert self._read(client, auth_headers)["left_out"] == []
+
+    def test_ignores_a_deleted_print(
+        self, client: TestClient, auth_headers: dict, db_session: Session
+    ) -> None:
+        file = build_file(db_session, build_model(db_session), file_type=FileType.GCODE)
+        removed = build_printer(db_session, "Retired", deleted_at=utcnow())
+        build_print_job(
+            db_session,
+            file,
+            printer=removed,
+            state=PrintJobState.COMPLETED,
+            deleted_at=utcnow(),
+        )
+
+        assert self._read(client, auth_headers)["left_out"] == []
+
+
+class TestPrintsWithoutAModel:
+    def test_counts_external_prints_beside_an_empty_ranking(
+        self, client: TestClient, auth_headers: dict, db_session: Session
+    ) -> None:
+        file_id, _ = ensure_unattributed_artifact(db_session)
+        file = db_session.get(File, file_id)
+        assert file is not None
+        build_print_job(db_session, file, state=PrintJobState.COMPLETED)
+        build_print_job(db_session, file, state=PrintJobState.COMPLETED)
+        build_print_job(db_session, file, state=PrintJobState.COMPLETED)
+        build_print_job(db_session, file, state=PrintJobState.FAILED)
+
+        result = client.get("/api/v1/models/stats/prints", headers=auth_headers).json()
+
+        assert result["top_models"] == []
+        assert result["prints_without_model"] == 3

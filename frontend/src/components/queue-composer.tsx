@@ -9,7 +9,9 @@ import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { RadioOption } from "@/components/ui/radio-option";
+import { timeAgo } from "@/lib/format";
 import { uiText } from "@/lib/locale";
+import { useNow } from "@/lib/use-now";
 import { providerLabel } from "@/lib/printer-providers";
 import type { JobPriority, PrinterRead, RoutingStrategy } from "@/types";
 import "./fleet-queue-workspace.css";
@@ -108,6 +110,7 @@ function QueuePrinterState({ printer }: { printer: PrinterRead }) {
 
 /** The printer a print is bound to, where there is no other to choose. */
 export function QueueFixedPrinter({ printer }: { printer: PrinterRead }) {
+  useNow(30_000);
   return (
     <div className="space-y-1.5">
       <p className="text-field font-medium">{uiText("Printer")}</p>
@@ -115,6 +118,11 @@ export function QueueFixedPrinter({ printer }: { printer: PrinterRead }) {
         <span className="min-w-0 font-medium wrap-anywhere">{printer.name}</span>
         <QueuePrinterState printer={printer} />
       </div>
+      {printer.last_seen_at && (
+        <p className="text-xs text-muted-foreground">
+          {uiText("Last reading {value1}", { value1: timeAgo(printer.last_seen_at) })}
+        </p>
+      )}
     </div>
   );
 }

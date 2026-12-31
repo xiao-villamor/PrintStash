@@ -11,6 +11,7 @@ from sqlmodel import Session, col, select
 
 from app.db.models import Collection, File, FileRevisionStatus, Model, User
 from app.modules.ingestion import orca
+from app.modules.ingestion.known_files import TrashedMatch
 from app.schemas.orca import OrcaNativeContext, SourceMatch
 
 _LONGEST_PATH = 1024
@@ -123,6 +124,7 @@ class UploadSelection(TypedDict):
 
     native_context: dict[str, object]
     ingestion_key: str
+    trashed_match: str
     design_version_id: NotRequired[int]
     revision_status: NotRequired[str]
 
@@ -144,6 +146,7 @@ def ingest_columns(
     selection: UploadSelection = {
         "native_context": stored,
         "ingestion_key": ingestion_key,
+        "trashed_match": TrashedMatch.IGNORE.value,
     }
     if isinstance(target, AttachedRevision):
         return {

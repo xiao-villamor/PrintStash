@@ -92,4 +92,6 @@ class ExportResult(BaseModel):
     export_id: str
     filename: str
     size_bytes: int
+    requested_pieces: int
+    placed_pieces: int
     left_out: list[LeftOutPieces]

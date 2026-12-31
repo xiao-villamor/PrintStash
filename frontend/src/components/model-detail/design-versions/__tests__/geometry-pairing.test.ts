@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { aRevision } from "@/test-support/factories";
 import type { FileRead } from "@/types";
-import { pairVersionParts, partName } from "../geometry-pairing";
+import { linkParts, pairVersionParts, partName } from "../geometry-pairing";
 
 function part(id: number, name: string, version: number, over: Partial<FileRead> = {}): FileRead {
   return aRevision({
@@ -58,6 +58,32 @@ describe("pairVersionParts", () => {
       compare,
     );
     expect(pairs.map((pair) => [pair.reference?.id, pair.compare?.id])).toEqual([[11, 22]]);
+  });
+
+  it.each([
+    ["as chosen", reference, compare, [11, 23]],
+    ["after a swap", compare, reference, [23, 11]],
+  ])("puts a match made by hand before the names, %s", (_, from, to, expected) => {
+    const files = [
+      part(11, "body.stl", 1),
+      part(12, "knob.stl", 1),
+      part(22, "body.stl", 2),
+      part(23, "handle.stl", 2),
+    ];
+    const [first] = pairVersionParts(files, from, to, [[11, 23]]);
+    expect([first.reference?.id, first.compare?.id]).toEqual(expected);
+    expect(first.key).toBe("11:23");
+  });
+
+  it("lets a later match replace the earlier ones of either part", () => {
+    const links = linkParts(
+      [
+        [11, 22],
+        [12, 23],
+      ],
+      [11, 23],
+    );
+    expect(links).toEqual([[11, 23]]);
   });
 
   it("leaves a part on one side only unpaired", () => {

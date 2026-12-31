@@ -1,4 +1,4 @@
-import { libraryViewMode } from "@/features/library/url";
+import { collectionIdentity, libraryViewMode } from "@/features/library/url";
 import type { ModelSort, SavedViewFilters } from "@/types";
 
 export const historyKeys = [
@@ -33,13 +33,15 @@ function values<T extends string>(
   key: string,
   choices: readonly T[],
 ): T[] {
-  return choices.filter((value) => params.getAll(key).includes(value));
+  const named = new Set(params.getAll(key).map((value) => value.toLowerCase()));
+  return choices.filter((value) => named.has(value));
 }
 export function readSearchFilters(params: URLSearchParams): SavedViewFilters {
   return {
     ...historyFilters(params),
     library_view: libraryViewMode(params.get("library_view")),
     collection: params.get("c") || undefined,
+    collection_id: collectionIdentity(params) ?? undefined,
     direct: params.get("direct") === "true",
     tag: params.getAll("tag"),
     favorites: params.get("favorites") === "true",
@@ -77,6 +79,7 @@ export function readSearchFilters(params: URLSearchParams): SavedViewFilters {
       "needs_test",
       "failed",
       "archived",
+      "unmarked",
     ] as const),
     storage: values(params, "storage", ["vault", "external"] as const),
     slicer_name: params.getAll("slicer_name"),
@@ -100,6 +103,10 @@ export function writeSearchFilters(
     if (
       key === "q" ||
       key === "sort" ||
+      key === "section" ||
+      key === "scope" ||
+      key === "mode" ||
+      key === "result_types" ||
       value == null ||
       (key === "library_view" && value === "all")
     )
@@ -108,7 +115,7 @@ export function writeSearchFilters(
     else if (["printed", "has_similar_candidates"].includes(key))
       params.set(key, value ? "yes" : "no");
     else if (value !== false && value !== "")
-      params.set(key === "collection" ? "c" : key, String(value));
+      params.set(key === "collection" ? "c" : key === "collection_id" ? "cid" : key, String(value));
   }
   return params;
 }

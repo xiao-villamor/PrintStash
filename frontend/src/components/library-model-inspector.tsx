@@ -225,7 +225,7 @@ export function LibraryModelInspector({
         >
           {name ? displayModelName(name) : uiText("Model details")}
         </h2>
-        {recommended?.revision_status && (
+        {recommended && (
           <RevisionStatusBadge
             status={recommended.revision_status}
             label={recommended.revision_label}

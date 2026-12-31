@@ -3,6 +3,7 @@ import { lazyImport } from "@/lib/lazy-component";
 import { useI18n } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import type { CollectionRead } from "@/types";
+import type { LibraryAddress } from "./use-library-address";
 
 const DocumentBrowser = lazyImport(() =>
   import("@/components/document-browser").then((module) => ({ default: module.DocumentBrowser })),
@@ -25,14 +26,18 @@ export function LibraryDocumentsNav({ onModels }: { onModels: () => void }) {
   );
 }
 
+function libraryReturnHref({ searchParams }: LibraryAddress): string {
+  return searchParams.size ? `/?${searchParams}` : "/";
+}
+
 /** The open folder's documents, or the Library's own at the root. */
 export function LibraryDocuments({
   collection,
-  path,
+  address,
   canCreate,
 }: {
   collection: CollectionRead | null;
-  path: string | null;
+  address: LibraryAddress;
   canCreate: boolean;
 }) {
   return (
@@ -45,7 +50,11 @@ export function LibraryDocuments({
     >
       <DocumentBrowser
         collectionId={collection?.id ?? null}
-        collectionPath={path}
+        collectionPath={address.collection}
+        filter={{ q: address.searchQuery ?? null, scope: address.scope ?? "all" }}
+        returnHref={libraryReturnHref(address)}
+        onQueryChange={(q) => address.setParam("q", q || null)}
+        onScopeChange={address.setScope}
         canCreate={canCreate}
       />
     </Suspense>

@@ -10,13 +10,20 @@ import { FileText, FileType2, Loader2 } from "lucide-react";
 import { DocumentVisibilitySelect } from "@/components/document-visibility-select";
 import { DeleteDocumentModal } from "@/components/delete-document-modal";
 import { useDocuments } from "@/lib/queries/documents";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { userMessage } from "@/lib/errors";
 import { useRouter } from "@/lib/navigation";
 import { Link } from "@/lib/link";
 import { parseApiInstant, timeAgoShort } from "@/lib/format";
 import { useDocumentUploads } from "@/lib/use-document-uploads";
-import type { DocumentKind, DocumentListItem, DocumentVisibility } from "@/types";
+import { useSettledInput } from "@/lib/use-settled-input";
+import type {
+  DocumentKind,
+  DocumentListItem,
+  DocumentVisibility,
+  LibraryScopeChoice,
+} from "@/types";
 
 function KindIcon({ kind }: { kind: DocumentKind }) {
   useUiLocale();
@@ -79,29 +86,114 @@ function CollectionUpload({ collectionId }: { collectionId: number | null }) {
   );
 }
 
+function DocumentNameFilter({ q, onChange }: { q: string; onChange: (q: string) => void }) {
+  const [value, setValue] = useSettledInput(q, onChange);
+  return (
+    <Input
+      type="search"
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+      maxLength={512}
+      aria-label={uiText("documents.filter")}
+      placeholder={uiText("documents.filter")}
+      className="h-8 min-w-48 flex-1 text-xs"
+    />
+  );
+}
+
+function DocumentRow({
+  doc,
+  href,
+  listedFrom,
+  onDelete,
+}: {
+  doc: DocumentListItem;
+  href: string;
+  listedFrom: string | null;
+  onDelete: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5">
+      <Link
+        href={href}
+        className="flex min-w-0 flex-1 basis-48 items-center gap-3 hover:text-primary"
+      >
+        <span
+          className="flex size-7 shrink-0 items-center justify-center bg-muted/70"
+          aria-hidden="true"
+        >
+          <KindIcon kind={doc.kind} />
+        </span>
+        <div className="min-w-0">
+          <div className="break-words text-sm font-medium text-foreground">{doc.name}</div>
+          <div className="mt-1 break-words text-xs text-muted-foreground">
+            {doc.collection !== listedFrom && doc.collection ? `${doc.collection} · ` : ""}
+            {doc.kind}
+            {" · "}
+            {timeAgoShort(parseApiInstant(doc.updated_at)?.toISOString() ?? doc.updated_at)}
+          </div>
+        </div>
+      </Link>
+      <div className="flex shrink-0 items-center gap-3">
+        <Button variant="outline" size="xs" asChild>
+          <Link href={href}>{uiText("Open")}</Link>
+        </Button>
+        {canEditItem(doc) && (
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={onDelete}
+            title={uiText("Delete document")}
+            className="text-destructive"
+          >
+            {uiText("Delete document")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function DocumentBrowser({
   collectionId,
   collectionPath,
   canCreate,
+  filter,
+  returnHref,
+  onQueryChange,
+  onScopeChange,
 }: {
   canCreate: boolean;
   collectionId: number | null;
   collectionPath: string | null;
+  filter: { q: string | null; scope: LibraryScopeChoice };
+  returnHref: string;
+  onQueryChange: (q: string) => void;
+  onScopeChange: (scope: LibraryScopeChoice) => void;
 }) {
   useUiLocale();
   const router = useRouter();
   const headingId = useId();
-  const documents = useDocuments({ kind: "collection", path: collectionPath });
+  const documents = useDocuments({
+    kind: "collection",
+    collection: collectionPath,
+    direct: filter.scope === "here",
+    q: filter.q,
+  });
   const [deleteTarget, setDeleteTarget] = useState<DocumentListItem | null>(null);
   const docs = documents.data ?? [];
+
+  function openHref(doc: DocumentListItem): string {
+    return `/documents/${doc.id}?${new URLSearchParams({ return: returnHref })}`;
+  }
 
   function newMarkdown() {
     // No DB row until the user saves — open the editor on the "new" route.
     const params = new URLSearchParams();
     if (collectionId != null) params.set("cid", String(collectionId));
     if (collectionPath) params.set("c", collectionPath);
-    const qs = params.toString();
-    router.push(`/documents/new${qs ? `?${qs}` : ""}`);
+    params.set("return", returnHref);
+    router.push(`/documents/new?${params}`);
   }
 
   return (
@@ -131,6 +223,18 @@ export function DocumentBrowser({
             </div>
           )}
         </div>
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 sm:px-5">
+          <DocumentNameFilter q={filter.q ?? ""} onChange={onQueryChange} />
+          <select
+            aria-label={uiText("Subfolders")}
+            className="h-8 w-40 max-w-full px-2 text-xs text-foreground"
+            value={filter.scope}
+            onChange={(event) => onScopeChange(event.target.value === "here" ? "here" : "all")}
+          >
+            <option value="all">{uiText("With subfolders")}</option>
+            <option value="here">{uiText("This folder only")}</option>
+          </select>
+        </div>
         {documents.isError ? (
           <div role="alert" className="p-5 text-sm text-destructive">
             <p>{userMessage(documents.error)}</p>
@@ -142,6 +246,8 @@ export function DocumentBrowser({
           <div className="flex items-center justify-center py-16 text-muted-foreground">
             <Loader2 className="w-5 h-5 animate-spin" />
           </div>
+        ) : docs.length === 0 && filter.q ? (
+          <EmptyState icon={FileText} title={uiText("documents.noneMatch")} />
         ) : docs.length === 0 ? (
           <EmptyState
             icon={FileText}
@@ -157,47 +263,13 @@ export function DocumentBrowser({
         ) : (
           <div className="divide-y divide-border">
             {docs.map((doc) => (
-              <div key={doc.id} className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5">
-                <Link
-                  href={`/documents/${doc.id}`}
-                  className="flex min-w-0 flex-1 basis-48 items-center gap-3 hover:text-primary"
-                >
-                  <span
-                    className="flex size-7 shrink-0 items-center justify-center bg-muted/70"
-                    aria-hidden="true"
-                  >
-                    <KindIcon kind={doc.kind} />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="break-words text-sm font-medium text-foreground">
-                      {doc.name}
-                    </div>
-                    <div className="mt-1 break-words text-xs text-muted-foreground">
-                      {doc.kind}
-                      {" · "}
-                      {timeAgoShort(
-                        parseApiInstant(doc.updated_at)?.toISOString() ?? doc.updated_at,
-                      )}
-                    </div>
-                  </div>
-                </Link>
-                <div className="flex shrink-0 items-center gap-3">
-                  <Button variant="outline" size="xs" asChild>
-                    <Link href={`/documents/${doc.id}`}>{uiText("Open")}</Link>
-                  </Button>
-                  {canEditItem(doc) && (
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      onClick={() => setDeleteTarget(doc)}
-                      title={uiText("Delete document")}
-                      className="text-destructive"
-                    >
-                      {uiText("Delete document")}
-                    </Button>
-                  )}
-                </div>
-              </div>
+              <DocumentRow
+                key={doc.id}
+                doc={doc}
+                href={openHref(doc)}
+                listedFrom={collectionPath}
+                onDelete={() => setDeleteTarget(doc)}
+              />
             ))}
           </div>
         )}

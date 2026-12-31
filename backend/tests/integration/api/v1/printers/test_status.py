@@ -118,6 +118,36 @@ class TestPrinterJobs:
         assert data[0]["remote_filename"] == "model.gcode"
 
     @pytest.mark.parametrize("path", ["/printers/{id}/jobs", "/fleet/queue"])
+    @pytest.mark.parametrize(
+        "printed",
+        [pytest.param(False, id="only-sent"), pytest.param(True, id="started")],
+    )
+    def test_a_finished_job_says_whether_it_printed(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        path: str,
+        printed: bool,
+    ) -> None:
+        """A sent file ends as completed too, and must not read as a print."""
+        model = build_model(db_session, name="Model", slug="model", hash="c" * 64)
+        file = build_file(db_session, model, filename="cube.gcode", file_type="gcode")
+        printer = build_printer(db_session, name="X1")
+        build_print_job(
+            db_session,
+            file,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            start_requested_at=None,
+            started_at=utcnow() if printed else None,
+        )
+
+        resp = client.get(f"/api/v1{path.format(id=printer.id)}", headers=auth_headers)
+
+        assert [job["is_print"] for job in resp.json()] == [printed]
+
+    @pytest.mark.parametrize("path", ["/printers/{id}/jobs", "/fleet/queue"])
     def test_unclassified_capture_failure_is_reported_by_its_code(
         self, client: TestClient, auth_headers, db_session: Session, path: str
     ) -> None:

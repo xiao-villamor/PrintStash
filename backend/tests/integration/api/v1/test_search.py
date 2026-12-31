@@ -305,6 +305,46 @@ class TestSearch:
         assert evidence["text"][start:end] == "assembly"
         assert "<mark>" not in evidence["text"]
 
+    def test_finds_a_folder_guide_but_not_one_attached_to_a_model(
+        self, client, db_session, make_user, make_document, make_model, make_collection
+    ):
+        actor = make_user(superuser=True)
+        folder = make_document("Estación Ñ", collection_id=make_collection("Taller").id)
+        attached = make_document("Estación Ñ", model_id=make_model("Soporte").id)
+        content_changed(db_session, "document", [folder.id, attached.id])
+        db_session.commit()
+        drain_search(db_session)
+
+        response = client.get(
+            "/api/v1/search", headers=bearer(actor), params={"q": "estacion ñ"}
+        )
+
+        assert [
+            (row["subject_type"], row["subject_id"]) for row in response.json()["items"]
+        ] == [("document", folder.id)]
+
+    def test_names_the_past_revision_that_matched(
+        self, client, db_session, make_user, make_model, make_file
+    ):
+        actor = make_user(superuser=True)
+        model = make_model("Bracket")
+        past = make_file(model, revision_label="Slow walls")
+        make_file(model, recommended=True)
+        content_changed(db_session, "model", [model.id])
+        db_session.commit()
+        drain_search(db_session)
+
+        response = client.get(
+            "/api/v1/search", headers=bearer(actor), params={"q": "slow"}
+        )
+
+        assert response.json()["items"][0]["matched_revision"] == {
+            "file_id": past.id,
+            "number": 1,
+            "label": "Slow walls",
+            "href": f"/models/{model.id}?tab=revisions&revision={past.id}",
+        }
+
     def test_rejects_a_cursor_from_another_query(
         self, client, db_session, make_user, make_model
     ):

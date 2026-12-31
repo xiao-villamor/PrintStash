@@ -7,9 +7,15 @@ import { MachineControls } from "@/features/printers/bambu";
 import { PrinterAddress, PrinterMaintenance, ThisPrinter } from "@/features/printers/observed";
 import { finiteReading } from "@/features/printers/telemetry";
 import type { PrinterRead } from "@/types";
+import { LastReading } from "./printer-heading";
 import type { PrinterCommands } from "./use-printer-commands";
 import type { PrinterMachine } from "./use-printer-machine";
-import { connectionLabel, type PrinterTelemetry } from "./use-printer-telemetry";
+import {
+  connectionLabel,
+  lastReadingAt,
+  useCurrentReading,
+  type PrinterTelemetry,
+} from "./use-printer-telemetry";
 import type { PrinterTabs } from "./use-printer-tabs";
 
 interface MachinePanelProps {
@@ -22,17 +28,22 @@ interface MachinePanelProps {
 
 export function PrinterMachinePanel({
   printer,
-  telemetry: { snapshot, live, state },
+  telemetry,
   machine: { setup },
   commands,
   tabs,
 }: MachinePanelProps) {
   const { access, provider } = printer;
+  const { snapshot, live, state } = telemetry;
   const moonraker = provider === "moonraker";
+  const current = useCurrentReading(telemetry);
+  const readAt = lastReadingAt(printer, telemetry);
   return (
     <MachineIdentity
       printer={printer}
-      status={connectionLabel(printer, state)}
+      status={
+        live && !current && readAt ? <LastReading at={readAt} /> : connectionLabel(printer, state)
+      }
       nozzle={setup.nozzle}
       address={moonraker && access.can_admin && <PrinterAddress printer={printer} />}
       summary={{
@@ -41,7 +52,7 @@ export function PrinterMachinePanel({
           finiteReading(snapshot["heater_generic chamber"]?.temperature) ??
           undefined,
         cardPresent: snapshot.bambu_storage?.card_present,
-        live,
+        live: current,
         openSettings: access.can_admin ? () => tabs.open("settings") : undefined,
       }}
     >

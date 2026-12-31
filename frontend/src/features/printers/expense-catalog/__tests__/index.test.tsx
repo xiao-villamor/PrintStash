@@ -263,6 +263,41 @@ describe("ExpenseCatalogPanel", () => {
     expect(view.requestsWithMethod("PATCH")).toHaveLength(0);
   });
 
+  describe("a period that cannot be saved", () => {
+    async function record() {
+      const view = renderCatalog();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Record period expense" }));
+      const form = within(screen.getByRole("dialog"));
+      await user.type(form.getByLabelText("Period reference"), "March rent");
+      return { view, user, form };
+    }
+
+    it("asks for an expense when there is none", async () => {
+      const { view, user, form } = await record();
+      await user.click(form.getByRole("button", { name: "Save" }));
+
+      expect(form.getByRole("alert")).toHaveTextContent(/^Add at least one expense\.$/);
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    });
+
+    it("points at a negative expense", async () => {
+      const { view, user, form } = await record();
+      await user.click(form.getByRole("button", { name: "Add expense" }));
+      await user.type(form.getByRole("textbox", { name: "Label" }), "Refund");
+      await user.type(form.getByRole("textbox", { name: "Amount" }), "-3.40");
+      await user.click(form.getByRole("button", { name: "Save" }));
+
+      expect(form.getByRole("textbox", { name: "Amount" })).toHaveAccessibleDescription(
+        "Use 0 or more. An expense cannot be negative.",
+      );
+      expect(form.getByRole("alert")).toHaveTextContent(
+        /^Review the highlighted expenses\. Amounts cannot be negative\.$/,
+      );
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    });
+  });
+
   describe("template editor", () => {
     const latest: ExpenseItem = {
       ...item,

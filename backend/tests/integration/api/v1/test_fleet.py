@@ -61,6 +61,7 @@ from app.db.models import (
     PrinterStatus,
     PrintJob,
     PrintJobState,
+    PrintVerdict,
     RestoreHoldReason,
     RoutingStrategy,
     User,
@@ -88,6 +89,7 @@ from tests.factories import (
     build_metadata,
     build_model,
     build_print_job,
+    build_print_review,
     build_printer,
     build_printer_maintenance_log,
     build_printer_maintenance_window,
@@ -497,6 +499,24 @@ class TestListQueueJobs:
 
         assert row["can_review"] is asked
 
+    def test_a_judged_print_keeps_its_verdict_after_the_bed_is_free(
+        self, client: TestClient, auth_headers: dict[str, str], db_session: Session
+    ) -> None:
+        job = build_print_job(
+            db_session,
+            a_gcode_artifact(db_session, "Judged cube"),
+            printer=_fleet_printer(db_session, "Judged"),
+            state=PrintJobState.CANCELLED,
+            started_at=utcnow(),
+        )
+        build_print_review(db_session, job, verdict=PrintVerdict.GOOD)
+
+        [row] = client.get("/api/v1/fleet/queue", headers=auth_headers).json()
+
+        assert row["state"] == "cancelled"
+        assert row["review"]["verdict"] == "good"
+        assert row["can_review"] is False
+
     def test_keeps_a_total_queue_order_through_a_reorder_then_a_delete(
         self,
         client: TestClient,
@@ -665,7 +685,7 @@ class TestListQueueJobs:
             artifact = make_file(model)
             state = PrintJobState.COMPLETED if i % 4 == 0 else PrintJobState.QUEUED
             make_print_job(artifact, printer=printer, state=state)
-            if i in (3, 23):
+            if i in (7, 23):
                 params = {"history_limit": 1, "history_offset": 1}
                 client.get("/api/v1/fleet/queue", headers=auth_headers, params=params)
                 with sql_statements.recording():
@@ -673,7 +693,7 @@ class TestListQueueJobs:
                         "/api/v1/fleet/queue", headers=auth_headers, params=params
                     )
                 assert response.status_code == 200
-                assert len(response.json()) == (3 if i == 3 else 19)
+                assert len(response.json()) == (7 if i == 7 else 19)
                 counts.append(sql_statements.count)
         assert counts[0] == counts[1]
 
@@ -1158,6 +1178,52 @@ class TestQueueScheduler:
         assert retried.json()["state"] == "queued"
         assert retried.json()["error"] is None
         assert retried.json()["retryable"] is False
+
+    @pytest.mark.parametrize("pinned", [True, False], ids=["pinned", "automatic"])
+    def test_a_retry_leaves_the_printer_only_under_automatic_routing(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        pinned: bool,
+    ) -> None:
+        from app.modules.printing.printer_jobs import dispatch_next
+
+        failed_on = build_printer(
+            db_session,
+            name="Failed here",
+            moonraker_url="http://failed",
+            status=PrinterStatus.READY,
+        )
+        artifact = a_gcode_artifact(db_session, "Queue cube")
+        destination = (
+            {"strategy": "manual", "printer_id": failed_on.id}
+            if pinned
+            else {"strategy": "least_busy"}
+        )
+        queued = client.post(
+            "/api/v1/fleet/queue",
+            headers=auth_headers,
+            json={"file_id": artifact.id, **destination},
+        ).json()
+        assert queued["printer_id"] == failed_on.id
+        assert asyncio.run(dispatch_next(_unused_provider_builder)) == queued["id"]
+        ready = build_printer(
+            db_session,
+            name="Ready elsewhere",
+            moonraker_url="http://ready",
+            status=PrinterStatus.READY,
+        )
+        failed_on.status = PrinterStatus.OFFLINE
+        db_session.add(failed_on)
+        db_session.commit()
+
+        retried = client.post(
+            f"/api/v1/fleet/queue/{queued['id']}/retry", headers=auth_headers
+        )
+
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["printer_id"] == (failed_on.id if pinned else ready.id)
 
     def test_ambiguous_live_dispatch_cannot_be_retried_automatically(
         self,

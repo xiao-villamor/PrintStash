@@ -12,15 +12,15 @@ import { describe, expect, it, vi } from "vitest";
 import { LibraryFindBar } from "@/components/library-find-bar";
 
 const MODELS = [
-  { id: 1, name: "Alpha bracket" },
-  { id: 2, name: "Beta mount" },
-  { id: 3, name: "Gamma Bracket" },
+  { key: "/models/1", name: "Alpha bracket" },
+  { key: "/models/2", name: "Beta mount" },
+  { key: "/models/3", name: "Gamma Bracket" },
 ];
 
 function renderBar() {
-  const onReveal = vi.fn<(id: number | null) => void>();
+  const onReveal = vi.fn<(key: string | null) => void>();
   const onClose = vi.fn<() => void>();
-  render(<LibraryFindBar models={MODELS} onReveal={onReveal} onClose={onClose} />);
+  render(<LibraryFindBar items={MODELS} onReveal={onReveal} onClose={onClose} />);
   return { onReveal, onClose, field: screen.getByRole("textbox", { name: "Find in collection" }) };
 }
 
@@ -38,7 +38,27 @@ describe("LibraryFindBar", () => {
     await user.type(field, "BRACKET");
 
     expect(screen.getByRole("status")).toHaveTextContent("1 of 2");
-    expect(onReveal).toHaveBeenLastCalledWith(1);
+    expect(onReveal).toHaveBeenLastCalledWith("/models/1");
+  });
+
+  it.each([
+    { written: "Can’t stop", typed: "can't" },
+    { written: "Can't stop", typed: "can’t" },
+    { written: "Calibración", typed: "CALIBRACION" },
+    { written: "Calibración".normalize("NFD"), typed: "calibración" },
+  ])("finds the set $written by $typed", async ({ written, typed }) => {
+    const onReveal = vi.fn<(key: string | null) => void>();
+    render(
+      <LibraryFindBar
+        items={[...MODELS, { key: "/multipart-models/7", name: written }]}
+        onReveal={onReveal}
+        onClose={() => {}}
+      />,
+    );
+
+    await userEvent.type(screen.getByRole("textbox", { name: "Find in collection" }), typed);
+
+    expect(onReveal).toHaveBeenLastCalledWith("/multipart-models/7");
   });
 
   it("cycles through matches with Enter or Shift+Enter", async () => {
@@ -48,7 +68,7 @@ describe("LibraryFindBar", () => {
 
     await user.keyboard("{Enter}");
     expect(screen.getByRole("status")).toHaveTextContent("2 of 2");
-    expect(onReveal).toHaveBeenLastCalledWith(3);
+    expect(onReveal).toHaveBeenLastCalledWith("/models/3");
 
     await user.keyboard("{Enter}");
     expect(screen.getByRole("status")).toHaveTextContent("1 of 2");
@@ -79,9 +99,9 @@ describe("LibraryFindBar", () => {
   });
 
   it("stops highlighting when it unmounts", () => {
-    const onReveal = vi.fn<(id: number | null) => void>();
+    const onReveal = vi.fn<(key: string | null) => void>();
     const { unmount } = render(
-      <LibraryFindBar models={MODELS} onReveal={onReveal} onClose={() => {}} />,
+      <LibraryFindBar items={MODELS} onReveal={onReveal} onClose={() => {}} />,
     );
 
     unmount();

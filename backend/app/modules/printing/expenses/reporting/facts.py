@@ -45,6 +45,7 @@ class Attempt:
     receipt_state: ReceiptState | None
     known_cost: Decimal | None
     complete_cost: Decimal | None
+    material_cost: Decimal | None
     estimated_cost: bool
     missing: tuple[str, ...]
     energy: Energy

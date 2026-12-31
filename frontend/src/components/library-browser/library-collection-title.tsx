@@ -117,7 +117,18 @@ function useCollectionRename(
     }
   }
 
-  return { allowed, draft, name, setName, busy, conflict, open, save, close: () => setDraft(null) };
+  return {
+    allowed,
+    draft,
+    name,
+    setName,
+    busy,
+    conflict,
+    open,
+    save,
+    close: () => setDraft(null),
+    keepEditing: () => setConflict(false),
+  };
 }
 
 /** The open folder's name, edited in place by whoever administers it. */
@@ -163,7 +174,9 @@ export function CollectionTitle({
             read={async (signal) =>
               (await lookupCollectionById(draft.collection.id, { signal })).collection
             }
-            show={(latest) => <p className="wrap-anywhere">{latest.name}</p>}
+            text={(latest) => latest.name}
+            draft={rename.name}
+            onKeepEditing={rename.keepEditing}
             onUseLatest={() => {
               rename.close();
               void result.refresh();

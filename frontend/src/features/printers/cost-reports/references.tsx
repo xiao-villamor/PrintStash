@@ -12,6 +12,7 @@ import {
   type CostReport,
 } from "@/lib/api/cost-reports";
 import { listShipmentHistory } from "@/lib/api/shipments";
+import { ApiError } from "@/lib/errors";
 import { materialReviewNotice } from "../attempts/material-review";
 import { creditLineName } from "../shipments/presentation";
 import { kwhFromMilliwattHours } from "@/lib/electricity";
@@ -22,7 +23,7 @@ import { timestamp, energyText, valueText } from "./presentation";
 import { useReportRead } from "./access";
 import { Loading, ReportError } from "./status";
 import { Categories, Delivered, Manufacturing, Metrics } from "./summary";
-import { reportText as t } from "./text";
+import { reportText as t, type ReportMessage } from "./text";
 
 /** A ledger amount at its currency's precision, with the stored decimal as a title. */
 function money(value: string | null | undefined, currency: string | null | undefined) {
@@ -136,10 +137,12 @@ function RecordDetail({ title, children }: { title: string; children: ReactNode 
 function DetailRead<T>({
   queryKey,
   read,
+  absent = "missingRevision",
   children,
 }: {
   queryKey: readonly unknown[];
   read: (signal: AbortSignal) => Promise<T | null>;
+  absent?: ReportMessage;
   children: (value: T) => ReactNode;
 }) {
   const query = useReportRead(queryKey, read);
@@ -151,7 +154,7 @@ function DetailRead<T>({
   if (query.data === null)
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        {t("missingRevision")}
+        {t(absent)}
       </p>
     );
   return children(query.data);
@@ -159,6 +162,15 @@ function DetailRead<T>({
 
 function MaterialReview({ message }: { message: string | undefined }) {
   return message ? <p className="text-sm text-muted-foreground">{message}</p> : null;
+}
+
+async function currentReceipt(id: number, signal: AbortSignal) {
+  try {
+    return await readAttemptReceipt(id, signal);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 function AttemptDetail({
@@ -172,8 +184,9 @@ function AttemptDetail({
   return (
     <DetailRead
       queryKey={["attempt", id, historical ? { receipt, version } : "current"]}
+      absent={historical ? undefined : "receiptGone"}
       read={async (signal) => {
-        if (!historical) return readAttemptReceipt(id, signal);
+        if (!historical) return currentReceipt(id, signal);
         if (receipt === null || version === null) return null;
         // The descending cursor is exclusive and uses receipt IDs, not versions.
         const { items } = await listReceiptRevisions(receipt, receipt + 1, signal);
@@ -273,6 +286,28 @@ function AttemptAtCut({ value }: { value: AttemptReport }) {
   );
 }
 
+function AttemptReceipts({ attempt }: { attempt: AttemptReference | AttemptReport }) {
+  const deleted = "finished_at" in attempt && attempt.job_id === null;
+  const recorded = attempt.receipt_id !== null && attempt.receipt_version !== null;
+  if (deleted && !recorded)
+    return <p className="text-sm text-muted-foreground">{t("receiptGone")}</p>;
+  return (
+    <>
+      {recorded ? (
+        <RecordDetail title={t("receiptAtCut")}>
+          <AttemptDetail attempt={attempt} historical />
+        </RecordDetail>
+      ) : (
+        <p className="text-sm text-muted-foreground">{t("noReceiptAtCut")}</p>
+      )}
+      <RecordDetail title={t("currentReceipt")}>
+        <AttemptDetail attempt={attempt} historical={false} />
+      </RecordDetail>
+      {deleted && <p className="text-sm text-muted-foreground">{t("receiptKept")}</p>}
+    </>
+  );
+}
+
 function Attempts({ items, zone }: { items: (AttemptReference | AttemptReport)[]; zone?: string }) {
   return (
     <PagedList
@@ -289,16 +324,7 @@ function Attempts({ items, zone }: { items: (AttemptReference | AttemptReport)[]
           }
         >
           {"finished_at" in attempt && <AttemptAtCut value={attempt} />}
-          {attempt.receipt_id === null || attempt.receipt_version === null ? (
-            <p className="text-sm text-muted-foreground">{t("noReceiptAtCut")}</p>
-          ) : (
-            <RecordDetail title={t("receiptAtCut")}>
-              <AttemptDetail attempt={attempt} historical />
-            </RecordDetail>
-          )}
-          <RecordDetail title={t("currentReceipt")}>
-            <AttemptDetail attempt={attempt} historical={false} />
-          </RecordDetail>
+          <AttemptReceipts attempt={attempt} />
         </RecordDetail>
       )}
     />

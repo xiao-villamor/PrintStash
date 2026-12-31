@@ -56,6 +56,7 @@ function openDialog(printers: PrinterRead[] = [bench], routes: RouteTable = {}) 
         total: 1,
         next_cursor: null,
       }),
+      "GET /api/v1/fleet/failed-destination": json(null),
       "GET /api/v1/models/1": json(aModel({ id: 1, name: "Bracket", files: [file] })),
       "POST /api/v1/fleet/compatibility": json(report(1)),
       "POST /api/v1/fleet/queue": json(queued),

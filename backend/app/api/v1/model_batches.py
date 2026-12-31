@@ -17,7 +17,9 @@ from app.core.security import (
 from app.db.models import User
 from app.db.session import get_session
 from app.modules.library import commands as model_commands
+from app.modules.library.trash_impact import dependent_sets
 from app.schemas.models import (
+    DependentMultipartModelRead,
     ModelBatchDelete,
     ModelBatchMove,
     ModelBatchRestore,
@@ -26,6 +28,8 @@ from app.schemas.models import (
     ModelEditBatchResult,
     RevisionBatchLabels,
     RevisionBatchResult,
+    TrashImpactRead,
+    TrashImpactRequest,
 )
 
 router = APIRouter()
@@ -106,6 +110,34 @@ def batch_set_revision_labels(
 ) -> RevisionBatchResult:
     return model_commands.batch_set_revision_labels(
         payload=payload, current_user=current_user, session=session
+    )
+
+
+@router.post(
+    "/batch/trash-impact",
+    response_model=TrashImpactRead,
+    dependencies=[Depends(require_auth)],
+    summary="Name the Multipart Models that trashing Models or files affects",
+    description=(
+        "Reads which Multipart Models would lose a choice, and how many of their "
+        "parts stay usable. Only what the caller can see is named. Nothing changes."
+    ),
+)
+def read_trash_impact(
+    payload: TrashImpactRequest,
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> TrashImpactRead:
+    return TrashImpactRead(
+        multipart_models=[
+            DependentMultipartModelRead.model_validate(dependent)
+            for dependent in dependent_sets(
+                session,
+                current_user,
+                model_ids=payload.model_ids,
+                source_file_ids=payload.source_file_ids,
+            )
+        ]
     )
 
 

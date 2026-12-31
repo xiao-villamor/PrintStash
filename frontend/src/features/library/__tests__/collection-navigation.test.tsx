@@ -4,11 +4,8 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { aOutlinerModel } from "@/test-support/factories";
-import {
-  collectionIdentity,
-  treeModelFolderHref,
-  useRecentFolders,
-} from "../collection-navigation";
+import { treeModelFolderHref, useRecentFolders } from "../collection-navigation";
+import { collectionIdentity } from "../url";
 
 function Harness({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;

@@ -767,7 +767,7 @@ class TestInspectUploadedArchive:
         use_local_storage(tmp_path)
         staged = _leased_archive(db_session, owner, job_id)
         with zipfile.ZipFile(staged, "w") as archive:
-            archive.writestr("notes.txt", "No models here")
+            archive.writestr("notes.xyz", "No models here")
 
         ingest_background.inspect_uploaded_archive(
             job_context=build_job_context(job_id),

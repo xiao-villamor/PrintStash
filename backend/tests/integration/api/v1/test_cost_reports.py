@@ -311,6 +311,51 @@ class TestCostReports:
             assert attempts[pending]["energy_kwh"] == ""
             assert attempts[pending]["complete_cost"] == ""
 
+    def test_material_total_matches_the_exported_entries(
+        self,
+        client: TestClient,
+        headers: dict[str, str],
+        make_attempt: MakeAttempt,
+        save_receipt: SaveReceipt,
+    ) -> None:
+        free, priced, pending = make_attempt(), make_attempt(), make_attempt()
+        failed = make_attempt(state=PrintJobState.FAILED)
+        save_receipt(free)
+        save_receipt(priced, material="2.50", machine="1")
+        save_receipt(failed, material="9")
+
+        totals = client.get(BASE, params=PARAMS, headers=headers).json()["totals"]
+        with _archive(client, headers) as archive:
+            entries = _table(archive, "entries.csv")
+            attempts = {
+                int(row["attempt_id"]): row["material_cost"]
+                for row in _table(archive, "attempts.csv")
+            }
+
+        completed = totals["by_outcome"]["completed"]
+        assert completed["material_coverage"] == {"n": 2, "eligible": 3}
+        assert Decimal(completed["material_cost"]) == sum(
+            Decimal(row["technical_amount"])
+            for row in entries
+            if row["category"] == "material" and int(row["owner_id"]) != failed
+        )
+        assert Decimal(attempts[free]) == 0
+        assert Decimal(attempts[priced]) == Decimal("2.5")
+        assert attempts[pending] == ""
+
+    def test_material_without_a_receipt_stays_unknown(
+        self,
+        client: TestClient,
+        headers: dict[str, str],
+        make_attempt: MakeAttempt,
+    ) -> None:
+        make_attempt()
+
+        totals = client.get(BASE, params=PARAMS, headers=headers).json()["totals"]
+
+        assert totals["attempts"]["material_cost"] is None
+        assert totals["attempts"]["material_coverage"] == {"n": 0, "eligible": 1}
+
     def test_two_destinations_reconcile(
         self,
         client: TestClient,

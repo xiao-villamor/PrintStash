@@ -19,8 +19,15 @@ function measured(values: Record<string, number>) {
   return Object.fromEntries(Object.entries(values).map(([name, value]) => [name, { value, n: 1 }]));
 }
 
-function rankings(range: StatsRange) {
-  return <CatalogRankings range={range} currency="EUR" fallback={<p>Legacy rankings</p>} />;
+function rankings(range: StatsRange, withoutModel: number | null = null) {
+  return (
+    <CatalogRankings
+      range={range}
+      currency="EUR"
+      withoutModel={withoutModel}
+      fallback={<p>Legacy rankings</p>}
+    />
+  );
 }
 
 function renderRankings(routes: RouteTable = {}) {
@@ -71,6 +78,33 @@ function firstRow(table: HTMLElement) {
 }
 
 describe("CatalogRankings", () => {
+  it("counts prints without a Model beside an empty Model ranking", async () => {
+    renderApp(rankings({ kind: "preset", preset: "30d" }, 3), {
+      routes: { "GET /api/v1/analytics/metrics/": report([]) },
+    });
+
+    const models = await screen.findByRole("region", { name: "Most printed Models" });
+    expect(models).toHaveTextContent("Completed prints without a Model in the library: 3");
+    expect(models).not.toHaveTextContent("No data for this period");
+  });
+
+  it("reads a short print time in seconds", async () => {
+    renderRankings({
+      [`${METRICS}/collection_totals`]: report(
+        [
+          {
+            keys: { collection_id: 3 },
+            n: 1,
+            values: measured({ completed: 1, print_hours: 57 / 3600 }),
+          },
+        ],
+        { collections: { "3": "Brackets" } },
+      ),
+    });
+
+    expect(firstRow(await rankingTable("Top collections"))).toMatch(/57s/);
+  });
+
   it("names the most printed Models", async () => {
     renderRankings();
 

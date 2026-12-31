@@ -46,7 +46,7 @@ export function ModelCardRevision(props: ModelCardRevisionProps) {
     <CardRevisionFooter
       {...card}
       file={shown ?? undefined}
-      status={shown?.revision_status ?? status}
+      status={shown ? shown.revision_status : (status ?? undefined)}
       statusLabel={shown?.revision_label ?? statusLabel}
     />
   );
@@ -137,7 +137,7 @@ function CardRevisionFooter({
     <div ref={summaryRef} className="library-card-summary-container">
       <div className="library-card-revision-summary">
         <div className="library-card-revision-line" title={resultText}>
-          {status && <RevisionStatusBadge status={status} label={statusLabel} />}
+          {status !== undefined && <RevisionStatusBadge status={status} label={statusLabel} />}
           <strong title={file?.revision_label ?? model.recommended_revision_label ?? undefined}>
             {revision}
           </strong>

@@ -19,6 +19,7 @@ const FINE_SAMPLES = 2_500;
 const COARSE_STEPS = 8;
 const FINE_STEPS = 40;
 const SHORTLIST = 3;
+const TURN_GAIN = 0.5;
 
 export function alignMesh(surface: MeshSurface, moving: Float32Array): MeshAlignment {
   const screen = samplePoints(moving, SCREEN_SAMPLES, 3);
@@ -53,7 +54,11 @@ export function alignMesh(surface: MeshSurface, moving: Float32Array): MeshAlign
     order: candidate.order,
     ...refine(surface, fine, candidate.matrix, FINE_STEPS, TRIM),
   }));
-  const [chosen] = rank(refined, FINAL_TIE);
+  const [turned] = rank(refined, FINAL_TIE);
+  const [straight] = [new Matrix4(), about(new Matrix4())]
+    .map((start) => refine(surface, fine, start, FINE_STEPS, TRIM, slideStep))
+    .sort((a, b) => a.residual - b.residual);
+  const chosen = turned.residual < straight.residual * TURN_GAIN ? turned : straight;
   return { matrix: chosen.matrix.toArray(), residual: chosen.residual };
 }
 
@@ -177,11 +182,12 @@ function refine(
   start: Matrix4,
   steps: number,
   trim: number,
+  stepFrom: (used: Match[]) => Step | null = pointToPlaneStep,
 ): Fit {
   const matrix = start.clone();
   for (let step = 0; step < steps; step += 1) {
     const used = kept(matches(surface, samples, matrix), trim);
-    const update = pointToPlaneStep(used);
+    const update = stepFrom(used);
     if (update === null) break;
     matrix.premultiply(update.matrix);
     if (update.angle < 1e-7 && update.shift < 1e-6) break;
@@ -189,7 +195,35 @@ function refine(
   return { matrix, residual: rms(kept(matches(surface, samples, matrix), trim)) };
 }
 
-function pointToPlaneStep(used: Match[]): { matrix: Matrix4; angle: number; shift: number } | null {
+interface Step {
+  matrix: Matrix4;
+  angle: number;
+  shift: number;
+}
+
+function slideStep(used: Match[]): Step | null {
+  if (used.length < 3) return null;
+  const system = Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => 0));
+  for (const match of used) {
+    const row = match.normal.toArray();
+    for (let i = 0; i < 3; i += 1) {
+      for (let j = 0; j < 3; j += 1) system[i][j] += row[i] * row[j];
+      system[i][3] -= row[i] * match.residual;
+    }
+  }
+  const trace = system.reduce((sum, row, index) => sum + row[index], 0);
+  for (let i = 0; i < 3; i += 1) system[i][i] += trace * 1e-9 + 1e-12;
+  const solution = solve(system);
+  if (solution === null) return null;
+  const [x, y, z] = solution;
+  return {
+    matrix: new Matrix4().makeTranslation(x, y, z),
+    angle: 0,
+    shift: Math.hypot(x, y, z),
+  };
+}
+
+function pointToPlaneStep(used: Match[]): Step | null {
   if (used.length < 6) return null;
   const center = new Vector3();
   for (const match of used) center.add(match.at);

@@ -105,4 +105,50 @@ test.describe("Multipart manufacturing", () => {
     await expect(firstAttempt.getByLabel("Confirmed usable")).toHaveValue("3");
     await expect(part.getByRole("form", { name: /Job #/ })).toHaveCount(2);
   });
+
+  test("a saved plan is still there when the build is opened again", async ({ page }) => {
+    const name = `Planned legs ${Date.now()}`;
+    await uploadGcodeModel(page, name);
+    const href = await modelCard(page, name).getAttribute("href");
+    const modelId = Number(new URL(href!, page.url()).pathname.split("/").pop());
+    const added = await page.request.post(`${API}/printers`, {
+      data: {
+        name: `${name} printer`,
+        provider: "moonraker",
+        moonraker_url: `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? 7530}`,
+      },
+    });
+    expect(added.status()).toBe(201);
+    const printerId = String((await added.json()).id);
+    const composition = await (
+      await page.request.post(`${API}/multipart-models`, { data: { name } })
+    ).json();
+    const saved = await page.request.put(`${API}/multipart-models/${composition.id}`, {
+      headers: {
+        "If-Match": `"multipart-${composition.id}-e${composition.edit_epoch}-v${composition.edit_version}"`,
+        "X-PrintStash-Edit-Contract": "conditional-v1",
+      },
+      data: { parts: [{ name: "Leg", quantity: 6, choices: [{ model_id: modelId }] }] },
+    });
+    expect(saved.ok()).toBeTruthy();
+    await page.goto(`/builds?multipart=${composition.id}`);
+    await page.getByRole("button", { name: "Create build" }).click();
+    await expect(page).toHaveURL(/\/builds\/\d+$/);
+
+    const part = page.getByRole("region", { name: "Leg", exact: true });
+    await part.getByLabel("Pieces produced by this file").fill("4");
+    await expect(part.getByLabel("Print jobs to queue")).toHaveValue("2");
+    await part.getByRole("combobox", { name: "Printer", exact: true }).selectOption(printerId);
+    await part.getByRole("button", { name: "Save plan" }).click();
+    await expect(part.getByText("Plan saved", { exact: true })).toBeVisible();
+
+    await page.reload();
+    await expect(part.getByLabel("Pieces produced by this file")).toHaveValue("4");
+    await expect(part.getByLabel("Print jobs to queue")).toHaveValue("2");
+    await expect(part.getByRole("combobox", { name: "Printer", exact: true })).toHaveValue(
+      printerId,
+    );
+    await expect(part.getByText(/^I confirm 2 extra pieces/)).toBeVisible();
+    await expect(part.getByText("Plan saved", { exact: true })).toBeVisible();
+  });
 });

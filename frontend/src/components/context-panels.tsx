@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ArrowRight, Inbox, ListFilter, MoreHorizontal } from "lucide-react";
+import { SavedViewChoiceDialog } from "@/components/saved-view-choice-dialog";
 import { Button } from "@/components/ui/button";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Link } from "@/lib/link";
@@ -9,8 +10,9 @@ import { useI18n, useUiLocale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 import { usePathname, useRouter } from "@/lib/navigation";
 import { useNavigationShell } from "@/lib/navigation-shell";
+import { useSavedViewChoice } from "@/features/library/saved-view-choice";
 import { useSavedViews } from "@/features/library/saved-views";
-import { writeLibraryFilters } from "@/features/library/filters";
+import { savedViewHref } from "@/features/library/filters";
 import { useInboxCommands, useInboxSnapshot } from "@/lib/queries/inbox";
 import { getSessionVersion } from "@/lib/session-transport";
 import { toast } from "@/lib/toast";
@@ -112,6 +114,7 @@ export function SavedViewsSidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const shell = useNavigationShell();
+  const choice = useSavedViewChoice(owner.mutation.mutateAsync);
   return (
     <aside aria-label={uiText("Saved views")} className="flex h-full w-full shrink-0 flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between pl-4 pr-2">
@@ -163,7 +166,9 @@ export function SavedViewsSidebar() {
                   new CustomEvent("printstash:select-saved-view", { detail: view.id }),
                 );
               else
-                router.push(`/?${writeLibraryFilters(view.filters, user?.is_superuser === true)}`);
+                choice.settle(view, ({ filters }) =>
+                  router.push(savedViewHref(filters, user?.is_superuser === true)),
+                );
             }}
           >
             <ListFilter className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -171,6 +176,7 @@ export function SavedViewsSidebar() {
           </button>
         ))}
       </div>
+      <SavedViewChoiceDialog choice={choice} />
     </aside>
   );
 }

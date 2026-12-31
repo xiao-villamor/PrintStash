@@ -38,6 +38,7 @@ const retryJob = vi.fn<FleetQueueDeps["retryJob"]>();
 const resolveJob = vi.fn<FleetQueueDeps["resolveJob"]>();
 const decideOperatorGate = vi.fn<FleetQueueDeps["decideOperatorGate"]>();
 const reviewJob = vi.fn<FleetQueueDeps["reviewJob"]>();
+const getFailedDestination = vi.fn<FleetQueueDeps["getFailedDestination"]>();
 
 const queueDeps: FleetQueueDeps = {
   deleteJob,
@@ -46,6 +47,7 @@ const queueDeps: FleetQueueDeps = {
   resolveJob,
   decideOperatorGate,
   reviewJob,
+  getFailedDestination,
 };
 
 function makePrinter(overrides: Partial<PrinterRead> = {}): PrinterRead {
@@ -108,6 +110,7 @@ function makeJob(overrides: Partial<PrintJobRead> = {}): PrintJobRead {
     model_name: null,
     remote_filename: "bracket.gcode",
     state: "queued",
+    is_print: true,
     progress: 0,
     source: "vault",
     external_display_name: null,
@@ -219,6 +222,7 @@ function renderQueuePanel(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  getFailedDestination.mockResolvedValue(null);
 });
 
 describe("FleetQueuePanel", () => {
@@ -573,6 +577,30 @@ describe("FleetQueuePanel", () => {
     expect(screen.queryByText("failed")).toBeNull();
   });
 
+  it("does not call a sent file a print in recent work", async () => {
+    renderQueuePanel({ jobs: [makeJob({ state: "completed", is_print: false })] });
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    const list = within(screen.getByRole("region", { name: /print jobs$/ }));
+    expect(list.getByText("Sent to printer")).toBeVisible();
+    expect(list.queryByText(/^completed$/i)).toBeNull();
+  });
+
+  it("keeps the printer's cancellation beside a good answer in recent work", async () => {
+    renderQueuePanel({
+      jobs: [
+        makeJob({
+          state: "cancelled",
+          review: { verdict: "good", failure_category: null, reviewed_at: "2026-01-01T00:00:00Z" },
+        }),
+      ],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Recent" }));
+
+    expect(screen.getByText("Completed")).toBeVisible();
+    expect(screen.getByText("Printer reported: Cancelled")).toBeVisible();
+  });
+
   it.each([
     ["provider_error", "The printer integration reported an error."],
     ["bambu_commands_unauthorized", /Turn on LAN Only and Developer Mode/],
@@ -756,6 +784,58 @@ describe("FleetQueuePanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Delete job" }));
 
     await waitFor(() => expect(deleteJob).toHaveBeenCalledWith(5));
+  });
+
+  describe("a waiting job whose file last failed", () => {
+    const neptune = makePrinter({ id: 1, name: "Neptune 4" });
+    const plus = makePrinter({ id: 2, name: "Neptune 4 Plus" });
+    const waiting = makeJob({ id: 7, printer_id: 1, routing_strategy: "manual" });
+    const failed = { printer: { id: 1, name: "Neptune 4" } };
+
+    async function edit(label: string, value: string) {
+      updateJob.mockResolvedValue(waiting);
+      renderQueuePanel({ printers: [neptune, plus], jobs: [waiting] });
+      await userEvent.click(screen.getByRole("button", { name: "Edit bracket.gcode" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Edit queue job" }));
+      await userEvent.selectOptions(dialog.getByLabelText(label), value);
+      const save = dialog.getByRole("button", { name: "Save job" });
+      await waitFor(() => expect(save).toBeEnabled());
+      await userEvent.click(save);
+    }
+
+    it("moves to another printer only after a confirmation", async () => {
+      getFailedDestination.mockResolvedValue(failed);
+      await edit("Printer", "2");
+
+      const review = within(await screen.findByRole("dialog", { name: "Use another printer?" }));
+      expect(review.getByText(/failed on Neptune 4\..*Neptune 4 Plus/)).toBeVisible();
+      expect(updateJob).not.toHaveBeenCalled();
+      await userEvent.click(review.getByRole("button", { name: "Use this printer" }));
+
+      await waitFor(() => expect(updateJob).toHaveBeenCalledOnce());
+      expect(updateJob).toHaveBeenCalledWith(7, expect.objectContaining({ printer_id: 2 }));
+    });
+
+    it("saves other changes on the same printer without a question", async () => {
+      getFailedDestination.mockResolvedValue(failed);
+      await edit("Priority", "rush");
+
+      await waitFor(() => expect(updateJob).toHaveBeenCalledOnce());
+      expect(getFailedDestination).not.toHaveBeenCalled();
+    });
+
+    it("stays where it is when the failure changes before the confirmation", async () => {
+      getFailedDestination.mockResolvedValue(failed);
+      await edit("Printer", "2");
+      const review = within(await screen.findByRole("dialog", { name: "Use another printer?" }));
+      getFailedDestination.mockResolvedValue({ printer: { id: 2, name: "Neptune 4 Plus" } });
+      await userEvent.click(review.getByRole("button", { name: "Use this printer" }));
+
+      expect(
+        await screen.findByText("The last print of this file failed on Neptune 4 Plus."),
+      ).toBeVisible();
+      expect(updateJob).not.toHaveBeenCalled();
+    });
   });
 
   it("edits routing, priority, and position for a queued job", async () => {
@@ -966,6 +1046,7 @@ describe("FleetQueuePanel", () => {
       routes: {
         "GET /api/v1/fleet/queue": json([job]),
         "GET /api/v1/fleet/summary": json(makeSummary()),
+        "GET /api/v1/fleet/failed-destination": json(null),
         "POST /api/v1/fleet/compatibility": json({
           file_id: job.file_id,
           requirements: [],

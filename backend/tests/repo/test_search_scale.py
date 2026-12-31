@@ -143,7 +143,7 @@ class TestReplicateModels:
             state.total_length
             == db_session.exec(select(func.sum(SearchPassage.token_count))).one()
         )
-        assert state.native_phase == "ready"
+        assert state.native_phase == lexical_index.READY
         assert dict(
             db_session.exec(
                 select(SearchLexicalTerm.term, SearchLexicalTerm.document_frequency)

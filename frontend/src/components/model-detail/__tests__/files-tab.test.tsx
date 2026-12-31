@@ -194,6 +194,32 @@ describe("FilesTab", () => {
     expect(screen.getByText(/No source files/)).toBeVisible();
   });
 
+  it("cannot trash a source before the multipart sets are known", async () => {
+    const impact = Promise.withResolvers<Response>();
+    const view = renderApp(
+      <FilesTab
+        modelId={1}
+        sourceFiles={[artifact]}
+        canEdit
+        onModel={vi.fn<(model: ModelRead) => void>()}
+      />,
+      {
+        routes: {
+          "GET /api/v1/tags": json([]),
+          "POST /api/v1/models/batch/trash-impact": () => impact.promise,
+          "DELETE /api/v1/models/1/files/7": json(updatedModel),
+        },
+      },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Actions for bracket.stl" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Move to trash" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+
+    expect(view.requestsWithMethod("DELETE")).toEqual([]);
+    expect(screen.getByRole("button", { name: "Move to trash" })).toBeDisabled();
+  });
+
   it("moves only the selected managed source to trash after confirmation", async () => {
     const onModel = vi.fn<(model: ModelRead) => void>();
     const result = {
@@ -206,6 +232,17 @@ describe("FilesTab", () => {
       {
         routes: {
           "GET /api/v1/tags": json([]),
+          "POST /api/v1/models/batch/trash-impact": json({
+            multipart_models: [
+              {
+                id: 1,
+                name: "Box",
+                part_count: 1,
+                available_part_count: 1,
+                remaining_part_count: 0,
+              },
+            ],
+          }),
           "DELETE /api/v1/models/1/files/7": json(result),
         },
       },
@@ -214,6 +251,7 @@ describe("FilesTab", () => {
     await userEvent.click(screen.getByRole("button", { name: "Actions for bracket.stl" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Move to trash" }));
     expect(screen.getByRole("dialog", { name: "Move source file to trash?" })).toBeVisible();
+    expect(await screen.findByText("Box")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Move to trash" }));
 
     await waitFor(() => expect(onModel).toHaveBeenCalledWith(result));

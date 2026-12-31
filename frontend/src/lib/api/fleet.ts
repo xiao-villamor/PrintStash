@@ -232,6 +232,17 @@ export function getQueueAdvice(
   return getJson<QueueAdvice>(`/api/v1/fleet/queue-advice?${query}`, { signal });
 }
 
+/** The printer where a file last failed, or null when it is gone or this user may not see it. */
+export interface FailedDestination {
+  printer: { id: number; name: string } | null;
+}
+
+export function getFailedDestination(fileId: number, signal: AbortSignal) {
+  return getJson<FailedDestination | null>(`/api/v1/fleet/failed-destination?file_id=${fileId}`, {
+    signal,
+  });
+}
+
 export function getCheapestStart(
   choice: {
     fileId: number;

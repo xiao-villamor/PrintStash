@@ -263,8 +263,9 @@ export function ViewerToolbar({
             disabled={!viewerReady}
             aria-label={uiText("Fit to view")}
             onClick={() => {
-              controls.current?.fit();
-              chooseCamera("isometric");
+              const preset = activeCamera ?? "isometric";
+              controls.current?.setView(preset);
+              chooseCamera(preset);
             }}
           >
             {uiText("Fit")}

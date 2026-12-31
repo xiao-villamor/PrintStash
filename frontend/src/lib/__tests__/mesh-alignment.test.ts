@@ -74,6 +74,33 @@ describe("alignMesh", { timeout: 30_000 }, () => {
     expect(Math.acos((m[0] + m[5] + m[10] - 1) / 2)).toBeCloseTo(Math.PI / 4, 3);
   });
 
+  it.each([
+    ["grown", 1.05],
+    ["shrunk", 1 / 1.05],
+  ])("never tilts a part that was only rescaled: %s", (_, scale) => {
+    const box = boxSoup([0, 0, 0], [30, 20, 10]);
+    const rescaled = moveSoup(
+      box,
+      new Matrix4()
+        .makeTranslation(15, 10, 5)
+        .multiply(new Matrix4().makeScale(scale, scale, scale))
+        .multiply(new Matrix4().makeTranslation(-15, -10, -5)),
+    );
+    const { matrix: m } = alignMesh(meshSurface(box), rescaled);
+    expect(m[0] + m[5] + m[10]).toBeCloseTo(3, 9);
+  });
+
+  it("undoes a small rigid move, whichever version is the reference", () => {
+    const placement = new Matrix4()
+      .makeTranslation(2.6, 0, 0)
+      .multiply(new Matrix4().makeRotationZ((5 * Math.PI) / 180));
+    const moved = moveSoup(bracket, placement);
+    const forward = new Matrix4().fromArray(alignMesh(surface, moved).matrix);
+    const backward = new Matrix4().fromArray(alignMesh(meshSurface(moved), bracket).matrix);
+    expect(maxGap(moveSoup(moved, forward), bracket)).toBeLessThan(0.01);
+    expect(maxGap(moveSoup(bracket, backward), moved)).toBeLessThan(0.01);
+  });
+
   it("aligns the unchanged part when a feature was added", () => {
     const changed = joinSoups(bracket, boxSoup([2, 15, 5], [8, 21, 14]));
     const placement = new Matrix4()

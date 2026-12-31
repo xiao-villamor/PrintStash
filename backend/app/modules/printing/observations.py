@@ -104,6 +104,16 @@ def snapshots(session: Session, ids: set[int]) -> dict[int, dict]:
     }
 
 
+def latest(session: Session, printer_id: int) -> tuple[dict, datetime] | None:
+    """The current snapshot of one printer and when the printer reported it."""
+    row = session.exec(
+        select(PrinterObservation.snapshot, PrinterObservation.observed_at).where(
+            *_current({printer_id})
+        )
+    ).first()
+    return None if row is None else (dict(row[0]), row[1])
+
+
 def active_prints(session: Session, ids: set[int]) -> dict[int, LivePrintObservation]:
     if not ids:
         return {}

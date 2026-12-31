@@ -901,7 +901,7 @@ class TestIngestModel:
         assert db_session.get(Model, status["model_id"]) is not None
         assert db_session.get(File, status["file_id"]) is not None
 
-    def test_reuploading_deleted_model_restores_it(
+    def test_reuploading_a_deleted_model_restores_it_once_confirmed(
         self,
         tmp_path: Path,
         client: TestClient,
@@ -934,7 +934,11 @@ class TestIngestModel:
                 "/api/v1/ingest/model",
                 headers=auth_headers,
                 files={"file": ("cube.stl", _cube_stl(), "application/sla")},
-                data={"model_name": "Cube"},
+                data={
+                    "model_name": "Cube",
+                    "existing_model_id": str(model_id),
+                    "restore_existing": "true",
+                },
             ),
         )
 
@@ -944,7 +948,7 @@ class TestIngestModel:
         assert model.deleted_at is None
         detail = client.get(f"/api/v1/models/{model_id}", headers=auth_headers)
         assert detail.status_code == 200, detail.text
-        assert len(detail.json()["files"]) == 2
+        assert len(detail.json()["files"]) == 1
 
     def test_a_model_survives_the_whole_trash_lifecycle(
         self,

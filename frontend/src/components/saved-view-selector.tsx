@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Localized } from "@/components/ui/localized";
+import { searchText } from "@/lib/search-text";
 import { cn } from "@/lib/utils";
 
 const RECENT_KEY = "ps-recent-saved-views";
@@ -48,6 +49,19 @@ function parseRecentIds(raw: string | null): number[] {
 function readRecent(): number[] {
   if (!("localStorage" in globalThis)) return [];
   return parseRecentIds(localStorage.getItem(RECENT_KEY));
+}
+
+function ViewLabel({ view }: { view: SavedViewRead }) {
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="block truncate">{view.name}</span>
+      {view.filters.collection && (
+        <span className="block truncate text-xs text-muted-foreground">
+          {view.filters.collection}
+        </span>
+      )}
+    </span>
+  );
 }
 
 export function SavedViewSelector({
@@ -120,9 +134,13 @@ export function SavedViewSelector({
   const draftRevision = useRef(0);
   const confirmationRevision = useRef(0);
   const filtered = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase(locale);
+    const needle = searchText(query);
     const matches = needle
-      ? views.filter((view) => view.name.toLocaleLowerCase(locale).includes(needle))
+      ? views.filter((view) =>
+          [view.name, view.filters.collection ?? ""].some((text) =>
+            searchText(text).includes(needle),
+          ),
+        )
       : views;
     return [...matches].sort((a, b) => {
       const aRecent = recentIds.indexOf(a.id);
@@ -266,7 +284,7 @@ export function SavedViewSelector({
                       onClick={() => choose(view)}
                       className="flex min-w-0 flex-1 items-center gap-2 rounded px-2.5 py-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <span className="min-w-0 flex-1 truncate">{view.name}</span>
+                      <ViewLabel view={view} />
                       {!query && index < recentIds.length && recentIds.includes(view.id) && (
                         <span className="text-xs text-muted-foreground">{uiText("Recent")}</span>
                       )}

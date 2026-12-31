@@ -94,13 +94,6 @@ function readLegacyFolders(): RecentFolder[] {
 }
 // oxlint-enable anti-slop/no-runtime-typeof
 
-export function collectionIdentity(params: URLSearchParams): number | null {
-  const raw = params.get("cid");
-  if (!params.get("c") || raw === null || !/^[1-9]\d*$/.test(raw)) return null;
-  const id = Number(raw);
-  return Number.isSafeInteger(id) ? id : null;
-}
-
 declare module "@tanstack/react-router" {
   interface HistoryState {
     treeModelId?: number;

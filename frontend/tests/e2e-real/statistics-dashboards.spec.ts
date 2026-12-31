@@ -73,9 +73,14 @@ test.describe("Personal cost dashboards", () => {
       expect(Date.parse(params.get("end")!) - Date.parse(params.get("start")!)).toBe(
         12 * 86_400_000,
       );
-      await expect(panel.getByRole("link", { name: "Open report" })).toHaveAttribute(
-        "href",
-        "/statistics?tab=costs&view=reports",
+      await panel.getByRole("link", { name: "Open report" }).click();
+      const opened = new URL(page.url()).searchParams;
+      expect(opened.get("view")).toBe("reports");
+      expect(opened.get("reportMetric")).toBe("manufacturing");
+      expect(opened.get("currency")).toBe("JPY");
+      expect(opened.get("reportZone")).toBe("Asia/Tokyo");
+      expect(Date.parse(opened.get("reportEnd")!) - Date.parse(opened.get("reportStart")!)).toBe(
+        12 * 86_400_000,
       );
     } finally {
       if (id !== undefined)

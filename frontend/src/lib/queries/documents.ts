@@ -11,6 +11,7 @@ import {
   updateDocument,
   uploadDocument,
   type DocumentCreate,
+  type DocumentListQuery,
 } from "@/lib/api/documents";
 import { libraryChanged, libraryWrite } from "@/lib/library-changes";
 import { queryKeys } from "@/lib/query-client";
@@ -21,13 +22,14 @@ export const documentKeys = {
   all: queryKeys.documents,
   shared: ["documents", "shared"] as const,
   lists: ["documents", "list"] as const,
-  list: (collection: string | null) => ["documents", "list", "collection", collection] as const,
+  list: ({ collection, direct, q }: DocumentListQuery) =>
+    ["documents", "list", "collection", collection, direct, q] as const,
   modelList: (id: number, offset: number) => ["documents", "list", "model", id, offset] as const,
   detail: (id: number | null) => ["documents", "detail", id] as const,
 };
 
 type DocumentScope =
-  | { kind: "collection"; path: string | null }
+  | ({ kind: "collection" } & DocumentListQuery)
   | { kind: "model"; id: number; offset: number };
 
 export function useDocuments(scope: DocumentScope) {
@@ -35,11 +37,11 @@ export function useDocuments(scope: DocumentScope) {
     queryKey:
       scope.kind === "model"
         ? documentKeys.modelList(scope.id, scope.offset)
-        : documentKeys.list(scope.path),
+        : documentKeys.list(scope),
     queryFn: ({ signal }) =>
       scope.kind === "model"
         ? listModelDocuments(scope.id, scope.offset, { signal })
-        : listDocuments(scope.path, { signal }),
+        : listDocuments(scope, { signal }),
   });
 }
 

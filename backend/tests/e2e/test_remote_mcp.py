@@ -1173,11 +1173,31 @@ class TestRemoteMcp:
             "upload_revision",
             model_id=model.id,
             filename="comb.gcode",
-            content_base64=content,
+            content_base64=base64.b64encode(GCODE + b"G1 X2 Y2 E2\n").decode(),
         )
 
         assert first["structuredContent"]["gcode_revision_number"] == 1
         assert second["structuredContent"]["gcode_revision_number"] == 2
+
+    async def test_rejects_repeated_revision_bytes(
+        self, library_tool, e2e_db, local_storage
+    ):
+        model = build_model(e2e_db, "Cable comb")
+        upload = {
+            "model_id": model.id,
+            "filename": "comb.gcode",
+            "content_base64": base64.b64encode(GCODE).decode(),
+        }
+        first = await library_tool("upload_revision", **upload)
+        assert not first.get("isError"), first
+
+        again = await library_tool("upload_revision", **upload)
+
+        assert again["isError"]
+        assert "409" in again["content"][0]["text"]
+        saved = await library_tool("get_model", model_id=model.id)
+        (revision,) = saved["structuredContent"]["files"]
+        assert revision["id"] == first["structuredContent"]["file_id"]
 
     async def test_accepts_gcode_over_inline_size_limit(
         self, library_tool, api, e2e_db, local_storage

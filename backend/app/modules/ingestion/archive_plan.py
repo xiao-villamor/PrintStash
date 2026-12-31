@@ -65,6 +65,9 @@ def validate_selection(
             }
             if plan.cover not in images:
                 raise OperationError("archive_cover_not_found")
+        labels = {" ".join(part.name.split()).casefold() for part in plan.parts}
+        if len(labels) != len(plan.parts):
+            raise OperationError("multipart_part_name_duplicate")
         names = [part.entry_name for part in plan.parts]
         if len(set(names)) != len(names):
             raise OperationError("archive_duplicate_selection")

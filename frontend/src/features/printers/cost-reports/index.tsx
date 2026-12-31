@@ -25,10 +25,16 @@ import { useAuth } from "@/lib/auth-context";
 import { ApiError, parseApiError } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import { reportStartDay } from "@/lib/stats-range";
+import {
+  clearReportWindow,
+  instantRange,
+  readReportWindow,
+  uncoveredRange,
+} from "@/lib/report-period";
+import { StatsRangeNote } from "@/components/statistics/stats-range-note";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { authorized, ReportAccessContext, useReportAccess, useReportRead } from "./access";
-import { defaultDraft, resolveFilters, type ReportDraft } from "./filters";
+import { draftFrom, resolveFilters, windowDraft } from "./filters";
 import { PeriodPicker } from "./period-picker";
 import { timestamp } from "./presentation";
 import { References } from "./references";
@@ -38,7 +44,7 @@ import type { RecordGap } from "./setup-steps";
 import { SetupChecklist } from "./setup";
 import { PrintSummary, Reconcile } from "./summary";
 import { ReportOverview } from "./overview";
-import { reportText as t, type ReportMessage } from "./text";
+import { periodError, reportText as t, type ReportMessage } from "./text";
 import { reportView, reportViewLabel, type ReportView } from "./views";
 
 function Export({ cut }: { cut: ReportCut }) {
@@ -97,16 +103,18 @@ function Export({ cut }: { cut: ReportCut }) {
 
 function Results({
   filters,
+  asOf,
+  onRefresh,
   period,
   view,
   gap,
   onRecords,
   indicator,
   onIndicator,
-  currency,
 }: {
   filters: ReportFilters;
-  currency: string | null;
+  asOf: string | null;
+  onRefresh: () => void;
   /** The period control, set in the report's bar. */
   period: ReactNode;
   view: ReportView;
@@ -116,8 +124,10 @@ function Results({
   onIndicator: (metric: ReportMessage) => void;
 }) {
   useUiLocale();
-  const query = useReportRead(["summary", filters], (signal) => readCostReport(filters, signal));
-  const refresh = () => void query.refetch();
+  const query = useReportRead(["summary", filters, asOf], (signal) =>
+    readCostReport(filters, signal, asOf),
+  );
+  const refresh = () => (asOf === null ? void query.refetch() : onRefresh());
   const heading = useRef<HTMLHeadingElement>(null);
   const shownGap = useRef(gap);
   useEffect(() => {
@@ -190,12 +200,17 @@ function Results({
                 measured={totals.attempts.energy.coverage}
                 missing={query.data.attempts.map((attempt) => attempt.missing)}
               />
-              <PrintSummary totals={totals} cut={cut} workspaceCurrency={currency} />
+              <PrintSummary
+                totals={totals}
+                attempts={query.data.attempts}
+                currency={cut.currency}
+              />
             </>
           )}
           {view === "trends" && (
             <Series
               days={days}
+              totals={totals}
               currency={cut.currency}
               indicator={indicator}
               onIndicator={onIndicator}
@@ -214,29 +229,25 @@ function Results({
 }
 
 /** The report's period and view live in the URL, so leaving for a lot and coming back keeps them. */
-function draftFrom(params: URLSearchParams, currency: string | null): ReportDraft {
-  const fallback = defaultDraft(currency);
-  return {
-    start: reportStartDay(params) ?? fallback.start,
-    through: params.get("through") ?? fallback.through,
-    currency: params.get("currency") ?? fallback.currency,
-  };
-}
-
 function Workspace({ currency }: { currency: string | null }) {
   const params = useSearchParams();
   const router = useRouter();
   const path = usePathname();
-  const applied = draftFrom(params, currency);
+  const locale = useUiLocale();
+  const exact = readReportWindow(params);
+  const applied = exact ? windowDraft(exact) : draftFrom(params, currency);
+  const uncovered = uncoveredRange(params, new Date());
   const view = reportView(params);
   const gap = params.get("reportGap");
   const [picking, setPicking] = useState(false);
   const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-  const resolved = resolveFilters(applied, timezone);
+  const resolved: ReturnType<typeof resolveFilters> = exact
+    ? { filters: exact.filters }
+    : resolveFilters(applied, timezone);
   const title = useId();
 
-  function navigate(change: (next: URLSearchParams) => void) {
-    const next = new URLSearchParams(params);
+  function navigate(change: (next: URLSearchParams) => void, from = params) {
+    const next = new URLSearchParams(from);
     change(next);
     router.replace(`${path}?${next}`, { resetScroll: false });
   }
@@ -244,6 +255,7 @@ function Workspace({ currency }: { currency: string | null }) {
   const period = (
     <PeriodPicker
       applied={applied}
+      exact={exact && instantRange(exact.filters, locale)}
       timezone={timezone}
       open={picking}
       onOpenChange={setPicking}
@@ -253,7 +265,7 @@ function Workspace({ currency }: { currency: string | null }) {
           next.set("reportFrom", draft.start);
           next.set("through", draft.through);
           next.set("currency", draft.currency);
-        })
+        }, clearReportWindow(params))
       }
     />
   );
@@ -263,11 +275,12 @@ function Workspace({ currency }: { currency: string | null }) {
       <h2 className="sr-only" id={title}>
         {t("title")}
       </h2>
+      {uncovered && <StatsRangeNote range={uncovered} params={params} />}
       {resolved.error && (
         <div className="flex flex-wrap items-center gap-3">
           {period}
           <p role="alert" className="text-sm text-destructive">
-            {t(resolved.error)}
+            {periodError(resolved.error, applied.through)}
           </p>
         </div>
       )}
@@ -275,7 +288,8 @@ function Workspace({ currency }: { currency: string | null }) {
         <Results
           key={JSON.stringify(resolved.filters)}
           filters={resolved.filters}
-          currency={currency}
+          asOf={exact?.asOf ?? null}
+          onRefresh={() => navigate((search) => search.delete("reportAsOf"))}
           period={period}
           view={view}
           indicator={params.get("reportMetric")}

@@ -1,8 +1,8 @@
 import { uiText, type MessageKey } from "@/lib/locale";
-import { historyFilters, historyKeys } from "@/lib/search-filters";
+import { historyFilters, historyKeys, writeSearchFilters } from "@/lib/search-filters";
 import type { ListModelsParams, SavedViewFilters } from "@/types";
 import { readReadyFilter, writeReadyFilter } from "./ready-filter";
-import { readLibraryLocation, type LibraryLocation } from "./url";
+import { collectionIdentity, libraryScope, readLibraryLocation, type LibraryLocation } from "./url";
 
 export const structuredLibraryFilterKeys = [
   "file_type",
@@ -50,7 +50,7 @@ function accepted<T extends string>(
   choices: readonly T[],
 ): T[] {
   return params.getAll(key).flatMap((value) => {
-    const match = choices.find((choice) => choice === value);
+    const match = choices.find((choice) => choice === value.toLowerCase());
     return match === undefined ? [] : [match];
   });
 }
@@ -77,7 +77,7 @@ function replaceValues(params: URLSearchParams, key: string, values: string[]) {
 /** One effective Library state for requests, controls and newly saved views. */
 export function readLibraryFilters(
   source: URLSearchParams,
-  location: Pick<LibraryLocation, "view" | "sort">,
+  location: Pick<LibraryLocation, "view" | "sort" | "section">,
   canViewPrinters: boolean,
 ) {
   const params = new URLSearchParams(source);
@@ -112,6 +112,7 @@ export function readLibraryFilters(
       "needs_test",
       "failed",
       "archived",
+      "unmarked",
     ] as const),
     print_outcome: accepted(source, "print_outcome", [
       "queued",
@@ -133,11 +134,15 @@ export function readLibraryFilters(
   const ready = readReadyFilter(source);
   writeReadyFilter(params, ready);
   const query = source.get("q")?.trim() || null;
+  const collection = source.get("c") || null;
   const filters = {
     ...historyFilters(source),
     library_view: location.view,
     sort: location.sort,
-    collection: source.get("c") || null,
+    section: location.section === "docs" ? "documents" : "models",
+    collection,
+    collection_id: collection === null ? null : collectionIdentity(source),
+    scope: libraryScope(source),
     direct: !query,
     q: query,
     tag: source.getAll("tag"),
@@ -184,7 +189,11 @@ export function writeLibraryFilters(
   const params = new URLSearchParams();
   params.set("type", filters.library_view);
   params.set("sort", filters.sort ?? "date-desc");
+  if (filters.section === "documents") params.set("v", "docs");
   if (filters.collection) params.set("c", filters.collection);
+  if (filters.collection && filters.collection_id != null)
+    params.set("cid", String(filters.collection_id));
+  if (filters.scope) params.set("scope", filters.scope);
   if (filters.q) params.set("q", filters.q);
   filters.tag.forEach((tag) => params.append("tag", tag));
   if (filters.printer_id != null) params.set("printer_id", String(filters.printer_id));
@@ -201,11 +210,21 @@ export function writeLibraryFilters(
   return readLibraryFilters(params, readLibraryLocation(params), canViewPrinters).params;
 }
 
+/** Where a saved view opens, the same from every menu that offers it. */
+export function savedViewHref(filters: SavedViewFilters, canViewPrinters: boolean): string {
+  if (filters.section !== "search") return `/?${writeLibraryFilters(filters, canViewPrinters)}`;
+  const params = writeSearchFilters(filters);
+  if (filters.mode === "lexical") params.set("mode", filters.mode);
+  filters.result_types?.forEach((type) => params.append("type", type));
+  return `/search?${params}`;
+}
+
 /** A new copy uses current capability without modifying the source saved DTO. */
 export function effectiveLibraryView(
   filters: SavedViewFilters,
   canViewPrinters: boolean,
 ): SavedViewFilters {
+  if (filters.section === "search") return filters;
   const params = writeLibraryFilters(filters, canViewPrinters);
   return readLibraryFilters(params, readLibraryLocation(params), canViewPrinters).filters;
 }
@@ -215,9 +234,17 @@ export function sameLibraryFilters(
   right: SavedViewFilters,
   canViewPrinters: boolean,
 ): boolean {
+  const identified = left.collection_id != null && right.collection_id != null;
   function signature(filters: SavedViewFilters) {
-    const effective = effectiveLibraryView(filters, canViewPrinters);
-    return JSON.stringify({ ...effective, tag: [...effective.tag].sort() });
+    const { collection, collection_id, ...effective } = effectiveLibraryView(
+      filters,
+      canViewPrinters,
+    );
+    return JSON.stringify({
+      ...effective,
+      collection: identified ? collection_id : collection,
+      tag: [...effective.tag].sort(),
+    });
   }
   return signature(left) === signature(right);
 }

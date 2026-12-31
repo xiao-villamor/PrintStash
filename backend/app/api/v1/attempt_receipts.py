@@ -49,7 +49,7 @@ def energy(session: Database, actor: Viewer, attempt_id: int) -> EnergyRead:
 
 @router.get(ATTEMPT + "/cost")
 def cost(session: Database, actor: Admin, attempt_id: int) -> ReceiptRead:
-    return receipts.preview(session, receipts.execution(session, attempt_id, actor))
+    return receipts.recorded(session, attempt_id, actor)
 
 
 @router.get(ATTEMPT + "/proposal")
@@ -90,10 +90,9 @@ def correct(
 @router.get(RECEIPT + "/history")
 def history(
     session: Database,
-    actor: Admin,
+    _: Admin,
     receipt_id: int,
     cursor: int | None = Query(None, gt=0),
     limit: int = Query(50, ge=1, le=100),
 ) -> ReceiptPage:
-    receipts.execution(session, receipts.receipt_attempt(session, receipt_id), actor)
     return receipts.history(session, receipt_id, cursor, limit)

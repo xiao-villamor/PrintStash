@@ -12,11 +12,12 @@ export type LibraryPages = ReturnType<typeof useLibraryPages>;
 /**
  * Model scope: "here" lists only this folder's own models, "all" its whole
  * subtree. Unset follows the folder: one with no models of its own shows its
- * subtree, so models are never hidden behind folder cards.
+ * subtree, so models are never hidden behind folder cards. A chosen scope also
+ * bounds a search or a filter, because the toolbar keeps naming it.
  *
  * `filtersFor` builds every folder-scoped query, shared by the live queries and
- * the hover prefetch so a warmed folder fills exactly the entries it will read. A
- * search or a filter spans the whole subtree; an unfiltered folder view lists
+ * the hover prefetch so a warmed folder fills exactly the entries it will read.
+ * Without a choice, a search or a filter spans the whole subtree; an unfiltered folder view lists
  * only its direct children so subfolders' models don't leak into the parent
  * (#30).
  */
@@ -37,7 +38,7 @@ export function useLibraryScope(address: LibraryAddress) {
       return {
         ...address.baseFilters,
         collection: collection ?? undefined,
-        direct: !subtreeRequested && browsesFolder,
+        direct: address.scope === "here" || (!subtreeRequested && browsesFolder),
         auto_scope: address.scope === null && browsesFolder,
         q: address.searchQuery,
       };

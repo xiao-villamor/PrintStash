@@ -144,6 +144,7 @@ export { useModelCoverEditing, type PublishCover } from "./model-covers";
 export {
   pricingTemplatesOptions,
   productionCostOptions,
+  productionCostsKey,
   usePricingTemplateCommands,
   useProductionCostCommands,
 } from "./production-costing";

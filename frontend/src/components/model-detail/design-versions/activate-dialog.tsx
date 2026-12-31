@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { parseApiError } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
@@ -26,8 +26,11 @@ export function ActivateVersionDialog({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
   const tag = versionTag(version);
   async function confirm() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -44,6 +47,7 @@ export function ActivateVersionDialog({
             : uiText("designVersions.activateFailed"),
       );
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }

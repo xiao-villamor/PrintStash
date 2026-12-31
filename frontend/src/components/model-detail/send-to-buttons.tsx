@@ -34,7 +34,7 @@ import { uiMessage } from "@/lib/locale";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "@/lib/link";
 import { ArrowUpRight, Loader2, Send, WifiOff, X } from "lucide-react";
 import { Printer3D } from "@/components/ui/printer-3d";
@@ -43,6 +43,7 @@ import {
   checkFleetCompatibility,
   createFleetBatch,
   enqueueFleetJob,
+  getFailedDestination,
   sendToPrinter,
 } from "@/lib/api";
 import { currentPickerStock, usePrinters, useSpoolmanStatus, useSpools } from "@/lib/queries";
@@ -77,7 +78,11 @@ import {
   QueuePriorityField,
 } from "@/components/queue-composer";
 import { SlicedPlateField } from "@/components/sliced-plate-field";
-import { suggestPrinter } from "@/features/printers/suggested-printer";
+import { openingPrinters } from "@/features/printers/suggested-printer";
+import { useFailedDestination } from "@/components/use-failed-destination";
+import { FailedDestinationNote } from "@/components/failed-destination";
+import { useElsewhereReview } from "@/components/use-elsewhere-review";
+import { useDraftIdentity } from "./use-draft-identity";
 import { OptionPicker } from "@/components/ui/option-picker";
 import { providerLabel } from "@/lib/printer-providers";
 import { Button } from "@/components/ui/button";
@@ -113,6 +118,7 @@ export interface SendToCommands {
   createFleetBatch: typeof createFleetBatch;
   enqueueFleetJob: typeof enqueueFleetJob;
   sendToPrinter: typeof sendToPrinter;
+  getFailedDestination: typeof getFailedDestination;
 }
 
 interface MismatchReview {
@@ -126,21 +132,8 @@ const API_COMMANDS: SendToCommands = {
   createFleetBatch,
   enqueueFleetJob,
   sendToPrinter,
+  getFailedDestination,
 };
-
-function useDraftIdentity(draftKey: string | null) {
-  // Reopening the same selections starts a new draft for receipt handling.
-  const draftIdentity = useMemo(() => (draftKey === null ? null : Symbol()), [draftKey]);
-  const latestDraft = useRef<symbol | null>(null);
-  useLayoutEffect(() => {
-    latestDraft.current = draftIdentity;
-    return () => {
-      latestDraft.current = null;
-    };
-  }, [draftIdentity]);
-
-  return { draftIdentity, latestDraft };
-}
 
 export function SendToButtons({
   modelName,
@@ -329,13 +322,17 @@ export function SendToButtons({
   const displayError = error ?? (printersQuery.error ? userMessage(printersQuery.error) : null);
 
   const availablePrinters = printers.filter((printer) => acceptsPrint(printer, selectedFileFormat));
+  const lastFailure = useFailedDestination(showSend ? selectedFile : null, commands);
+  const { failed } = lastFailure;
   // Capture an automatic destination once per revision. A fleet refresh can
   // revoke that destination, but must never choose a different one for us.
   const [destination, setDestination] = useState<{
     preselectPrinterId: number | undefined;
     fileId: number | null;
+    failedAt: string | null;
     edited: boolean;
   } | null>(null);
+  const failedAt = failed && String(failed.printer?.id);
   if (openingChanged && !showSend) {
     setDestination(null);
     setQueueAllowMismatch(false);
@@ -346,25 +343,21 @@ export function SendToButtons({
     showSend &&
     selectedFile !== null &&
     !printersLoading &&
+    !lastFailure.problem &&
     (!destination ||
       (!destination.edited &&
         (destination.preselectPrinterId !== preselectPrinterId ||
-          destination.fileId !== selectedFile)))
+          destination.fileId !== selectedFile ||
+          destination.failedAt !== failedAt)))
   ) {
-    const suggested =
-      preselectPrinterId !== undefined
-        ? availablePrinters.find((printer) => printer.id === preselectPrinterId)
-        : !preparingModel || availablePrinters.length === 1
-          ? availablePrinters[0]
-          : undefined;
-    setDestination({ preselectPrinterId, fileId: selectedFile, edited: false });
-    setSelectedPrinterIds(suggested ? [suggested.id] : []);
-    const queued = preselectPrinterId === undefined ? suggestPrinter(availablePrinters) : suggested;
-    setQueuePrinterId(queued?.id ?? null);
+    const opening = openingPrinters(availablePrinters, preselectPrinterId, failed, !preparingModel);
+    setDestination({ preselectPrinterId, fileId: selectedFile, failedAt, edited: false });
+    setSelectedPrinterIds(opening.send ? [opening.send.id] : []);
+    setQueuePrinterId(opening.queue?.id ?? null);
   }
 
   function editDestination() {
-    setDestination({ preselectPrinterId, fileId: selectedFile, edited: true });
+    setDestination({ preselectPrinterId, fileId: selectedFile, failedAt, edited: true });
   }
   const verifiedDirectStart = startPrint && !!spoolChoice?.spool_selection_target;
   const retiredForStart = startPrint && retiredDirectIds.length > 0;
@@ -541,6 +534,11 @@ export function SendToButtons({
     setRejectedSpoolTarget(choice?.spool_selection_target);
     void spoolsQuery.refetch();
   }
+
+  const queuedTo = routingStrategy === "manual" ? queuePrinter : undefined;
+  const destinations = deliveryMode === "send" ? selectedPrinters : [queuedTo];
+  const sendDraft = () => void send(queuing && queueAllowMismatch);
+  const elsewhere = useElsewhereReview(lastFailure, destinations, draftIdentity, sendDraft);
 
   async function send(allowMismatch = false, review?: MismatchReview) {
     const submittedDraft = latestDraft.current;
@@ -918,35 +916,37 @@ export function SendToButtons({
   // Say what is missing beside the disabled primary action instead of leaving it silent.
   const blockedReason = !selectedFile
     ? uiText("Choose a revision")
-    : feeds.loading
-      ? uiText("Loading AMS feeds…")
-      : feeds.problem
-        ? feeds.problem
-        : usesSpoolChoice && spoolChanged
-          ? uiText("spoolman.selection.footer")
-          : sliced && !plateReady
-            ? platesQuery.isPending
-              ? uiText("Loading sliced plates…")
-              : platesQuery.isError
-                ? uiText("Couldn’t load sliced plates")
-                : uiText("modelDetail.chooseSlicedPlate")
-            : queuing
-              ? missingGroup
-                ? uiText("Choose a target group to continue.")
-                : routingStrategy === "manual" && !queuePrinter
-                  ? uiText("modelDetail.chooseQueuePrinter")
-                  : !validQuantity
-                    ? uiText("Enter a whole number of copies, at least 1.")
-                    : start.problem && uiText(start.problem)
-              : selectedPrinters.length === 0
-                ? uiText("modelDetail.choosePrinter")
-                : preparingModel && onlineCount !== selectedPrinters.length
-                  ? uiText("Choose online printers to send now.")
-                  : occupied && (startPrint || !occupied.takesFile)
-                    ? occupied.reason
-                    : startPrint && !selectedPrintersCanStart
-                      ? uiText("One or more selected printers support upload only.")
-                      : null;
+    : lastFailure.problem
+      ? uiText(lastFailure.problem)
+      : feeds.loading
+        ? uiText("Loading AMS feeds…")
+        : feeds.problem
+          ? feeds.problem
+          : usesSpoolChoice && spoolChanged
+            ? uiText("spoolman.selection.footer")
+            : sliced && !plateReady
+              ? platesQuery.isPending
+                ? uiText("Loading sliced plates…")
+                : platesQuery.isError
+                  ? uiText("Couldn’t load sliced plates")
+                  : uiText("modelDetail.chooseSlicedPlate")
+              : queuing
+                ? missingGroup
+                  ? uiText("Choose a target group to continue.")
+                  : routingStrategy === "manual" && !queuePrinter
+                    ? uiText("modelDetail.chooseQueuePrinter")
+                    : !validQuantity
+                      ? uiText("Enter a whole number of copies, at least 1.")
+                      : start.problem && uiText(start.problem)
+                : selectedPrinters.length === 0
+                  ? uiText("modelDetail.choosePrinter")
+                  : preparingModel && onlineCount !== selectedPrinters.length
+                    ? uiText("Choose online printers to send now.")
+                    : occupied && (startPrint || !occupied.takesFile)
+                      ? occupied.reason
+                      : startPrint && !selectedPrintersCanStart
+                        ? uiText("One or more selected printers support upload only.")
+                        : null;
   function deliveryPlan() {
     if (queuing) return queueSummary({ priority, start: start.planned, copies: quantity, facts });
     return deliverySummary({
@@ -964,7 +964,7 @@ export function SendToButtons({
           onClose={() => setMismatchReview(null)}
           onConfirm={() => {
             setMismatchReview(null);
-            if (mismatchReview) void send(true, mismatchReview);
+            if (mismatchReview) elsewhere.recheck(() => void send(true, mismatchReview));
           }}
           {...mismatchReviewCopy(mismatchReview?.mismatches ?? [])}
           confirmLabel={uiText("Print anyway")}
@@ -982,6 +982,7 @@ export function SendToButtons({
             </ul>
           )}
         </ConfirmModal>
+        {elsewhere.dialog}
         {showPrinterStatus && (
           <div className={compact ? "detail-printer-status" : "space-y-3"}>
             {compact ? (
@@ -1186,7 +1187,7 @@ export function SendToButtons({
               summary={deliveryPlan()}
               busy={sending}
               onClose={() => setShowSend(false)}
-              command={{ onClick: () => void send(queuing && queueAllowMismatch) }}
+              command={{ onClick: elsewhere.ask }}
             >
               {uiText(
                 queuing
@@ -1328,6 +1329,7 @@ export function SendToButtons({
               whereTitle={uiText(queuing ? "Where to queue" : "Where to send")}
               where={
                 <>
+                  <FailedDestinationNote {...lastFailure} />
                   {queuing && (
                     <>
                       <QueueDestinationField

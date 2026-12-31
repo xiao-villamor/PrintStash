@@ -6,9 +6,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TestRouter } from "@/test-support/router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { TaskList } from "@/components/task-list";
+import { taskRow } from "@/components/task-row-loader";
 import { AuthContext, type AuthState } from "@/lib/auth-context";
 import { setLocale, uiMessage } from "@/lib/locale";
 import { clearCompletedTasks, createTask, listTasks, type TaskItem } from "@/lib/task-center";
@@ -47,6 +48,7 @@ function renderTaskList(tasks: TaskItem[], user: AuthState["user"] = null) {
   );
 }
 
+beforeAll(() => taskRow.load());
 afterEach(() => act(() => setLocale("en")));
 
 describe("TaskList", () => {
@@ -337,6 +339,8 @@ describe("TaskList", () => {
     renderTaskList([
       task({
         status: "failed",
+        jobId: "capture",
+        jobKind: "ingestion.inbox_import",
         progress: 100,
         retryable: true,
         failedItems: [
@@ -595,5 +599,172 @@ describe("upload outcomes", () => {
     renderTaskList([task({ status, uploadedModel: { id: 42, created: true } })]);
     expect(screen.queryByRole("link", { name: "Open Model" })).not.toBeInTheDocument();
     expect(screen.queryByText("Created a new Model.")).not.toBeInTheDocument();
+  });
+});
+
+describe("retrying unfinished work", () => {
+  const failedImport = {
+    title: "Import parts.zip",
+    jobId: "zip-import",
+    jobKind: "ingestion.archive_selection",
+    status: "completed",
+    completion: "partial",
+    succeeded: 4,
+    failed: 1,
+    retryable: true,
+    failedItems: [{ name: "Drawer", reason: "multipart_part_name_duplicate", retryable: true }],
+  } satisfies Partial<TaskItem>;
+
+  function renderSaved(overrides: Partial<TaskItem>, retry: Response = json(aJob())) {
+    const { id: _id, createdAt: _created, updatedAt: _updated, ...rest } = task(overrides);
+    const id = createTask(rest);
+    const saved = () => listTasks().find((item) => item.id === id);
+    const initial = saved();
+    if (!initial) throw new Error("Missing saved task");
+    const view = renderApp(<TaskList tasks={[initial]} onClear={clearCompletedTasks} />, {
+      routes: { "POST /api/v1/jobs/zip-import/retry": retry },
+    });
+    return { ...view, saved };
+  }
+
+  afterEach(clearCompletedTasks);
+
+  it("calls a partly finished import partial, with what failed", () => {
+    renderTaskList([task(failedImport)]);
+
+    expect(screen.getByText("Partially completed")).toBeVisible();
+    expect(screen.queryByText("Completed")).not.toBeInTheDocument();
+    expect(screen.getByText("Drawer")).toBeVisible();
+  });
+
+  it("offers another file for a piece that fails every time", () => {
+    renderTaskList([
+      task({
+        ...failedImport,
+        retryable: false,
+        archiveCollection: "workshop/doors",
+        failedItems: [{ name: "empty.stl", reason: "empty_file", retryable: false }],
+      }),
+    ]);
+
+    expect(screen.getByRole("link", { name: "Upload a replacement" })).toHaveAttribute(
+      "href",
+      "/?c=workshop%2Fdoors&upload=1",
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("offers no other file for a failure that a retry can fix", () => {
+    renderTaskList([task(failedImport)]);
+
+    expect(screen.queryByRole("link", { name: "Upload a replacement" })).not.toBeInTheDocument();
+  });
+
+  it("explains the set that is missing a piece", () => {
+    renderTaskList([
+      task({
+        ...failedImport,
+        failedItems: [{ name: "Doors", reason: "archive_set_incomplete", retryable: false }],
+      }),
+    ]);
+
+    expect(
+      screen.getByText(/not created because one of its pieces could not be imported/),
+    ).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Upload a replacement" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { reader: "an administrator", superuser: true, links: 1 },
+    { reader: "an editor", superuser: false, links: 0 },
+  ])("shows $reader $links ways to the Trash", ({ superuser, links }) => {
+    renderTaskList(
+      [
+        task({
+          ...failedImport,
+          failedItems: [{ name: "lid.stl", reason: "upload_in_trash", retryable: true }],
+        }),
+      ],
+      { id: 1, username: "reader", email: null, is_superuser: superuser },
+    );
+
+    expect(screen.queryAllByRole("link", { name: "Open Trash" })).toHaveLength(links);
+  });
+
+  it("retries the same import instead of asking for the ZIP again", async () => {
+    const { saved, requestsWithMethod } = renderSaved(
+      failedImport,
+      json(aJob({ job_id: "zip-import", kind: "ingestion.archive_selection", state: "queued" })),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(saved()?.status).toBe("pending"));
+    expect(saved()?.failedItems).toBeUndefined();
+    expect(requestsWithMethod("POST").map(({ url }) => url)).toEqual([
+      "/api/v1/jobs/zip-import/retry",
+    ]);
+  });
+
+  it("opens Pending Imports for work that is reviewed there", () => {
+    renderTaskList([
+      task({ status: "failed", jobId: "x", jobKind: "ingestion.inbox_import", retryable: true }),
+    ]);
+
+    expect(screen.getByRole("link", { name: "Review and retry" })).toHaveAttribute(
+      "href",
+      "/inbox",
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { label: "a correct upload", overrides: { status: "completed", retryable: true } },
+    {
+      label: "a complete import",
+      overrides: {
+        status: "completed",
+        jobId: "x",
+        jobKind: "ingestion.archive_selection",
+        completion: "complete",
+        failed: 0,
+        retryable: true,
+      },
+    },
+    { label: "work with nothing to resume", overrides: { status: "failed", retryable: true } },
+  ] satisfies { label: string; overrides: Partial<TaskItem> }[])(
+    "offers no retry for $label",
+    ({ overrides }) => {
+      renderTaskList([task(overrides)]);
+
+      expect(screen.queryByRole("link", { name: "Review and retry" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    },
+  );
+});
+
+describe("guides saved by an import", () => {
+  const guides = {
+    status: "completed",
+    importedDocuments: [{ document_id: 9, name: "Assembly.pdf" }],
+    documentsHome: { collection_id: 4, path: "parts/drawer", label: "Parts/Drawer" },
+  } satisfies Partial<TaskItem>;
+
+  it("says which folder has them", () => {
+    renderTaskList([task(guides)]);
+
+    expect(screen.getByText("Guides saved in the folder:")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Parts/Drawer" })).toHaveAttribute(
+      "href",
+      "/?v=docs&c=parts%2Fdrawer&cid=4",
+    );
+  });
+
+  it("says that a Multipart Model has them too", () => {
+    renderTaskList([task({ ...guides, multipartModelId: 12 })]);
+
+    expect(
+      screen.getByText("Guides attached to the Multipart Model, saved in the folder:"),
+    ).toBeVisible();
   });
 });

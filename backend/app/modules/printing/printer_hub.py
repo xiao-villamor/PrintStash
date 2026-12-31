@@ -224,6 +224,8 @@ def _reconciliation_facts(
         "_moonraker_pending_invalidated",
         "_moonraker_pending_terminal",
         "_moonraker_resume_active",
+        "_moonraker_rested_at",
+        "_moonraker_began_by",
     ):
         facts.pop(key, None)
     if (
@@ -246,6 +248,8 @@ def _add_provisional_start(
     facts: dict[str, object], window: SpoolUsageWindow, state: str, *, resumed: bool
 ) -> None:
     """Tell reconciliation which command this connection already tied to the run."""
+    facts["_moonraker_rested_at"] = window.rested_at
+    facts["_moonraker_began_by"] = window.began_by
     if resumed and not window.invalidated:
         facts["_moonraker_resume_active"] = True
     if window.pending_start is None:
@@ -342,10 +346,19 @@ class PrinterHub:
 
     async def attach(self, printer_id: int, ws: MessageSink) -> None:
         await self.bus.subscribe(self._channel(printer_id), ws)
-        snap = await asyncio.to_thread(self._initial_snapshot, printer_id)
-        if snap is not None:
+        latest = await asyncio.to_thread(self._initial_snapshot, printer_id)
+        if latest is not None:
+            snap, observed_at = latest
+            age = max(0.0, (utcnow() - ensure_utc(observed_at)).total_seconds())
             try:
-                await ws({"type": "snapshot", "printer_id": printer_id, "data": snap})
+                await ws(
+                    {
+                        "type": "snapshot",
+                        "printer_id": printer_id,
+                        "data": snap,
+                        "age_s": round(age, 1),
+                    }
+                )
             except Exception:  # noqa: BLE001 — best-effort initial send; drop on failure
                 pass
 
@@ -373,9 +386,9 @@ class PrinterHub:
         log = self._message_logs.get(printer_id)
         return None if log is None else log.entries()
 
-    def _initial_snapshot(self, printer_id: int) -> dict | None:
+    def _initial_snapshot(self, printer_id: int) -> tuple[dict, datetime] | None:
         with self._session_factory.scoped_session() as session:
-            return observations.snapshots(session, {printer_id}).get(printer_id)
+            return observations.latest(session, printer_id)
 
     async def detach(self, printer_id: int, ws: MessageSink) -> None:
         await self.bus.unsubscribe(self._channel(printer_id), ws)

@@ -20,6 +20,7 @@ from app.schemas.multipart_builds import (
     BuildConfirm,
     BuildCreate,
     BuildDuplicate,
+    BuildPlanWrite,
     BuildQueue,
     BuildRead,
     BuildSelection,
@@ -95,6 +96,25 @@ def select_revision(
     build = builds.require(session, user, build_id, CollectionRole.EDIT)
     return builds.read(
         session, user, builds.select_revision(session, user, build, part_id, payload)
+    )
+
+
+@router.put(
+    "/{build_id}/parts/{part_id}/plan",
+    response_model=BuildRead,
+    dependencies=[Depends(require_auth)],
+    summary="Save how a part's missing pieces will be printed",
+)
+def save_part_plan(
+    build_id: int,
+    part_id: int,
+    payload: BuildPlanWrite,
+    user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+):
+    build = builds.require(session, user, build_id, CollectionRole.EDIT)
+    return builds.read(
+        session, user, builds.save_plan(session, user, build, part_id, payload)
     )
 
 

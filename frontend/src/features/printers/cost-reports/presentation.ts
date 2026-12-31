@@ -25,7 +25,7 @@ export function valueText(value: string | number | null, unit?: "s") {
 
 export function coverageText(
   { n, eligible }: CountCoverage,
-  key: "of" | "priced" | "recorded" = "of",
+  key: "of" | "priced" | "filamentPriced" | "recorded" = "of",
 ) {
   return eligible ? t(key, { n: formatNumber(n), total: formatNumber(eligible) }) : "—";
 }

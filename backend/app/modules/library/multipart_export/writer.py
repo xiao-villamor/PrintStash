@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
+from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -136,10 +137,17 @@ def write(export_id: str, *, writing: Callable[[], None]) -> ExportResult:
             )
         writing()
         size = _write(export_id, pieces, layout.placements, batch.directory)
+    placed = Counter(
+        pieces[placement.item].part.part_id for placement in layout.placements
+    )
     return ExportResult(
         export_id=export_id,
-        filename=naming.filename(work.set_name),
+        filename=naming.filename(
+            naming.label(work.set_name, placed, work.request.set_quantities)
+        ),
         size_bytes=size,
+        requested_pieces=sum(part.quantity for part in work.request.parts),
+        placed_pieces=placed.total(),
         left_out=left_out,
     )
 

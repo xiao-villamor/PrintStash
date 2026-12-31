@@ -10,7 +10,8 @@ import { getSessionVersion, requireSessionVersion, withSessionRequest } from "./
 import { listJobs } from "@/lib/api/jobs";
 import { getSimilarityRun } from "@/lib/api/similarity";
 import { isEventSocketOpen, subscribeEvents } from "@/lib/events";
-import type { JobState, JobStatus } from "@/types";
+import type { CollectionNodeRead, DocumentsHome, JobState, JobStatus } from "@/types";
+import type { JobKind } from "@/types/models";
 import type { LeftOutPieces } from "@/types/multipart-exports";
 import type { SimilarityRun } from "@/types/similarity";
 import { uiText, knownUiText, uiMessage, type MessageDescriptor } from "./locale";
@@ -74,8 +75,11 @@ export function multipartExportTitle(name: string): MessageDescriptor {
 
 function multipartExportOf(job: JobStatus): MultipartExportFile | undefined {
   const { export_id: id, filename, size_bytes: sizeBytes, left_out: leftOut } = job.result ?? {};
+  const { placed_pieces: placed, requested_pieces: requested } = job.result ?? {};
   if (id === undefined || filename === undefined || sizeBytes === undefined) return undefined;
-  return { id, filename, sizeBytes, leftOut: leftOut ?? [] };
+  const pieces =
+    placed === undefined || requested === undefined ? undefined : { placed, requested };
+  return { id, filename, sizeBytes, leftOut: leftOut ?? [], ...(pieces && { pieces }) };
 }
 
 function titleForJob(job: JobStatus): MessageDescriptor | string {
@@ -101,6 +105,18 @@ export interface MultipartExportFile {
   filename: string;
   sizeBytes: number;
   leftOut: LeftOutPieces[];
+  pieces?: { placed: number; requested: number };
+}
+
+export interface ArchiveReviewDraft {
+  selected: string[];
+  mode: "separate" | "multipart";
+  groupName: string | null;
+  partNames: Record<string, string>;
+  cover: string | null;
+  documents: string[];
+  collection: CollectionNodeRead | "none" | null;
+  restoresTrashed?: boolean;
 }
 
 export interface TaskItem {
@@ -117,6 +133,7 @@ export interface TaskItem {
   multipartModelId?: number;
   multipartExport?: MultipartExportFile;
   importedDocuments?: { name: string; document_id: number }[];
+  documentsHome?: DocumentsHome;
   jobId?: string;
   jobKind?: JobStatus["kind"];
   jobIds?: string[];
@@ -145,6 +162,7 @@ export interface TaskItem {
   archiveCollection?: string | null;
   archiveTags?: string[];
   archiveReviewDone?: boolean;
+  archiveDraft?: ArchiveReviewDraft;
   archiveUploading?: boolean;
   archiveSizeBytes?: number;
   archiveTransferredBytes?: number;
@@ -163,11 +181,24 @@ export function needsArchiveReview(task: TaskItem): boolean {
   );
 }
 
-/** A failed Job that runs again from its own row; an import goes through Pending Imports. */
-export function retriesInPlace(task: TaskItem): boolean {
-  return (
-    task.jobKind === "printing.slicer_queue" && task.status === "failed" && task.retryable === true
-  );
+export function finishedPartially(task: TaskItem): boolean {
+  return task.status === "completed" && (task.failed ?? 0) > 0;
+}
+
+const REVIEWED_IN_PENDING_IMPORTS: ReadonlySet<JobKind> = new Set([
+  "ingestion.inbox_import",
+  "ingestion.inbox_resolve",
+]);
+
+/**
+ * How unfinished work goes on. Its own Job resumes only what is missing; a direct
+ * upload needs its file again, which the upload controls ask for.
+ */
+export function retryRoute(task: TaskItem): "job" | "pending-imports" | null {
+  if (task.status !== "failed" && !finishedPartially(task)) return null;
+  if (!task.retryable || !task.jobId || !task.jobKind || task.uploadSessionId) return null;
+  if (task.jobKind === "ingestion.artifact_upload") return null;
+  return REVIEWED_IN_PENDING_IMPORTS.has(task.jobKind) ? "pending-imports" : "job";
 }
 
 const TASK_EVENT = "printstash:tasks-changed";
@@ -470,6 +501,20 @@ export function updateTask(id: string, patch: TaskPatch): void {
   emit();
 }
 
+/**
+ * Keep an unfinished review with its task, without announcing a change of the task.
+ * It outlives a reload only while the browser's storage has room for it.
+ */
+export function keepArchiveDraft(taskId: string, draft: ArchiveReviewDraft): boolean {
+  tasks = tasks.map((task) => (task.id === taskId ? { ...task, archiveDraft: draft } : task));
+  try {
+    persist();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function linkTaskToJob(taskId: string, jobId: string): void {
   const task = tasks.find((item) => item.id === taskId);
   if (!task) return;
@@ -688,7 +733,13 @@ function rejectLostJob(jobId: string): void {
 
 /** Follows a failed task's Job again after the server accepted its retry. */
 export function resumeRetriedJob(taskId: string, job: JobStatus): void {
+  terminalJobs.delete(job.job_id);
+  emittedTerminalJobIds.delete(job.job_id);
+  persistIdSet(EMITTED_TERMINALS_KEY, emittedTerminalJobIds);
   updateTask(taskId, {
+    completion: job.completion,
+    failed: job.failed,
+    failedItems: undefined,
     status: taskStatusOf(job.state),
     jobState: job.state,
     jobReason: job.error,
@@ -748,6 +799,7 @@ function applyJob(job: JobStatus, unseenNoticeIds: ReadonlySet<string>, scope: T
     multipartModelId: job.result?.multipart_model_id,
     multipartExport: multipartExportOf(job),
     importedDocuments: job.result?.documents,
+    documentsHome: job.result?.documents_home,
     jobId: job.job_id,
     jobKind: job.kind,
     status,

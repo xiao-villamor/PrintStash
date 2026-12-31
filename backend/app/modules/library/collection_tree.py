@@ -411,6 +411,31 @@ def lookup_by_id(
     return lookup(session, user, path)
 
 
+_MAX_PATH_SEGMENTS = 32
+
+
+def _matches_path(needle: str, visible):
+    """Match a path as addresses spell it or by the names a reader sees.
+
+    Only names the reader may see count, so a guess never confirms the name of a
+    collection above the ones shared with them.
+    """
+    segments = [segment.strip() for segment in needle.split("/") if segment.strip()]
+    address = contains_text(col(Collection.path), needle)
+    if not segments or len(segments) > _MAX_PATH_SEGMENTS:
+        return address
+    leaf = aliased(Collection)
+    named = sa_select(col(leaf.id)).where(contains_text(col(leaf.name), segments[-1]))
+    below = leaf
+    for segment in reversed(segments[:-1]):
+        above = aliased(Collection)
+        named = named.join(above, col(above.id) == col(below.parent_id)).where(
+            col(above.id).in_(visible), contains_text(col(above.name), segment)
+        )
+        below = above
+    return or_(address, col(Collection.id).in_(named))
+
+
 def search(
     session: Session,
     user: User,
@@ -422,6 +447,9 @@ def search(
 ) -> CollectionPage:
     """Collections whose name contains *query*, that the caller holds *minimum* on.
 
+    A query with a slash names a path, which tells apart collections that share a
+    name.
+
     For pickers: a destination for an upload needs ``edit``. An empty query
     pages through every such collection by name.
     """
@@ -430,7 +458,11 @@ def search(
     stmt = sa_select(*_columns()).where(col(Collection.id).in_(allowed))
     needle = query.strip()
     if needle:
-        stmt = stmt.where(contains_text(col(Collection.name), needle))
+        stmt = stmt.where(
+            _matches_path(needle, visible)
+            if "/" in needle
+            else contains_text(col(Collection.name), needle)
+        )
     rows, next_cursor = _page(session, stmt, cursor, limit)
     return CollectionPage(
         items=_nodes(session, user, rows, visible), next_cursor=next_cursor

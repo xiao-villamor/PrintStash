@@ -384,7 +384,7 @@ function ModelCardInner({
               <div className="px-3 pt-4 pb-2 flex min-w-0 items-start justify-between gap-2">
                 <h3
                   title={model.name}
-                  className="min-w-0 break-words text-sm font-semibold text-foreground tracking-tight line-clamp-2 leading-snug [&:lang(ja)]:tracking-normal"
+                  className="min-w-0 whitespace-pre-wrap break-words text-sm font-semibold text-foreground tracking-tight line-clamp-2 leading-snug [&:lang(ja)]:tracking-normal"
                 >
                   {displayModelName(model.name)}
                 </h3>
@@ -417,7 +417,7 @@ function ModelCardInner({
           ) : (
             <div className="library-card-content library-card-standard">
               <h3 title={model.name}>
-                <span>{displayModelName(model.name)}</span>
+                <span className="whitespace-pre-wrap">{displayModelName(model.name)}</span>
               </h3>
               {Boolean(model.similarity?.open_candidates) && (
                 <p className="flex items-center gap-1 text-xs text-primary">

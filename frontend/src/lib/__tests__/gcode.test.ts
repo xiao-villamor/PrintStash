@@ -29,6 +29,19 @@ describe("Toolpath geometry", () => {
     );
   });
 
+  it.each([
+    [";LAYER_COUNT:25", 25],
+    ["; total layer number: 25", 25],
+    ["; total layers count = 25", 25],
+    ["; layer_height = 0.2", null],
+  ])("keeps the declared layer count apart from the calculated one: %s", (line, declared) => {
+    const result = parseGcode(
+      [line, "M83", "G1 Z0.2", "G1 X1 E1", "G1 Z0.4", "G1 X2 E1"].join("\n"),
+      TEST_HEIGHT_RAMP,
+    );
+    expect([result.totalLayers, result.declaredLayers]).toEqual([2, declared]);
+  });
+
   it("keeps a layer printed below the bed's zero", () => {
     const result = parseGcode(
       "M83\nG1 Z-0.05\nG1 X10 E1\nG1 Y10 E1\nG1 Z0.15\nG1 X0 E1",

@@ -1,13 +1,14 @@
-"""Recipe-1 lexical terms and field-weighted BM25, independent of a database."""
+"""Recipe-2 lexical terms and field-weighted BM25, independent of a database."""
 
 from __future__ import annotations
 
 import math
 import re
-import unicodedata
 from collections import Counter
 
-TOKENIZER_VERSION = 1
+from printstash_core.search.folding import fold
+
+TOKENIZER_VERSION = 2
 MAX_QUERY_CHARS = 512
 MAX_QUERY_TERMS = 32
 TITLE_WEIGHT = 5.0
@@ -19,12 +20,8 @@ _WORD = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 def terms(text: str) -> tuple[str, ...]:
-    """NFC Unicode words, punctuation-separated, matching simple FTS fixtures."""
-    return tuple(
-        token
-        for token in _WORD.findall(unicodedata.normalize("NFC", text).lower())
-        if len(token) <= 128
-    )
+    """Folded Unicode words, punctuation-separated, matching simple FTS fixtures."""
+    return tuple(token for token in _WORD.findall(fold(text)) if len(token) <= 128)
 
 
 def query_terms(query: str) -> tuple[str, ...]:

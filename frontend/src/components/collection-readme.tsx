@@ -228,11 +228,12 @@ export function CollectionReadme({
         <CollectionEditReview
           busy={saving}
           read={(signal) => getCollectionReadme(collectionId, { signal })}
-          show={(latest) => (
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap font-sans text-sm wrap-anywhere">
-              {latest.readme ?? uiText("None")}
-            </pre>
-          )}
+          text={(latest) => latest.readme ?? ""}
+          draft={draft}
+          onKeepEditing={() => {
+            setConflict(false);
+            textareaRef.current?.focus();
+          }}
           onUseLatest={(latest) => {
             publish(latest);
             setDraft(latest.readme ?? "");

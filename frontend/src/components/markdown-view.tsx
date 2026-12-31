@@ -4,6 +4,10 @@ import ReactMarkdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 
+import { useLocation } from "@tanstack/react-router";
+
+import { rehypeGuideAnchors } from "@/lib/guide-anchors";
+import { Link } from "@/lib/link";
 import { getAssetUrl } from "@/lib/api/request";
 import { useAuthenticatedAssetUrl } from "@/lib/use-authenticated-asset-url";
 
@@ -39,6 +43,12 @@ const components = {
     </a>
   ),
 };
+function GuideLink({ href, children }: { href?: string; children?: React.ReactNode }) {
+  const page = useLocation({ select: ({ pathname, searchStr }) => pathname + searchStr });
+  if (!href?.startsWith("#")) return components.a({ href, children });
+  return <Link href={page + href}>{children}</Link>;
+}
+const guideComponents = { ...components, a: GuideLink };
 const publicComponents = { ...components, img: PublicMarkdownImage };
 
 /** Sanitized markdown renderer wrapped in Tailwind `prose`. The single place
@@ -47,10 +57,12 @@ export function MarkdownView({
   source,
   className,
   publicImages = false,
+  anchors = false,
 }: {
   source: string;
   className?: string;
   publicImages?: boolean;
+  anchors?: boolean;
 }) {
   return (
     <div
@@ -58,8 +70,8 @@ export function MarkdownView({
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeSanitize]}
-        components={publicImages ? publicComponents : components}
+        rehypePlugins={anchors ? [rehypeSanitize, rehypeGuideAnchors] : [rehypeSanitize]}
+        components={publicImages ? publicComponents : anchors ? guideComponents : components}
       >
         {source}
       </ReactMarkdown>

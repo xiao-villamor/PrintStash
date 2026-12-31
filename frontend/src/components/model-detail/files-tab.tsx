@@ -47,7 +47,7 @@ import { SlicerOpenButton } from "@/components/slicer-open-button";
 import { Localized } from "@/components/ui/localized";
 import { EntityTagsDialog } from "@/components/entity-tags-dialog";
 import { Button } from "@/components/ui/button";
-import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { TrashConfirmModal } from "@/components/trash-impact";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { HashValue } from "./file-hashes";
 import { PropertyList, PropertyRow, SoftCard } from "./inspector-section";
@@ -68,6 +68,7 @@ export function FilesTab({
   canEdit,
   onModel,
   onCompare,
+  onReplaceFile,
   fileFacts,
   sourcePlateCount = null,
 }: {
@@ -78,6 +79,7 @@ export function FilesTab({
   canEdit: boolean;
   onModel: (model: ModelRead) => void;
   onCompare?: () => void;
+  onReplaceFile?: () => void;
   /** Extra fact rows for one source file, such as measured geometry. */
   fileFacts?: (file: FileRead) => ReactNode;
   sourcePlateCount?: { fileId: number; count: number } | null;
@@ -224,7 +226,8 @@ export function FilesTab({
             onConfirm={() => void confirmConversion()}
           />
         )}
-        <ConfirmModal
+        <TrashConfirmModal
+          sourceFileIds={deleteTarget ? [deleteTarget.id] : []}
           open={deleteTarget !== null}
           onClose={() => setDeleteTarget(null)}
           onConfirm={confirmTrash}
@@ -401,6 +404,7 @@ export function FilesTab({
                     modelId={modelId}
                     fileId={f.id}
                     canRetry={canEdit}
+                    onReplace={onReplaceFile}
                     showReady
                     plateCount={sourcePlateCount?.fileId === f.id ? sourcePlateCount.count : null}
                     className="space-y-0 bg-muted/40 px-4 py-2.5"

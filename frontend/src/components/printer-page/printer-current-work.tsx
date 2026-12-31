@@ -6,7 +6,14 @@ import { PrinterProgress } from "@/components/printer-progress";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { identifyPrintJob } from "@/features/printers/artifact-identity";
 import { BedLabelButton } from "@/features/printers/bed";
-import { finishPhotoOf, PrintPhoto, PrintReviewControl } from "@/features/printers/outcomes";
+import {
+  finishPhotoOf,
+  OUTCOME_LABELS,
+  overruledReport,
+  PrintPhoto,
+  PrintReviewControl,
+  shownOutcome,
+} from "@/features/printers/outcomes";
 import type { printerControlAvailability } from "@/features/printers/controls";
 import {
   finishTime,
@@ -26,7 +33,13 @@ import { knownUiText, uiMessage, uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { PrinterRead, PrinterSnapshot, PrintJobRead } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
-import { connectionLabel, type PrinterTelemetry } from "./use-printer-telemetry";
+import { LastReading } from "./printer-heading";
+import {
+  connectionLabel,
+  lastReadingAt,
+  useCurrentReading,
+  type PrinterTelemetry,
+} from "./use-printer-telemetry";
 import type { PrinterTabs } from "./use-printer-tabs";
 import type { PrinterWork } from "./use-printer-work";
 
@@ -255,11 +268,13 @@ function StartHold({ printer, unreleased }: { printer: PrinterRead; unreleased: 
 }
 
 function LastJob({ job, title }: { job: PrintJobRead; title: string }) {
+  const reported = overruledReport(job);
   return (
     <>
       <p className="break-words text-xs text-muted-foreground">
-        {uiText("Last job")} · {title} · {knownUiText(job.state)}
+        {uiText("Last job")} · {title} · {uiText(OUTCOME_LABELS[shownOutcome(job)])}
       </p>
+      {reported && <p className="text-xs text-muted-foreground">{reported}</p>}
       {job.state === "failed" && job.error && (
         <p className="text-xs text-muted-foreground wrap-anywhere">{printErrorText(job.error)}</p>
       )}
@@ -292,6 +307,8 @@ export function PrinterCurrentWork({
 }) {
   const { access, capabilities, provider } = printer;
   const bambu = provider === "bambu_lan";
+  const current = useCurrentReading(telemetry);
+  const readAt = lastReadingAt(printer, telemetry);
   const progress = printedPercent(telemetry.snapshot);
   const finished = !bambu && !activeState ? last : undefined;
   const lastTitle = finished && identifyPrintJob(finished, inventory).title;
@@ -311,7 +328,8 @@ export function PrinterCurrentWork({
         <h2>{uiText("Current job")}</h2>
         <span className="first-letter:uppercase">
           {activeState && knownUiText(activeState)}
-          {availability.readyIdle && !unreleased && uiText("Ready")}
+          {availability.readyIdle && !unreleased && current && uiText("Ready")}
+          {telemetry.live && !current && readAt && <LastReading at={readAt} />}
           {!activeState && !telemetry.live && connectionLabel(printer, telemetry.state)}
         </span>
       </div>

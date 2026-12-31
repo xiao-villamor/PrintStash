@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LibraryFindBar } from "@/components/library-find-bar";
 import { modalOverlayOpen } from "@/lib/keyboard-commands";
-import type { ModelListItem } from "@/types";
 import type { LibrarySurface } from "./use-library-surface";
+import { libraryItemKey, type LibraryItem } from "./library-item-key";
 import { findLibraryCard } from "./use-library-tree-reveal";
 
 /**
- * Find within the loaded Models, opened with the browser's own shortcut.
+ * Find within the loaded Models and multipart sets, opened with the browser's own shortcut.
  *
  * The list is virtual, so a match far down is first scrolled into existence and
  * then located. The ring goes on the rounded card, not on the grid cell around
@@ -14,11 +14,11 @@ import { findLibraryCard } from "./use-library-tree-reveal";
  * collection itself: ringing the whole collection helps nobody.
  */
 export function LibraryFind({
-  models,
+  items,
   available,
   surface: { content, renderers },
 }: {
-  models: ModelListItem[];
+  items: LibraryItem[];
   available: boolean;
   surface: LibrarySurface;
 }) {
@@ -27,15 +27,15 @@ export function LibraryFind({
   const frame = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const reveal = useCallback(
-    (id: number | null) => {
+    (key: string | null) => {
       cancelAnimationFrame(frame.current);
       highlight.current?.classList.remove("library-find-current");
       highlight.current = null;
-      if (id === null) return;
-      const key = `/models/${id}`;
+      if (key === null) return;
+      const target = key;
       let attempts = 0;
       function locate() {
-        const { card } = findLibraryCard(content.current, key);
+        const { card } = findLibraryCard(content.current, target);
         if (card) {
           card.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
           const ringed = card.matches(".library-model-card")
@@ -47,7 +47,7 @@ export function LibraryFind({
         }
         attempts += 1;
         if (attempts > 60) return;
-        renderers.current.get("models")?.reveal(key);
+        renderers.current.get("models")?.reveal(target);
         frame.current = requestAnimationFrame(locate);
       }
       locate();
@@ -80,10 +80,14 @@ export function LibraryFind({
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, []);
+  const findable = useMemo(
+    () => items.map((item) => ({ key: libraryItemKey(item), name: item.value.name })),
+    [items],
+  );
   if (!open || !available) return null;
   return (
     <LibraryFindBar
-      models={models}
+      items={findable}
       onReveal={reveal}
       onClose={() => {
         setOpen(false);

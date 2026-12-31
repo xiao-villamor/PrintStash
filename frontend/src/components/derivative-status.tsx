@@ -12,7 +12,7 @@
  * shown as pending rather than hidden.
  */
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { listDerivatives, retryDerivative } from "@/lib/api";
@@ -21,6 +21,7 @@ import {
   derivativeFailureMessage,
   type DerivativeFailureCause,
 } from "@/lib/derivative-failures";
+import { derivativeKindLabel } from "@/lib/derivative-kind-label";
 import { followModel } from "@/lib/events";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
@@ -38,31 +39,6 @@ const DERIVATIVE_API: DerivativeStatusApi = { list: listDerivatives, retry: retr
 
 const IN_PROGRESS: ReadonlySet<DerivativeState> = new Set(["pending", "queued", "running"]);
 
-function kindLabel(kind: string): string {
-  switch (kind) {
-    case "thumbnail":
-      return uiText("Preview");
-    case "metadata":
-      return uiText("Metadata");
-    case "viewer_stl":
-      return uiText("3D preview");
-    case "viewer_mesh":
-      return uiText("Compact 3D mesh");
-    case "canonical_3mf":
-      return uiText("Compact 3MF");
-    case "project_conversion":
-      return uiText("Slicer conversion");
-    case "project_profile":
-      return uiText("3MF project settings");
-    case "plates":
-      return uiText("Plates");
-    case "toolpath":
-      return uiText("Toolpath");
-    default:
-      return kind;
-  }
-}
-
 export function DerivativeStatus({
   modelId,
   fileId,
@@ -71,6 +47,7 @@ export function DerivativeStatus({
   showReady = false,
   plateCount = null,
   className,
+  onReplace,
   api = DERIVATIVE_API,
 }: {
   modelId: number;
@@ -82,6 +59,7 @@ export function DerivativeStatus({
   /** Plates detected in the file, when the page already knows them. */
   plateCount?: number | null;
   className?: string;
+  onReplace?: () => void;
   api?: DerivativeStatusApi;
 }) {
   const locale = useUiLocale();
@@ -174,7 +152,7 @@ export function DerivativeStatus({
         <li role="status" className="flex items-center gap-1.5 text-xs text-on-surface-variant">
           <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
           {uiText("Preparing {kinds}…", {
-            kinds: kindList.format(preparing.map((item) => kindLabel(item.kind))),
+            kinds: kindList.format(preparing.map((item) => derivativeKindLabel(item.kind))),
           })}
         </li>
       )}
@@ -184,7 +162,7 @@ export function DerivativeStatus({
           <div className="min-w-0 flex-1 space-y-1 break-words">
             <p className="font-medium text-on-surface">
               {uiText("{kinds} failed", {
-                kinds: kindList.format(items.map((item) => kindLabel(item.kind))),
+                kinds: kindList.format(items.map((item) => derivativeKindLabel(item.kind))),
               })}
             </p>
             <p className="text-xs leading-relaxed text-on-surface-variant">
@@ -203,10 +181,16 @@ export function DerivativeStatus({
                       loading={retrying === item.kind}
                       onClick={() => void retry(item.kind)}
                     >
-                      {uiText("Retry {kind}", { kind: kindLabel(item.kind) })}
+                      {uiText("Retry {kind}", { kind: derivativeKindLabel(item.kind) })}
                     </Button>
                   ))}
               </div>
+            )}
+            {onReplace && cause === "file" && (
+              <Button size="sm" variant="outline" onClick={onReplace}>
+                <Upload className="h-4 w-4" aria-hidden />
+                {uiText("derivatives.replaceFile")}
+              </Button>
             )}
           </div>
         </li>

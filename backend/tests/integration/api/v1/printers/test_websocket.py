@@ -10,13 +10,17 @@ its place all have to fail closed.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 from starlette.websockets import WebSocketDisconnect
 
 from app.api import live_access
+from app.core.time import utcnow
 from tests.factories import build_printer
+from tests.factories.printers import record_observation
 
 
 class TestPrinterWebSocketAuth:
@@ -98,6 +102,30 @@ class TestPrinterWebSocketLife:
             frames = [socket.receive_json() for _ in range(2)]
 
         assert frames == [{"type": "alive", "printer_id": printer.id}] * 2
+
+    def test_dates_the_saved_snapshot_by_when_the_printer_said_it(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+    ):
+        printer = build_printer(
+            db_session, name="Paused link", moonraker_url="http://printer.local"
+        )
+        record_observation(
+            db_session,
+            printer,
+            {"print_stats": {"state": "standby"}},
+            received=utcnow() - timedelta(seconds=90),
+        )
+
+        with client.websocket_connect(
+            f"/api/v1/printers/{printer.id}/ws", headers=auth_headers
+        ) as socket:
+            frame = socket.receive_json()
+
+        assert frame["type"] == "snapshot"
+        assert 90 <= frame["age_s"] < 120
 
 
 class TestWsTicket:

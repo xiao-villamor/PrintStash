@@ -335,6 +335,7 @@ export function aPrintJob(override?: Partial<PrintJobRead>): PrintJobRead {
     model_name: null,
     remote_filename: "bracket.gcode",
     state: "queued",
+    is_print: !["queued", "uploading"].includes(override?.state ?? "queued"),
     progress: 0,
     source: "vault",
     external_display_name: null,
@@ -755,6 +756,7 @@ export function aBuildPart(
     queueable: true,
     choices: [{ choice_id: 1, model_id: 1, name: "Leg", available: true }],
     attempts: [],
+    plan: null,
     ...override,
   };
 }
@@ -792,6 +794,7 @@ export function aMultipartModel(
     collection_id: null,
     collection_label: null,
     part_count: 1,
+    available_part_count: 1,
     model_count: 1,
     guide_count: 0,
     cover_model_id: null,
@@ -1018,6 +1021,8 @@ export function aWorkOverview(override?: Partial<WorkOverview>): WorkOverview {
     ],
     failed_jobs: [],
     failed_derivatives: 0,
+    failed_files: 0,
+    failed_file_details: [],
     ...override,
   };
 }

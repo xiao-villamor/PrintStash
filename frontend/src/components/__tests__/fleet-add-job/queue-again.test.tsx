@@ -88,6 +88,7 @@ function setup(
     auth,
     routes: {
       "GET /api/v1/models/13": json(model),
+      "GET /api/v1/fleet/failed-destination": json(null),
       "GET /api/v1/printers/8/material-state": json(noSlots),
       "POST /api/v1/fleet/compatibility": json(compatibility),
       "POST /api/v1/fleet/queue": json(aPrintJob({ ...completed, id: 11, state: "queued" })),
@@ -160,6 +161,30 @@ describe("Queue again", () => {
   ] as const)("offers the action for a %s", async (_label, job) => {
     setup(job);
     await waitFor(() => expect(screen.getByRole("button", { name: "Queue again" })).toBeEnabled());
+  });
+
+  it("dates the state it reads again on opening", async () => {
+    const before: PrinterRead = { ...printer, status: "printing" };
+    const app = setup(
+      completed,
+      {
+        "GET /api/v1/printers/8": json({
+          ...printer,
+          status: "ready",
+          last_seen_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+        }),
+      },
+      before,
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Queue again" })).toBeEnabled());
+    expect(app.requests().some(({ url }) => url.endsWith("/api/v1/printers/8"))).toBe(false);
+
+    await userEvent.click(screen.getByRole("button", { name: "Queue again" }));
+
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText("ready")).toBeVisible();
+    expect(dialog.queryByText("printing")).not.toBeInTheDocument();
+    expect(dialog.getByText("Last reading 5m ago")).toBeVisible();
   });
 
   it("omits the action for a view-only printer grant", () => {
@@ -369,6 +394,7 @@ describe("Queue again with spools", () => {
         seed: [[queryKeys.model(model.id), model]],
         routes: spoolRoutes({
           "GET /api/v1/models/13": json(model),
+          "GET /api/v1/fleet/failed-destination": json(null),
           "POST /api/v1/fleet/queue": json(aPrintJob({ ...completed, id: 11, state: "queued" })),
           "POST /api/v1/spoolman/reservations/preview": json({
             state: "shortage",

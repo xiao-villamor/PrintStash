@@ -1,4 +1,4 @@
-import type { CollectionRead, LibraryViewMode, ModelSort } from "@/types";
+import type { CollectionRead, LibraryScopeChoice, LibraryViewMode, ModelSort } from "@/types";
 
 export type { LibraryViewMode } from "@/types";
 
@@ -20,6 +20,19 @@ const LIBRARY_VIEWS: readonly LibraryViewMode[] = ["all", "grouped", "multipart"
 /** Retired and unrecognized views show Everything. */
 export function libraryViewMode(requested: string | null): LibraryViewMode {
   return LIBRARY_VIEWS.find((view) => view === requested) ?? "all";
+}
+
+export function collectionIdentity(params: URLSearchParams): number | null {
+  const raw = params.get("cid");
+  if (!params.get("c") || raw === null || !/^[1-9]\d*$/.test(raw)) return null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+/** Whether a folder lists its own items or its whole subtree. Null lets the folder decide. */
+export function libraryScope(params: URLSearchParams): LibraryScopeChoice | null {
+  const scope = params.get("scope");
+  return scope === "here" || scope === "all" ? scope : null;
 }
 
 interface LibraryPreferences {

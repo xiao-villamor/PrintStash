@@ -66,6 +66,7 @@ Cura shows its own text for a refused key instead of the reason PrintStash gives
 - **No match, or several objects on the plate:** it becomes a Model of its own.
 - **Several Models hold that source file:** it becomes a Model of its own, and its Revision says why. Nothing is guessed.
 - **The same file again:** it is not stored twice.
+- **The same file in Trash:** it becomes a Model of its own and nothing is restored.
 
 The slicer's folder field (**Path** in the upload dialog) names a Collection you can
 edit, for example `Functional/Brackets`. Members must name one unless the source

@@ -45,11 +45,9 @@ from app.db.models import (
     File,
     FileRevisionStatus,
     FileType,
-    InboxItemResult,
     LibrarySourceKind,
     Metadata,
     Model,
-    ModelTagLink,
     OwnedStorageObject,
     StorageObjectState,
     User,
@@ -57,17 +55,22 @@ from app.db.models import (
 from app.db.projections import content_changed
 from app.db.scopes import live
 from app.db.session import SessionFactory, get_session_factory
+from app.db.stored_ids import stored_id
 from app.db.text_bounds import column_length, fits
 from app.db.volume_metadata import apply_volume
 from app.modules.identity import rbac
+from app.modules.ingestion import known_files
 from app.modules.ingestion.commit_outcome import (
     CommitOutcome,
     resumed_outcome,
     settle_committed,
 )
+from app.modules.ingestion.model_taxonomy import apply_taxonomy, resolved_once
 from app.modules.ingestion.profile_names import profile_model_name
+from app.modules.ingestion.reused_files import reuse_file
+from app.modules.ingestion.source_identity import source_identity
 from app.modules.ingestion.unused_models import withdrawn_on_failure
-from app.modules.library import design_versions, taxonomy
+from app.modules.library import design_versions
 from app.modules.library.design_versions import SourceDesign
 from app.modules.library.restore_destination import restore_destination
 from app.modules.library.volume_metadata import incoming_volume
@@ -331,58 +334,6 @@ def _available_vault_key(backend, *, slug: str, version: int, filename: str) -> 
     return backend.blob_key("_objects", 0, f"{uuid.uuid4().hex}{suffix}")
 
 
-def _resolved_once(session: Session, path: str) -> Callable[[], Collection | None]:
-    """Resolve ``path`` on first use only: creating a Model and attaching its
-    taxonomy both ask for the same Collection in one commit."""
-    resolved: list[Collection | None] = []
-
-    def resolve() -> Collection | None:
-        if not resolved:
-            resolved.append(taxonomy.resolve_or_create_collection(session, path))
-        return resolved[0]
-
-    return resolve
-
-
-def _apply_taxonomy(
-    session: Session,
-    model: Model,
-    collection: Callable[[], Collection | None] | None,
-    tags_raw: Optional[str],
-    *,
-    overwrite_collection: bool = False,
-) -> None:
-    """Resolve & attach collection + tags. Idempotent.
-
-    ``collection`` resolves the requested Collection; a Model that is already
-    there is neither rewritten nor re-announced.
-    """
-    if collection is not None:
-        cat = collection()
-        if cat is not None and model.collection_id != cat.id:
-            if overwrite_collection or model.collection_id is None:
-                model.collection_id = cat.id
-                session.add(model)
-                content_changed(session, "model", [model.id])
-                session.commit()
-
-    tag_names = taxonomy.parse_tag_input(tags_raw)
-    if tag_names:
-        new_tags = taxonomy.resolve_or_create_tags(session, tag_names)
-        existing_ids = {
-            row.tag_id
-            for row in session.exec(
-                select(ModelTagLink).where(ModelTagLink.model_id == model.id)
-            ).all()
-        }
-        for tag in new_tags:
-            if tag.id not in existing_ids:
-                session.add(ModelTagLink(model_id=model.id, tag_id=tag.id))
-        session.add(model)
-        content_changed(session, "model", [model.id])
-        session.commit()
-
-
 def resolve_or_create_model(
     session: Session,
     *,
@@ -546,6 +497,7 @@ class ArtifactCommand:
     staged_origin: StagedRemoteObject | None = None
     batch_commit: BatchCommitReference | None = None
     on_reserved: Callable[[], None] | None = None
+    distinct_within: known_files.DistinctWithin | None = None
 
 
 @dataclass(frozen=True)
@@ -742,6 +694,19 @@ def _publish(
     return _Published(publication.receipt.size, None, publication.receipt, publication)
 
 
+def _refuse_present_bytes(
+    session: Session, command: ArtifactCommand, model_id: int, design_version_id: int
+) -> None:
+    if command.distinct_within is not None:
+        known_files.refuse_present_bytes(
+            session,
+            model_id=model_id,
+            design_version_id=design_version_id,
+            sha256=command.blob_hash,
+            within=command.distinct_within,
+        )
+
+
 def _record(
     session: Session,
     command: ArtifactCommand,
@@ -766,6 +731,7 @@ def _record(
         session, model_id, command.design, command.file_type
     )
     assert design_version.id is not None
+    _refuse_present_bytes(session, command, model_id, design_version.id)
     if command.file_type == FileType.GCODE:
         recommended_rows = session.exec(
             select(File).where(
@@ -1172,6 +1138,8 @@ class StagedArtifact:
     received_sha256: str | None = None
     on_reserved: Callable[[], None] | None = None
     design_version_id: int | None = None
+    confirmation: known_files.Confirmation | None = None
+    trashed_match: known_files.TrashedMatch = known_files.TrashedMatch.REFUSE
 
 
 Report = Callable[..., None]
@@ -1179,52 +1147,6 @@ Report = Callable[..., None]
 
 def _no_report(**_fields: Any) -> None:
     return None
-
-
-def _model_identity(
-    session: Session,
-    artifact: StagedArtifact,
-    blob_hash: str,
-    context: ProvenanceContext | None,
-) -> tuple[str, str]:
-    """Keep the first committed mesh as the Model identity for this ZIP.
-
-    Inbox acknowledges each member before committing the next one. Its receipts
-    survive retries and are scoped to one selection, unlike a publication URL
-    which can cover several independent archives. Each File keeps its own hash.
-    """
-    if artifact.file_type == FileType.GCODE and artifact.source_hash:
-        return artifact.source_hash.lower(), artifact.model_name
-    if (
-        artifact.file_type != FileType.STL
-        or context is None
-        or context.manifest.source.provider != "printables"
-        or context.container_entry_path is None
-        or context.inbox_item_id is None
-        or context.source_selection_id is None
-    ):
-        return blob_hash, artifact.model_name
-    first = session.exec(
-        select(Model.hash)
-        .select_from(InboxItemResult)
-        .join(File, col(File.id) == col(InboxItemResult.file_id))
-        .join(Model, col(Model.id) == col(File.model_id))
-        .where(
-            InboxItemResult.inbox_item_id == context.inbox_item_id,
-            InboxItemResult.source_selection_id == context.source_selection_id,
-            InboxItemResult.model_id == File.model_id,
-            File.file_type == FileType.STL,
-            live(File),
-            live(Model),
-        )
-        .order_by(col(InboxItemResult.id))
-        .limit(1)
-    ).first()
-    title = context.manifest.source.fields.get("title")
-    name = title.value.strip() if title else ""
-    if not name or not fits(Model.name, name):
-        name = artifact.model_name
-    return first or blob_hash, name
 
 
 def commit_staged_artifact(
@@ -1260,6 +1182,8 @@ def commit_staged_artifact(
                 recovery.commit()
             return resumed_outcome(committed)
 
+    if artifact.staged_path.stat().st_size == 0:
+        raise OperationError("empty_file")
     if artifact.received_sha256 is not None:
         # Hashed as the bytes arrived, and proven to be the same file since.
         blob_hash = artifact.received_sha256
@@ -1311,29 +1235,83 @@ def commit_staged_artifact(
             raise RuntimeError("captured_artifact_trashed")
 
     report(stage="ingesting", label="persisting", step=2, total_steps=2, progress=50)
-    with session_factory.scoped_session() as session:
-        actor = session.get(User, actor_user_id) if actor_user_id is not None else None
-        collection = (
-            None
-            if not artifact.collection
-            else _resolved_once(session, artifact.collection)
+    with (
+        known_files.digest_lock(blob_hash),
+        session_factory.scoped_session() as session,
+    ):
+        return _place_artifact(
+            session,
+            artifact,
+            blob_hash,
+            ingestion_key=ingestion_key,
+            actor=session.get(User, actor_user_id)
+            if actor_user_id is not None
+            else None,
+            session_factory=session_factory,
+            provenance_context=provenance_context,
+            batch_commit=batch_commit,
         )
-        dedup_hash, model_name = _model_identity(
-            session, artifact, blob_hash, provenance_context
+
+
+def _place_artifact(
+    session: Session,
+    artifact: StagedArtifact,
+    blob_hash: str,
+    *,
+    ingestion_key: str,
+    actor: User | None,
+    session_factory: SessionFactory,
+    provenance_context: ProvenanceContext | None,
+    batch_commit: BatchCommitReference | None,
+) -> CommitOutcome:
+    """Commit the bytes where ``known_files`` says they belong."""
+    source_hash, model_name = source_identity(session, artifact, provenance_context)
+    placement = (
+        known_files.place(
+            session,
+            actor,
+            sha256=blob_hash,
+            ingestion_key=ingestion_key,
+            confirmation=artifact.confirmation,
+            trashed=artifact.trashed_match,
         )
-        model_name = (
-            profile_model_name(session, provenance_context, collection) or model_name
+        if source_hash is None
+        else known_files.place_beside_source(
+            session,
+            actor,
+            source_sha256=source_hash,
+            ingestion_key=ingestion_key,
+            trashed=artifact.trashed_match,
         )
+    )
+    if isinstance(placement, known_files.ReuseFile):
+        return reuse_file(
+            session,
+            artifact,
+            placement,
+            provenance_context=provenance_context,
+            batch_commit=batch_commit,
+        )
+    collection = (
+        None if not artifact.collection else resolved_once(session, artifact.collection)
+    )
+    design_version_id = artifact.design_version_id
+    if isinstance(placement, known_files.JoinModel):
+        model, created, dedup_hash = placement.model, False, placement.identity
+        design_version_id = design_version_id or placement.design_version_id
+    else:
+        dedup_hash = placement.identity
         model, created = resolve_or_create_model(
             session,
             dedup_hash=dedup_hash,
-            model_name=model_name,
+            model_name=profile_model_name(session, provenance_context, collection)
+            or model_name,
             source_url=artifact.source_url,
             actor=actor,
             collection=collection,
         )
-        assert model.id is not None
-        model_id = model.id
+    model_id = stored_id(model)
+    try:
         with (
             withdrawn_on_failure(
                 session, session_factory, model, keep_on=ArtifactCommitUncertain
@@ -1341,7 +1319,7 @@ def commit_staged_artifact(
             if created
             else nullcontext()
         ):
-            _apply_taxonomy(session, model, collection, artifact.tags)
+            apply_taxonomy(session, model, collection, artifact.tags)
             dest = resolve_write_target(
                 session,
                 model=model,
@@ -1359,8 +1337,8 @@ def commit_staged_artifact(
                     file_type=artifact.file_type,
                     blob_hash=blob_hash,
                     design=SourceDesign(dedup_hash)
-                    if artifact.design_version_id is None
-                    else design_versions.ExistingDesign(artifact.design_version_id),
+                    if design_version_id is None
+                    else design_versions.ExistingDesign(design_version_id),
                     destination=dest,
                     revision=Revision(
                         label=artifact.revision_label,
@@ -1383,11 +1361,23 @@ def commit_staged_artifact(
                     staged_origin=artifact.staged_origin,
                     batch_commit=batch_commit,
                     on_reserved=artifact.on_reserved,
+                    distinct_within=None
+                    if provenance_context is not None and source_hash is not None
+                    else known_files.DistinctWithin.DESIGN_VERSION,
                 ),
                 session_factory=session_factory,
             )
-        assert file_row.id is not None
-        file_id = file_row.id
+    except known_files.BytesAlreadyPresent as exc:
+        return reuse_file(
+            session,
+            artifact,
+            known_files.ReuseFile(
+                session.get_one(Model, exc.model_id), session.get_one(File, exc.file_id)
+            ),
+            provenance_context=provenance_context,
+            batch_commit=batch_commit,
+        )
+    file_id = stored_id(file_row)
     _fault_injection_checkpoint("after_commit", ingestion_key)
     verify_durable_artifact(session_factory, model_id=model_id, file_id=file_id)
     return CommitOutcome(
@@ -1544,6 +1534,7 @@ def add_gcode_revision_to_model(
             ),
             staged_origin=staged_origin,
             ingestion_key=ingestion_key,
+            distinct_within=known_files.DistinctWithin.DESIGN_VERSION,
         ),
     )
     assert file_row.id is not None
