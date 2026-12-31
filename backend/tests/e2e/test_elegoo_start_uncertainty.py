@@ -37,7 +37,6 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import (
     build_provider_registry,
@@ -53,6 +52,7 @@ from tests.fakes.mock_centauri import (
     start_cc1_server,
 )
 from tests.fakes.print_sim import PrintSim
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 CARBON = "elegoo_centauri_carbon"
@@ -107,7 +107,7 @@ class Centauri:
     async def watch(self, done: Callable[[], bool]) -> None:
         """Run the shipped hub worker until it has stored what ``done`` reads."""
         stop = asyncio.Event()
-        hub = PrinterHub(provider_builder=self._provider)
+        hub = build_hub(provider_builder=self._provider)
         worker = asyncio.create_task(hub._run_printer(self.printer_id, stop))
         try:
             async with asyncio.timeout(10):

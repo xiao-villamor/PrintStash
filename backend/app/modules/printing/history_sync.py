@@ -54,7 +54,7 @@ from app.db.models import (
 from app.db.models.production_attempts import TERMINAL, ProductionAttempt
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.scopes import live
-from app.db.session import get_session_factory
+from app.db.session import SessionFactory, get_session_factory
 from app.db.transactions import begin_write
 from app.modules.printing import job_import, needs_you
 from app.modules.printing.dispatch_wake import wake_dispatch_after_commit
@@ -117,9 +117,9 @@ def _answered(sync: PrinterHistorySync) -> bool:
     return sync.synced_at is not None or sync.cursor is not None
 
 
-def request_for(printer_id: int) -> None:
+def request_for(factory: SessionFactory, printer_id: int) -> None:
     """Request a sync in its own transaction (the hub's reconnect path)."""
-    with get_session_factory().scoped_session() as session:
+    with factory.scoped_session() as session:
         printer = session.get(Printer, printer_id)
         if printer is None or printer.deleted_at is not None:
             return

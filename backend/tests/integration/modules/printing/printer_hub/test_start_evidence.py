@@ -41,6 +41,7 @@ from tests.factories import (
     build_printer,
     build_user,
 )
+from tests.fakes.printer_hub import build_hub
 
 FILE = "cube.gcode"
 LENGTH = timedelta(minutes=40)
@@ -64,7 +65,7 @@ class Machine:
 
     printer_id: int
     clock: timedelta
-    hub: PrinterHub = field(default_factory=PrinterHub)
+    hub: PrinterHub = field(default_factory=build_hub)
     runs: dict[str, datetime] = field(default_factory=dict)
 
     def start(self, run_id: str, at: datetime) -> None:
@@ -108,7 +109,7 @@ class Machine:
             job_import.import_runs(session, printer_id=self.printer_id, runs=runs)
 
     def restart_server(self) -> None:
-        self.hub = PrinterHub()
+        self.hub = build_hub()
 
 
 def _epoch(moment: datetime) -> float:
@@ -622,7 +623,7 @@ class TestEveryProvider:
 
     @staticmethod
     def _report(printer: Printer, state: str, identity: dict[str, object]) -> None:
-        PrinterHub()._sync_active_job_db(
+        build_hub()._sync_active_job_db(
             printer.id,
             state,
             FILE,

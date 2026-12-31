@@ -67,6 +67,7 @@ from app.modules.printing import (
 )
 from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_provider import MoonrakerProvider
+from app.runtime.realtime import InProcessBus
 from app.schemas.production_costing import JobCostRates
 from tests._statements import StatementLog
 from tests.containers import fresh_postgres_database
@@ -77,6 +78,7 @@ from tests.factories import (
     build_printer,
     build_user,
 )
+from tests.fakes.printer_hub import build_hub
 from tests.integration.modules.printing._hub_sessions import run_session
 
 REMOTE = "cube.gcode"
@@ -353,7 +355,7 @@ def _finish(
     frames: list[dict[str, Any]] | None = None,
 ) -> float:
     async def run() -> None:
-        hub = PrinterHub(
+        hub = build_hub(
             provider_builder=lambda printer: _Moonraker(
                 printer.moonraker_url, before_finish, frames
             ),
@@ -377,7 +379,8 @@ def _drive_usage(
 ) -> None:
     async def run() -> None:
         hub = PrinterHub(
-            session_factory=factory,
+            InProcessBus(),
+            session_factory=factory if factory is not None else get_session_factory(),
             provider_builder=lambda printer: _Moonraker(
                 printer.moonraker_url, frames=frames
             ),
@@ -393,7 +396,7 @@ class TestSpoolConsumption:
         self, usage_db: None, db_session: Session, terminal: str
     ) -> None:
         printer_id, job_id = _record_dispatch(db_session, NATIVE, 1)
-        hub = PrinterHub()
+        hub = build_hub()
         hub._sync_active_job_db(
             printer_id, "printing", REMOTE, 0.1, _frame("printing")["print_stats"]
         )
@@ -695,6 +698,7 @@ class TestSpoolConsumption:
         async def run() -> None:
             barrier = asyncio.Barrier(2)
             hub = PrinterHub(
+                InProcessBus(),
                 session_factory=concurrent_usage_db,
                 provider_builder=lambda printer: _Moonraker(
                     printer.moonraker_url,
@@ -1146,7 +1150,7 @@ class TestSpoolConsumption:
         monkeypatch.setattr(spool_consumption, "stage_completion", fail_after_staging)
 
         async def run() -> None:
-            hub = PrinterHub(
+            hub = build_hub(
                 provider_builder=lambda printer: _Moonraker(printer.moonraker_url)
             )
             await run_session(hub, printer_id)
@@ -1247,7 +1251,7 @@ class TestSpoolConsumption:
         final["print_stats"]["filament_used"] = sample
 
         async def run() -> None:
-            hub = PrinterHub(
+            hub = build_hub(
                 provider_builder=lambda printer: _Moonraker(
                     printer.moonraker_url,
                     frames=[_frame("printing"), final],
@@ -1352,7 +1356,7 @@ class TestSpoolConsumption:
                 session.commit()
 
         async def run() -> None:
-            hub = PrinterHub(
+            hub = build_hub(
                 provider_builder=lambda printer: _Moonraker(
                     printer.moonraker_url,
                     before_finish=purge_during_print,
@@ -1380,7 +1384,7 @@ class TestSpoolConsumption:
                 stop_event.set()
 
         async def run() -> None:
-            hub = PrinterHub(
+            hub = build_hub(
                 provider_builder=lambda printer: AlreadyPrinting(printer.moonraker_url)
             )
             await run_session(hub, printer_id)
@@ -1419,7 +1423,7 @@ class TestSpoolConsumption:
                     stop_event.set()
 
         async def run() -> None:
-            hub = PrinterHub(
+            hub = build_hub(
                 provider_builder=lambda printer: DisconnectingProvider(
                     printer.moonraker_url
                 ),
@@ -1933,7 +1937,7 @@ class TestSpoolConsumption:
                 stop_event.set()
 
         async def run() -> None:
-            hub = PrinterHub(
+            hub = build_hub(
                 provider_builder=lambda printer: StatusWithoutHistory(
                     printer.moonraker_url
                 )
@@ -2101,7 +2105,7 @@ class TestSpoolConsumption:
 
         async def run() -> None:
             provider = ReconnectWithoutHistory(f"http://{NON_NATIVE}")
-            hub = PrinterHub(provider_builder=lambda printer: provider)
+            hub = build_hub(provider_builder=lambda printer: provider)
             await run_session(hub, printer_id, connections=2)
 
         asyncio.run(run())
@@ -2197,7 +2201,7 @@ class TestSpoolConsumption:
                 stop_event.set()
 
         async def run() -> None:
-            hub = PrinterHub(
+            hub = build_hub(
                 provider_builder=lambda printer: TerminalBootstrap(
                     printer.moonraker_url
                 )
@@ -2412,7 +2416,7 @@ class TestSpoolConsumption:
                 if state:
                     observed.append(state)
 
-            hub = PrinterHub(
+            hub = build_hub(
                 provider_builder=lambda printer: DelayedProbe(printer.moonraker_url)
             )
             await hub.attach(printer_id, observe)

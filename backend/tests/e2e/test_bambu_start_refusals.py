@@ -9,13 +9,13 @@ import pytest
 
 from app.api.v1 import printers
 from app.db.models import PrinterProvider, PrinterStatus
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import BambuLanProvider
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import a_gcode_artifact, build_printer
 from tests.fakes.mock_bambu import FakeFtpTls, FakePanel, make_mqtt_factory
 from tests.fakes.print_sim import PrintSim
+from tests.fakes.printer_hub import build_hub
 
 QUEUE = "/api/v1/fleet/queue"
 SIGNED_COMMANDS_ONLY = "20000000"
@@ -112,7 +112,7 @@ class TestQueue:
         await api.post(QUEUE, json=body, headers=superuser_headers)
         await dispatch_next(lambda _: refusing)
 
-        await PrinterHub()._handle_status(
+        await build_hub()._handle_status(
             printer.id,
             refusing._normalize_status(
                 {

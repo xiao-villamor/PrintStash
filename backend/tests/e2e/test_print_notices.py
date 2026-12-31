@@ -12,7 +12,6 @@ import pytest
 from sqlmodel import Session
 
 from app.db.models import Printer, PrinterStatus
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import dispatch_next
 from app.modules.printing.printer_provider import (
     build_provider_registry,
@@ -22,6 +21,7 @@ from app.modules.storage.storage_backend.runtime import get_backend
 from tests.e2e._jobs import settle
 from tests.factories import build_file, build_model, build_printer
 from tests.fakes.mock_printer import create_app
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 NOTIFICATIONS = "/api/v1/notifications"
@@ -47,7 +47,7 @@ async def _hear(session: Session, printer: Printer) -> None:
     session.expire_all()
     client = get_provider_client(printer, registry=build_provider_registry())
     report = await client.query_status()
-    await PrinterHub()._handle_status(printer.id, report["result"]["status"])
+    await build_hub()._handle_status(printer.id, report["result"]["status"])
 
 
 @pytest.mark.asyncio

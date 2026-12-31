@@ -21,6 +21,7 @@ from app.modules.printing.printer_provider import (
 )
 from tests.factories import build_printer
 from tests.fakes.mock_printer import MockState, create_app
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import RunningServer, start_server
 
 _SlotRows = list[dict[str, Any]]
@@ -40,7 +41,7 @@ def device(
 
 @asynccontextmanager
 async def _watching(printer: Printer) -> AsyncGenerator[None]:
-    hub = PrinterHub(
+    hub = build_hub(
         provider_builder=partial(
             get_provider_client, registry=build_provider_registry()
         )

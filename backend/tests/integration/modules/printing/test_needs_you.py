@@ -39,6 +39,7 @@ from app.db.models import (
     ScheduleHoldReason,
     StartMode,
 )
+from app.db.session import get_session_factory
 from app.db.stored_ids import stored_id
 from app.modules.administration.runtime_config import set_notifications_enabled
 from app.modules.printing import (
@@ -589,7 +590,7 @@ class TestReleaseBed:
                 return HistoryPage(tuple(after[:limit]), complete=len(after) <= limit)
 
         for _ in range(2):
-            history_wait.mark_unread(stored_id(printer))
+            history_wait.mark_unread(get_session_factory(), stored_id(printer))
             history_sync.sync_printer(stored_id(printer), lambda _printer: History())
 
         assert notices() == expected
@@ -618,7 +619,7 @@ class TestReleaseBed:
                 return HistoryPage(tuple(after[:limit]), complete=len(after) <= limit)
 
         def read() -> None:
-            history_wait.mark_unread(stored_id(printer))
+            history_wait.mark_unread(get_session_factory(), stored_id(printer))
             history_sync.sync_printer(stored_id(printer), lambda _printer: History())
 
         for _ in range(2):

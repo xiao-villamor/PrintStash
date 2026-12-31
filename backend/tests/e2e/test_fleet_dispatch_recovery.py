@@ -33,7 +33,6 @@ from app.db.models import (
     PrintJob,
     PrintJobState,
 )
-from app.modules.printing.printer_hub import PrinterHub
 from app.modules.printing.printer_jobs import (
     dispatch_next,
     reconcile_stranded_dispatches,
@@ -47,6 +46,7 @@ from tests.e2e._jobs import settle
 from tests.factories import a_gcode_artifact, build_printer
 from tests.fakes.fleet_dispatch_process import environment_for
 from tests.fakes.mock_printer import MockState, create_app
+from tests.fakes.printer_hub import build_hub
 from tests.fakes.server import start_server
 
 UPLOAD = "/server/files/upload"
@@ -125,7 +125,7 @@ async def _observe(session: Session, printer_id: int) -> None:
     printer = session.get_one(Printer, printer_id)
     client = get_provider_client(printer, registry=build_provider_registry())
     report = await client.query_status()
-    await PrinterHub()._handle_status(printer_id, report["result"]["status"])
+    await build_hub()._handle_status(printer_id, report["result"]["status"])
 
 
 async def _kill_while_held(queued: QueuedPrint, session: Session, log: Path) -> None:

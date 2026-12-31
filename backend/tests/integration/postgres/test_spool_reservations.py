@@ -60,6 +60,7 @@ from app.modules.printing.printer_jobs import TransferReceipt
 from app.modules.printing.printer_provider import MoonrakerProvider
 from app.modules.storage.storage_backend.contracts import StorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
+from app.runtime.realtime import InProcessBus
 from app.schemas.editing import EditPrecondition
 from app.schemas.fleet import BatchCreate, QueueJobCreate, QueueJobUpdate
 from app.schemas.printers import SendToPrinter
@@ -80,6 +81,7 @@ from tests.factories import (
     build_user,
 )
 from tests.factories.stock_reservations import build_plain_demand
+from tests.fakes.printer_hub import ready_printer
 
 
 @dataclass(frozen=True)
@@ -695,7 +697,9 @@ class TestStockTransitionOrdering:
                 filename = session.get_one(PrintJob, existing_id).remote_filename
                 session.rollback()
                 return PrinterHub(
-                    session_factory=_WriterFactory(session)
+                    InProcessBus(),
+                    session_factory=_WriterFactory(session),
+                    provider_builder=ready_printer,
                 )._sync_active_job_db(
                     printer,
                     "complete",

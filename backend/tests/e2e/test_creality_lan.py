@@ -16,6 +16,7 @@ from pydantic import SecretStr
 
 from app.core.config import settings
 from app.db.models import Printer, PrinterProvider, PrintJob, PrintJobState
+from app.db.session import get_session_factory
 from app.main import app
 from app.modules.printing import history_sync
 from app.modules.printing.printer_jobs import dispatch_next
@@ -201,7 +202,7 @@ class TestHistory:
             printer.created_at = datetime(2023, 1, 1)
             e2e_db.add(printer)
             e2e_db.commit()
-            history_sync.request_for(printer_id)
+            history_sync.request_for(get_session_factory(), printer_id)
             work_engine.drain()
 
         return run

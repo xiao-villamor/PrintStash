@@ -44,6 +44,12 @@ The dialog polls the slots while it is open, since an operator may load a spool 
 
 ## Follow a listener through restarts
 
+[Application startup](../../backend/app/bootstrap/lifecycle.py) builds the hub and shares it with HTTP and WebSocket handlers. Provider extensions register an adapter in the [provider registry](../../backend/app/modules/printing/printer_provider.py). They do not need to start a second hub.
+
+Direct callers that used `PrinterHub()` or supplied only some dependencies must now pass `PrinterHub(bus, session_factory=factory, provider_builder=registry)`. Use the bus that serves the subscribers and the factory that owns the printer. The registry is callable and builds a fresh client from the saved settings on each connection. Tests can pass a scripted builder. All three dependencies are required even when a caller only feeds observations.
+
+Two databases can assign the same ID to different printers. The listener must use its own factory both to hold the queue before reporting ready and to request a history read afterwards. [Isolation tests](../../backend/tests/integration/modules/printing/printer_hub/test_dependencies.py) exercise those writes with the other database active in the calling context.
+
 [Hub tests](../../backend/tests/integration/modules/printing/test_printer_hub.py) exercise reconnects, simultaneous reports and capture. Raw executor threads need explicit session context to reproduce the worker's database access. Capture stages beside the library so publication can use a hard link across directories on the same filesystem. Cancellation must reach an in-flight download so shutdown can finish.
 
 Moonraker outlives Klipper. When Klipper restarts, Moonraker drops every status subscription and leaves the WebSocket open, so a listener that only watches the socket shows the last report forever. The [Moonraker client](../../backend/packages/printstash-core/src/printstash_core/printers/moonraker.py) subscribes again when Moonraker announces that Klipper is ready. Reconnecting instead would raise an offline alert after every print on machines that restart Klipper each time. The client gives up only when Klipper stays away for a minute, and the hub then reports the printer offline and retries. The run tracker survives the restart so that the first new report retracts the old run ID. The active spool needs no new read, because Moonraker announces it with or without Klipper.
