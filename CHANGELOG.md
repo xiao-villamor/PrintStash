@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- **Container startup.** When PrintStash drops root privileges, programs it starts can no longer gain extra permissions through setuid or file capabilities. Docker builds now use pinned Python, Node.js and nginx base images.
+
 ### Added
 
 - **Files you already have.** Uploading a file the Library already holds asks first: use the existing Model, restore it from Trash, or go back. [Uploads](docs/vault-maintenance-and-capture.md#upload-a-file-you-already-have)

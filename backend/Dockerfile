@@ -229,7 +229,7 @@ COPY --from=bgcode-builder /opt/libbgcode /bgcode
 COPY --from=rustic-builder /opt/rustic /rustic
 COPY --from=duckdb-baseline /opt/duckdb /duckdb
 
-FROM python:3.14.10-slim-trixie AS base
+FROM python-builder AS base
 ARG SQLITE_VERSION
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

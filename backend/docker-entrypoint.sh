@@ -163,7 +163,7 @@ if [ "$(id -u)" = "0" ]; then
   HOME=${runtime_home:-/}
   export HOME
   exec setpriv --reuid="$PUID" --regid="$PGID" \
-    --groups="$supplementary_groups" "$0" "$@"
+    --groups="$supplementary_groups" --no-new-privs "$0" "$@"
 fi
 
 if [ "$(id -u)" != "$PUID" ] || [ "$(id -g)" != "$PGID" ]; then
