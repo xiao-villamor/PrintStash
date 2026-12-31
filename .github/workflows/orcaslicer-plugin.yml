@@ -7,6 +7,9 @@ on:
 permissions:
   contents: read
 
+env:
+  TAG: ${{ github.event.release.tag_name }}
+
 jobs:
   attach:
     name: Attach the plugin to the release
@@ -14,17 +17,80 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    outputs:
+      changed: ${{ steps.changed.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Take the version from the tag
+        run: uv version --frozen --project integrations/orcaslicer "${TAG#v}"
       - name: Build the wheel
         run: |
           uv build --wheel --out-dir dist integrations/orcaslicer
-          mv dist/*.whl PrintStash.whl
+          cp dist/*.whl PrintStash.whl
       - name: Attach it
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
         run: gh release upload "$TAG" PrintStash.whl --clobber
+      - name: Compare it with the previous release
+        id: changed
+        run: |
+          previous="$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-*' "$TAG^")"
+          if git diff --quiet "$previous" "$TAG" -- integrations/orcaslicer/printstash; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orcaslicer-plugin
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish it on the Plugin Hub
+    needs: attach
+    if: >-
+      vars.ORCACLOUD_PUBLISH_URL != ''
+      && needs.attach.outputs.changed == 'true'
+      && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: orcaslicer-plugin
+          path: dist
+      - name: Send it to Orca Cloud
+        env:
+          PUBLISH_URL: ${{ vars.ORCACLOUD_PUBLISH_URL }}
+          DESCRIPTION: integrations/orcaslicer/README.md
+          NOTES: ${{ github.event.release.html_url }}
+        run: |
+          set -euo pipefail
+          token="$(curl -sS --fail -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -er .value)"
+          metadata="$(jq -cn --arg version "${TAG#v}" --arg path "$DESCRIPTION" \
+            --rawfile description "$DESCRIPTION" \
+            --arg changelog "Released with PrintStash ${TAG#v}. [What changed]($NOTES)" \
+            '{version: $version, changelog: $changelog, description: $description, description_path: $path}')"
+          status="$(curl -sS -o response.json -w '%{http_code}' \
+            -H "Authorization: Bearer $token" \
+            --form-string "metadata=$metadata" -F "files=@$(echo dist/*.whl)" \
+            "$PUBLISH_URL")"
+          if [ "$status" != 201 ]; then
+            echo "Orca Cloud answered $status" >&2
+            jq -c '.error // "no reason given"' response.json >&2 || true
+            exit 1
+          fi
+          echo "Published ${TAG#v}"

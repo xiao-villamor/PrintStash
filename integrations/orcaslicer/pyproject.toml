@@ -4,11 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "PrintStash"
-version = "0.2.0"
+version = "0.0.0"
 description = "Save every export in your PrintStash library"
 requires-python = ">=3.12"
 authors = [{name = "PrintStash contributors"}]
-license = "AGPL-3.0-only"
+license = "Elastic-2.0"
 license-files = ["LICENSE"]
 dependencies = []
 

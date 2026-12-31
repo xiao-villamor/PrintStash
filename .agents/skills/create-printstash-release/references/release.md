@@ -84,8 +84,8 @@ Keep release evidence and manual validation records private under `reports/`.
       and the tag guard checks the version triple.
 - [ ] `gh release create vX.Y.Z` with the format below. Then check that the
       `OrcaSlicer plugin` workflow attached `PrintStash.whl`; Settings links to it.
-      Raise the version in `integrations/orcaslicer/pyproject.toml` in the release
-      that changes the plugin.
+      If the plugin changed and `ORCACLOUD_PUBLISH_URL` is set, check that the same
+      workflow published it on the Plugin Hub. Repeat a failed run from GitHub.
 - [ ] Update the app stores, following each store's section of
       `catalogues/README.md` (it is the source of truth for paths, pinning and
       per-store checks):
