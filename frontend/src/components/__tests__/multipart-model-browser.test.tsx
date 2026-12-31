@@ -1,7 +1,7 @@
 /** Multipart browser/editor behaviour for fixed parts, alternatives, and unavailable Models. */
 import "@testing-library/jest-dom/vitest";
 
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { Outlet, useLocation } from "@tanstack/react-router";
@@ -63,6 +63,7 @@ function aMultipart(over: Partial<MultipartModelRead> = {}): MultipartModelRead 
     collection_id: null,
     collection_label: null,
     part_count: 0,
+    available_part_count: 0,
     model_count: 0,
     guide_count: 0,
     cover_model_id: null,
@@ -89,6 +90,7 @@ const model = {
   thumbnail_url: null,
   source_file_count: 1,
   gcode_revision_count: 2,
+  known_good_revision_count: 1,
   available: true,
 };
 
@@ -100,6 +102,7 @@ const alternative = {
   thumbnail_url: null,
   source_file_count: 2,
   gcode_revision_count: 1,
+  known_good_revision_count: 0,
   available: true,
 };
 
@@ -131,7 +134,90 @@ async function openMultipartEditor(user: ReturnType<typeof userEvent.setup>) {
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 }
 
+function renderEditor(
+  parts: MultipartModelRead["parts"] = [
+    { id: 1, name: "Base", quantity: 1, sort_order: 0, models: [model] },
+  ],
+  saved = json(aMultipart()),
+) {
+  return renderApp(<MultipartModelDetailPage />, {
+    at: "/multipart-models/7",
+    routePath: "/multipart-models/:id",
+    routes: {
+      "GET /api/v1/multipart-models/7": json(aMultipart({ parts, part_count: parts.length })),
+      "PUT /api/v1/multipart-models/7": saved,
+    },
+  });
+}
+
 describe("MultipartModelDetailPage", () => {
+  it.each(["0", "1.5", "10001"])("points at a quantity of %s instead of saving", async (typed) => {
+    const user = userEvent.setup();
+    const app = renderEditor();
+    await openMultipartEditor(user);
+    fireEvent.change(screen.getByLabelText("Units per object"), { target: { value: typed } });
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a whole number from 1 to 10,000.");
+    expect(screen.getByLabelText("Units per object")).toHaveFocus();
+    expect(app.requestsWithMethod("PATCH")).toHaveLength(0);
+    expect(app.requestsWithMethod("PUT")).toHaveLength(0);
+  });
+
+  it("points at the second part when two share a name", async () => {
+    const user = userEvent.setup();
+    const app = renderEditor([
+      { id: 1, name: "Base", quantity: 1, sort_order: 0, models: [model] },
+      { id: 2, name: " base ", quantity: 1, sort_order: 1, models: [alternative] },
+    ]);
+    await openMultipartEditor(user);
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Another part already has this name.");
+    expect(screen.getAllByLabelText("Part name")[1]).toHaveFocus();
+    expect(app.requestsWithMethod("PUT")).toHaveLength(0);
+  });
+
+  it("points at the set name when another set already uses it", async () => {
+    const user = userEvent.setup();
+    renderEditor(undefined, json({ detail: "multipart_model_slug_exists" }, 409));
+    await openMultipartEditor(user);
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Another multipart set already uses this name.",
+    );
+    expect(screen.getByLabelText("Name")).toHaveFocus();
+    expect(screen.queryByText(/Check your access/)).not.toBeInTheDocument();
+  });
+
+  it("still reports a permission refusal as one", async () => {
+    const user = userEvent.setup();
+    renderEditor(undefined, json({ detail: "collection_permission_denied" }, 403));
+    await openMultipartEditor(user);
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("You don't have permission");
+  });
+
+  it("counts the parts that can be used apart from the total", async () => {
+    renderApp(<MultipartModelDetailPage />, {
+      at: "/multipart-models/7",
+      routePath: "/multipart-models/:id",
+      routes: {
+        "GET /api/v1/multipart-models/7": json(
+          aMultipart({ part_count: 3, available_part_count: 2, model_count: 3 }),
+        ),
+      },
+    });
+
+    expect(await screen.findByText("2 of 3 parts available")).toBeVisible();
+  });
+
   it("deletes a multipart set directly from its detail header", async () => {
     const user = userEvent.setup();
     const app = renderApp(<MultipartModelDetailPage />, {
@@ -192,14 +278,47 @@ describe("MultipartModelDetailPage", () => {
       },
     });
     await screen.findByRole("heading", { name: "Pieces to print" });
-    expect(screen.getByText("Ready")).toHaveAttribute("data-tone", "success");
+    expect(screen.getByText("Known good", { selector: "[data-tone]" })).toHaveAttribute(
+      "data-tone",
+      "success",
+    );
     expect(screen.getByText("No G-code")).toHaveAttribute("data-tone", "warning");
     expect(screen.getByText("Choose variant")).toHaveAttribute("data-tone", "warning");
     expect(screen.getByText("Unavailable")).toHaveAttribute("data-tone", "destructive");
-    const progress = screen.getByRole("progressbar", { name: "Ready to print" });
+    const progress = screen.getByRole("progressbar", { name: "Parts with G-code" });
     expect(progress).toHaveAttribute("aria-valuenow", "2");
     expect(progress).toHaveAttribute("aria-valuemax", "4");
     expect(screen.getByText("2 of 4 parts")).toBeVisible();
+    expect(screen.queryByText("Ready to print")).not.toBeInTheDocument();
+  });
+
+  it("tells parts that only have G-code from validated ones", async () => {
+    const part = { sort_order: 0, quantity: 1 };
+    renderApp(<MultipartModelDetailPage />, {
+      at: "/multipart-models/7",
+      routePath: "/multipart-models/:id",
+      routes: {
+        "GET /api/v1/multipart-models/7": json(
+          aMultipart({
+            parts: [
+              { ...part, id: 1, name: "Base", models: [model] },
+              { ...part, id: 2, name: "Lid", models: [alternative] },
+              {
+                ...part,
+                id: 3,
+                name: "Hinge",
+                models: [{ ...alternative, id: 14, choice_id: 103 }],
+              },
+            ],
+          }),
+        ),
+      },
+    });
+    await screen.findByRole("heading", { name: "Pieces to print" });
+
+    expect(screen.getAllByText("Has G-code")).toHaveLength(2);
+    expect(screen.getByText("3 of 3 parts")).toBeVisible();
+    expect(screen.getByText("1 of 3 parts known good")).toBeVisible();
   });
 
   it("shows no readiness progress for a set without parts", async () => {
@@ -1273,6 +1392,7 @@ describe("MultipartModelDetailPage", () => {
                     thumbnail_url: null,
                     source_file_count: 0,
                     gcode_revision_count: 0,
+                    known_good_revision_count: 0,
                     available: false,
                   },
                 ],
@@ -1351,6 +1471,7 @@ describe("MultipartModelDetailPage", () => {
               thumbnail_url: null,
               source_file_count: 0,
               gcode_revision_count: 0,
+              known_good_revision_count: 0,
               available: false,
             },
           ],

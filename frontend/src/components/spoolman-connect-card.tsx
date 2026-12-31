@@ -11,7 +11,7 @@ import { useId, useRef, useState } from "react";
 import { CheckCircle2, Plug, Save, RefreshCw } from "lucide-react";
 
 import { useSpoolmanCommands } from "@/lib/queries/settings-spoolman";
-import { captureEditingBase } from "@/lib/api/editing";
+import { captureEditingBase, isSameEditingBase } from "@/lib/api/editing";
 import type { EditingBase } from "@/types/editing";
 import { useSpoolmanStatus } from "@/lib/queries";
 import { getSessionVersion } from "@/lib/session-transport";
@@ -26,6 +26,12 @@ import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 const INPUT_CLASS = SETTINGS_FIELD;
 
 const SECRET_MASK = "********";
+
+type Connection = Pick<SpoolmanStatus, "base_url" | "has_api_key">;
+
+function sameConnection(left: Connection | null, right: Connection) {
+  return left?.base_url === right.base_url && left.has_api_key === right.has_api_key;
+}
 
 function isHttpUrl(value: string): boolean {
   return URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
@@ -48,6 +54,7 @@ export function SpoolmanConnectCard({ canEdit }: { canEdit: boolean }) {
   const [notice, setNotice] = useState("");
 
   const [draftBase, setDraftBase] = useState<EditingBase | null>(null);
+  const [draftSource, setDraftSource] = useState<Connection | null>(null);
   const [hydratedFrom, setHydratedFrom] = useState<SpoolmanStatus | undefined>(undefined);
   const [review, setReview] = useState<
     { phase: "idle" } | { phase: "required" } | { phase: "ready"; snapshot: SpoolmanStatus }
@@ -93,7 +100,9 @@ export function SpoolmanConnectCard({ canEdit }: { canEdit: boolean }) {
     review.phase === "ready" && review.snapshot.edit_epoch !== (draftBase ?? status)?.edit_epoch;
 
   const beginDraft = () => {
-    if (status && !draftBase) setDraftBase(captureEditingBase(status));
+    if (!status || draftBase) return;
+    setDraftBase(captureEditingBase(status));
+    setDraftSource(status);
   };
   const current = (session: number) => lifecycle.isCurrent(session);
   async function mutate(
@@ -124,12 +133,11 @@ export function SpoolmanConnectCard({ canEdit }: { canEdit: boolean }) {
         setApiKey(updated.has_api_key ? SECRET_MASK : "");
         setNotice(ok);
       } else toast.success(uiText("Saved."));
-      if (consentBase) {
-        // This receipt only changed the opt-in. A draft based on that exact
-        // snapshot can keep its unsaved fields against the acknowledged version.
+      if (!ok) {
         setDraftBase((previous) =>
-          previous?.edit_epoch === consentBase.edit_epoch &&
-          previous.edit_version === consentBase.edit_version
+          previous &&
+          (isSameEditingBase(previous, base) ||
+            (revised !== undefined && sameConnection(draftSource, revised)))
             ? captureEditingBase(updated)
             : previous,
         );
@@ -140,7 +148,10 @@ export function SpoolmanConnectCard({ canEdit }: { canEdit: boolean }) {
       setError(userMessage(e));
       const code = parseApiError(e).status;
       if ([412, 428].includes(code) || code === 0 || code >= 500) {
-        setDraftBase((base) => base ?? consentBase ?? captureEditingBase(status));
+        if (!draftBase) {
+          setDraftBase(consentBase ?? captureEditingBase(status));
+          setDraftSource(status);
+        }
         setFailedToggle(ok ? null : body);
         setReview({ phase: "required" });
       }

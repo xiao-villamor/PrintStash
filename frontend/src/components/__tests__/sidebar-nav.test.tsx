@@ -14,7 +14,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -248,9 +248,8 @@ describe("SidebarNav", () => {
 
       await user.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
 
-      expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toHaveTextContent(
-        "Search panel",
-      );
+      const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+      expect(await within(dialog).findByText("Search panel")).toBeVisible();
     });
   });
 

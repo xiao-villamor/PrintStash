@@ -540,6 +540,9 @@ describe("folder review choice", () => {
         "Only Model files will be imported. Images, guides and other files will be omitted.",
       ),
     ).toBeVisible();
+    expect(screen.getByRole("list", { name: "Where files will be saved" })).toHaveTextContent(
+      "Assembly1 file",
+    );
     expect(screen.queryByRole("button", { name: "Prepare folder review" })).toBeNull();
   });
 });

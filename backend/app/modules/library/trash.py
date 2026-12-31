@@ -80,6 +80,7 @@ from app.modules.library import (
     source_tombstones,
 )
 from app.modules.library.restore_destination import restore_destination
+from app.modules.media.thumbnail_publication import represent_active_version
 from app.modules.printing import (
     dispatch_leases,
     print_photos,
@@ -185,12 +186,12 @@ def soft_delete_source_file(
     now = utcnow()
     file_row.deleted_at = now
     file_row.deleted_by = actor.id
-    if model.thumbnail_file_id == file_row.id:
-        model.thumbnail_file_id = None
-        model.thumbnail_path = None
     model.updated_at = now
     session.add(file_row)
     session.add(model)
+    if model.thumbnail_file_id == file_row.id:
+        session.flush()
+        represent_active_version(session, model)
     content_changed(session, "model", [model.id])
     session.commit()
 
@@ -831,6 +832,8 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
         source_tombstones.clear_file_tombstone(session, resource)
     _stage_restore(session, resource)
     if isinstance(resource, File):
+        session.flush()
+        represent_active_version(session, session.get_one(Model, resource.model_id))
         content_changed(session, "model", [resource.model_id])
     elif isinstance(resource, MultipartModel):
         content_changed(session, "multipart_model", [resource.id])
@@ -962,7 +965,8 @@ def hard_delete_file(
 
     file_id = int(file_row.id)
     model = session.get(Model, file_row.model_id)
-    if model is not None and model.thumbnail_file_id == file_id:
+    was_cover = model is not None and model.thumbnail_file_id == file_id
+    if model is not None and was_cover:
         model.thumbnail_file_id = None
         model.thumbnail_path = None
         model.updated_at = utcnow()
@@ -1005,6 +1009,9 @@ def hard_delete_file(
     session.exec(delete(FilePlate).where(col(FilePlate.file_id) == file_id))
     session.delete(file_row)
     content_changed(session, "model", [file_row.model_id])
+    if model is not None and was_cover:
+        session.flush()
+        represent_active_version(session, model)
 
     if own_deletions:
         enqueue_purge_deletions(session, deletions)

@@ -607,16 +607,14 @@ describe("UploadModal ingestion", () => {
   describe("a mesh and its slice together", () => {
     it("uploads the mesh first", async () => {
       const user = userEvent.setup();
-      const { container, requestsWithMethod } = renderUpload();
+      const { container, uploadRequests } = renderUpload();
       await screen.findByText(".stl .3mf .obj .glb .gltf .ply .3dm .fbx .step .dxf .ctb .goo");
       await user.upload(fileInputs(container)[0], new File(["x"], "cube.stl"));
       await user.upload(fileInputs(container)[1], new File(["x"], "cube.gcode"));
 
       await user.click(screen.getByRole("button", { name: "Upload to Library" }));
 
-      await waitFor(() =>
-        expect(JSON.parse(requestsWithMethod("POST").at(0)?.body ?? "{}").purpose).toBe("model"),
-      );
+      await waitFor(() => expect(uploadRequests()[0]?.purpose).toBe("model"));
     });
 
     it("links the slice to the mesh it came from", async () => {

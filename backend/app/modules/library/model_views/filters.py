@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from sqlalchemy import and_, func
+from collections.abc import Sequence
+
+from sqlalchemy import ColumnElement, and_, func, or_
 from sqlmodel import Session, col, select
 
 from app.db.content_search import ranked_model_matches
@@ -10,6 +12,7 @@ from app.db.models import (
     SENTINEL_MODEL_HASH,
     Collection,
     File,
+    FileRevisionStatus,
     FileType,
     Metadata,
     Model,
@@ -24,9 +27,7 @@ from app.modules.analytics.print_facts import TERMINAL_STATES, counts_as
 from app.modules.derivatives.kinds import MESH_TYPES
 from app.modules.library import library_search
 from app.modules.printing.sent_files import is_print
-from app.schemas.models import (
-    ModelFilters,
-)
+from app.schemas.models import ModelFilters, RevisionStatusFilter
 
 from .access import _apply_model_access
 
@@ -51,6 +52,25 @@ def _reads_artifact_rows(filters: ModelFilters) -> bool:
 _MAX_STATUS_CANDIDATES = 64
 
 
+def _has_status(wanted: Sequence[RevisionStatusFilter]) -> ColumnElement[bool]:
+    marked = [
+        FileRevisionStatus(status)
+        for status in wanted
+        if status is not RevisionStatusFilter.UNMARKED
+    ]
+    matches = col(File.revision_status).in_(marked)
+    if RevisionStatusFilter.UNMARKED in wanted:
+        return or_(matches, unmarked_revision())
+    return matches
+
+
+def unmarked_revision() -> ColumnElement[bool]:
+    """A G-code file nobody gave a status; other files never have one."""
+    return and_(
+        col(File.file_type) == FileType.GCODE, col(File.revision_status).is_(None)
+    )
+
+
 def rare_status_model_ids(
     session: Session, filters: ModelFilters
 ) -> tuple[int, ...] | None:
@@ -58,10 +78,13 @@ def rare_status_model_ids(
 
     Keep a row for each candidate, even a trashed or inactive one, so the
     limit counts all index hits before deciding whether the list is complete.
+    Unmarked revisions are never few enough to look up first.
     """
+    if RevisionStatusFilter.UNMARKED in filters.revision_status:
+        return None
     candidates = (
         select(File.id)
-        .where(col(File.revision_status).in_(filters.revision_status))
+        .where(_has_status(filters.revision_status))
         .limit(_MAX_STATUS_CANDIDATES + 1)
         .subquery()
     )
@@ -144,7 +167,7 @@ def _apply_structured_filters(
             .where(
                 File.model_id == Model.id,
                 col(File.design_version_id) == Model.active_design_version_id,
-                col(File.revision_status).in_(filters.revision_status),
+                _has_status(filters.revision_status),
                 live(File),
             )
             .correlate(Model)

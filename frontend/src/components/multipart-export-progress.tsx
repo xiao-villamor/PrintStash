@@ -1,6 +1,7 @@
 import { MultipartExportDownload } from "@/components/multipart-export-download";
 import { Spinner } from "@/components/ui/spinner";
 import { useExportTask } from "@/lib/use-export-task";
+import { formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText, type MessageKey } from "@/lib/locale";
 import { taskDetail } from "@/lib/task-center";
@@ -47,6 +48,14 @@ export function MultipartExportProgress({ jobId }: { jobId: string }) {
           <p role="status" className="text-sm font-medium">
             {taskDetail(task)}
           </p>
+          {task.multipartExport.pieces && (
+            <p className="text-sm tabular-nums">
+              {uiText("multipart.export.placedOf", {
+                placed: formatNumber(task.multipartExport.pieces.placed),
+                requested: formatNumber(task.multipartExport.pieces.requested),
+              })}
+            </p>
+          )}
           <p className="text-sm text-muted-foreground">{uiText("multipart.export.kept")}</p>
         </div>
         <MultipartExportDownload file={task.multipartExport} />

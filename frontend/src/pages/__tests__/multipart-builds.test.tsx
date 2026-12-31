@@ -1,5 +1,5 @@
 /* Manufacturing controls show confirmed output, preserve failed attempts, and reject stale edits. */
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import MultipartBuildsPage from "@/pages/multipart-builds";
@@ -28,6 +28,7 @@ function renderBuild(build = aBuild(), extra: RouteTable = {}) {
     routes: {
       "GET /api/v1/multipart-builds/1": json(build),
       "GET /api/v1/printers": json([]),
+      "GET /api/v1/fleet/failed-destination": json(null),
       "GET /api/v1/models/1": json(aModel({ files: [aRevision()] })),
       ...extra,
     },
@@ -905,6 +906,28 @@ describe("Manufacturing discovery", () => {
     expect(screen.getByRole("button", { name: "Queue pieces" })).toBeEnabled();
   });
 
+  it.each([
+    ["the queue's choice", ""],
+    ["a chosen printer", "5"],
+  ])("asks before %s takes a file that failed on another printer", async (_what, chosen) => {
+    const app = renderBuild(aBuild(), {
+      "GET /api/v1/printers": json([aPrinter({ id: 5, name: "Workshop" })]),
+      "GET /api/v1/fleet/failed-destination": json({ printer: { id: 7, name: "Neptune 4" } }),
+      "POST /api/v1/multipart-builds/1/parts/1/queue": json(aBuild({ version: 1 })),
+    });
+    const user = userEvent.setup();
+    await screen.findByText("The last print of this file failed on Neptune 4.");
+    await screen.findByRole("option", { name: "Workshop" });
+    await user.selectOptions(screen.getByLabelText("Printer"), chosen);
+    await user.click(screen.getByRole("button", { name: "Queue pieces" }));
+
+    const review = within(await screen.findByRole("dialog", { name: "Use another printer?" }));
+    expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    await user.click(review.getByRole("button", { name: "Use this printer" }));
+
+    await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+  });
+
   it("queues a manual printer with an explicit job count", async () => {
     const app = renderBuild(aBuild(), {
       "GET /api/v1/printers": json([aPrinter({ id: 5, name: "Workshop" })]),
@@ -921,6 +944,152 @@ describe("Manufacturing discovery", () => {
       routing: { strategy: "manual", printer_id: 5 },
     });
   });
+});
+
+describe("Manufacturing plan", () => {
+  const neptune = aPrinter({ id: 7, name: "Neptune 4" });
+  const plan = {
+    units_per_job: 4,
+    job_count: 2,
+    remaining_units: 6,
+    revision_id: 1,
+    strategy: "manual" as const,
+    printer_id: 7,
+    changes: [],
+  };
+  const sixPieces = (override = {}) =>
+    aBuildPart({
+      required_units: 6,
+      missing_units: 6,
+      unreserved_units: 6,
+      plan,
+      ...override,
+    });
+
+  it("reopens a saved plan as it was left", async () => {
+    renderBuild(aBuild({ parts: [sixPieces()] }), { "GET /api/v1/printers": json([neptune]) });
+
+    await screen.findByRole("option", { name: "Neptune 4" });
+
+    expect(screen.getByLabelText("Pieces produced by this file")).toHaveValue(4);
+    expect(screen.getByLabelText("Print jobs to queue")).toHaveValue(2);
+    expect(screen.getByLabelText("Printer")).toHaveValue("7");
+    expect(screen.getByRole("checkbox", { name: /I confirm 2 extra pieces/ })).not.toBeChecked();
+  });
+
+  it("saves the plan without queueing it", async () => {
+    const app = renderBuild(aBuild({ parts: [sixPieces({ plan: null })] }), {
+      "GET /api/v1/printers": json([neptune]),
+      "PUT /api/v1/multipart-builds/1/parts/1/plan": json(
+        aBuild({ version: 1, parts: [sixPieces()] }),
+      ),
+    });
+    const user = userEvent.setup();
+    await screen.findByRole("option", { name: "Neptune 4" });
+    fireEvent.change(screen.getByLabelText("Pieces produced by this file"), {
+      target: { value: "4" },
+    });
+    await user.selectOptions(screen.getByLabelText("Printer"), "7");
+
+    await user.click(screen.getByRole("button", { name: "Save plan" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save plan" })).toBeDisabled());
+    expect(JSON.parse(app.requestsWithMethod("PUT")[0].body)).toEqual({
+      version: 0,
+      units_per_job: 4,
+      job_count: 2,
+      strategy: "manual",
+      printer_id: 7,
+    });
+    expect(app.requestsWithMethod("POST")).toHaveLength(0);
+  });
+
+  it("recalculates the runs once the pieces left have changed", async () => {
+    renderBuild(
+      aBuild({
+        parts: [
+          sixPieces({
+            active_units: 4,
+            unreserved_units: 2,
+            plan: { ...plan, changes: ["remaining"] },
+          }),
+        ],
+      }),
+    );
+
+    expect(await screen.findByLabelText("Print jobs to queue")).toHaveValue(1);
+    expect(screen.getByText(/saved with 6 pieces left to queue/)).toBeVisible();
+  });
+
+  it("asks to check the pieces per file after the revision changes", async () => {
+    renderBuild(aBuild({ parts: [sixPieces({ plan: { ...plan, changes: ["revision"] } })] }), {
+      "GET /api/v1/printers": json([neptune]),
+    });
+
+    expect(await screen.findByText(/revision changed since this plan was saved/i)).toBeVisible();
+    await waitFor(() => expect(screen.getByLabelText("Printer")).toHaveValue("7"));
+  });
+
+  it("never falls back to automatic routing when the chosen printer is gone", async () => {
+    renderBuild(
+      aBuild({
+        parts: [
+          aBuildPart({
+            plan: {
+              ...plan,
+              units_per_job: 1,
+              job_count: 4,
+              remaining_units: 4,
+              printer_id: null,
+              changes: ["printer"],
+            },
+          }),
+        ],
+      }),
+      { "GET /api/v1/printers": json([aPrinter({ id: 8, name: "Neptune 4 Plus" })]) },
+    );
+
+    await screen.findByRole("option", { name: "Neptune 4 Plus" });
+
+    expect(screen.getByLabelText("Printer")).toHaveDisplayValue("Select a printer");
+    expect(screen.getByRole("button", { name: "Queue pieces" })).toBeDisabled();
+  });
+
+  it("queues against the balance on screen", async () => {
+    const app = renderBuild(aBuild(), {
+      "POST /api/v1/multipart-builds/1/parts/1/queue": json(
+        { detail: "build_balance_changed" },
+        409,
+      ),
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Queue pieces" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The pieces left to queue changed. Review the updated numbers.",
+    );
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+      expected_remaining_units: 4,
+    });
+  });
+
+  it.each(["7", "1.5", "-1"])(
+    "explains the limit when %s of 6 pieces are usable",
+    async (typed) => {
+      const app = renderBuild(
+        aBuild({ parts: [sixPieces({ attempts: [aBuildAttempt({ planned_units: 6 })] })] }),
+      );
+      fireEvent.change(await screen.findByLabelText("Confirmed usable"), {
+        target: { value: typed },
+      });
+
+      await userEvent.click(screen.getByRole("button", { name: "Confirm result" }));
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter a whole number from 0 to 6.");
+      expect(screen.getByLabelText("Confirmed usable")).toHaveFocus();
+      expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    },
+  );
 });
 
 describe("Manufacturing access", () => {

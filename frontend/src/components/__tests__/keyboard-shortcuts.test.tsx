@@ -1,7 +1,8 @@
 /** Shared commands keep native editing, modal ownership and session isolation. */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { keyboardHelp } from "@/components/keyboard-help-loader";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import {
   CollectionsPaneProvider,
@@ -76,11 +77,42 @@ function command(code: string, modifiers: KeyboardEventInit = {}) {
     ...modifiers,
   });
 }
+beforeAll(() => keyboardHelp.load());
 beforeEach(() => {
   localStorage.clear();
   cancelCollectionRename();
 });
 afterEach(() => cancelCollectionRename());
+
+describe("the first time the list is asked for", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("downloads the list only when it opens", async () => {
+    vi.spyOn(keyboardHelp, "loaded").mockReturnValue(null);
+    const load = vi.spyOn(keyboardHelp, "load");
+    renderShortcuts();
+    expect(load).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("?");
+
+    const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    const focused = document.activeElement;
+    expect(dialog.contains(focused)).toBe(true);
+    expect(await within(dialog).findByText("Search panel")).toBeVisible();
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("offers a reload when the list cannot be downloaded", async () => {
+    vi.spyOn(keyboardHelp, "loaded").mockReturnValue(null);
+    vi.spyOn(keyboardHelp, "load").mockRejectedValue(new TypeError("offline"));
+    renderShortcuts();
+
+    await userEvent.keyboard("?");
+
+    const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(await within(dialog).findByRole("button", { name: "Reload page" })).toBeVisible();
+  });
+});
 
 describe("KeyboardShortcuts", () => {
   it("shows the authoritative command catalogue", async () => {

@@ -3831,7 +3831,7 @@ describe("printer page connection lifetimes", () => {
     page.unmount();
   });
 
-  function frame(message: { type: string; data?: PrinterSnapshot }) {
+  function frame(message: { type: string; data?: PrinterSnapshot; age_s?: number }) {
     act(() => FakeSocket.latest?.onmessage?.({ data: JSON.stringify(message) }));
   }
 
@@ -3878,6 +3878,80 @@ describe("printer page connection lifetimes", () => {
 
     expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
     expect(FakeSocket.instances).toHaveLength(1);
+    page.unmount();
+  });
+
+  describe("a printer that went quiet behind a working connection", () => {
+    const READY: PrinterSnapshot = {
+      webhooks: { state: "ready" },
+      print_stats: { state: "standby" },
+    };
+    const printerHeading = () => within(screen.getByRole("heading", { level: 1 }).parentElement!);
+    const job = () => within(screen.getByRole("region", { name: "Current job" }));
+    const machine = () => within(screen.getByRole("region", { name: "Machine" }));
+    async function stayAlive(seconds: number) {
+      for (let beat = 0; beat < seconds / 5; beat += 1) {
+        frame({ type: "alive" });
+        await act(async () => vi.advanceTimersByTimeAsync(5_000));
+      }
+    }
+
+    it("dates its state instead of calling it live", async () => {
+      const page = renderPrinter();
+      await settle();
+      frame({ type: "snapshot", data: READY });
+      expect(printerHeading().getByText(/Live/)).toBeVisible();
+      expect(job().getByText("Ready")).toBeVisible();
+
+      await stayAlive(180);
+
+      expect(printerHeading().queryByText(/Live/)).not.toBeInTheDocument();
+      expect(printerHeading().getByText(/Last reading 3m ago/)).toBeVisible();
+      expect(machine().queryAllByText("Live")).toHaveLength(0);
+      expect(machine().getAllByText(/Last reading 3m ago/)[0]).toBeVisible();
+      expect(job().queryByText("Ready")).not.toBeInTheDocument();
+      expect(FakeSocket.instances).toHaveLength(1);
+      page.unmount();
+    });
+
+    it("is live again with its next report", async () => {
+      const page = renderPrinter();
+      await settle();
+      frame({ type: "snapshot", data: READY });
+      await stayAlive(180);
+
+      frame({ type: "update", data: { extruder: { temperature: 25 } } });
+
+      expect(printerHeading().getByText(/Live/)).toBeVisible();
+      expect(job().getByText("Ready")).toBeVisible();
+      page.unmount();
+    });
+
+    it("counts the age a saved snapshot already had on arrival", async () => {
+      const page = renderPrinter();
+      await settle();
+
+      frame({ type: "snapshot", data: READY, age_s: 130 });
+
+      expect(printerHeading().getByText(/Last reading 2m ago/)).toBeVisible();
+      expect(job().queryByText("Ready")).not.toBeInTheDocument();
+      page.unmount();
+    });
+  });
+
+  it("reads the saved printer again when a print ends", async () => {
+    const page = renderPrinter();
+    await settle();
+    frame({ type: "snapshot", data: PRINTING });
+    await settle();
+    const reads = () =>
+      page.requests().filter(({ url }) => url.endsWith("/api/v1/printers/4")).length;
+    const before = reads();
+
+    frame({ type: "update", data: { print_stats: { state: "complete" } } });
+    await settle();
+
+    expect(reads()).toBeGreaterThan(before);
     page.unmount();
   });
 

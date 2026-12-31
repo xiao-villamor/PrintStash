@@ -27,8 +27,10 @@ from sqlmodel import Session, select
 from app.core.time import utcnow
 from app.db.models import (
     ApiKeyAccess,
+    AutomaticPromotion,
     DesignVersion,
     File,
+    FileRevisionStatus,
     FileType,
     LibrarySourceKind,
     Model,
@@ -340,6 +342,45 @@ class TestAddGcodeRevision:
             2,
         ]
 
+    def test_the_same_file_again_adds_no_second_revision(
+        self, client: TestClient, auth_headers, model: Model, local_storage
+    ) -> None:
+        url = f"/api/v1/models/{model.id}/gcode-revisions"
+        first = client.post(
+            url,
+            headers=auth_headers,
+            files={"file": ("fit.gcode", GCODE, "text/plain")},
+        )
+
+        again = client.post(
+            url,
+            headers=auth_headers,
+            files={"file": ("fit-copy.gcode", GCODE, "text/plain")},
+        )
+
+        assert first.status_code == 200, first.text
+        assert again.status_code == 409
+        assert again.json()["detail"] == "artifact_duplicate"
+        body = client.get(f"/api/v1/models/{model.id}", headers=auth_headers).json()
+        assert [row["original_filename"] for row in _gcode_files(body)] == ["fit.gcode"]
+
+    def test_a_file_deleted_before_can_be_added_again(
+        self, client: TestClient, auth_headers, model: Model, local_storage
+    ) -> None:
+        url = f"/api/v1/models/{model.id}/gcode-revisions"
+        files = {"file": ("fit.gcode", GCODE, "text/plain")}
+        added = client.post(url, headers=auth_headers, files=files).json()
+        [revision] = _gcode_files(added)
+        client.delete(
+            f"/api/v1/models/{model.id}/files/{revision['id']}/revision",
+            headers=auth_headers,
+        )
+
+        again = client.post(url, headers=auth_headers, files=files)
+
+        assert again.status_code == 200, again.text
+        assert len(_gcode_files(again.json())) == 1
+
     def test_records_the_revision_metadata_it_was_given(
         self, client: TestClient, auth_headers, model: Model, local_storage
     ) -> None:
@@ -458,6 +499,18 @@ class TestAddGcodeRevision:
         assert response.status_code == 400, response.text
         assert response.json()["detail"] == "unsupported_file_type"
 
+    def test_refuses_a_file_without_bytes(
+        self, client: TestClient, auth_headers, model: Model, local_storage
+    ) -> None:
+        response = client.post(
+            f"/api/v1/models/{model.id}/gcode-revisions",
+            headers=auth_headers,
+            files={"file": ("empty.gcode", b"", "text/plain")},
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "empty_file"
+
     def test_refuses_a_file_with_no_name(
         self, client: TestClient, auth_headers, model: Model, local_storage
     ) -> None:
@@ -493,7 +546,7 @@ class TestAddGcodeRevision:
         def too_large(*_args: object, **_kwargs: object):
             raise storage.UploadTooLarge("upload_too_large")
 
-        monkeypatch.setattr("app.api.v1.models.storage.stream_to_path", too_large)
+        monkeypatch.setattr("app.api.upload_intake.storage.stream_to_path", too_large)
 
         response = client.post(
             f"/api/v1/models/{model.id}/gcode-revisions",
@@ -677,6 +730,40 @@ class TestUpdateRevision:
             False,
             True,
         )
+
+    def test_says_when_a_print_marked_it_known_good(
+        self, client, auth_headers, db_session: Session, make_file, model
+    ) -> None:
+        file = make_file(
+            model, file_type=FileType.GCODE, status=FileRevisionStatus.KNOWN_GOOD
+        )
+        db_session.add(AutomaticPromotion(file_id=file.id, previous_status=None))
+        db_session.commit()
+
+        [row] = _gcode_files(
+            client.get(f"/api/v1/models/{model.id}", headers=auth_headers).json()
+        )
+
+        assert row["revision_status_automatic"] is True
+
+    def test_a_person_confirming_it_makes_it_their_choice(
+        self, client, auth_headers, db_session: Session, make_file, model
+    ) -> None:
+        file = make_file(
+            model, file_type=FileType.GCODE, status=FileRevisionStatus.KNOWN_GOOD
+        )
+        db_session.add(AutomaticPromotion(file_id=file.id, previous_status=None))
+        db_session.commit()
+
+        body = client.patch(
+            f"/api/v1/models/{model.id}/files/{file.id}/revision",
+            headers=auth_headers,
+            json={"revision_status": "known_good"},
+        ).json()
+
+        [row] = _gcode_files(body)
+        assert row["revision_status"] == "known_good"
+        assert row["revision_status_automatic"] is False
 
     def test_records_the_label_it_was_given(
         self, client: TestClient, auth_headers, model: Model, make_file
@@ -980,6 +1067,29 @@ class TestDeleteRevision:
         db_session.refresh(model)
         assert model.thumbnail_file_id is None
         assert model.thumbnail_path is None
+
+    def test_the_remaining_file_takes_over_the_card_cover(
+        self,
+        client: TestClient,
+        db_session: Session,
+        auth_headers,
+        model: Model,
+        make_file,
+    ) -> None:
+        kept = make_file(model, thumbnail_path="thumbs/kept.webp")
+        covering = make_file(model, thumbnail_path="thumbs/covering.webp")
+        model.thumbnail_file_id = covering.id
+        model.thumbnail_path = "thumbs/covering.webp"
+        db_session.add(model)
+        db_session.commit()
+
+        client.delete(
+            f"/api/v1/models/{model.id}/files/{covering.id}/revision",
+            headers=auth_headers,
+        )
+
+        db_session.refresh(model)
+        assert model.thumbnail_file_id == kept.id
 
     def test_refuses_a_file_that_is_not_gcode(
         self, client: TestClient, auth_headers, model: Model, make_file

@@ -119,20 +119,37 @@ test.describe("filter results loaded on demand", () => {
     await expect(picker(page).getByRole("button", { name: "Material: PLA" })).toBeVisible();
   });
 
-  for (const { layout, locale, viewport } of [
-    { layout: "a desktop window", locale: "en", viewport: { width: 1920, height: 1080 } },
+  for (const { layout, locale, favorites, viewport } of [
+    {
+      layout: "a desktop window",
+      locale: "en",
+      favorites: "Favorites",
+      viewport: { width: 1920, height: 1080 },
+    },
     {
       layout: "a window taller than the list",
       locale: "en",
+      favorites: "Favorites",
       viewport: { width: 1920, height: 2000 },
     },
     {
       layout: "a language whose labels wrap",
       locale: "de",
+      favorites: "Favoriten",
       viewport: { width: 1920, height: 2000 },
     },
-    { layout: "a phone", locale: "en", viewport: { width: 390, height: 844 } },
-    { layout: "a short window", locale: "en", viewport: { width: 844, height: 390 } },
+    {
+      layout: "a phone",
+      locale: "en",
+      favorites: "Favorites",
+      viewport: { width: 390, height: 844 },
+    },
+    {
+      layout: "a short window",
+      locale: "en",
+      favorites: "Favorites",
+      viewport: { width: 844, height: 390 },
+    },
   ])
     test(`moves nothing when the results arrive in ${layout}`, async ({ page }, testInfo) => {
       await page.setViewportSize(viewport);
@@ -150,7 +167,9 @@ test.describe("filter results loaded on demand", () => {
       const before = await panelLayout(page);
       await page.screenshot({ path: testInfo.outputPath("pending.png"), animations: "disabled" });
       release();
-      await expect(panel(page).getByRole("switch")).toBeAttached();
+      await expect(
+        panel(page).getByRole("switch", { name: favorites, exact: true }),
+      ).toBeAttached();
       expect(await panelLayout(page)).toEqual(before);
       await page.screenshot({ path: testInfo.outputPath("ready.png"), animations: "disabled" });
     });

@@ -2,6 +2,9 @@
 
 Passages remain usable through ranked LIKE if the native index cannot be read
 or updated. Native repair works in bounded keyset pages in the background.
+
+The phase names the way words are folded. An index that an earlier release left
+``ready`` kept its accents, so it reads as absent here and is built again.
 """
 
 from __future__ import annotations
@@ -9,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 
+from printstash_core.search.folding import fold
 from printstash_core.search.lexical import frequencies
 from sqlalchemy import bindparam, delete, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -24,6 +28,9 @@ from app.db.models.search import (
     SearchLexicalTerm,
     SearchPassage,
 )
+
+BUILDING = "building_folded"
+READY = "ready_folded"
 
 
 @dataclass(frozen=True)
@@ -99,10 +106,19 @@ def _fts_exists(session: Session) -> bool:
     )
 
 
+def _folded(fields: LexicalFields | None) -> LexicalFields | None:
+    if fields is None:
+        return None
+    return LexicalFields(
+        fold(fields.title), fold(fields.tags), fold(fields.text), fields.token_count
+    )
+
+
 def _fts_replace(
     session: Session, id: int, old: LexicalFields | None, new: LexicalFields | None
 ) -> None:
     connection = session.connection()
+    old, new = _folded(old), _folded(new)
     # docsize is an exact shadow belonging to our registered FTS table. It
     # distinguishes indexed rows from rows only present in external content
     # while the bounded initial build is still in progress.
@@ -208,10 +224,7 @@ def replace(
             ),
             changed,
         )
-    if dialect != "sqlite" or phase not in {
-        "building",
-        "ready",
-    }:
+    if dialect != "sqlite" or phase not in {BUILDING, READY}:
         return
     try:
         with session.begin_nested():
@@ -225,25 +238,24 @@ def rebuild_partition(session: Session, *, limit: int = 64) -> int:
     if not 1 <= limit <= 1024:
         raise ValueError("search_rebuild_limit")
     current = state(session)
-    if session.get_bind().dialect.name != "sqlite":
-        current.native_phase = "ready"
-        session.add(current)
-        session.flush()
-        return 0
+    sqlite = session.get_bind().dialect.name == "sqlite"
     try:
         with session.begin_nested():
-            if current.native_phase in {"absent", "broken"} or not _fts_exists(session):
-                connection = session.connection()
-                connection.execute(text("DROP TABLE IF EXISTS search_passages_fts"))
-                connection.execute(
-                    text(
-                        "CREATE VIRTUAL TABLE search_passages_fts USING fts5(title,tags_text,text,content='search_passages',content_rowid='id',tokenize='unicode61 remove_diacritics 0')"
+            if current.native_phase not in {BUILDING, READY} or (
+                sqlite and not _fts_exists(session)
+            ):
+                if sqlite:
+                    connection = session.connection()
+                    connection.execute(text("DROP TABLE IF EXISTS search_passages_fts"))
+                    connection.execute(
+                        text(
+                            "CREATE VIRTUAL TABLE search_passages_fts USING fts5(title,tags_text,text,content='search_passages',content_rowid='id',tokenize='unicode61 remove_diacritics 0')"
+                        )
                     )
-                )
-                current.native_phase = "building"
+                current.native_phase = BUILDING
                 current.native_after_id = 0
                 current.failure_code = None
-            if current.native_phase == "ready":
+            if current.native_phase == READY:
                 return 0
             rows = session.exec(
                 select(SearchPassage)
@@ -255,14 +267,15 @@ def rebuild_partition(session: Session, *, limit: int = 64) -> int:
             ).all()
             for row in rows:
                 assert row.id is not None
-                fields = snapshot(row)
-                _fts_replace(session, row.id, fields, fields)
+                replace(session, row, snapshot(row))
+            if current.native_phase != BUILDING:
+                return 0
             if rows:
                 last_id = rows[-1].id
                 assert last_id is not None
                 current.native_after_id = last_id
             if len(rows) < limit:
-                current.native_phase = "ready"
+                current.native_phase = READY
             session.add(current)
             session.flush()
             return len(rows)
@@ -273,7 +286,7 @@ def rebuild_partition(session: Session, *, limit: int = 64) -> int:
 
 def capability(session: Session) -> str:
     current = session.get(SearchLexicalState, 1)
-    if current is None or current.native_phase != "ready":
+    if current is None or current.native_phase != READY:
         return "ranked_like"
     if session.get_bind().dialect.name != "sqlite":
         return "postgres_bm25"

@@ -1,4 +1,4 @@
-"""Searches ignore case in every alphabet, and take what was typed literally.
+"""Searches ignore case and accents in every alphabet, and take what was typed literally.
 
 SQLite folds only A to Z by itself. When this goes red, a person who types the
 exact name of a collection, document or part in Cyrillic, Greek or accented Latin
@@ -111,6 +111,25 @@ class TestContainsText:
         self, database: Session, needle: str
     ) -> None:
         assert _matches(database, f"x {needle.upper()} y", needle)
+
+    @pytest.mark.parametrize(
+        ("stored", "needle"),
+        [
+            pytest.param("Calibración", "calibracion", id="unaccented-needle"),
+            pytest.param("Calibracion", "CALIBRACIÓN", id="unaccented-text"),
+            pytest.param("Calibracio\u0301n", "calibración", id="decomposed-text"),
+            pytest.param("Calibración", "calibracio\u0301n", id="decomposed-needle"),
+            pytest.param("Can’t stop", "can't", id="typographic-apostrophe"),
+            pytest.param("Straße", "strasse", id="sharp-s"),
+        ],
+    )
+    def test_reads_every_spelling_alike(
+        self, database: Session, stored: str, needle: str
+    ) -> None:
+        assert _matches(database, stored, needle)
+
+    def test_keeps_a_mark_that_makes_another_letter(self, database: Session) -> None:
+        assert not _matches(database, "が", "か")
 
     @pytest.mark.parametrize("needle", ["part", "деталь"])
     def test_matches_nothing_in_an_absent_text(

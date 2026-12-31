@@ -18,7 +18,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { BatchToolbar } from "@/components/batch-toolbar";
@@ -61,7 +61,7 @@ function setup({
   ...overrides
 }: Partial<BatchToolbarProps> & { library?: CollectionRead[]; routes?: RouteTable } = {}) {
   const props = {
-    modelCount: 2,
+    modelIds: [11, 12],
     selectedCollections: [],
     tags: [tag()],
     busy: false,
@@ -72,7 +72,11 @@ function setup({
     ...overrides,
   };
   renderApp(<BatchToolbar {...props} />, {
-    routes: { ...collectionTreeRoutes(library), ...routes },
+    routes: {
+      ...collectionTreeRoutes(library),
+      "POST /api/v1/models/batch/trash-impact": json({ multipart_models: [] }),
+      ...routes,
+    },
   });
   return props;
 }
@@ -87,6 +91,61 @@ describe("BatchToolbar", () => {
     expect(await screen.findByRole("dialog")).toHaveTextContent(
       "Selected models and multipart sets move to Trash",
     );
+  });
+
+  it("names the multipart sets that lose a part before deleting", async () => {
+    const props = setup({
+      routes: {
+        "POST /api/v1/models/batch/trash-impact": json({
+          multipart_models: [
+            {
+              id: 4,
+              name: "Drawer",
+              part_count: 5,
+              available_part_count: 4,
+              remaining_part_count: 2,
+            },
+          ],
+        }),
+      },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    const sets = await screen.findByRole("list", { name: "Used in 1 Multipart Model" });
+    expect(sets).toHaveTextContent("Drawer");
+    expect(sets).toHaveTextContent("4 of 5 parts available now, 2 afterwards");
+    expect(props.onDeleteSelection).not.toHaveBeenCalled();
+  });
+
+  it("cannot delete before the multipart sets are known", async () => {
+    const impact = Promise.withResolvers<Response>();
+    const props = setup({
+      routes: { "POST /api/v1/models/batch/trash-impact": () => impact.promise },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: "Delete" });
+
+    await userEvent.click(confirm);
+
+    expect(props.onDeleteSelection).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    impact.resolve(json({ multipart_models: [] }));
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
+    expect(props.onDeleteSelection).toHaveBeenCalledOnce();
+  });
+
+  it("deletes folders without waiting for a check of models", async () => {
+    const props = setup({ modelIds: [], selectedCollections: [node(collection())] });
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    await userEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }),
+    );
+
+    expect(props.onDeleteSelection).toHaveBeenCalledOnce();
   });
 
   it("groups a plain model selection into a multipart set", async () => {
@@ -110,12 +169,12 @@ describe("BatchToolbar", () => {
   });
 
   it("renders nothing when nothing is selected", () => {
-    setup({ modelCount: 0 });
+    setup({ modelIds: [] });
     expect(screen.queryByText(/selected/)).not.toBeInTheDocument();
   });
 
   it("shows the selected count", () => {
-    setup({ modelCount: 3 });
+    setup({ modelIds: [11, 12, 13] });
     expect(screen.getByText("3 selected")).toBeInTheDocument();
   });
 
@@ -177,7 +236,7 @@ describe("BatchToolbar", () => {
 
   it("confirms before deleting", async () => {
     const user = userEvent.setup();
-    const props = setup({ modelCount: 2 });
+    const props = setup();
 
     await user.click(screen.getByRole("button", { name: /delete/i }));
     // Confirm inside the dialog (the toolbar also has a "Delete" button).
@@ -188,11 +247,11 @@ describe("BatchToolbar", () => {
   });
 
   it.each([
-    { label: "folder-only selection", modelCount: 0 },
-    { label: "mixed selection", modelCount: 2 },
-  ])("explains collection deletion recovery for $label", async ({ modelCount }) => {
+    { label: "folder-only selection", modelIds: [] },
+    { label: "mixed selection", modelIds: [11, 12] },
+  ])("explains collection deletion recovery for $label", async ({ modelIds }) => {
     const user = userEvent.setup();
-    setup({ modelCount, selectedCollections: [node(collection())] });
+    setup({ modelIds, selectedCollections: [node(collection())] });
 
     await user.click(screen.getByRole("button", { name: /^delete$/i }));
 
@@ -203,7 +262,7 @@ describe("BatchToolbar", () => {
 
   it("retains model-only deletion guidance", async () => {
     const user = userEvent.setup();
-    setup({ modelCount: 2 });
+    setup();
 
     await user.click(screen.getByRole("button", { name: /^delete$/i }));
 
@@ -216,7 +275,7 @@ describe("BatchToolbar", () => {
   it("adapts actions and renames selected folders", async () => {
     const user = userEvent.setup();
     const folder = node(collection());
-    const props = setup({ modelCount: 0, selectedCollections: [folder] });
+    const props = setup({ modelIds: [], selectedCollections: [folder] });
 
     expect(screen.queryByRole("button", { name: /^tag$/i })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /rename/i }));
@@ -235,7 +294,7 @@ describe("BatchToolbar", () => {
     const folder = node(collection());
     const latest = { ...folder, name: "Theirs", edit_version: 6 };
     const props = setup({
-      modelCount: 0,
+      modelIds: [],
       selectedCollections: [folder],
       onRenameCollections: vi
         .fn<BatchToolbarProps["onRenameCollections"]>()
@@ -268,7 +327,7 @@ describe("BatchToolbar", () => {
     const child = collection({ id: 2, name: "Archive", path: "projects/archive", parent_id: 1 });
     const target = collection({ id: 3, name: "Storage", path: "storage" });
     setup({
-      modelCount: 0,
+      modelIds: [],
       selectedCollections: [node(selected)],
       library: [selected, child, target],
     });

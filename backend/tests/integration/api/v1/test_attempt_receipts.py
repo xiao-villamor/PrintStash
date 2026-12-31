@@ -7,14 +7,14 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.core.time import utcnow
-from app.db.models import PrintJobState
+from app.db.models import PrintJob, PrintJobState
 from app.db.models.production_attempts import (
     MaterialExtractionState,
     ProductionAttempt,
     ProductionAttemptSource,
 )
 from app.modules.identity.auth import create_access_token
-from tests.factories.identity import build_user
+from tests.factories.identity import bearer, build_user
 from tests.factories.library import build_file, build_model
 from tests.factories.printers import build_print_job, build_printer
 
@@ -79,6 +79,22 @@ def closed(client: TestClient, command):
     response = client.post(url, headers=headers, json=payload)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def _receipt_url(route: str, attempt, closed) -> str:
+    if route == "cost":
+        return f"/api/v1/production-attempts/{attempt.id}/cost"
+    return f"/api/v1/cost-receipts/{closed['receipt_id']}/history"
+
+
+def _delete_job(session: Session, attempt, gone: str) -> None:
+    job = session.get(PrintJob, attempt.job_id)
+    assert job
+    if gone == "purged":
+        session.delete(job)
+    else:
+        job.deleted_at = utcnow()
+    session.commit()
 
 
 class TestAttemptReceipts:
@@ -318,22 +334,80 @@ class TestAttemptReceipts:
         assert updated.json()["energy"]["energy_mwh"] == 400_000
         assert client.get(url + "/proposal", headers=auth_headers).json() is None
 
-    def test_revision_history_requires_live_job(
+    @pytest.mark.parametrize("gone", ["trashed", "purged"])
+    @pytest.mark.parametrize("route", ["cost", "history"])
+    def test_admin_reads_the_receipt_of_a_deleted_job(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        closed,
+        attempt,
+        gone: str,
+        route: str,
+    ) -> None:
+        _delete_job(db_session, attempt, gone)
+
+        response = client.get(
+            _receipt_url(route, attempt, closed), headers=auth_headers
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        saved = body["items"][0] if route == "history" else body
+        assert (saved["receipt_id"], saved["total"]) == (
+            closed["receipt_id"],
+            closed["total"],
+        )
+
+    @pytest.mark.parametrize("route", ["cost", "history"])
+    def test_member_cannot_read_the_receipt_of_a_deleted_job(
+        self,
+        client: TestClient,
+        db_session: Session,
+        closed,
+        attempt,
+        make_user,
+        route: str,
+    ) -> None:
+        _delete_job(db_session, attempt, "purged")
+
+        response = client.get(
+            _receipt_url(route, attempt, closed),
+            headers=bearer(make_user("receipt-reader")),
+        )
+
+        assert response.status_code == 403
+        assert closed["total"] not in response.text
+
+    def test_receipt_of_a_deleted_job_cannot_be_corrected(
         self, client: TestClient, auth_headers, db_session: Session, closed, attempt
     ) -> None:
-        from app.db.models import PrintJob
+        _delete_job(db_session, attempt, "purged")
 
-        job = db_session.get(PrintJob, attempt.job_id)
-        assert job
-        job.deleted_at = utcnow()
-        db_session.commit()
-        assert (
-            client.get(
-                f"/api/v1/cost-receipts/{closed['receipt_id']}/history",
-                headers=auth_headers,
-            ).status_code
-            == 404
+        response = client.post(
+            f"/api/v1/cost-receipts/{closed['receipt_id']}/corrections",
+            headers=auth_headers | {"Idempotency-Key": "late"},
+            json={
+                "version": closed["version"],
+                "preview_hash": closed["preview_hash"],
+                "reason": "Too late",
+            },
         )
+
+        assert response.status_code == 404
+
+    def test_deleted_job_without_a_receipt_has_no_cost(
+        self, client: TestClient, auth_headers, db_session: Session, attempt
+    ) -> None:
+        _delete_job(db_session, attempt, "purged")
+
+        response = client.get(
+            f"/api/v1/production-attempts/{attempt.id}/cost", headers=auth_headers
+        )
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "attempt_not_found"
 
     def test_printer_job_list_hides_financial_breakdown(
         self, client: TestClient, db_session: Session, attempt, auth_headers

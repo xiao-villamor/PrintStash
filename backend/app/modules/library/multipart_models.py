@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from typing import NamedTuple
 
-from sqlalchemy import func, or_, true
+from sqlalchemy import case, func, or_, true
 from sqlalchemy.orm import class_mapper, defer, lazyload
 from sqlalchemy.sql import ColumnElement
 from sqlmodel import Session, col, select
@@ -22,6 +23,7 @@ from app.db.models import (
     CollectionRole,
     Document,
     File,
+    FileRevisionStatus,
     FileType,
     Model,
     MultipartModel,
@@ -124,24 +126,40 @@ def _tag_names(session: Session, multipart_model_id: int) -> list[str]:
     )
 
 
+class _FileCounts(NamedTuple):
+    sources: int = 0
+    gcode: int = 0
+    known_good: int = 0
+
+
 def _file_counts(
     session: Session, model_ids: list[int] | SelectOfScalar[int]
-) -> dict[int, tuple[int, int]]:
-    counts: dict[int, tuple[int, int]] = defaultdict(lambda: (0, 0))
+) -> dict[int, _FileCounts]:
+    counts: dict[int, _FileCounts] = defaultdict(_FileCounts)
     if isinstance(model_ids, list) and not model_ids:
         return counts
     rows = session.exec(
-        select(File.model_id, File.file_type, func.count(col(File.id)))
+        select(
+            File.model_id,
+            File.file_type,
+            func.count(col(File.id)),
+            func.sum(
+                case(
+                    (col(File.revision_status) == FileRevisionStatus.KNOWN_GOOD, 1),
+                    else_=0,
+                )
+            ),
+        )
         .where(col(File.model_id).in_(model_ids), live(File))
         .group_by(col(File.model_id), col(File.file_type))
     ).all()
-    for model_id, file_type, count in rows:
-        source_count, gcode_count = counts[int(model_id)]
-        if file_type == FileType.GCODE:
-            gcode_count += int(count)
-        else:
-            source_count += int(count)
-        counts[int(model_id)] = source_count, gcode_count
+    for model_id, file_type, count, known_good in rows:
+        so_far = counts[int(model_id)]
+        counts[int(model_id)] = (
+            so_far._replace(gcode=int(count), known_good=int(known_good or 0))
+            if file_type == FileType.GCODE
+            else so_far._replace(sources=so_far.sources + int(count))
+        )
     return counts
 
 
@@ -149,7 +167,7 @@ def _member_read(
     model: Model | None,
     *,
     model_id: int,
-    counts: dict[int, tuple[int, int]],
+    counts: dict[int, _FileCounts],
     choice: MultipartModelChoice | None = None,
     live_source_ids: set[int] | None = None,
 ) -> MultipartMemberRead:
@@ -173,7 +191,7 @@ def _member_read(
             choice_id=choice.id,
             available=False,
         )
-    source_count, gcode_count = counts[model_id]
+    files = counts[model_id]
     return MultipartMemberRead(
         id=model_id,
         choice_id=choice.id if choice is not None else None,
@@ -182,8 +200,9 @@ def _member_read(
         name=model.name,
         slug=model.slug,
         thumbnail_url=models_projections.thumb_url(model),
-        source_file_count=source_count,
-        gcode_revision_count=gcode_count,
+        source_file_count=files.sources,
+        gcode_revision_count=files.gcode,
+        known_good_revision_count=files.known_good,
         available=True,
     )
 
@@ -311,6 +330,9 @@ def _list_item(
         collection_id=aggregate.collection_id,
         collection_label=labels.get(collection) if collection is not None else None,
         part_count=len(parts),
+        available_part_count=sum(
+            any(member.available for member in part.models) for part in parts
+        ),
         model_count=model_count,
         guide_count=len(guides),
         cover_model_id=aggregate.cover_model_id,
@@ -464,6 +486,18 @@ def read_items_by_ids(
     )
 
 
+def _tags_by_set(session: Session, ids: list[int]) -> dict[int, list[str]]:
+    tags: dict[int, list[str]] = defaultdict(list)
+    for group_id, name in session.exec(
+        select(col(MultipartModelTagLink.multipart_model_id), col(Tag.name))
+        .join(Tag, col(Tag.id) == col(MultipartModelTagLink.tag_id))
+        .where(col(MultipartModelTagLink.multipart_model_id).in_(ids), live(Tag))
+        .order_by(col(Tag.name))
+    ):
+        tags[group_id].append(name)
+    return tags
+
+
 def _card_items(
     session: Session,
     user: User,
@@ -518,14 +552,7 @@ def _card_items(
             .group_by(col(Document.multipart_model_id))
         ).all()
     )
-    tags: dict[int, list[str]] = defaultdict(list)
-    for group_id, name in session.exec(
-        select(col(MultipartModelTagLink.multipart_model_id), col(Tag.name))
-        .join(Tag, col(Tag.id) == col(MultipartModelTagLink.tag_id))
-        .where(col(MultipartModelTagLink.multipart_model_id).in_(ids), live(Tag))
-        .order_by(col(Tag.name))
-    ):
-        tags[group_id].append(name)
+    tags = _tags_by_set(session, ids)
     source_is_live = or_(
         col(MultipartModelChoice.source_file_id).is_(None),
         col(MultipartModelChoice.source_file_id).in_(
@@ -533,10 +560,15 @@ def _card_items(
         ),
     )
     members: dict[int, dict[int, Model]] = defaultdict(dict)
+    available_parts: dict[int, set[int]] = defaultdict(set)
     first_thumbnail: dict[int, str] = {}
     in_shown_sets = col(MultipartModelChoice.multipart_model_id).in_(ids)
     choices = (
-        select(col(MultipartModelChoice.multipart_model_id), Model)
+        select(
+            col(MultipartModelChoice.multipart_model_id),
+            col(MultipartModelChoice.multipart_part_id),
+            Model,
+        )
         .join(Model, col(Model.id) == col(MultipartModelChoice.model_id))
         .where(
             in_shown_sets,
@@ -564,7 +596,8 @@ def _card_items(
         col(MultipartModelChoice.sort_order),
         col(MultipartModelChoice.id),
     )
-    for group_id, model in session.exec(choices):
+    for group_id, part_id, model in session.exec(choices):
+        available_parts[group_id].add(part_id)
         members[group_id][stored_id(model)] = model
         thumbnail = models_projections.thumb_url(model)
         if thumbnail is not None:
@@ -595,6 +628,7 @@ def _card_items(
                 collection_id=row.collection_id,
                 collection_label=labels.get(path) if path is not None else None,
                 part_count=parts.get(group_id, 0),
+                available_part_count=len(available_parts[group_id]),
                 model_count=counts.get(group_id, 0),
                 guide_count=guides.get(group_id, 0),
                 cover_model_id=row.cover_model_id,

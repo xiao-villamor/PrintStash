@@ -286,6 +286,7 @@ function BarList({
   limit,
   order,
   links = true,
+  empty,
 }: {
   includeEmpty?: boolean;
   rows: BarRow[];
@@ -295,6 +296,7 @@ function BarList({
   order: ListOrder;
   /** A preview inside "Add panels" names rows without linking away. */
   links?: boolean;
+  empty?: string;
 }) {
   const shown = namedFirst(
     sortRows(
@@ -303,7 +305,7 @@ function BarList({
       order.direction,
     ),
   ).slice(0, limit);
-  if (!shown.length) return <PanelEmpty />;
+  if (!shown.length) return <PanelEmpty text={empty} />;
   return <RankingList items={shown} label={label} scale={max} links={links} />;
 }
 
@@ -504,6 +506,9 @@ function CatalogBody({
                 limit={limit}
                 max={listScale(panel.metric)}
                 links={links}
+                empty={
+                  panel.metric === "top_models" ? uiText("dashboards.noModelPrints") : undefined
+                }
                 rows={catalogList(panel.metric, rows, ctx)}
               />
             );

@@ -34,6 +34,7 @@ function openReview(
     collection?: string | null;
     readJob?: RouteAnswer;
     select?: RouteAnswer;
+    trashed?: string[];
   } = {},
 ) {
   const jobId = `review-${++sequence}`;
@@ -67,6 +68,17 @@ function openReview(
                 },
           }),
         ),
+      "GET /api/v1/ingest/archive/archive-1/trashed-files": json({
+        matches: (options.trashed ?? []).map((entry_name, index) => ({
+          entry_name,
+          sha256: String(index).repeat(64),
+          state: "model_trashed",
+          model_id: 70 + index,
+          model_name: `Trashed ${index}`,
+          collection_label: "Animals",
+          original_filename: entry_name,
+        })),
+      }),
       "POST /api/v1/ingest/archive/archive-1/select":
         options.select ?? json({ job_id: `import-${jobId}`, state: "queued" }, 202),
       ...collectionTreeRoutes([
@@ -583,5 +595,258 @@ describe("Archive grouping", () => {
 
       expect(screen.queryByText(/^Archive ·/)).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("Archive pieces that share a name", () => {
+  const twins: ArchiveEntry[] = [
+    { name: "Left/bracket.stl", size_bytes: 12, file_type: "stl", is_image: false },
+    { name: "Right/bracket.stl", size_bytes: 13, file_type: "stl", is_image: false },
+    { name: "lid.stl", size_bytes: 14, file_type: "stl", is_image: false },
+  ];
+
+  async function chooseAsSet(options: Parameters<typeof openReview>[0] = {}) {
+    const app = openReview({ entries: twins, ...options });
+    await userEvent.click(await screen.findByRole("button", { name: "Select all 3 ZIP files" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Multipart Model" }));
+    return app;
+  }
+
+  it("tells pieces of one name apart by their folder", async () => {
+    await chooseAsSet();
+
+    expect(screen.getByLabelText("Piece name: Left/bracket.stl")).toHaveValue("bracket (Left)");
+    expect(screen.getByLabelText("Piece name: Right/bracket.stl")).toHaveValue("bracket (Right)");
+    expect(screen.getByLabelText("Piece name: lid.stl")).toHaveValue("lid");
+    expect(screen.getByRole("button", { name: "Import 3 selected" })).toBeEnabled();
+  });
+
+  it("refuses a repeated piece name before importing", async () => {
+    const app = await chooseAsSet();
+    const right = screen.getByLabelText("Piece name: Right/bracket.stl");
+    await userEvent.clear(right);
+    await userEvent.type(right, " LID ");
+
+    expect(screen.getByText("Another part already has this name.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Import 3 selected" })).toBeDisabled();
+    expect(app.requestsWithMethod("POST")).toEqual([]);
+  });
+
+  it("accepts the name once it is different", async () => {
+    await chooseAsSet();
+    const right = screen.getByLabelText("Piece name: Right/bracket.stl");
+    await userEvent.clear(right);
+    await userEvent.type(right, "lid");
+
+    await userEvent.type(right, " two");
+
+    expect(screen.queryByText("Another part already has this name.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import 3 selected" })).toBeEnabled();
+  });
+});
+
+describe("Archive review reopened", () => {
+  const guide: ArchiveEntry = {
+    name: "manual.pdf",
+    size_bytes: 20,
+    file_type: null,
+    is_image: false,
+    is_document: true,
+  };
+
+  it("keeps every choice of the review", async () => {
+    const app = openReview({ entries: [...entries, guide] });
+    await userEvent.click(await screen.findByRole("button", { name: "Open folder Animals" }));
+    await userEvent.click(screen.getByRole("button", { name: "Animals/cat.stl" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Multipart Model" }));
+    await userEvent.clear(screen.getByLabelText("Multipart name"));
+    await userEvent.type(screen.getByLabelText("Multipart name"), "Pets");
+    await userEvent.type(screen.getByLabelText("Piece name: Animals/cat.stl"), " body");
+    await userEvent.click(screen.getByRole("button", { name: /^Documents/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "manual.pdf" }));
+
+    app.rerender(<p>Elsewhere</p>);
+    app.rerender(<ArchiveReviewDialog jobId={app.jobId} onClose={app.onClose} />);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("1 of 3 files selected");
+    expect(screen.getByRole("radio", { name: "Multipart Model" })).toBeChecked();
+    expect(screen.getByLabelText("Multipart name")).toHaveValue("Pets");
+    expect(screen.getByLabelText("Piece name: Animals/cat.stl")).toHaveValue("cat body");
+    expect(screen.getByRole("button", { name: /^Documents/ })).toHaveAccessibleName(
+      "Documents 1 of 1 selected",
+    );
+  });
+
+  it("keeps the destination picked", async () => {
+    const app = openReview({ collection: "My Parts" });
+    await userEvent.click(await screen.findByRole("button", { name: "Select all 3 ZIP files" }));
+    await userEvent.click(screen.getByRole("button", { name: "My Parts" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Vault root" }));
+
+    app.rerender(<p>Elsewhere</p>);
+    app.rerender(<ArchiveReviewDialog jobId={app.jobId} onClose={app.onClose} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Import 3 selected" }));
+
+    await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).not.toHaveProperty("collection");
+  });
+
+  it("explains that the ZIP is no longer kept", async () => {
+    openReview({ select: json({ detail: "archive_expired" }, 410) });
+    await userEvent.click(await screen.findByRole("button", { name: "Select all 3 ZIP files" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Import 3 selected" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "PrintStash no longer keeps this ZIP. Upload it again to import its files.",
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("3 of 3 files selected");
+  });
+
+  it("explains a review whose Job is gone", async () => {
+    openReview({ readJob: json({ detail: "job_not_found" }, 404) });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "PrintStash no longer keeps this ZIP. Upload it again to import its files.",
+    );
+  });
+});
+
+describe("Archive with guides and no models", () => {
+  const guides: ArchiveEntry[] = [
+    { name: "guide.md", size_bytes: 8, file_type: null, is_image: false, is_document: true },
+    { name: "manual.pdf", size_bytes: 20, file_type: null, is_image: false, is_document: true },
+  ];
+
+  it("explains the ZIP above its guides", async () => {
+    openReview({ entries: guides });
+
+    expect(
+      await screen.findByText(
+        "This ZIP has no 3D files. You can import its guides and images as Documents.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "guide.md" })).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Multipart Model" })).not.toBeInTheDocument();
+  });
+
+  it("imports only the chosen guides", async () => {
+    const app = openReview({ entries: guides });
+    await userEvent.click(await screen.findByRole("checkbox", { name: "guide.md" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Import 1 Document" }));
+
+    await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
+    expect(JSON.parse(app.requestsWithMethod("POST")[0].body)).toMatchObject({
+      names: [],
+      intake: { mode: "separate", documents: ["guide.md"] },
+    });
+  });
+
+  it("offers no 3D file browser", async () => {
+    openReview({ entries: guides });
+
+    await userEvent.click(await screen.findByRole("checkbox", { name: "guide.md" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 2 selected");
+    expect(screen.queryByRole("searchbox", { name: "Search ZIP files" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No importable 3D files in this archive.")).not.toBeInTheDocument();
+  });
+
+  it("waits for a guide to be chosen", async () => {
+    openReview({ entries: guides });
+
+    await screen.findByRole("checkbox", { name: "guide.md" });
+
+    expect(screen.getByRole("button", { name: "Import 0 Documents" })).toBeDisabled();
+  });
+});
+
+describe("Archive destinations", () => {
+  it("shows the full path of every folder the import fills", async () => {
+    openReview({ collection: "My Parts" });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Select all 3 ZIP files" }));
+
+    const destinations = await screen.findByRole("list", { name: "Where files will be saved" });
+    expect(
+      within(destinations)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["My Parts / parts / Animals2 files", "My Parts / parts / Vehicles1 file"]);
+  });
+
+  it("does not repeat a folder named like the one that holds it", async () => {
+    openReview({
+      collection: "My Parts",
+      entries: [{ name: "parts/arm.stl", size_bytes: 12, file_type: "stl", is_image: false }],
+    });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Select all 1 ZIP files" }));
+
+    expect(
+      await screen.findByRole("list", { name: "Where files will be saved" }),
+    ).toHaveTextContent("My Parts / parts1 file");
+  });
+});
+
+describe("Archive pieces in the Trash", () => {
+  const importButton = () => screen.getByRole("button", { name: "Import 2 selected" });
+
+  async function chooseAll() {
+    const user = userEvent.setup();
+    const view = openReview({
+      entries: entries.slice(0, 2),
+      trashed: ["Animals/cat.stl"],
+      collection: "My Parts",
+    });
+    await user.click(await screen.findByRole("button", { name: "Select all 2 ZIP files" }));
+    return { user, ...view };
+  }
+
+  it("asks before importing a chosen piece that is in the Trash", async () => {
+    await chooseAll();
+
+    const warning = await screen.findByRole("region", {
+      name: "1 selected file is in the Trash",
+    });
+    expect(within(warning).getByText("Trashed 0 · Animals")).toBeVisible();
+    expect(
+      within(screen.getByRole("list", { name: "Where files will be saved" })).getByText("1 file"),
+    ).toBeVisible();
+    expect(importButton()).toBeDisabled();
+  });
+
+  it("restores the piece only once it is agreed", async () => {
+    const { user, requestsWithMethod } = await chooseAll();
+
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Restore from the Trash with this import" }),
+    );
+    await user.click(importButton());
+
+    await waitFor(() =>
+      expect(JSON.parse(requestsWithMethod("POST")[0]?.body ?? "{}")).toMatchObject({
+        names: ["Animals/cat.stl", "Animals/dog.stl"],
+        restore: [{ entry_name: "Animals/cat.stl", model_id: 70 }],
+      }),
+    );
+  });
+
+  it("leaves the piece out of the import", async () => {
+    const { user } = await chooseAll();
+
+    await user.click(await screen.findByRole("button", { name: "Leave out" }));
+
+    expect(screen.queryByRole("region", { name: /in the Trash/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import 1 selected" })).toBeEnabled();
+  });
+
+  it("says nothing about a piece that was not chosen", async () => {
+    openReview({ entries: entries.slice(0, 2), trashed: ["Animals/cat.stl"] });
+
+    await screen.findByRole("button", { name: "Select all 2 ZIP files" });
+
+    expect(screen.queryByRole("region", { name: /in the Trash/ })).not.toBeInTheDocument();
   });
 });

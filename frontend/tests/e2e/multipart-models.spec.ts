@@ -17,6 +17,7 @@ const candidates: MultipartModelCandidate[] = [
     thumbnail_url: null,
     source_file_count: 1,
     gcode_revision_count: 1,
+    known_good_revision_count: 0,
     available: true,
   },
   {
@@ -26,6 +27,7 @@ const candidates: MultipartModelCandidate[] = [
     thumbnail_url: null,
     source_file_count: 1,
     gcode_revision_count: 2,
+    known_good_revision_count: 0,
     available: true,
   },
   {
@@ -35,6 +37,7 @@ const candidates: MultipartModelCandidate[] = [
     thumbnail_url: null,
     source_file_count: 1,
     gcode_revision_count: 1,
+    known_good_revision_count: 0,
     available: true,
   },
   {
@@ -44,6 +47,7 @@ const candidates: MultipartModelCandidate[] = [
     thumbnail_url: null,
     source_file_count: 1,
     gcode_revision_count: 3,
+    known_good_revision_count: 0,
     available: true,
   },
 ];
@@ -59,6 +63,7 @@ const populatedMobileDetail: MultipartModelRead = {
   collection_id: 1,
   collection_label: "Tetitas",
   part_count: 1,
+  available_part_count: 1,
   model_count: 2,
   guide_count: 0,
   cover_model_id: 1,
@@ -205,6 +210,7 @@ test.describe("multipart models", () => {
             json: {
               ...populatedMobileDetail,
               part_count: 1,
+              available_part_count: 1,
               model_count: 1,
               parts: [
                 {
@@ -392,6 +398,7 @@ test.describe("multipart models", () => {
       collection_id: null,
       collection_label: null,
       part_count: 0,
+      available_part_count: 0,
       model_count: 0,
       guide_count: 0,
       cover_model_id: null,

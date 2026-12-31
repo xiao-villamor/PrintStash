@@ -13,7 +13,13 @@ import { StatsPanel } from "@/components/statistics/stats-panel";
 import { dayLabel } from "@/components/statistics/chart-format";
 import { ChartFill, ChartTooltipCard, ChartTooltipRow } from "@/components/ui/chart";
 import { inputClasses } from "@/components/ui/input";
-import type { CountCoverage, ReportDay } from "@/lib/api/cost-reports";
+import { Figure } from "@/components/statistics/figure";
+import {
+  lossCost,
+  type CountCoverage,
+  type ReportDay,
+  type ReportTotals,
+} from "@/lib/api/cost-reports";
 import {
   activeDot,
   CHART_GRID,
@@ -34,8 +40,8 @@ interface Measure {
   metric: ReportMessage;
   clock: ReportMessage;
   unit?: "currency" | "energy";
-  value: (day: ReportDay) => string | null;
-  coverage?: (day: ReportDay) => CountCoverage;
+  value: (day: ReportTotals) => string | null;
+  coverage?: (day: ReportTotals) => CountCoverage;
 }
 
 const measures: Measure[] = [
@@ -88,6 +94,12 @@ const measures: Measure[] = [
     coverage: (d) => d.manufacturing.energy.coverage,
   },
   {
+    metric: "losses",
+    clock: "closedClock",
+    unit: "currency",
+    value: (d) => lossCost(d.manufacturing),
+  },
+  {
     metric: "lossLotCost",
     clock: "closedClock",
     unit: "currency",
@@ -123,11 +135,13 @@ const measures: Measure[] = [
 
 export function Series({
   days,
+  totals,
   currency,
   indicator,
   onIndicator,
 }: {
   days: ReportDay[];
+  totals: ReportTotals;
   currency: string;
   indicator: string | null;
   onIndicator: (metric: ReportMessage) => void;
@@ -185,6 +199,12 @@ export function Series({
             ))}
           </select>
         </div>
+        <Figure
+          size="md"
+          label={t(selected.metric)}
+          shown={selected.value(totals) === null ? null : shown(selected.value(totals))}
+          note={t("wholePeriod")}
+        />
         {chart.some(({ y }) => y !== null) && (
           <div aria-hidden="true">
             <ResponsiveContainer

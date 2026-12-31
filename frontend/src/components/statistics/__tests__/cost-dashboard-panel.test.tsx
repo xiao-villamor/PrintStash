@@ -121,11 +121,57 @@ describe("Cost report dashboard panels", () => {
     renderApp(grid([{ ...delivery, metric }]), { routes: { [`GET ${path}`]: readings } });
 
     const panel = within(screen.getByRole("region", { name: costMetricLabel(metric) }));
-    expect(await panel.findByRole("link", { name: t("costDashboards.detail") })).toHaveAttribute(
-      "href",
-      "/statistics?tab=costs&view=reports",
-    );
+    expect(await panel.findByRole("link", { name: t("costDashboards.detail") })).toBeVisible();
     for (const amount of amounts) expect(panel.getAllByText(reading(amount))[0]).toBeVisible();
+  });
+
+  it.each([
+    ["attempt_energy", "attemptEnergy"],
+    ["manufacturing", "manufacturing"],
+  ] as const)("opens the %s report on the window it read", async (metric, indicator) => {
+    const { requests } = renderApp(grid([{ ...delivery, metric, days: 7, currency: "EUR" }]), {
+      routes: { [`GET ${path}`]: readings },
+    });
+
+    const link = await screen.findByRole("link", { name: t("costDashboards.detail") });
+    const read = new URL(requests().find(({ url }) => url.startsWith(path))!.url, location.origin);
+    const opened = new URL(link.getAttribute("href")!, location.origin).searchParams;
+    expect(Object.fromEntries(opened)).toEqual({
+      tab: "costs",
+      view: "reports",
+      report: "trends",
+      reportMetric: indicator,
+      reportStart: read.searchParams.get("start"),
+      reportEnd: read.searchParams.get("end"),
+      reportZone: "Asia/Tokyo",
+      reportAsOf: "2026-03-01T00:00:00Z",
+      currency: "EUR",
+    });
+  });
+
+  it("names both ends of a rolling window with their hours", async () => {
+    renderApp(grid([delivery]), {
+      routes: {
+        [`GET ${path}`]: (url) =>
+          readings(
+            url.replace(
+              /start=[^&]+&end=[^&]+/,
+              "start=2026-03-01T08:40:00Z&end=2026-03-02T08:40:00Z",
+            ),
+          ),
+      },
+    });
+
+    expect(await screen.findByText(/Mar 1, 2026, 5:40\sPM – Mar 2, 2026, 5:40\sPM/)).toBeVisible();
+  });
+
+  it.each([
+    [1, "Last 24 hours · JPY"],
+    [7, "Last 7 days up to now · JPY"],
+  ])("describes a rolling range of %s", async (days, text) => {
+    renderApp(grid([{ ...delivery, days }]), { routes: { [`GET ${path}`]: readings } });
+
+    expect(await screen.findByText(text)).toBeVisible();
   });
 
   it("says how many attempts the energy covers", async () => {

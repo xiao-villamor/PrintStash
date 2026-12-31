@@ -44,6 +44,8 @@ export interface AttemptTotals {
   power_coverage: TimeCoverage;
   known_cost: string | null;
   cost_coverage: CountCoverage;
+  material_cost: string | null;
+  material_coverage: CountCoverage;
 }
 
 export interface ManufacturingTotals {
@@ -110,6 +112,7 @@ export interface AttemptReport extends AttemptReference {
   currency: string | null;
   known_cost: string | null;
   complete_cost: string | null;
+  material_cost: string | null;
   estimated_cost: boolean;
   missing: string[];
   energy_kwh: string | null;
@@ -187,8 +190,25 @@ function parameters({ currency, start, end, timezone }: ReportFilters) {
   return new URLSearchParams({ currency, start, end, timezone });
 }
 
-export function readCostReport(filters: ReportFilters, signal: AbortSignal) {
-  return getJson<CostReport>(`${path}?${parameters(filters)}`, { signal });
+/** The report over `filters`, as it is now or as it was at `asOf`. */
+export function readCostReport(
+  filters: ReportFilters,
+  signal: AbortSignal,
+  asOf: string | null = null,
+) {
+  const params = parameters(filters);
+  if (asOf !== null) params.set("as_of", asOf);
+  return getJson<CostReport>(`${path}?${params}`, { signal });
+}
+
+/** What the lots lost: those with no accepted unit, plus failed or cancelled attempts. */
+export function lossCost({
+  loss_lot_cost: lots,
+  failed_attempt_cost: attempts,
+}: ManufacturingTotals) {
+  if (lots === null) return attempts;
+  if (attempts === null) return lots;
+  return String(Number(lots) + Number(attempts));
 }
 
 export function readCostReportExport(cut: ReportCut, signal: AbortSignal) {

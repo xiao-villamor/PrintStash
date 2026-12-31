@@ -12,6 +12,7 @@ import { Activity, AlertTriangle, Cpu, Layers, Server, RefreshCw } from "lucide-
 import { listingLocation } from "@/lib/task-center";
 import { Link } from "@/lib/link";
 
+import { WorkFailedFiles } from "@/components/work-failed-files";
 import { WorkProcessingCard } from "@/components/work-processing-card";
 import { SettingsCard, SettingsEmptyRow } from "@/components/settings-card";
 import { formatDateTime } from "@/components/settings/settings-format";
@@ -423,12 +424,17 @@ function BackgroundWorkView({
               { label: uiText("Waiting to start"), value: waiting, icon: Layers },
               {
                 label: uiText("Files with something missing"),
-                value: overview.failed_derivatives,
+                value: overview.failed_files,
+                note:
+                  overview.failed_derivatives > 0
+                    ? uiText("work.failedOperations", { count: overview.failed_derivatives })
+                    : undefined,
                 icon: AlertTriangle,
               },
-            ].map(({ label, value, icon: Icon }) => (
+            ].map(({ label, value, note, icon: Icon }) => (
               <div
                 key={label}
+                data-work-figure
                 className="py-2 sm:border-l sm:border-border sm:px-4 sm:first:border-0 sm:first:pl-0"
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -436,6 +442,7 @@ function BackgroundWorkView({
                   <Icon className="h-4 w-4" aria-hidden />
                 </div>
                 <p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p>
+                {note && <p className="text-xs tabular-nums text-muted-foreground">{note}</p>}
               </div>
             ))}
           </div>
@@ -500,11 +507,13 @@ function BackgroundWorkView({
               { count: overview.failed_derivatives },
             )}
           >
-            {overview.failed_jobs.length === 0 ? (
+            <WorkFailedFiles files={overview.failed_file_details} total={overview.failed_files} />
+            {overview.failed_jobs.length === 0 && overview.failed_files === 0 && (
               <p className="border-b px-4 py-4 text-sm text-muted-foreground sm:px-5">
                 {uiText("No recent failures.")}
               </p>
-            ) : (
+            )}
+            {overview.failed_jobs.length > 0 && (
               <div className="border-b">
                 <ul className="divide-y divide-border">
                   {(showAllFailures

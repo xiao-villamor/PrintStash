@@ -32,6 +32,7 @@ const SINGLE_VERSION = left("the explorer keeps each Model at one Design Version
  */
 export const WRITES = {
   "artifact-uploads": {
+    findKnownFiles: { asks: "it checks which files the Library has before an upload is sent" },
     createArtifactUpload: by("upload"),
     putArtifactUploadChunk: { acts: ["upload"], untried: FIRST_ONLY },
     finalizeArtifactUpload: { acts: ["upload"], untried: FIRST_ONLY },
@@ -80,6 +81,7 @@ export const WRITES = {
       acts: ["tag-file"],
       untried: "two people never change the tags of one file at once",
     },
+    readTrashImpact: { asks: "it reads which sets lose a part before anything is deleted" },
     trashSourceFile: by("trash-file"),
     restoreSourceFile: by("restore-file"),
     deleteFileRevision: by("trash-revision"),

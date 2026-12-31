@@ -41,6 +41,17 @@ const anyFilters: fc.Arbitrary<SavedViewFilters> = fc.record({
 });
 
 describe("Search filter URLs", () => {
+  it("reads a file type however its case was written", () => {
+    expect(readSearchFilters(new URLSearchParams("file_type=3MF")).file_type).toEqual(["3mf"]);
+  });
+
+  it("keeps the identity of the chosen collection", () => {
+    const params = new URLSearchParams("c=alfa&cid=13");
+
+    expect(readSearchFilters(params)).toMatchObject({ collection: "alfa", collection_id: 13 });
+    expect(writeSearchFilters(readSearchFilters(params)).toString()).toBe("c=alfa&cid=13");
+  });
+
   it("carries every filter through the URL", async () => {
     await holds(
       fc.property(anyFilters, (filters) => {

@@ -15,6 +15,7 @@ describe("filterValueText", () => {
     expect(filterValueText("revision_status", "needs_test")).toBe("Pendiente de prueba");
     expect(filterValueText("revision_status", "failed")).toBe("Fallida");
     expect(filterValueText("revision_status", "archived")).toBe("Archivada");
+    expect(filterValueText("revision_status", "unmarked")).toBe("Sin marcar");
     expect(filterValueText("print_outcome", "failed")).toBe("Fallido");
   });
   it("preserves user-authored facet values", () => {

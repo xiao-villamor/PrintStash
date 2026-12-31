@@ -310,6 +310,11 @@ for published builds.
   libraries are not tested. The collection sidebar loads one level at a time,
   in pages. `GET /api/v1/collections` is deprecated and still returns the
   whole tree; API clients should use `GET /api/v1/collections/children`.
+- A file inside an archive or a Pending Import that matches one in Trash fails on its
+  own. Upload it directly to choose whether to restore it.
+- Deleting a collection does not name the Multipart Models that lose parts. Moving a Model
+  or a source file to Trash does.
+- The **Documents** filter shows up to 100 documents. Narrow the text to find the rest.
 - **Select all matching items** selects up to 250,000 items at once. A larger
   view asks you to narrow the search or the filters.
 - Metadata extraction is best for common G-code emitted by OrcaSlicer,

@@ -27,12 +27,21 @@ export function listSharedDocuments(modelId: number, offset: number, signal: Abo
   return getJson<SharedDocument[]>(`/api/v1/documents/shared?${query}`, { signal });
 }
 
+export interface DocumentListQuery {
+  collection: string | null;
+  direct: boolean;
+  q: string | null;
+}
+
 export function listDocuments(
-  collection: string | null,
+  { collection, direct, q }: DocumentListQuery,
   options?: GetJsonOptions,
 ): Promise<DocumentListItem[]> {
-  const qs = collection ? `?collection=${encodeURIComponent(collection)}` : "";
-  return getJson<DocumentListItem[]>(`/api/v1/documents${qs}`, options);
+  const query = new URLSearchParams();
+  if (collection) query.set("collection", collection);
+  if (direct) query.set("direct", "true");
+  if (q) query.set("q", q);
+  return getJson<DocumentListItem[]>(`/api/v1/documents${query.size ? `?${query}` : ""}`, options);
 }
 
 export function getDocument(id: number, signal?: AbortSignal): Promise<DocumentRead> {

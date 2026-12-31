@@ -299,6 +299,7 @@ export interface FeedAssignment extends FeedSelection {
 
 /** A printer's own job list says how each print came out; a queue answer does not. */
 export interface PrintJobRead extends PrintJobFields, Partial<PrintOutcomeFields> {
+  is_print: boolean;
   feed_assignment?: FeedAssignment[];
   hold_reason?: string | null;
   start_mode?: "at_time" | "cheapest" | null;

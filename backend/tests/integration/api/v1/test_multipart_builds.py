@@ -3,7 +3,14 @@
 import pytest
 from sqlmodel import select
 
-from app.db.models import FileType, MultipartBuild, PrintJob, PrintJobState
+from app.db.models import (
+    FileType,
+    Model,
+    MultipartBuild,
+    Printer,
+    PrintJob,
+    PrintJobState,
+)
 from tests.factories import build_design_version, build_file
 
 
@@ -681,3 +688,309 @@ class TestManufacturingRecoveryAndValidation:
         )
         assert response.status_code == 409
         assert response.json()["detail"] == "build_archived"
+
+
+@pytest.fixture
+def hundred_piece_build(client, auth_headers, composition):
+    assembly, revision = composition
+    created = client.post(
+        "/api/v1/multipart-builds",
+        headers=auth_headers,
+        json={
+            "multipart_model_id": assembly["id"],
+            "name": "Hundred legs",
+            "object_quantity": 25,
+        },
+    )
+    assert created.status_code == 201, created.text
+    data = created.json()
+    selected = client.patch(
+        f"/api/v1/multipart-builds/{data['id']}/parts/{data['parts'][0]['id']}",
+        headers=auth_headers,
+        json={"version": data["version"], "revision_id": revision.id},
+    )
+    assert selected.status_code == 200, selected.text
+    return selected.json()
+
+
+def _plan_url(build):
+    return (
+        f"/api/v1/multipart-builds/{build['id']}/parts/{build['parts'][0]['id']}/plan"
+    )
+
+
+def _queue_url(build):
+    return (
+        f"/api/v1/multipart-builds/{build['id']}/parts/{build['parts'][0]['id']}/queue"
+    )
+
+
+class TestSavePartPlan:
+    """The plan a person made for a part outlives the page that made it."""
+
+    @pytest.fixture
+    def printer(self, make_printer):
+        return make_printer(name="Neptune 4")
+
+    @pytest.fixture
+    def planned(self, client, auth_headers, hundred_piece_build, printer):
+        saved = client.put(
+            _plan_url(hundred_piece_build),
+            headers=auth_headers,
+            json={
+                "version": hundred_piece_build["version"],
+                "units_per_job": 40,
+                "job_count": 3,
+                "strategy": "manual",
+                "printer_id": printer.id,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        return saved.json()
+
+    def test_a_build_without_a_plan_reports_none(self, hundred_piece_build):
+        assert hundred_piece_build["parts"][0]["plan"] is None
+
+    def test_reopening_a_build_returns_the_saved_plan(
+        self, client, auth_headers, planned, printer
+    ):
+        reopened = client.get(
+            f"/api/v1/multipart-builds/{planned['id']}", headers=auth_headers
+        )
+
+        part = reopened.json()["parts"][0]
+        assert part["plan"] == {
+            "units_per_job": 40,
+            "job_count": 3,
+            "remaining_units": 100,
+            "revision_id": part["revision_id"],
+            "strategy": "manual",
+            "printer_id": printer.id,
+            "changes": [],
+        }
+
+    def test_saving_again_replaces_the_plan(self, client, auth_headers, planned):
+        response = client.put(
+            _plan_url(planned),
+            headers=auth_headers,
+            json={
+                "version": planned["version"],
+                "units_per_job": 25,
+                "job_count": 4,
+                "strategy": "least_busy",
+            },
+        )
+
+        plan = response.json()["parts"][0]["plan"]
+        assert (plan["units_per_job"], plan["job_count"]) == (25, 4)
+        assert (plan["strategy"], plan["printer_id"]) == ("least_busy", None)
+
+    def test_a_new_revision_marks_the_plan_for_review(
+        self, client, auth_headers, planned, db_session, make_file
+    ):
+        part = planned["parts"][0]
+        other = make_file(
+            db_session.get(Model, part["selected_model_id"]),
+            file_type=FileType.GCODE,
+            filename="two-legs.gcode",
+        )
+
+        response = client.patch(
+            f"/api/v1/multipart-builds/{planned['id']}/parts/{part['id']}",
+            headers=auth_headers,
+            json={"version": planned["version"], "revision_id": other.id},
+        )
+
+        plan = response.json()["parts"][0]["plan"]
+        assert plan["changes"] == ["revision"]
+        assert plan["printer_id"] is not None
+
+    def test_queued_runs_mark_the_plan_for_review_once_cancelled(
+        self, client, auth_headers, planned, db_session
+    ):
+        queued = client.post(
+            _queue_url(planned),
+            headers=auth_headers,
+            json={
+                "version": planned["version"],
+                "units_per_job": 25,
+                "job_count": 1,
+                "routing": {"strategy": "least_busy"},
+            },
+        )
+        assert queued.status_code == 201, queued.text
+        assert queued.json()["parts"][0]["plan"]["changes"] == []
+        job = db_session.exec(select(PrintJob)).one()
+        attempt = queued.json()["parts"][0]["attempts"][0]
+        job.state = PrintJobState.FAILED
+        db_session.add(job)
+        db_session.commit()
+
+        confirmed = client.post(
+            f"/api/v1/multipart-builds/{planned['id']}/attempts/{attempt['id']}/confirm",
+            headers=auth_headers,
+            json={"version": 0, "valid_units": 0, "idempotency_key": "none"},
+        )
+
+        plan = confirmed.json()["parts"][0]["plan"]
+        assert plan["remaining_units"] == 75
+        assert plan["changes"] == ["remaining"]
+
+    def test_a_deleted_printer_keeps_the_plan_manual(
+        self, client, auth_headers, planned, printer, db_session
+    ):
+        db_session.delete(db_session.get(Printer, printer.id))
+        db_session.commit()
+
+        reopened = client.get(
+            f"/api/v1/multipart-builds/{planned['id']}", headers=auth_headers
+        )
+
+        plan = reopened.json()["parts"][0]["plan"]
+        assert (plan["strategy"], plan["printer_id"]) == ("manual", None)
+        assert plan["changes"] == ["printer"]
+
+    def test_queueing_remembers_the_printer_that_was_chosen(
+        self, client, auth_headers, hundred_piece_build, printer
+    ):
+        queued = client.post(
+            _queue_url(hundred_piece_build),
+            headers=auth_headers,
+            json={
+                "version": hundred_piece_build["version"],
+                "units_per_job": 50,
+                "job_count": 1,
+                "routing": {"strategy": "manual", "printer_id": printer.id},
+            },
+        )
+
+        assert queued.status_code == 201, queued.text
+        plan = queued.json()["parts"][0]["plan"]
+        assert (plan["strategy"], plan["printer_id"]) == ("manual", printer.id)
+        assert plan["remaining_units"] == 50
+
+    def test_queueing_some_runs_leaves_the_plan_for_the_rest(
+        self, client, auth_headers, hundred_piece_build
+    ):
+        queued = client.post(
+            _queue_url(hundred_piece_build),
+            headers=auth_headers,
+            json={
+                "version": hundred_piece_build["version"],
+                "units_per_job": 20,
+                "job_count": 3,
+            },
+        )
+
+        assert queued.status_code == 201, queued.text
+        plan = queued.json()["parts"][0]["plan"]
+        assert (plan["remaining_units"], plan["job_count"]) == (40, 2)
+
+    def test_a_stale_plan_does_not_overwrite_a_newer_build(
+        self, client, auth_headers, planned
+    ):
+        response = client.put(
+            _plan_url(planned),
+            headers=auth_headers,
+            json={
+                "version": planned["version"] - 1,
+                "units_per_job": 1,
+                "job_count": 1,
+                "strategy": "least_busy",
+            },
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "build_version_conflict"
+
+    def test_a_plan_needs_a_selected_revision(self, client, auth_headers, build):
+        data, _ = build
+
+        response = client.put(
+            _plan_url(data),
+            headers=auth_headers,
+            json={
+                "version": data["version"],
+                "units_per_job": 1,
+                "job_count": 1,
+                "strategy": "least_busy",
+            },
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "build_revision_required"
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            pytest.param({"units_per_job": 1.5}, id="fractional-units"),
+            pytest.param({"units_per_job": 0}, id="no-units"),
+            pytest.param({"job_count": 0}, id="no-jobs"),
+            pytest.param({"strategy": "manual"}, id="manual-without-printer"),
+        ],
+    )
+    def test_refuses_a_plan_nobody_could_print(
+        self, client, auth_headers, hundred_piece_build, field
+    ):
+        response = client.put(
+            _plan_url(hundred_piece_build),
+            headers=auth_headers,
+            json={
+                "version": hundred_piece_build["version"],
+                "units_per_job": 1,
+                "job_count": 1,
+                "strategy": "least_busy",
+                **field,
+            },
+        )
+
+        assert response.status_code == 422, response.text
+
+    def test_duplicating_a_build_keeps_the_chosen_printer(
+        self, client, auth_headers, planned, printer
+    ):
+        copy = client.post(
+            f"/api/v1/multipart-builds/{planned['id']}/duplicate",
+            headers=auth_headers,
+            json={"name": "Second batch"},
+        )
+
+        plan = copy.json()["parts"][0]["plan"]
+        assert (plan["units_per_job"], plan["printer_id"]) == (40, printer.id)
+
+
+class TestQueueAgainstCurrentBalance:
+    def test_refuses_runs_planned_against_another_balance(
+        self, client, auth_headers, hundred_piece_build, db_session
+    ):
+        response = client.post(
+            _queue_url(hundred_piece_build),
+            headers=auth_headers,
+            json={
+                "version": hundred_piece_build["version"],
+                "units_per_job": 50,
+                "job_count": 1,
+                "expected_remaining_units": 50,
+            },
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "build_balance_changed"
+        assert db_session.exec(select(PrintJob)).all() == []
+
+    def test_accepts_runs_planned_against_the_current_balance(
+        self, client, auth_headers, hundred_piece_build
+    ):
+        response = client.post(
+            _queue_url(hundred_piece_build),
+            headers=auth_headers,
+            json={
+                "version": hundred_piece_build["version"],
+                "units_per_job": 50,
+                "job_count": 1,
+                "expected_remaining_units": 100,
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["parts"][0]["unreserved_units"] == 50

@@ -40,6 +40,10 @@ from app.db.models import (
 )
 from app.db.session import get_session
 from app.db.stored_ids import stored_id
+from app.modules.analytics.failed_destination import (
+    FailedDestination,
+    read_failed_destination,
+)
 from app.modules.analytics.queue_advice import QueueAdvice, read_queue_advice
 from app.modules.identity import printer_rbac, rbac
 from app.modules.library import design_versions
@@ -58,6 +62,7 @@ from app.modules.printing import (
     print_options,
     print_spools,
     queue_page,
+    sent_files,
     spool_levels,
     spool_reservations,
     start_schedule,
@@ -127,6 +132,7 @@ def _print_job_read(session: Session, job: PrintJob, reader: User) -> PrintJobRe
         )
         if job.plate_index is not None
         else [],
+        is_print=bool(sent_files.prints_among(session, {stored_id(job)})),
         stock_held=job.id in _stock_held_jobs(session, [job]),
         review=job_outcomes.reviews_with_release(session, reader, [job]).get(
             stored_id(job)
@@ -140,12 +146,14 @@ def _job_item(
     file: job_names.JobFile | None,
     selections: list[PrintJobFeedAssignment] | None = None,
     *,
+    is_print: bool,
     stock_held: bool = False,
     review: PrintReviewFields | None = None,
 ) -> PrintJobRead:
     return PrintJobRead(
         **job_names.shown_names(job, file),
         progress=progress,
+        is_print=is_print,
         stock_held=stock_held,
         review=review["review"] if review is not None else None,
         can_review=review is not None and review["can_review"],
@@ -291,6 +299,23 @@ def queue_advice(
 
 
 @router.get(
+    "/failed-destination",
+    summary="Read the printer where the last attempt at a file failed",
+)
+def failed_destination(
+    file_id: Annotated[int, Query(gt=0)],
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> FailedDestination | None:
+    _require_editable_file(session, current_user, file_id)
+    return read_failed_destination(
+        session,
+        file_id,
+        printer_rbac.accessible_printer_ids(session, current_user),
+    )
+
+
+@router.get(
     "/cheapest-start",
     summary="Preview the cheapest electricity start for a queue choice",
 )
@@ -359,6 +384,7 @@ def get_queue(
     )
     held = _stock_held_jobs(session, rows)
     progress = job_progress.shown_progress(session, rows)
+    printed = sent_files.prints_among(session, progress.keys())
     reviews = job_outcomes.reviews_with_release(session, current_user, rows)
     return [
         _job_item(
@@ -366,6 +392,7 @@ def get_queue(
             progress[stored_id(job)],
             files.get(job.file_id),
             assignments.get(stored_id(job)),
+            is_print=stored_id(job) in printed,
             stock_held=job.id in held,
             review=reviews.get(stored_id(job)),
         )
@@ -558,6 +585,7 @@ async def create_batch(
     held = _stock_held_jobs(session, jobs)
     files = job_names.job_files(session, current_user, jobs)
     progress = job_progress.shown_progress(session, jobs)
+    printed = sent_files.prints_among(session, progress.keys())
     return PrintBatchRead(
         **batch.model_dump(),
         jobs=[
@@ -566,6 +594,7 @@ async def create_batch(
                 progress[stored_id(job)],
                 files.get(job.file_id),
                 assignments.get(stored_id(job)),
+                is_print=stored_id(job) in printed,
                 stock_held=job.id in held,
             )
             for job in jobs

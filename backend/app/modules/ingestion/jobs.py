@@ -46,6 +46,7 @@ from .ingestion import (
     ingest_staged_file,
     release_job_staging,
 )
+from .known_files import Confirmation, TrashedMatch, confirmation_of
 from .moved_bytes import may_be_restored, restore_moved_bytes
 
 
@@ -148,6 +149,10 @@ def _upload(ctx: JobContext) -> None:
                 ),
                 received_sha256=received,
                 design_version_id=selection.get("design_version_id"),
+                confirmation=confirmation_of(selection),
+                trashed_match=TrashedMatch(
+                    selection.get("trashed_match", TrashedMatch.REFUSE)
+                ),
             ),
             actor_user_id=request.owner_user_id,
             ingestion_key=selection.get("ingestion_key"),
@@ -207,6 +212,12 @@ def _archive_selection(ctx: JobContext) -> None:
             else frozenset(),
             intake=TypeAdapter(ArchiveIntake).validate_python(selection["intake"])
             if "intake" in selection
+            else None,
+            restores={
+                name: Confirmation(int(model_id), restore=True)
+                for name, model_id in selection["restore"].items()
+            }
+            if "restore" in selection
             else None,
             collection=request.collection,
             tags=request.tags,

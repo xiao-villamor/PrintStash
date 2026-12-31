@@ -106,6 +106,7 @@ export interface ArtifactCostingRead extends EditingBase {
   costs: PieceCosts | null;
   slicer_filament_cost?: number | null;
   multiple_filaments?: boolean;
+  other_estimate_file_ids?: number[];
 }
 
 export interface JobProductionCost {

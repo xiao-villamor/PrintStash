@@ -293,6 +293,11 @@ const ERROR_MESSAGES = {
   // Ingest
   unsupported_file_type: "Unsupported file type.",
   file_too_large: "File exceeds the upload size limit.",
+  empty_file: "uploads.error.empty",
+  upload_in_trash: "uploads.error.inTrash",
+  archive_set_incomplete: "archive.setIncomplete",
+  upload_destination_changed: "uploads.error.destinationChanged",
+  artifact_duplicate: "uploads.error.duplicate",
   upload_too_large: "File exceeds the upload size limit.",
   artifact_upload_file_mismatch: "Choose the same file that started this upload.",
   artifact_upload_expired: "This upload expired. Start it again.",

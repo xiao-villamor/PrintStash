@@ -6,7 +6,8 @@ import { Box, ChartColumn, CircleCheck, Printer, type LucideIcon } from "lucide-
 import { RankingList, type RankedItem } from "@/components/statistics/ranking-list";
 import { SummaryStrip, type SummaryItem } from "@/components/statistics/summary-strip";
 import { formatMoney } from "@/lib/currency";
-import { formatDuration, formatNumber } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
+import { printTimeText, withoutModelText } from "@/lib/statistics-readings";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import type { PrintStatisticsRead } from "@/types";
 import type { WorkshopIncident } from "@/types/fleet-overview";
@@ -198,7 +199,7 @@ function monthFigures(
     { label: t("Failed"), value: formatNumber(failed), change: null, better: "down" },
     {
       label: t("Print time"),
-      value: formatDuration(month.total_print_time_s),
+      value: printTimeText(month.total_print_time_s, month.total_prints),
       change: null,
       better: "neither",
     },
@@ -235,16 +236,19 @@ function Ranking({
   title,
   items,
   empty,
+  note,
   icon,
 }: {
   title: string;
   items: (stats: PrintStatisticsRead) => RankedItem[];
   empty: MessageKey;
+  note?: (stats: PrintStatisticsRead) => string | null;
   icon: LucideIcon;
 }) {
   const { t } = useI18n();
   const { stats } = useWorkshopPrintSummary();
   const ranked = stats.data ? items(stats.data) : [];
+  const unnamed = stats.data && note ? note(stats.data) : null;
   return (
     <Panel title={title} status={t("workshop.lastMonth")}>
       {stats.isError && (
@@ -255,9 +259,10 @@ function Ranking({
         (ranked.length ? (
           <div className="p-4">
             <RankingList items={ranked} label={title} />
+            {unnamed && <p className="pt-2 text-xs text-muted-foreground">{unnamed}</p>}
           </div>
         ) : (
-          <Note icon={icon}>{t(empty)}</Note>
+          <Note icon={icon}>{unnamed ?? t(empty)}</Note>
         ))}
     </Panel>
   );
@@ -269,6 +274,7 @@ export function MostPrintedWidget() {
     <Ranking
       title={t("workshop.mostPrinted")}
       empty="workshop.noPrintsMonth"
+      note={(stats) => withoutModelText(stats.prints_without_model)}
       icon={Box}
       items={(stats) =>
         stats.top_models.slice(0, RANKING_LIMIT).map((model) => ({
@@ -294,7 +300,7 @@ export function PrinterActivityWidget() {
         stats.top_printers.slice(0, RANKING_LIMIT).map((printer) => ({
           key: String(printer.printer_id ?? printer.name),
           label: printer.name,
-          detail: formatDuration(printer.print_time_s),
+          detail: printTimeText(printer.print_time_s, printer.print_count),
           value: printer.print_count,
           shown: formatNumber(printer.print_count),
           href: printer.printer_id === null ? null : `/printers/${printer.printer_id}`,

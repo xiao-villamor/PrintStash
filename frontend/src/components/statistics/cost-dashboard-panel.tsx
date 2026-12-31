@@ -18,6 +18,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { Input, inputClasses } from "@/components/ui/input";
 import {
   COST_REPORT_MAX_DAYS,
+  lossCost,
   readCostReport,
   type CostReport,
   type TimeCoverage,
@@ -35,6 +36,7 @@ import { formatDuration, formatNumber } from "@/lib/format";
 import { useUiLocale } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
+import { costReportHref, instantRange } from "@/lib/report-period";
 import { getSessionVersion } from "@/lib/session-transport";
 import { cn } from "@/lib/utils";
 
@@ -120,13 +122,6 @@ function energyAmount(amount: string | null) {
   return amount === null ? null : formatEnergy(amount);
 }
 
-/** Two report decimals added, or whichever is known; null when neither is. */
-function addAmounts(a: string | null, b: string | null) {
-  if (a === null) return b;
-  if (b === null) return a;
-  return String(Number(a) + Number(b));
-}
-
 function costReading(
   metric: CostReportPanel["metric"],
   { cut, totals }: Pick<CostReport, "cut" | "totals">,
@@ -191,7 +186,7 @@ function costReading(
       const made = totals.manufacturing;
       return {
         label: t("costDashboards.lost"),
-        amount: money(addAmounts(made.loss_lot_cost, made.failed_attempt_cost)),
+        amount: money(lossCost(made)),
         rows: [
           {
             label: `${t("costDashboards.lossLots")} (${formatNumber(made.loss_lot_count)})`,
@@ -374,21 +369,18 @@ function EnergySplit({ totals }: { totals: CostReport["totals"] }) {
   );
 }
 
-function reportDates({ start, end, as_of, timezone }: CostReport["cut"], locale: string) {
+function reportDates(cut: CostReport["cut"], locale: string) {
+  const range = instantRange(cut, locale);
   try {
-    const day = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: timezone });
     const moment = new Intl.DateTimeFormat(locale, {
       dateStyle: "medium",
       timeStyle: "short",
-      timeZone: timezone,
+      timeZone: cut.timezone,
     });
-    return {
-      range: day.formatRange(new Date(start), new Date(end)),
-      updated: moment.format(new Date(as_of)),
-    };
+    return { range, updated: moment.format(new Date(cut.as_of)) };
   } catch {
     // The server timezone database can contain zones absent from this browser.
-    return { range: `${start} – ${end}`, updated: as_of };
+    return { range, updated: cut.as_of };
   }
 }
 
@@ -468,7 +460,7 @@ function ReportResults({ panel, access }: { panel: CostReportPanel; access: Allo
         </time>
         <div className="flex items-center gap-1">
           <Link
-            href="/statistics?tab=costs&view=reports"
+            href={costReportHref(panel.metric, cut)}
             className="rounded-sm px-1 font-medium text-foreground underline-offset-4 hover:underline"
           >
             {t("costDashboards.detail")}
@@ -526,6 +518,7 @@ export function CostDashboardEditor({
   const [timezone, setTimezone] = useState(panel.timezone);
   const [invalidZone, setInvalidZone] = useState(false);
   const zoneError = useId();
+  const daysHelp = useId();
   return (
     <form
       className="grid gap-3"
@@ -570,10 +563,17 @@ export function CostDashboardEditor({
             min={1}
             max={COST_REPORT_MAX_DAYS}
             required
+            aria-describedby={daysHelp}
             value={days}
             onChange={(event) => setDays(event.target.value)}
           />
         </label>
+        <p
+          id={daysHelp}
+          className="order-last col-span-2 text-xs text-pretty text-muted-foreground"
+        >
+          {t("costDashboards.rollingHelp")}
+        </p>
         <label className="field-label">
           {t("costDashboards.currency")}
           <Input

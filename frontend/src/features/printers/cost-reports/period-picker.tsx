@@ -7,7 +7,7 @@ import { RangeCalendar, RangePreset } from "@/components/ui/range-calendar";
 import { addDays, dayKey, parseDay, pickRangeDay } from "@/lib/calendar-days";
 import { useUiLocale } from "@/lib/i18n";
 import { resolveFilters, type ReportDraft } from "./filters";
-import { reportText as t, type ReportMessage } from "./text";
+import { periodError, reportText as t, type ReportMessage } from "./text";
 
 /**
  * Ready-made periods, all within the report's 93-day limit, computed from
@@ -46,6 +46,8 @@ const PRESETS = [
   range: (today: Date) => readonly [Date, Date];
 }[];
 
+type PeriodError = Parameters<typeof periodError>[0];
+
 /**
  * The report period as one control: the applied range on a button, and a
  * panel with ready-made periods, a two-month range calendar and the
@@ -53,12 +55,14 @@ const PRESETS = [
  */
 export function PeriodPicker({
   applied,
+  exact,
   timezone,
   open,
   onOpenChange,
   onApply,
 }: {
   applied: ReportDraft;
+  exact: string | null;
   timezone: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -71,13 +75,15 @@ export function PeriodPicker({
   const [start, setStart] = useState(applied.start);
   const [through, setThrough] = useState<string | null>(applied.through);
   const [currency, setCurrency] = useState(applied.currency);
-  const [error, setError] = useState<ReportMessage | null>(null);
+  const [error, setError] = useState<PeriodError | null>(null);
   const [anchor, setAnchor] = useState(() => parseDay(applied.through));
   const format = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
-  const label = t("appliedRange", {
-    start: format.format(parseDay(applied.start)),
-    end: format.format(parseDay(applied.through)),
-  });
+  const label =
+    exact ??
+    t("appliedRange", {
+      start: format.format(parseDay(applied.start)),
+      end: format.format(parseDay(applied.through)),
+    });
 
   function reset() {
     setStart(applied.start);
@@ -224,7 +230,7 @@ export function PeriodPicker({
         </div>
         {error && (
           <p id={errorId} role="alert" className="basis-full text-sm text-destructive">
-            {t(error)}
+            {periodError(error, through ?? start)}
           </p>
         )}
       </div>

@@ -90,7 +90,7 @@ export function LibraryBatchActions({
       {available && activated && (
         <Suspense fallback={null}>
           <BatchToolbar
-            modelCount={modelIds.size}
+            modelIds={[...modelIds]}
             multipartCount={selection.multipartRows.size}
             selectedCollections={selection.selectedCollections}
             tags={tags}

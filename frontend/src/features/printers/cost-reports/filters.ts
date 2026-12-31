@@ -1,12 +1,13 @@
 import { COST_REPORT_MAX_DAYS, type ReportFilters } from "@/lib/api/cost-reports";
 
+import { calendarDays, reportDaysOf, ownReportDays, type ReportWindow } from "@/lib/report-period";
+import { readStatsRange } from "@/lib/stats-range";
+
 export interface ReportDraft {
   start: string;
   through: string;
   currency: string;
 }
-
-const DAY_MS = 86_400_000;
 
 function localDay(value: Date) {
   const year = String(value.getFullYear()).padStart(4, "0");
@@ -39,11 +40,31 @@ export function resolveFilters(
   const start = midnight(draft.start);
   const end = midnight(draft.through);
   if (!start || !end || draft.start > draft.through) return { error: "invalidDates" };
-  // Move by a calendar day before measuring elapsed time across DST.
   end.setDate(end.getDate() + 1);
   end.setHours(0, 0, 0, 0);
   if (end.getFullYear() > 9999) return { error: "invalidDates" };
-  if (end.getTime() - start.getTime() > COST_REPORT_MAX_DAYS * DAY_MS)
+  if (calendarDays(draft.start, draft.through) > COST_REPORT_MAX_DAYS)
     return { error: "rangeLimit" };
   return { filters: { start: start.toISOString(), end: end.toISOString(), timezone, currency } };
+}
+
+/** The local days that hold an exact window, where its picker opens. */
+export function windowDraft({ filters: { start, end, currency } }: ReportWindow): ReportDraft {
+  return {
+    start: localDay(new Date(start)),
+    through: localDay(new Date(Date.parse(end) - 1)),
+    currency,
+  };
+}
+
+/** The report's days: its own, or the Statistics range when a report can cover it. */
+export function draftFrom(params: URLSearchParams, currency: string | null): ReportDraft {
+  const fallback = defaultDraft(currency);
+  const own = ownReportDays(params);
+  const shared = own ? null : reportDaysOf(readStatsRange(params), new Date());
+  return {
+    start: own?.start ?? shared?.start ?? fallback.start,
+    through: own?.through ?? shared?.through ?? fallback.through,
+    currency: params.get("currency") ?? fallback.currency,
+  };
 }

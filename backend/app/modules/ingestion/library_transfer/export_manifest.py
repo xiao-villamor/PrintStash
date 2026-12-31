@@ -40,7 +40,6 @@ from app.db.models import (
     PartGroup,
     PartOption,
     PrintJob,
-    SavedView,
     Tag,
     User,
 )
@@ -164,9 +163,8 @@ def build_manifest(
             )
         ).all()
     )
-    saved = session.exec(select(SavedView).where(SavedView.user_id == user.id)).all()
     exported_at = utcnow().isoformat()
-    portable_views = saved_views.export_saved_views(list(saved))
+    portable_views = saved_views.export_saved_views(session, user)
 
     files_by_model: dict[int, list[File]] = {}
     for row in files:

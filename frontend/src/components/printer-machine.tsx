@@ -50,7 +50,7 @@ export function MachineIdentity({
   children,
 }: {
   printer: PrinterRead;
-  status: string;
+  status: ReactNode;
   nozzle: number | null | undefined;
   address?: ReactNode;
   summary?: { live: boolean; chamber?: number; cardPresent?: boolean; openSettings?: () => void };
@@ -133,7 +133,7 @@ export function MachineIdentity({
   );
 }
 
-function MachineFact({ label, value }: { label: string; value: string }) {
+function MachineFact({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div>
       <dt>{label}</dt>

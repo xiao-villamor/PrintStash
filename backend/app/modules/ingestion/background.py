@@ -10,7 +10,7 @@ Job id as its token, so any process can serve it and a restart loses nothing.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
@@ -39,6 +39,7 @@ from app.modules.ingestion.batch_contracts import (
     RemoteSource,
 )
 from app.modules.ingestion.batch_session import BatchSession
+from app.modules.ingestion.known_files import Confirmation
 from app.modules.storage.hashing import sha256_file
 from app.modules.work.contracts import JobContext, JobOutcome
 from app.modules.work.jobs import failure_of
@@ -152,7 +153,11 @@ def _certified_legacy_keys(
 
 
 def _record_source_failure(
-    batch: BatchSession, spec: EntrySpec, error_code: str
+    batch: BatchSession,
+    spec: EntrySpec,
+    error_code: str,
+    *,
+    same_bytes: bool | None = None,
 ) -> None:
     """Settle each uncommitted expanded unit, retaining already published outputs."""
     expanded = tuple(
@@ -161,7 +166,7 @@ def _record_source_failure(
         if isinstance(record.spec.descriptor, ArchiveSource)
     )
     if not expanded:
-        batch.record_failure(spec, error_code)
+        batch.record_failure(spec, error_code, same_bytes=same_bytes)
         return
     batch.register(tuple(record.spec for record in expanded))
     batch.supersede(spec)
@@ -405,6 +410,7 @@ def _record_archive(
         {
             "archive_name": archive_name,
             "entries": [asdict(entry) for entry in review.entries],
+            "digests": dict(review.digests),
             "source_url": source_url,
             "archive_layers": review.layers,
             "expanded_archives": [
@@ -749,18 +755,19 @@ def inspect_uploaded_archive(
                     job_id, job_context.execution_epoch
                 ),
             ) as view:
+                entries, digests = importer.prepare_archive_for_review(
+                    view.path, on_chunk=checkpoint, on_entry=report_entry
+                )
                 review = importer.archive_review(
-                    view,
-                    importer.prepare_archive_for_review(
-                        view.path, on_chunk=checkpoint, on_entry=report_entry
-                    ),
-                    layers=layers,
+                    view, entries, layers=layers, digests=digests
                 )
             checkpoint(force=True)
             importable_count = sum(
                 entry.file_type is not None for entry in review.entries
             )
-            if importable_count == 0:
+            if importable_count == 0 and not any(
+                entry.is_document for entry in review.entries
+            ):
                 raise importer.ImportError_("no_importable_files")
             manifest = _record_archive(
                 job_id, archive_name=original_filename, review=review, source_url=None
@@ -794,6 +801,7 @@ def run_archive_selection(
     layers: int,
     archive_folders: frozenset[str],
     intake: ArchiveIntake | None = None,
+    restores: Mapping[str, Confirmation] | None = None,
 ) -> None:
     """Consume the reviewed selection with bounded disposable staging.
 
@@ -810,6 +818,7 @@ def run_archive_selection(
         session_factory=session_factory,
         nest_subdirs=True,
         archive_folders=archive_folders,
+        restores=restores,
     )
     batch.begin(None)
     source_id = f"archive:{job_context.job_id}"
@@ -832,7 +841,7 @@ def run_archive_selection(
                 if {folder.path for folder in opened.expanded} != archive_folders:
                     raise importer.ImportError_("archive_review_stale")
                 view = opened.path
-                if not confirmed:
+                if not confirmed and names:
                     _consume_archive(
                         batch,
                         view,
@@ -849,6 +858,7 @@ def run_archive_selection(
                         archive=view,
                         plan=intake,
                         source_id=source_id,
+                        models_expected=bool(names),
                         collection_path=importer.archive_collection_path(
                             collection, archive_name
                         ),
@@ -860,7 +870,9 @@ def run_archive_selection(
         raise
     except Exception as exc:  # noqa: BLE001 — one archive's expanded units
         code = _entry_error(exc)
-        _record_source_failure(batch, _download_spec(source_id, archive_name), code)
+        _record_source_failure(
+            batch, _download_spec(source_id, archive_name), code, same_bytes=True
+        )
         batch.discovery_complete()
         batch.finish(
             failure_code=code,

@@ -1039,7 +1039,6 @@ class TestVersionOperationsStayBounded:
                 model.id,
                 sha256="f" * 64,
                 parent_ids=(versions[0].id,),
-                can_view=lambda _collection: True,
             )
 
         assert not _full_scans(plans), plans

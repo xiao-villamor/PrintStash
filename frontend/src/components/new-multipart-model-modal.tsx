@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { getSessionVersion, requireSessionVersion } from "@/lib/session-transport";
 import { ChevronDown, Folder } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { ApiError } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { useI18n, useUiLocale } from "@/lib/i18n";
 import { libraryWrite } from "@/lib/library-changes";
@@ -113,6 +114,9 @@ export function NewMultipartModelModal({
   const [selectingFolder, setSelectingFolder] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [takenName, setTakenName] = useState<string | null>(null);
+  const nameError = takenName === name.trim() ? t("multipart.nameTaken") : undefined;
+  const nameInput = useRef<HTMLInputElement>(null);
 
   function closeModal() {
     setSelectingFolder(false);
@@ -122,6 +126,7 @@ export function NewMultipartModelModal({
     setTarget(collection);
     setPickerOpen(false);
     setError(null);
+    setTakenName(null);
     onClose();
   }
 
@@ -150,7 +155,10 @@ export function NewMultipartModelModal({
       closeModal();
       router.push(detailHref(created.id, returnTo));
     } catch (cause) {
-      setError(multipartError(cause, t, "multipart.createError"));
+      if (cause instanceof ApiError && cause.code === "multipart_model_slug_exists") {
+        setTakenName(name.trim());
+        nameInput.current?.focus();
+      } else setError(multipartError(cause, t, "multipart.createError"));
     } finally {
       setBusy(false);
     }
@@ -167,8 +175,9 @@ export function NewMultipartModelModal({
       <form onSubmit={submit} className="flex min-h-0 flex-col">
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-(--dialog-inset)">
           <div className="grid shrink-0 gap-3 sm:grid-cols-2">
-            <FormField label={t("multipart.name")} htmlFor="multipart-name">
+            <FormField label={t("multipart.name")} htmlFor="multipart-name" error={nameError}>
               <Input
+                ref={nameInput}
                 id="multipart-name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}

@@ -1,6 +1,6 @@
 /** Queue creation retains real revision/target context through permission, compatibility and session edges. */
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FleetAddJobDialog } from "@/components/fleet-add-job";
@@ -66,6 +66,7 @@ function setup(
             next_cursor: null,
           }),
           "GET /api/v1/models/1": json(model),
+          "GET /api/v1/fleet/failed-destination": json(null),
           "POST /api/v1/fleet/compatibility": json(report()),
           "POST /api/v1/fleet/queue": json(aPrintJob({ id: 9, file_id: 7, printer_id: 8 })),
           ...routes,
@@ -461,6 +462,76 @@ describe("Fleet Add to queue", () => {
     await act(async () => receipt.resolve(json(aPrintJob({ id: 9, file_id: 7, printer_id: 8 }))));
     expect(app.onClose).toHaveBeenCalledOnce();
     expect(previews()).toHaveLength(1);
+  });
+
+  describe("a file whose last print failed", () => {
+    const failedOn = aPrinter({ id: 7, name: "Neptune 4", status: "offline" });
+    const other = aPrinter({ id: 8, name: "Neptune 4 Plus" });
+    const lastFailure = json({ printer: { id: 7, name: "Neptune 4" } });
+    const queued = (app: ReturnType<typeof setup>) =>
+      app.requestsWithMethod("POST").filter(({ url }) => url.endsWith("/fleet/queue"));
+
+    it("stays on the printer where it failed", async () => {
+      setup({ "GET /api/v1/fleet/failed-destination": lastFailure }, [other, failedOn]);
+      await selectRevision();
+
+      expect(screen.getByRole("button", { name: "Printer" })).toHaveTextContent(
+        /Neptune 4(?! Plus)/,
+      );
+      expect(screen.getByText("The last print of this file failed on Neptune 4.")).toBeVisible();
+    });
+
+    it("chooses no other printer when that one is gone", async () => {
+      const app = setup({ "GET /api/v1/fleet/failed-destination": lastFailure }, [other]);
+      await userEvent.click(screen.getByRole("button", { name: "Model" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Bracket" }));
+      await userEvent.click(await screen.findByRole("button", { name: /Revision 1/ }));
+      await screen.findByText("The last print of this file failed on Neptune 4.");
+
+      expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+      expect(queued(app)).toHaveLength(0);
+    });
+
+    it("asks before the queue opened from another printer takes it", async () => {
+      const app = setup(
+        {
+          "GET /api/v1/printers/8": json(other),
+          "GET /api/v1/fleet/failed-destination": lastFailure,
+        },
+        [other],
+        false,
+        8,
+      );
+      await selectRevision();
+      await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+      expect(await screen.findByRole("dialog", { name: "Use another printer?" })).toBeVisible();
+      expect(queued(app)).toHaveLength(0);
+    });
+
+    it.each([
+      ["an administrator", false],
+      ["a member", true],
+    ])("queues on another printer only once %s confirms it", async (_who, member) => {
+      const app = setup(
+        { "GET /api/v1/fleet/failed-destination": lastFailure },
+        [other, failedOn],
+        member,
+      );
+      await selectRevision();
+      await userEvent.click(screen.getByRole("button", { name: "Printer" }));
+      await userEvent.click(await screen.findByRole("option", { name: /Neptune 4 Plus/ }));
+      await userEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+      const review = within(await screen.findByRole("dialog", { name: "Use another printer?" }));
+      expect(review.getByText(/failed on Neptune 4\..*Neptune 4 Plus/)).toBeVisible();
+      expect(queued(app)).toHaveLength(0);
+
+      await userEvent.click(review.getByRole("button", { name: "Use this printer" }));
+
+      await waitFor(() => expect(queued(app)).toHaveLength(1));
+      expect(JSON.parse(queued(app)[0].body ?? "{}")).toMatchObject({ printer_id: 8 });
+    });
   });
 
   it("keeps the safe policy warning for a known mismatch", async () => {

@@ -392,6 +392,52 @@ class TestExpenseCatalog:
             == []
         )
 
+    def test_upcoming_lists_templates_before_their_first_price(
+        self, client: TestClient, template_item: dict, auth_headers: dict[str, str]
+    ) -> None:
+        tonight = client.post(
+            ITEMS,
+            json=TEMPLATE | {"effective_from": "2099-12-30T20:00:00Z"},
+            headers=command(auth_headers, "tonight"),
+        )
+        assert tonight.status_code == 201, tonight.text
+        later = client.patch(
+            f"{ITEMS}/{tonight.json()['id']}",
+            json=revise(1, "120", effective_from="2099-12-31T20:00:00Z"),
+            headers=command(auth_headers, "later"),
+        )
+        assert later.status_code == 200, later.text
+        afternoon = {"at": "2099-12-30T17:40:00Z"}
+
+        current = client.get(ITEMS, params=afternoon, headers=auth_headers).json()
+        upcoming = client.get(
+            ITEMS, params=afternoon | {"upcoming": True}, headers=auth_headers
+        ).json()
+
+        assert [row["id"] for row in current["items"]] == [template_item["id"]]
+        assert [
+            (row["id"], row["revision"]["version"], row["revision"]["effective_from"])
+            for row in upcoming["items"]
+        ] == [(tonight.json()["id"], 1, "2099-12-30T20:00:00Z")]
+
+    def test_upcoming_is_empty_once_the_price_applies(
+        self, client: TestClient, auth_headers: dict[str, str]
+    ) -> None:
+        created = client.post(
+            ITEMS,
+            json=TEMPLATE | {"effective_from": "2099-12-30T20:00:00Z"},
+            headers=command(auth_headers, "tonight"),
+        )
+        assert created.status_code == 201, created.text
+
+        response = client.get(
+            ITEMS,
+            params={"at": "2099-12-30T20:00:00Z", "upcoming": True},
+            headers=auth_headers,
+        )
+
+        assert response.json()["items"] == []
+
     def test_periods_search_references_outside_ascii(
         self, client: TestClient, template_item: dict, auth_headers: dict[str, str]
     ) -> None:

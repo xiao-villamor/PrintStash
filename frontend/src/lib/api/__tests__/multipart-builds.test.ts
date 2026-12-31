@@ -48,6 +48,7 @@ describe("Manufacturing wire contract", () => {
       version: 2,
       units_per_job: 3,
       job_count: 2,
+      expected_remaining_units: 4,
       confirm_excess: true,
       routing: { strategy: "manual" as const, printer_id: 5 },
     };

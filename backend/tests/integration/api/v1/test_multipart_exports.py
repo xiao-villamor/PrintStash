@@ -490,6 +490,40 @@ class TestCreateExport:
         ]
         assert result["left_out"] == []
 
+    def test_names_a_partial_export_apart_from_the_whole_set(
+        self, client, auth_headers, a_set, add_part
+    ):
+        add_part("Leg", quantity=3)
+        add_part("Base")
+
+        result = _export(client, auth_headers, a_set, parts=a_set.selection[:1])
+        download = client.get(_file_url(result), headers=auth_headers)
+
+        name = "Rocket - 1 of 2 parts, 3 pieces.3mf"
+        assert result["filename"] == name
+        assert f'filename="{name}"' in download.headers["content-disposition"]
+        assert (result["placed_pieces"], result["requested_pieces"]) == (3, 3)
+
+    def test_names_another_quantity_apart_from_the_whole_set(
+        self, client, auth_headers, a_set, add_part
+    ):
+        add_part("Leg", quantity=3)
+        wanted = [{**a_set.selection[0], "quantity": 2}]
+
+        result = _export(client, auth_headers, a_set, parts=wanted)
+
+        assert result["filename"] == "Rocket - 2 pieces.3mf"
+
+    def test_a_part_that_cannot_be_exported_counts_as_missing(
+        self, client, auth_headers, a_set, add_part
+    ):
+        add_part("Leg")
+        add_part("Drawing", filename="Drawing.step", file_type=FileType.STEP, data=b"x")
+
+        result = _export(client, auth_headers, a_set, parts=a_set.selection[:1])
+
+        assert result["filename"] == "Rocket - 1 of 2 parts, 1 piece.3mf"
+
     def test_stands_every_copy_on_the_bed(self, client, auth_headers, a_set, add_part):
         add_part("Leg", (20, 30, 10), quantity=5)
 

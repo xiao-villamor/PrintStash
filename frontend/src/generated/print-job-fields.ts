@@ -7,6 +7,7 @@ export interface PrintJobFields {
   model_name: string | null;
   remote_filename: string;
   state: "queued" | "uploading" | "started" | "printing" | "paused" | "completed" | "cancelled" | "failed";
+  is_print: boolean;
   progress: number;
   source: string;
   external_display_name: string | null;

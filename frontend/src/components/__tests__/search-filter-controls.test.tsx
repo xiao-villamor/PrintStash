@@ -169,6 +169,38 @@ describe("Natural-language search filters", () => {
     expect(await screen.findByRole("link", { name: "Desk bracket" })).toBeVisible();
     expect(app.requestsWithMethod("POST")).toHaveLength(0);
   });
+  it("filters by a collection chosen by its path", async () => {
+    const node = (id: number, display_path: string) => ({
+      id,
+      name: "Alfa",
+      display_path,
+      path: display_path.toLowerCase(),
+      model_count: 1,
+    });
+    const app = setup({
+      at: "/search?q=mount&mode=lexical",
+      routes: {
+        "GET /api/v1/collections/search": json({
+          items: [node(13, "Parts/Alfa"), node(24, "Tools/Alfa")],
+          next_cursor: null,
+        }),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Filters" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Filter" }), "Collection");
+
+    await user.click(await screen.findByRole("option", { name: "Tools/Alfa (1)" }));
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    await waitFor(() => {
+      const at = new URLSearchParams(screen.getByTestId("location").textContent ?? "");
+      expect(at.get("cid")).toBe("24");
+    });
+    expect(screen.getByRole("button", { name: /^Edit.*tools\/alfa/ })).toBeVisible();
+    expect(app.requestsWithMethod("POST")).toHaveLength(0);
+  });
+
   it("saves normalized search state", async () => {
     const app = setup({
       routes: {

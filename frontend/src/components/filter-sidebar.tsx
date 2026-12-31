@@ -1378,13 +1378,17 @@ export function FilterSidebarContent({
             {!collectionsOnly && (
               <div className="flex items-center justify-between mb-2 pl-2 pr-1">
                 <h3 className="text-xs font-medium text-muted-foreground">{t("Library")}</h3>
-                <button
-                  onClick={onCreateCollection}
-                  className="p-0.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded transition-colors"
-                  title={t("Create Collection")}
-                >
-                  <Plus className="h-4 w-4" aria-hidden />
-                </button>
+                {onCreateCollection && (
+                  <button
+                    type="button"
+                    onClick={onCreateCollection}
+                    className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={t("New collection")}
+                    title={t("New collection")}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden />
+                  </button>
+                )}
               </div>
             )}
             <div className="overflow-x-auto -mx-3 px-3">
@@ -1693,7 +1697,7 @@ export interface FilterSidebarProps {
   onTagsChange: (tags: string[]) => void;
   onPrinterChange: (printerId: number | null) => void;
   onPrinterPresenceChange: (presence: "any" | "none" | null) => void;
-  onCreateCollection: () => void;
+  onCreateCollection?: () => void;
   onMoveModel?: (source: ModelDrag, targetCollection: string | null) => void | Promise<void>;
   onMoveMultipart?: (
     multipart: OutlinerModelRead,
@@ -1803,15 +1807,18 @@ export function FilterSidebar(props: FilterSidebarProps) {
               {uiText("Library")}
             </h2>
             <div className="flex shrink-0 items-center">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="w-7"
-                aria-label={uiText("New collection")}
-                onClick={props.onCreateCollection}
-              >
-                <FolderPlus className="h-4 w-4" />
-              </Button>
+              {props.onCreateCollection && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="w-7"
+                  aria-label={uiText("New collection")}
+                  title={uiText("New collection")}
+                  onClick={props.onCreateCollection}
+                >
+                  <FolderPlus className="h-4 w-4" aria-hidden />
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="icon"

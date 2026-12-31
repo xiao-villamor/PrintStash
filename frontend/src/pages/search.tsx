@@ -8,6 +8,8 @@ import { SearchSavedViews } from "@/components/search-saved-views";
 import { LibrarySearch } from "@/components/library-search";
 import { useCollectionsPane } from "@/lib/collections-pane-context";
 import { useMediaQuery } from "@/lib/use-media-query";
+import { savedViewHref } from "@/features/library/filters";
+import { useSearchPlace } from "@/lib/use-search-place";
 import {
   readSearchFilters,
   writeSearchFilters,
@@ -81,6 +83,60 @@ function ResultViewSwitch({
   );
 }
 
+function SearchHeader({ description }: { description: string | undefined }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  return (
+    <div className="shrink-0 px-4 pb-3 pt-6 sm:px-6 [&>div]:flex-row [&>div]:justify-between [&_p]:truncate">
+      <PageHeader
+        actions={
+          <Button
+            variant="outline"
+            size="xs"
+            className="shrink-0 @max-[26rem]/search:size-10 @max-[26rem]/search:p-0"
+            title={t("aiSearch.backToLibrary")}
+            onClick={() => router.push("/")}
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden />
+            <span className="@max-[26rem]/search:sr-only">{t("aiSearch.backToLibrary")}</span>
+          </Button>
+        }
+        title={uiText("Search")}
+        description={description}
+      />
+    </div>
+  );
+}
+
+function PlaceFailure({
+  place,
+  onRetry,
+}: {
+  place: "failed" | "unavailable";
+  onRetry: () => void;
+}) {
+  const { t } = useI18n();
+  if (place === "unavailable")
+    return (
+      <EmptyState
+        icon={CircleAlert}
+        title={t("library.collectionUnavailable")}
+        description={t("library.collectionUnavailableHelp")}
+      />
+    );
+  return (
+    <EmptyState
+      icon={CircleAlert}
+      title={t("aiSearch.loadError")}
+      action={
+        <Button variant="outline" onClick={onRetry}>
+          {t("aiSearch.retry")}
+        </Button>
+      }
+    />
+  );
+}
+
 export default function SearchPage() {
   const params = useSearchParams();
   const { user } = useAuth();
@@ -112,6 +168,10 @@ function SearchContent() {
   const status = useQuery(searchStatusOptions(user?.id));
   const filters = readSearchFilters(params);
   const filtered = hasSearchFilters(filters);
+  const { place, retry: retryPlace } = useSearchPlace(
+    filters.collection_id ?? null,
+    filters.collection ?? null,
+  );
   const sort = searchSorts.find((value) => value === params.get("sort")) ?? "relevance";
   const wantsParse = params.get("parse") === "1" && !!q.trim() && !imageMode && !modelId;
   const parseFailed = params.get("parse_error") === "1";
@@ -159,7 +219,8 @@ function SearchContent() {
   const options = searchResultsOptions(
     user?.id,
     intent,
-    !wantsParse && (!!modelId || (imageMode ? !!image : !!q.trim() || filtered)),
+    !wantsParse &&
+      (!!modelId || (imageMode ? !!image : place === "ready" && (!!q.trim() || filtered))),
   );
   const queryKey = options.queryKey;
   const results = useInfiniteQuery(options);
@@ -196,6 +257,10 @@ function SearchContent() {
   const modelPending =
     !!modelId &&
     pages.some((page) => Object.values(page.leg_errors).includes("search_model_index_pending"));
+  const textual = !modelId && !imageMode;
+  const lostPlace = textual && (place === "failed" || place === "unavailable") ? place : null;
+  const guidesMayHide =
+    textual && !!q.trim() && results.isSuccess && (types.includes("document") || !items.length);
   const visualReady =
     !status.isError &&
     (status.data?.legs.some(
@@ -210,32 +275,17 @@ function SearchContent() {
   }
   return (
     <div className="@container/search relative flex h-full flex-col overflow-y-auto bg-background md:[@media(min-height:32rem)]:overflow-hidden">
-      <div className="shrink-0 px-4 pb-3 pt-6 sm:px-6 [&>div]:flex-row [&>div]:justify-between [&_p]:truncate">
-        <PageHeader
-          actions={
-            <Button
-              variant="outline"
-              size="xs"
-              className="shrink-0 @max-[26rem]/search:size-10 @max-[26rem]/search:p-0"
-              title={t("aiSearch.backToLibrary")}
-              onClick={() => router.push("/")}
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden />
-              <span className="@max-[26rem]/search:sr-only">{t("aiSearch.backToLibrary")}</span>
-            </Button>
-          }
-          title={uiText("Search")}
-          description={
-            modelId
-              ? t("aiSearch.relatedModels")
-              : imageMode
-                ? t("aiSearch.searchByImage")
-                : sidebarSearch && q
-                  ? t("aiSearch.resultsFor", { query: q })
-                  : undefined
-          }
-        />
-      </div>
+      <SearchHeader
+        description={
+          modelId
+            ? t("aiSearch.relatedModels")
+            : imageMode
+              ? t("aiSearch.searchByImage")
+              : sidebarSearch && q
+                ? t("aiSearch.resultsFor", { query: q })
+                : undefined
+        }
+      />
       {!imageMode && !modelId && (
         <section
           aria-label={t("aiSearch.searchOptions")}
@@ -264,9 +314,15 @@ function SearchContent() {
               <>
                 {user && (
                   <SearchSavedViews
-                    userId={user.id}
-                    filters={{ ...filters, q, sort }}
-                    onSelect={(value) => router.push(`/search?${writeSearchFilters(value)}`)}
+                    filters={{
+                      ...filters,
+                      q,
+                      sort,
+                      section: "search",
+                      mode,
+                      result_types: types,
+                    }}
+                    onSelect={(saved) => router.push(savedViewHref(saved, user.is_superuser))}
                   />
                 )}
                 <div className="flex items-center gap-2 @max-[34rem]/options:w-full">
@@ -360,8 +416,10 @@ function SearchContent() {
             description={t("aiSearch.keywordHelp")}
           />
         ) : null}
+        {lostPlace && <PlaceFailure place={lostPlace} onRetry={() => void retryPlace()} />}
         {(!!modelId || (imageMode ? !!image : !!q.trim() || filtered)) &&
-          (wantsParse ? null : results.isLoading ? (
+          !lostPlace &&
+          (wantsParse ? null : results.isLoading || place === "resolving" ? (
             <p role="status" className="py-8 text-sm text-muted-foreground">
               {t("aiSearch.searching")}
             </p>
@@ -428,6 +486,11 @@ function SearchContent() {
               }
             />
           ))}
+        {guidesMayHide && (
+          <p role="note" className="mt-4 text-sm text-muted-foreground">
+            {t("aiSearch.attachedGuides")}
+          </p>
+        )}
         {results.isError && !!items.length && (
           <p role="alert" className="mt-4 text-sm text-destructive">
             {t(cursorExpired ? "aiSearch.cursorExpired" : "aiSearch.loadError")}

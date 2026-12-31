@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import SearchPage from "@/pages/search";
 import { Outlet } from "@tanstack/react-router";
 import { LibrarySearch } from "@/components/library-search";
-import { usePathname, useSearchParams } from "@/lib/navigation";
+import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { aSearchResult, searchResponse, searchStatus } from "@/test-support/search";
 
@@ -35,7 +35,43 @@ function searchBox(options: RenderAppOptions = {}, placement: "page" | "sidebar"
 }
 afterEach(() => vi.unstubAllGlobals());
 
+function ClearingChip() {
+  const router = useRouter();
+  const params = new URLSearchParams(useSearchParams());
+  params.delete("q");
+  return <button onClick={() => router.replace(`/?${params}`)}>Drop search chip</button>;
+}
+
 describe("LibrarySearch", () => {
+  it.each(["Clear search", "Drop search chip"])(
+    "%s removes a search that another field had shown",
+    async (control) => {
+      const user = userEvent.setup();
+      renderApp(
+        <>
+          <LibrarySearch placement="sidebar" />
+          <div data-testid="closed-panel">
+            <LibrarySearch placement="page" />
+          </div>
+          <ClearingChip />
+          <Location />
+        </>,
+        { at: "/?c=parts&cid=3", routes: { "GET /api/v1/search/status": json(searchStatus()) } },
+      );
+      const [typed, other] = await screen.findAllByRole("searchbox");
+      await user.type(typed, "mount");
+      await waitFor(() => expect(other).toHaveValue("mount"));
+
+      await user.click(screen.getAllByRole("button", { name: control })[0]);
+      await act(() => new Promise((settled) => setTimeout(settled, 600)));
+
+      expect(screen.getByTestId("location")).toHaveTextContent("/?c=parts&cid=3");
+      expect(screen.getByTestId("location")).not.toHaveTextContent("q=");
+      expect(typed).toHaveValue("");
+      expect(other).toHaveValue("");
+    },
+  );
+
   it("does not spellcheck model names in the search field", () => {
     searchBox();
     expect(screen.getByRole("searchbox")).toHaveAttribute("spellcheck", "false");

@@ -243,6 +243,7 @@ describe("LibraryReadyResults", () => {
         }),
       ),
       "GET /api/v1/models/1/printer-files": json([]),
+      "GET /api/v1/fleet/failed-destination": json(null),
     });
     await userEvent.click(await screen.findByRole("button", { name: "Print Cable clip on Ender" }));
     const composer = await screen.findByRole("dialog", { name: /Rev 2/ });
@@ -260,6 +261,7 @@ describe("LibraryReadyResults", () => {
         aModel({ files: [aRevision({ id: 7, original_filename: "clip.gcode.3mf" })] }),
       ),
       "GET /api/v1/models/1/printer-files": json([]),
+      "GET /api/v1/fleet/failed-destination": json(null),
       "GET /api/v1/files/7/gcode-plates": json({ plates: [1, 2, 3] }),
     });
     await userEvent.click(await screen.findByRole("button", { name: "Print Cable clip on Voron" }));
@@ -272,6 +274,7 @@ describe("LibraryReadyResults", () => {
       ...answers({ ready: aPrintablePage([clip]) }),
       "GET /api/v1/models/1": json(aModel({ files: [aRevision({ id: 7 })] })),
       "GET /api/v1/models/1/printer-files": json([]),
+      "GET /api/v1/fleet/failed-destination": json(null),
     });
     await userEvent.click(await screen.findByRole("button", { name: "Print Cable clip on Voron" }));
     await screen.findByRole("dialog");

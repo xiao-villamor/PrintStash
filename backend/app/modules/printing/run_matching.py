@@ -70,6 +70,7 @@ _UNFINISHED_JOB_STATES = (
 
 _CANCEL_CARRIED_OUT_WITHIN = timedelta(minutes=10)
 _LATE_STATUS_WITHIN = timedelta(minutes=1)
+_REPORT_DELAY = timedelta(seconds=5)
 
 PendingStart = tuple[int, datetime]
 StartIntent = Callable[[PrintJob], bool]
@@ -120,6 +121,9 @@ class RunReport:
     ``run`` drops the provider's run ID when the report carries typed Bambu
     identities, which then decide alone. ``pending_start`` names the command
     this connection provisionally tied to the run before its identity arrived.
+    ``rested_at`` is when this connection last reported that no print was running.
+    ``began_by`` is the latest the running print can have begun, by the printer's own
+    elapsed time and the server's clock.
     ``first_layer`` is the first layer of a run this connection saw begin, 0
     until it prints one. ``watched_job_id`` is the job it was printing until now.
     """
@@ -138,6 +142,8 @@ class RunReport:
     pending_invalidated: bool
     pending_terminal: bool
     resume_active: bool
+    rested_at: datetime | None
+    began_by: datetime | None
     first_seen_over: bool
     display_name: str | None
     layer: int | None
@@ -177,6 +183,8 @@ class RunReport:
             is True,
             pending_terminal=print_stats.get("_moonraker_pending_terminal") is True,
             resume_active=print_stats.get("_moonraker_resume_active") is True,
+            rested_at=print_stats.get("_moonraker_rested_at"),
+            began_by=print_stats.get("_moonraker_began_by"),
             first_seen_over=print_stats.get("run_first_seen_over") is True,
             display_name=reported_text(print_stats.get("external_display_name")),
             layer=telemetry_counter(print_stats.get("external_current_layer")),
@@ -681,6 +689,26 @@ def starts_after_unnamed_cancellation(job: PrintJob, report: RunReport) -> bool:
     )
 
 
+def cancelled_unnamed(job: PrintJob) -> bool:
+    """Whether an operator closed the job before its printer named the run."""
+    return (
+        job.state is PrintJobState.CANCELLED
+        and job.start_requested_at is not None
+        and job.provider_job_id is None
+        and job.provider_started_at is None
+    )
+
+
+def _begins_after_cancellation(job: PrintJob, report: RunReport) -> bool:
+    """Whether the elapsed time of a running print shows it began after the cancel."""
+    return (
+        report.active
+        and report.began_by is not None
+        and job.finished_at is not None
+        and report.began_by - ensure_utc(job.finished_at) > _REPORT_DELAY
+    )
+
+
 def confirms_cancelled_start(job: PrintJob, report: RunReport) -> bool:
     """Moonraker can name a watched start after the operator has cancelled it."""
     return (
@@ -719,12 +747,21 @@ def _match_pending_start(
                 or candidate.started_at is None
             ):
                 return None
-            if report.pending_invalidated or starts_after_unnamed_cancellation(
-                candidate, report
+            if (
+                report.pending_invalidated
+                or starts_after_unnamed_cancellation(candidate, report)
+                or _begins_after_cancellation(candidate, report)
             ):
                 return NoMatch.UNRECORDED
             if report.run.run_id is None or report.run.started_at is None:
-                return NoMatch.AMBIGUOUS if report.active else None
+                if not report.active:
+                    return None
+                since_cancel = report.observed_at - ensure_utc(candidate.finished_at)
+                return (
+                    NoMatch.AMBIGUOUS
+                    if since_cancel < _CANCEL_CARRIED_OUT_WITHIN
+                    else NoMatch.UNRECORDED
+                )
             return (
                 candidate
                 if confirms_cancelled_start(candidate, report)
@@ -767,6 +804,49 @@ def _match_awaited_start(
     return Matched(job, (job.id, job.start_requested_at))
 
 
+def _cancelled_before_its_first_report(
+    report: RunReport, jobs: RecordedJobs
+) -> PendingStart | None:
+    """The start an operator cancelled before the printer had reported it.
+
+    Its first report was already on the way and arrives just after the cancel.
+    The run's identity, once reported, tells it from a later print of the file. A
+    printer that came to rest after the cancel is on a later print already.
+    """
+    now = report.observed_at
+    job = next(
+        jobs.newest(
+            and_(
+                col(PrintJob.remote_filename) == report.filename,
+                col(PrintJob.finished_at) > now - _LATE_STATUS_WITHIN,
+            )
+        ),
+        None,
+    )
+    if (
+        job is None
+        or job.id is None
+        or job.state is not PrintJobState.CANCELLED
+        or job.start_requested_at is None
+        or job.started_at is None
+        or job.provider_job_id is not None
+        or job.provider_started_at is not None
+        or job.dedupe_absorbed_at is not None
+    ):
+        return None
+    assert job.finished_at is not None
+    if report.rested_at is not None and report.rested_at > ensure_utc(job.finished_at):
+        return None
+    if _begins_after_cancellation(job, report):
+        return None
+    if report.run.started_at is not None and (
+        starts_after_unnamed_cancellation(job, report)
+        or not proves_own_run(job, report.run, before=now)
+    ):
+        return None
+    return job.id, job.start_requested_at
+
+
 def _match_provisionally(
     report: RunReport,
     jobs: RecordedJobs,
@@ -787,6 +867,10 @@ def _match_provisionally(
         decision = _match_awaited_start(
             report, jobs, has_start_intent, resumable=resumable
         )
+        if decision is NoMatch.UNRECORDED:
+            cancelled = _cancelled_before_its_first_report(report, jobs)
+            if cancelled is not None:
+                return StartUnproven(cancelled)
     if (
         isinstance(decision, Matched)
         and decision.pending_start is not None

@@ -379,7 +379,7 @@ class TestOutliner:
         folder = make_collection(f"Folder {needle}")
         make_model(f"Model {needle}", collection=folder)
         make_multipart_model(f"Group {needle}", collection=folder)
-        make_model("Unrelated")
+        make_model("Other")
         items = _read(client, auth_headers, SEARCH, q=needle)["items"]
         assert len(items) == 3
         assert all(needle in row["name"] for row in items)

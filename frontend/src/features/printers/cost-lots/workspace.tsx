@@ -15,7 +15,7 @@ import {
 } from "@/lib/api/cost-lots";
 import { ApiError } from "@/lib/errors";
 import { requestKey } from "@/lib/request-key";
-import { DraftEditor, DraftFacts } from "./draft-editor";
+import { DraftEditor, DraftFacts, type DraftExit } from "./draft-editor";
 import { date, printNames, quantity, reason } from "./format";
 import { Facts, Loading, ReadFailure, RefreshButton } from "./presentation";
 import { accessDenied, lotKeys, useCostLot, useLotBuild, type LotAccess } from "./queries";
@@ -49,7 +49,10 @@ export function LotWorkspace({
   const [consent, setConsent] = useState(false);
   const [feedback, setFeedback] = useState<LotMessage | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [uncertain, setUncertain] = useState<CostLotCommand | null>(null);
+  const [uncertain, setUncertain] = useState<{
+    command: CostLotCommand;
+    exit?: DraftExit;
+  } | null>(null);
   const [pending, setPending] = useState<"preview" | "write" | null>(null);
   const request = useRef<AbortController | null>(null);
 
@@ -142,7 +145,8 @@ export function LotWorkspace({
     }
   }
 
-  function saved(value: CostLot, command: CostLotCommand) {
+  function saved(value: CostLot, command: CostLotCommand, exit?: DraftExit) {
+    exit?.release();
     setUncertain(null);
     clearReview();
     setInputs(null);
@@ -151,7 +155,7 @@ export function LotWorkspace({
     void client.invalidateQueries({ queryKey: lotKeys.candidates(access.scope) });
     if (command.kind === "create") {
       onCreated(value.id);
-      return;
+      return exit?.leave();
     }
     const key = lotKeys.detail(access.scope, value.id);
     client.setQueryData<CostLot>(key, (previous) =>
@@ -162,9 +166,10 @@ export function LotWorkspace({
       if (command.kind === "confirm-output") void loadPreview(value);
       setFeedback(command.kind === "edit" ? "saved" : "outputSaved");
     }
+    exit?.leave();
   }
 
-  async function send(command: CostLotCommand) {
+  async function send(command: CostLotCommand, exit?: DraftExit) {
     const controller = begin("write");
     if (!controller) return;
     let value: CostLot;
@@ -172,10 +177,12 @@ export function LotWorkspace({
       value = await writeCostLot(command, controller.signal);
     } catch (error) {
       if (!current(controller)) return;
+      exit?.stay();
       if (error instanceof ApiError && accessDenied(error)) {
+        exit?.release();
         access.onDenied();
       } else if (!(error instanceof ApiError) || error.status >= 500 || error.status === 408) {
-        setUncertain(command);
+        setUncertain({ command, exit });
       } else {
         setUncertain(null);
         setFailure(error.code);
@@ -194,11 +201,11 @@ export function LotWorkspace({
     } finally {
       if (current(controller)) finish();
     }
-    if (current(controller)) saved(value, command);
+    if (current(controller)) saved(value, command, exit);
   }
 
-  function submit(intent: CostLotIntent) {
-    if (!busy) void send({ ...intent, key: requestKey() });
+  function submit(intent: CostLotIntent, exit?: DraftExit) {
+    if (!busy) void send({ ...intent, key: requestKey() }, exit);
   }
 
   function cancel(dirty: boolean) {
@@ -329,7 +336,10 @@ export function LotWorkspace({
           <p role="alert" className="text-sm">
             {lotText("unknownWrite")}
           </p>
-          <RefreshButton disabled={pending !== null} onClick={() => void send(uncertain)}>
+          <RefreshButton
+            disabled={pending !== null}
+            onClick={() => void send(uncertain.command, uncertain.exit)}
+          >
             {lotText("retryWrite")}
           </RefreshButton>
         </div>

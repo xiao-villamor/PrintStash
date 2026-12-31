@@ -53,8 +53,7 @@ export default function WorkshopHome() {
       day: "numeric",
       month: "long",
     }).format(now),
-    libraryTotal !== null &&
-      t("workshop.modelCount", { value1: formatNumber(libraryTotal), count: libraryTotal }),
+    libraryTotal !== null && t("workshop.entryCount", { count: formatNumber(libraryTotal) }),
   ].filter(Boolean);
 
   return (

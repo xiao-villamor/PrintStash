@@ -44,6 +44,7 @@ from app.modules.ingestion.ingestion import (
     add_gcode_revision_to_model,
     ingest_staged_file,
 )
+from app.modules.ingestion.known_files import confirmation_of
 from app.modules.ingestion.moved_bytes import restore_moved_bytes
 from app.modules.library import design_versions
 from app.modules.storage.storage_backend.contracts import StagedRemoteObject
@@ -234,6 +235,7 @@ def run_verified_upload_ingestion(
                     target_library_id=options.get("target_library_id"),
                     staged_origin=staged_origin,
                     received_sha256=received,
+                    confirmation=confirmation_of(options),
                 ),
                 actor_user_id=owner_user_id,
                 session_factory=session_factory,

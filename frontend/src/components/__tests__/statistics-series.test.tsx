@@ -30,6 +30,8 @@ function statistics(): PrintStatisticsRead {
     end_at: "2026-01-31T00:00:00Z",
     total_prints: 12,
     outcomes: { failed: 0, cancelled: 0 },
+    left_out: [],
+    prints_without_model: 0,
     printer_failures: [],
     data_coverage: {
       recorded_time: 0,

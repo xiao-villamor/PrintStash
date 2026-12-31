@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { LibraryCardFill } from "@/components/library-card-placeholder";
+import { libraryItemKey } from "./library-item-key";
 import { LibraryItems } from "@/components/library-items";
 import { ModelCard } from "@/components/model-card";
 import { MultipartModelCard } from "@/components/multipart-model-card";
@@ -34,9 +35,7 @@ export function LibraryModelGrid({
     <div className={compact ? "p-3" : "px-4 pb-4 pt-3 sm:px-6 sm:pb-6"}>
       <LibraryItems
         items={listing.items}
-        itemKey={(item) =>
-          item.kind === "model" ? `/models/${item.value.id}` : `/multipart-models/${item.value.id}`
-        }
+        itemKey={libraryItemKey}
         renderItem={(item) => (
           <LibraryCardFill identity={identity} animateOnMount={entering}>
             {item.kind === "multipart" ? (

@@ -219,6 +219,7 @@ def _require_model_target(
             model_id,
             tuple(request.parent_version_ids or ()),
             request.sha256.lower() if request.sha256 else None,
+            user,
         )
 
 
@@ -268,6 +269,8 @@ def create_artifact_upload(
                         "tags": request.tags,
                         "source_hash": request.source_hash,
                         "target_library_id": request.target_library_id,
+                        "existing_model_id": request.existing_model_id,
+                        "restore_existing": request.restore_existing,
                         "revision_label": request.revision_label,
                         "revision_status": request.revision_status.value
                         if request.revision_status

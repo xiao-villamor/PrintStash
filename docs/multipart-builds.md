@@ -50,6 +50,8 @@ Exports are not added to the library or to backups.
 STL and 3MF files can be exported; a part that has neither says so. From a 3MF file
 all its objects are exported together as one piece. Anyone who can see the set can
 export the files they can see. One export holds up to 100 parts and 1,000 copies.
+The result says how many of the requested pieces are in the file. When it does not
+hold the whole set, its name says how many parts and pieces it has.
 
 ## Describe a set and create a build
 
@@ -68,7 +70,11 @@ as unavailable; historical quantities and results remain.
 
 Specify how many pieces of this one type the selected file produces. PrintStash
 proposes enough jobs for the missing units, excluding units already active or
-awaiting review. Confirm any excess explicitly before queuing. Each job belongs
+awaiting review. Choose **Save plan** to keep the pieces per file, the number of
+prints and the printer for later without queueing anything. When you come back,
+PrintStash says whether the missing pieces, the Revision or the printer changed
+since you saved it. If the missing pieces change while you are deciding, nothing is
+queued until you review the new numbers. Confirm any excess explicitly before queuing. Each job belongs
 to one build piece; plates mixing several piece types are outside this workflow.
 
 A completed print suggests that all planned pieces are usable. A failed or

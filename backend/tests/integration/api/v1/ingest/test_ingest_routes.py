@@ -36,6 +36,7 @@ from app.db.models import (
     CollectionRole,
     ExternalLibrary,
     File,
+    IngestRequest,
     IngestRequestKind,
     JobKind,
     JobState,
@@ -50,6 +51,7 @@ from app.modules.ingestion.importer import ImportError_
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests._env import use_local_storage
 from tests.factories import build_user
+from tests.factories.content import binary_stl, zip_bytes
 from tests.integration.api.v1._ingest_assertions import drain_work
 
 
@@ -1000,3 +1002,64 @@ class TestSelectCollectionMembers:
             assert get_backend().read_bytes(created[0].path) == data
         assert payload["result"]["kind"] == "collection_import"
         assert payload["result"]["collection"] == "Cool"
+
+
+class TestEmptyFiles:
+    """A file with no bytes is refused at the door and leaves nothing behind."""
+
+    @pytest.mark.parametrize(
+        ("route", "filename"),
+        [
+            ("/api/v1/ingest/model", "empty.stl"),
+            ("/api/v1/ingest/orca", "empty.gcode"),
+        ],
+    )
+    def test_refuses_a_file_without_bytes(
+        self, client, db_session, auth_headers, tmp_path, route, filename
+    ) -> None:
+        use_local_storage(tmp_path)
+
+        response = client.post(
+            route,
+            headers=auth_headers,
+            files={"file": (filename, b"", "application/octet-stream")},
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "empty_file"
+        assert list(settings.incoming_dir.glob("*")) == []
+        assert db_session.exec(select(IngestRequest)).all() == []
+
+    def test_an_empty_member_fails_alone(
+        self, client, db_session, auth_headers, tmp_path
+    ) -> None:
+        use_local_storage(tmp_path)
+        inspected = client.post(
+            "/api/v1/ingest/archive/inspect",
+            headers=auth_headers,
+            files={
+                "file": (
+                    "mixed.zip",
+                    zip_bytes({"empty.stl": b"", "good.stl": binary_stl()}),
+                    "application/zip",
+                )
+            },
+        )
+        drain_work()
+        accepted = client.post(
+            f"/api/v1/ingest/archive/{inspected.json()['job_id']}/select",
+            headers=auth_headers,
+            json={"names": ["empty.stl", "good.stl"]},
+        )
+        assert accepted.status_code == 202, accepted.text
+        drain_work()
+
+        job = client.get(
+            f"/api/v1/jobs/{accepted.json()['job_id']}", headers=auth_headers
+        ).json()
+
+        assert job["succeeded"] == 1
+        assert job["failed_items"] == [
+            {"name": "empty.stl", "reason": "empty_file", "retryable": False}
+        ]
+        assert job["retryable"] is False

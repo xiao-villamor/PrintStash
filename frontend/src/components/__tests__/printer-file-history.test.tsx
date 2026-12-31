@@ -377,7 +377,46 @@ describe("Printer Jobs", () => {
     renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[answered]} />);
 
     const table = within(screen.getByRole("table", { name: "Print history" }));
-    expect(table.getByRole("cell", { name: "Completed Came out badly · Spaghetti" })).toBeVisible();
+    expect(
+      table.getByRole("cell", {
+        name: /^Failed\s*Printer reported: Completed\s*Came out badly · Spaghetti$/,
+      }),
+    ).toBeVisible();
+  });
+
+  it("finds a cancelled print by the answer it was given until the answer is removed", async () => {
+    const cancelled = aPrintJob({ ...completed, state: "cancelled", can_review: true });
+    const good = {
+      ...cancelled,
+      review: { verdict: "good" as const, failure_category: null, reviewed_at: started },
+    };
+    const table = () => within(screen.getByRole("table", { name: "Print history" }));
+    const page = renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[good]} />);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Outcome" }), "Completed");
+    expect(
+      table().getByRole("cell", {
+        name: /^Completed\s*Printer reported: Cancelled\s*Came out well$/,
+      }),
+    ).toBeVisible();
+
+    page.rerender(<PrinterJobHistory printer={printer} files={[file]} jobs={[cancelled]} />);
+    expect(table().getByText("No runs match your filters.")).toBeVisible();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Outcome" }), "Cancelled");
+    expect(table().getByRole("cell", { name: "Cancelled" })).toBeVisible();
+  });
+
+  it("lists a sent file without counting a print", async () => {
+    const sent = aPrintJob({ ...completed, id: 9, started_at: null, is_print: false });
+    renderApp(<PrinterJobHistory printer={printer} files={[file]} jobs={[completed, sent]} />);
+    const table = within(screen.getByRole("table", { name: "Print history" }));
+
+    expect(screen.getByText("1 run")).toBeVisible();
+    expect(
+      table.getByRole("cell", { name: /^Sent to printer\s*No print start recorded$/ }),
+    ).toBeVisible();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Outcome" }), "Completed");
+    expect(table.queryByText("Sent to printer")).toBeNull();
+    expect(table.getAllByRole("row")).toHaveLength(2);
   });
 
   it("asks about the print named in the address", () => {

@@ -199,12 +199,35 @@ class WorkFailure(JobStatus):
     artifact: WorkFailureArtifact | None = None
 
 
+class FailedOperation(BaseModel):
+    """One output that could not be derived from a file, and why."""
+
+    kind: DerivativeKind
+    reason: str | None
+
+
+class FailedFile(BaseModel):
+    file_id: int
+    model_id: int
+    model_name: str
+    filename: str
+    operations: list[FailedOperation]
+
+
 class WorkOverview(BaseModel):
+    """What administrators can act on.
+
+    ``failed_derivatives`` counts outputs, several of which one file can miss;
+    ``failed_files`` counts the files.
+    """
+
     lanes: list[LaneRead]
     definitions: list[DefinitionRead]
     executors: list[ExecutorRead]
     failed_jobs: list[WorkFailure]
     failed_derivatives: int
+    failed_files: int
+    failed_file_details: list[FailedFile]
 
 
 class LaneUpdate(BaseModel):

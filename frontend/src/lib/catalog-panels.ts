@@ -9,6 +9,7 @@ import type { CatalogMetric } from "@/lib/api/dashboards";
 import { formatMoney } from "@/lib/currency";
 import { failureCategoryLabel } from "@/lib/failure-categories";
 import { formatDuration, formatNumber } from "@/lib/format";
+import { hoursText } from "@/lib/statistics-readings";
 import { uiText, type MessageKey } from "@/lib/locale";
 
 export type CatalogTopic =
@@ -482,6 +483,13 @@ function link(prefix: string, id: KeyValue) {
   return id === null || id === undefined ? null : `${prefix}/${String(id)}`;
 }
 
+function betweenHours(hours: number | null): string | undefined {
+  if (hours === null) return undefined;
+  return uiText("dashboards.betweenHours", {
+    hours: formatNumber(hours, { maximumFractionDigits: 1 }),
+  });
+}
+
 /** One row per group, largest bar first; rows with nothing measured are left out. */
 export function catalogList(
   metric: CatalogMetric,
@@ -519,9 +527,7 @@ export function catalogList(
         const shown = uiText("dashboards.betweenPrints", {
           prints: formatNumber(prints, { maximumFractionDigits: 1 }),
         });
-        const note = uiText("dashboards.betweenHours", {
-          hours: formatNumber(hours ?? 0, { maximumFractionDigits: 1 }),
-        });
+        const note = betweenHours(hours);
         return { key, label: printer(row, ctx), value: prints, shown, note, href: toPrinter };
       }
       case "printer_utilization": {
@@ -533,7 +539,7 @@ export function catalogList(
         const hours = measurement(row, "print_hours");
         const elapsed = measurement(row, "elapsed_hours");
         if (hours === null) return null;
-        const shown = `${formatNumber(hours, { maximumFractionDigits: 0 })} h`;
+        const shown = hoursText(hours, 0);
         const note = uiText("dashboards.sinceDays", {
           days: formatNumber((elapsed ?? 0) / 24, { maximumFractionDigits: 0 }),
         });

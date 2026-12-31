@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import String, event
 from sqlalchemy import cast as sql_cast
-from sqlmodel import Session, col, select, update
+from sqlmodel import Session, col, delete, select, update
 
 from app.core.config import settings
 from app.core.time import utcnow
@@ -905,6 +905,260 @@ class TestCancelledHere:
         assert measured.provider_job_id == "00000A"
         assert (measured.actual_duration_s, measured.filament_used_mm) == (90, 1000.0)
         assert db_session.exec(select(SpoolConsumptionReceipt)).all() == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("restarted", [False, True], ids=["same-run", "next-run"])
+    async def test_a_first_report_after_the_cancel_opens_no_second_record(
+        self, hub, printer, running, cancel, restarted
+    ) -> None:
+        connection = object()
+        hub._status_connections[printer.id] = connection
+
+        async def report(**stats) -> None:
+            await hub._handle_status(
+                printer.id,
+                {"print_stats": stats},
+                connection=connection,
+                provider=PrinterProvider.MOONRAKER,
+            )
+
+        await report(state="standby")
+        requested = utcnow() - timedelta(seconds=5)
+        job = running(
+            printer,
+            source="vault",
+            state=PrintJobState.STARTED,
+            started_at=requested + timedelta(seconds=1),
+            spool_selection_target="target",
+            start_requested_at=requested,
+            start_confirmed_at=requested + timedelta(seconds=1),
+        )
+        cancel(printer)
+
+        await report(state="printing", filename=FILE)
+        assert [recorded.id for recorded in _recorded_on(printer)] == [job.id]
+
+        started = utcnow() if restarted else requested + timedelta(milliseconds=100)
+        identity = {"run_id": "00000A", "run_started_at": started.timestamp()}
+        await report(**identity)
+        await report(state="cancelled", **identity, **self.FINAL)
+
+        cancelled, *others = _recorded_on(printer)
+        assert (cancelled.id, cancelled.state) == (job.id, PrintJobState.CANCELLED)
+        if restarted:
+            [measured] = others
+            assert cancelled.provider_job_id is None
+        else:
+            assert others == []
+            measured = cancelled
+        assert measured.provider_job_id == "00000A"
+        assert (measured.actual_duration_s, measured.filament_used_mm) == (90, 1000.0)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("first", ["seen-late", "never-seen"])
+    async def test_an_unnamed_print_of_the_file_right_after_a_cancel_is_recorded(
+        self, hub, printer, running, cancel, first
+    ) -> None:
+        connection = object()
+        hub._status_connections[printer.id] = connection
+
+        async def report(**stats) -> None:
+            await hub._handle_status(
+                printer.id,
+                {"print_stats": stats},
+                connection=connection,
+                provider=PrinterProvider.MOONRAKER,
+            )
+
+        await report(state="standby")
+        requested = utcnow() - timedelta(seconds=5)
+        job = running(
+            printer,
+            source="vault",
+            state=PrintJobState.STARTED,
+            started_at=requested + timedelta(seconds=1),
+            spool_selection_target="target",
+            start_requested_at=requested,
+            start_confirmed_at=requested + timedelta(seconds=1),
+        )
+        cancel(printer)
+        if first == "seen-late":
+            await report(state="printing", filename=FILE)
+        await report(state="cancelled", filename=FILE)
+        assert [recorded.id for recorded in _recorded_on(printer)] == [job.id]
+
+        await report(state="printing", filename=FILE)
+
+        cancelled, external = _recorded_on(printer)
+        assert (cancelled.id, cancelled.state) == (job.id, PrintJobState.CANCELLED)
+        assert (external.source, external.state) == ("external", PrintJobState.PRINTING)
+
+    @pytest.mark.asyncio
+    async def test_a_print_that_outlasts_the_cancel_unnamed_is_recorded(
+        self, hub, printer, running, cancel, db_session
+    ) -> None:
+        connection = object()
+        hub._status_connections[printer.id] = connection
+
+        async def report(**stats) -> None:
+            await hub._handle_status(
+                printer.id,
+                {"print_stats": stats},
+                connection=connection,
+                provider=PrinterProvider.MOONRAKER,
+            )
+
+        await report(state="standby")
+        requested = utcnow() - timedelta(seconds=5)
+        job = running(
+            printer,
+            source="vault",
+            state=PrintJobState.STARTED,
+            started_at=requested + timedelta(seconds=1),
+            spool_selection_target="target",
+            start_requested_at=requested,
+            start_confirmed_at=requested + timedelta(seconds=1),
+        )
+        cancel(printer)
+        await report(state="printing", filename=FILE)
+        assert len(_recorded_on(printer)) == 1
+        db_session.exec(
+            update(PrintJob)
+            .where(col(PrintJob.id) == job.id)
+            .values(finished_at=utcnow() - timedelta(minutes=11))
+        )
+        db_session.commit()
+
+        await report(state="paused")
+
+        [_, external] = _recorded_on(printer)
+        assert (external.source, external.state) == ("external", PrintJobState.PAUSED)
+
+    @pytest.fixture
+    def unnamed(self, hub, printer, running, cancel, db_session):
+        """A start cancelled ``ago`` before any report, and what the printer says next."""
+        connection = object()
+        hub._status_connections[printer.id] = connection
+
+        async def report(**stats) -> None:
+            await hub._handle_status(
+                printer.id,
+                {"print_stats": stats},
+                connection=connection,
+                provider=PrinterProvider.MOONRAKER,
+            )
+
+        async def start(*, ago: timedelta) -> PrintJob:
+            requested = utcnow() - timedelta(seconds=5)
+            job = running(
+                printer,
+                source="vault",
+                state=PrintJobState.STARTED,
+                started_at=requested + timedelta(seconds=1),
+                spool_selection_target="target",
+                start_requested_at=requested,
+                start_confirmed_at=requested + timedelta(seconds=1),
+            )
+            cancel(printer)
+            db_session.exec(
+                update(PrintJob)
+                .where(col(PrintJob.id) == job.id)
+                .values(
+                    start_requested_at=requested - ago,
+                    started_at=requested - ago,
+                    finished_at=utcnow() - ago,
+                )
+            )
+            db_session.commit()
+            return job
+
+        return start, report
+
+    @pytest.mark.asyncio
+    async def test_a_short_print_after_the_cancel_is_recorded_by_its_elapsed_time(
+        self, printer, unnamed
+    ) -> None:
+        start, report = unnamed
+        job = await start(ago=timedelta(seconds=40))
+
+        await report(state="printing", filename=FILE, total_duration=2.0)
+        final = {"state": "complete", "total_duration": 20.0, "filament_used": 50.0}
+        await report(**final)
+        await report(**final)
+
+        cancelled, external = _recorded_on(printer)
+        assert (cancelled.id, cancelled.state) == (job.id, PrintJobState.CANCELLED)
+        assert cancelled.actual_duration_s is None
+        assert (external.source, external.state) == (
+            "external",
+            PrintJobState.COMPLETED,
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("elapsed", [(44.0,), (0.0, 6.0)], ids=["old", "late"])
+    async def test_a_print_older_than_the_cancel_stays_the_cancelled_one(
+        self, printer, unnamed, elapsed
+    ) -> None:
+        start, report = unnamed
+        ago = timedelta(seconds=40 if len(elapsed) == 1 else 0)
+        job = await start(ago=ago)
+
+        for seconds in elapsed:
+            await report(state="printing", filename=FILE, total_duration=seconds)
+        await report(state="cancelled", total_duration=elapsed[-1])
+
+        assert [recorded.id for recorded in _recorded_on(printer)] == [job.id]
+
+    @pytest.mark.asyncio
+    async def test_an_unnamed_print_without_elapsed_time_is_left_to_the_history(
+        self, printer, unnamed, db_session
+    ) -> None:
+        start, report = unnamed
+        job = await start(ago=timedelta(seconds=40))
+        await report(state="printing", filename=FILE)
+        db_session.exec(delete(PrinterHistorySync))
+        db_session.commit()
+
+        await report(state="complete")
+
+        assert [recorded.id for recorded in _recorded_on(printer)] == [job.id]
+        db_session.expire_all()
+        assert db_session.get(PrinterHistorySync, printer.id).requested_at is not None
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_reported_only_once_over_is_left_to_the_history(
+        self, printer, unnamed, db_session
+    ) -> None:
+        start, report = unnamed
+        job = await start(ago=timedelta(0))
+        db_session.exec(delete(PrinterHistorySync))
+        db_session.commit()
+
+        await report(state="cancelled", filename=FILE, total_duration=7.0)
+
+        assert [recorded.id for recorded in _recorded_on(printer)] == [job.id]
+        db_session.expire_all()
+        assert db_session.get(PrinterHistorySync, printer.id).requested_at is not None
+
+    def test_an_unnamed_run_long_after_a_cancel_is_another_print(
+        self, hub, printer, running
+    ) -> None:
+        finished = utcnow() - timedelta(minutes=5)
+        job = running(
+            printer,
+            source="vault",
+            state=PrintJobState.CANCELLED,
+            start_requested_at=finished - timedelta(seconds=5),
+            start_confirmed_at=finished - timedelta(seconds=4),
+            started_at=finished - timedelta(seconds=4),
+            finished_at=finished,
+        )
+
+        self._report(hub, printer, "printing")
+
+        cancelled, other = _recorded_on(printer)
+        assert cancelled.id == job.id
+        assert (other.source, other.state) == ("external", PrintJobState.PRINTING)
 
     @pytest.mark.parametrize(
         ("offset", "known"),

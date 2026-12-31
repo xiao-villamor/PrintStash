@@ -49,6 +49,7 @@ const EXEMPT = {
   grantAllCollectionPermissions: "access settings own collection permissions",
   deleteCollectionPermission: "access settings own collection permissions",
   purgeExpiredTrash: "called by no screen",
+  readTrashImpact: "reads which sets lose a part; nothing changes",
   uploadDocumentImage: "an image nothing shows until a document names it",
 } as const satisfies Record<string, string>;
 

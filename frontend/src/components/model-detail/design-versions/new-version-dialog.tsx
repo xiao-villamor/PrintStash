@@ -38,6 +38,7 @@ const FAILURES = new Map<string, MessageKey>([
   ["design_version_archived", "designVersions.archivedRefused"],
   ["forbidden", "designVersions.forbidden"],
   ["unsupported_file_type", "designVersions.geometryOnly"],
+  ["empty_file", "uploads.error.empty"],
 ]);
 
 function ParentFields({
@@ -297,6 +298,11 @@ function usePreflight(modelId: number) {
   return { review, check, reset };
 }
 
+function refusalOf(file: File): MessageKey | null {
+  if (!isGeometry(file.name)) return "designVersions.geometryOnly";
+  return file.size === 0 ? "uploads.error.empty" : null;
+}
+
 /**
  * Create a version from uploaded geometry. The active version stays where it
  * is: only an explicit activation changes what prints by default.
@@ -332,13 +338,15 @@ export function NewVersionDialog({
   const parent = versions.find((version) => version.id === parentId) ?? basedOn;
   const open = versions.filter((version) => !version.archived_at);
   const submitting = progress !== null;
+  const inFlight = useRef(false);
 
   function selectFile(next: File | null) {
     setError(null);
     preflight.reset();
-    if (next && !isGeometry(next.name)) {
+    const refusal = next && refusalOf(next);
+    if (refusal) {
       setFile(null);
-      setError(uiText("designVersions.geometryOnly"));
+      setError(uiText(refusal));
       return;
     }
     setFile(next);
@@ -351,11 +359,12 @@ export function NewVersionDialog({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (submitting || blocked) return;
+    if (inFlight.current || blocked) return;
     if (!file) {
       setError(uiText("designVersions.chooseFile"));
       return;
     }
+    inFlight.current = true;
     setError(null);
     setProgress(0);
     try {
@@ -370,6 +379,7 @@ export function NewVersionDialog({
       const key = FAILURES.get(code) ?? FAILURES.get(cause instanceof Error ? cause.message : "");
       setError(uiText(key ?? "designVersions.createFailed"));
       setProgress(null);
+      inFlight.current = false;
     }
   }
 

@@ -23,7 +23,7 @@ import type { LibraryTreeCommands } from "./use-library-tree-commands";
 
 interface TreeActions {
   openModel: (model: OutlinerModelRead, opener: HTMLElement) => void;
-  createCollection: () => void;
+  createCollection?: () => void;
 }
 
 function treeProps(

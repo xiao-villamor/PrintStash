@@ -1,6 +1,6 @@
 /** Status controls follow the prototype without advertising an unsupported server filter. */
 import { fireEvent, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { LibraryStatusFilters } from "../library-status-filters";
 import { renderApp } from "@/test-support/render";
@@ -73,5 +73,27 @@ describe("LibraryStatusFilters", () => {
     );
     expect(screen.queryByRole("radio", { name: /No G-code/ })).toBeNull();
     for (const radio of screen.getAllByRole("radio")) expect(radio).toBeEnabled();
+  });
+  it("keeps unmarked revisions apart from those that need a test", async () => {
+    const chosen = vi.fn<(value: string[]) => void>();
+    renderApp(
+      <LibraryStatusFilters
+        value={[]}
+        total={5}
+        counts={[
+          { value: "needs_test", count: 2 },
+          { value: "unmarked", count: 3 },
+        ]}
+        onChange={chosen}
+        onIntent={() => {}}
+      />,
+    );
+    expect(screen.getByRole("radio", { name: "Needs test 2" })).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "Unmarked 3" }));
+    expect(chosen).toHaveBeenCalledWith(["unmarked"]);
+  });
+  it("leaves unmarked out when every revision is marked", () => {
+    renderApp(<Statuses />);
+    expect(screen.queryByRole("radio", { name: /Unmarked/ })).toBeNull();
   });
 });

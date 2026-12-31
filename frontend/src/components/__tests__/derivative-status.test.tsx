@@ -347,3 +347,56 @@ describe("disabled derivatives", () => {
     expect(await screen.findByText("Preparing Preview…")).toBeVisible();
   });
 });
+
+describe("DerivativeStatus replacement", () => {
+  const damaged = aDerivative({
+    kind: "metadata",
+    state: "failed",
+    failure_reason: "invalid_source",
+    retryable: false,
+  });
+
+  it("offers a replacement for a file nothing can read", async () => {
+    const replace = vi.fn<() => void>();
+    const user = userEvent.setup();
+    renderApp(
+      <DerivativeStatus
+        modelId={3}
+        fileId={7}
+        canRetry
+        api={stubApi([damaged])}
+        onReplace={replace}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Upload a replacement" }));
+
+    expect(replace).toHaveBeenCalledOnce();
+  });
+
+  it("offers no replacement when the server is what failed", async () => {
+    renderApp(
+      <DerivativeStatus
+        modelId={3}
+        fileId={7}
+        canRetry
+        api={stubApi([FAILED])}
+        onReplace={() => {}}
+      />,
+    );
+
+    await screen.findByText("Preview failed");
+
+    expect(screen.queryByRole("button", { name: "Upload a replacement" })).not.toBeInTheDocument();
+  });
+
+  it("offers no replacement to a reader", async () => {
+    renderApp(
+      <DerivativeStatus modelId={3} fileId={7} canRetry={false} api={stubApi([damaged])} />,
+    );
+
+    await screen.findByText("Metadata failed");
+
+    expect(screen.queryByRole("button", { name: "Upload a replacement" })).not.toBeInTheDocument();
+  });
+});

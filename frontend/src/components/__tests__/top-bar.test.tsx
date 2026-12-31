@@ -2,16 +2,19 @@
 
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CollectionsPaneHost, CollectionsPaneProvider } from "@/components/collections-pane";
 import { LibraryInspectorToggle } from "@/components/library-inspector-toggle";
 import { NavigationShellProvider } from "@/lib/navigation-shell-provider";
+import { taskRow } from "@/components/task-row-loader";
 import { TopBar } from "@/components/top-bar";
 import { type AuthState } from "@/lib/auth-context";
 import { useCollectionSearch } from "@/lib/queries";
 import { queryKeys } from "@/lib/query-client";
-import { aCollection, aModel } from "@/test-support/factories";
+import { multipartDetailOptions } from "@/features/library/multipart";
+import { rememberLastCollection } from "@/lib/last-collection";
+import { aCollection, aModel, aMultipartModel } from "@/test-support/factories";
 import { collectionTreeRoutes } from "@/test-support/collection-tree";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import { searchStatus } from "@/test-support/search";
@@ -218,6 +221,26 @@ describe("TopBar", () => {
       await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("upload=1"));
     });
 
+    it("uploads from a multipart set into the set's own folder", async () => {
+      const user = userEvent.setup();
+      rememberLastCollection("elsewhere", 1);
+      renderTopBar({
+        at: "/multipart-models/7",
+        seed: [
+          [
+            multipartDetailOptions(7).queryKey,
+            aMultipartModel({ id: 7, collection: "parts/rocket", collection_id: 3 }),
+          ],
+        ],
+      });
+
+      await user.click(screen.getByRole("button", { name: "Upload" }));
+
+      await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("upload=1"));
+      const target = new URL(screen.getByTestId("location").textContent ?? "", "http://test");
+      expect(target.searchParams.get("c")).toBe("parts/rocket");
+    });
+
     it("shares the Library permission probe rather than issuing a second request", async () => {
       function LibraryProbe() {
         useCollectionSearch("", "edit");
@@ -309,7 +332,39 @@ describe("TopBar", () => {
     });
   });
 
+  describe("the first opening of the task tray", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("shows the tasks after one click without moving the focus", async () => {
+      vi.spyOn(taskRow, "loaded").mockReturnValue(null);
+      const load = vi.spyOn(taskRow, "load");
+      createTask({ title: "Prepare PrintData.zip", status: "completed" });
+      renderTopBar();
+      const bell = screen.getByRole("button", { name: /^Notifications/ });
+      expect(load).not.toHaveBeenCalled();
+
+      await userEvent.click(bell);
+
+      const tray = screen.getByRole("dialog", { name: "Notifications" });
+      expect(await within(tray).findByText("Prepare PrintData.zip")).toBeVisible();
+      expect(bell).toHaveFocus();
+    });
+
+    it("offers a reload when the tasks cannot be shown", async () => {
+      vi.spyOn(taskRow, "loaded").mockReturnValue(null);
+      vi.spyOn(taskRow, "load").mockRejectedValue(new TypeError("offline"));
+      createTask({ title: "Prepare PrintData.zip", status: "completed" });
+      renderTopBar();
+
+      await userEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+
+      expect(await screen.findByRole("button", { name: "Reload page" })).toBeVisible();
+    });
+  });
+
   describe("task tray", () => {
+    beforeAll(() => taskRow.load());
+
     it("opens the task list", async () => {
       const user = userEvent.setup();
       renderTopBar();

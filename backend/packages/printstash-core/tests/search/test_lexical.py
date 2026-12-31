@@ -8,7 +8,7 @@ from printstash_core.search.lexical import bm25, frequencies, fts_query, query_t
 class TestLexical:
     def test_tokenizes_unicode_query_without_operators(self):
         assert query_terms('"Dragón" OR wall-mounted + clip_*') == (
-            "dragón",
+            "dragon",
             "or",
             "wall",
             "mounted",
@@ -16,7 +16,7 @@ class TestLexical:
         )
         assert (
             fts_query('"Dragón" OR wall-mounted + clip_*')
-            == '"dragón" OR "or" OR "wall" OR "mounted" OR "clip"'
+            == '"dragon" OR "or" OR "wall" OR "mounted" OR "clip"'
         )
 
     def test_computes_reference_bm25(self):

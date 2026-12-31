@@ -26,6 +26,8 @@ import { useWorkshopLibraryReturn } from "@/features/workshop-home/library-navig
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { BrandMark } from "@/components/brand-mark";
 import { TaskList } from "@/components/task-list";
+import { taskRow } from "@/components/task-row-loader";
+import { warmImport } from "@/lib/lazy-component";
 import { subscribeArchiveReviewRequests } from "@/lib/archive-review-events";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
@@ -153,7 +155,7 @@ export function TopBar() {
     // re-render the whole browsing surface on every open and close.
     if (pathname === "/" && requestUpload()) return;
     const target = new URL(
-      pathname === "/" ? `/?${searchParams}` : homeHref,
+      pathname === "/" ? `/?${searchParams}` : recordRoute ? modelBackHref : homeHref,
       window.location.origin,
     );
     target.searchParams.set("upload", "1");
@@ -340,6 +342,8 @@ export function TopBar() {
               <button
                 type="button"
                 data-menu-trigger
+                onPointerEnter={() => warmImport(taskRow.load)}
+                onFocus={() => warmImport(taskRow.load)}
                 onClick={() => {
                   startup.request("activity");
                   setTasksOpen((v) => !v);

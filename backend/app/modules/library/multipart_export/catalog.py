@@ -93,6 +93,18 @@ class Catalog:
         )
 
 
+def quantities(session: Session, multipart_model_id: int) -> dict[int, int]:
+    """Copies of each part one whole set needs, whoever can see its Models."""
+    return {
+        stored_id(part): part.quantity
+        for part in session.exec(
+            select(MultipartPart)
+            .where(MultipartPart.multipart_model_id == multipart_model_id)
+            .order_by(col(MultipartPart.id))
+        )
+    }
+
+
 def load(session: Session, user: User, multipart_model_id: int) -> Catalog:
     """Every part with a Model ``user`` can see, and the files it could print.
 
