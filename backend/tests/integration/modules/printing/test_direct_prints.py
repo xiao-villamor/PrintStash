@@ -141,6 +141,40 @@ class TestRunningPrint:
         assert job.model_id != printed.model_id
         assert (job.printer_file_size, job.artifact_evidence) == (SIZE, "metadata_only")
 
+    def test_starts_on_the_revision_the_printer_rewrote(
+        self, db_session, printer, make_revision, report
+    ):
+        older = make_revision()
+        model = db_session.get_one(Model, older.model_id)
+        printed = make_revision(model, SIZE + 1, version=2)
+        make_revision(model, SIZE + 9, version=3)
+
+        report(file_size=SIZE + 7)
+
+        job = _only_job(db_session, printer)
+        assert (job.file_id, job.model_id) == (printed.id, model.id)
+        assert job.artifact_evidence == "metadata_only"
+
+    def test_prefers_the_exact_size_to_a_newer_revision(
+        self, db_session, printer, make_revision, report
+    ):
+        printed = make_revision(size=SIZE + 7)
+        make_revision(db_session.get_one(Model, printed.model_id), version=2)
+
+        report(file_size=SIZE + 7)
+
+        assert _only_job(db_session, printer).file_id == printed.id
+
+    @pytest.mark.parametrize("other_size", [SIZE, SIZE + 9], ids=["fits", "larger"])
+    def test_stays_unknown_when_a_rewritten_name_has_two_models(
+        self, db_session, printer, make_revision, report, other_size
+    ):
+        owners = {make_revision().model_id, make_revision(size=other_size).model_id}
+
+        report(file_size=SIZE + 7)
+
+        assert _only_job(db_session, printer).model_id not in owners
+
     def test_stays_unknown_when_two_models_have_the_file(
         self, db_session, printer, make_revision, report
     ):
@@ -221,7 +255,7 @@ class TestArrivingRevision:
     @pytest.mark.parametrize(
         "fields",
         [
-            pytest.param({"printer_file_size": SIZE + 7}, id="another-size"),
+            pytest.param({"printer_file_size": SIZE - 7}, id="another-size"),
             pytest.param({"printer_file_size": None}, id="unknown-size"),
             pytest.param({"remote_filename": "other.gcode"}, id="another-name"),
             pytest.param({"source": "manual"}, id="logged-by-a-person"),
@@ -260,9 +294,81 @@ class TestArrivingRevision:
 
         assert job.file_id == first.id
 
+    @pytest.mark.parametrize("known", [False, True], ids=["unknown", "older-slice"])
+    def test_takes_a_running_print_the_printer_rewrote(
+        self, db_session, make_model, make_revision, recorded, known
+    ):
+        model = make_model()
+        older = make_revision(model, SIZE + 1) if known else None
+        job = recorded(older, printer_file_size=SIZE + 7)
+        arrived = make_revision(model, version=2)
+
+        assert direct_prints.adopt(db_session, arrived) == 1
+
+        assert (job.file_id, job.model_id) == (arrived.id, model.id)
+        assert job.artifact_evidence == "metadata_only"
+
+    def test_replaces_a_link_by_name_with_the_exact_size(
+        self, db_session, make_revision, recorded
+    ):
+        guessed = make_revision()
+        job = recorded(guessed, printer_file_size=SIZE + 7)
+        model = db_session.get_one(Model, guessed.model_id)
+        printed = make_revision(model, SIZE + 7, version=2)
+
+        assert direct_prints.adopt(db_session, printed) == 1
+
+        assert (job.file_id, job.artifact_evidence) == (printed.id, "gcode_archived")
+
+    def test_keeps_the_newest_revision_when_an_older_one_is_read_again(
+        self, db_session, make_revision, recorded
+    ):
+        older = make_revision()
+        model = db_session.get_one(Model, older.model_id)
+        newest = make_revision(model, SIZE + 1, version=2)
+        job = recorded(newest, printer_file_size=SIZE + 7)
+
+        assert direct_prints.adopt(db_session, older) == 0
+
+        assert job.file_id == newest.id
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            pytest.param(
+                {"state": PrintJobState.COMPLETED, "finished_at": utcnow()},
+                id="finished",
+            ),
+            pytest.param({"source": "vault"}, id="sent-by-printstash"),
+            pytest.param({"artifact_evidence": "gcode_archived"}, id="proven"),
+            pytest.param({"remote_filename": "other.gcode"}, id="another-name"),
+            pytest.param({"printer_file_size": SIZE - 7}, id="smaller-on-printer"),
+        ],
+    )
+    def test_leaves_a_print_the_printer_did_not_rewrite(
+        self, db_session, make_revision, recorded, fields
+    ):
+        job = recorded(**{"printer_file_size": SIZE + 7, **fields})
+        before = job.file_id
+
+        assert direct_prints.adopt(db_session, make_revision()) == 0
+
+        assert job.file_id == before
+
+    def test_leaves_a_rewritten_print_two_models_could_own(
+        self, db_session, make_revision, recorded
+    ):
+        job = recorded(printer_file_size=SIZE + 7)
+        before = job.file_id
+        make_revision()
+
+        assert direct_prints.adopt(db_session, make_revision(size=SIZE + 1)) == 0
+
+        assert job.file_id == before
+
     @pytest.mark.usefixtures("no_planner_statistics")
     @pytest.mark.parametrize("analyzed", [False, True])
-    def test_looks_prints_up_by_their_size(
+    def test_looks_prints_up_without_reading_the_history(
         self, db_session, printer, make_model, make_revision, analyzed
     ):
         owner = make_model()
@@ -286,4 +392,6 @@ class TestArrivingRevision:
             direct_prints.adopt(db_session, revision)
 
         read = [plan for plan in plans if "print_jobs" in plan]
-        assert read and all("ix_print_jobs_printer_file_size" in plan for plan in read)
+        indexes = ("ix_print_jobs_printer_file_size", "ix_print_jobs_active_queue")
+        assert all(any(index in plan for index in indexes) for plan in read), read
+        assert all(any(index in plan for plan in read) for index in indexes), read

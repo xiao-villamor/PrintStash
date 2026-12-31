@@ -908,8 +908,11 @@ which Revision was uploaded.
 
 A print sent from a slicer to a Klipper printer is linked to the Revision with the same
 file name and size, even when PrintStash receives the G-code after the print. The size
-tells apart files that share a name. If no size matches, only a name that one Model
-uses links the print, once it ends. Two Models with the same file leave it unlinked.
+tells apart files that share a name. Moonraker makes a file larger when it marks the
+objects in it, which OrcaSlicer avoids with **Exclude objects** on. A larger file goes to
+the newest Revision with that name while it prints, if only one Model uses the name. With
+any other size, the name links the print once it ends. Two Models with the same file
+leave it unlinked.
 
 In **Jobs**, search runs or filter by outcome, then select a run for timestamps,
 evidence and repeat printing. The heading counts the filtered results. Files
