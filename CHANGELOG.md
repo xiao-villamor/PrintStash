@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Shared pages.** Switch between thumbnails and a list, then open a Model to see its size, files and available actions beside the 3D view. [Sharing](docs/sharing.md)
+
 - **Profile photos.** Add a photo in Settings → My profile. You and your administrators can see it. Remove it to use your initial again.
 - **Bambu timelapses.** Save a recording from the memory card with a completed print and download it later from history. [Printer guide](docs/provider-support.md#light-speed-start-options-and-memory-card)
 

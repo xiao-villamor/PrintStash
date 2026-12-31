@@ -25,6 +25,22 @@ describe("energy connections", () => {
     expect(app.requests()).toEqual([]);
   });
 
+  it("identifies experimental providers when adding a connection", async () => {
+    renderApp(<EnergyConnectionsPanel />, {
+      routes: { [`GET ${path}`]: () => json({ items: [], next_cursor: null }) },
+    });
+    await screen.findByText("No energy connections yet.");
+    expect(screen.queryByText(/Shelly/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Add connection" }));
+    const providers = within(screen.getByRole("dialog"));
+    expect(
+      providers.getByRole("option", { name: "Shelly Gen2 (experimental)" }),
+    ).toBeInTheDocument();
+    expect(
+      providers.getByRole("option", { name: "Tasmota MQTT (experimental)" }),
+    ).toBeInTheDocument();
+  });
+
   it("warns before permitting plain HTTP", async () => {
     const user = userEvent.setup();
     renderApp(<EnergyConnectionsPanel />, {

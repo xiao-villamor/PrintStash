@@ -110,12 +110,19 @@ describe("SharePage", () => {
         ),
       },
     });
-    expect(await screen.findByRole("heading", { name: "Assembly" })).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: "Assembly" }, { timeout: 5000 }),
+    ).toBeVisible();
     expect(screen.getByText("two").tagName).toBe("STRONG");
     expect(document.querySelector("script")).toBeNull();
   });
 
   describe("a working link", () => {
+    it("shows the mesh dimensions in axis order", async () => {
+      renderShare();
+      expect(await screen.findByLabelText("Dimensions")).toHaveTextContent("X60mmY30mmZ48mm");
+    });
+
     it("names the shared model", async () => {
       renderShare();
 

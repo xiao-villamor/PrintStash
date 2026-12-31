@@ -24,7 +24,10 @@ Every link has these options:
 | **Allow print requests** | Off | Visitors can ask you for a print. |
 
 Visitors see the collection's name, cover and description, and each Model with its
-picture, description, 3D view and design files. They can search inside the link.
+picture, description, 3D view and design files. Visitors can search the collection and
+switch between a grid of pictures and a list. Returning from a Model keeps
+the search and layout. The Model page shows the previewed file’s dimensions
+when all three measurements are available.
 The page never shows G-code or other sliced files, print settings, printers,
 costs, Pending Imports, other collections or the names of accounts.
 

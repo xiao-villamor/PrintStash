@@ -25,6 +25,7 @@ function SharedCollectionScope({ token, model }: { token: string; model: string 
 
 function SharedCollectionContent({ token, model }: { token: string; model: string | null }) {
   useUiLocale();
+  const [list, setList] = useState(false);
   const [place, setPlace] = useState({ search: "", top: 0 });
   const collection = useQuery(sharedCollectionOptions(token));
   if (collection.isPending) return <SharedLinkLoading />;
@@ -40,6 +41,8 @@ function SharedCollectionContent({ token, model }: { token: string; model: strin
     <SharedCollectionView
       token={token}
       collection={collection.data}
+      list={list}
+      onListChange={setList}
       top={place.top}
       onLeave={setPlace}
     />
