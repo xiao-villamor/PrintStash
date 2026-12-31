@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { librarySourcesOptions } from "@/lib/queries/settings-library-sources";
-import { ChevronDown, File as FileIcon, Loader2, Plus, Upload, X, RefreshCw } from "lucide-react";
+import { ChevronDown, File as FileIcon, Plus, Upload, X, RefreshCw } from "lucide-react";
 import { useCollectionLookup, useCollectionSearch, useTags } from "@/lib/queries";
 import { CollectionPicker } from "@/components/collection-picker";
 import { toast } from "@/lib/toast";
@@ -45,11 +45,20 @@ import {
 import { CollectionNodeRead } from "@/types";
 import { ApiError } from "@/lib/errors";
 import {
-  runModelUpload,
+  startModelUpload,
   runBulkModelUpload,
   type ModelUploadFiles,
 } from "@/lib/model-upload-workflow";
 import type { UploadedModelResult } from "@/lib/model-upload-result";
+import { confirmed, type ConfirmedFiles } from "@/lib/known-files";
+import { useKnownFileCheck } from "@/lib/use-known-file-check";
+import { EmptyFilesNotice } from "@/components/empty-files-notice";
+import { FolderIntake } from "@/components/folder-intake";
+import { NothingToUpload, UploadSubmitLabel } from "@/components/upload-submit-label";
+import { sameSeed, type UploadMode, type UploadSeed } from "@/lib/upload-seed";
+import { ImportDestinations } from "@/components/import-destinations";
+import { UploadKnownFiles } from "@/components/upload-known-files";
+import { folderDestinations } from "@/lib/archive-plan";
 import { startArchiveTransfer } from "@/lib/archive-upload";
 
 // `webkitdirectory` enables folder selection on a file input but isn't in the
@@ -61,38 +70,14 @@ declare module "react" {
   }
 }
 
-type UploadTab = "files" | "bulk";
-export type UploadMode = UploadTab | "zip";
+export type { UploadMode };
+type UploadTab = Exclude<UploadMode, "zip">;
 
 type BulkSelection = { kind: "bulk"; items: BulkItem[] } | { kind: "zip"; file: File };
 const EMPTY_BULK: BulkSelection = { kind: "bulk", items: [] };
 
 function isBulkModel({ file }: BulkItem) {
   return isSourceFile(file.name) && !isGcodeFile(file.name);
-}
-
-/**
- * The open-time props the modal seeds its form from: files or bulk items handed
- * over by a drag-and-drop on the vault grid, plus the tab they belong on.
- */
-interface UploadSeed {
-  preloadFiles: File[] | null;
-  preloadItems: BulkItem[] | null;
-  initialMode: UploadMode | null;
-}
-
-/** Two preloads seed the same thing when they are the same list, or both empty. */
-function samePreload<T>(applied: T[] | null, next: T[] | null): boolean {
-  return applied === next || ((applied?.length ?? 0) === 0 && (next?.length ?? 0) === 0);
-}
-
-function sameSeed(applied: UploadSeed | null, next: UploadSeed): boolean {
-  return (
-    applied !== null &&
-    applied.initialMode === next.initialMode &&
-    samePreload(applied.preloadFiles, next.preloadFiles) &&
-    samePreload(applied.preloadItems, next.preloadItems)
-  );
 }
 
 // Whether a filename matches a comma-separated `accept` extension list
@@ -156,14 +141,17 @@ export function UploadModal({
   useEffect(() => {
     if (!open) folderPreparation.current?.abort();
   }, [open]);
+  const known = useKnownFileCheck(open);
   const hasFolder = bulkFiles.some((item) => item.relPath !== "");
   const modelFiles = bulkFiles.filter(isBulkModel);
-  const nothingToUpload =
+  const chosenFiles =
     submissionKind === "files"
-      ? !meshFile && !gcodeFile
-      : submissionKind === "bulk"
-        ? modelFiles.length === 0
-        : !zipFile;
+      ? [meshFile, gcodeFile].filter((file) => file !== null)
+      : zipFile
+        ? [zipFile]
+        : modelFiles.map(({ file }) => file);
+  const emptyFiles = chosenFiles.filter(({ size }) => size === 0);
+  const nothingToUpload = chosenFiles.length === 0;
   const bulkRef = useRef<HTMLInputElement>(null);
   const bulkFolderRef = useRef<HTMLInputElement>(null);
   const [modelName, setModelName] = useState("");
@@ -203,6 +191,7 @@ export function UploadModal({
       : [];
   const [targetLibraryId, setTargetLibraryId] = useState<number | "">("");
   const sourceSelected = targetLibraryId !== "";
+  const reviewsFolder = folderReview && !sourceSelected;
   const selectedAvailable = libraries.some((library) => library.id === targetLibraryId);
   const destinationBlocked =
     sourceSelected && (!selectedAvailable || config.isFetching || sources.isFetching);
@@ -273,6 +262,7 @@ export function UploadModal({
         ? suggestedLookup.data.collection
         : null;
   const selectedCollectionLabel = chosenCollection?.display_path ?? "";
+  const destination = { path: collectionPath, label: selectedCollectionLabel || collectionPath };
 
   // Seeding the form from the props above is an adjustment to changed props,
   // not synchronization with an external system, so it happens during render:
@@ -380,6 +370,7 @@ export function UploadModal({
     setBulkSelection(EMPTY_BULK);
     setFolderReview(true);
     folderPreparation.current?.abort();
+    known.forget();
     setModelName("");
     setPickedCollection(null);
     setSelectedTags([]);
@@ -454,70 +445,74 @@ export function UploadModal({
     }
   }
 
+  async function checkThenUpload() {
+    setSubmitting(true);
+    const pair =
+      submissionKind === "files" && meshFile && gcodeFile ? { meshFile, gcodeFile } : null;
+    const outcome = await known.check(chosenFiles, pair);
+    if (outcome === "nothing-known") upload(new Map());
+    if (outcome === "review") setSubmitting(false);
+  }
+
+  function upload(confirmedFiles: ConfirmedFiles, items: BulkItem[] = modelFiles) {
+    if (submissionKind === "bulk") uploadBulk(items, confirmedFiles);
+    else uploadOne(confirmedFiles);
+  }
+
   function doSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting || pendingTagCount > 0 || (sourceMode && destinationBlocked)) return;
+    if (emptyFiles.length > 0) return;
     if (submissionKind === "zip") {
       doInspectZip();
       return;
     }
     if (submissionKind === "bulk") {
-      if (hasFolder && folderReview && !sourceSelected) {
+      if (hasFolder && reviewsFolder) {
         void reviewFolder();
         return;
       }
       if (modelFiles.length === 0) return;
-      if (!collectionGate()) return;
-      void runBulkModelUpload(
-        {
-          files: modelFiles,
-          collection: collectionPath,
-          tagsForUpload: [...selectedTags],
-          libraryId: targetLibraryId,
-        },
-        onUploaded,
-      );
-      toast.success(
-        uiText("uploads.queued", {
-          value1: String(modelFiles.length),
-          count: Number(modelFiles.length),
-        }),
-      );
-      reset();
-      onClose();
-      return;
-    }
+    } else if (!meshFile && !gcodeFile) return;
+    if (!collectionGate()) return;
+    void checkThenUpload();
+  }
+
+  function uploadBulk(items: BulkItem[], confirmedFiles: ConfirmedFiles) {
+    void runBulkModelUpload(
+      {
+        files: items,
+        collection: collectionPath,
+        tagsForUpload: [...selectedTags],
+        libraryId: targetLibraryId,
+        confirmed: confirmedFiles,
+      },
+      onUploaded,
+    );
+    toast.success(uiText("uploads.queued", { value1: String(items.length), count: items.length }));
+    close();
+  }
+
+  function uploadOne(confirmedFiles: ConfirmedFiles) {
     const files: ModelUploadFiles | null = meshFile
       ? { mesh: meshFile, gcode: gcodeFile }
       : gcodeFile
         ? { mesh: null, gcode: gcodeFile }
         : null;
     if (!files) return;
-    if (!collectionGate()) return;
-    const taskId = createTask({
-      title: uiMessage("Upload {value1}", {
-        value1: String(modelName || meshFile?.name || gcodeFile?.name || "model"),
-      }),
-      detail: uiMessage("Preparing upload"),
-      status: "running",
-      progress: 5,
-      expectedJobCount: meshFile && gcodeFile ? 2 : 1,
-    });
-    setSubmitting(true);
-    onTaskStarted?.(taskId);
-    void runModelUpload(
+    const taskId = startModelUpload(
       {
-        taskId,
         ...files,
         name: modelName,
         collection: collectionPath,
         tagsForUpload: [...selectedTags],
         libraryId: targetLibraryId,
+        confirmed: confirmedFiles,
       },
       onUploaded,
     );
-    reset();
-    onClose();
+    onTaskStarted?.(taskId);
+    close();
   }
 
   async function doCreateTag() {
@@ -547,6 +542,9 @@ export function UploadModal({
   function toggleTag(name: string) {
     setSelectedTags((p) => (p.includes(name) ? p.filter((n) => n !== name) : [...p, name]));
   }
+
+  const { matches } = known;
+  const newItems = modelFiles.filter(({ file }) => !matches?.has(file));
 
   return (
     <ModalShell
@@ -723,38 +721,11 @@ export function UploadModal({
               ) : (
                 <>
                   {hasFolder && (
-                    <fieldset className="mb-4 space-y-2 rounded border border-border p-3 text-sm">
-                      <legend className="px-1 font-medium">{uiText("Folder intake")}</legend>
-                      {!sourceSelected && (
-                        <label className="flex items-center gap-2">
-                          <input
-                            type="radio"
-                            name="folder-intake"
-                            checked={folderReview}
-                            onChange={() => setFolderReview(true)}
-                          />
-                          {uiText("Review grouping and guides before importing")}
-                        </label>
-                      )}
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="radio"
-                          name="folder-intake"
-                          checked={!folderReview || sourceSelected}
-                          onChange={() => setFolderReview(false)}
-                        />
-                        {uiText("Import separate Models directly")}
-                      </label>
-                      <p className="text-muted-foreground">
-                        {folderReview && !sourceSelected
-                          ? uiText(
-                              "Next: choose separate Models or a Multipart, edit piece names and select Documents. Files use managed storage.",
-                            )
-                          : uiText(
-                              "Only Model files will be imported. Images, guides and other files will be omitted.",
-                            )}
-                      </p>
-                    </fieldset>
+                    <FolderIntake
+                      reviewable={!sourceSelected}
+                      reviewed={reviewsFolder}
+                      onReviewed={setFolderReview}
+                    />
                   )}
                   <BulkFiles
                     items={bulkFiles}
@@ -772,9 +743,32 @@ export function UploadModal({
                     onClear={() => setBulkSelection(EMPTY_BULK)}
                     onRemoveArchive={() => setBulkSelection(EMPTY_BULK)}
                   />
+                  {hasFolder && !reviewsFolder && (
+                    <div className="mt-3">
+                      <ImportDestinations
+                        destinations={folderDestinations(
+                          destination,
+                          modelFiles.map(({ relPath }) => relPath),
+                        )}
+                      />
+                    </div>
+                  )}
                 </>
               )}
             </div>
+
+            <EmptyFilesNotice
+              files={emptyFiles}
+              onRemove={
+                submissionKind === "bulk"
+                  ? () =>
+                      setBulkSelection({
+                        kind: "bulk",
+                        items: bulkFiles.filter(({ file }) => !emptyFiles.includes(file)),
+                      })
+                  : null
+              }
+            />
 
             {!onboarding && (
               <h4 id="upload-destination-heading" className="upload-destination-heading">
@@ -1069,13 +1063,7 @@ export function UploadModal({
               </p>
             )}
             {nothingToUpload && !submitting && (
-              <p id="upload-submit-reason" className="self-center text-xs text-muted-foreground">
-                {submissionKind === "bulk"
-                  ? uiText("Add a model file to upload.")
-                  : submissionKind === "zip"
-                    ? uiText("Choose a ZIP archive to prepare.")
-                    : uiText("Choose a model or G-code file to upload.")}
-              </p>
+              <NothingToUpload id="upload-submit-reason" kind={submissionKind} />
             )}
             <Button type="button" variant="outline" onClick={close}>
               {uiText("Cancel")}
@@ -1091,32 +1079,38 @@ export function UploadModal({
                 (!user?.is_superuser && !collectionPath) ||
                 // A destination that has not resolved yet would land at the root.
                 (collectionPath !== "" && chosenCollection === null) ||
-                nothingToUpload
+                nothingToUpload ||
+                emptyFiles.length > 0
               }
             >
-              {submitting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  {submissionKind === "zip" ? uiText("Preparing archive…") : uiText("Working…")}
-                </>
-              ) : submissionKind === "bulk" ? (
-                hasFolder && folderReview && !sourceSelected ? (
-                  uiText("Prepare folder review")
-                ) : modelFiles.length > 0 ? (
-                  uiText("counts.uploadModels", { count: modelFiles.length })
-                ) : (
-                  uiText("Upload to Library")
-                )
-              ) : submissionKind === "zip" ? (
-                uiText("Prepare archive")
-              ) : onboarding ? (
-                t("setup.addModel")
-              ) : (
-                uiText("Upload to Library")
-              )}
+              <UploadSubmitLabel
+                kind={submissionKind}
+                working={submitting}
+                reviewsFolder={hasFolder && reviewsFolder}
+                modelCount={modelFiles.length}
+                onboarding={onboarding}
+              />
             </Button>
           </div>
         </form>
+        {matches && (
+          <UploadKnownFiles
+            matches={matches}
+            addsGcode={
+              submissionKind === "files" &&
+              meshFile !== null &&
+              gcodeFile !== null &&
+              !matches.has(gcodeFile)
+            }
+            onBack={known.forget}
+            onUseExisting={() => upload(confirmed(matches))}
+            onOnlyNew={
+              submissionKind === "bulk" && newItems.length > 0
+                ? () => upload(new Map(), newItems)
+                : null
+            }
+          />
+        )}
       </>
     </ModalShell>
   );

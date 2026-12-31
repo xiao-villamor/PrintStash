@@ -41,7 +41,7 @@ class _ObservedDigest:
 def stage_upload(
     upload: UploadFile, suffix: str, *, observer: ByteObserver | None = None
 ) -> tuple[Path, int, str]:
-    """Stream an UploadFile into the staging dir; reject if it exceeds the limit.
+    """Stream an UploadFile into the staging dir; reject if empty or too large.
 
     ``observer`` sees each chunk once, in order, as it is written.
     """
@@ -69,6 +69,11 @@ def stage_upload(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail="upload_too_large",
         ) from exc
+    if size == 0:
+        staged.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="empty_file"
+        )
     return staged, size, digest.hexdigest()
 
 

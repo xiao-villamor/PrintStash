@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import List, Literal, Optional
 from urllib.parse import urlparse
 
@@ -24,6 +24,7 @@ from app.schemas.instants import InputInstant, UtcInstant
 from app.schemas.mesh_measurements import VolumeMeasurementRead
 from app.schemas.orca import StoredNativeContext
 from app.schemas.previews import ModelPreviewRead
+from app.schemas.print_history_statistics import LeftOutPrintReason
 from app.schemas.print_reviews import PrintReviewRead
 from app.schemas.print_spools import (
     PlannedSpoolRead,
@@ -102,6 +103,10 @@ class FileRead(BaseModel):
     geometric_sha256: str | None = None
     revision_label: Optional[str] = None
     revision_status: Optional[FileRevisionStatus] = None
+    revision_status_automatic: bool = Field(
+        default=False,
+        description="A print result set the status; nobody chose it by hand.",
+    )
     revision_notes: Optional[str] = None
     is_recommended: bool = False
     is_external: bool = False
@@ -416,6 +421,16 @@ class ModelDimensionRange(BaseModel):
         return self
 
 
+class RevisionStatusFilter(StrEnum):
+    """A revision's status as a filter; ``unmarked`` is a revision without one."""
+
+    KNOWN_GOOD = FileRevisionStatus.KNOWN_GOOD.value
+    NEEDS_TEST = FileRevisionStatus.NEEDS_TEST.value
+    FAILED = FileRevisionStatus.FAILED.value
+    ARCHIVED = FileRevisionStatus.ARCHIVED.value
+    UNMARKED = "unmarked"
+
+
 class ModelFilters(BaseModel):
     """Canonical additive filter contract shared by browse, facets, and views."""
 
@@ -434,7 +449,7 @@ class ModelFilters(BaseModel):
     material_type: list[str] = Field(default_factory=list, max_length=64)
     slicer_name: list[str] = Field(default_factory=list, max_length=64)
     printer_model: list[str] = Field(default_factory=list, max_length=64)
-    revision_status: list[FileRevisionStatus] = Field(default_factory=list)
+    revision_status: list[RevisionStatusFilter] = Field(default_factory=list)
     printed: Optional[bool] = None
     print_outcome: list[PrintJobState] = Field(default_factory=list)
     storage: list[Literal["vault", "external"]] = Field(default_factory=list)
@@ -604,6 +619,29 @@ class ModelBatchDelete(BaseModel):
     model_ids: List[int] = Field(min_length=1, max_length=500)
 
 
+class TrashImpactRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_ids: List[int] = Field(default_factory=list, max_length=5000)
+    source_file_ids: List[int] = Field(default_factory=list, max_length=5000)
+
+
+class DependentMultipartModelRead(BaseModel):
+    """A set that loses a choice, and its usable parts before and after."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    part_count: int
+    available_part_count: int
+    remaining_part_count: int
+
+
+class TrashImpactRead(BaseModel):
+    multipart_models: List[DependentMultipartModelRead]
+
+
 class ModelBatchRestore(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -657,18 +695,21 @@ class LibraryGrowthRead(BaseModel):
     """What the caller can view, and how many Models arrived each week."""
 
     model_count: int
+    multipart_model_count: int
     file_count: int
     collection_count: int
+    collections_with_content: int
     weeks: list[LibraryGrowthWeek]
 
 
 class CollectionSizeRead(BaseModel):
-    """A collection and how many viewable Models it holds directly."""
+    """A collection and the viewable Models and sets it holds directly."""
 
     collection_id: int
     name: str
     path: str
     model_count: int
+    multipart_model_count: int
 
 
 class CollectionStatRead(BaseModel):
@@ -713,6 +754,15 @@ class PrintOutcomesRead(BaseModel):
     cancelled: int
 
 
+class LeftOutPrintsRead(BaseModel):
+    """Finished prints the totals skip because their printer or Model is gone."""
+
+    reason: LeftOutPrintReason
+    completed: int
+    failed: int
+    cancelled: int
+
+
 class PrinterFailuresRead(BaseModel):
     printer_id: int | None
     name: str | None
@@ -752,6 +802,8 @@ class PrintStatisticsRead(BaseModel):
     top_printers: List[PrinterStatRead] = []
     cost_over_time: List[TimeBucketRead] = []
     outcomes: PrintOutcomesRead
+    left_out: list[LeftOutPrintsRead]
+    prints_without_model: int
     printer_failures: list[PrinterFailuresRead]
     data_coverage: PrintDataCoverageRead
     printer_filaments: list[PrinterFilamentStatRead]

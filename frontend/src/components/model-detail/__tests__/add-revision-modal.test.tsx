@@ -20,12 +20,13 @@
 import { NO_PREVIEWS } from "@/types/previews";
 
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AddGcodeRevisionModal } from "@/components/model-detail/add-revision-modal";
 import { listTasks, taskDetail } from "@/lib/task-center";
+import { FetchBackedXhr } from "@/test-support/fetch-backed-xhr";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { ModelRead } from "@/types";
 
@@ -110,6 +111,8 @@ function drop(file: File) {
 
 beforeEach(() => {
   window.localStorage.clear();
+  FetchBackedXhr.requests = [];
+  vi.stubGlobal("XMLHttpRequest", FetchBackedXhr);
 });
 
 afterEach(() => {
@@ -457,5 +460,70 @@ describe("AddGcodeRevisionModal", () => {
 
       expect(onClose).toHaveBeenCalled();
     });
+  });
+});
+
+describe("AddGcodeRevisionModal with bytes that add nothing", () => {
+  it("adds one revision for a double click", async () => {
+    const user = userEvent.setup();
+    const { requestsWithMethod, onUploaded } = renderModal();
+    await choose(user, aGcodeFile());
+    const add = screen.getByRole("button", { name: "Add revision" });
+
+    act(() => {
+      add.click();
+      add.click();
+    });
+
+    await waitFor(() => expect(onUploaded).toHaveBeenCalled());
+    expect(requestsWithMethod("POST")).toHaveLength(1);
+  });
+
+  it("shows how much was sent, then sends the same file again after a failure", async () => {
+    const user = userEvent.setup();
+    let answer: (response: Response) => void = () => {};
+    const answers = [
+      () => new Promise<Response>((resolve) => (answer = resolve)),
+      () => json(aModel()),
+    ];
+    const { onUploaded } = renderModal({
+      routes: { "POST /api/v1/models/1/gcode-revisions": () => answers.shift()!() },
+    });
+    await choose(user, aGcodeFile("repaired.gcode"));
+    await user.click(screen.getByRole("button", { name: "Add revision" }));
+
+    act(() => FetchBackedXhr.requests[0].emitProgress(40, 100));
+    expect(screen.getByRole("button", { name: "Uploading… 40%" })).toBeDisabled();
+    act(() => FetchBackedXhr.requests[0].emitProgress(100, 100));
+    expect(screen.getByRole("button", { name: "Adding revision…" })).toBeDisabled();
+
+    act(() => answer(json({ detail: "storage_unavailable" }, 503)));
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledOnce());
+    expect(FetchBackedXhr.requests).toHaveLength(2);
+  });
+
+  it("explains that the revision is already here", async () => {
+    const user = userEvent.setup();
+    renderModal({ answer: json({ detail: "artifact_duplicate" }, 409) });
+    await choose(user, aGcodeFile());
+
+    await user.click(screen.getByRole("button", { name: "Add revision" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This exact file is already here. Nothing was added.",
+    );
+  });
+
+  it("refuses an empty file without losing the notes", async () => {
+    const user = userEvent.setup();
+    const { requestsWithMethod } = renderModal();
+    await user.type(screen.getByRole("textbox", { name: /Notes/ }), "Stronger walls");
+
+    await choose(user, new File([], "nothing.gcode"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("This file is empty (0 bytes).");
+    expect(screen.getByRole("textbox", { name: /Notes/ })).toHaveValue("Stronger walls");
+    expect(requestsWithMethod("POST")).toEqual([]);
   });
 });

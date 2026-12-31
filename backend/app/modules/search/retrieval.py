@@ -11,6 +11,7 @@ from typing import Literal
 from urllib.parse import urlencode
 
 from printstash_core.inference import EmbeddingError, EmbeddingInput
+from printstash_core.search.folding import fold, fold_with_offsets
 from printstash_core.search.fusion import FusedMatch, RankedLeg, fuse
 from printstash_core.search.lexical import query_terms
 from printstash_core.search.passages import SearchSubject, SubjectType
@@ -38,6 +39,7 @@ from app.modules.search.lexical_query import (
     ordered_passages,
 )
 from app.modules.search.query_context import LegResult, SemanticLeg
+from app.modules.search.revision_matches import past_revision_matches
 from app.schemas.inference import SearchSettings
 from app.schemas.models import ModelFilters, ModelSort
 from app.schemas.search import SearchEvidence, SearchResponse, SearchResult
@@ -61,20 +63,24 @@ def evidence(passage: SearchPassage, query: str) -> SearchEvidence:
         (
             (name, text)
             for name, text in fields
-            if any(token in text.lower() for token in tokens)
+            if any(token in fold(text) for token in tokens)
         ),
         fields[-1],
     )
     pattern = (
-        re.compile("|".join(re.escape(token) for token in tokens), re.IGNORECASE)
-        if tokens
-        else None
+        re.compile("|".join(re.escape(token) for token in tokens)) if tokens else None
     )
-    match = pattern.search(content) if pattern else None
-    start = max(0, match.start() - 80) if match else 0
+    folded, offsets = fold_with_offsets(content)
+    match = pattern.search(folded) if pattern else None
+    start = max(0, offsets[match.start()] - 80) if match else 0
     excerpt = content[start : start + 240]
+    folded, offsets = fold_with_offsets(excerpt)
+    edges = [*offsets, len(excerpt)]
     ranges = (
-        [(match.start(), match.end()) for match in pattern.finditer(excerpt)][:32]
+        [
+            (edges[match.start()], edges[match.end()])
+            for match in pattern.finditer(folded)
+        ][:32]
         if pattern
         else []
     )
@@ -399,6 +405,7 @@ class _RankedResults:
             row.id: row for row in read_items_by_ids(session, user, model_ids)
         }
         targets = _result_targets(session, [match.subject for match in selected])
+        revisions = past_revision_matches(session, list(model_views), query)
         items = []
         for match in selected:
             subject = match.subject
@@ -425,6 +432,9 @@ class _RankedResults:
                         for name in match.legs
                     ],
                     model=model_views.get(subject.subject_id)
+                    if kind is SubjectType.MODEL
+                    else None,
+                    matched_revision=revisions.get(subject.subject_id)
                     if kind is SubjectType.MODEL
                     else None,
                 )

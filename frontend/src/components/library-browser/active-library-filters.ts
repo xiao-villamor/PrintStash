@@ -28,6 +28,11 @@ export function activeLibraryFilters(
   const items: ActiveFilter[] = [];
   if (address.favorites)
     items.push({ label: uiText("Favorites"), onRemove: address.toggleFavorites });
+  if (address.view === "multipart" && address.section === "models")
+    items.push({
+      label: uiText("libraryView.multipart"),
+      onRemove: () => address.setView("all"),
+    });
   if (address.ready) {
     const { printer_id, within_s } = address.ready;
     const printer = printers.find((item) => item.id === printer_id);

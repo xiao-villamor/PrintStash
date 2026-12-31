@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import type { MultipartModelListItem, TagRead } from "@/types";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { Count, Cover } from "@/components/multipart-model-presentation";
+import { Count, Cover, PartCount } from "@/components/multipart-model-presentation";
 import { multipartError, detailHref } from "@/lib/multipart-model-presentation";
 
 export function MultipartModelCard({
@@ -191,11 +191,7 @@ export function MultipartModelCard({
                   {item.name}
                 </h3>
                 <p className="mt-1 truncate text-xs text-muted-foreground">
-                  <Count
-                    count={item.part_count}
-                    one={t("multipart.part")}
-                    many={t("multipart.parts")}
-                  />
+                  <PartCount available={item.available_part_count} total={item.part_count} />
                   {" · "}
                   <Count
                     count={item.model_count}

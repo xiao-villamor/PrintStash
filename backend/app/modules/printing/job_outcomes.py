@@ -9,20 +9,20 @@ from app.db.stored_ids import stored_id
 from app.modules.identity import printer_rbac
 from app.modules.printing import cameras, print_photos, print_reviews
 from app.modules.printing.job_progress import shown_progress
+from app.modules.printing.sent_files import prints_among
 from app.schemas.print_reviews import PrintReviewFields
 
 
 def reviews_with_release(
     session: Session, user: User, jobs: Collection[PrintJob]
 ) -> dict[int, PrintReviewFields]:
-    """The verdicts of the prints whose bed waits for a release.
-
-    A queue asks how a print came out only there, so the rest are left out.
-    """
-    jobs = [job for job in jobs if job.operator_gate_state is OperatorGateState.PENDING]
+    """The verdict of each print; a queue asks for one only when it frees a bed."""
     reviews = print_reviews.for_jobs(
         session, {stored_id(j): print_reviews.Run.of(j) for j in jobs}
     )
+    for job in jobs:
+        if job.operator_gate_state is not OperatorGateState.PENDING:
+            reviews[stored_id(job)]["can_review"] = False
     if not any(review["can_review"] for review in reviews.values()):
         return reviews
     printers = printer_rbac.accessible_printer_ids(session, user, PrinterRole.PRINT)
@@ -35,6 +35,7 @@ def reviews_with_release(
 class JobOutcomeFields(PrintReviewFields):
     finish_photo_id: int | None
     progress: float
+    is_print: bool
 
 
 def for_printer(
@@ -57,11 +58,13 @@ def for_printer(
         may_review=printer_rbac.role_allows(role, PrinterRole.PRINT),
     )
     progress = shown_progress(session, jobs)
+    printed = prints_among(session, runs.keys())
     return {
         job_id: {
             **reviews[job_id],
             "finish_photo_id": photos.get(job_id),
             "progress": progress[job_id],
+            "is_print": job_id in printed,
         }
         for job_id in runs
     }

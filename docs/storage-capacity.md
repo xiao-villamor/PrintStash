@@ -1,5 +1,24 @@
 # Storage capacity and insights
 
+## What each figure measures
+
+**Settings → Storage → Usage** shows two kinds of figures.
+
+| Figure | Where it comes from |
+| --- | --- |
+| Files stored here, Files by type, Recorded for library files | The size PrintStash recorded for each file. Files without a recorded size are left out, and a note gives their count. |
+| Free space, Used on the disk | A reading of the whole disk, or of the account when a storage provider reports it. It includes data of other programs. |
+
+PrintStash does not measure how much disk space its own files take up. That
+amount can differ from the recorded sizes because of the file system, copies
+outside the records or files without a recorded size. **Settings → Overview**
+shows recorded sizes only. **Recorded for library files** counts the files in
+the library, while **Files stored here** also counts generated files, the trash
+and backups. When a provider reports no capacity, free and used space stay
+unknown.
+
+## How usage is collected
+
 Settings → Storage → Usage separates logical library references, external references,
 known unique owned objects, staging leases, and backup replicas. Logical bytes count
 references. Physical ownership is deduplicated by provider, namespace and object key;

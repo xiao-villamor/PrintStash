@@ -33,6 +33,34 @@ export function storageUses(inventory: StorageInventory): StorageUseBytes[] {
   return uses.filter((entry) => entry.bytes > 0);
 }
 
+/** Recorded bytes of the library's live files, those read in place included. */
+export function libraryBytes(inventory: StorageInventory): number {
+  return inventory.buckets
+    .filter((bucket) => bucket.lifecycle === "live")
+    .reduce((total, bucket) => total + bucket.logical_bytes, 0);
+}
+
+export interface MeasuredSpace {
+  used: number;
+  total: number | null;
+}
+
+/** Whether capacity was read from the disk itself or told by a remote provider. */
+export function capacityOrigin(inventory: StorageInventory): "disk" | "provider" | null {
+  if (freeBytes(inventory) === null) return null;
+  if (inventory.provider_capacity.available_bytes === null) return "disk";
+  return inventory.provider_capacity.method === "filesystem_statvfs" ? "disk" : "provider";
+}
+
+/** Space in use where the vault lives, or null when no measurement names it. */
+export function measuredSpace(inventory: StorageInventory): MeasuredSpace | null {
+  const { used_bytes: used } = inventory.provider_capacity;
+  const total = totalBytes(inventory);
+  if (used !== null) return { used, total };
+  const free = freeBytes(inventory);
+  return total === null || free === null ? null : { used: Math.max(0, total - free), total };
+}
+
 export type CapacityState = "available" | "blocked" | "unknown";
 
 /** Whether new files fit: blocked when any volume refuses allocations. */

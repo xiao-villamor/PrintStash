@@ -8,7 +8,7 @@ them. The repositories themselves stay on disk or in their bucket, and opening o
 again needs the password its administrator kept outside PrintStash.
 
 Revision ID: e0f3b2430790
-Revises: 4f9503ec83d7
+Revises: b47bfdafccb6
 Create Date: 2026-12-30 18:24:08.399347
 
 """
@@ -21,7 +21,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "e0f3b2430790"
-down_revision: Union[str, Sequence[str], None] = "4f9503ec83d7"
+down_revision: Union[str, Sequence[str], None] = "b47bfdafccb6"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

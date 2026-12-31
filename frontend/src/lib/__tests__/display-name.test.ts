@@ -5,12 +5,15 @@ import { displayModelName } from "@/lib/display-name";
 
 describe("displayModelName", () => {
   it("shows file-stem separators as single spaces", () => {
-    expect(displayModelName("Shoe+Rack+-+Shelf+with+wall+mount")).toBe(
-      "Shoe Rack - Shelf with wall mount",
-    );
     expect(displayModelName("skadis_container__60-65-90")).toBe("skadis container 60-65-90");
   });
+  it.each(["A+B", "PLA+ holder", "100% infill", "Shoe+Rack", "Two  spaces", "a%20b"])(
+    "keeps the literal characters of %j",
+    (name) => {
+      expect(displayModelName(name)).toBe(name);
+    },
+  );
   it("keeps a name made only of separators rather than showing nothing", () => {
-    expect(displayModelName("+_+")).toBe("+_+");
+    expect(displayModelName("__")).toBe("__");
   });
 });

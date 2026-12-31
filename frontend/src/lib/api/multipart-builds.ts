@@ -1,6 +1,6 @@
 import { getJson, requestApi, jsonHeaders, type GetJsonOptions } from "./request";
 import type { MultipartBuild } from "@/types/multipart-builds";
-import type { BatchCreate } from "@/types";
+import type { BatchCreate, RoutingStrategy } from "@/types";
 
 const base = "/api/v1/multipart-builds";
 export function listMultipartBuilds(
@@ -36,6 +36,23 @@ export function selectBuildRevision(
     body: JSON.stringify(body),
   });
 }
+export function saveBuildPartPlan(
+  id: number,
+  partId: number,
+  body: {
+    version: number;
+    units_per_job: number;
+    job_count: number;
+    strategy: RoutingStrategy;
+    printer_id?: number;
+  },
+): Promise<MultipartBuild> {
+  return requestApi(`${base}/${id}/parts/${partId}/plan`, {
+    method: "PUT",
+    headers: jsonHeaders(),
+    body: JSON.stringify(body),
+  });
+}
 export function queueBuildPart(
   id: number,
   partId: number,
@@ -43,6 +60,7 @@ export function queueBuildPart(
     version: number;
     units_per_job: number;
     job_count: number;
+    expected_remaining_units: number;
     confirm_excess: boolean;
     routing: Omit<BatchCreate, "file_id" | "quantity" | "start">;
   },

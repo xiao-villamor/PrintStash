@@ -194,6 +194,20 @@ describe("bulkTargetCollection", () => {
   it("uses just the base when there is no relative path", () => {
     expect(bulkTargetCollection("Imports", "")).toBe("Imports");
   });
+  it("does not nest a folder inside the collection it is named after", () => {
+    expect(bulkTargetCollection("workshop/my-doors", "My Doors/Left")).toBe(
+      "workshop/my-doors/Left",
+    );
+  });
+  it.each([
+    { base: "piezas-unicas", folder: "Piezas Únicas" },
+    { base: "caja-v1-2", folder: "Caja v1.2" },
+  ])("puts the folder $folder in the collection $base itself", ({ base, folder }) => {
+    expect(bulkTargetCollection(base, folder)).toBe(base);
+  });
+  it("nests a folder without Latin letters", () => {
+    expect(bulkTargetCollection("model", "日本")).toBe("model/日本");
+  });
   it("is empty when both are empty (vault, no collection)", () => {
     expect(bulkTargetCollection("", "")).toBe("");
   });

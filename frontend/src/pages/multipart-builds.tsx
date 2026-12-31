@@ -14,6 +14,7 @@ import { FieldErrors } from "@/components/ui/field-errors";
 import { FormField } from "@/components/ui/form-field";
 import { useFormValidation } from "@/lib/form-validation";
 import { useAuth } from "@/lib/auth-context";
+import { fieldProblem, wholeNumberProblem } from "@/lib/whole-number";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { onAuthChange } from "@/lib/auth-store";
@@ -30,7 +31,6 @@ import {
   confirmBuildResult,
   createMultipartBuild,
   duplicateMultipartBuild,
-  queueBuildPart,
   selectBuildRevision,
 } from "@/lib/api/multipart-builds";
 import type {
@@ -39,6 +39,7 @@ import type {
   MultipartBuildAttempt,
 } from "@/types/multipart-builds";
 import type { PrinterRead } from "@/types";
+import { BuildPartPlan } from "@/components/build-part-plan";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -46,10 +47,16 @@ import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 
 const selectClass = inputClasses;
+const MAX_OBJECTS = 10_000;
 function denied(error: Error | null) {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);
 }
+function buildDestinations({ data, error }: ReturnType<typeof usePrinters>) {
+  return denied(error) ? [] : (data ?? []).filter(isDispatchDestination);
+}
 function errorKey(message: string): MessageKey {
+  if (/balance_changed/.test(message)) return "build.balanceChanged";
+  if (/material_mismatch/.test(message)) return "build.printerMismatch";
   if (/version_conflict|idempotency_conflict/.test(message)) return "build.conflict";
   if (/permission|scope/.test(message)) return "build.denied";
   if (/excess/.test(message)) return "build.excessRequired";
@@ -197,7 +204,8 @@ function BuildList() {
                       type="number"
                       required
                       min={1}
-                      max={10000}
+                      max={MAX_OBJECTS}
+                      ref={fieldProblem(wholeNumberProblem(quantity, 1, MAX_OBJECTS))}
                       value={quantity}
                       onChange={(event) => setQuantity(Number(event.target.value))}
                       className="max-w-40"
@@ -405,9 +413,7 @@ function BuildDetail({ id }: { id: number }) {
   const client = useQueryClient();
   const detail = useQuery(buildDetailOptions(id, client));
   const printerQuery = usePrinters();
-  const printers = denied(printerQuery.error)
-    ? []
-    : (printerQuery.data ?? []).filter(isDispatchDestination);
+  const printers = buildDestinations(printerQuery);
   const build = denied(detail.error) ? undefined : detail.data;
   const commands = useBuildCommands();
   const [error, setError] = useState<MessageKey | null>(null);
@@ -423,7 +429,10 @@ function BuildDetail({ id }: { id: number }) {
     try {
       return (await commands.run(operation, id)) !== null;
     } catch (reason) {
-      if (commands.isCurrent()) setError(errorKey(reason instanceof Error ? reason.message : ""));
+      if (commands.isCurrent()) {
+        setError(errorKey(reason instanceof Error ? reason.message : ""));
+        if (reason instanceof ApiError && reason.status === 409) void detail.refetch();
+      }
       return false;
     } finally {
       if (commands.isCurrent()) setBusy(false);
@@ -562,25 +571,12 @@ function BuildPart({
   mutate: (operation: () => Promise<MultipartBuild>) => Promise<boolean>;
 }) {
   useUiLocale();
-  const validation = useFormValidation();
   const { t } = useI18n();
-  const { user } = useAuth();
   const model = useQuery(modelDetailOptions(part.selected_model_id));
   const files = model.isError
     ? []
     : (model.data?.files ?? []).filter((file) => file.file_type === "gcode");
   const loadError = model.isError;
-  const [units, setUnits] = useState(1);
-  const [countOverride, setCountOverride] = useState<number | null>(null);
-  const [printer, setPrinter] = useState("");
-  const destination = printers.find((item) => String(item.id) === printer);
-  const canRoute = printer ? destination !== undefined : user?.is_superuser === true;
-  const [acceptedExcess, setAcceptedExcess] = useState<number | null>(null);
-  const count =
-    countOverride ??
-    Math.max(1, Math.min(100, Math.ceil(part.unreserved_units / Math.max(1, units))));
-  const excess = Math.max(count * units - part.unreserved_units, 0);
-  const excessAccepted = acceptedExcess === excess;
   return (
     <section
       className="@container/part space-y-5 rounded-lg border border-border bg-card p-5"
@@ -590,13 +586,14 @@ function BuildPart({
         <h2 className="wrap-anywhere text-lg font-semibold">{part.name}</h2>
         <p>{t("build.missing", { count: String(part.missing_units) })}</p>
       </div>
-      <dl className="grid grid-cols-2 gap-4 text-sm wrap-anywhere @min-[34rem]/part:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-4 text-sm wrap-anywhere @min-[34rem]/part:grid-cols-5">
         {(
           [
             ["build.required", part.required_units],
             ["build.valid", part.valid_units],
             ["build.active", part.active_units],
             ["build.unreviewed", part.unreviewed_units],
+            ["build.leftToQueue", part.unreserved_units],
           ] as const
         ).map(([label, value]) => (
           <div key={label}>
@@ -673,109 +670,13 @@ function BuildPart({
         </div>
       )}
       <p className="text-xs text-muted-foreground">{t("build.revisionHelp")}</p>
-      <form
-        {...validation.formProps}
-        className="space-y-4 border-t border-border pt-4"
-        onSubmit={(event) =>
-          validation.handle(event, () => {
-            event.preventDefault();
-            if (!canRoute) return;
-            void mutate(() =>
-              queueBuildPart(build.id, part.id, {
-                version: build.version,
-                units_per_job: units,
-                job_count: count,
-                confirm_excess: excessAccepted,
-                routing: {
-                  strategy: destination ? "manual" : "least_busy",
-                  printer_id: destination?.id,
-                },
-              }),
-            );
-          })
-        }
-      >
-        <FieldErrors errors={validation.errors}>
-          <div className="grid gap-4 @min-[34rem]/part:grid-cols-3">
-            <FormField label={t("build.unitsPerFile")} htmlFor={`build-units-${part.id}`}>
-              <Input
-                id={`build-units-${part.id}`}
-                type="number"
-                min={1}
-                max={10000}
-                required
-                disabled={disabled}
-                value={units}
-                onChange={(event) => {
-                  setUnits(Number(event.target.value));
-                  setCountOverride(null);
-                  setAcceptedExcess(null);
-                }}
-              />
-            </FormField>
-            <FormField label={t("build.jobs")} htmlFor={`build-jobs-${part.id}`}>
-              <Input
-                id={`build-jobs-${part.id}`}
-                type="number"
-                min={1}
-                max={1000}
-                required
-                disabled={disabled}
-                value={count}
-                onChange={(event) => {
-                  setCountOverride(Number(event.target.value));
-                  setAcceptedExcess(null);
-                }}
-              />
-            </FormField>
-            <label className="field-label">
-              {t("build.printer")}
-              <select
-                className={selectClass}
-                disabled={disabled}
-                value={printer}
-                onChange={(event) => setPrinter(event.target.value)}
-              >
-                {printer && !destination && (
-                  <option value={printer} disabled>
-                    {t("build.choosePrinter")}
-                  </option>
-                )}
-                <option value="">
-                  {t(user?.is_superuser ? "build.automatic" : "build.choosePrinter")}
-                </option>
-                {printers.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {excess > 0 && (
-            <label className="flex items-center gap-2">
-              <Checkbox
-                disabled={disabled}
-                checked={excessAccepted}
-                onChange={(value) => setAcceptedExcess(value === true ? excess : null)}
-              />
-              {t("build.excess", { count: String(excess) })}
-            </label>
-          )}
-          <Button
-            type="submit"
-            disabled={
-              disabled ||
-              !part.queueable ||
-              part.unreserved_units === 0 ||
-              !canRoute ||
-              (excess > 0 && !excessAccepted)
-            }
-          >
-            {t("build.queue")}
-          </Button>
-        </FieldErrors>
-      </form>
+      <BuildPartPlan
+        build={build}
+        part={part}
+        printers={printers}
+        disabled={disabled}
+        mutate={mutate}
+      />
       {part.attempts.length > 0 && (
         <div className="space-y-3 border-t border-border pt-4">
           <h3 className="font-medium">{t("build.history")}</h3>
@@ -869,6 +770,7 @@ function Result({
                 max={attempt.planned_units}
                 required
                 disabled={disabled}
+                ref={fieldProblem(wholeNumberProblem(valid, 0, attempt.planned_units))}
                 value={valid}
                 onChange={(event) => {
                   setDraft({

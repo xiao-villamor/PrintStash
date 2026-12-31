@@ -38,7 +38,13 @@ from app.schemas.models import (
 )
 
 from .access import _apply_model_access
-from .projections import _file_tag_names, lazy_model_tags, metadata_read, thumb_url
+from .projections import (
+    _file_tag_names,
+    automatic_known_good,
+    lazy_model_tags,
+    metadata_read,
+    thumb_url,
+)
 
 _EXPORT_CSV_FIELDS = [
     "model_id",
@@ -333,6 +339,7 @@ def _file_entries_by_model(
         session,
         select(col(File.id)).where(col(File.model_id).in_(model_ids), live(File)),
     )
+    automatic = automatic_known_good(session, model_ids)
     entries: defaultdict[int, list[dict]] = defaultdict(list)
     gcode_revisions: Counter[int] = Counter()
     for file, metadata in rows:
@@ -354,6 +361,7 @@ def _file_entries_by_model(
                 sha256=file.sha256,
                 revision_label=file.revision_label,
                 revision_status=file.revision_status,
+                revision_status_automatic=file.id in automatic,
                 revision_notes=file.revision_notes,
                 is_recommended=file.is_recommended,
                 is_external=file.is_external,

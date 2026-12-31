@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ExpensePeriod } from "@/lib/api/expense-catalog";
-import { sumAmounts } from "@/lib/currency";
+import { formatMoney, sumAmounts } from "@/lib/currency";
 import { currentLocale, uiText } from "@/lib/locale";
 import { Money } from "../cost-lots/presentation";
 import { catalogText, expenseDate, periodSpan } from "./text";
@@ -24,18 +24,35 @@ function groupReceipts(items: ExpensePeriod[]) {
   return { receipts, months };
 }
 
-function Totals({ rows }: { rows: ExpensePeriod[] }) {
-  const amounts = new Map<string, string[]>();
-  for (const row of rows) {
-    const values = amounts.get(row.currency);
-    if (values) values.push(row.total);
-    else amounts.set(row.currency, [row.total]);
+function Totals({ rows, asOf }: { rows: ExpensePeriod[]; asOf: number }) {
+  const amounts = new Map<string, { counted: string[]; later: string[] }>();
+  for (const { currency, effective_at, total } of rows) {
+    const split = amounts.get(currency) ?? { counted: [], later: [] };
+    (Date.parse(effective_at) > asOf ? split.later : split.counted).push(total);
+    amounts.set(currency, split);
   }
   return (
-    <span className="grid min-w-0 gap-1 text-end font-mono font-semibold wrap-anywhere tabular-nums">
-      {Array.from(amounts, ([currency, values]) => (
-        <span key={currency}>
-          <Money currency={currency} value={sumAmounts(values)} />
+    <span className="grid min-w-0 gap-1 text-end wrap-anywhere tabular-nums">
+      {Array.from(amounts, ([currency, { counted, later }]) => (
+        <span key={currency} className="grid">
+          <span className="font-mono font-semibold">
+            <Money currency={currency} value={sumAmounts([...counted, ...later])} />
+          </span>
+          {later.length > 0 && (
+            <span className="grid text-sm font-normal text-muted-foreground">
+              <span>
+                {catalogText("effectiveSoFar", {
+                  amount: formatMoney(sumAmounts(counted), currency),
+                  date: expenseDate(new Date(asOf).toISOString()),
+                })}
+              </span>
+              <span>
+                {catalogText("scheduledAmount", {
+                  amount: formatMoney(sumAmounts(later), currency),
+                })}
+              </span>
+            </span>
+          )}
         </span>
       ))}
     </span>
@@ -47,11 +64,13 @@ const columns =
 
 export function PeriodLedger({
   items,
+  asOf,
   onOpen,
   partial,
   filtered,
 }: {
   items: ExpensePeriod[];
+  asOf: number;
   onOpen: (period: ExpensePeriod) => void;
   partial: boolean;
   filtered: boolean;
@@ -78,7 +97,7 @@ export function PeriodLedger({
             className="h-auto flex-wrap justify-between gap-2 px-3 py-2 whitespace-normal aria-pressed:bg-accent aria-pressed:text-accent-foreground"
           >
             {catalogText("allMonths")}
-            <Totals rows={receipts} />
+            <Totals rows={receipts} asOf={asOf} />
           </Button>
           {Array.from(months, ([key, rows]) => (
             <Button
@@ -90,7 +109,7 @@ export function PeriodLedger({
               onClick={() => setMonth(key)}
             >
               {monthLabel.format(key)}
-              <Totals rows={rows} />
+              <Totals rows={rows} asOf={asOf} />
             </Button>
           ))}
         </div>

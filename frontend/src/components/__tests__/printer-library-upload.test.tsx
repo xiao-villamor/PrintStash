@@ -1,6 +1,6 @@
 /** A saved Revision can reach a printer without scheduling or starting a print. */
 import "@testing-library/jest-dom/vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -46,6 +46,7 @@ function routes(filename = "bracket.gcode"): RouteTable {
         ],
       }),
     ),
+    "GET /api/v1/fleet/failed-destination": json(null),
     "POST /api/v1/printers/8/send": json(receipt),
   };
 }
@@ -98,6 +99,25 @@ describe("Upload from library", () => {
     expect(await screen.findByText("Uploaded bracket__saved.gcode")).toBeVisible();
     expect(app.client.getQueryState(printerKeys.files(8))?.isInvalidated).toBe(true);
     expect(app.client.getQueryState(printerKeys.jobs(8))?.isInvalidated).toBe(true);
+  });
+
+  it("asks before a file that failed on another printer is uploaded", async () => {
+    const user = userEvent.setup();
+    const app = renderApp(files(), {
+      routes: {
+        ...routes(),
+        "GET /api/v1/fleet/failed-destination": json({ printer: { id: 4, name: "Neptune 4" } }),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "Upload from library" }));
+    await choose(user);
+    await user.click(screen.getByRole("button", { name: "Upload file" }));
+
+    const review = within(await screen.findByRole("dialog", { name: "Use another printer?" }));
+    expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    await user.click(review.getByRole("button", { name: "Use this printer" }));
+
+    await waitFor(() => expect(app.requestsWithMethod("POST")).toHaveLength(1));
   });
 
   it("requires an explicit plate for a multi-plate Revision", async () => {

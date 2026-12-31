@@ -22,6 +22,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import StatisticsPage from "@/pages/statistics";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { queryKeys } from "@/lib/query-client";
 import { json, renderApp, memberSession, type RenderAppOptions } from "@/test-support/render";
 import { aPrinter, aVaultConfig } from "@/test-support/factories";
@@ -36,6 +37,8 @@ function statistics(over: Partial<PrintStatisticsRead> = {}): PrintStatisticsRea
     end_at: "2026-01-31T00:00:00Z",
     total_prints: 12,
     outcomes: { failed: 0, cancelled: 0 },
+    left_out: [],
+    prints_without_model: 0,
     printer_failures: [],
     data_coverage: {
       recorded_time: 0,
@@ -101,6 +104,61 @@ afterEach(() => {
 });
 
 describe("StatisticsPage", () => {
+  describe("prints the totals skip", () => {
+    const skipped = statistics({
+      total_prints: 0,
+      top_models: [],
+      left_out: [{ reason: "removed_printer", completed: 5, failed: 1, cancelled: 0 }],
+    });
+    const text = "Not counted here, printer removed: 5 completed, 1 failed, 0 cancelled.";
+
+    it("says how many ran on a removed printer", async () => {
+      renderStatistics({ stats: skipped });
+      expect(await screen.findByText(text)).toBeVisible();
+    });
+
+    it("compares them in the report of the same days", async () => {
+      renderStatistics({
+        stats: skipped,
+        at: "/statistics?range=custom&from=2026-01-21&to=2026-01-21",
+      });
+      await screen.findByText(text);
+      const href = screen
+        .getByRole("link", { name: "Compare in the cost report" })
+        .getAttribute("href");
+      expect(Object.fromEntries(new URL(href ?? "", "http://localhost").searchParams)).toEqual({
+        tab: "costs",
+        view: "reports",
+        report: "prints",
+        range: "custom",
+        from: "2026-01-21",
+        to: "2026-01-21",
+      });
+    });
+
+    it("stays quiet when every print is counted", async () => {
+      renderStatistics();
+      await screen.findByText("Most printed Models");
+      expect(screen.queryByText(/Not counted here/)).toBeNull();
+    });
+  });
+
+  it("counts prints without a Model beside an empty ranking", async () => {
+    renderStatistics({
+      stats: statistics({ total_prints: 3, top_models: [], prints_without_model: 3 }),
+    });
+    expect(
+      await screen.findByText("Completed prints without a Model in the library: 3"),
+    ).toBeVisible();
+  });
+
+  it("leaves an unrecorded print time blank", async () => {
+    renderStatistics({ stats: statistics({ total_print_time_s: 0 }) });
+    expect(
+      (await screen.findByText("Print time", { selector: "div" })).parentElement,
+    ).toHaveTextContent(/^Print time—$/);
+  });
+
   it("retains the chart choice after visiting Rankings", async () => {
     const user = userEvent.setup();
     renderStatistics();
@@ -124,6 +182,98 @@ describe("StatisticsPage", () => {
     expect(await screen.findByText("No dashboards yet")).toBeVisible();
     expect(requests().some(({ url }) => url === "/api/v1/analytics/dashboards")).toBe(true);
   });
+  describe("changing section", () => {
+    const report = {
+      "GET /api/v1/cost-reports": json({ detail: "unavailable" }, 503),
+    };
+    const address = () => screen.getByTestId("address").textContent;
+    function Address() {
+      const params = useSearchParams();
+      const router = useRouter();
+      return (
+        <>
+          <output data-testid="address">{params.toString()}</output>
+          <button type="button" onClick={router.back}>
+            History back
+          </button>
+        </>
+      );
+    }
+    function renderAt(at: string) {
+      const app = renderApp(
+        <>
+          <StatisticsPage />
+          <Address />
+        </>,
+        {
+          at,
+          seed: [[queryKeys.vaultConfig, aVaultConfig()]],
+          routes: {
+            "GET /api/v1/models/stats/prints": json(statistics()),
+            "GET /api/v1/analytics/metrics/": json({ status: "unavailable", reason: "disabled" }),
+            "GET /api/v1/config": json(aVaultConfig()),
+            ...report,
+          },
+        },
+      );
+      return { ...app, user: userEvent.setup() };
+    }
+
+    it("opens Costs on the range the overview showed", async () => {
+      const { user, requests } = renderAt("/statistics?range=custom&from=2026-03-05&to=2026-03-07");
+
+      await user.click(await screen.findByRole("tab", { name: "Costs" }));
+
+      await waitFor(() =>
+        expect(
+          requests().some(({ url }) =>
+            url.includes(`start=${encodeURIComponent(new Date(2026, 2, 5).toISOString())}`),
+          ),
+        ).toBe(true),
+      );
+    });
+
+    it("shows the days of the report in the overview", async () => {
+      const { user } = renderAt("/statistics?tab=costs&reportFrom=2026-03-05&through=2026-03-07");
+
+      await user.click(await screen.findByRole("tab", { name: "Overview" }));
+
+      expect(
+        await screen.findByRole("button", {
+          name: "Time range: Mar 5, 2026 – Mar 7, 2026",
+        }),
+      ).toBeVisible();
+    });
+
+    it("returns to the previous section with Back", async () => {
+      const { user } = renderAt("/statistics?tab=costs&reportFrom=2026-03-05&through=2026-03-07");
+      await user.click(await screen.findByRole("tab", { name: "Rankings" }));
+      expect(address()).toBe("tab=rankings&range=custom&from=2026-03-05&to=2026-03-07");
+
+      await user.click(screen.getByRole("button", { name: "History back" }));
+
+      await waitFor(() =>
+        expect(address()).toBe("tab=costs&reportFrom=2026-03-05&through=2026-03-07"),
+      );
+      expect(screen.getByRole("tab", { name: "Costs" })).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("says when the overview shows other dates than an exact report", async () => {
+      const exact =
+        "tab=costs&view=reports&report=trends&reportStart=2026-03-05T08%3A00%3A00Z" +
+        "&reportEnd=2026-03-06T08%3A00%3A00Z&reportZone=UTC&currency=EUR";
+      const { user } = renderAt(`/statistics?${exact}`);
+
+      await user.click(await screen.findByRole("tab", { name: "Overview" }));
+
+      const note = within(await screen.findByRole("note"));
+      expect(note.getByText(/Mar 5, 2026, 8:00\sAM – Mar 6, 2026, 8:00\sAM/)).toBeVisible();
+      await user.click(note.getByRole("link", { name: "Back to the report" }));
+      await waitFor(() => expect(address()).toContain("tab=costs"));
+      expect(address()).toContain("reportStart=2026-03-05T08%3A00%3A00Z");
+    });
+  });
+
   it("reads Rankings from the statistics catalog", async () => {
     const user = userEvent.setup();
     const { requests } = renderStatistics();

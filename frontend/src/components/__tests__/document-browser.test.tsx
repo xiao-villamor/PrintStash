@@ -22,6 +22,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DocumentBrowser } from "@/components/document-browser";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { DocumentListItem } from "@/types";
 
@@ -45,17 +46,45 @@ function aDocument(over: Partial<DocumentListItem> = {}): DocumentListItem {
   };
 }
 
+function Browser({
+  canCreate,
+  collection = { id: 1, path: "parts" },
+}: {
+  canCreate: boolean;
+  collection?: { id: number; path: string };
+}) {
+  const params = useSearchParams();
+  const router = useRouter();
+  const change = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    router.replace(`/?${next}`);
+  };
+  return (
+    <>
+      <button onClick={() => router.replace("/")}>Drop filters</button>
+      <DocumentBrowser
+        collectionId={collection.id}
+        collectionPath={collection.path}
+        canCreate={canCreate}
+        filter={{ q: params.get("q"), scope: params.get("scope") === "here" ? "here" : "all" }}
+        returnHref={`/?${params}`}
+        onQueryChange={(q) => change("q", q)}
+        onScopeChange={(scope) => change("scope", scope)}
+      />
+    </>
+  );
+}
+
 function renderBrowser(
   options: RenderAppOptions & { documents?: DocumentListItem[]; canCreate?: boolean } = {},
 ) {
   const { documents = [aDocument()], canCreate = true, routes = {}, ...rest } = options;
-  return renderApp(
-    <DocumentBrowser collectionId={1} collectionPath="parts" canCreate={canCreate} />,
-    {
-      routes: { "GET /api/v1/documents": json(documents), ...routes },
-      ...rest,
-    },
-  );
+  return renderApp(<Browser canCreate={canCreate} />, {
+    routes: { "GET /api/v1/documents": json(documents), ...routes },
+    ...rest,
+  });
 }
 
 beforeEach(() => {
@@ -110,8 +139,58 @@ describe("DocumentBrowser", () => {
 
       expect(await screen.findByRole("link", { name: /Assembly guide/ })).toHaveAttribute(
         "href",
-        "/documents/3",
+        "/documents/3?return=%2F%3F",
       );
+    });
+
+    it("carries the listing's filters into the way back from a document", async () => {
+      renderBrowser({ at: "/?c=parts&v=docs&scope=here&q=guide" });
+
+      const link = await screen.findByRole("link", { name: /Assembly guide/ });
+      const back = new URL(link.getAttribute("href") ?? "", "http://x").searchParams.get("return");
+
+      expect(back).toBe("/?c=parts&v=docs&scope=here&q=guide");
+    });
+
+    it("names the subfolder that holds a document", async () => {
+      renderBrowser({ documents: [aDocument({ collection: "parts/hinges" })] });
+
+      expect(await screen.findByText(/parts\/hinges · markdown/)).toBeVisible();
+    });
+
+    it("filters as the text is typed", async () => {
+      const app = renderBrowser();
+
+      await userEvent.type(await screen.findByRole("searchbox"), "ajuste");
+
+      await waitFor(() => expect(app.requests().at(-1)?.url).toContain("q=ajuste"));
+    });
+
+    it("shows a filter that is dropped elsewhere as dropped", async () => {
+      renderBrowser({ at: "/?q=guide" });
+      expect(await screen.findByRole("searchbox")).toHaveValue("guide");
+
+      await userEvent.click(screen.getByRole("button", { name: "Drop filters" }));
+
+      await waitFor(() => expect(screen.getByRole("searchbox")).toHaveValue(""));
+    });
+
+    it("tells a filter without matches from an empty folder", async () => {
+      renderBrowser({ at: "/?q=nothing", documents: [] });
+
+      expect(await screen.findByText("No documents match.")).toBeVisible();
+      expect(screen.queryByText("No documents here yet.")).toBeNull();
+    });
+
+    it("leaves the subfolders out on request", async () => {
+      const app = renderBrowser();
+
+      await userEvent.selectOptions(
+        await screen.findByRole("combobox", { name: "Subfolders" }),
+        "This folder only",
+      );
+
+      await waitFor(() => expect(app.requests().at(-1)?.url).toContain("direct=true"));
     });
 
     it("says what kind of document it is", async () => {
@@ -195,7 +274,7 @@ describe("DocumentBrowser", () => {
         },
       });
       await waitFor(() => expect(app.requests()).toHaveLength(1));
-      app.rerender(<DocumentBrowser collectionId={2} collectionPath="new" canCreate={true} />);
+      app.rerender(<Browser canCreate collection={{ id: 2, path: "new" }} />);
       expect(await screen.findByText("Current notes")).toBeInTheDocument();
       resolveOld(json([aDocument()]));
       await waitFor(() => expect(screen.queryByText("Assembly guide")).toBeNull());

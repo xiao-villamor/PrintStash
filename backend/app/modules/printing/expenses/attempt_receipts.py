@@ -314,6 +314,23 @@ def preview(
     return _value(attempt, energy, prior)
 
 
+def recorded(session: Session, attempt_id: int, actor: User) -> ReceiptRead:
+    """The cost of an attempt for an administrator.
+
+    A saved receipt outlives its print job, because reports and lots keep
+    referring to it. It can be read then, but no longer corrected.
+    """
+    try:
+        return preview(session, execution(session, attempt_id, actor))
+    except OperationError as error:
+        if error.kind is not ErrorKind.NOT_FOUND:
+            raise
+        saved = latest(session, attempt_id)
+        if saved is None:
+            raise
+        return saved
+
+
 def energy_read(session: Session, attempt: ProductionAttempt) -> EnergyRead:
     from app.modules.printing.energy.evidence import summarize
 

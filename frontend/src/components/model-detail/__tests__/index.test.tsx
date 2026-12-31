@@ -168,6 +168,7 @@ function renderDetail(
         "GET /api/v1/printers": json([]),
         ...collectionTreeRoutes([aCollection()]),
         "GET /api/v1/tags": json([]),
+        "POST /api/v1/models/batch/trash-impact": json({ multipart_models: [] }),
         "GET /api/v1/similarity/status": json(similarityStatus()),
         "GET /api/v1/similarity/candidates": json({ items: [], next_cursor: null }),
         ...routes,
@@ -2017,6 +2018,50 @@ describe("ModelDetail", () => {
           "This will move the model to trash. Files will be permanently removed after the retention period.",
         ),
       ).toBeInTheDocument();
+    });
+
+    it("names the multipart sets that lose a part", async () => {
+      const user = userEvent.setup();
+      renderDetail({
+        routes: {
+          "POST /api/v1/models/batch/trash-impact": json({
+            multipart_models: [
+              {
+                id: 4,
+                name: "Drawer",
+                part_count: 5,
+                available_part_count: 5,
+                remaining_part_count: 4,
+              },
+            ],
+          }),
+        },
+      });
+      await openActions(user);
+
+      await user.click(screen.getByRole("menuitem", { name: /Delete model/ }));
+
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText("Drawer")).toBeVisible();
+    });
+
+    it("cannot delete the model before the multipart sets are known", async () => {
+      const user = userEvent.setup();
+      const impact = Promise.withResolvers<Response>();
+      const { requestsWithMethod } = renderDetail({
+        routes: {
+          "POST /api/v1/models/batch/trash-impact": () => impact.promise,
+          "DELETE /api/v1/models/1": json(null, 204),
+        },
+      });
+      await openActions(user);
+      await user.click(screen.getByRole("menuitem", { name: /Delete model/ }));
+      const dialog = await screen.findByRole("dialog");
+
+      await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+      expect(requestsWithMethod("DELETE")).toEqual([]);
+      expect(within(dialog).getByRole("button", { name: "Delete" })).toBeDisabled();
     });
 
     it("deletes the model once confirmed", async () => {

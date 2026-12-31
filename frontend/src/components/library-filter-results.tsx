@@ -38,6 +38,7 @@ import {
 } from "@/components/library-filter-categories";
 import { FILTER_SECTIONS, QUICK_FILTERS } from "@/features/library/filter-sections";
 import { filterValueText } from "@/lib/filter-labels";
+import { searchText } from "@/lib/search-text";
 import { useI18n } from "@/lib/i18n";
 import type { ModelFacetsRead, PrinterRead, SavedViewFilters, TagRead } from "@/types";
 
@@ -362,8 +363,8 @@ export function LibraryFilterResults({
 }) {
   const { t } = useI18n();
   const { filters, onChange } = source;
-  const needle = query.trim().toLocaleLowerCase();
-  const matches = (label: string) => label.toLocaleLowerCase().includes(needle);
+  const needle = searchText(query);
+  const matches = (label: string) => searchText(label).includes(needle);
   const ready =
     !category && source.onReadyChange && matches(t("ready.title")) ? (
       <LibraryReadyFilter value={filters.ready ?? null} onChange={source.onReadyChange} />

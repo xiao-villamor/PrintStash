@@ -45,6 +45,7 @@ function multipartSet(over: Partial<MultipartModelListItem> = {}): MultipartMode
     collection_id: null,
     collection_label: null,
     part_count: 2,
+    available_part_count: 2,
     model_count: 1,
     guide_count: 0,
     cover_model_id: 1,
@@ -83,7 +84,7 @@ function renderSidebar({
     onTagsChange: vi.fn<FilterSidebarProps["onTagsChange"]>(),
     onPrinterChange: vi.fn<FilterSidebarProps["onPrinterChange"]>(),
     onPrinterPresenceChange: vi.fn<FilterSidebarProps["onPrinterPresenceChange"]>(),
-    onCreateCollection: vi.fn<FilterSidebarProps["onCreateCollection"]>(),
+    onCreateCollection: vi.fn<NonNullable<FilterSidebarProps["onCreateCollection"]>>(),
     onMoveModel: vi.fn<NonNullable<FilterSidebarProps["onMoveModel"]>>(),
     onMoveMultipart: vi.fn<NonNullable<FilterSidebarProps["onMoveMultipart"]>>(),
     onMoveCollection: vi.fn<NonNullable<FilterSidebarProps["onMoveCollection"]>>(),
@@ -662,7 +663,7 @@ describe("FilterSidebar", () => {
           onTagsChange={vi.fn<FilterSidebarProps["onTagsChange"]>()}
           onPrinterChange={vi.fn<FilterSidebarProps["onPrinterChange"]>()}
           onPrinterPresenceChange={vi.fn<FilterSidebarProps["onPrinterPresenceChange"]>()}
-          onCreateCollection={vi.fn<FilterSidebarProps["onCreateCollection"]>()}
+          onCreateCollection={vi.fn<NonNullable<FilterSidebarProps["onCreateCollection"]>>()}
           onLibraryViewChange={vi.fn<FilterSidebarProps["onLibraryViewChange"]>()}
         />,
         {
@@ -935,9 +936,15 @@ describe("FilterSidebar", () => {
       const user = userEvent.setup();
       const { onCreateCollection } = renderSidebar();
 
-      await user.click(screen.getByRole("button", { name: /New collection|Create Collection/i }));
+      await user.click(screen.getByRole("button", { name: "New collection" }));
 
       expect(onCreateCollection).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers no button to a reader who cannot create one", () => {
+      renderSidebar({ onCreateCollection: undefined });
+
+      expect(screen.queryByRole("button", { name: "New collection" })).not.toBeInTheDocument();
     });
   });
 

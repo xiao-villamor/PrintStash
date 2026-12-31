@@ -7,7 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import {
-  costDashboardText,
+  costPanelRange,
   costMetricClock,
   costPanelTemplates,
   panelTitle,
@@ -64,10 +64,7 @@ function TemplateCard({
           <Figure
             label={costMetricClock(template.panel.metric)}
             shown={null}
-            note={costDashboardText("costDashboards.range", {
-              days: template.panel.days,
-              currency: template.panel.currency,
-            })}
+            note={costPanelRange(template.panel)}
           />
         ) : (
           <DashboardPanelBody

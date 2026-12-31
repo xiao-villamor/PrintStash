@@ -14,7 +14,7 @@ import { providerLabel } from "@/lib/printer-providers";
 import { useNow } from "@/lib/use-now";
 import type { PrinterRead, PrinterStatus } from "@/types";
 import type { PrinterCommands } from "./use-printer-commands";
-import { lastReadingAt, type PrinterTelemetry } from "./use-printer-telemetry";
+import { lastReadingAt, useCurrentReading, type PrinterTelemetry } from "./use-printer-telemetry";
 import type { PrinterTab } from "./use-printer-tabs";
 
 function EmergencyStop({ emergency }: { emergency: PrinterCommands["emergency"] }) {
@@ -93,7 +93,7 @@ function headingStatus(
   }
 }
 
-function LastReading({ at }: { at: string }) {
+export function LastReading({ at }: { at: string }) {
   useNow(30_000);
   return uiText("Last reading {value1}", { value1: timeAgo(at) });
 }
@@ -117,6 +117,7 @@ export function PrinterHeading({
 }) {
   const availability = printerControlAvailability(printer, telemetry.snapshot, telemetry.live);
   const readAt = lastReadingAt(printer, telemetry);
+  const current = useCurrentReading(telemetry);
   return (
     <div className="flex items-start gap-4">
       <MachinePortrait printer={printer} />
@@ -128,7 +129,7 @@ export function PrinterHeading({
               <PrinterStatusBadge status={headingStatus(printer, telemetry)} />
               <span>
                 {providerLabel(printer)}
-                {telemetry.live ? (
+                {current ? (
                   <> · {uiText("Live")}</>
                 ) : (
                   readAt && (

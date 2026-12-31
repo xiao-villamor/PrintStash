@@ -65,6 +65,7 @@ def _export(ctx: JobContext) -> None:
             )
             return
         row.expires_at = utcnow() + requests.KEPT_FOR
+        row.name = result.filename.removesuffix(".3mf")
         session.add(row)
         session.commit()
     ctx.finish(

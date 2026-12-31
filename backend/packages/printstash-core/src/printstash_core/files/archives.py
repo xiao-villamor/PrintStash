@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 import unicodedata
@@ -157,28 +158,34 @@ def verify_archive_contents(
     max_entry_bytes: int,
     on_chunk: Callable[[], None],
     on_entry: Callable[[int, int], None],
-) -> None:
+) -> dict[str, str]:
     """Decompress importable entries without publishing bytes before review.
 
     Reading to EOF verifies each entry's CRC. The ZIP remains the sole staged
-    object until the user chooses which files to import.
+    object until the user chooses which files to import. Returns the SHA-256 of
+    each importable entry by name.
     """
+    digests: dict[str, str] = {}
     importable = [entry for entry in entries if entry.file_type is not None]
     try:
         with zipfile.ZipFile(path) as archive:
             for index, entry in enumerate(importable, start=1):
                 size = 0
+                digest = hashlib.sha256()
                 with archive.open(entry.name) as source:
                     while chunk := source.read(_REVIEW_BLOCK_BYTES):
                         on_chunk()
+                        digest.update(chunk)
                         size += len(chunk)
                         if size > max_entry_bytes or size > entry.size_bytes:
                             raise ArchivePolicyError("archive_entry_too_large")
                 if size != entry.size_bytes:
                     raise ArchivePolicyError("archive_invalid")
+                digests[entry.name] = digest.hexdigest()
                 on_entry(index, len(importable))
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
         raise ArchivePolicyError("archive_invalid") from exc
+    return digests
 
 
 def extract_selected(

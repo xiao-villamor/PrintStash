@@ -805,6 +805,10 @@ the printer is a hint. Check the physical feed and choose the matching
 spool in the current inventory yourself.
 Nothing is recorded until the new attempt is submitted.
 
+If the last print of a file failed on one printer and you send or queue it to another,
+or let the queue choose, PrintStash names the printer where it failed and asks you to
+confirm.
+
 ### Fleet cards
 
 The foot of each printer card on **Printers → Fleet** shows its first four
@@ -875,7 +879,9 @@ before starting. A name or size match alone cannot confirm
 which Revision was uploaded.
 
 In **Jobs**, search runs or filter by outcome, then select a run for timestamps,
-evidence and repeat printing. **Materials & maintenance** puts the loaded feeds,
+evidence and repeat printing. A file that was only transferred reads **Sent to printer**
+and does not count as a print. When the printer has sent nothing for two minutes, the page
+shows **Last reading** with its age, even while the page itself is connected. **Materials & maintenance** puts the loaded feeds,
 nozzle, service history and scheduling controls together. **Diagnostics** shows
 individual check results and the capabilities reported for the integration.
 

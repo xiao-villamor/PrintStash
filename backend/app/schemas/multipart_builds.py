@@ -1,8 +1,10 @@
 """Manufacturing contracts: quantities are units, never implicit job counts."""
 
-from pydantic import BaseModel, ConfigDict, Field
+from enum import StrEnum
 
-from app.db.models import CollectionRole
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.db.models import CollectionRole, RoutingStrategy
 from app.schemas.fleet import BatchRouting
 from app.schemas.instants import UtcInstant
 
@@ -29,8 +31,25 @@ class BuildQueue(BuildVersion):
     units_per_job: int = Field(default=1, ge=1, le=10_000)
     # Omitted means propose all unreserved missing units.
     job_count: int | None = Field(default=None, ge=1, le=1000)
+    expected_remaining_units: int | None = Field(default=None, ge=0)
     confirm_excess: bool = False
     routing: BatchRouting = Field(default_factory=BatchRouting)
+
+
+class BuildPlanWrite(BuildVersion):
+    units_per_job: int = Field(ge=1, le=10_000)
+    job_count: int = Field(ge=1, le=1000)
+    strategy: RoutingStrategy
+    printer_id: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def names_a_printer_only_when_manual(self) -> "BuildPlanWrite":
+        if self.strategy == RoutingStrategy.MANUAL:
+            if self.printer_id is None:
+                raise ValueError("printer_id_required")
+        elif self.printer_id is not None:
+            raise ValueError("printer_id_not_allowed")
+        return self
 
 
 class BuildConfirm(BaseModel):
@@ -68,6 +87,24 @@ class BuildAttemptRead(BaseModel):
     version: int
 
 
+class BuildPlanChange(StrEnum):
+    """What no longer matches the facts a plan was made against."""
+
+    REMAINING = "remaining"
+    REVISION = "revision"
+    PRINTER = "printer"
+
+
+class BuildPlanRead(BaseModel):
+    units_per_job: int
+    job_count: int
+    remaining_units: int
+    revision_id: int
+    strategy: RoutingStrategy
+    printer_id: int | None
+    changes: list[BuildPlanChange]
+
+
 class BuildPartRead(BaseModel):
     id: int
     name: str
@@ -84,6 +121,7 @@ class BuildPartRead(BaseModel):
     queueable: bool
     choices: list[BuildChoiceRead]
     attempts: list[BuildAttemptRead]
+    plan: BuildPlanRead | None
 
 
 class BuildRead(BaseModel):

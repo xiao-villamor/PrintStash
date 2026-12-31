@@ -68,9 +68,38 @@ export function dirOf(path: string): string {
   return i === -1 ? "" : path.slice(0, i);
 }
 
-/** Nested collection for a file: base collection joined with its source folder. */
+/** The Collection an archive becomes: its file name without the archive suffix. */
+export function archiveCollectionName(filename: string): string {
+  const lower = filename.toLowerCase();
+  const suffix = ARCHIVE_SUFFIXES.find((candidate) => lower.endsWith(candidate));
+  return (suffix ? filename.slice(0, -suffix.length) : filename) || "import";
+}
+
+/** The collection path segment the server derives from a folder name, "" when it has none. */
+export function folderSlug(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/\P{ASCII}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+/** What is left of *child* once placed in *parentPath*, whose own name is not repeated. */
+export function folderWithin(parentPath: string, child: string): string {
+  const [first, ...rest] = child.split("/");
+  const slug = folderSlug(first);
+  const repeats = slug !== "" && slug === folderSlug(parentPath.split("/").at(-1) ?? "");
+  return repeats ? rest.join("/") : child;
+}
+
+export function joinFolders(...folders: string[]): string {
+  return folders.filter(Boolean).join("/");
+}
+
+/** Nested collection for a file: base collection path joined with its source folder. */
 export function bulkTargetCollection(base: string, relPath: string): string {
-  return [base, relPath].filter(Boolean).join("/");
+  return joinFolders(base, folderWithin(base, relPath));
 }
 
 // A multi-file / <input webkitdirectory> FileList carries each file's folder

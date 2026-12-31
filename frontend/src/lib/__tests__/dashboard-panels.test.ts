@@ -352,6 +352,8 @@ describe("formatMeasure", () => {
   it.each([
     ["success_rate", 0.912, "91.2%"],
     ["print_hours", 12.34, "12.3 h"],
+    ["print_hours", 57 / 3600, "57s"],
+    ["print_hours", 0, "0 h"],
     ["filament_kg", 0.456, "0.46 kg"],
     ["completed_prints", 42, "42"],
   ] as const)("shows %s as %s", (measure, value, shown) => {

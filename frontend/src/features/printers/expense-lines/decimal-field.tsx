@@ -1,4 +1,6 @@
+import { useId } from "react";
 import { Input } from "@/components/ui/input";
+import { uiText } from "@/lib/locale";
 
 const decimalPattern = "[0-9]{1,19}(?:[.][0-9]{1,6})?";
 
@@ -19,10 +21,15 @@ export function DecimalField({
   required = true,
   placeholder,
 }: DecimalFieldProps) {
+  const id = useId();
+  const negative = /^\s*[-−]/.test(value);
   return (
-    <label className="field-label">
-      {label}
+    <div className="field-label">
+      <label htmlFor={id}>{label}</label>
       <Input
+        id={id}
+        aria-invalid={negative || undefined}
+        aria-describedby={negative ? `${id}-error` : undefined}
         type="text"
         inputMode="decimal"
         pattern={pattern}
@@ -33,6 +40,11 @@ export function DecimalField({
         onChange={(event) => onChange(event.target.value.replace(",", "."))}
         className="tabular-nums"
       />
-    </label>
+      {negative && (
+        <p id={`${id}-error`} className="text-sm font-normal text-destructive">
+          {uiText("expenseCatalog.negative")}
+        </p>
+      )}
+    </div>
   );
 }

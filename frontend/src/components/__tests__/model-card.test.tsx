@@ -565,12 +565,20 @@ describe("OpenDesign Model card facts", () => {
     expect(screen.queryByText("No G-code")).not.toBeInTheDocument();
   });
   it("displays readable stems with the original name as a tooltip", () => {
-    renderCard({ name: "Shoe+Rack+-+Shelf" });
-    expect(screen.getByRole("heading", { level: 3, name: "Shoe Rack - Shelf" })).toHaveAttribute(
+    renderCard({ name: "skadis_container" });
+    expect(screen.getByRole("heading", { level: 3, name: "skadis container" })).toHaveAttribute(
       "title",
-      "Shoe+Rack+-+Shelf",
+      "skadis_container",
     );
   });
+  it.each(["Clip A+B", "PLA+ 100% infill", "50%20off", "A+B", "Two  spaces"])(
+    "displays the literal characters of %j",
+    (name) => {
+      renderCard({ name });
+      const heading = screen.getByTitle(name, { exact: true, normalizer: (text) => text });
+      expect(heading.textContent).toBe(name);
+    },
+  );
   it("keeps the full tag set in the card's edit action", async () => {
     const tag = "An intentionally long library tag that exceeds a narrow card";
     const onEditTags = vi.fn<(item: ModelListItem) => void>();

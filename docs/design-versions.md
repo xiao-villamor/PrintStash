@@ -33,7 +33,8 @@ While you view an inactive version, a banner names the active one.
 
 PrintStash checks the file before uploading it. A file that is already a
 version of this Model is not added again. A file that belongs to another Model
-is refused; the message names that Model only when you can view it.
+you can view is refused, and the message names that Model. If you cannot view the
+other Model, the file is accepted and nothing says that the other one exists.
 
 The new version does not become active. Cards, quick print and new print
 options keep using the active version until you activate another one.
@@ -125,6 +126,9 @@ measuring range, a quarter of the part's diagonal.
   back is immediate.
 - With several mesh files in a version, choose the **Part**. Parts pair by
   file name, then a single remaining part on each side pairs with the other.
+  If a renamed part has no match, choose it in **Compared with**. **Pair by
+  name** undoes your choice. Swapping the versions keeps the pair, the view and
+  the tolerance.
   A part in one version only, or with the same bytes or geometric
   fingerprint in both, is reported instead of measured.
 - Parts the 3D preview would wait to load wait here too, behind **Compare

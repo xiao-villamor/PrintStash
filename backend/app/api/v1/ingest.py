@@ -52,10 +52,12 @@ from app.db.models import (
     FileRevisionStatus,
     IngestRequestKind,
 )
+from app.db.stored_ids import stored_id
 from app.modules.identity import mcp_upload
 from app.modules.ingestion import (
     archive_formats,
     importer,
+    known_files,
     orca,
     requests,
     staging_leases,
@@ -65,8 +67,12 @@ from app.modules.library import design_versions
 from app.modules.work import service as work_service
 from app.schemas.ingest import (
     ArchiveSelectRequest,
+    ArchiveTrashedFileRead,
+    ArchiveTrashedFilesRead,
     CollectionSelectRequest,
     FileSelectRequest,
+    KnownFilesRead,
+    KnownFilesRequest,
     UrlIngestRequest,
 )
 from app.schemas.jobs import JobAccepted
@@ -114,9 +120,15 @@ def _sliced_design_version(
     """
     assert resolution.model is not None
     if source_hash:
-        owner = design_versions.source_owner(session, source_hash.lower())
-        if owner is None or owner[0] != resolution.model.id:
-            raise HTTPException(status_code=422, detail="orca_source_identity_conflict")
+        model_id, digest = stored_id(resolution.model), source_hash.lower()
+        owner = design_versions.source_owner(session, digest)
+        if owner is None or owner[0] != model_id:
+            held = known_files.version_holding(session, model_id, digest)
+            if held is None:
+                raise HTTPException(
+                    status_code=422, detail="orca_source_identity_conflict"
+                )
+            return held
         if owner[1] is not None:
             return owner[1]
     if len(resolution.design_version_ids) > 1:
@@ -253,6 +265,7 @@ def ingest_orca(
             raise HTTPException(status_code=422, detail="orca_native_context_required")
         selection.update(
             {
+                "trashed_match": known_files.TrashedMatch.IGNORE.value,
                 "revision_label": revision_label,
                 "revision_status": (
                     revision_status.value
@@ -318,6 +331,17 @@ def ingest_model(
         None,
         description="Write the blob into this external (NAS) library instead of vault",
     ),
+    existing_model_id: Optional[int] = Form(
+        None,
+        ge=1,
+        description=(
+            "Use this Model, which already holds the same bytes, instead of leaving "
+            "it untouched. Ask POST /ingest/known-files for it first."
+        ),
+    ),
+    restore_existing: bool = Form(
+        False, description="Restore the confirmed Model or file from the Trash"
+    ),
     authorization: ModelUploadActor = Depends(authorize_model_upload),
 ) -> JobAccepted:
     with command_session(authorization.actor) as (session, current_user):
@@ -350,6 +374,36 @@ def ingest_model(
             tags=tags,
             file_type=SUFFIX_TO_FILE_TYPE[suffix].value,
             target_library_id=target_library_id,
+            selection={
+                "existing_model_id": existing_model_id,
+                "restore_existing": restore_existing,
+            }
+            if existing_model_id is not None
+            else None,
+        )
+
+
+@router.post(
+    "/known-files",
+    response_model=KnownFilesRead,
+    summary="Which files about to be uploaded the library already holds",
+    description=(
+        "Answers for each digest the Model that already holds those bytes, live or "
+        "in the Trash, so the person can confirm it before anything is uploaded. A "
+        "match the caller may not edit is left out, as if it did not exist."
+    ),
+)
+@bounded_command
+@allow_scoped_api_key(ApiKeyOperation.UPLOAD)
+def find_known_files(
+    body: KnownFilesRequest,
+    actor: CommandActor = Depends(require_command_writer),
+) -> KnownFilesRead:
+    with command_session(actor) as (session, current_user):
+        return KnownFilesRead(
+            matches=known_files.describe(
+                session, current_user, [digest.lower() for digest in body.sha256]
+            )
         )
 
 
@@ -442,6 +496,40 @@ def inspect_archive_background(
         return accepted
 
 
+@router.get(
+    "/archive/{archive_id}/trashed-files",
+    response_model=ArchiveTrashedFilesRead,
+    summary="Which entries of an inspected archive are in the Trash",
+    description=(
+        "Lists the reviewed 3D entries whose bytes belong to a Model or file in the "
+        "Trash that the caller may edit. Importing one without its confirmation "
+        "fails; a match the caller may not edit is left out, as if it did not exist."
+    ),
+)
+@bounded_command
+def list_trashed_archive_entries(
+    archive_id: str, actor: CommandActor = Depends(require_command_writer)
+) -> ArchiveTrashedFilesRead:
+    with command_session(actor) as (session, current_user):
+        _request, manifest = requests.manifest_for(
+            session, archive_id, kind="archive", user=current_user
+        )
+        digests: dict[str, str] = manifest.get("digests", {})
+        trashed = {
+            match.sha256: match
+            for match in known_files.trashed(
+                session, current_user, list(digests.values())
+            )
+        }
+        return ArchiveTrashedFilesRead(
+            matches=[
+                ArchiveTrashedFileRead(entry_name=name, **trashed[digest].model_dump())
+                for name, digest in digests.items()
+                if digest in trashed
+            ]
+        )
+
+
 @router.post(
     "/archive/{archive_id}/select",
     response_model=JobAccepted,
@@ -463,7 +551,8 @@ def select_archive_entries(
         manifest_request, manifest = requests.manifest_for(
             session, archive_id, kind="archive", user=current_user
         )
-        if not req.names and not req.entry_ids:
+        documents = req.intake.documents if req.intake is not None else []
+        if not req.names and not req.entry_ids and not documents:
             raise HTTPException(status_code=400, detail="no_entries_selected")
         require_ingest_target(session, current_user, req.collection)
         entries = list(manifest.get("entries", []))
@@ -478,7 +567,7 @@ def select_archive_entries(
                 ) from exc
         known = {entry["name"] for entry in entries if entry.get("file_type")}
         chosen = [name for name in dict.fromkeys(selected_names) if name in known]
-        if not chosen:
+        if not chosen and (selected_names or not documents):
             raise HTTPException(status_code=400, detail="no_importable_files")
 
         if req.intake is not None:
@@ -490,6 +579,9 @@ def select_archive_entries(
                 [ArchiveEntryRead.model_validate(entry) for entry in entries],
                 chosen,
             )
+        restore = {item.entry_name: item.model_id for item in req.restore}
+        if not restore.keys() <= set(chosen):
+            raise HTTPException(status_code=400, detail="archive_entry_not_found")
         assert current_user.id is not None
         request = requests.create(
             session,
@@ -513,6 +605,7 @@ def select_archive_entries(
                     if req.intake is not None
                     else {}
                 ),
+                **({"restore": restore} if restore else {}),
             },
             collection=req.collection,
             tags=req.tags,

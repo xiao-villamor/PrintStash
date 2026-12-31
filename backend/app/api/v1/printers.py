@@ -1440,7 +1440,7 @@ async def printer_ws(
 
     Pushes JSON messages of the form::
 
-        {"type": "snapshot", "printer_id": <id>, "data": {...full snapshot...}}
+        {"type": "snapshot", "printer_id": <id>, "data": {...}, "age_s": <seconds>}
         {"type": "update",   "printer_id": <id>, "data": {...changed objects...}}
         {"type": "offline",  "printer_id": <id>}
         {"type": "alive",    "printer_id": <id>}

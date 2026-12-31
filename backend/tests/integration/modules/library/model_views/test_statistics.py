@@ -69,6 +69,8 @@ class TestPrintStatisticsWindow:
             "top_printers": [],
             "cost_over_time": [],
             "outcomes": {"failed": 0, "cancelled": 0},
+            "left_out": [],
+            "prints_without_model": 0,
             "printer_failures": [],
             "printer_filaments": [],
             "data_coverage": {

@@ -126,12 +126,12 @@ test.describe("Library filters and card actions", () => {
       .toBeLessThan(2);
     await picker.getByRole("searchbox").fill("petg");
     await picker.getByRole("checkbox", { name: "PETG", exact: true }).check();
-    await expect(page.getByRole("heading", { name: "PLA PETG", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "PLA + PETG", exact: true })).toBeVisible();
     expect(new URL(page.url()).searchParams.get("c")).toBe("maraio");
     expect(new URL(page.url()).searchParams.get("q")).toBe("bracket");
     await picker.getByRole("button", { name: "Close", exact: true }).click();
     await page.reload();
-    await expect(page.getByRole("heading", { name: "PLA PETG", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "PLA + PETG", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Material: PLA", exact: true }).click();
     await expect(page.getByRole("heading", { name: "PETG", exact: true })).toBeVisible();
   });

@@ -24,7 +24,15 @@ import sys
 import tempfile
 import uuid
 import zipfile
-from collections.abc import Callable, Generator, Iterable, Iterator, Sequence, Set
+from collections.abc import (
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+    Set,
+)
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -66,6 +74,7 @@ from app.db.models import SUFFIX_TO_FILE_TYPE
 from app.db.session import SessionFactory, get_session_factory
 from app.modules.ingestion.ingestion import StagedArtifact, commit_staged_artifact
 from app.modules.storage.capacity import CapacityManager, CapacityResource
+from app.modules.storage.storage import slugify
 from app.modules.work.contracts import JobContext, JobExecution
 
 from . import archive_formats, archive_walk, nested_archives, scratch_windows
@@ -83,6 +92,7 @@ from .batch_contracts import (
     StagedArchiveEntry,
 )
 from .batch_session import BatchSession, StagedInput, import_failure_code
+from .known_files import Confirmation
 
 if TYPE_CHECKING:
     from app.modules.library.provenance import ProvenanceContext
@@ -381,10 +391,15 @@ class ArchiveReview:
     entries: list[ArchiveEntry]
     expanded: tuple[nested_archives.ExpandedArchive, ...]
     skipped: tuple[nested_archives.SkippedArchive, ...]
+    digests: Mapping[str, str]
 
 
 def archive_review(
-    view: nested_archives.ArchiveView, entries: list[ArchiveEntry], *, layers: int
+    view: nested_archives.ArchiveView,
+    entries: list[ArchiveEntry],
+    *,
+    layers: int,
+    digests: Mapping[str, str],
 ) -> ArchiveReview:
     """Pair a view's entries with its archives; a skipped archive is no entry."""
     skipped = {archive.path for archive in view.skipped}
@@ -395,6 +410,7 @@ def archive_review(
         ],
         expanded=view.expanded,
         skipped=view.skipped,
+        digests=digests,
     )
 
 
@@ -410,7 +426,10 @@ def inspect_archive_review(
     with archive_view(
         path, archive, layers=layers, owner=owner, session_factory=session_factory
     ) as view:
-        return archive_review(view, inspect_archive(view.path), layers=layers)
+        entries, digests = prepare_archive_for_review(
+            view.path, on_chunk=checkpoint, on_entry=lambda _done, _total: None
+        )
+        return archive_review(view, entries, layers=layers, digests=digests)
 
 
 def inspect_archive(path: Path | zipfile.ZipFile) -> list[ArchiveEntry]:
@@ -436,11 +455,11 @@ def prepare_archive_for_review(
     *,
     on_chunk: Callable[[], None],
     on_entry: Callable[[int, int], None],
-) -> list[ArchiveEntry]:
-    """Validate and decompress ZIP contents in the existing ingest Job."""
+) -> tuple[list[ArchiveEntry], dict[str, str]]:
+    """Validate and decompress ZIP contents, with the digest of each 3D entry."""
     entries = inspect_archive(path)
     try:
-        verify_archive_contents(
+        digests = verify_archive_contents(
             path,
             entries,
             max_entry_bytes=settings.max_archive_entry_mb * 1024 * 1024,
@@ -449,7 +468,7 @@ def prepare_archive_for_review(
         )
     except ArchivePolicyError as exc:
         raise ImportError_(exc.code) from exc
-    return entries
+    return entries, digests
 
 
 def extract_selected(path: Path, names: list[str]) -> list[tuple[Path, str]]:
@@ -771,12 +790,32 @@ def archive_collection_name(archive_name: str) -> str:
     return (name[: -len(suffix)] if suffix else Path(name).stem) or "import"
 
 
+def _same_folder(one: str, other: str) -> bool:
+    """Whether two folder names read alike, one of them possibly being a slug."""
+    if one.strip().casefold() == other.strip().casefold():
+        return True
+    slug = slugify(one)
+    return slug != slugify("") and slug == slugify(other)
+
+
+def nested_collection_path(parent: Optional[str], child: str) -> str:
+    """Place the path *child* under *parent*, without repeating a name in itself.
+
+    ``Bracket/base.stl`` inside ``Bracket.zip`` belongs in ``Bracket``, not in
+    ``Bracket/Bracket``.
+    """
+    base = (parent or "").strip().rstrip("/")
+    if not base:
+        return child
+    first, _, rest = child.partition("/")
+    if _same_folder(base.rsplit("/", 1)[-1], first):
+        return f"{base}/{rest}" if rest else base
+    return f"{base}/{child}"
+
+
 def archive_collection_path(parent: Optional[str], archive_name: str) -> str:
     """Nest an auto collection named after the archive under the chosen parent."""
-    base = archive_collection_name(archive_name)
-    if parent and parent.strip():
-        return f"{parent.strip().rstrip('/')}/{base}"
-    return base
+    return nested_collection_path(parent, archive_collection_name(archive_name))
 
 
 def collection_subdir(subdir: str, archive_folders: frozenset[str]) -> str:
@@ -809,6 +848,7 @@ def _ingest_one_file(
     provenance_context: ProvenanceContext | None = None,
     batch_commit: BatchCommitReference | None = None,
     received: StagedArchiveEntry | None = None,
+    confirmation: Confirmation | None = None,
 ) -> Optional[dict]:
     """Commit one staged file as its own Artifact.
 
@@ -845,6 +885,7 @@ def _ingest_one_file(
                 source_url=source_url,
                 received_sha256=received_sha256,
                 on_reserved=received.on_reserved if received is not None else None,
+                confirmation=confirmation,
             ),
             ingestion_key=ingestion_key,
             actor_user_id=actor_user_id,
@@ -940,13 +981,15 @@ def begin_batch(
     model_name: str | None = None,
     nest_subdirs: bool = False,
     archive_folders: frozenset[str] = frozenset(),
+    restores: Mapping[str, Confirmation] | None = None,
     inbox_item_id: int | None = None,
     grouped: bool = False,
 ) -> BatchSession:
     """Build one session; materializers register identities before copying bytes.
 
     ``archive_folders`` are the opened inner archives of a nested review, whose
-    folders become collections named after each archive.
+    folders become collections named after each archive. ``restores`` names the
+    entries a person agreed to bring back from the Trash.
     """
     owner = (
         InboxBatch(inbox_item_id)
@@ -987,8 +1030,7 @@ def begin_batch(
         if nest_subdirs:
             subdir = collection_subdir(_safe_subdir(name), archive_folders)
             if subdir:
-                base = (collection or "").rstrip("/")
-                file_collection = f"{base}/{subdir}" if base else subdir
+                file_collection = nested_collection_path(collection, subdir)
         reference = BatchCommitReference(
             owner,
             record.id,
@@ -1012,6 +1054,7 @@ def begin_batch(
             provenance_context=provenance,
             batch_commit=reference,
             received=staged if isinstance(staged, StagedArchiveEntry) else None,
+            confirmation=restores.get(name) if restores is not None else None,
         )
 
     return BatchSession(

@@ -311,7 +311,7 @@ test.describe("collections", () => {
       expect(await refused.json()).toMatchObject({ readme: "First writer notes" });
       await other.screenshot({ path: info.outputPath("collection-description-conflict.png") });
 
-      await latest.getByRole("button", { name: "Save my draft against this version" }).click();
+      await other.getByRole("button", { name: "Save my draft against this version" }).click();
       await expect(other.getByRole("textbox", { name: "Description" })).toHaveCount(0);
       await expect(other.getByText("Retained local draft", { exact: true })).toBeVisible();
       const saved = await page.request.get(`/api/v1/collections/${id}/readme`);
@@ -351,7 +351,7 @@ test.describe("collections", () => {
       const latest = other.getByRole("region", { name: "Latest saved version" });
       await expect(latest.getByText(`${name}-theirs`, { exact: true })).toBeVisible();
       await expect(draft).toHaveValue(`${name}-mine`);
-      await latest.getByRole("button", { name: "Save my draft against this version" }).click();
+      await other.getByRole("button", { name: "Save my draft against this version" }).click();
       await expect(other.getByRole("heading", { name: `${name}-mine`, exact: true })).toBeVisible();
     } finally {
       await other.close();

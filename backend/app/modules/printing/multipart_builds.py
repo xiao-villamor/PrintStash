@@ -26,8 +26,10 @@ from app.db.models import (
     MultipartBuildAttempt,
     MultipartBuildConfirmation,
     MultipartBuildPart,
+    MultipartBuildPartPlan,
     MultipartModelChoice,
     MultipartPart,
+    Printer,
     PrinterRole,
     PrintJob,
     PrintJobState,
@@ -48,6 +50,9 @@ from app.schemas.multipart_builds import (
     BuildConfirm,
     BuildCreate,
     BuildPartRead,
+    BuildPlanChange,
+    BuildPlanRead,
+    BuildPlanWrite,
     BuildQueue,
     BuildRead,
     BuildSelection,
@@ -125,6 +130,78 @@ def _parts(session: Session, build: MultipartBuild) -> list[MultipartBuildPart]:
     )
 
 
+def _printer_available(session: Session, user: User, printer_id: int | None) -> bool:
+    if printer_id is None:
+        return False
+    printer = session.exec(
+        select(Printer.id).where(Printer.id == printer_id, live(Printer))
+    ).first()
+    return printer is not None and printer_rbac.role_allows(
+        printer_rbac.effective_printer_role(session, user, printer_id),
+        PrinterRole.PRINT,
+    )
+
+
+def _read_plan(
+    session: Session, user: User, part: MultipartBuildPart, unreserved: int
+) -> BuildPlanRead | None:
+    plan = session.get(MultipartBuildPartPlan, part.id)
+    if plan is None:
+        return None
+    changes = []
+    if plan.remaining_units != unreserved:
+        changes.append(BuildPlanChange.REMAINING)
+    if plan.revision_id != part.revision_id:
+        changes.append(BuildPlanChange.REVISION)
+    if plan.routing_strategy == RoutingStrategy.MANUAL and not _printer_available(
+        session, user, plan.printer_id
+    ):
+        changes.append(BuildPlanChange.PRINTER)
+    return BuildPlanRead(
+        units_per_job=plan.units_per_job,
+        job_count=plan.job_count,
+        remaining_units=plan.remaining_units,
+        revision_id=plan.revision_id,
+        strategy=plan.routing_strategy,
+        printer_id=plan.printer_id,
+        changes=changes,
+    )
+
+
+def _store_plan(
+    session: Session,
+    part: MultipartBuildPart,
+    *,
+    units_per_job: int,
+    job_count: int,
+    remaining_units: int,
+    revision_id: int,
+    strategy: RoutingStrategy,
+    printer_id: int | None,
+) -> None:
+    assert part.id is not None
+    plan = session.get(MultipartBuildPartPlan, part.id)
+    if plan is None:
+        plan = MultipartBuildPartPlan(
+            part_id=part.id,
+            units_per_job=units_per_job,
+            job_count=job_count,
+            remaining_units=remaining_units,
+            revision_id=revision_id,
+            routing_strategy=strategy,
+            printer_id=printer_id,
+        )
+    plan.units_per_job = units_per_job
+    plan.job_count = job_count
+    plan.remaining_units = remaining_units
+    plan.revision_id = revision_id
+    plan.routing_strategy = strategy
+    plan.printer_id = printer_id
+    plan.updated_at = utcnow()
+    session.add(plan)
+    session.flush()
+
+
 def read_part(session: Session, user: User, part: MultipartBuildPart) -> BuildPartRead:
     model = _model(session, user, part.selected_model_id)
     revision = _revision(session, model, part.revision_id)
@@ -175,6 +252,7 @@ def read_part(session: Session, user: User, part: MultipartBuildPart) -> BuildPa
             )
         )
     missing = max(part.required_units - valid, 0)
+    unreserved = max(missing - active - unreviewed, 0)
     assert part.id is not None
     return BuildPartRead(
         id=part.id,
@@ -185,13 +263,14 @@ def read_part(session: Session, user: User, part: MultipartBuildPart) -> BuildPa
         missing_units=missing,
         active_units=active,
         unreviewed_units=unreviewed,
-        unreserved_units=max(missing - active - unreviewed, 0),
+        unreserved_units=unreserved,
         selected_model_id=part.selected_model_id,
         selected_choice_id=part.selected_choice_id,
         revision_id=part.revision_id if revision else None,
         queueable=revision is not None,
         choices=choices,
         attempts=attempts,
+        plan=_read_plan(session, user, part, unreserved),
     )
 
 
@@ -355,14 +434,14 @@ def select_revision(
     return build
 
 
-def _enqueue_target(
+def _printable_target(
     session: Session,
     user: User,
     build: MultipartBuild,
     part_id: int,
-    payload: BuildQueue,
+    strategy: RoutingStrategy,
+    printer_id: int | None,
 ) -> tuple[MultipartBuildPart, File]:
-    routing = payload.routing
     part = _part(session, build, part_id)
     model = _model(session, user, part.selected_model_id)
     revision = _revision(session, model, part.revision_id)
@@ -372,14 +451,52 @@ def _enqueue_target(
         session, user, model.collection_id, CollectionRole.EDIT
     )
     if not user.is_superuser and (
-        routing.strategy != RoutingStrategy.MANUAL or routing.printer_id is None
+        strategy != RoutingStrategy.MANUAL or printer_id is None
     ):
         raise OperationError("printer_permission_denied", kind=ErrorKind.FORBIDDEN)
-    if routing.printer_id is not None:
-        printer_rbac.require_printer_role(
-            session, user, routing.printer_id, PrinterRole.PRINT
-        )
+    if printer_id is not None:
+        printer_rbac.require_printer_role(session, user, printer_id, PrinterRole.PRINT)
     return part, revision
+
+
+def _enqueue_target(
+    session: Session,
+    user: User,
+    build: MultipartBuild,
+    part_id: int,
+    payload: BuildQueue,
+) -> tuple[MultipartBuildPart, File]:
+    routing = payload.routing
+    return _printable_target(
+        session, user, build, part_id, routing.strategy, routing.printer_id
+    )
+
+
+def save_plan(
+    session: Session,
+    user: User,
+    build: MultipartBuild,
+    part_id: int,
+    payload: BuildPlanWrite,
+) -> MultipartBuild:
+    """Keep how a person chose to print a part, against today's balance."""
+    part, revision = _printable_target(
+        session, user, build, part_id, payload.strategy, payload.printer_id
+    )
+    _claim(session, build, payload.version)
+    assert revision.id is not None
+    _store_plan(
+        session,
+        part,
+        units_per_job=payload.units_per_job,
+        job_count=payload.job_count,
+        remaining_units=read_part(session, user, part).unreserved_units,
+        revision_id=revision.id,
+        strategy=payload.strategy,
+        printer_id=payload.printer_id,
+    )
+    session.commit()
+    return build
 
 
 async def observe_enqueue_stock(
@@ -435,6 +552,8 @@ def enqueue(
     routing = payload.routing
     _claim(session, build, payload.version)
     available = read_part(session, user, part).unreserved_units
+    if payload.expected_remaining_units not in (None, available):
+        raise OperationError("build_balance_changed", kind=ErrorKind.CONFLICT)
     if available == 0:
         raise OperationError("build_no_unreserved_units", kind=ErrorKind.CONFLICT)
     count = payload.job_count or math.ceil(available / payload.units_per_job)
@@ -466,6 +585,18 @@ def enqueue(
                 planned_units=payload.units_per_job,
             )
         )
+    session.flush()
+    left = max(available - count * payload.units_per_job, 0)
+    _store_plan(
+        session,
+        part,
+        units_per_job=payload.units_per_job,
+        job_count=math.ceil(left / payload.units_per_job) or count,
+        remaining_units=left,
+        revision_id=revision.id,
+        strategy=routing.strategy,
+        printer_id=routing.printer_id,
+    )
     session.commit()
     return jobs
 
@@ -576,14 +707,24 @@ def duplicate(
     session.flush()
     assert copy.id is not None
     for part in _parts(session, original):
-        session.add(
-            MultipartBuildPart(
-                **part.model_dump(
-                    exclude={"id", "build_id", "created_at", "updated_at"}
-                ),
-                build_id=copy.id,
-            )
+        copied = MultipartBuildPart(
+            **part.model_dump(exclude={"id", "build_id", "created_at", "updated_at"}),
+            build_id=copy.id,
         )
+        session.add(copied)
+        session.flush()
+        plan = session.get(MultipartBuildPartPlan, part.id)
+        if plan is not None:
+            _store_plan(
+                session,
+                copied,
+                units_per_job=plan.units_per_job,
+                job_count=plan.job_count,
+                remaining_units=plan.remaining_units,
+                revision_id=plan.revision_id,
+                strategy=plan.routing_strategy,
+                printer_id=plan.printer_id,
+            )
     session.commit()
     session.refresh(copy)
     return copy

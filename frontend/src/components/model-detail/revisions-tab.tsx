@@ -139,6 +139,9 @@ function RevisionListRow({
         )}
       </span>
       <span className="text-xs tabular-nums text-muted-foreground">{meta.join(" · ")}</span>
+      {file.revision_status_automatic && (
+        <span className="text-xs text-muted-foreground">{uiText("modelDetail.markedByPrint")}</span>
+      )}
     </button>
   );
 }
@@ -361,9 +364,10 @@ export function RevisionsTab({
   async function saveRevision(file: FileRead) {
     const patch: FileRevisionUpdate = {
       revision_label: revisionLabel,
-      revision_status: revisionStatus || null,
       revision_notes: revisionNotes,
     };
+    if (revisionStatus !== (file.revision_status ?? ""))
+      patch.revision_status = revisionStatus || null;
     if (recommendOnSave) patch.is_recommended = true;
     const ok = await update(file, patch);
     if (ok) setEditingRevisionId(null);

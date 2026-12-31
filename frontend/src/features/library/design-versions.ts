@@ -63,6 +63,11 @@ export function requestedVersionNumber(value: string | null): number | null {
   return Number(value);
 }
 
+/** `?revision=` names the G-code file to inspect, whichever version holds it. */
+export function requestedRevisionId(value: string | null): number | null {
+  return requestedVersionNumber(value);
+}
+
 /** Refreshes the history and the Model read after a confirmed activation. */
 export function useActivateDesignVersion(modelId: number) {
   const client = useQueryClient();

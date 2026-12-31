@@ -4,6 +4,7 @@ import { FILTER_SECTIONS, QUICK_FILTERS } from "@/features/library/filter-sectio
 import { structuredLibraryFilterLabel } from "@/features/library/filters";
 import { FILTER_SELECT } from "@/lib/filter-input";
 import { PrintHistoryFields } from "@/components/print-history-fields";
+import { CollectionPicker } from "@/components/collection-picker";
 import { Button } from "@/components/ui/button";
 import { Input, inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
@@ -53,7 +54,7 @@ function choiceValues(key: string): string[] {
     case "has_similar_candidates":
       return ["yes", "no"];
     case "revision_status":
-      return ["known_good", "needs_test", "failed", "archived"];
+      return ["known_good", "needs_test", "failed", "archived", "unmarked"];
     case "printer_presence":
       return ["any", "none"];
     case "print_outcome":
@@ -71,6 +72,33 @@ function choiceLabel(key: string, value: string): string {
   if (key === "favorites" || key === "has_similar_candidates")
     return uiText(value === "no" ? "No" : "Yes");
   return filterValueText(key, value);
+}
+function CollectionFilter({
+  draft,
+  onChange,
+}: {
+  draft: URLSearchParams;
+  onChange: (draft: URLSearchParams) => void;
+}) {
+  return (
+    <div className="rounded-md border border-border">
+      <CollectionPicker
+        minRole="view"
+        selectedPath={draft.get("c")}
+        emptyLabel={uiText("savedView.noCollections")}
+        onSelect={(collection) => {
+          const next = new URLSearchParams(draft);
+          next.delete("c");
+          next.delete("cid");
+          if (collection) {
+            next.set("c", collection.path);
+            next.set("cid", String(collection.id));
+          }
+          onChange(next);
+        }}
+      />
+    </div>
+  );
 }
 export function SearchFilterControls({
   filters,
@@ -98,12 +126,20 @@ export function SearchFilterControls({
   );
   const [editValue, setEditValue] = useState("");
   const params = writeSearchFilters(filters);
-  const chips = [...params.entries()];
+  const chips = [...params.entries()].filter(([key]) => key !== "cid");
+  const cid = params.get("cid");
+  function openAdd(key: string) {
+    setAddKey(key);
+    setAddValue("");
+    setDraft(params);
+    setAddOpen(true);
+  }
   function updateChip(index: number, value?: string) {
     const next = new URLSearchParams();
     chips.forEach(([key, old], position) => {
-      if (position !== index) next.append(key, old);
-      else if (value) next.append(key, value);
+      if (position === index && !value) return;
+      next.append(key, position === index && value ? value : old);
+      if (key === "c" && cid !== null) next.set("cid", cid);
     });
     onChange(readSearchFilters(next), q, sort);
   }
@@ -112,17 +148,7 @@ export function SearchFilterControls({
       <div className="flex flex-wrap items-center gap-2">
         {leading}
         <div className="ml-auto flex flex-wrap items-center gap-2 @max-[34rem]/options:w-full">
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={() => {
-              setAddKey("tag");
-              setAddValue("");
-              setDraft(params);
-              setAddOpen(true);
-            }}
-          >
+          <Button type="button" variant="outline" size="xs" onClick={() => openAdd("tag")}>
             <SlidersHorizontal className="h-4 w-4" aria-hidden />
             {uiText("Filters")}
           </Button>
@@ -166,6 +192,10 @@ export function SearchFilterControls({
                   variant="ghost"
                   className="min-w-0 whitespace-normal break-words text-left"
                   onClick={() => {
+                    if (key === "c") {
+                      openAdd("c");
+                      return;
+                    }
                     setEditing({ key, value, index });
                     setEditValue(value);
                   }}
@@ -217,7 +247,6 @@ export function SearchFilterControls({
             if (value) {
               if (
                 [
-                  "c",
                   "printer_presence",
                   "printed",
                   "favorites",
@@ -309,6 +338,8 @@ export function SearchFilterControls({
                 }
               />
             </>
+          ) : addKey === "c" ? (
+            <CollectionFilter draft={draft} onChange={setDraft} />
           ) : (
             <label className="field-label">
               {uiText("Filter value")}

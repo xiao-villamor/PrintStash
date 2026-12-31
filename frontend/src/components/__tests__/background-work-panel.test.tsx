@@ -101,6 +101,87 @@ afterEach(() => {
   setLocale("en");
 });
 
+function brokenLibrary(): WorkOverview {
+  return aWorkOverview({
+    failed_derivatives: 27,
+    failed_files: 9,
+    failed_file_details: Array.from({ length: 9 }, (_, index) => ({
+      file_id: index + 1,
+      model_id: index + 101,
+      model_name: `Broken ${index + 1}`,
+      filename: `broken-${index + 1}.stl`,
+      operations: [
+        { kind: "metadata", reason: "invalid_source" },
+        { kind: "thumbnail", reason: "invalid_source" },
+        { kind: "viewer_mesh", reason: "timeout" },
+      ],
+    })),
+  });
+}
+
+describe("BackgroundWorkPanel files with something missing", () => {
+  it("never says nothing failed above the files that did", async () => {
+    renderPanel(stubApi(brokenLibrary()));
+
+    expect(await screen.findByText("Show the files")).toBeVisible();
+
+    expect(screen.queryByText("No recent failures.")).not.toBeInTheDocument();
+  });
+
+  it("counts files apart from the operations that failed", async () => {
+    renderPanel(stubApi(brokenLibrary()));
+
+    const label = await screen.findByText("Files with something missing", { selector: "span" });
+    const figure = label.closest("[data-work-figure]");
+    if (!(figure instanceof HTMLElement)) throw new Error("The figure must hold its label");
+
+    expect(within(figure).getByText("9")).toBeVisible();
+    expect(within(figure).getByText("Failed operations: 27")).toBeVisible();
+  });
+
+  it("lists what each file is missing", async () => {
+    const user = userEvent.setup();
+    renderPanel(stubApi(brokenLibrary()));
+
+    await user.click(await screen.findByText("Show the files"));
+    const row = screen.getByRole("link", { name: "Broken 1" }).closest("li");
+    if (!row) throw new Error("A file must belong to its row");
+
+    expect(within(row).getByText("broken-1.stl")).toBeVisible();
+    expect(within(row).getByText("Metadata, Preview")).toBeVisible();
+    expect(within(row).getByText("Compact 3D mesh")).toBeVisible();
+  });
+
+  it("links each file to its Model", async () => {
+    const user = userEvent.setup();
+    renderPanel(stubApi(brokenLibrary()));
+
+    await user.click(await screen.findByText("Show the files"));
+
+    expect(screen.getByRole("link", { name: "Broken 3" })).toHaveAttribute(
+      "href",
+      "/models/103?tab=files",
+    );
+  });
+
+  it("says how many files the list leaves out", async () => {
+    const user = userEvent.setup();
+    renderPanel(stubApi({ ...brokenLibrary(), failed_files: 60 }));
+
+    await user.click(await screen.findByText("Show the files"));
+
+    expect(screen.getByText("Showing 9 of 60 files.")).toBeVisible();
+  });
+
+  it("offers no list when every file is complete", async () => {
+    renderPanel(stubApi());
+
+    await screen.findByText("Files with something missing");
+
+    expect(screen.queryByText("Show the files")).not.toBeInTheDocument();
+  });
+});
+
 describe("BackgroundWorkPanel", () => {
   it("identifies a failed model artifact", async () => {
     const overview = busyOverview();

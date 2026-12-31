@@ -130,6 +130,11 @@ def attempt_totals(attempts: list[Attempt]) -> AttemptTotals:
             n=sum(item.complete_cost is not None for item in attempts),
             eligible=len(attempts),
         ),
+        material_cost=known_sum(item.material_cost for item in attempts),
+        material_coverage=CountCoverage(
+            n=sum(item.material_cost is not None for item in attempts),
+            eligible=len(attempts),
+        ),
     )
 
 
@@ -165,6 +170,15 @@ def attempt_components(
         for line in lines:
             category = ExpenseCategory(line["category"]).value
             yield category, decimal_amount(line["total"])
+
+
+def attempt_material(breakdown: Mapping[str, object]) -> Decimal | None:
+    """What the ledger's material entries of one attempt add up to."""
+    return known_sum(
+        amount
+        for category, amount in attempt_components(breakdown)
+        if category == "material"
+    )
 
 
 def attempt_entries(item: Attempt, breakdown: Mapping[str, object]) -> Iterable[Entry]:

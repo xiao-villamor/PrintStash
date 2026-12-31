@@ -36,7 +36,7 @@ import { LibraryFolderRegion } from "./library-browser/library-folder-region";
 import { NewCollectionDialog } from "./library-browser/library-new-collection";
 import { LibraryNotices } from "./library-browser/library-notices";
 import { LibraryPagination } from "./library-browser/library-pagination";
-import { SaveLibraryViewDialog } from "./library-browser/library-saved-views";
+import { LibrarySavedViewDialogs } from "./library-browser/library-saved-views";
 import { LibraryReadyResults } from "./library-browser/library-ready-results";
 import { LibraryScroller } from "./library-browser/library-scroller";
 import { LibrarySelectionBar } from "./library-browser/library-selection-bar";
@@ -184,7 +184,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
   const browsing = address.section === "models";
   const documentsOpen = !browsing && !address.favorites;
   const activeFilters = activeLibraryFilters(address, catalogs, locale);
-  const treeActions = { openModel: openTreeModel, createCollection: creation.toggle };
+  const treeActions = {
+    openModel: openTreeModel,
+    createCollection: access.deniesCreation ? undefined : creation.toggle,
+  };
   const filterButton = (
     <LibraryFilterButton
       key={savedViews.applied}
@@ -192,8 +195,10 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
       catalogs={catalogs}
       facets={facets}
       onReadyChange={navigation.changeReady}
-      activeCount={activeFilters.length - Number(!!address.query.trim())}
-      onReset={() => navigation.clearFilters({ keepLocation: true })}
+      activeCount={
+        activeFilters.length - Number(!!address.query.trim()) - Number(address.view === "multipart")
+      }
+      onReset={() => navigation.clearFilters({ keepSearch: true })}
     />
   );
   const moreActions = (
@@ -261,8 +266,12 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
     <ModelGalleryDrag onMove={treeCommands.moveModel}>
       <Localized>
         <ModelMoveReview moves={treeCommands.modelMoves} />
-        <SaveLibraryViewDialog draft={savedViews.draft} />
-        <LibraryUploadDialog upload={upload} />
+        <LibrarySavedViewDialogs savedViews={savedViews} />
+        <LibraryUploadDialog
+          upload={upload}
+          view={pages.params}
+          href={destination.destinationHref}
+        />
         <NewMultipartDialog multipart={multipart} />
         <LibraryFilterDrawer
           address={address}
@@ -281,7 +290,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           savedViews={savedViews}
         />
         <LibraryFind
-          models={listing.models}
+          items={listing.items}
           available={browsing && !printable.active}
           surface={surface}
         />
@@ -335,6 +344,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
             form={creation.form}
             canType={reader.isAuthenticated}
             canSubmit={access.canCreateCollection}
+            denied={access.deniesCreation}
           />
           {documentsOpen && (
             <LibraryDocumentsNav onModels={() => address.setParam("v", "models")} />
@@ -342,7 +352,7 @@ export function ModelBrowser({ initial }: { initial?: BrowserInitialData }) {
           {documentsOpen && (address.collection === null || destination.collection !== null) ? (
             <LibraryDocuments
               collection={destination.collection}
-              path={address.collection}
+              address={address}
               canCreate={access.editsFolder}
             />
           ) : (

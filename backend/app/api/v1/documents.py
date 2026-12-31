@@ -263,7 +263,12 @@ def list_documents(
 ) -> List[DocumentListItem]:
     stmt = select(Document).where(live(Document))
     if q:
-        stmt = stmt.where(contains_text(col(Document.name), q))
+        stmt = stmt.where(
+            or_(
+                contains_text(col(Document.name), q),
+                contains_text(col(Document.body), q),
+            )
+        )
     stmt = stmt.order_by(col(Document.updated_at).desc(), col(Document.id).desc())
     if model_id is not None:
         if collection is not None or direct:

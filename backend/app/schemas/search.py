@@ -15,6 +15,13 @@ class SearchEvidence(BaseModel):
     ranges: list[tuple[int, int]] = Field(default_factory=list)
 
 
+class MatchedRevision(BaseModel):
+    file_id: int
+    number: int
+    label: str | None
+    href: str
+
+
 class SearchResult(BaseModel):
     subject_type: SubjectType
     subject_id: int
@@ -22,6 +29,7 @@ class SearchResult(BaseModel):
     href: str
     evidence: list[SearchEvidence]
     model: ModelListItem | None = None
+    matched_revision: MatchedRevision | None = None
 
 
 class SearchResponse(BaseModel):

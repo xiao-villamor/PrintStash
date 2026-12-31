@@ -173,6 +173,27 @@ def _effective_version(item_id, at: datetime):
     )
 
 
+def _first_version_after(item_id, at: datetime):
+    """The first price of an item that has none yet at *at*."""
+    candidate = aliased(ExpenseVersion)
+    earlier = aliased(ExpenseVersion)
+    return (
+        select(candidate.id)
+        .where(
+            col(candidate.item_id) == item_id,
+            ~select(earlier.id)
+            .where(
+                col(earlier.item_id) == col(candidate.item_id),
+                col(earlier.effective_from) <= at,
+            )
+            .exists(),
+        )
+        .order_by(col(candidate.effective_from))
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
 def _read_version(row: ExpenseVersion) -> ExpenseVersionRead:
     line_data = row.inputs | {
         "kind": row.mode,
@@ -221,15 +242,17 @@ def list_items(
     q: str | None,
     category: ExpenseCategory | None,
     include_archived: bool,
+    upcoming: bool,
     at: datetime,
 ) -> Page[ExpenseItemRead]:
     require_catalog_admin(session, actor)
+    shown_version = _first_version_after if upcoming else _effective_version
     statement = (
         select(ExpenseItem, ExpenseVersion)
         .join(
             ExpenseVersion,
             col(ExpenseVersion.id)
-            == _effective_version(col(ExpenseItem.id), _utc_naive(at)),
+            == shown_version(col(ExpenseItem.id), _utc_naive(at)),
         )
         .where(col(ExpenseItem.id) > cursor)
         .order_by(col(ExpenseItem.id))

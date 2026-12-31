@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Collection
 from datetime import datetime
 from functools import lru_cache
 from itertools import batched
@@ -20,6 +21,7 @@ from sqlmodel.sql.expression import Select as ModelSelect
 
 from app.core.time import ensure_utc
 from app.db.models import (
+    AutomaticPromotion,
     FilamentProfile,
     File,
     FileRevisionStatus,
@@ -124,6 +126,23 @@ def _file_tag_names(
     return dict(result)
 
 
+def automatic_known_good(
+    session: Session, model_ids: Collection[int] | Select[int | None]
+) -> set[int]:
+    """The revisions of these Models a print result marked known good."""
+    return set(
+        session.exec(
+            select(AutomaticPromotion.file_id)
+            .join(File, col(File.id) == col(AutomaticPromotion.file_id))
+            .where(
+                col(File.model_id).in_(model_ids),
+                live(File),
+                File.revision_status == FileRevisionStatus.KNOWN_GOOD,
+            )
+        )
+    )
+
+
 def _file_reads_with_revisions(
     session: Session, files_with_meta: list, model_id: int
 ) -> list[FileRead]:
@@ -155,6 +174,7 @@ def _file_reads_with_revisions(
         session,
         [f.id for f, _md in files_with_meta if f.id is not None],
     )
+    automatic = automatic_known_good(session, [model_id])
     meshless = meshless_archives(session, [model_id])
     profiles = cost_profiles(session)
     viewer_meshes = viewer_mesh_urls(session, model_id)
@@ -173,6 +193,7 @@ def _file_reads_with_revisions(
             geometric_sha256=geometric_hashes.get(f.id),
             revision_label=f.revision_label,
             revision_status=f.revision_status,
+            revision_status_automatic=f.id in automatic,
             revision_notes=f.revision_notes,
             is_recommended=f.is_recommended,
             is_external=f.is_external,
@@ -306,7 +327,8 @@ def _list_related_queries():
         .group_by(col(File.model_id), col(Printer.id), col(Printer.name))
         .order_by(col(Printer.name).asc()),
         select(File.model_id, Metadata)
-        .join(File, col(File.id) == col(Metadata.file_id))
+        .select_from(File)
+        .outerjoin(Metadata, col(Metadata.file_id) == col(File.id))
         .where(
             _ACTIVE_FILES,
             col(File.model_id).in_(bindparam("model_ids", expanding=True)),
@@ -315,7 +337,8 @@ def _list_related_queries():
         )
         .order_by(
             col(File.model_id).asc(),
-            col(File.uploaded_at).desc(),
+            col(File.is_recommended).desc(),
+            col(File.version).desc(),
             col(File.id).desc(),
         ),
         ModelSelect[int, int, int, datetime | None, float | None, float | None](
@@ -437,8 +460,12 @@ def hydrate_list_rows(
             )
 
     summaries: dict[int, PrintSummaryRead] = {}
+    shown: set[int] = set()
     for model_id, md in session.exec(summaries_query, params=parameters).all():
-        if int(model_id) not in summaries:
+        if int(model_id) in shown:
+            continue
+        shown.add(int(model_id))
+        if md is not None:
             summaries[int(model_id)] = PrintSummaryRead(
                 layer_height_mm=md.layer_height_mm,
                 estimated_time_s=md.estimated_time_s,

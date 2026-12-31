@@ -488,7 +488,7 @@ test.describe("model detail route", () => {
     await expect(topView).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("restores the isometric fit after isolating a toolpath layer", async ({ page }) => {
+  test("fits the isolated toolpath layer without leaving the top view", async ({ page }) => {
     const preview = await openToolpath(page);
     const canvas = preview.locator("canvas");
     const all = await canvas.screenshot();
@@ -500,13 +500,28 @@ test.describe("model detail route", () => {
       "true",
     );
     await expect.poll(async () => (await canvas.screenshot()).equals(all)).toBe(false);
+    const isolated = await canvas.screenshot();
+    const shows = (view: Buffer) =>
+      expect.poll(async () => (await canvas.screenshot()).equals(view));
 
-    await preview.getByRole("button", { name: "Top", exact: true }).click();
+    const top = preview.getByRole("button", { name: "Top", exact: true });
+    const isometric = preview.getByRole("button", { name: "Isometric", exact: true });
+    await top.click();
+    await shows(isolated).toBe(false);
+    const fromAbove = await canvas.screenshot();
+    await canvas.hover();
+    await page.mouse.wheel(0, -400);
+    await shows(fromAbove).toBe(false);
+
     await preview.getByRole("button", { name: "Fit to view", exact: true }).click();
-    await expect(preview.getByRole("button", { name: "Isometric", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await shows(fromAbove).toBe(true);
+    await expect(top).toHaveAttribute("aria-pressed", "true");
+    await expect(isometric).toHaveAttribute("aria-pressed", "false");
+
+    await isometric.click();
+    await shows(isolated).toBe(true);
+    await expect(isometric).toHaveAttribute("aria-pressed", "true");
+    await expect(top).toHaveAttribute("aria-pressed", "false");
   });
 
   test("toggles the details panel from a focused search field", async ({ page }) => {

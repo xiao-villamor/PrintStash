@@ -1331,6 +1331,45 @@ describe("syncImportJobs", () => {
     });
   });
 
+  describe("a partial import retried from its row", () => {
+    const zipImport = (over: Partial<JobStatus>) =>
+      aJob({ job_id: "zip", kind: "ingestion.archive_selection", state: "completed", ...over });
+    const refused = zipImport({
+      completion: "partial",
+      failed: 1,
+      retryable: true,
+      failed_items: [{ name: "Drawer", reason: "ingest_failed", retryable: true }],
+    });
+
+    async function retried() {
+      listJobs.mockResolvedValue([refused]);
+      tc.trackImportJob("zip", "Import parts.zip");
+      await tc.syncImportJobs();
+      const heard = vi.fn<(job: JobStatus) => void>();
+      onTestFinished(tc.subscribeImportJobCompletions(heard));
+      tc.resumeRetriedJob(tc.listTasks()[0].id, zipImport({ state: "queued", completion: null }));
+      return heard;
+    }
+
+    it("drops what had failed while it runs again", async () => {
+      await retried();
+
+      const [task] = tc.listTasks();
+      expect(task.status).toBe("pending");
+      expect(task.failedItems).toBeUndefined();
+    });
+
+    it("announces the second ending too", async () => {
+      const heard = await retried();
+      listJobs.mockResolvedValue([zipImport({ completion: "complete", failed: 0 })]);
+
+      await tc.syncImportJobs();
+
+      expect(heard).toHaveBeenCalledOnce();
+      expect(tc.finishedPartially(tc.listTasks()[0])).toBe(false);
+    });
+  });
+
   describe("a Job first seen after it ended", () => {
     function endedAt(updated_at: string) {
       return aJob({ job_id: "quick-import", kind: "ingestion.inbox_import", updated_at });

@@ -1,7 +1,7 @@
 """Native lexical results retain exact transactional content and authorization."""
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import delete, text
 
 from app.db.models import SearchPassage
 from app.db.projections import bind_content_projection, content_changed
@@ -289,7 +289,7 @@ class TestLexicalQuery:
             pytest.param("brack", [], id="prefix"),
             pytest.param("gear", ["Gear"], id="short"),
             pytest.param("12345", ["Part 12345", "Part 12346"], id="digits"),
-            pytest.param("soporté", ["Soporté", "Soporte"], id="accent"),
+            pytest.param("soporté", ["Soporte", "Soporté"], id="accent"),
             pytest.param("кронштейн", ["Кронштейн", "Кронштейны"], id="cyrillic"),
             pytest.param("zzzzqq", [], id="unknown"),
         ],
@@ -715,3 +715,83 @@ class TestBoundedCandidates:
         assert before == after
         assert len(after) == matches
         assert large <= small * 2
+
+
+SPELLINGS = [
+    pytest.param("Calibración", id="composed"),
+    pytest.param("Calibracio\u0301n", id="decomposed"),
+    pytest.param("CALIBRACIÓN", id="uppercase"),
+    pytest.param("calibracion", id="unaccented"),
+]
+
+
+def _index_as_before_folding(session) -> None:
+    """The index an earlier release left ready, with its accents."""
+    from app.db.models import SearchLexicalPosting, SearchLexicalTerm
+
+    session.exec(delete(SearchLexicalPosting))
+    session.exec(delete(SearchLexicalTerm))
+    session.exec(text("DROP TABLE IF EXISTS search_passages_fts"))
+    session.exec(
+        text(
+            "CREATE VIRTUAL TABLE search_passages_fts USING fts5(title,tags_text,text,"
+            "content='search_passages',content_rowid='id',"
+            "tokenize='unicode61 remove_diacritics 0')"
+        )
+    )
+    session.exec(
+        text(
+            "INSERT INTO search_passages_fts(rowid,title,tags_text,text) "
+            "SELECT id,title,tags_text,text FROM search_passages"
+        )
+    )
+    state = lexical_index.state(session)
+    state.native_phase = "ready"
+    session.add(state)
+    session.commit()
+
+
+class TestSpellingsOfOneWord:
+    @pytest.fixture
+    def named(self, db_session, make_model):
+        models = [make_model("Calibración fina"), make_model("Calibracio\u0301n base")]
+        content_changed(db_session, "model", [model.id for model in models])
+        drain_search(db_session)
+        db_session.commit()
+        return {"Calibración fina", "Calibracio\u0301n base"}
+
+    @pytest.mark.parametrize("query", SPELLINGS)
+    def test_finds_every_spelling_in_a_new_index(
+        self, db_session, make_user, named, query
+    ):
+        while lexical_index.capability(db_session) != "fts5":
+            lexical_index.rebuild_partition(db_session)
+
+        result = search(db_session, make_user(superuser=True), query, mode="lexical")
+
+        assert {item.name for item in result.items} == named
+
+    @pytest.mark.parametrize("query", SPELLINGS)
+    @pytest.mark.parametrize("repaired", [False, True], ids=["before", "after"])
+    def test_finds_every_spelling_around_the_repair_of_an_older_index(
+        self, db_session, make_user, named, query, repaired
+    ):
+        _index_as_before_folding(db_session)
+        if repaired:
+            while lexical_index.capability(db_session) != "fts5":
+                lexical_index.rebuild_partition(db_session, limit=1)
+
+        result = search(db_session, make_user(superuser=True), query, mode="lexical")
+
+        assert {item.name for item in result.items} == named
+
+    def test_marks_the_word_as_it_was_written(self, db_session, make_user, named):
+        result = search(
+            db_session, make_user(superuser=True), "calibracion", mode="lexical"
+        )
+
+        marked = {
+            item.evidence[0].text[slice(*item.evidence[0].ranges[0])]
+            for item in result.items
+        }
+        assert marked == {"Calibración"}

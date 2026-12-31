@@ -440,6 +440,16 @@ function workOverview() {
       },
     ],
     failed_derivatives: 1,
+    failed_files: 1,
+    failed_file_details: [
+      {
+        file_id: 1,
+        model_id: 1,
+        model_name: "Bracket",
+        filename: "bracket.stl",
+        operations: [{ kind: "thumbnail", reason: "timeout" }],
+      },
+    ],
   };
 }
 
@@ -1447,6 +1457,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       top_models: [],
       top_printers: [],
       cost_over_time: [],
+      left_out: [],
+      prints_without_model: 0,
     });
     return;
   }
@@ -1508,6 +1520,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       res,
       state.inboxCaptured ? [state.inboxImported ? importedInboxItem() : inboxItem()] : [],
     );
+    return;
+  }
+  if (url.pathname === "/api/v1/models/batch/trash-impact" && req.method === "POST") {
+    drainRequest(req, () => sendJson(res, { multipart_models: [] }));
     return;
   }
   if (url.pathname === "/api/v1/inbox/batch" && req.method === "POST") {
@@ -2587,6 +2603,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       "Content-Disposition": 'attachment; filename="benchy.gcode"',
     });
     res.end("G1 X1 Y1 E1\n");
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/v1/ingest/known-files") {
+    drainRequest(req, () => sendJson(res, { matches: [] }));
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/v1/artifact-uploads") {

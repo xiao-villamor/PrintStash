@@ -57,6 +57,6 @@ export function PanelStatus<Data extends { rows: unknown[] }>({
   );
 }
 
-export function PanelEmpty() {
-  return <Note>{uiText("No data for this period")}</Note>;
+export function PanelEmpty({ text = uiText("No data for this period") }: { text?: string }) {
+  return <Note>{text}</Note>;
 }

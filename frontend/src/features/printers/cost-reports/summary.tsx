@@ -6,19 +6,18 @@ import { StatsPanel } from "@/components/statistics/stats-panel";
 import { OUTCOME_STYLE } from "@/lib/chart-style";
 import { inputClasses } from "@/components/ui/input";
 import type {
+  AttemptReport,
+  AttemptTotals,
   DeliveredTotals,
   EnergyTotal,
   ManufacturingTotals,
-  ReportCut,
   ReportTotals,
   TimeCoverage,
 } from "@/lib/api/cost-reports";
-import { getPrintStatistics } from "@/lib/api/statistics";
-import { Skeleton } from "@/components/ui/skeleton";
 import { formatNumber } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { uiText } from "@/lib/locale";
-import { useReportRead } from "./access";
+import { usePrinters } from "@/lib/queries";
 import { coverageText, energyText, energyTotalText, valueText } from "./presentation";
 import { label, reportText as t, type ReportMessage } from "./text";
 
@@ -132,25 +131,68 @@ function Headline({
   );
 }
 
-function FilamentCost({ cut }: { cut: ReportCut }) {
-  const read = useReportRead(["filament", cut], (signal) =>
-    getPrintStatistics({ from: cut.start, to: cut.end }, { signal }),
-  );
-  const title = uiText("Filament cost");
-  if (read.isPending)
-    return (
-      <div className="grid min-w-0 content-start gap-1.5 p-4">
-        <span className="text-sm text-muted-foreground">{title}</span>
-        <Skeleton className="h-8 w-28" />
-      </div>
-    );
-  const cost = read.data?.total_cost ?? null;
+function FilamentCost({ completed, currency }: { completed: AttemptTotals; currency: string }) {
+  const { material_cost: cost, material_coverage: coverage } = completed;
   return (
     <Headline
-      title={title}
-      value={cost === null ? null : formatMoney(cost, cut.currency)}
-      note={read.isError ? t("filamentFailed") : uiText("Completed prints")}
+      title={uiText("Filament cost")}
+      value={cost === null ? null : formatMoney(cost, currency)}
+      note={
+        coverage.eligible ? coverageText(coverage, "filamentPriced") : uiText("Completed prints")
+      }
     />
+  );
+}
+
+const scopeLabels = {
+  in_use: "printersInUse",
+  removed: "printersRemoved",
+  none: "printersNone",
+} satisfies Record<string, ReportMessage>;
+const scopes = ["in_use", "removed", "none"] as const;
+
+function PrinterScopes({ attempts }: { attempts: AttemptReport[] }) {
+  const { data: printers } = usePrinters();
+  if (!printers) return null;
+  const inUse = new Set(printers.map(({ id }) => id));
+  const scopeOf = ({ printer_id: id }: AttemptReport) =>
+    id === null ? "none" : inUse.has(id) ? "in_use" : "removed";
+  const rows = scopes
+    .map((scope) => ({ scope, prints: attempts.filter((item) => scopeOf(item) === scope) }))
+    .filter(({ prints }) => prints.length > 0);
+  if (!rows.some(({ scope }) => scope === "removed")) return null;
+  return (
+    <div className="grid gap-2 border-t border-border pt-4">
+      <table className="w-full text-right text-sm tabular-nums" aria-label={t("printerScope")}>
+        <thead className="text-muted-foreground">
+          <tr>
+            <th scope="col" className="text-left font-normal">
+              {t("printerScope")}
+            </th>
+            {outcomes.map((state) => (
+              <th key={state} scope="col" className="font-normal">
+                {t(state)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ scope, prints }) => (
+            <tr key={scope}>
+              <th scope="row" className="py-1 text-left font-normal">
+                {t(scopeLabels[scope])}
+              </th>
+              {outcomes.map((state) => (
+                <td key={state} className="py-1">
+                  {formatNumber(prints.filter((item) => item.state === state).length)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="text-sm text-muted-foreground">{t("printerScopeHelp")}</p>
+    </div>
   );
 }
 
@@ -234,14 +276,13 @@ function OutcomeTable({ totals, currency }: { totals: ReportTotals; currency: st
 
 export function PrintSummary({
   totals,
-  cut,
-  workspaceCurrency,
+  attempts: items,
+  currency,
 }: {
   totals: ReportTotals;
-  cut: ReportCut;
-  workspaceCurrency: string | null;
+  attempts: AttemptReport[];
+  currency: string;
 }) {
-  const { currency } = cut;
   const { attempts, by_outcome, manufacturing } = totals;
   const [selected, setSelected] = useState<"allPrints" | (typeof outcomes)[number]>("allPrints");
   const scope = selected === "allPrints" ? attempts : by_outcome[selected];
@@ -254,7 +295,7 @@ export function PrintSummary({
   return (
     <>
       <div className="grid divide-border rounded-lg border bg-card @min-[36rem]/costs:grid-cols-2 @min-[66rem]/costs:grid-flow-col @min-[66rem]/costs:auto-cols-fr @min-[66rem]/costs:grid-cols-none @min-[66rem]/costs:divide-x">
-        {currency === workspaceCurrency && <FilamentCost cut={cut} />}
+        <FilamentCost completed={by_outcome.completed} currency={currency} />
         <Headline
           title={t("attemptCost")}
           value={attempts.known_cost === null ? null : formatMoney(attempts.known_cost, currency)}
@@ -297,6 +338,7 @@ export function PrintSummary({
               ))}
             </div>
             <OutcomeTable totals={totals} currency={currency} />
+            <PrinterScopes attempts={items} />
             {!complete && (
               <Link className={linkClass} href="/profiles?tab=printers">
                 {t("pricingHelp")}

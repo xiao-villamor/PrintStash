@@ -24,9 +24,10 @@ from app.schemas.models import (
     FacetValueRead,
     ModelFacetsRead,
     ModelFilters,
+    RevisionStatusFilter,
 )
 
-from .filters import _filtered_stmt, print_job_predicates
+from .filters import _filtered_stmt, print_job_predicates, unmarked_revision
 
 # Facet dimensions that are also filters of the same name. Selecting a value in
 # one must not hide its siblings: the user adds values to a group to widen it.
@@ -79,7 +80,10 @@ def _facets(session: Session, user: User, filters: ModelFilters) -> ModelFacetsR
             col(File.id).label("file_id"),
             col(File.model_id),
             col(File.file_type),
-            col(File.revision_status),
+            case(
+                (unmarked_revision(), RevisionStatusFilter.UNMARKED.value),
+                else_=cast(col(File.revision_status), String),
+            ).label("revision_status"),
             col(File.is_external),
             (col(File.design_version_id) == filtered.c.active_design_version_id).label(
                 "in_active_version"

@@ -144,6 +144,7 @@ export const ELSEWHERE = {
     "builds",
     "createMultipartBuild",
     "selectBuildRevision",
+    "saveBuildPartPlan",
     "queueBuildPart",
     "confirmBuildResult",
     "duplicateMultipartBuild",

@@ -17,6 +17,7 @@
  * tell an omitted field from a deliberate one, so a review flag that does not
  * reach the server auto-imports a collection the user wanted to look at first.
  */
+import { FetchBackedXhr } from "@/test-support/fetch-backed-xhr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -42,6 +43,7 @@ function form(): FormData {
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("XMLHttpRequest", FetchBackedXhr);
   fetchMock.mockReset();
 
   window.localStorage.clear();
@@ -56,7 +58,11 @@ describe("multipart uploads", () => {
     ["a sliced G-code file", () => ingestOrca(form()), "/api/v1/ingest/orca"],
     ["a source mesh", () => ingestModel(form()), "/api/v1/ingest/model"],
     ["an archive for inspection", () => inspectArchive(form()), "/api/v1/ingest/archive/inspect"],
-    ["a G-code revision", () => addGcodeRevision(4, form()), "/api/v1/models/4/gcode-revisions"],
+    [
+      "a G-code revision",
+      () => addGcodeRevision(4, form(), new AbortController().signal, () => {}),
+      "/api/v1/models/4/gcode-revisions",
+    ],
   ])("POSTs %s as multipart", async (_name, call, url) => {
     respondWith(QUEUED);
 

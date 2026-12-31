@@ -25,7 +25,6 @@ import { useRelatedProfiles } from "./use-related-profiles";
 import { ModelPrintSummary } from "./model-print-summary";
 import { summarizePrintEstimate } from "./print-estimate";
 import { ProjectProfile } from "./project-profile";
-import { useMeshGeometryMeasurement } from "./use-mesh-geometry-facts";
 import { RevisionPicker } from "./revision-picker";
 import { inspectedRevision } from "./inspected-revision";
 import "./model-detail.css";
@@ -82,6 +81,7 @@ import {
 } from "@/lib/keyboard-commands";
 import { ModelPrinterFileRead, ModelRead } from "@/types";
 
+import { TrashConfirmModal } from "@/components/trash-impact";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
@@ -116,7 +116,7 @@ import {
 } from "./presentation";
 import { PrintSectionNav } from "./print-section-nav";
 import { PrintHistorySection } from "./print-history-section";
-import { ProductionCosting } from "./production-costing";
+import { CostingTab } from "./costing-tab";
 import { RevisionsTab } from "./revisions-tab";
 import { RevisionDeliveryActions } from "./revision-delivery-actions";
 import { useRevisionUpdater } from "./use-revision-updater";
@@ -568,7 +568,9 @@ function ModelDetailPresentation({
   const recommendedGcode = gcodeFiles.find((f) => f.is_recommended) ?? null;
   const inspectedGcode = inspectedRevision(
     gcodeFiles,
-    revisionSelection?.modelId === model.id ? revisionSelection.fileId : null,
+    revisionSelection?.modelId === model.id
+      ? revisionSelection.fileId
+      : versionView.requestedRevisionId,
   );
   const overviewRevision = recommendedGcode ?? inspectedGcode;
   const requestedArtifact = Number(searchParams.get("artifact"));
@@ -587,7 +589,6 @@ function ModelDetailPresentation({
   );
   const meshFile =
     meshCandidates.find((file) => file.id === requestedArtifact) ?? meshCandidates[0];
-  const geometryMeasurement = useMeshGeometryMeasurement(meshFile ?? null);
   const hasGcode = gcodeFiles.length > 0;
   const sliceableFile = sourceFiles.find((file) => ["stl", "3mf", "obj"].includes(file.file_type));
   const { sources: toolpathFiles, availability: toolpathAvailability } =
@@ -729,7 +730,8 @@ function ModelDetailPresentation({
   return (
     <Localized>
       <div className="model-detail-page flex flex-col h-full">
-        <ConfirmModal
+        <TrashConfirmModal
+          modelIds={[model.id]}
           open={confirmDeleteOpen}
           onClose={() => setConfirmDeleteOpen(false)}
           onConfirm={doDelete}
@@ -1369,13 +1371,18 @@ function ModelDetailPresentation({
                 )}
 
                 {activeTab === "costing" && (
-                  <ProductionCosting
+                  <CostingTab
                     key={`costing-${model.id}`}
-                    modelId={model.id}
-                    files={versionView.files.filter(
-                      (file) => file.file_type === "stl" || file.file_type === "gcode",
-                    )}
-                    initialFileId={inspectedGcode?.id ?? meshFile?.id ?? null}
+                    model={model}
+                    view={versionView}
+                    onOpenFile={() => setRevisionSelection(null)}
+                    initialFileId={
+                      versionView.requestedRevisionId === null &&
+                      revisionSelection === null &&
+                      meshFile?.id === requestedArtifact
+                        ? requestedArtifact
+                        : (inspectedGcode?.id ?? meshFile?.id ?? null)
+                    }
                     plateEstimate={
                       costingPlate && inspectedGcode
                         ? {
@@ -1530,11 +1537,7 @@ function ModelDetailPresentation({
                           }
                           fileFacts={(file) =>
                             meshFile?.id === file.id ? (
-                              <GeometryFacts
-                                modelId={model.id}
-                                sourceFile={file}
-                                measurement={geometryMeasurement}
-                              />
+                              <GeometryFacts modelId={model.id} sourceFile={file} />
                             ) : null
                           }
                           sourcePlateCount={
@@ -1554,6 +1557,11 @@ function ModelDetailPresentation({
                           trashedSourceFiles={model.trashed_source_files ?? []}
                           canEdit={canEditModel}
                           onModel={setModel}
+                          onReplaceFile={
+                            versionView.canChange && versionView.selected
+                              ? versionView.requestNewVersion
+                              : undefined
+                          }
                         />
                         <RelatedProfiles
                           modelId={model.id}

@@ -21,7 +21,7 @@ from tests.containers import fresh_postgres_database
 from tests.factories.migration_rows import seed_schema_row
 
 REVISION = "e0f3b2430790"
-PREVIOUS = "4f9503ec83d7"
+PREVIOUS = "b47bfdafccb6"
 KEPT = (
     "storage_connections",
     "jobs",
