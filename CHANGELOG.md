@@ -10,6 +10,7 @@
 - **Match renamed parts.** Choose which part to compare when two design versions use different names. [Compare versions](docs/design-versions.md#compare-versions)
 - **Filter documents.** Find a guide by its name or by the words inside it, in the folder you have open.
 - **Unmarked revisions.** The Library counts and filters Models whose current Revision has no mark yet, apart from **Needs test**.
+- **MCP for print farms.** Copy a setup message for Meta Muse on WhatsApp. Give an assistant read-only access, check what needs attention, schedule checks for failed prints, and see which filament is running low. With separate permissions it can inspect a camera image, save a public URL to Pending Imports or schedule a batch after you review the plan. [Connect an assistant](docs/mcp.md#monitor-with-dots-or-grok-bot)
 
 - **Shared guides.** Open a Collection’s instructions from each Model’s Documentation tab. Choose which guides also appear on Models in subcollections. [Collection documents](docs/vault-maintenance-and-capture.md#collection-documents-on-model-pages)
 

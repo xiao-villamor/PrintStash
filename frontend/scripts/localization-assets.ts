@@ -82,9 +82,9 @@ export function createLocalizationAssets(): Map<string, string> {
 
 /** Ship a literal English label once when its message is already its key. */
 export function englishCatalogModule(): string {
-  const entries = Object.entries(localeDefinitions.en.messages).map(([key, message]) =>
-    key === message ? key : [key, message],
-  );
+  const entries = Object.entries(localeDefinitions.en.messages)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, message]) => (key === message ? key : [key, message]));
   return `export default Object.fromEntries(${JSON.stringify(entries)}.map(entry =>
     typeof entry === "string" ? [entry, entry] : entry
   ));`;

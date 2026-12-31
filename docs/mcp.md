@@ -74,6 +74,90 @@ Paste your MCP URL and choose OAuth authentication. Your workspace must allow
 custom MCP servers. ChatGPT needs a server it can reach or a Secure MCP Tunnel
 on a supported workspace. [OpenAI setup guide](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
+### Meta Muse on WhatsApp
+
+Try this if your Muse account can add a remote MCP connector. Meta documents
+[custom connectors](https://www.meta.com/en-gb/help/superintelligence/1687253048996149/)
+and [scheduled tasks](https://www.meta.com/help/superintelligence/1484325780075655/).
+The PrintStash connection, sending images and scheduled delivery in WhatsApp
+have not been verified with Muse.
+
+1. In **Settings → API & assistants → AI assistants**, find **Meta Muse**.
+   Choose **Copy setup message**. This option needs a named HTTPS address
+   accessible to Muse. PrintStash cannot check reachability from Meta.
+2. Review the message and paste it into your own Muse chat on WhatsApp.
+   It contains your server address and requests library and printer reads.
+   PrintStash only copies text. You choose whether to send it.
+3. Check the browser address before signing in to PrintStash. Check the
+   requested permissions and grant only the reads you need. If Muse cannot
+   open OAuth or asks you to paste a password, token or API key, stop.
+4. Compare the returned fleet status with your printers. Once that works,
+   try a [completion check](#schedule-print-alerts). Verify that Muse lists
+   the scheduled task and delivers a message after your next print.
+
+The setup message excludes cameras. To request a photo, authorize
+`printstash:printers:camera` separately along with the read scopes and
+use a trusted client that can display MCP images.
+
+### Monitor with Dots or Grok Bot
+
+Both assistants need to reach your vault over HTTPS. Keep a private vault on
+its network unless you have a suitable secure connection.
+
+- **Dots** — Connect PrintStash in ChatGPT using the steps above. Check that the
+  plugin is available to your dot in the same workspace. Ask it to run a
+  [recurring check](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot).
+- **Grok Bot** — In the desktop app, open **Connect apps → Add a custom connector**,
+  choose **Remote HTTPS**, paste the PrintStash server address and sign in.
+  Use a [scheduled routine](https://docs.grok.com/grok-bot/routine-triggers).
+  [Grok Bot supports OAuth and tools](https://docs.grok.com/grok-bot/mcp).
+  Give it the instructions directly in chat.
+
+For monitoring, request `printstash:read` and `printstash:printers:read`. If
+the client asks for more, select **Allow read-only access**. This keeps only
+the requested library and printer reads. It includes downloads of visible
+files. It excludes camera frames, writes, queue changes, control and
+administration. If printer reads are missing on the consent page, reconnect
+with a client that requests them. A read-only connection only lists its
+read tools. Every call still checks permissions.
+
+Try “What is printing now, when will it finish, and which printers need me?”
+The fleet overview shows up to six items per list. Ask for the queue or all
+printers for a complete list.
+
+#### Schedule print alerts
+
+For a completion message, try this in Dot or Grok Bot.
+
+> Every ten minutes, use list_print_alerts to check PrintStash since the last
+> successful check. Start with the past ten minutes and read every page.
+> Tell me once for each new completed Job, with the printer name, Job ID and
+> finish time. If the outcome is unknown, ask me to check the printer.
+> Leave the printer and queue alone.
+
+With the separate camera grant and an image-capable client, you can then ask
+“Show me a photo of that printer now.” The snapshot shows the bed when the
+assistant requests it. It may have changed since the print finished.
+
+For failures only, try this version.
+
+> Check PrintStash every ten minutes. Start with the last ten minutes. Use
+> list_print_alerts and read every page. Tell me only about new failures and
+> unknown outcomes. For unknown outcomes ask me to check the printer. Include
+> the printer name and Job ID. Never retry a print or operate a printer.
+
+The assistant runs the schedule. Confirm it appears in the client's scheduled
+tasks or routines. Delivery depends on that schedule and an active connection.
+For immediate messages independent of an assistant, use [Notifications](notifications.md).
+These checks use tools and do not subscribe to MCP Events.
+
+For other clients, pass an offset-aware `after` timestamp. The first page
+includes prints ending at that instant. Pass the last row's `finished_at` and
+`job_id` as `after` and `after_job_id` while `has_more` is true. Save the last
+processed pair between runs. To catch late reports, overlap checks and skip
+already seen pairs. The feed reads current history. Deleted Jobs and Jobs on
+printers you can no longer see are absent.
+
 ### Enable MCP on your server
 
 Assistants need PrintStash on an HTTPS address. Once you have one, an
@@ -147,6 +231,17 @@ If someone edits a Model after the preview, the batch reports the conflict.
 Dimension search uses the mesh's outer dimensions. Check hole diameters and
 clearance in the CAD file or design notes.
 
+## Import a URL
+
+Ask “Save this MakerWorld page to Pending Imports for review.” With
+`printstash:upload`, `import_model_url` records a public link in your account.
+Use `get_import_status` with the returned ID. By default you choose files in
+PrintStash. To request import when ready, supply `on_ready="import"` and
+`collection_id` from `search_collections`. The usual duplicate, destination
+and file checks may still require review. Check completion before using a Model.
+For downloads requiring browser access, use the [extension](vault-maintenance-and-capture.md).
+Never send cookies, credentials or private download links in chat.
+
 ## Manage printers and compare print costs
 
 | Ask your assistant | What PrintStash can do |
@@ -182,6 +277,23 @@ data leaves a revision out of the ranking. Multi-plate projects need a separate
 plate selection. Use the vault currency in your slicer’s filament prices.
 Confirm the printer profile and bed clearance, then compare the number of
 pieces per run before choosing a revision.
+
+### Check stock, inspect a print or plan a batch
+
+| Ask your assistant | How it works |
+| --- | --- |
+| “Which loaded spools are at or below 15%?” | `get_loaded_filament` uses printer read access. Unknown amounts stay separate. |
+| “What should I reorder if I want 500 g of each filament?” | `get_filament_inventory` groups active Spoolman spools, including spares. Pass `reorder_below_g=500`. It needs the administrator grant. Queued work has not been subtracted. |
+| “Check the side camera for lifting corners.” | `list_printer_cameras` and `get_camera_snapshot` require `printstash:printers:camera` and permission to view that printer's cameras. The assistant receives a private still image and its capture time. Use an image-capable client you trust. A single frame can miss a failure. |
+| “Plan 20 clips on the Voron starting tonight at 10. Show me before queuing.” | `plan_print_batch` checks a sliced file without adding Jobs. Review the start with UTC offset, time, filament, blockers and bed clearing. Quantity counts runs, so a plate of four clips needs five runs. |
+
+A batch preview needs printer read access and permission to print the file on
+the target. The printer can become busy after a preview. An estimate does not
+reserve it. After you confirm, `queue_print_batch` needs the queue grant and a
+new request UUID. Reuse that UUID with identical arguments if the reply is
+lost. Without a scheduled start, dispatch can begin immediately. Only an
+administrator can let the fleet choose the printers. To reserve a specific
+spool for a batch, use PrintStash directly.
 
 ## Build dashboards
 

@@ -16,13 +16,12 @@ export function useMcpConnection(userId: number, enabled = true) {
   });
 }
 
-export function claudeConnectorUrl(configuredUrl: string | null) {
-  if (!configuredUrl) return null;
+export function isCloudMcpAddress(configuredUrl: string) {
   let endpoint: URL;
   try {
     endpoint = new URL(configuredUrl);
   } catch (error) {
-    if (error instanceof TypeError) return null;
+    if (error instanceof TypeError) return false;
     throw error;
   }
   if (
@@ -33,7 +32,7 @@ export function claudeConnectorUrl(configuredUrl: string | null) {
     endpoint.pathname !== "/mcp" ||
     endpoint.href !== `${endpoint.origin}/mcp`
   )
-    return null;
+    return false;
 
   // Claude connects from the cloud. Exclude IP literals and local names;
   // the browser cannot determine whether a DNS name is reachable by Claude.
@@ -46,8 +45,13 @@ export function claudeConnectorUrl(configuredUrl: string | null) {
     ["localhost", "local", "internal", "lan", "test", "invalid"].includes(tld) ||
     host.endsWith(".home.arpa")
   )
-    return null;
+    return false;
 
+  return true;
+}
+
+export function claudeConnectorUrl(configuredUrl: string | null) {
+  if (!configuredUrl || !isCloudMcpAddress(configuredUrl)) return null;
   const claude = new URL("https://claude.ai/customize/connectors");
   claude.search = new URLSearchParams({
     modal: "add-custom-connector",

@@ -3025,6 +3025,296 @@
         "title": "BatchCreate",
         "type": "object"
       },
+      "BatchPreviewPrinter": {
+        "properties": {
+          "bed_release_between_copies": {
+            "description": "A person must clear the bed before each following copy starts.",
+            "title": "Bed Release Between Copies",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PrinterStatus"
+          },
+          "waiting_jobs": {
+            "description": "Jobs already queued or running on this printer.",
+            "title": "Waiting Jobs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "waiting_jobs",
+          "bed_release_between_copies"
+        ],
+        "title": "BatchPreviewPrinter",
+        "type": "object"
+      },
+      "BatchPreviewRead": {
+        "properties": {
+          "all_copies_finish_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "If one printer runs every copy back to back from start_at. Null when a time is unknown, the printer is not fixed, or a person must clear the bed between copies.",
+            "title": "All Copies Finish At"
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the first copy could not start at this moment.",
+            "title": "Blocked Reason"
+          },
+          "copy_filament_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copy Filament G"
+          },
+          "copy_time_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slicer's estimate for one copy; null when unknown.",
+            "title": "Copy Time S"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "first_copy_finishes_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "If the first copy starts at start_at; null when either is unknown.",
+            "title": "First Copy Finishes At"
+          },
+          "latest_start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Start At"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
+          "printer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchPreviewPrinter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null with automatic routing, which may spread the copies."
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "start_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The earliest start; null for as soon as possible.",
+            "title": "Start At"
+          },
+          "total_filament_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Filament G"
+          },
+          "total_print_time_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Copies multiplied by the estimate, without time between them.",
+            "title": "Total Print Time S"
+          }
+        },
+        "required": [
+          "file_id",
+          "plate_index",
+          "quantity",
+          "printer",
+          "blocked_reason",
+          "start_at",
+          "latest_start_at",
+          "copy_time_s",
+          "total_print_time_s",
+          "copy_filament_g",
+          "total_filament_g",
+          "first_copy_finishes_at",
+          "all_copies_finish_at"
+        ],
+        "title": "BatchPreviewRead",
+        "type": "object"
+      },
+      "BatchPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "feed_assignment": {
+            "items": {
+              "$ref": "#/components/schemas/FeedSelection"
+            },
+            "maxItems": 256,
+            "title": "Feed Assignment",
+            "type": "array"
+          },
+          "file_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "File Id",
+            "type": "integer"
+          },
+          "plate_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plate Index"
+          },
+          "printer_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Id"
+          },
+          "quantity": {
+            "description": "Runs of the file or plate, not parts.",
+            "exclusiveMinimum": 0.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "start": {
+            "default": {
+              "mode": "asap"
+            },
+            "description": "Start as soon as possible, at a time, or when the printer's electricity tariff is cheapest before a latest start.",
+            "discriminator": {
+              "mapping": {
+                "asap": "#/components/schemas/StartAsap",
+                "at_time": "#/components/schemas/StartAtTime",
+                "cheapest": "#/components/schemas/StartWhenCheapest"
+              },
+              "propertyName": "mode"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StartAsap"
+              },
+              {
+                "$ref": "#/components/schemas/StartAtTime"
+              },
+              {
+                "$ref": "#/components/schemas/StartWhenCheapest"
+              }
+            ],
+            "title": "Start"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/RoutingStrategy",
+            "default": "least_busy"
+          },
+          "target_group": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Group"
+          }
+        },
+        "required": [
+          "file_id",
+          "quantity"
+        ],
+        "title": "BatchPreviewRequest",
+        "type": "object"
+      },
       "BatchRouting": {
         "additionalProperties": false,
         "properties": {
@@ -32481,6 +32771,71 @@
           "expected"
         ],
         "title": "PricingTemplateUpdate",
+        "type": "object"
+      },
+      "PrintAlert": {
+        "properties": {
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "integer"
+          },
+          "outcome_unknown": {
+            "title": "Outcome Unknown",
+            "type": "boolean"
+          },
+          "printer_id": {
+            "title": "Printer Id",
+            "type": "integer"
+          },
+          "printer_name": {
+            "title": "Printer Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "completed",
+              "cancelled",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "printer_id",
+          "printer_name",
+          "finished_at",
+          "state",
+          "outcome_unknown"
+        ],
+        "title": "PrintAlert",
+        "type": "object"
+      },
+      "PrintAlertPage": {
+        "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/PrintAlert"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "alerts",
+          "has_more"
+        ],
+        "title": "PrintAlertPage",
         "type": "object"
       },
       "PrintArtifactFormat": {
@@ -66542,6 +66897,62 @@
         ]
       }
     },
+    "/api/v1/fleet/batches/preview": {
+      "post": {
+        "operationId": "preview_batch_api_v1_fleet_batches_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchPreviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchConflict"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Preview a batch's start, print time and printer without queueing it",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
     "/api/v1/fleet/cheapest-start": {
       "get": {
         "operationId": "get_cheapest_start_api_v1_fleet_cheapest_start_get",
@@ -67074,6 +67485,78 @@
           }
         ],
         "summary": "Get Fleet Overview",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
+    "/api/v1/fleet/print-alerts": {
+      "get": {
+        "operationId": "print_alerts_api_v1_fleet_print_alerts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_job_id",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "After Job Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintAlertPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Print Alerts",
         "tags": [
           "fleet"
         ]
