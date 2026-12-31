@@ -1,5 +1,11 @@
 export type { EditingBase } from "./editing";
-export type { DocumentKind, DocumentListItem, DocumentRead } from "./documents";
+export type {
+  DocumentKind,
+  DocumentListItem,
+  DocumentRead,
+  DocumentVisibility,
+  SharedDocument,
+} from "./documents";
 export type {
   MultipartModelReference,
   MultipartModelListItem,

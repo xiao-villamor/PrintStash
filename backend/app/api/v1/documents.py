@@ -46,6 +46,7 @@ from app.db.models import (
     CollectionRole,
     Document,
     DocumentKind,
+    DocumentVisibility,
     Model,
     MultipartModel,
     User,
@@ -86,6 +87,7 @@ from app.schemas.documents import (
     DocumentListItem,
     DocumentRead,
     DocumentUpdate,
+    SharedDocument,
 )
 from app.schemas.editing import EditPrecondition
 
@@ -192,7 +194,15 @@ def _list_items(
 
 def _read(session: Session, user: User, doc: Document) -> DocumentRead:
     item = _item(session, user, doc)
-    return DocumentRead(**item.model_dump(), body=doc.body)
+    return DocumentRead(
+        **item.model_dump(),
+        body=doc.body,
+        model_visibility=(
+            doc.model_visibility
+            if doc.collection_id is not None and doc.multipart_model_id is None
+            else None
+        ),
+    )
 
 
 def _require_doc(
@@ -338,6 +348,23 @@ def create_document(
     return _read(session, current_user, doc)
 
 
+@router.get("/shared", summary="List Collection Documents shared with a Model")
+def shared_documents(
+    model_id: Annotated[int, Query(gt=0)],
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    current_user: User = Depends(require_user),
+    session: Session = Depends(get_session),
+) -> list[SharedDocument]:
+    model = _live_model(session, model_id)
+    rbac.require_model_collection_role(
+        session, current_user, model.collection_id, CollectionRole.VIEW
+    )
+    return document_access.shared_documents(
+        session, current_user, model, offset=offset, limit=limit
+    )
+
+
 @router.get(
     "/trash", response_model=List[DocumentListItem], summary="List trashed documents"
 )
@@ -447,6 +474,7 @@ def upload_document(
     collection_id: Optional[int] = Form(None),
     multipart_model_id: Optional[int] = Form(None),
     model_id: Annotated[int | None, Form(gt=0)] = None,
+    model_visibility: Annotated[DocumentVisibility | None, Form()] = None,
     actor: CommandActor = Depends(require_command_writer),
 ) -> DocumentRead:
     with command_session(actor) as (session, current_user):
@@ -471,6 +499,7 @@ def upload_document(
             collection_id=collection_id,
             aggregate=aggregate,
             model=model,
+            model_visibility=model_visibility,
         )
         return _read(session, current_user, doc)
 
@@ -507,6 +536,7 @@ def update_document(
 ) -> DocumentRead:
     doc = _require_doc(session, current_user, document_id, CollectionRole.EDIT)
     claim_edit(session, current_user, doc, precondition)
+    document_access.set_visibility(doc, payload.model_visibility)
     if payload.name is not None:
         doc.name = payload.name.strip()
     if payload.body is not None:

@@ -9,16 +9,18 @@
 import { readFile } from "node:fs/promises";
 import { devices } from "@playwright/test";
 import { test, expect, authBundleFor, authedContext, type Page } from "./helpers";
-import { collapseNavigationSidebar, stlFor } from "./util";
+import { collapseNavigationSidebar, ingestModelFixture, stlFor } from "./util";
 import type { DocumentListItem, DocumentRead } from "@/types";
 
 // Collection documents (new in 0.8.0): markdown editor, collection README, and
 // the pdf.js viewer. All real — every save/upload hits the backend DB + storage.
 
 // Create a top-level collection (name == path for slug-safe names).
-async function makeCollection(page: Page, name: string): Promise<void> {
+async function makeCollection(page: Page, name: string): Promise<number> {
   const receipt = await page.request.post("/api/v1/collections", { data: { name } });
   expect(receipt.ok(), await receipt.text()).toBe(true);
+  const { id }: { id: number } = await receipt.json();
+  return id;
 }
 
 // Open Documents through the selected Collection's Library actions.
@@ -206,6 +208,50 @@ test.describe("binary collection files", () => {
 });
 
 test.describe("Model attachments", () => {
+  test("shares the original collection guide on Model pages", async ({ page }) => {
+    const col = `assembly-kit-${Date.now()}`;
+    const collectionId = await makeCollection(page, col);
+    const job = await ingestModelFixture(page, `Bracket-${col}`, "stl", { collection: col });
+    const result = await page.request.get(`/api/v1/jobs/${job.job_id}`);
+    const { model_id: modelId }: { model_id: number } = await result.json();
+    const modelUrl = `/models/${modelId}?tab=documentation`;
+    await openDocsTab(page, col);
+    await collapseNavigationSidebar(page);
+    await page.getByLabel("Upload file", { exact: true }).setInputFiles({
+      name: "Assembly instructions.pdf",
+      mimeType: "application/pdf",
+      buffer: minimalPdf(),
+    });
+    await expect(page).toHaveURL(/\/documents\/\d+$/);
+    const path = new URL(page.url()).pathname;
+    await page.goto(modelUrl);
+    await collapseNavigationSidebar(page);
+    await expect(page.getByRole("button", { name: /Drop files here/ })).toBeVisible();
+    const guide = page.getByRole("link", { name: /Assembly instructions/ });
+    await expect(guide).toHaveAttribute("href", path);
+    await expect(page.getByRole("heading", { name: `Shared from ${col}` })).toBeVisible();
+    await guide.click();
+    await expect(page.getByText("1 / 1")).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const visibility = page.getByRole("combobox", { name: "Show in" });
+    await expect(visibility).toHaveValue("direct");
+    await visibility.selectOption("collection");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(visibility).toBeHidden();
+    await page.reload();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(visibility).toHaveValue("collection");
+    const shared = page.waitForResponse((response) =>
+      response.url().includes("/documents/shared?"),
+    );
+    await page.goto(modelUrl);
+    expect((await shared).ok()).toBe(true);
+    await expect(guide).toHaveCount(0);
+    expect((await page.request.delete(`/api/v1${path}`)).ok()).toBeTruthy();
+    expect((await page.request.delete(`/api/v1/models/${modelId}`)).ok()).toBeTruthy();
+    expect((await page.request.delete(`/api/v1/collections/${collectionId}`)).ok()).toBeTruthy();
+  });
+
   test("attaches guides to one Model", async ({ page }, info) => {
     await page.setViewportSize({ width: 2560, height: 1440 });
     await page.emulateMedia({ colorScheme: "dark" });

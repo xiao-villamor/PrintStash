@@ -267,6 +267,24 @@ describe("DocumentBrowser", () => {
       expect(uploads[0]?.get("collection_id")).toBe("1");
     });
 
+    it("applies the selected visibility to the uploaded file", async () => {
+      const user = userEvent.setup();
+      const uploads: FormData[] = [];
+      renderBrowser({
+        routes: {
+          "POST /api/v1/documents": (_url, init) => {
+            if (init?.body instanceof FormData) uploads.push(init.body);
+            return json(aDocument({ id: 8, kind: "pdf", filename: "Part.pdf" }));
+          },
+        },
+      });
+      const choice = await screen.findByRole("combobox", { name: "Show upload in" });
+      expect(choice).toHaveValue("direct");
+      await user.selectOptions(choice, "subtree");
+      await user.upload(screen.getByLabelText("Upload file"), new File(["pdf"], "Part.pdf"));
+      await waitFor(() => expect(uploads[0]?.get("model_visibility")).toBe("subtree"));
+    });
+
     it("surfaces an upload the server refused", async () => {
       const user = userEvent.setup();
       const { container } = renderBrowser({

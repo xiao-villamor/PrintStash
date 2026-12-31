@@ -582,7 +582,7 @@ sends no further setup probe.
 - `slicer-profiles.spec.ts`: real G-code uploads group repeated filament/printer settings, preserve changed values, and expose source/process details at desktop and mobile widths. Consultation opens without editable fields; the explicit editor and overview fit both widths without horizontal scrolling.
 
 - `resin.spec.ts`: CTB/GOO source upload, persisted print metadata, rendered embedded preview, original-byte download.
-- `documents.spec.ts`: collection spreadsheets and binary resin attachments remain downloadable with their original filenames and bytes.
+- `documents.spec.ts`: a shared PDF opens from a Model and disappears there after a collection-only edit and reload. Collection spreadsheets and binary resin attachments remain downloadable with their original filenames and bytes.
 
 - `model-covers.spec.ts`: source selection, upload, real 3D-view capture, preservation through thumbnail regeneration, and reset to automatic.
 - `gcode-plates.spec.ts`: upload sliced 3MF exports with or without meshes, then switch between distinct plate toolpaths in the real viewer.

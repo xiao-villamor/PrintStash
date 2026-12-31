@@ -501,9 +501,8 @@ from .types import (
     DerivativeState as DerivativeState,
 )
 from .types import DispatchResolution as DispatchResolution
-from .types import (
-    DocumentKind as DocumentKind,
-)
+from .types import DocumentKind as DocumentKind
+from .types import DocumentVisibility as DocumentVisibility
 from .types import (
     ExternalLibraryArchiveMode as ExternalLibraryArchiveMode,
 )

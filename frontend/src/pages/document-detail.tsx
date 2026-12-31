@@ -12,6 +12,10 @@ import { ArrowLeft, Download, Eye, FileText, Loader2 } from "lucide-react";
 
 import { attachmentType, videoMediaType } from "@/lib/attachment-type";
 import { printMarkdown } from "@/lib/print-markdown";
+import {
+  DocumentVisibilitySelect,
+  DocumentVisibilitySummary,
+} from "@/components/document-visibility-select";
 import { MarkdownView } from "@/components/markdown-view";
 import { getAuthenticatedBlob, uploadDocumentImage } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -27,7 +31,7 @@ import { PdfPreview } from "@/components/pdf-preview";
 import { createRequestKeys } from "@/lib/request-key";
 import { getSessionVersion } from "@/lib/session-transport";
 import { ApiError, parseApiError, userMessage } from "@/lib/errors";
-import type { DocumentRead } from "@/types";
+import type { DocumentRead, DocumentVisibility } from "@/types";
 import { useLatest } from "@/lib/use-latest";
 import NotFound from "./not-found";
 
@@ -38,10 +42,19 @@ type NewDocument = Omit<DocumentRead, "edit_epoch" | "edit_version"> & {
   edit_epoch: null;
   edit_version: null;
 };
-type Draft = { docId: number; base: DocumentRead | NewDocument; name: string; body: string };
+type Draft = {
+  docId: number;
+  base: DocumentRead | NewDocument;
+  name: string;
+  body: string;
+  visibility: DocumentVisibility | null;
+};
 type SaveAttempt =
   | { kind: "conflict" }
-  | { kind: "uncertain"; submitted: { name: string; body: string } };
+  | {
+      kind: "uncertain";
+      submitted: { name: string; body?: string; model_visibility?: DocumentVisibility };
+    };
 type SaveRecovery =
   | { docId: number; kind: "access" }
   | (SaveAttempt & { docId: number; latest: "loading" | "ready" | "failed" });
@@ -106,6 +119,62 @@ function DocumentActions({
   );
 }
 
+function draftFor(doc: DocumentRead | NewDocument): Draft {
+  return {
+    docId: doc.id,
+    base: doc,
+    name: doc.name,
+    body: doc.body ?? "",
+    visibility: doc.model_visibility,
+  };
+}
+
+function DocumentSaveReview({
+  activeRecovery,
+  latest,
+  error,
+  canEdit,
+  onReview,
+  onRetry,
+}: {
+  activeRecovery: Exclude<SaveRecovery, { kind: "access" }>;
+  latest: DocumentRead | undefined;
+  error: unknown;
+  canEdit: boolean;
+  onReview: (doc: DocumentRead) => void;
+  onRetry: () => void;
+}) {
+  return (
+    <div role="alert" className="p-4 space-y-3 border-b border-border">
+      <p>
+        {uiText(
+          activeRecovery.kind === "conflict" ? "documents.conflict" : "documents.saveUncertain",
+        )}
+      </p>
+      {activeRecovery.latest === "ready" && latest && (
+        <section aria-label={uiText("documents.latestVersion")}>
+          <h2 className="font-semibold">{uiText("documents.latestVersion")}</h2>
+          <p>{latest.name}</p>
+          {latest.model_visibility && <DocumentVisibilitySummary value={latest.model_visibility} />}
+          <pre className="whitespace-pre-wrap text-sm max-h-48 overflow-auto">{latest.body}</pre>
+          <Button variant="outline" disabled={!canEdit} onClick={() => onReview(latest)}>
+            {uiText("documents.reviewLatest")}
+          </Button>
+        </section>
+      )}
+      {activeRecovery.latest === "loading" && <p aria-busy="true">{uiText("Loading…")}</p>}
+      {activeRecovery.latest === "failed" && (
+        <div>
+          <p>{userMessage(error)}</p>
+          <Button variant="outline" onClick={onRetry}>
+            {uiText("Retry")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function DocumentDetailPage({
   pdfViewer: PdfViewer = PdfPreview,
   embedded,
@@ -140,6 +209,7 @@ export default function DocumentDetailPage({
       collection_id: collectionId,
       multipart_model_id: null,
       model_id: attachmentModelId,
+      model_visibility: collectionId !== null && attachmentModelId === null ? "direct" : null,
       filename: null,
       effective_role: "edit",
       updated_at: "",
@@ -179,6 +249,7 @@ export default function DocumentDetailPage({
   const liveDraft = draft?.docId === docKey ? draft : null;
   const draftName = liveDraft?.name ?? doc?.name ?? "";
   const draftBody = liveDraft?.body ?? doc?.body ?? "";
+  const visibility = liveDraft ? liveDraft.visibility : doc?.model_visibility;
   const livePreviewBody = useDeferredValue(draftBody);
   const activeBinaryPreview =
     binaryPreview && binaryPreview.documentId === doc?.id && binaryPreview.kind === doc.kind
@@ -202,18 +273,15 @@ export default function DocumentDetailPage({
         ? `/?c=${encodeURIComponent(doc.collection)}&v=docs`
         : "/?v=docs";
 
-  function setDraftName(name: string) {
+  function editFields(changes: Partial<Pick<Draft, "name" | "visibility">>) {
     if (!doc) return;
-    setDraft({ docId: docKey, base: liveDraft?.base ?? doc, name, body: draftBody });
+    setDraft({ ...(liveDraft ?? draftFor(doc)), ...changes });
   }
 
   function editDraftBody(next: (current: string) => string) {
     if (!doc) return;
     setDraft((current) => {
-      const base =
-        current?.docId === docKey
-          ? current
-          : { docId: docKey, base: doc, name: draftName, body: draftBody };
+      const base = current?.docId === docKey ? current : draftFor(doc);
       return { ...base, body: next(base.body) };
     });
   }
@@ -317,7 +385,9 @@ export default function DocumentDetailPage({
     if (
       attempt.kind === "uncertain" &&
       result.data?.name === attempt.submitted.name &&
-      result.data.body === attempt.submitted.body
+      (attempt.submitted.body === undefined || result.data.body === attempt.submitted.body) &&
+      (attempt.submitted.model_visibility === undefined ||
+        result.data.model_visibility === attempt.submitted.model_visibility)
     ) {
       setDraft(null);
       setRecovery(null);
@@ -332,7 +402,11 @@ export default function DocumentDetailPage({
     if (!doc || !canEdit || activeRecovery || uploading) return;
     const session = getSessionVersion();
     const route = id;
-    const submitted = { name: draftName.trim() || (liveDraft?.base ?? doc).name, body: draftBody };
+    const submitted = {
+      name: draftName.trim() || (liveDraft?.base ?? doc).name,
+      body: doc.kind === "markdown" ? draftBody : undefined,
+      model_visibility: visibility ?? undefined,
+    };
     setSavingKey(docKey);
     try {
       if (isNew) {
@@ -341,6 +415,7 @@ export default function DocumentDetailPage({
           collection_id: doc.model_id === null ? collectionId : null,
           model_id: doc.model_id ?? undefined,
           body: draftBody,
+          model_visibility: visibility ?? undefined,
         };
         const created = await mutations.create.mutateAsync({
           session,
@@ -450,12 +525,15 @@ export default function DocumentDetailPage({
   }
 
   const isMarkdown = doc.kind === "markdown";
-  const editing = isMarkdown && mode === "edit";
+  const editableFile = !isMarkdown && visibility != null && !embedded;
+  const editing = (isMarkdown || editableFile) && mode === "edit";
   const hasMediaPreview = doc.kind === "pdf" || isImage || videoType !== null;
   const unsaved =
     isNew ||
     (liveDraft !== null &&
-      (draftName !== liveDraft.base.name || draftBody !== (liveDraft.base.body ?? "")));
+      (draftName !== liveDraft.base.name ||
+        draftBody !== (liveDraft.base.body ?? "") ||
+        visibility !== liveDraft.base.model_visibility));
 
   const actions = !accessDenied && (
     <DocumentActions
@@ -483,43 +561,18 @@ export default function DocumentDetailPage({
         </div>
       )}
       {activeRecovery && activeRecovery.kind !== "access" && (
-        <div role="alert" className="p-4 space-y-3 border-b border-border">
-          <p>
-            {uiText(
-              activeRecovery.kind === "conflict" ? "documents.conflict" : "documents.saveUncertain",
-            )}
-          </p>
-          {activeRecovery.latest === "ready" && documentQuery.data && !accessDenied && (
-            <section aria-label={uiText("documents.latestVersion")}>
-              <h2 className="font-semibold">{uiText("documents.latestVersion")}</h2>
-              <p>{documentQuery.data.name}</p>
-              <pre className="whitespace-pre-wrap text-sm max-h-48 overflow-auto">
-                {documentQuery.data.body}
-              </pre>
-              <Button
-                variant="outline"
-                disabled={!canEdit}
-                onClick={() => {
-                  const latest = documentQuery.data;
-                  if (!latest || !liveDraft) return;
-                  setDraft({ ...liveDraft, base: latest });
-                  setRecovery(null);
-                }}
-              >
-                {uiText("documents.reviewLatest")}
-              </Button>
-            </section>
-          )}
-          {activeRecovery.latest === "loading" && <p aria-busy="true">{uiText("Loading…")}</p>}
-          {activeRecovery.latest === "failed" && (
-            <div>
-              <p>{userMessage(documentQuery.error)}</p>
-              <Button variant="outline" onClick={() => void recoverSave(activeRecovery)}>
-                {uiText("Retry")}
-              </Button>
-            </div>
-          )}
-        </div>
+        <DocumentSaveReview
+          activeRecovery={activeRecovery}
+          latest={accessDenied ? undefined : documentQuery.data}
+          error={documentQuery.error}
+          canEdit={canEdit && !!liveDraft}
+          onReview={(latest) => {
+            if (!liveDraft) return;
+            setDraft({ ...liveDraft, base: latest });
+            setRecovery(null);
+          }}
+          onRetry={() => void recoverSave(activeRecovery)}
+        />
       )}
       <div
         className={
@@ -539,14 +592,14 @@ export default function DocumentDetailPage({
               <ArrowLeft className="w-4 h-4" />
               {uiText(doc.model_id === null ? " Back" : "Back to model")}
             </Link>
-            {mode === "edit" ? (
+            {editing ? (
               <Input
                 type="text"
                 aria-label={uiText("documents.name")}
                 readOnly={accessDenied || !!activeRecovery}
                 disabled={saving}
                 value={draftName}
-                onChange={(e) => setDraftName(e.target.value)}
+                onChange={(e) => editFields({ name: e.target.value })}
                 className="min-w-40 flex-1 text-base font-semibold"
               />
             ) : (
@@ -555,6 +608,28 @@ export default function DocumentDetailPage({
               </h1>
             )}
 
+            {editing && visibility != null && (
+              <DocumentVisibilitySelect
+                label={uiText("documents.showIn")}
+                value={visibility}
+                onChange={(choice) => editFields({ visibility: choice })}
+                disabled={saving || !canEdit || !!activeRecovery}
+              />
+            )}
+            {editableFile && canEdit && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={saving || !!activeRecovery}
+                onClick={() => {
+                  if (editing) setDraft(null);
+                  else editFields({});
+                  setModeChoice({ docId: docKey, mode: editing ? "preview" : "edit" });
+                }}
+              >
+                {uiText(editing ? "Cancel" : "Edit")}
+              </Button>
+            )}
             {isMarkdown && canEdit && (
               <TabBar<ViewMode>
                 variant="framed"
@@ -564,16 +639,7 @@ export default function DocumentDetailPage({
                 ]}
                 active={mode}
                 onChange={(next) => {
-                  if (next === "edit") {
-                    setDraft(
-                      liveDraft ?? {
-                        docId: doc.id,
-                        base: doc,
-                        name: doc.name,
-                        body: doc.body ?? "",
-                      },
-                    );
-                  }
+                  if (next === "edit") editFields({});
                   setModeChoice({ docId: docKey, mode: next });
                 }}
               />

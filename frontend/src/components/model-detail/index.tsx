@@ -88,6 +88,7 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { TabBar } from "@/components/ui/tabs";
 import { AddGcodeRevisionModal } from "./add-revision-modal";
 import { SimilarityQueue } from "@/components/similarity-queue";
+import { SharedDocuments } from "@/components/model-attachments/shared-documents";
 import { ModelAttachments } from "@/components/model-attachments";
 import { FilesTab } from "./files-tab";
 import { versionName } from "./design-versions/version-format";
@@ -1573,7 +1574,16 @@ function ModelDetailPresentation({
                 )}
 
                 {activeTab === "documentation" && (
-                  <ModelAttachments key={model.id} modelId={model.id} canCreate={canEditModel} />
+                  <>
+                    <ModelAttachments key={model.id} modelId={model.id} canCreate={canEditModel} />
+                    {model.collection_id != null && (
+                      <SharedDocuments
+                        key={`${model.id}:${model.collection_id}`}
+                        modelId={model.id}
+                        collectionId={model.collection_id}
+                      />
+                    )}
+                  </>
                 )}
 
                 {activeTab === "history" && <PrintInsights modelId={model.id} />}

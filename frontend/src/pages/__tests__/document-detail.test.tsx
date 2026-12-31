@@ -2,11 +2,8 @@
  * A document: the one thing in the library that is written here rather than
  * uploaded.
  *
- * Everything about this page turns on a single distinction — a *markdown*
- * document is editable in place and a *binary* one is only downloadable — and
- * the two share a route. Offering an editor for a PDF produces a save that
- * destroys the file; offering a download for markdown hands the user a file they
- * were trying to edit.
+ * Markdown supports editing the text. A binary document supports changes to
+ * its name and visibility while keeping the original bytes intact.
  *
  * `/documents/new` is the same page again with no row behind it. The document
  * exists only in this render until the first save POSTs it, so the save has to
@@ -39,6 +36,7 @@ function aDocument(over: Partial<DocumentRead> = {}): DocumentRead {
     kind: "markdown",
     collection: "parts",
     collection_id: 1,
+    model_visibility: "direct",
     multipart_model_id: null,
     model_id: null,
     filename: null,
@@ -197,6 +195,43 @@ describe("DocumentDetailPage", () => {
   });
 
   describe("saving an edit", () => {
+    it("keeps a visibility draft when an uncertain save only matches the text", async () => {
+      const user = userEvent.setup();
+      renderDocument({
+        routes: { "PUT /api/v1/documents/3": json({ detail: "unavailable" }, 503) },
+      });
+      await user.click(await screen.findByRole("tab", { name: "Edit" }));
+      const choice = screen.getByRole("combobox", { name: "Show in" });
+      await user.selectOptions(choice, "collection");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByRole("button", { name: "Use latest version as edit base" }),
+      ).toBeVisible();
+      expect(choice).toHaveValue("collection");
+    });
+
+    it("saves the chosen scope with a new collection note", async () => {
+      const user = userEvent.setup();
+      const { requestsWithMethod } = renderDocument({
+        at: "/documents/new?c=parts&cid=1",
+        routes: {
+          "POST /api/v1/documents": json(aDocument({ id: 9, model_visibility: "subtree" })),
+        },
+      });
+      const choice = await screen.findByRole("combobox", { name: "Show in" });
+      expect(choice).toHaveValue("direct");
+      await user.selectOptions(choice, "subtree");
+      await user.type(screen.getByPlaceholderText(/Write markdown/), "# Kit");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(JSON.parse(requestsWithMethod("POST")[0]?.body ?? "{}")).toMatchObject({
+          model_visibility: "subtree",
+          body: "# Kit",
+          collection_id: 1,
+        }),
+      );
+    });
+
     it("PUTs what the user wrote", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderDocument({

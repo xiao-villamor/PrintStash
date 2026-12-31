@@ -7,6 +7,7 @@ import { useUiLocale } from "@/lib/i18n";
 import { useId, useRef, useState } from "react";
 import { FileText, FileType2, Loader2 } from "lucide-react";
 
+import { DocumentVisibilitySelect } from "@/components/document-visibility-select";
 import { DeleteDocumentModal } from "@/components/delete-document-modal";
 import { useDocuments } from "@/lib/queries/documents";
 import { Button } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import { useRouter } from "@/lib/navigation";
 import { Link } from "@/lib/link";
 import { parseApiInstant, timeAgoShort } from "@/lib/format";
 import { useDocumentUploads } from "@/lib/use-document-uploads";
-import type { DocumentKind, DocumentListItem } from "@/types";
+import type { DocumentKind, DocumentListItem, DocumentVisibility } from "@/types";
 
 function KindIcon({ kind }: { kind: DocumentKind }) {
   useUiLocale();
@@ -26,6 +27,56 @@ function KindIcon({ kind }: { kind: DocumentKind }) {
 
 function canEditItem(doc: DocumentListItem): boolean {
   return doc.effective_role === "edit" || doc.effective_role === "admin";
+}
+
+function CollectionUpload({ collectionId }: { collectionId: number | null }) {
+  const router = useRouter();
+  const uploadLabel = uiText("Upload file");
+  const [visibility, setVisibility] = useState<DocumentVisibility>("direct");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const { uploadFiles, progress } = useDocumentUploads(
+    { collectionId, modelVisibility: collectionId == null ? undefined : visibility },
+    (document) => {
+      router.push(`/documents/${document.id}`);
+      return false;
+    },
+  );
+  const busy = progress !== null;
+
+  function onFilePicked(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
+    void uploadFiles(files);
+  }
+
+  return (
+    <>
+      {collectionId != null && (
+        <DocumentVisibilitySelect
+          label={uiText("documents.showUpload")}
+          value={visibility}
+          onChange={setVisibility}
+          disabled={busy}
+        />
+      )}
+      <Button
+        variant="outline"
+        size="xs"
+        onClick={() => fileRef.current?.click()}
+        disabled={busy}
+        loading={busy}
+      >
+        {uploadLabel}
+      </Button>
+      <input
+        ref={fileRef}
+        type="file"
+        aria-label={uploadLabel}
+        onChange={onFilePicked}
+        className="hidden"
+      />
+    </>
+  );
 }
 
 export function DocumentBrowser({
@@ -40,16 +91,9 @@ export function DocumentBrowser({
   useUiLocale();
   const router = useRouter();
   const headingId = useId();
-  const uploadLabel = uiText("Upload file");
   const documents = useDocuments({ kind: "collection", path: collectionPath });
   const [deleteTarget, setDeleteTarget] = useState<DocumentListItem | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const { uploadFiles, progress } = useDocumentUploads({ collectionId }, (document) => {
-    router.push(`/documents/${document.id}`);
-    return false;
-  });
   const docs = documents.data ?? [];
-  const busy = progress !== null;
 
   function newMarkdown() {
     // No DB row until the user saves — open the editor on the "new" route.
@@ -58,12 +102,6 @@ export function DocumentBrowser({
     if (collectionPath) params.set("c", collectionPath);
     const qs = params.toString();
     router.push(`/documents/new${qs ? `?${qs}` : ""}`);
-  }
-
-  function onFilePicked(event: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.currentTarget.files ?? []);
-    event.currentTarget.value = "";
-    void uploadFiles(files);
   }
 
   return (
@@ -86,25 +124,10 @@ export function DocumentBrowser({
           </div>
           {canCreate && (
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="xs"
-                onClick={() => fileRef.current?.click()}
-                disabled={busy}
-                loading={busy}
-              >
-                {uploadLabel}
-              </Button>
+              <CollectionUpload key={collectionId ?? "root"} collectionId={collectionId} />
               <Button size="xs" onClick={newMarkdown}>
                 {uiText("New document")}
               </Button>
-              <input
-                ref={fileRef}
-                type="file"
-                aria-label={uploadLabel}
-                onChange={onFilePicked}
-                className="hidden"
-              />
             </div>
           )}
         </div>

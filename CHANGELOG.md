@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Shared guides.** Open a Collection’s instructions from each Model’s Documentation tab. Choose which guides also appear on Models in subcollections. [Collection documents](docs/vault-maintenance-and-capture.md#collection-documents-on-model-pages)
+
 - **Shared pages.** Switch between thumbnails and a list, then open a Model to see its size, files and available actions beside the 3D view. [Sharing](docs/sharing.md)
 
 - **Profile photos.** Add a photo in Settings → My profile. You and your administrators can see it. Remove it to use your initial again.

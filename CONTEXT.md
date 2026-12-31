@@ -45,6 +45,12 @@ by any number of Multipart Models and keeps its own Artifacts, preview, G-code
 Revisions and print history.
 _Avoid_: Part Option, source file option, revision
 
+**Collection Document**:
+A Document filed in one Collection independently of Models and Multipart
+Models. It can appear on that Collection’s direct Models (the default), on
+all Models in its subtree, or only in the Collection. These links preserve
+the original Document’s ownership and access rules.
+
 **Model Document**:
 A Document owned by one Model for supporting material such as a PDF, image or
 video. It inherits the Model's current Collection access, is hidden while
