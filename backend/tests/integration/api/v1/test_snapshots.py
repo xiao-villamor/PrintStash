@@ -277,6 +277,35 @@ def _prepared_export() -> str:
 
 
 class TestPreparedExports:
+    @pytest.mark.parametrize("export_id", ["0", "0" * 32], ids=["invalid", "unknown"])
+    @pytest.mark.parametrize("prepared", [False, True], ids=["empty", "another-export"])
+    def test_missing_download_leaves_the_backup_directory_untouched(
+        self,
+        client: TestClient,
+        admin: dict[str, str],
+        backup_env: BackupEnv,
+        export_id: str,
+        prepared: bool,
+    ) -> None:
+        if prepared:
+            _prepared_export()
+        before = set(backup_env.backup_dir.rglob("*"))
+
+        response = client.get(f"{ROOT}/exports/{export_id}/download", headers=admin)
+
+        assert response.status_code == 404, response.text
+        assert set(backup_env.backup_dir.rglob("*")) == before
+
+    def test_refuses_a_redirected_export_directory(
+        self, client: TestClient, admin: dict[str, str], backup_env: BackupEnv
+    ) -> None:
+        (backup_env.backup_dir / ".rustic-exports").symlink_to(backup_env.root)
+
+        response = client.get(f"{ROOT}/exports/{'0' * 32}/download", headers=admin)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "rustic_export_location_unsafe"
+
     def test_refuses_a_visitor(self, client: TestClient, admin: dict[str, str]) -> None:
         _prepared_export()
 

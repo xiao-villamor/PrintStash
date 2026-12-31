@@ -38,7 +38,6 @@ DOWNLOAD_LEASE = timedelta(hours=6)
 _NAMESPACE = ".rustic-exports"
 _ARCHIVE = "archive.tar.gz"
 _RECEIPT = "receipt.json"
-_LOCK = ".lock"
 _SOURCE_PREFIX = "rustic-export:"
 _EXPORT_ID = re.compile(r"[0-9a-f]{32}")
 
@@ -169,6 +168,8 @@ def offered() -> list[OfferedExport]:
 
 def lease_download(export_id: str) -> RecoveryExport:
     """Keep an export readable for as long as one download may take."""
+    if not (settings.backup_dir / _NAMESPACE).is_dir():
+        raise RusticError("rustic_export_not_found")
     with _locked():
         export = load(export_id)
         now = utcnow()
@@ -315,7 +316,11 @@ def _export_ids() -> list[str]:
 @contextmanager
 def _locked() -> Generator[None]:
     """Order receipt changes across processes; the lock dies with its holder."""
-    fd = os.open(_namespace() / _LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    root = settings.backup_dir / _NAMESPACE
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except NotADirectoryError as exc:
+        raise RusticError("rustic_export_location_unsafe") from exc
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield

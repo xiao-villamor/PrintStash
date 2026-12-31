@@ -82,6 +82,7 @@ export function renderSettings(options: RenderAppOptions = {}, ui = <SettingsPan
       "GET /api/v1/backups/sources": json([]),
       "GET /api/v1/backups/unowned-local": json([]),
       "GET /api/v1/backups/unowned-remote": json([]),
+      "GET /api/v1/snapshots/exports": json([]),
       "GET /api/v1/snapshots": json({
         available: true,
         reason: null,

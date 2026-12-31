@@ -117,7 +117,7 @@ export function finished(job_id: string, job: Partial<JobStatus> = {}): RouteTab
 export async function openSnapshots(routes: RouteTable = {}): Promise<RenderAppResult> {
   const app = renderSettings({
     at: "/settings?section=backup",
-    routes: { ...prepared(), ...routes },
+    routes,
   });
   await screen.findByText(words.title, {}, { timeout: 4_000 });
   return app;
