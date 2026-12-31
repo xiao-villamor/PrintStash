@@ -14,7 +14,7 @@ def program(tmp_path: Path, monkeypatch, orca):
 
     def install(seconds: float = 0) -> Path:
         script = tmp_path / "orca-slicer"
-        script.write_text(f'#!/bin/sh\necho "$1" > "{opened}"\nexec sleep {seconds}\n')
+        script.write_text(f'#!/bin/sh\necho "$@" > "{opened}"\nexec sleep {seconds}\n')
         script.chmod(0o755)
         monkeypatch.setattr(orca.plugin.launch, "own_program", lambda: str(script))
         return opened
@@ -31,7 +31,7 @@ class TestOpenInOrca:
             Path("/a/bracket.stl"), lambda: told.append(True)
         )
 
-        assert opened.read_text() == "/a/bracket.stl\n"
+        assert opened.read_text() == "/a/bracket.stl -- --single-instance\n"
         assert told == []
 
     def test_notices_a_second_window(self, orca, program, monkeypatch):

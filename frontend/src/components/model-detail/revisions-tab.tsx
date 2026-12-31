@@ -86,6 +86,27 @@ function MenuItem({
   );
 }
 
+function DownloadItems({ file, onSelect }: { file: FileRead; onSelect: () => void }) {
+  const download = (path: string, filename?: string) => {
+    onSelect();
+    void downloadAuthenticatedFile(path, filename).catch((error) => toast.error(error));
+  };
+  return (
+    <>
+      <MenuItem
+        onSelect={() => download(`/api/v1/files/${file.id}/download`, file.original_filename)}
+      >
+        {uiText("Download G-code")}
+      </MenuItem>
+      {file.project && (
+        <MenuItem onSelect={() => download(`/api/v1/files/${file.id}/project`)}>
+          {uiText("revision.downloadProject")}
+        </MenuItem>
+      )}
+    </>
+  );
+}
+
 /** One revision in the list: identity, status and the facts that choose between revisions. */
 function RevisionListRow({
   modelId,
@@ -688,29 +709,7 @@ export function RevisionsTab({
                             }
                             contentClassName="w-52 border border-border bg-popover p-1 shadow-lg"
                           >
-                            <MenuItem
-                              onSelect={() => {
-                                setActionsFileId(null);
-                                void downloadAuthenticatedFile(
-                                  `/api/v1/files/${f.id}/download`,
-                                  f.original_filename,
-                                ).catch((error) => toast.error(error));
-                              }}
-                            >
-                              {uiText("Download G-code")}
-                            </MenuItem>
-                            {f.project && (
-                              <MenuItem
-                                onSelect={() => {
-                                  setActionsFileId(null);
-                                  void downloadAuthenticatedFile(
-                                    `/api/v1/files/${f.id}/project`,
-                                  ).catch((error) => toast.error(error));
-                                }}
-                              >
-                                {uiText("revision.downloadProject")}
-                              </MenuItem>
-                            )}
+                            <DownloadItems file={f} onSelect={() => setActionsFileId(null)} />
                             {onLogPrint && (
                               <MenuItem
                                 onSelect={() => {

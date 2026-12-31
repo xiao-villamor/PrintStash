@@ -430,7 +430,7 @@ describe("exports", () => {
     expect(screen.getByText("Not a G-code file")).toBeVisible();
   });
 
-  it("shows the label and the project it was saved with", () => {
+  it("shows the label beside the project it was saved with", () => {
     openTab({ ...CONNECTED, exports: [{ ...EXPORT, label: "Strong", project: "saved" }] });
 
     expect(screen.getByText(/^Strong · .* · 1 MB · with project$/)).toBeVisible();

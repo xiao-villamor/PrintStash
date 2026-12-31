@@ -1,9 +1,3 @@
-/*
- * Opens a page of the OrcaSlicer plugin as its web view does.
- *
- * The pages are single files without a framework or a build, so nothing else compiles
- * or renders them. Their only link to the plugin is `window.orca`, stood in for here.
- */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runInThisContext } from "node:vm";

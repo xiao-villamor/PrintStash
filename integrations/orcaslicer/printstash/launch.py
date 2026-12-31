@@ -54,13 +54,14 @@ def open_in_orca(file: Path, second_window: Callable[[], object]) -> None:
     """Open a file as a double click on it would.
 
     Plugins cannot add a part themselves. Orca started again with a file hands it to
-    the window that is open, unless the user lets several windows run.
+    the window that is open. ``--single-instance`` asks for that whatever the user's
+    preference; Orca only accepts it after ``--``.
     """
     program = own_program()
     command = (
         ("open", "-a", program, str(file))
         if sys.platform == "darwin"
-        else (program, str(file))
+        else (program, str(file), "--", "--single-instance")
     )
     started = subprocess.Popen(command, start_new_session=True)
 

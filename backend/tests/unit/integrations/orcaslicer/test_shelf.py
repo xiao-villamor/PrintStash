@@ -94,7 +94,7 @@ class TestNames:
             pytest.param("Cube", "", ("Cube",), id="made-in-orca"),
         ],
     )
-    def test_gives_the_file_and_the_part(self, module, name, path, names):
+    def test_gives_the_file_before_the_part(self, module, name, path, names):
         assert module.Part(name, path).names == names
 
 

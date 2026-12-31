@@ -21,7 +21,7 @@
 - **Bambu timelapses.** Save a recording from the memory card with a completed print and download it later from history. [Printer guide](docs/provider-support.md#light-speed-start-options-and-memory-card)
 
 - **Send from your slicer.** The Upload button of OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer and Cura sends G-code to PrintStash. A printer's own address also queues the print, with a key that can only read, upload and print. [Connect a slicer](docs/slicers.md)
-- **OrcaSlicer plugin.** A PrintStash tab in OrcaSlicer 2.5.1 or later. Connect once and every G-code you export is saved on the Model it was sliced from. If PrintStash is off, exports wait and are sent later. Tried on Linux only. [Install the plugin](docs/orcaslicer.md)
+- **OrcaSlicer plugin.** A PrintStash tab in OrcaSlicer 2.5.1 or later. Add Models from your library to the plate, and see beside it which settings printed them well before. Every G-code you export is saved on its Model with its 3MF project, a label and notes. If PrintStash is off, exports wait and are sent later. Tried on Linux only. [Install the plugin](docs/orcaslicer.md)
 - **Ready to print.** See the Models a free printer can start now with its loaded filament, in the Library, on Home and through assistants. [Ready to print](docs/ready-to-print.md)
 - **Scheduled start.** Queue a print for a set time, or for when electricity is cheapest before a time you choose. The printer is kept free for it. [Choose when a print starts](docs/scheduled-start.md)
 - **Finish photo.** PrintStash keeps a camera photo when a print ends, can send it with the notification, and asks whether the print came out well. [Finish photos](docs/cameras.md#photo-when-a-print-ends)

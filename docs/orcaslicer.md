@@ -1,7 +1,8 @@
 # OrcaSlicer
 
-The PrintStash plugin adds a tab to OrcaSlicer. Connect once, and every G-code you
-export is saved in your library, on the Model it was sliced from.
+The PrintStash plugin puts your library inside OrcaSlicer. Add a Model to the plate,
+see which settings printed it well before, and every G-code you export is saved on that
+Model, with its project.
 
 It needs OrcaSlicer 2.5.1 or later and was tried on 2.5.5 for Linux. For older
 versions, or to send prints to a printer's queue, use
@@ -24,6 +25,40 @@ key** and paste a key with **Read and upload** access.
 To update, install the new file over the old one and activate it again. The connection
 stays; OrcaSlicer asks for its permissions again.
 
+## Add a Model from the library
+
+The tab shows your newest Models. Search for another one and press **Add to plate**.
+If its current design has several files, choose one. OrcaSlicer opens STL, 3MF, OBJ and
+STEP files. It places each part in the middle of the plate: press **Arrange** when you add
+several.
+
+The plugin remembers which library file each part is. Its G-code returns to that Model,
+also when another Model has a file with the same name. A plate with parts of several
+Models is saved as its own Model.
+
+OrcaSlicer asks for permission each time a plugin opens a new file. To stop the
+questions, turn on **Full access** for PrintStash in **File → Plugins**. That option
+removes every limit OrcaSlicer puts on the plugin, not only this one.
+
+## See what worked before
+
+A panel opens beside the plate with the first part. For each Model on the plate it shows
+the most useful Revision: the recommended one first, then the ones that printed well.
+You see its settings, its notes and how many prints went well or failed. Choose another
+Revision in the list to compare. Only administrators see the print counts, as in
+PrintStash.
+
+Parts you load from your own folders are found by their file name.
+
+Close the panel to keep it closed. **History beside the plate** in the tab opens it
+again.
+
+## Label and notes
+
+Write a **Label** and **Notes** at the bottom of the panel. They go with the next G-code
+you save, and the fields empty themselves. A new Revision is always **Needs test**. Mark
+it as known good or failed in PrintStash once it is printed.
+
 ## What it saves
 
 - **Exports.** Each exported G-code appears in the tab and is uploaded at once. If
@@ -32,9 +67,15 @@ stays; OrcaSlicer asks for its permissions again.
 - **Bambu Lab printers.** OrcaSlicer does not tell plugins when a plate is exported, so
   each slice appears as **Sliced, not saved**. Press **Save** to keep it. Printing or
   sending saves it by itself when only one slice is waiting. Not tried with a printer.
-- **Which Model.** A plate with one source file goes to the Model that holds a file with
-  that name. See [where the file goes](slicers.md#where-the-file-goes). Everything else
-  goes to the **Collection** you choose in the tab.
+- **The project.** The 3MF goes with the G-code: layout, supports, paint and settings.
+  **Open project** in the panel brings it back, and the Revision's menu in PrintStash
+  downloads it. OrcaSlicer pauses for a moment while it writes the copy, a few seconds
+  for detailed models. Turn **Save the project too** off to skip it. A Bambu Lab slice
+  that you save with **Save** has no project, because the plate may have changed since.
+- **Which Model.** Parts from the library go to their Model. Otherwise, a plate with one
+  source file goes to the Model that holds a file with that name. See
+  [where the file goes](slicers.md#where-the-file-goes). Everything else goes to the
+  **Collection** you choose in the tab.
 
 Turn **Save exports** off to stop without disconnecting.
 
@@ -42,7 +83,9 @@ Turn **Save exports** off to stop without disconnecting.
 
 - The plugin adds its step to the process preset in use, so OrcaSlicer marks the preset
   as modified. If it asks when you change presets, any answer works: the plugin adds
-  the step again.
+  the step again. It also asks when you open a project; either answer works.
+- Files from the library are kept in OrcaSlicer's plugin folder and deleted a month after
+  you last used them.
 - On Linux, **View** opens your browser, and OrcaSlicer asks once for each Model. On
   Windows and macOS it opens a window inside OrcaSlicer. The plugin was not tried on
   those two yet.
@@ -52,6 +95,8 @@ Turn **Save exports** off to stop without disconnecting.
 | Message | What to do |
 | --- | --- |
 | OrcaSlicer needs your permission to reach PrintStash. | Press **Connect** or **Try again** and allow it. |
+| OrcaSlicer needs your permission to open the file. | Press the button again and allow it. |
+| It is no longer in PrintStash. | The Model or the file was deleted. |
 | PrintStash no longer accepts this key. | The key was revoked or expired. Disconnect and connect again. |
 | The certificate of this address is not trusted by this computer. | Use an address with a trusted certificate, or `http://` inside your network. |
 | Update PrintStash. | The server is older than the plugin needs. |

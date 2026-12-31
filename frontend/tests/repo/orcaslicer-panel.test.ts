@@ -156,7 +156,7 @@ describe("plate", () => {
     expect(screen.getByText("lid.stl")).toBeVisible();
   });
 
-  it("goes from the models of the plate to one and back", async () => {
+  it("returns from one model to the models of the plate", async () => {
     openPanel(MODEL, HOOK);
 
     await userEvent.click(screen.getByRole("button", { name: /Desk hook/ }));
