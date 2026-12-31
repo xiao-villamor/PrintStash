@@ -47,7 +47,7 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-
 .files button { width: 100%; height: auto; min-height: 32px; padding: 5px 10px; border: 0; display: flex; justify-content: space-between; gap: 10px; font-weight: 400; text-align: left; white-space: normal; background: transparent; }
 .files span:first-child { overflow-wrap: anywhere; }
 .files .quiet { flex: none; }
-.tip { padding: 10px 12px; display: grid; gap: 8px; justify-items: start; }
+#tip { flex: none; padding: 10px 14px 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; justify-items: start; }
 .more { padding: 8px 0; flex-wrap: wrap; }
 #note { flex: none; padding: 12px 14px 14px; border-top: 1px solid var(--line); display: grid; gap: 8px; background: var(--card); }
 #note input { height: 32px; padding: 0 10px; }
@@ -58,6 +58,10 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-
 <body>
 <div id="search"><input id="find" type="search" autocomplete="off" spellcheck="false"></div>
 <main id="plate"></main>
+<div id="tip" hidden>
+  <p class="quiet" data-text="library.permission"></p>
+  <button type="button" id="dismiss" data-text="library.dismiss"></button>
+</div>
 <form id="note" hidden>
   <div><h2 data-text="note.title"></h2><p class="quiet" data-text="note.hint"></p></div>
   <input id="label" maxlength="128" autocomplete="off">
@@ -201,6 +205,7 @@ function searchAgain() {
   show();
 }
 $("find").oninput = searchAgain;
+$("dismiss").addEventListener("click", () => { tip = false; show(); send("tip"); });
 document.addEventListener("keydown", (event) => {
   const rows = [...document.querySelectorAll(".found button")];
   const at = rows.indexOf(document.activeElement);
@@ -277,13 +282,9 @@ function unmatched() {
 }
 function show() {
   const parts = content();
-  if (tip && asked) {
-    const hint = element("div", "card tip");
-    hint.append(element("p", "quiet", say("library.permission")), button(say("library.dismiss"), "", () => { tip = false; show(); send("tip"); }));
-    parts.push(hint);
-  }
   if (elsewhere) parts.unshift(element("p", "problem", say("library.secondWindow")));
   $("plate").replaceChildren(...parts);
+  $("tip").hidden = !(tip && asked);
 }
 
 window.orca.onMessage((received) => {

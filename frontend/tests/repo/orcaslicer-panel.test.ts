@@ -326,14 +326,14 @@ describe("search", () => {
   it("explains the questions of OrcaSlicer until dismissed", async () => {
     const { sent, receive } = openPanel(MODEL);
     receive({ type: "note", label: "", notes: "", tip: true });
-    expect(screen.queryByText(/OrcaSlicer asks before it opens each file/)).toBeNull();
+    expect(screen.getByText(/OrcaSlicer asks before it opens each file/)).not.toBeVisible();
     receive({ type: "adding", id: 7, state: "opened" });
     expect(screen.getByText(/OrcaSlicer asks before it opens each file/)).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 
     expect(sent).toHaveBeenLastCalledWith({ type: "tip" });
-    expect(screen.queryByText(/OrcaSlicer asks before it opens each file/)).toBeNull();
+    expect(screen.getByText(/OrcaSlicer asks before it opens each file/)).not.toBeVisible();
   });
 
   it("asks again after a failure", async () => {
