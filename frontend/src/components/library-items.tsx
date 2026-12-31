@@ -74,6 +74,19 @@ function cardIsVisible(bounds: DOMRect, viewport: DOMRect, right = viewport.righ
   );
 }
 
+function scrollCardTo(
+  root: HTMLElement | null,
+  scroll: HTMLElement | null,
+  { key, offset }: { key: string; offset: number },
+): number {
+  const node = root?.querySelector<HTMLElement>(`[data-library-key="${CSS.escape(key)}"]`);
+  if (!node || !scroll) return 0;
+  const before = scroll.scrollTop;
+  scroll.scrollTop +=
+    node.getBoundingClientRect().top - scroll.getBoundingClientRect().top - offset;
+  return Math.abs(scroll.scrollTop - before);
+}
+
 export interface LibraryInspectorDock {
   maxWidth: number;
   width: number;
@@ -707,16 +720,8 @@ export function LibraryItems<T>({
     if (!saved && !focusRestore.current) return;
     const alignCard = () => {
       if (!saved) return 0;
-      const node = root.current?.querySelector<HTMLElement>(
-        `[data-library-key="${CSS.escape(saved.key)}"]`,
-      );
-      const scroll = scrollRef.current;
       virtualizer.cancelScroll();
-      if (!node || !scroll) return 0;
-      const before = scroll.scrollTop;
-      scroll.scrollTop +=
-        node.getBoundingClientRect().top - scroll.getBoundingClientRect().top - saved.offset;
-      return Math.abs(scroll.scrollTop - before);
+      return scrollCardTo(root.current, scrollRef.current, saved);
     };
     let framesLeft = MAX_SETTLE_FRAMES;
     const settle = () => {
