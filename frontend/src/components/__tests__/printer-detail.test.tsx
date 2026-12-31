@@ -21,7 +21,7 @@ import { setLocale, translate } from "@/lib/locale";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { clearLogin, isLoggedIn, retirePrivateSessionScope, storeLogin } from "@/lib/auth-store";
 import { PrinterDetailPage } from "@/components/printer-detail";
@@ -36,13 +36,22 @@ import {
   printerAccess,
   printerCapabilities,
 } from "@/test-support/factories";
-import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
+import {
+  adminSession,
+  json,
+  memberSession,
+  renderApp,
+  type RenderAppOptions,
+} from "@/test-support/render";
 import { printerKeys } from "@/features/printers/queries";
 import { queryClient } from "@/lib/query-client";
 import { printerArtwork } from "@/lib/orca-printer-images";
 import { writePrinterCardImagePreference } from "@/lib/printer-card-display";
 import { setEventSocketFactory, type EventSocket } from "@/lib/events";
 import type { CameraCatalog } from "@/lib/api/printer-cameras";
+import type { MeterRead } from "@/lib/api/energy";
+import type { EnergyAlertsRead } from "@/lib/api/energy-alerts";
+import type { TariffSchedule } from "@/lib/api/energy-tariffs";
 import type { PrinterFailureAlerts } from "@/lib/api/failure-alerts";
 import type { MoonrakerConfigRead, PrinterRead, PrinterSnapshot } from "@/types";
 
@@ -182,6 +191,10 @@ afterEach(() => {
 });
 
 describe("PrinterDetailPage", () => {
+  beforeAll(async () => {
+    await import("@/components/printer-page/printer-diagnostics-tab");
+  });
+
   describe("what it shows", () => {
     it("keeps the printer status usable when the camera response is invalid", async () => {
       const app = renderPrinter({
@@ -1617,17 +1630,104 @@ describe("PrinterDetailPage", () => {
       expect(stops(app)).toHaveLength(1);
     });
 
-    it("is withheld on every tab from someone who may only look", async () => {
-      const user = userEvent.setup();
-      renderPrinter({
-        printer: aPrinter({ id: 4, access: printerAccess({ can_control: false }) }),
-      });
-      const tabs = await screen.findAllByRole("tab");
+    const ALERTS = "GET /api/v1/printers/4/energy-alerts";
+    const UNCONFIGURED = {
+      "GET /api/v1/printers/4/energy?": json({
+        health: null,
+        last_success: null,
+        next_due: null,
+        error_code: null,
+        points: [],
+        truncated: false,
+      } satisfies MeterRead),
+      "GET /api/v1/printers/4/energy-binding": json(null),
+      "GET /api/v1/printers/4/energy-tariffs": json({
+        latest_version: null,
+        current: null,
+        future: [],
+        has_more: false,
+      } satisfies TariffSchedule),
+      [ALERTS]: json({
+        rules: [
+          {
+            version: null,
+            settings: { kind: "missing_data", enabled: false, window_minutes: 15 },
+          },
+        ],
+        episodes: [],
+      } satisfies EnergyAlertsRead),
+      "GET /api/v1/printers/4/config/files": json([]),
+      "GET /api/v1/printers/4/bed-label": json(null),
+    };
+    const VIEWER_TABS = [
+      { name: "Status", heading: "Current job" },
+      { name: "Telemetry", heading: "Temperature history" },
+      { name: "Energy", heading: "Energy" },
+      { name: "Files", heading: "Printer files" },
+      { name: "Jobs", heading: "Print history" },
+    ];
 
-      for (const tab of tabs) {
-        await user.click(tab);
+    it.each([
+      {
+        who: "someone who may only look",
+        auth: memberSession(),
+        access: printerAccess({
+          role: "view",
+          can_print: false,
+          can_control: false,
+          can_admin: false,
+        }),
+        tabs: VIEWER_TABS,
+      },
+      {
+        who: "an account that lacks only control",
+        auth: adminSession(),
+        access: printerAccess({ can_control: false }),
+        tabs: [
+          ...VIEWER_TABS,
+          { name: "Materials & maintenance", heading: "Materials & tools" },
+          { name: "Config", heading: "Configuration files" },
+          { name: "Diagnostics", heading: "Connection checks" },
+          { name: "Settings", heading: "Identity & routing" },
+        ],
+      },
+    ])("is withheld on every tab from $who", async ({ auth, access, tabs }) => {
+      const user = userEvent.setup();
+      const app = renderPrinter({
+        auth,
+        printer: aPrinter({ id: 4, access }),
+        routes: UNCONFIGURED,
+      });
+      const offered = await screen.findAllByRole("tab");
+      expect(offered.map((tab) => tab.textContent)).toEqual(tabs.map(({ name }) => name));
+
+      for (const { name, heading } of [...tabs, tabs[0]]) {
+        await user.click(screen.getByRole("tab", { name }));
+        expect(await screen.findByRole("heading", { name: heading })).toBeVisible();
+        await waitFor(() => expect(app.client.isFetching()).toBe(0));
+
+        expect(screen.getByRole("heading", { name: heading })).toBeVisible();
+        expect(screen.getByRole("tab", { name, selected: true })).toBeVisible();
         expect(screen.queryByRole("button", { name: "Emergency stop" })).not.toBeInTheDocument();
       }
+    });
+
+    it("stays withheld once the energy alerts arrive", async () => {
+      const user = userEvent.setup();
+      const alerts = Promise.withResolvers<Response>();
+      renderPrinter({
+        printer: aPrinter({ id: 4, access: printerAccess({ can_control: false }) }),
+        routes: { ...UNCONFIGURED, [ALERTS]: () => alerts.promise },
+      });
+      await user.click(await screen.findByRole("tab", { name: "Energy" }));
+      const panel = await screen.findByRole("region", { name: "Energy alerts" });
+      expect(within(panel).getByRole("status")).toBeVisible();
+
+      await act(async () => alerts.resolve(UNCONFIGURED[ALERTS].clone()));
+
+      expect(await within(panel).findByText("Missing energy data")).toBeVisible();
+      expect(screen.getByRole("tab", { name: "Energy", selected: true })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Emergency stop" })).not.toBeInTheDocument();
     });
 
     it("sends a stop before the printer has reported anything", async () => {
@@ -2570,6 +2670,10 @@ describe("PrinterDetailPage", () => {
     });
   });
   describe("the live snapshot", () => {
+    beforeAll(async () => {
+      await import("@/features/printers/bed/label-dialog");
+    });
+
     /** Push a Moonraker `update` patch, which carries only what changed. */
     async function pushUpdate(data: PrinterSnapshot) {
       await waitFor(() => expect(FakeSocket.latest?.onmessage).not.toBeNull());

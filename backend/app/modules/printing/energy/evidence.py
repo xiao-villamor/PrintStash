@@ -22,8 +22,9 @@ from app.db.models.production_attempts import (
 from app.modules.printing.energy import attribution as engine
 from app.modules.printing.energy.observations import binding_from_row, reading_from_row
 from app.modules.printing.energy.tariff_revisions import calendar_for, revision_at
-from app.modules.printing.energy.tariffs import price_energy
+from app.modules.printing.energy.tariffs import CalendarTariff, price_energy
 from app.modules.printing.energy.units import MAX_VALUE, round_units
+from app.modules.printing.print_durations import PrintTime, attempt_print_time
 from app.schemas.attempt_receipts import EnergySummary
 from app.schemas.energy_tariffs import TariffCalendar
 
@@ -40,12 +41,32 @@ def _span(window: engine.Interval) -> dict[str, str]:
     return {"start": _instant(window.start), "end": _instant(window.end)}
 
 
-def _window(attempt: ProductionAttempt) -> engine.Interval | None:
-    start, end = attempt.started_at, attempt.finished_at
+def _window(start: datetime | None, end: datetime | None) -> engine.Interval | None:
     if start is None or end is None:
         return None
     start, end = (ensure_utc(at).replace(tzinfo=None) for at in (start, end))
     return engine.Interval(start, end) if start < end else None
+
+
+def _nominal_seconds(
+    attempt: ProductionAttempt, time: PrintTime, window: engine.Interval | None
+) -> Decimal | None:
+    """How long the printer drew its nominal power.
+
+    Only a window that nobody watched can be shorter than the print.
+    """
+    if attempt.elapsed_known is False:
+        return time.seconds
+    if window is None or time.seconds is None:
+        return None
+    return min(time.seconds, Decimal(window.microseconds) / 1_000_000)
+
+
+def _only_price(tariff: CalendarTariff) -> Decimal | None:
+    """The price of every hour of every day, when there is just one."""
+    days = [*tariff.weekdays, *(exception.bands for exception in tariff.exceptions)]
+    prices = {band.rate_per_kwh for bands in days for band in bands}
+    return prices.pop() if len(prices) == 1 else None
 
 
 def _bindings(
@@ -146,7 +167,7 @@ def _neighbor(
     row: ProductionAttempt, envelope: engine.Interval
 ) -> engine.AttemptWindow:
     assert row.id is not None
-    window = _window(row)
+    window = _window(row.started_at, row.finished_at)
     if row.finished_at is None and row.started_at is not None:
         # A known start with an unknown end can block exclusive attribution.
         # This provisional claim is never a measured duration for that attempt.
@@ -359,6 +380,8 @@ def _price(
     row: EnergyTariff,
     window: engine.Interval | None,
     selected: engine.Candidate | None,
+    *,
+    hours_known: bool,
 ) -> None:
     if row.kind is TariffKind.DISABLED:
         summary.evidence["tariff"] = {
@@ -380,13 +403,15 @@ def _price(
     segments = selected.segments if selected is not None else ()
     uses_query_time = any(segment.uses_query_time for segment in segments)
     try:
+        tariff = calendar_for(row, config)
         charge = price_energy(
-            calendar_for(row, config),
+            tariff,
             summary.energy_mwh,
-            window=window,
+            window=window if hours_known else None,
             # A rate change can fall inside an endpoint's query window even
             # when it coincides with the representative time of a segment.
             segments=() if uses_query_time else segments,
+            accepted_average_rate=None if hours_known else _only_price(tariff),
         )
     except ValueError, OverflowError, ZoneInfoNotFoundError:
         evidence.update(pending_reason="calendar_unpriceable", amount=None)
@@ -414,20 +439,26 @@ def summarize(session: Session, attempt: ProductionAttempt) -> EnergySummary:
     with session.no_autoflush:
         if attempt.id is None:
             raise ValueError("energy summary requires a persisted attempt")
+        time = attempt_print_time(attempt)
+        window = _window(time.started_at, time.ended_at)
         target = engine.AttemptWindow(
             attempt.id,
             attempt.printer_id,
-            _window(attempt),
+            window,
             provisional=attempt.state in ACTIVE,
         )
         result, issue = _reconcile(session, target)
         physical = result.attempts[target.attempt_id]
         rates = attempt.production_rates or {}
+        printed_seconds = _nominal_seconds(attempt, time, window)
         choice = engine.select_energy(
             physical,
             provider_totals=_provider_totals(attempt),
-            nominal_mw=_units(rates.get("power_watts"), 1_000),
-            printed_seconds=attempt.actual_duration_s,
+            nominal_mw=_units(rates.get("power_watts"), 1_000)
+            if printed_seconds is not None
+            else None,
+            printed_seconds=printed_seconds,
+            window_is_print=time.seen_whole,
         )
         selected = choice.selected
         summary = EnergySummary(
@@ -464,7 +495,8 @@ def summarize(session: Session, attempt: ProductionAttempt) -> EnergySummary:
                 _price(
                     summary,
                     row,
-                    None if target.provisional else target.window,
+                    None if target.provisional else window,
                     selected,
+                    hours_known=target.provisional or time.seen_whole,
                 )
         return summary

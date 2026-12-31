@@ -104,6 +104,17 @@ A file sync refuses a marker it cannot verify. A history import falls back to th
 
 ## Retain meter readings outside print attempts
 
+A complete series of meter readings can cover more than one print or only
+the last part of a run. Keep the readings available for inspection.
+[Energy selection](../../backend/app/modules/printing/energy/evidence.py)
+uses a meter total only for an interval attributable to the attempt.
+[Machine time and nominal electricity](../../backend/app/modules/printing/print_durations.py)
+share the same duration evidence. A slicer estimate can supply a duration
+without establishing the hours in which the printer ran. In that case
+automatic pricing requires one rate across the calendar, including date
+exceptions. The [meter tests](../../backend/tests/integration/modules/printing/energy/test_evidence.py)
+exercise the distinction with stored readings.
+
 [Attribution](../../backend/app/modules/printing/energy/attribution.py) charges a print only for its own interval. [Retention](../../backend/app/modules/printing/energy/retention.py) also needs power readings between prints. Both use the same rules for pairing observations. A meter reset starts a new epoch, so readings on opposite sides of the reset cannot form a pair.
 
 When a valid interval crosses a time boundary, round the cumulative amount and assign each part the difference from the previous rounded amount. Rounding each part independently could change the total. The [shared calculation](../../backend/app/modules/printing/energy/units.py) rounds halves up for nonnegative energy and cost inputs. [Retention tests](../../backend/tests/integration/modules/printing/energy/test_retention.py) cover resets and midnight boundaries. [Tariff tests](../../backend/tests/unit/modules/printing/energy/test_tariffs.py) cover monetary rounding.

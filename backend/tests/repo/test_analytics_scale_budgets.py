@@ -1,6 +1,7 @@
 """Measure production analytics readers at the supported load."""
 
 import os
+import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from statistics import median, quantiles
@@ -12,7 +13,7 @@ from sqlmodel import col, select
 
 from app.core.config import _overlay
 from app.core.telemetry_sampling import TelemetryInterval
-from app.db.models import JobKind, Model
+from app.db.models import File, JobKind, Model
 from app.modules.analytics import duckdb_projection
 from app.modules.analytics.drilldown import duck_printer_job_page
 from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
@@ -30,8 +31,10 @@ from app.modules.analytics.metric_catalog import (
 from app.modules.analytics.metric_reads import (
     AllFacts,
     Calendar,
+    Measurement,
     MetricFilters,
     MetricRequest,
+    MetricRow,
     MetricScope,
     VisibleArtifacts,
     VisibleModel,
@@ -55,7 +58,12 @@ from app.modules.analytics.telemetry_series import (
     read_temperature_series,
 )
 from app.modules.work import nudge
-from tests.factories import build_printer
+from tests.factories import (
+    build_collection,
+    build_design_version,
+    build_model,
+    build_printer,
+)
 from tests.factories.library_scale import build_library_at_scale
 from tests.factories.print_history_scale import build_print_history_at_scale
 
@@ -63,6 +71,7 @@ pytestmark = pytest.mark.scale
 
 _PRINTERS = 10
 _PRINTS = 100_000
+_OUTCOME_TOTALS = {"completed": 93_000, "failed": 5_000, "cancelled": 2_000}
 _START = datetime(2026, 1, 1, tzinfo=UTC)
 _DAYS = int(os.environ.get("PRINTSTASH_ANALYTICS_SCALE_DAYS", "365"))
 _SAMPLES_PER_PRINTER = _DAYS * 86400 // 5
@@ -342,6 +351,8 @@ def _seed_catalog(engine) -> None:
                i % 40 + 1 AS spool_id, i % 8 + 1 AS spool_filament_id, 1 AS requested_by,
                TIMESTAMP '2026-01-01' + (i * 315 - 3600) * INTERVAL 1 SECOND AS created_at,
                TIMESTAMP '2026-01-01' + (i * 315) * INTERVAL 1 SECOND AS finished_at,
+               TIMESTAMP '2026-01-01' + (i * 315) * INTERVAL 1 SECOND AS dispatch_ended_at,
+               TRUE AS elapsed_known,
                3000 + i % 600 AS actual_duration_s, 24.0 AS filament_used_g,
                CASE WHEN i % 20 = 0 THEN 0.4 ELSE 1.0 END AS progress,
                1 + (i % 3 = 0)::INTEGER AS dispatch_attempts,
@@ -422,6 +433,15 @@ def _request(
     )
 
 
+def _total(rows: list[MetricRow], measure: str) -> float:
+    total = 0.0
+    for row in rows:
+        measured = row.values[measure]
+        assert isinstance(measured, Measurement)
+        total += measured.value or 0
+    return total
+
+
 class TestDuckDBCatalogAtScale:
     """Statistics reads the catalog from DuckDB, so each interactive metric has
     the INTERACTIVE budget at the supported print volume (PRI-47, PRI-64)."""
@@ -433,6 +453,19 @@ class TestDuckDBCatalogAtScale:
         with duckdb_projection.connect(path) as engine:
             _seed_catalog(engine)
         return DuckDBMetricReader(path)
+
+    def test_counts_every_print_by_its_outcome(self, catalog_at_scale):
+        rows = catalog_at_scale.read(_request(MetricKind.PRINT_OUTCOMES), AllFacts())
+
+        assert sum(row.n for row in rows) == _PRINTS
+        assert {name: _total(rows, name) for name in _OUTCOME_TOTALS} == _OUTCOME_TOTALS
+
+    def test_counts_every_dispatch_with_its_retries(self, catalog_at_scale):
+        rows = catalog_at_scale.read(_request(MetricKind.DISPATCH_RETRIES), AllFacts())
+
+        assert len(rows) == _PRINTERS
+        assert sum(row.n for row in rows) == _PRINTS
+        assert _total(rows, "retries") == len(range(0, _PRINTS, 3))
 
     @pytest.mark.parametrize("kind", _INTERACTIVE, ids=str)
     def test_reads_interactive_metric_for_an_administrator(
@@ -486,6 +519,41 @@ class TestDuckDBCatalogAtScale:
         elapsed = _p95(read)
         print(f"DuckDB catalog {kind} daily p95 ({_PRINTS} jobs): {elapsed:.3f}s")
         assert elapsed < _DAILY_BUDGETS.get(kind, _BUDGET)
+
+
+class TestPrintHistoryAtScale:
+    def test_prepares_more_models_than_one_statement_can_bind(self, db_session):
+        root = build_collection(db_session, "Shared")
+        versioned = build_model(db_session, collection=root)
+        current = build_design_version(db_session, versioned).id
+        build_library_at_scale(db_session, under=root, collections=1, models=3_000)
+        model_ids = db_session.exec(
+            select(Model.id).where(col(Model.collection_id).is_not(None))
+        ).all()
+        printer = build_printer(db_session)
+        driver = db_session.connection().connection.driver_connection
+        assert isinstance(driver, sqlite3.Connection)
+        allowed = driver.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 1_500)
+        try:
+            build_print_history_at_scale(
+                db_session,
+                model_ids=model_ids,
+                printer_ids=[printer.id],
+                prints=1,
+                start=_START,
+                spacing=timedelta(seconds=315),
+            )
+        finally:
+            driver.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, allowed)
+
+        artifacts = db_session.exec(
+            select(Model.id, Model.active_design_version_id, File.design_version_id)
+            .join(File, col(File.model_id) == Model.id)
+            .where(col(Model.collection_id).is_not(None))
+        ).all()
+        assert len(artifacts) == len(model_ids) == 3_001
+        assert all(active == used is not None for _, active, used in artifacts)
+        assert (versioned.id, current, current) in artifacts
 
 
 # The Statistics time series tab draws these four series for any signed-in user.
@@ -555,4 +623,13 @@ class TestStatisticsSeriesThroughTheApi:
                 samples.append(perf_counter() - before)
             medians[kind] = median(samples)
             print(f"Statistics {kind} daily series median: {medians[kind]:.3f}s")
+        outcomes = client.get(
+            f"/api/v1/analytics/metrics/{MetricKind.PRINT_OUTCOMES}/series",
+            params=params,
+            headers=shared_history,
+        ).json()["rows"]
+        assert {
+            name: sum(row["values"][name]["value"] or 0 for row in outcomes)
+            for name in _OUTCOME_TOTALS
+        } == _OUTCOME_TOTALS
         assert max(medians.values()) < _SERIES_BUDGET, medians

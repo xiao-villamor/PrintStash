@@ -111,6 +111,18 @@ a measurement or a reliable interval, the duration appears as **Not
 recorded**. Older jobs may lack the information needed to tell whether
 PrintStash saw both events.
 
+A smart plug can keep recording after the print ends. When the start or
+finish of a completed print is uncertain, you can still inspect those
+readings. PrintStash leaves the plug total out of the charge. It can use
+an energy total reported for that print or estimate consumption from
+the configured power and the print duration used for machine cost.
+
+If the print hours are unknown and your tariff has more than one price,
+review the electricity charge manually. A different rate on a holiday
+also counts. If a print failed or was cancelled while disconnected,
+PrintStash can use its last running observation to limit the charge.
+Recorded downtime is excluded from machine time and estimated power use.
+
 If G-code analysis finishes later, PrintStash can fill in missing material
 estimates from the same file revision and plate using the original rates.
 If the source disappeared or changed, check the material warning in the

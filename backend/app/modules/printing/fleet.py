@@ -1319,6 +1319,10 @@ def _leave_feeds_behind(session: Session, job: PrintJob, actor_id: int) -> None:
         feed_assignments.set_hold(job, None)
 
 
+def _assigned_printer(session: Session, job: PrintJob) -> Printer | None:
+    return None if job.printer_id is None else session.get(Printer, job.printer_id)
+
+
 def update_queue_job(
     session: Session,
     job_id: int,
@@ -1463,9 +1467,7 @@ def update_queue_job(
             session.add(row)
     assert current_user.id is not None
     if payload.feed_assignment is not None:
-        printer = (
-            session.get(Printer, job.printer_id) if job.printer_id is not None else None
-        )
+        printer = _assigned_printer(session, job)
         try:
             feed_assignments.validate(
                 session,
@@ -1593,9 +1595,7 @@ def resolve_active_job(
         raise FleetError("queue_job_not_found")
     if job.state not in _RESOLVABLE_STATES:
         raise FleetError("queue_job_not_resolvable")
-    printer = (
-        session.get(Printer, job.printer_id) if job.printer_id is not None else None
-    )
+    printer = _assigned_printer(session, job)
     if printer is not None and printer.deleted_at is not None:
         printer = None
     if printer is not None and printer.status in _PRINTER_EXECUTING_STATES:
@@ -1653,9 +1653,7 @@ def resolve_dispatch(
     if not dispatch_leases.settle_unknown(session, job, resolution, actor_id=user.id):
         raise FleetError("queue_job_not_resolvable")
     if resolution is DispatchResolution.PRINTED:
-        printer = (
-            session.get(Printer, job.printer_id) if job.printer_id is not None else None
-        )
+        printer = _assigned_printer(session, job)
         dispatch_leases.hold_bed(session, job, printer, part_left=True)
         finish_job_cost(job)
         attempt = production_attempts.record(

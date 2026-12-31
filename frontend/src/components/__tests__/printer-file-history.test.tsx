@@ -52,7 +52,6 @@ const completed = aPrintJob({
   printer_id: 4,
   progress: 1,
 });
-/** The printer was out of reach when it ended: its end was noticed two days later. */
 const unwatched = { ...completed, finished_at: "2026-01-03T03:22:00Z", elapsed_known: false };
 const external = aPrintJob({
   id: 6,

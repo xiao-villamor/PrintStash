@@ -250,20 +250,23 @@ def _copy_job(
         attempt.cost = job.cost
         if attempt.production_rates is None:
             attempt.production_rates = deepcopy(job.production_rates)
-    last_seen = (job.production_rates or {}).get("last_seen_printing")
-    if (
-        attempt.production_rates is not None
-        and attempt.production_rates.get("last_seen_printing") != last_seen
-    ):
-        attempt.production_rates = {
-            **attempt.production_rates,
-            "last_seen_printing": last_seen,
-        }
+    _copy_observed_time(attempt, job)
     attempt.production_cost = deepcopy(job.production_cost)
     if job.energy_kwh is not None and not earlier:
         attempt.energy_kwh = job.energy_kwh
     if earlier:
         attempt_shares.take_share(attempt, job, earlier)
+
+
+def _copy_observed_time(attempt: ProductionAttempt, job: PrintJob) -> None:
+    """Follow what the job learns about its time after its rates were frozen."""
+    if attempt.production_rates is None:
+        return
+    unseen = {"last_seen_printing": None, "stopped_seconds": 0}
+    told = unseen | (job.production_rates or {})
+    learned = {key: told[key] for key in unseen}
+    if any((unseen | attempt.production_rates)[key] != learned[key] for key in unseen):
+        attempt.production_rates = attempt.production_rates | learned
 
 
 def stage_history(

@@ -3,6 +3,7 @@
 A Bambu printer measures no time. PrintStash dates such a print by when it heard of
 its start and of its end, and a lost connection puts hours between the end and the
 report about it. Those hours are nobody's print time: the slicer's estimate says more.
+Every cost of the print, its electricity included, follows the same time.
 """
 
 from dataclasses import dataclass
@@ -18,17 +19,20 @@ from app.db.models import (
     PrintJobState,
     ProductionAttempt,
 )
+from app.db.stored_ids import stored_id
 from app.modules.analytics.duckdb_metrics import DuckDBMetricReader
 from app.modules.analytics.duckdb_projection import rebuild_print_projection
 from app.modules.analytics.metric_catalog import MetricKind
 from app.modules.analytics.metric_reads import MetricFilters, read_metric
 from app.modules.library.model_views.statistics import StatsWindow, print_statistics
 from app.modules.printing import dispatch_leases, production_attempts
+from app.modules.printing.expenses import attempt_receipts
 from app.modules.printing.expenses.attempt_costs import compose_attempt
 from app.modules.printing.printer_care import read_fleet_care
 from app.modules.printing.production_costing import (
     finish_job_cost,
     launch_job_cost,
+    leave_out,
 )
 from tests.factories import (
     a_gcode_artifact,
@@ -37,18 +41,20 @@ from tests.factories import (
     build_printer,
     build_printer_profile,
 )
+from tests.factories.energy_meters import Meter
 from tests.fakes.printer_hub import build_hub
 
 FILE = "plate.gcode.3mf"
 ESTIMATE = timedelta(hours=2)
 AWAY = timedelta(hours=48)
 _HOURLY = 2
+_ELECTRICITY = 0.04
 _EXPENSES = {
     "acquisition_cost": 1500,
     "lifetime_hours": 1000,
     "lifetime_maintenance": 500,
-    "power_watts": 0,
-    "electricity_per_kwh": 0,
+    "power_watts": 200,
+    "electricity_per_kwh": 0.20,
     "extra_per_hour": 0,
     "failure_rate_percent": 0,
 }
@@ -60,15 +66,21 @@ class Told:
 
     care: float
     dashboard: float
-    metric: float
+    metric: float | None
     job_cost: float | None
     attempt_cost: float | None
+    electricity: float | None
     recorded: int
 
-    @classmethod
-    def alike(cls, spent: timedelta, *, recorded: bool) -> "Told":
+    def assert_hours(self, spent: timedelta, *, recorded: bool) -> None:
         hours = pytest.approx(spent / timedelta(hours=1), abs=0.01)
-        return cls(hours, hours, hours, hours, hours, int(recorded))
+        assert self.care == hours
+        assert self.dashboard == hours
+        assert self.metric == hours
+        assert self.job_cost == hours
+        assert self.attempt_cost == hours
+        assert self.electricity == hours
+        assert self.recorded == int(recorded)
 
 
 class Bench:
@@ -83,6 +95,7 @@ class Bench:
         self.printer = build_printer(
             session, provider=PrinterProvider.BAMBU_LAN, cost_profile_id=profile.id
         )
+        self.printer_id = stored_id(self.printer)
         self.artifact = a_gcode_artifact(session)
         build_metadata(
             session, self.artifact, estimated_time_s=int(ESTIMATE.total_seconds())
@@ -104,13 +117,13 @@ class Bench:
 
     async def hear(self, state, *, filename=FILE, **stats):
         await self.hub._handle_status(
-            self.printer.id,
+            self.printer_id,
             {"print_stats": {"state": state, "filename": filename, **stats}},
             provider=PrinterProvider.BAMBU_LAN,
         )
 
     async def lose(self):
-        await self.hub._provider_offline(self.printer.id, "lost")
+        await self.hub._provider_offline(self.printer_id, "lost")
 
     def turn_back(self, job, by, *, heard=None):
         """As if the start, and the last word about it, were that long ago."""
@@ -133,7 +146,7 @@ class Bench:
         attempt = self.attempt(job)
         now = utcnow() + timedelta(minutes=1)
         statistics = print_statistics(self._session, StatsWindow("all", None, now))
-        [care] = read_fleet_care(self._session, [self.printer.id]).printers
+        [care] = read_fleet_care(self._session, [self.printer_id]).printers
         rebuild_print_projection(self._session, self._analytics)
         [metric] = read_metric(
             DuckDBMetricReader(self._analytics),
@@ -143,14 +156,17 @@ class Bench:
             MetricFilters(end_at=ensure_utc(now)),
         )
         cost = job.production_cost and job.production_cost["machine"]
-        charge = compose_attempt(attempt, None, energy_estimated=False)
-        machine = charge.breakdown["machine"]
+        charged = attempt_receipts.preview(self._session, attempt).breakdown
+        machine, electricity = charged["machine"], charged["electricity"]
         return Told(
             care=care.print_hours,
             dashboard=statistics.total_print_time_s / 3600,
             metric=metric.values["print_hours"].value,
-            job_cost=None if cost is None else cost / _HOURLY,
-            attempt_cost=None if machine is None else float(machine) / _HOURLY,
+            job_cost=None if cost is None else cost / (_HOURLY + _ELECTRICITY),
+            attempt_cost=None if machine is None else float(str(machine)) / _HOURLY,
+            electricity=None
+            if electricity is None
+            else float(str(electricity)) / _ELECTRICITY,
             recorded=statistics.data_coverage.recorded_time,
         )
 
@@ -172,7 +188,7 @@ class TestCompletedPrintTime:
         before = utcnow()
         await bench.hear("complete")
 
-        assert bench.told(job) == Told.alike(ESTIMATE, recorded=False)
+        bench.told(job).assert_hours(ESTIMATE, recorded=False)
         assert job.actual_duration_s is None
         assert ensure_utc(job.finished_at) >= before
         assert bench.attempt(job).finished_at == job.finished_at
@@ -185,7 +201,7 @@ class TestCompletedPrintTime:
 
         await bench.hear("complete")
 
-        assert bench.told(job) == Told.alike(timedelta(minutes=30), recorded=True)
+        bench.told(job).assert_hours(timedelta(minutes=30), recorded=True)
         assert job.actual_duration_s is None
 
     async def test_an_outage_during_the_print_does_not_hide_a_watched_end(self, bench):
@@ -198,7 +214,7 @@ class TestCompletedPrintTime:
 
         await bench.hear("complete")
 
-        assert bench.told(job) == Told.alike(timedelta(hours=3), recorded=True)
+        bench.told(job).assert_hours(timedelta(hours=3), recorded=True)
 
     @pytest.mark.parametrize("measured", [900, 0])
     async def test_a_measured_time_outranks_an_unseen_end(self, bench, measured):
@@ -209,7 +225,7 @@ class TestCompletedPrintTime:
 
         await bench.hear("complete", total_duration=float(measured))
 
-        assert bench.told(job) == Told.alike(timedelta(seconds=measured), recorded=True)
+        bench.told(job).assert_hours(timedelta(seconds=measured), recorded=True)
 
     async def test_a_print_first_seen_near_its_end_counts_the_estimate(self, bench):
         """Nothing tells when it began: only its last minutes were seen."""
@@ -219,7 +235,7 @@ class TestCompletedPrintTime:
 
         await bench.hear("complete")
 
-        assert bench.told(job) == Told.alike(ESTIMATE, recorded=False)
+        bench.told(job).assert_hours(ESTIMATE, recorded=False)
 
     async def test_a_late_acknowledgement_does_not_make_the_first_report_its_start(
         self, bench, db_session
@@ -232,7 +248,7 @@ class TestCompletedPrintTime:
 
         await bench.hear("complete")
 
-        assert bench.told(job) == Told.alike(ESTIMATE, recorded=False)
+        bench.told(job).assert_hours(ESTIMATE, recorded=False)
 
     async def test_an_acknowledged_start_is_when_it_began(self, bench, db_session):
         asked = utcnow()
@@ -243,7 +259,7 @@ class TestCompletedPrintTime:
 
         await bench.hear("complete")
 
-        assert bench.told(job) == Told.alike(timedelta(minutes=30), recorded=True)
+        bench.told(job).assert_hours(timedelta(minutes=30), recorded=True)
 
     async def test_time_it_stood_still_is_not_taken_from_an_unseen_end(self, bench):
         job = bench.sent()
@@ -254,7 +270,7 @@ class TestCompletedPrintTime:
 
         await bench.hear("complete")
 
-        assert bench.told(job) == Told.alike(ESTIMATE, recorded=False)
+        bench.told(job).assert_hours(ESTIMATE, recorded=False)
         assert job.actual_duration_s is None
 
     async def test_an_unseen_end_without_an_estimate_has_no_machine_cost(
@@ -272,6 +288,53 @@ class TestCompletedPrintTime:
         charge = compose_attempt(bench.attempt(job), None, energy_estimated=False)
         assert (job.production_cost or {}).get("machine") is None
         assert "machine" in charge.missing
+
+    async def test_an_unseen_end_without_an_estimate_has_no_electricity_cost(
+        self, bench, db_session
+    ):
+        job = bench.sent()
+        job.production_rates = {**job.production_rates, "slicer_seconds": None}
+        db_session.commit()
+        await bench.hear("printing")
+        await bench.lose()
+        bench.turn_back(job, AWAY, heard=AWAY)
+
+        await bench.hear("complete")
+
+        receipt = attempt_receipts.preview(db_session, bench.attempt(job))
+        assert receipt.breakdown["electricity"] is None
+        assert "electricity" in receipt.missing
+
+    @pytest.mark.parametrize(
+        ("watched", "hours"),
+        [
+            pytest.param(False, 2, id="unwatched-uses-the-estimate"),
+            pytest.param(True, 6, id="watched-uses-the-meter"),
+        ],
+    )
+    async def test_a_meter_only_charges_a_print_whose_end_was_watched(
+        self, bench, db_session, watched, hours
+    ):
+        """The meter ran for the whole outage, long after the print had ended."""
+        job = bench.sent()
+        await bench.hear("standby", filename=None)
+        await bench.hear("printing")
+        if not watched:
+            await bench.lose()
+        bench.turn_back(job, AWAY, heard=AWAY)
+        await bench.hear("complete")
+        attempt = bench.attempt(job)
+        meter = Meter(db_session, bench.printer.id)
+        binding = meter.bind(start=attempt.started_at)
+        meter.reading(binding, attempt.started_at, 0)
+        meter.reading(binding, attempt.finished_at, 1_200_000)
+        db_session.commit()
+
+        receipt = attempt_receipts.preview(db_session, attempt)
+
+        charged = float(str(receipt.breakdown["electricity"])) / _ELECTRICITY
+        assert charged == pytest.approx(hours, abs=0.01)
+        assert receipt.energy.counter_mwh == 1_200_000
 
 
 @pytest.mark.asyncio
@@ -291,6 +354,7 @@ class TestStoppedPrintTime:
         told = bench.told(job)
         half_an_hour = pytest.approx(0.5, abs=0.01)
         assert (told.job_cost, told.attempt_cost) == (half_an_hour, half_an_hour)
+        assert told.electricity == half_an_hour
         assert (told.care, told.recorded) == (0, 0)
         assert job.actual_duration_s is None
 
@@ -305,6 +369,44 @@ class TestStoppedPrintTime:
         told = bench.told(job)
         an_hour = pytest.approx(1, abs=0.01)
         assert (told.job_cost, told.attempt_cost) == (an_hour, an_hour)
+        assert told.electricity == an_hour
+
+    @pytest.mark.parametrize("ending", ["cancelled", "error"])
+    async def test_an_unseen_stop_leaves_out_the_time_it_stood_still(
+        self, bench, db_session, ending
+    ):
+        """It stood still after its attempt was recorded, as a power cut does."""
+        job = bench.sent()
+        await bench.hear("printing")
+        assert bench.attempt(job).state is PrintJobState.PRINTING
+        await bench.lose()
+        bench.turn_back(job, timedelta(hours=20), heard=timedelta(hours=10))
+        leave_out(job, timedelta(hours=8))
+        db_session.commit()
+
+        await bench.hear(ending)
+
+        told = bench.told(job)
+        two_hours = pytest.approx(2, abs=0.01)
+        assert (told.job_cost, told.attempt_cost) == (two_hours, two_hours)
+        assert told.electricity == two_hours
+        assert job.actual_duration_s is None
+
+    async def test_a_print_that_vanished_unseen_leaves_its_attempt_uncharged(
+        self, bench
+    ):
+        """No report ended it, so the printer may still go on with it."""
+        job = bench.sent()
+        await bench.hear("printing")
+        await bench.lose()
+        bench.turn_back(job, AWAY, heard=AWAY - timedelta(minutes=30))
+
+        await bench.hear("standby", filename=None)
+
+        told = bench.told(job)
+        assert job.state is PrintJobState.FAILED
+        assert told.job_cost == pytest.approx(0.5, abs=0.01)
+        assert (told.attempt_cost, told.electricity) == (None, None)
 
 
 @pytest.mark.asyncio
@@ -331,7 +433,7 @@ class TestPrintTimeAfterTheEnd:
         bench.turn_back(job, timedelta(minutes=30))
         await bench.hear("complete")
 
-        assert bench.told(job) == Told.alike(timedelta(minutes=30), recorded=True)
+        bench.told(job).assert_hours(timedelta(minutes=30), recorded=True)
         db_session.refresh(lost)
         assert (lost.is_current, lost.elapsed_known) == (False, False)
 
@@ -347,7 +449,8 @@ class TestPrintTimeAfterTheEnd:
         production_attempts.record(db_session, job)
         db_session.commit()
 
-        assert bench.told(job) == first == Told.alike(ESTIMATE, recorded=False)
+        assert bench.told(job) == first
+        first.assert_hours(ESTIMATE, recorded=False)
 
     @pytest.mark.parametrize("watched", [True, False])
     async def test_every_reader_of_the_api_says_whether_the_time_is_known(
@@ -395,5 +498,22 @@ class TestAttemptRecordedBefore:
 
         after = compose_attempt(attempt, None, energy_estimated=False).breakdown
         assert attempt.elapsed_known is None
-        assert float(after["machine"]) == pytest.approx(5 * _HOURLY, abs=0.01)
+        assert float(str(after["machine"])) == pytest.approx(5 * _HOURLY, abs=0.01)
         assert after == before
+
+    def test_keeps_the_electricity_it_had(self, bench, db_session):
+        job = bench.sent(
+            PrintJobState.COMPLETED,
+            started_at=utcnow() - timedelta(hours=5),
+            finished_at=utcnow(),
+            start_time_known=False,
+            finish_time_known=False,
+        )
+        attempt = production_attempts.historical_attempt(job, PrinterProvider.BAMBU_LAN)
+        db_session.add(attempt)
+        db_session.commit()
+
+        production_attempts.record(db_session, job)
+
+        charged = attempt_receipts.preview(db_session, attempt).breakdown["electricity"]
+        assert float(str(charged)) == pytest.approx(5 * _ELECTRICITY, abs=0.001)

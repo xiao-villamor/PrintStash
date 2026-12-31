@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from app.db.models import Printer
 from app.db.models.energy import (
     EnergyReading,
     Quantity,
@@ -20,7 +21,16 @@ from app.modules.printing.expenses.attempt_costs import compose_attempt
 from tests._statements import StatementLog
 from tests.factories.energy_meters import MINUTE, RATES, START, Meter
 from tests.factories.energy_meters import meter as meter
+from tests.factories.energy_tariffs import (
+    NIGHT_RATE,
+    ONE_PRICE,
+    build_energy_tariff,
+)
 from tests.factories.protocols import MakeUser
+
+AWAY = timedelta(hours=48)
+ESTIMATED = RATES | {"power_watts": 200, "slicer_seconds": 7200}
+ESTIMATED_MWH = 400_000
 
 
 class TestEvidence:
@@ -499,3 +509,228 @@ class TestEvidence:
             True,
         )
         assert result.counter_coverage == 0
+
+
+class TestUnwatchedPrint:
+    """Its window tells when PrintStash heard of the print, not how long it took."""
+
+    def test_a_complete_counter_does_not_charge_the_outage(self, meter: Meter) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        attempt = meter.attempt(
+            (START, START + AWAY), elapsed_known=False, production_rates=ESTIMATED
+        )
+        binding = meter.bind()
+        meter.reading(binding, START, 0)
+        meter.reading(binding, START + AWAY, 5_000_000)
+        meter.session.commit()
+
+        result = summarize(meter.session, attempt)
+
+        assert (result.source, result.energy_mwh) == (Source.NOMINAL, ESTIMATED_MWH)
+        assert result.counter_mwh == 5_000_000
+        assert not result.requires_review
+
+    @pytest.mark.parametrize(
+        ("quantity", "first", "last"),
+        [(Quantity.ENERGY, 0, 1_000), (Quantity.POWER, 100_000, 100_000)],
+    )
+    def test_a_meter_of_only_its_last_minute_is_not_its_energy(
+        self, meter: Meter, quantity: Quantity, first: int, last: int
+    ) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        attempt = meter.attempt(
+            (START, START + MINUTE), elapsed_known=False, production_rates=ESTIMATED
+        )
+        binding = meter.bind()
+        meter.reading(binding, START, first, quantity=quantity)
+        meter.reading(binding, START + MINUTE, last, quantity=quantity)
+        meter.session.commit()
+
+        result = summarize(meter.session, attempt)
+
+        assert (result.source, result.energy_mwh) == (Source.NOMINAL, ESTIMATED_MWH)
+
+    def test_without_an_estimate_its_energy_is_unknown(self, meter: Meter) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        attempt = meter.attempt(
+            (START, START + AWAY),
+            elapsed_known=False,
+            production_rates=ESTIMATED | {"slicer_seconds": None},
+        )
+        binding = meter.bind()
+        meter.reading(binding, START, 0)
+        meter.reading(binding, START + AWAY, 5_000_000)
+        meter.session.commit()
+
+        result = summarize(meter.session, attempt)
+
+        assert (result.source, result.energy_mwh) == (None, None)
+
+    def test_the_estimate_needs_no_window(self, meter: Meter) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        attempt = meter.attempt(
+            (None, START), elapsed_known=False, production_rates=ESTIMATED
+        )
+        meter.session.commit()
+
+        assert summarize(meter.session, attempt).energy_mwh == ESTIMATED_MWH
+
+    @pytest.mark.parametrize(("seconds", "energy"), [(900, 50_000), (0, 0)])
+    def test_a_measured_duration_is_not_cut_to_the_window(
+        self, meter: Meter, seconds: int, energy: int
+    ) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        attempt = meter.attempt(
+            (START, START + MINUTE),
+            elapsed_known=False,
+            actual_duration_s=seconds,
+            production_rates=ESTIMATED,
+        )
+        meter.session.commit()
+
+        assert summarize(meter.session, attempt).energy_mwh == energy
+
+    def test_the_energy_its_printer_measured_is_kept(self, meter: Meter) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        attempt = meter.attempt(
+            (START, START + AWAY),
+            elapsed_known=False,
+            production_rates=ESTIMATED,
+            energy_kwh=0.3,
+            provider_energy_kwh=0.3,
+            energy_source=AttemptEnergySource.PROVIDER_HISTORY,
+        )
+        binding = meter.bind()
+        meter.reading(binding, START, 0)
+        meter.reading(binding, START + AWAY, 5_000_000)
+        meter.session.commit()
+
+        result = summarize(meter.session, attempt)
+
+        assert (result.source, result.energy_mwh) == (Source.PROVIDER, 300_000)
+        assert not result.requires_review
+
+    def test_a_stop_is_metered_until_it_was_last_seen(self, meter: Meter) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        seen = START + 30 * MINUTE
+        attempt = meter.attempt(
+            (START, START + AWAY),
+            state=PrintJobState.FAILED,
+            elapsed_known=False,
+            production_rates=ESTIMATED | {"last_seen_printing": seen.isoformat()},
+        )
+        binding = meter.bind()
+        for at, value in ((START, 0), (seen, 50_000), (START + AWAY, 5_000_000)):
+            meter.reading(binding, at, value)
+        meter.session.commit()
+
+        result = summarize(meter.session, attempt)
+
+        assert (result.source, result.energy_mwh) == (Source.MEASURED_COUNTER, 50_000)
+
+    def test_a_stop_without_frozen_terms_has_no_metered_energy(
+        self, meter: Meter
+    ) -> None:
+        """Nothing tells whether its end was watched."""
+        from app.modules.printing.energy.evidence import summarize
+
+        attempt = meter.attempt(
+            (START, START + AWAY), state=PrintJobState.FAILED, elapsed_known=False
+        )
+        binding = meter.bind()
+        meter.reading(binding, START, 0)
+        meter.reading(binding, START + AWAY, 5_000_000)
+        meter.session.commit()
+
+        assert summarize(meter.session, attempt).energy_mwh is None
+
+    def test_a_watched_print_keeps_its_meter(self, meter: Meter) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        attempt = meter.attempt(
+            (START, START + AWAY), elapsed_known=True, production_rates=ESTIMATED
+        )
+        binding = meter.bind()
+        meter.reading(binding, START, 0)
+        meter.reading(binding, START + AWAY, 5_000_000)
+        meter.session.commit()
+
+        result = summarize(meter.session, attempt)
+
+        assert (result.source, result.energy_mwh) == (
+            Source.MEASURED_COUNTER,
+            5_000_000,
+        )
+
+    @pytest.mark.parametrize(
+        ("hours", "amount", "pending"),
+        [
+            pytest.param(ONE_PRICE, Decimal("0.12"), None, id="one-price"),
+            pytest.param(NIGHT_RATE, None, "temporal_evidence", id="night-rate"),
+        ],
+    )
+    def test_only_a_tariff_of_one_price_prices_the_estimate(
+        self,
+        meter: Meter,
+        hours: tuple[tuple[int, int, str], ...],
+        amount: Decimal | None,
+        pending: str | None,
+    ) -> None:
+        """Nobody knows in which hours it printed."""
+        from app.modules.printing.energy.evidence import summarize
+
+        build_energy_tariff(
+            meter.session, meter.session.get_one(Printer, meter.printer_id), hours
+        )
+        attempt = meter.attempt(
+            (START, START + MINUTE), elapsed_known=False, production_rates=ESTIMATED
+        )
+        meter.session.commit()
+
+        result = summarize(meter.session, attempt)
+
+        assert result.tariff_amount == amount
+        tariff = result.model_dump(mode="json")["evidence"]["tariff"]
+        assert tariff["pending_reason"] == pending
+
+    def test_a_dearer_holiday_leaves_the_estimate_unpriced(self, meter: Meter) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        tariff = build_energy_tariff(
+            meter.session, meter.session.get_one(Printer, meter.printer_id), ONE_PRICE
+        )
+        assert tariff.calendar is not None
+        holiday = {"start_minute": 0, "end_minute": 1440, "rate_per_kwh": "0.50"}
+        tariff.calendar = tariff.calendar | {
+            "exceptions": [{"day": "2026-12-25", "bands": [holiday]}]
+        }
+        attempt = meter.attempt(
+            (START, START + MINUTE), elapsed_known=False, production_rates=ESTIMATED
+        )
+        meter.session.commit()
+
+        assert summarize(meter.session, attempt).tariff_amount is None
+
+    def test_a_stop_is_priced_in_the_hours_it_was_seen(self, meter: Meter) -> None:
+        from app.modules.printing.energy.evidence import summarize
+
+        build_energy_tariff(
+            meter.session, meter.session.get_one(Printer, meter.printer_id), NIGHT_RATE
+        )
+        seen = START + 30 * MINUTE
+        attempt = meter.attempt(
+            (START, START + AWAY),
+            state=PrintJobState.CANCELLED,
+            elapsed_known=False,
+            production_rates=ESTIMATED | {"last_seen_printing": seen.isoformat()},
+        )
+        meter.session.commit()
+
+        assert summarize(meter.session, attempt).tariff_amount == Decimal("0.03")
