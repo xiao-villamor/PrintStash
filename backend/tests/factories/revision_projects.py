@@ -20,13 +20,21 @@ from tests.factories.storage import store_owned_bytes
 
 
 def project_bytes(note: str = "plate") -> bytes:
-    """A small 3MF package, as a slicer saves its project."""
+    """A small 3MF package, as a slicer saves its project.
+
+    Equal notes give equal bytes: a ZIP entry carries its date.
+    """
+    parts = {
+        "[Content_Types].xml": "<Types/>",
+        "_rels/.rels": "<Relationships/>",
+        "3D/3dmodel.model": "<model/>",
+        "Metadata/project_settings.config": note,
+    }
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
-        archive.writestr("[Content_Types].xml", "<Types/>")
-        archive.writestr("_rels/.rels", "<Relationships/>")
-        archive.writestr("3D/3dmodel.model", "<model/>")
-        archive.writestr("Metadata/project_settings.config", note)
+        for name, content in parts.items():
+            entry = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+            archive.writestr(entry, content)
     return stream.getvalue()
 
 

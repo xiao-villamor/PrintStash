@@ -23,6 +23,7 @@ the column being set is not the promise — being *seen* by the app is.
 
 from __future__ import annotations
 
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -129,6 +130,13 @@ class TestGeneratedIdentities:
 
         key = revision_projects.storage_key(project)
         assert backend.read_bytes(key) == factories.project_bytes()
+
+    def test_project_bytes_stay_equal_as_time_passes(self, monkeypatch):
+        monkeypatch.setattr(time, "time", lambda: 1_700_000_000.0)
+        earlier = factories.project_bytes()
+        monkeypatch.setattr(time, "time", lambda: 1_700_000_060.0)
+
+        assert factories.project_bytes() == earlier
 
     def test_camera_grant_builder_opens_the_camera(self, db_session):
         printer = factories.build_printer(db_session)
