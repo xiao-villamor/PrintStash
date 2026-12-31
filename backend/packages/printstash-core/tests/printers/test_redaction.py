@@ -147,6 +147,11 @@ class TestSecrets:
 
         assert found.value is None
 
+    def test_a_setting_that_is_not_an_address_is_still_a_secret(self):
+        found = redact(Reads(str), "x http://[broken y", Secrets(("http://[broken",)))
+
+        assert found.value is None
+
     def test_an_unset_secret_hides_nothing(self):
         found = redact(Number(0, 9), 4, Secrets((None, "", "  ")))
 

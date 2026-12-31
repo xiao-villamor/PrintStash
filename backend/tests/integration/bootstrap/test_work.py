@@ -14,6 +14,7 @@ says is owed is resubmitted without waiting for the first tick.
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -636,8 +637,37 @@ class TestStop:
         work_bootstrap.stop()
 
         assert runtime.heartbeat is not None
-        runtime.heartbeat.join(timeout=5)
         assert not runtime.heartbeat.is_alive()
+
+    def test_finishes_the_beat_under_way_before_shutting_down(
+        self, work_engine, work_catalog, monkeypatch
+    ) -> None:
+        _overlay["fence_heartbeat_seconds"] = 1
+        beating = threading.Event()
+        order: list[str] = []
+
+        def beat() -> None:
+            beating.set()
+            assert runtime.stop.wait(timeout=5)
+            executors.heartbeat(active_mutations=0)
+            order.append("beat finished")
+
+        shutdown = work_engine.shutdown
+
+        def shut_down() -> None:
+            order.append("engine shut down")
+            shutdown()
+
+        monkeypatch.setattr(work_engine, "shutdown", shut_down)
+        runtime = work_bootstrap.start(
+            engine=work_engine, catalog=work_catalog, on_heartbeat=beat
+        )
+        try:
+            assert beating.wait(timeout=5), "no heartbeat"
+        finally:
+            work_bootstrap.stop()
+
+        assert order == ["beat finished", "engine shut down"]
 
 
 class TestAfterRestore:

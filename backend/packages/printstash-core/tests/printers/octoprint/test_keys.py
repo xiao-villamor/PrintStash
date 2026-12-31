@@ -159,3 +159,14 @@ class TestHostileAnswers:
             await collect_key(base_url, token)
 
         assert seen == []
+
+    @pytest.mark.asyncio
+    async def test_refuses_a_request_that_was_not_created(self, answering):
+        base_url, _ = answering(
+            status_code=200, content=b'{"app_token": "%s"}' % TOKEN.encode()
+        )
+
+        with pytest.raises(OctoPrintError) as refused:
+            await request_key(base_url, "PrintStash")
+
+        assert refused.value.code == "provider_invalid_response"

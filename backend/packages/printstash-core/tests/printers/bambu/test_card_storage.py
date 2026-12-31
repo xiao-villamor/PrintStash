@@ -16,6 +16,7 @@ from ftplib import error_perm, error_temp
 
 import pytest
 
+from printstash_core.printers import bambu_storage
 from printstash_core.printers.bambu_storage import CardFile, CardFolder
 from printstash_core.printers.models import ProviderError
 
@@ -139,6 +140,39 @@ class TestListFolder:
         with pytest.raises(ProviderError) as refused:
             await _client(Card()).list_folder(CardFolder.ROOT)
         assert refused.value.action_code == "bambu_ftps_not_found"
+
+
+class TestListingLimits:
+    """A scan that stops half way would mark every file after it as missing."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("limit", "listings"),
+        [
+            pytest.param(
+                "_MOST_ENTRIES",
+                {"LIST cache": [_file("a.3mf"), _file("b.3mf"), _file("c.3mf")]},
+                id="files-in-one-folder",
+            ),
+            pytest.param(
+                "_MOST_ENTRIES",
+                {
+                    "LIST cache": [_folder("Parts"), _file("a.3mf")],
+                    "LIST cache/Parts": [_file("b.3mf")],
+                },
+                id="files-in-all-folders",
+            ),
+            pytest.param(
+                "_MOST_FOLDERS",
+                {"LIST cache": [_folder("Parts"), _folder("Toys")]},
+                id="folders",
+            ),
+        ],
+    )
+    async def test_fails_whole_past_a_limit(self, monkeypatch, limit, listings):
+        monkeypatch.setattr(bambu_storage, limit, 2)
+        with pytest.raises(ProviderError, match="bambu_inventory_too_large"):
+            await _client(Card(listings)).list_files()
 
 
 class TestDeleteFromFolder:

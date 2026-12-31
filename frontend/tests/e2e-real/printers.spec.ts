@@ -152,21 +152,13 @@ test.describe("printer settings conflict recovery", () => {
         (r) =>
           r.url().endsWith(`/api/v1/printers/${printer.id}`) && r.request().method() === "PATCH",
       );
-      await page
-        .locator("form")
-        .filter({ has: page.getByLabel("Name", { exact: true }) })
-        .getByRole("button", { name: "Save changes", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Save changes", exact: true }).click();
       expect((await firstSave).status()).toBe(200);
       const staleSave = second.waitForResponse(
         (r) =>
           r.url().endsWith(`/api/v1/printers/${printer.id}`) && r.request().method() === "PATCH",
       );
-      await second
-        .locator("form")
-        .filter({ has: second.getByLabel("Name", { exact: true }) })
-        .getByRole("button", { name: "Save changes", exact: true })
-        .click();
+      await second.getByRole("button", { name: "Save changes", exact: true }).click();
       expect((await staleSave).status()).toBe(412);
       await expect(second.getByLabel("Name", { exact: true })).toHaveValue(`${name}-revised`);
       await second.getByRole("button", { name: "Review current settings" }).click();

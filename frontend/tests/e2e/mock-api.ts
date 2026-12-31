@@ -1462,6 +1462,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/fleet/failed-destination") {
+    sendJson(res, null);
+    return;
+  }
   // Statistics reads: two failure causes, and no dated prints.
   if (url.pathname === "/api/v1/analytics/metrics/failures_by_printer") {
     sendJson(res, {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import socket
 from pathlib import Path
 
 import pytest
@@ -76,3 +77,18 @@ class TestLanInterfaces:
 class TestPrimaryHost:
     def test_returns_only_an_address_it_was_given(self):
         assert interfaces.primary_host(()) is None
+
+    def test_finds_the_address_other_networks_are_reached_from(self, monkeypatch):
+        monkeypatch.setattr(interfaces, "_DOCUMENTATION_HOST", ("127.0.0.1", 9))
+        loopback = LanInterface("lo", ipaddress.IPv4Interface("127.0.0.1/8"))
+
+        assert interfaces.primary_host((loopback,)) == "127.0.0.1"
+
+    def test_finds_none_without_a_route(self, monkeypatch):
+        class Unrouted(socket.socket):
+            def connect(self, address):
+                raise OSError("Network is unreachable")
+
+        monkeypatch.setattr(socket, "socket", Unrouted)
+
+        assert interfaces.primary_host((interface("eth0"),)) is None

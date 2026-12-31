@@ -50,7 +50,10 @@ test.describe("model library", () => {
       expect((await saved).ok()).toBe(true);
       await expect(dialog).toHaveCount(0);
       await page.reload();
-      await expect(page.getByText(printer, { exact: false })).toBeVisible();
+      await page
+        .getByRole("list", { name: "Print history" })
+        .getByRole("button", { name: `Failed on ${printer}` })
+        .click();
       await expect(page.getByText("Lifted corner", { exact: true })).toBeVisible();
       await expect(
         page.getByRole("button", { name: "Edit failure category: Adhesion" }),

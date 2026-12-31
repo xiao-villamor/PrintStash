@@ -10,6 +10,7 @@ import { collapseNavigationSidebar, gcodeFor, ingestModelFixture, stlFor } from 
 const HOUR = 3_600_000;
 const iso = (time: number) => new Date(time).toISOString();
 
+const UNREACHABLE = "http://127.0.0.1:9";
 const moonraker = `http://127.0.0.1:${process.env.PLAYWRIGHT_MOCK_PRINTER_PORT ?? 7530}`;
 
 async function printed(request: APIRequestContext, printer: number, file: number): Promise<number> {
@@ -50,6 +51,20 @@ async function emulatedPrinter(request: APIRequestContext, name: string): Promis
   });
   expect(added.ok(), await added.text()).toBe(true);
   return (await added.json()).id;
+}
+
+async function recordReceipt(request: APIRequestContext, job: number) {
+  const attempts = await request.get(`/api/v1/print-jobs/${job}/attempts`);
+  const { items }: { items: { id: number }[] } = await attempts.json();
+  const address = `/api/v1/production-attempts/${items[0].id}`;
+  const manual = { currency: "USD", material: "0.42" };
+  const proposal = await request.get(`${address}/cost`);
+  const { version, preview_hash } = await proposal.json();
+  const closed = await request.post(`${address}/reconcile`, {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { manual, reason: "Weighed", version, preview_hash },
+  });
+  expect(closed.ok(), await closed.text()).toBe(true);
 }
 
 async function openPeriodExpense(page: Page) {
@@ -244,7 +259,11 @@ test.describe("Prints that lack a datum", () => {
       [`Untimed ${stamp}`, file],
       [`Short ${stamp}`, short.id],
     ] as const) {
-      const printer = await emulatedPrinter(page.request, name);
+      const added = await page.request.post("/api/v1/printers", {
+        data: { name, provider: "moonraker", moonraker_url: UNREACHABLE },
+      });
+      expect(added.ok(), await added.text()).toBe(true);
+      const { id: printer }: { id: number } = await added.json();
       printers.push(printer);
       const job = await page.request.post(`/api/v1/models/${model}/print-jobs`, {
         data: {
@@ -261,7 +280,7 @@ test.describe("Prints that lack a datum", () => {
     const workload = page.getByRole("region", { name: "Printer workload" });
     await expect(workload.getByRole("row", { name: `Short ${stamp}` })).toContainText("40s");
     await page.screenshot({ path: info.outputPath("short-time.png") });
-    await expect(workload).not.toContainText(/\b0\s?(s|m)\b/);
+    await expect(workload.getByRole("row", { name: `Untimed ${stamp}` })).toHaveCount(0);
     for (const printer of printers) {
       expect((await page.request.delete(`/api/v1/printers/${printer}`)).ok()).toBe(true);
     }
@@ -273,19 +292,7 @@ test.describe("Prints that lack a datum", () => {
     const { model, file } = await aModel(page, name);
     const printer = await emulatedPrinter(page.request, name);
     await printed(page.request, printer, file);
-    const priced = await printed(page.request, printer, file);
-    const attempts = await page.request.get(`/api/v1/print-jobs/${priced}/attempts`);
-    const { items }: { items: { id: number }[] } = await attempts.json();
-    const attempt = items[0].id;
-    const address = `/api/v1/production-attempts/${attempt}`;
-    const manual = { currency: "USD", material: "0.42" };
-    const proposal = await page.request.get(`${address}/cost`);
-    const { version, preview_hash } = await proposal.json();
-    const closed = await page.request.post(`${address}/reconcile`, {
-      headers: { "Idempotency-Key": crypto.randomUUID() },
-      data: { manual, reason: "Weighed", version, preview_hash },
-    });
-    expect(closed.ok(), await closed.text()).toBe(true);
+    await recordReceipt(page.request, await printed(page.request, printer, file));
 
     const read = page.waitForResponse(
       (response) => new URL(response.url()).pathname === "/api/v1/cost-reports",
@@ -467,7 +474,7 @@ test.describe("Scope of the figures", () => {
     await page.screenshot({ path: info.outputPath("left-out.png") });
     await page.getByRole("link", { name: "Compare in the cost report" }).first().click();
     await expect(page).toHaveURL(/tab=costs/);
-    await expect(page.getByRole("heading", { name: "Cost report" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Cost report", exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath("left-out-report.png") });
   });
 
@@ -492,6 +499,7 @@ test.describe("Scope of the figures", () => {
     const attempt = page.getByRole("button", { name: new RegExp(`Job #${job}\\b`) });
     await expect(attempt).toBeVisible();
     const number = /^Attempt #\d+/.exec((await attempt.textContent())!)![0];
+    await recordReceipt(page.request, job);
 
     expect((await page.request.delete(`/api/v1/models/${model}`)).ok()).toBe(true);
     const purged = await page.request.delete(`/api/v1/models/${model}/purge`);

@@ -196,7 +196,7 @@ test.describe("fleet queue", () => {
       .getByRole("region", { name: "Recent print jobs" })
       .getByText(`#${job.id}`, { exact: true })
       .locator("..");
-    await expect(recentJob.getByText(`${modelName}.gcode`, { exact: true })).toBeVisible();
+    await expect(recentJob.getByText(modelName, { exact: true })).toBeVisible();
 
     await page.getByRole("tab", { name: "Maintenance" }).click();
     const care = page

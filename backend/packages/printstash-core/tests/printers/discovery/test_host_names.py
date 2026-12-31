@@ -100,6 +100,32 @@ class TestFindHost:
         with UdpResponder(second_time) as printer:
             assert ask(printer, "mk4.local") == "192.168.1.50"
 
+    def test_keeps_listening_after_an_answer_about_another_name(self):
+        other = packet(address("nas.local.", "192.168.1.70"))
+        records = [address("mk4.local.", "192.168.1.50")]
+        heard: list[bytes] = []
+
+        def other_first(asked: bytes) -> bytes | None:
+            heard.append(asked)
+            return other if len(heard) == 1 else dns_answers(asked, records)
+
+        with UdpResponder(other_first) as printer:
+            assert ask(printer, "mk4.local") == "192.168.1.50"
+
+    def test_gives_up_in_time_when_nobody_listens(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reserved:
+            reserved.bind(("127.0.0.1", 0))
+            closed = reserved.getsockname()[1]
+
+        found = find_host(
+            "mk4.local",
+            seconds=0.3,
+            interfaces=["127.0.0.1"],
+            group=("127.0.0.1", closed),
+        )
+
+        assert found is None
+
     def test_gives_up_in_time(self):
         with UdpResponder(lambda _asked: None) as printer:
             began = time.monotonic()

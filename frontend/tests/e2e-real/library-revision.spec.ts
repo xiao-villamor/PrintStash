@@ -24,8 +24,9 @@ test.describe("library revision", () => {
       );
       expect(newest.id).not.toBe(model.fileId);
 
-      await page.goto("/");
+      await page.goto(`/?q=${name}`);
       await collapseNavigationSidebar(page);
+      await expect(modelCard(page, name)).toHaveCount(1);
       await modelCard(page, name).hover();
       await expect(page.getByRole("button", { name: "Print Rev 2" })).toHaveCount(0);
       const downloaded = page.waitForRequest(/\/api\/v1\/files\/\d+\/download/);

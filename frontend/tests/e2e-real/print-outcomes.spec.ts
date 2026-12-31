@@ -78,5 +78,6 @@ test.describe("print outcomes", () => {
     await expect(row(print.id)).toHaveCount(0);
     await outcome.selectOption("cancelled");
     await expect(row(print.id)).not.toContainText("Printer reported");
+    expect((await page.request.delete(api)).ok()).toBe(true);
   });
 });

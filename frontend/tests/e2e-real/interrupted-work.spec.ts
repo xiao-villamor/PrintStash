@@ -157,13 +157,15 @@ async function installed(site: Site) {
   return { installation, page: await site.signIn(installation, SOURCE_ADMIN) };
 }
 
+const FINALIZE = /\/artifact-uploads\/[^/]+\/finalize$/;
+
 async function withholdAnswer(page: Page) {
   let lose = () => {};
   const lost = new Promise<void>((resolve) => {
     lose = resolve;
   });
   await page.route(
-    /\/artifact-uploads\/[^/]+\/finalize$/,
+    FINALIZE,
     async (route) => {
       await Promise.all([route.fetch().catch(() => null), lost]);
       await route.abort("connectionreset");
@@ -180,8 +182,11 @@ test.describe("work the server was doing when it died", () => {
     const name = "interrupted-upload";
     const file = mesh(name);
     const { installation, page } = await installed(site);
+    const answered = page.waitForResponse(FINALIZE);
     await submit(page, name, file);
-    await interrupt(installation, INGESTING);
+    await interrupt(installation, INGESTING, async () => {
+      await (await answered).finished();
+    });
     const recovered = await watch(page);
     await page.getByRole("button", { name: "Notifications" }).click();
     await expect(taskOf(page, name).getByText(unfinished)).toBeVisible();
@@ -258,7 +263,14 @@ test.describe("work the server was doing when it died", () => {
     { does: "only waits", meanwhile: async () => {} },
     {
       does: "uploads the file again",
-      meanwhile: (page: Page, name: string, file: Upload) => submit(page, name, file),
+      meanwhile: async (page: Page, name: string, file: Upload) => {
+        await expect(modelCard(page, name)).toBeVisible(RECOVERY);
+        await submit(page, name, file);
+        await page
+          .getByRole("dialog", { name: "Already in your Library" })
+          .getByRole("button", { name: "Use existing Model" })
+          .click();
+      },
     },
   ])
     test(`keeps one Model when a user who got no answer ${does}`, async ({ site }) => {

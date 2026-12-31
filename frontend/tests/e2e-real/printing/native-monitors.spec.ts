@@ -13,7 +13,7 @@ const monitors = [
     fleetProgress: "25%",
     progress: "25%",
     layers: "10 / 40",
-    minutes: "2 min",
+    minutes: "2m",
     nozzle: "218.5 °C",
   },
   {
@@ -25,7 +25,7 @@ const monitors = [
     fleetProgress: "99%",
     progress: "99%",
     layers: "31 / 33",
-    minutes: "2 min",
+    minutes: "2m",
     nozzle: "255 °C",
   },
   {
@@ -37,7 +37,7 @@ const monitors = [
     fleetProgress: "25%",
     progress: "25%",
     layers: "10 / 40",
-    minutes: "2 min",
+    minutes: "2m",
     nozzle: "218.5 °C",
   },
   {
@@ -61,7 +61,7 @@ const monitors = [
     fleetProgress: "1%",
     progress: "1.1%",
     layers: "6 / 43",
-    minutes: "55 min",
+    minutes: "55m",
     nozzle: "276 °C",
   },
 ] as const;
@@ -283,7 +283,7 @@ test.describe("Native LAN monitors", () => {
         if (layers) await expect(job.getByText(layers, { exact: true })).toBeVisible();
         else await expect(job.getByText(/^\d+ \/ \d+$/)).toHaveCount(0);
         if (minutes) await expect(job.getByText(minutes, { exact: true })).toBeVisible();
-        else await expect(job.getByText(/^\d+ min$/)).toHaveCount(0);
+        else await expect(job.getByText("Time remaining", { exact: true })).toHaveCount(0);
         await expect(
           page.getByRole("figure", { name: "Heater history" }).getByText(nozzle, { exact: true }),
         ).toBeVisible();

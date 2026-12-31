@@ -193,14 +193,14 @@ class TestOutlinerOnPostgres:
         from app.schemas.outliner import OutlinerQuery
 
         parent = build_collection(pg_session, "Private")
-        child = build_collection(pg_session, "Granted", parent=parent)
+        child = build_collection(pg_session, "Shown", parent=parent)
         viewer = build_user(pg_session)
         grant_collection_role(pg_session, viewer, child, CollectionRole.VIEW)
         visible = build_model(pg_session, f"{needle} visible", collection=child)
         build_model(pg_session, f"{needle} private", collection=parent)
         page = outliner.search(pg_session, viewer, OutlinerQuery(q=needle))
         assert [(row.id, row.collection_label) for row in page.items] == [
-            (visible.id, "Granted")
+            (visible.id, "Shown")
         ]
 
     def test_preserves_versioned_mixed_search(self, pg_session: Session) -> None:

@@ -82,8 +82,8 @@ test.describe("Late reports", () => {
     expect(commands(shop)).toEqual(sent(first.remote_filename));
 
     const row = await recentRow(shop, first);
-    await expect(row).toContainText(/failed/i);
-    await row.getByRole("button", { name: "Release", exact: true }).click();
+    await expect(row).toContainText("Print outcome unknown");
+    await row.getByRole("button", { name: "Release only", exact: true }).click();
     await expect
       .poll(() => commands(shop), { timeout: 45_000 })
       .toEqual(sent(first.remote_filename, second.remote_filename));
