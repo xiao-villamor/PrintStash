@@ -821,6 +821,10 @@ class TestS3CompatibilityCoverage:
             backend.print_photo_key(8, "photo.jpg")
             == "vault-data/print-photos/8/photo.jpg"
         )
+        assert (
+            backend.revision_project_key(9, "plate.3mf")
+            == "vault-data/revision-projects/9/plate.3mf"
+        )
 
     def test_publishes_a_source_that_only_reads(
         self, monkeypatch: pytest.MonkeyPatch

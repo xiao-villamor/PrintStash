@@ -3,16 +3,27 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
 from sqlmodel import Session, col, select
 
-from app.db.models import Collection, File, FileRevisionStatus, Model, User
+from app.db.models import (
+    Collection,
+    CollectionRole,
+    File,
+    FileRevisionStatus,
+    Model,
+    User,
+)
+from app.db.scopes import live
+from app.modules.identity import rbac
 from app.modules.ingestion import orca
 from app.modules.ingestion.known_files import TrashedMatch
-from app.schemas.orca import OrcaNativeContext, SourceMatch
+from app.modules.library.model_views.access import accessible_live_model_ids_stmt
+from app.schemas.orca import OrcaNativeContext, PlateSource, SourceMatch
 
 _LONGEST_PATH = 1024
 
@@ -68,6 +79,63 @@ def _stem(original_filename: str) -> str:
     return Path(name).stem
 
 
+@dataclass(frozen=True)
+class RevisionNote:
+    """What the person at the slicer wrote about the G-code they were making."""
+
+    label: str | None = None
+    notes: str | None = None
+
+
+def _known_origin(
+    session: Session,
+    user: User,
+    context: OrcaNativeContext,
+    sources: Sequence[PlateSource],
+) -> AttachedRevision | None:
+    """The one Design Version every part was opened from, when the slicer knows it.
+
+    The G-code decides which parts are on it. A part without a source, or parts
+    of several designs, leave the choice to the file names.
+    """
+    parts = _printed_parts(context)
+    ids = {source.file_id for source in sources if source.name in parts}
+    if not parts or parts - {source.name for source in sources}:
+        return None
+    rows = session.exec(
+        select(File, Model)
+        .join(Model, col(Model.id) == col(File.model_id))
+        .where(
+            col(File.id).in_(ids),
+            col(File.file_type).in_(orca.SOURCE_FILE_TYPES),
+            col(File.model_id).in_(accessible_live_model_ids_stmt(session, user)),
+            live(File),
+        )
+    ).all()
+    if len(rows) != len(ids):
+        return None
+    if len({source.design_version_id for source, _ in rows}) != 1:
+        return None
+    source, model = rows[0]
+    role = rbac.effective_collection_role(session, user, model.collection_id)
+    if not rbac.role_allows(role, CollectionRole.EDIT):
+        return None
+    return AttachedRevision(
+        model_hash=model.hash,
+        model_name=model.name,
+        design_version_id=source.design_version_id,
+    )
+
+
+def _printed_parts(context: OrcaNativeContext) -> set[str]:
+    if context.classification == "single_object" and context.source.filename:
+        return {context.source.filename}
+    labels = context.source.object_labels
+    if len({label.object_id for label in labels}) != context.source.object_count:
+        return set()
+    return {label.name for label in labels}
+
+
 def destination(
     session: Session,
     user: User,
@@ -75,8 +143,12 @@ def destination(
     *,
     original_filename: str,
     collection: str | None,
+    sources: Sequence[PlateSource] = (),
 ) -> AttachedRevision | StandaloneModel:
     """Attach only to one exact source; a doubt keeps the file, on its own."""
+    known = _known_origin(session, user, context, sources)
+    if known is not None:
+        return known
     resolution = orca.resolve_source_model(session, user, context)
     versions = resolution.design_version_ids
     if resolution.model is not None and len(versions) == 1:
@@ -127,6 +199,8 @@ class UploadSelection(TypedDict):
     trashed_match: str
     design_version_id: NotRequired[int]
     revision_status: NotRequired[str]
+    revision_label: NotRequired[str]
+    revision_notes: NotRequired[str]
 
 
 class IngestColumns(TypedDict):
@@ -140,6 +214,7 @@ def ingest_columns(
     target: AttachedRevision | StandaloneModel,
     context: OrcaNativeContext,
     ingestion_key: str,
+    note: RevisionNote,
 ) -> IngestColumns:
     """What the ordinary upload Job needs to file these bytes there."""
     stored: dict[str, object] = context.model_dump(mode="json", exclude_unset=True)
@@ -148,6 +223,10 @@ def ingest_columns(
         "ingestion_key": ingestion_key,
         "trashed_match": TrashedMatch.IGNORE.value,
     }
+    if note.label is not None:
+        selection["revision_label"] = note.label
+    if note.notes is not None:
+        selection["revision_notes"] = note.notes
     if isinstance(target, AttachedRevision):
         return {
             "model_name": target.model_name,

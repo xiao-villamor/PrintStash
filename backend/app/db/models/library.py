@@ -252,6 +252,7 @@ class File(SQLModel, table=True):
             "file_type",
         ),
         Index("ix_files_uploaded_id", "uploaded_at", "id"),
+        Index("ix_files_original_filename", "original_filename"),
         Index("ix_files_viewer_requested_id", "viewer_requested_at", "id"),
         Index(
             "ix_files_canonical_3mf_requested_id", "canonical_3mf_requested_at", "id"

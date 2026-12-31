@@ -61,7 +61,7 @@ from app.db.models import (
 )
 from app.db.scopes import live, trashed
 from app.modules.identity.rbac import accessible_collection_ids
-from app.modules.library import taxonomy
+from app.modules.library import revision_projects, taxonomy
 from app.modules.library.model_views.projections import metadata_read
 from app.modules.notifications import bot_chats
 from app.modules.printing import cameras, print_photos
@@ -113,6 +113,22 @@ class TestGeneratedIdentities:
         photo = factories.build_stored_print_photo(db_session, backend, job)
 
         assert print_photos.read_photo(photo).data == factories.jpeg_bytes()
+
+    def test_revision_project_builder_gives_a_revision_one_project(self, db_session):
+        revision = factories.build_file(db_session, factories.build_model(db_session))
+
+        project = factories.build_revision_project(db_session, revision)
+
+        assert revision_projects.get(db_session, revision.id) == project
+
+    def test_stored_revision_project_builder_owns_readable_bytes(self, db_session):
+        backend = get_backend()
+        revision = factories.build_file(db_session, factories.build_model(db_session))
+
+        project = factories.build_stored_revision_project(db_session, backend, revision)
+
+        key = revision_projects.storage_key(project)
+        assert backend.read_bytes(key) == factories.project_bytes()
 
     def test_camera_grant_builder_opens_the_camera(self, db_session):
         printer = factories.build_printer(db_session)

@@ -139,6 +139,7 @@ class TestPublishBytes:
             ("document_file", "document_file_key", (705, "manual.pdf")),
             ("document_image", "document_image_key", (706, "image.png")),
             ("print_photo", "print_photo_key", (708, "photo.jpg")),
+            ("revision_project", "revision_project_key", (709, "plate.3mf")),
             (
                 "multipart_model_cover",
                 "multipart_model_cover_key",

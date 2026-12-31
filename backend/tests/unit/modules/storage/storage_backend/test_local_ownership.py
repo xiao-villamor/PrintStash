@@ -263,6 +263,12 @@ class TestLocalKeyDerivation:
                 "print-photos/6/photo.jpg",
                 id="print-photo",
             ),
+            pytest.param(
+                lambda backend: backend.revision_project_key(9, "plate.3mf"),
+                "data",
+                "revision-projects/9/plate.3mf",
+                id="revision-project",
+            ),
         ],
     )
     def test_puts_each_object_kind_under_the_expected_root(

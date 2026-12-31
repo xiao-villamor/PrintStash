@@ -751,6 +751,10 @@ class TestKeyDerivation:
                 "multipart-covers/5/cover.webp",
             ),
             (lambda b: b.print_photo_key(6, "photo.jpg"), "print-photos/6/photo.jpg"),
+            (
+                lambda b: b.revision_project_key(9, "plate.3mf"),
+                "revision-projects/9/plate.3mf",
+            ),
         ],
     )
     def test_puts_every_object_kind_in_its_own_namespace(

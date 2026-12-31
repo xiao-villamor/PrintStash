@@ -37,6 +37,7 @@ from app.schemas.printers import (
     PrintJobReproducibilityRead,
 )
 from app.schemas.production_costing import JobProductionCost, PrinterExpenses
+from app.schemas.revision_projects import RevisionProjectRead
 
 
 class MetadataRead(BaseModel):
@@ -116,6 +117,10 @@ class FileRead(BaseModel):
     # The compact mesh the 3D viewer downloads, once derived. Without it the
     # viewer reads ``/files/{id}/stl``.
     viewer_mesh_url: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # The slicer project this G-code was made from, when one was kept.
+    project: RevisionProjectRead | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
 

@@ -4238,6 +4238,22 @@
         "title": "Body_inspect_archive_background_api_v1_ingest_archive_inspect_post",
         "type": "object"
       },
+      "Body_keep_project_api_v1_files__file_id__project_put": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "description": "The .3mf project",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_keep_project_api_v1_files__file_id__project_put",
+        "type": "object"
+      },
       "Body_put_model_cover_api_v1_models__model_id__cover_put": {
         "properties": {
           "file": {
@@ -16680,6 +16696,16 @@
           "original_filename": {
             "title": "Original Filename",
             "type": "string"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevisionProjectRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "revision_label": {
             "anyOf": [
@@ -32474,6 +32500,166 @@
         "title": "PlateFilamentRead",
         "type": "object"
       },
+      "PlateHistoryRead": {
+        "properties": {
+          "parts": {
+            "description": "One answer for each requested file, then for each name.",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatePartMatched"
+                },
+                {
+                  "$ref": "#/components/schemas/PlatePartUnmatched"
+                }
+              ]
+            },
+            "title": "Parts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "title": "PlateHistoryRead",
+        "type": "object"
+      },
+      "PlateModelRead": {
+        "properties": {
+          "collection_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Label"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prints": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintCountsRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Over every Revision; null for people who may not see it."
+          },
+          "revision_count": {
+            "title": "Revision Count",
+            "type": "integer"
+          },
+          "revisions": {
+            "description": "The most useful Revisions first, a bounded number of them.",
+            "items": {
+              "$ref": "#/components/schemas/PlateRevisionRead"
+            },
+            "title": "Revisions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "collection_label",
+          "revision_count",
+          "prints",
+          "revisions"
+        ],
+        "title": "PlateModelRead",
+        "type": "object"
+      },
+      "PlatePartMatched": {
+        "properties": {
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "match": {
+            "const": "matched",
+            "default": "matched",
+            "title": "Match",
+            "type": "string"
+          },
+          "model": {
+            "$ref": "#/components/schemas/PlateModelRead"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "PlatePartMatched",
+        "type": "object"
+      },
+      "PlatePartUnmatched": {
+        "description": "``ambiguous`` when several Models hold a file with this name.",
+        "properties": {
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "match": {
+            "enum": [
+              "ambiguous",
+              "not_found"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "match"
+        ],
+        "title": "PlatePartUnmatched",
+        "type": "object"
+      },
       "PlatePlacementIssue": {
         "description": "Why readable plates have no rectangle of the build.",
         "enum": [
@@ -32510,6 +32696,238 @@
           "max_y"
         ],
         "title": "PlateRegionRead",
+        "type": "object"
+      },
+      "PlateRevisionRead": {
+        "description": "One sliced Revision with the settings a person would repeat.",
+        "properties": {
+          "bed_temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bed Temperature C"
+          },
+          "estimated_time_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Time S"
+          },
+          "filament_weight_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filament Weight G"
+          },
+          "file_id": {
+            "title": "File Id",
+            "type": "integer"
+          },
+          "has_project": {
+            "title": "Has Project",
+            "type": "boolean"
+          },
+          "infill_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Infill Percent"
+          },
+          "is_recommended": {
+            "title": "Is Recommended",
+            "type": "boolean"
+          },
+          "layer_height_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer Height Mm"
+          },
+          "material_brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Brand"
+          },
+          "material_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Type"
+          },
+          "nozzle_diameter_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Diameter Mm"
+          },
+          "nozzle_temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Temperature C"
+          },
+          "printer_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Model"
+          },
+          "prints": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintCountsRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for people who may not see print history."
+          },
+          "revision_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Label"
+          },
+          "revision_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Notes"
+          },
+          "revision_number": {
+            "title": "Revision Number",
+            "type": "integer"
+          },
+          "revision_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileRevisionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "same_design": {
+            "description": "Whether it was sliced from the Design Version on the plate.",
+            "title": "Same Design",
+            "type": "boolean"
+          },
+          "support_material": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Material"
+          },
+          "uploaded_at": {
+            "format": "date-time",
+            "title": "Uploaded At",
+            "type": "string"
+          },
+          "wall_loops": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wall Loops"
+          }
+        },
+        "required": [
+          "file_id",
+          "revision_number",
+          "revision_label",
+          "revision_status",
+          "revision_notes",
+          "is_recommended",
+          "same_design",
+          "uploaded_at",
+          "printer_model",
+          "nozzle_diameter_mm",
+          "layer_height_mm",
+          "infill_percent",
+          "wall_loops",
+          "support_material",
+          "nozzle_temperature_c",
+          "bed_temperature_c",
+          "material_type",
+          "material_brand",
+          "estimated_time_s",
+          "filament_weight_g",
+          "prints",
+          "has_project"
+        ],
+        "title": "PlateRevisionRead",
         "type": "object"
       },
       "Point": {
@@ -33163,6 +33581,31 @@
           "updated_at"
         ],
         "title": "PrintBatchRead",
+        "type": "object"
+      },
+      "PrintCountsRead": {
+        "description": "How the prints ended, corrected by the reviews people gave them.",
+        "properties": {
+          "cancelled": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "completed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Completed",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed",
+            "type": "integer"
+          }
+        },
+        "title": "PrintCountsRead",
         "type": "object"
       },
       "PrintDataCoverageRead": {
@@ -42511,6 +42954,26 @@
         ],
         "title": "RevisionChoice",
         "type": "string"
+      },
+      "RevisionProjectRead": {
+        "description": "The slicer project kept with a sliced Revision.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "size_bytes",
+          "created_at"
+        ],
+        "title": "RevisionProjectRead",
+        "type": "object"
       },
       "RevisionStatusFilter": {
         "description": "A revision's status as a filter; ``unmarked`` is a revision without one.",
@@ -66952,6 +67415,101 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/project": {
+      "get": {
+        "operationId": "download_project_api_v1_files__file_id__project_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "model/3mf": {}
+            },
+            "description": "Successful Response"
+          },
+          "410": {
+            "description": "The project is missing from storage"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download the slicer project of a sliced Revision",
+        "tags": [
+          "revision projects"
+        ]
+      },
+      "put": {
+        "description": "Stores the 3MF project a Revision was sliced from. The first project stays: sending another answers with the one that was kept.",
+        "operationId": "keep_project_api_v1_files__file_id__project_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_keep_project_api_v1_files__file_id__project_put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionProjectRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "The file is not a 3MF project, or the target no G-code"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Keep the slicer project of a sliced Revision",
+        "tags": [
+          "revision projects"
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/project-conversion": {
       "get": {
         "description": "Returns 202 while a background Job prepares the conversion, or 422 with its refusal reason. With `report=true` returns the report and digest once ready. To download a project whose report contains lost or unverified data, pass its digest as `acknowledged_report`; a missing or stale acknowledgement returns 409. 501 means the converter is unavailable.",
@@ -84534,6 +85092,87 @@
         "summary": "Search",
         "tags": [
           "outliner"
+        ]
+      }
+    },
+    "/api/v1/plate-history": {
+      "get": {
+        "description": "Names the Model each part came from, its most useful Revisions and how their prints ended. A part is a source file by id, or by its exact file name when the slicer opened it from somewhere else. Several Models with the same file name are `ambiguous`. Print results are for administrators.",
+        "operationId": "read_plate_history_api_v1_plate_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "file_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 20,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "File Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlateHistoryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "What is known about the parts on a slicer's plate",
+        "tags": [
+          "revision projects"
         ]
       }
     },

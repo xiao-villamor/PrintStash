@@ -93,6 +93,7 @@ from tests.factories.protocols import (
     MakePrintRequestJob,
     MakePrintReview,
     MakeProvenanceSource,
+    MakeRevisionProject,
     MakeSearchDependency,
     MakeSearchExpansion,
     MakeSearchExpansionTerm,
@@ -352,6 +353,12 @@ def make_failure_alert(db_session: Session) -> MakeFailureAlert:
 def make_print_photo(db_session: Session) -> MakePrintPhoto:
     """The record of one camera photo of an attempt, without its bytes."""
     return _bound(factories.build_print_photo, db_session)
+
+
+@pytest.fixture
+def make_revision_project(db_session: Session) -> MakeRevisionProject:
+    """The record of a Revision's slicer project, without its bytes."""
+    return _bound(factories.build_revision_project, db_session)
 
 
 @pytest.fixture
@@ -751,6 +758,7 @@ __all__ = [
     "make_telegram_pairing",
     "make_print_job",
     "make_print_photo",
+    "make_revision_project",
     "make_printer_camera",
     "make_printer",
     "make_printer_dispatch_grant",

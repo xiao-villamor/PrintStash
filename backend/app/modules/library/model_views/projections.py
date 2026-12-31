@@ -45,7 +45,7 @@ from app.modules.analytics.print_facts import print_outcome
 from app.modules.derivatives.kinds import MESH_TYPES
 from app.modules.derivatives.sliced_reads import meshless_archives
 from app.modules.identity import rbac
-from app.modules.library import collection_tree
+from app.modules.library import collection_tree, revision_projects
 from app.modules.media.fingerprints import ALGORITHM_VERSION
 from app.modules.media.sliced_archive import SlicedGeometry
 from app.modules.media.thumbnail_urls import thumb_url
@@ -63,6 +63,7 @@ from app.schemas.models import (
     PrintSummaryRead,
 )
 from app.schemas.orca import StoredNativeContext
+from app.schemas.revision_projects import RevisionProjectRead
 
 from .extensions import similarity_summaries
 from .viewer_meshes import viewer_mesh_urls
@@ -178,6 +179,7 @@ def _file_reads_with_revisions(
     meshless = meshless_archives(session, [model_id])
     profiles = cost_profiles(session)
     viewer_meshes = viewer_mesh_urls(session, model_id)
+    projects = revision_projects.of_model(session, model_id)
     return [
         FileRead(
             sliced_geometry=SlicedGeometry.GCODE_ONLY if f.id in meshless else None,
@@ -201,6 +203,9 @@ def _file_reads_with_revisions(
             tags=tags_by_file.get(f.id, []),
             metadata=metadata_read(session, md, profiles) if md else None,
             viewer_mesh_url=viewer_meshes.get(f.id),
+            project=RevisionProjectRead.model_validate(projects[f.id])
+            if f.id in projects
+            else None,
         )
         for f, md in files_with_meta
     ]
