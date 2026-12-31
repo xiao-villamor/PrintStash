@@ -277,6 +277,17 @@ describe("library", () => {
     expect(screen.getByText(shown)).toBeVisible();
   });
 
+  it("asks again after a failure", async () => {
+    const { sent, receive } = openTab(CONNECTED);
+    receive({ type: "models", query: "", problem: "unreachable" });
+    sent.mockClear();
+
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(sent).toHaveBeenCalledExactlyOnceWith({ type: "models", query: "" });
+    expect(screen.getByText("Loading…")).toBeVisible();
+  });
+
   it("shows a picture when it arrives", () => {
     const { receive } = openLibrary([BRACKET]);
 
