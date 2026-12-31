@@ -6,23 +6,17 @@
  * The plugin's half of the conversation is in
  * `backend/tests/unit/integrations/orcaslicer/`.
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { runInThisContext } from "node:vm";
-
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const root = resolve(import.meta.dirname, "../../../integrations/orcaslicer/printstash");
-const page = readFileSync(resolve(root, "page.html"), "utf8");
-const languages: Record<string, Record<string, string>> = JSON.parse(
-  readFileSync(resolve(root, "messages.json"), "utf8"),
-);
+import { closePage, missingTexts, openPage } from "../orcaslicer-pages";
 
 interface SavedExport {
   id: string;
   name: string;
+  label: string;
+  project: string;
   size: number;
   created: number;
   state: string;
@@ -41,12 +35,33 @@ interface State {
   username: string;
   collection: string;
   saving: boolean;
+  projects: boolean;
+  panel: boolean;
+  tip: boolean;
   exports: SavedExport[];
+}
+
+interface FoundModel {
+  id: number;
+  name: string;
+  collection: string;
+  gcodes: number;
+  picture: string;
 }
 
 type Message =
   | State
   | { type: "denied" }
+  | { type: "errand"; token: string }
+  | { type: "models"; query: string; items?: FoundModel[]; total?: number; problem?: string }
+  | { type: "picture"; id: number; data: string }
+  | {
+      type: "adding";
+      id: number;
+      state: string;
+      problem?: string;
+      files?: { id: number; name: string; size: number }[];
+    }
   | { type: "collections"; query: string; items: { path: string; label: string }[] };
 
 const CONNECTED: State = {
@@ -58,12 +73,17 @@ const CONNECTED: State = {
   username: "ana",
   collection: "",
   saving: true,
+  projects: true,
+  panel: true,
+  tip: true,
   exports: [],
 };
 const DISCONNECTED: State = { ...CONNECTED, connected: false, url: "", username: "" };
 const EXPORT: SavedExport = {
   id: "one",
   name: "bracket.gcode",
+  label: "",
+  project: "none",
   size: 1_048_576,
   created: 1_767_225_600,
   state: "saved",
@@ -73,31 +93,30 @@ const EXPORT: SavedExport = {
   viewable: true,
 };
 
+const BRACKET: FoundModel = {
+  id: 7,
+  name: "Bracket",
+  collection: "Parts",
+  gcodes: 2,
+  picture: "",
+};
+
 function openTab(state: State) {
-  const sent = vi.fn<(message: { type: string }) => void>();
-  let receive: (message: Message) => void = () => {};
-  vi.stubGlobal("orca", {
-    postMessage: sent,
-    onMessage: (handler: typeof receive) => {
-      receive = handler;
-    },
-  });
-  const [markup, script] = page
-    .replace("__MESSAGES__", () => JSON.stringify(languages.en))
-    .match(/<body>([\s\S]*)<script>([\s\S]*)<\/script>/)!
-    .slice(1);
-  document.documentElement.lang = "en";
-  document.body.innerHTML = markup!;
-  runInThisContext(`{${script}}`);
-  receive(state);
-  sent.mockClear();
-  return { sent, receive: (message: Message) => receive(message) };
+  const page = openPage<Message>("page.html");
+  page.receive(state);
+  page.sent.mockClear();
+  return page;
 }
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  document.body.innerHTML = "";
-});
+function openLibrary(items: FoundModel[], total = items.length) {
+  const page = openTab(CONNECTED);
+  page.receive({ type: "models", query: "", items, total });
+  return page;
+}
+
+const card = (name: string) => screen.getByText(name).closest<HTMLElement>(".model")!;
+
+afterEach(closePage);
 
 describe("connect", () => {
   it("sends what was typed to sign in", async () => {
@@ -198,14 +217,140 @@ describe("connected", () => {
   });
 
   it.each([
-    { saving: true, asks: false },
-    { saving: false, asks: true },
-  ])("turns saving from $saving to $asks", async ({ saving, asks }) => {
-    const { sent } = openTab({ ...CONNECTED, saving });
+    { setting: "saving", title: "Save exports", on: true },
+    { setting: "saving", title: "Save exports", on: false },
+    { setting: "projects", title: "Save the project too", on: true },
+    { setting: "panel", title: "History beside the plate", on: true },
+  ])("turns $setting from $on to the opposite", async ({ setting, title, on }) => {
+    const { sent } = openTab({ ...CONNECTED, [setting]: on });
 
-    await userEvent.click(screen.getByRole("switch", { name: "Save exports" }));
+    await userEvent.click(screen.getByRole("switch", { name: title }));
 
-    expect(sent).toHaveBeenCalledExactlyOnceWith({ type: "saving", on: asks });
+    expect(sent).toHaveBeenCalledExactlyOnceWith({ type: "switch", name: setting, on: !on });
+  });
+
+  it("answers an errand of the plugin", () => {
+    const { sent, receive } = openTab(CONNECTED);
+
+    receive({ type: "errand", token: "abc" });
+
+    expect(sent).toHaveBeenCalledExactlyOnceWith({ type: "errand", token: "abc" });
+  });
+});
+
+describe("library", () => {
+  it("asks for the newest models once connected", () => {
+    const { sent, receive } = openPage<Message>("page.html");
+
+    receive(CONNECTED);
+    receive(CONNECTED);
+
+    const asked = sent.mock.calls.filter(([message]) => message.type === "models");
+    expect(asked).toEqual([[{ type: "models", query: "" }]]);
+  });
+
+  it("says how many it leaves out", () => {
+    openLibrary([BRACKET], 31);
+
+    expect(screen.getByText("Showing 1 of 31. Search to find the rest.")).toBeVisible();
+  });
+
+  it("ignores the answer to an older search", async () => {
+    const { sent, receive } = openLibrary([]);
+    await userEvent.type(screen.getByLabelText("Search your library"), "br");
+    const search = { type: "models", query: "br" };
+    await vi.waitFor(() => expect(sent).toHaveBeenLastCalledWith(search));
+
+    receive({ type: "models", query: "b", items: [{ ...BRACKET, name: "Box" }], total: 1 });
+
+    expect(screen.queryByText("Box")).toBeNull();
+  });
+
+  it.each([
+    { answer: { items: [], total: 0 }, shown: "Your library has no models yet." },
+    { answer: { problem: "unreachable" }, shown: "PrintStash does not answer at this address." },
+  ])("explains an empty list: $shown", ({ answer, shown }) => {
+    const { receive } = openTab(CONNECTED);
+
+    receive({ type: "models", query: "", ...answer });
+
+    expect(screen.getByText(shown)).toBeVisible();
+  });
+
+  it("shows a picture when it arrives", () => {
+    const { receive } = openLibrary([BRACKET]);
+
+    receive({ type: "picture", id: 7, data: "data:image/webp;base64,AA" });
+
+    expect(card("Bracket").querySelector("img")).toHaveAttribute(
+      "src",
+      "data:image/webp;base64,AA",
+    );
+  });
+
+  it("adds a model to the plate", async () => {
+    const { sent } = openLibrary([BRACKET]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Add to plate: Bracket" }));
+
+    expect(sent).toHaveBeenLastCalledWith({ type: "add", id: 7, file: 0 });
+    expect(screen.getByRole("button", { name: "Adding…: Bracket" })).toBeDisabled();
+  });
+
+  it.each([
+    { state: "opened", problem: undefined, shown: "Sent to the plate." },
+    { state: "nothing", problem: undefined, shown: "It has no file OrcaSlicer can open." },
+    { state: "failed", problem: "gone", shown: "It is no longer in PrintStash." },
+  ])("says how adding ended: $state", ({ state, problem, shown }) => {
+    const { receive } = openLibrary([BRACKET]);
+
+    receive({ type: "adding", id: 7, state, problem });
+
+    expect(within(card("Bracket")).getByRole("status")).toHaveTextContent(shown);
+  });
+
+  it("adds the file chosen from a model with several", async () => {
+    const { sent, receive } = openLibrary([BRACKET]);
+    const files = [
+      { id: 1, name: "body.stl", size: 2048 },
+      { id: 2, name: "lid.stl", size: 2048 },
+    ];
+    receive({ type: "adding", id: 7, state: "choose", files });
+
+    const choices = screen.getByRole("dialog", { name: "Which file of Bracket?" });
+    await userEvent.click(within(choices).getByRole("button", { name: /lid\.stl/ }));
+
+    expect(sent).toHaveBeenLastCalledWith({ type: "add", id: 7, file: 2 });
+    expect(choices).not.toBeVisible();
+  });
+
+  it("returns to the model when no file is chosen", async () => {
+    const { receive } = openLibrary([BRACKET]);
+    const files = [{ id: 1, name: "body.stl", size: 2048 }];
+    receive({ type: "adding", id: 7, state: "choose", files });
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.getByRole("button", { name: "Add to plate: Bracket" })).toHaveFocus();
+  });
+
+  it("explains a second window of OrcaSlicer", () => {
+    const { receive } = openLibrary([BRACKET]);
+
+    receive({ type: "adding", id: 7, state: "second_window" });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("OrcaSlicer opened it in another window.");
+  });
+
+  it("explains the questions of OrcaSlicer until dismissed", async () => {
+    const { sent, receive } = openLibrary([BRACKET]);
+    receive({ type: "adding", id: 7, state: "opened" });
+    const tip = screen.getByText(/OrcaSlicer asks before it opens each file/).parentElement!;
+
+    await userEvent.click(within(tip).getByRole("button", { name: "Dismiss" }));
+
+    expect(tip).not.toBeVisible();
+    expect(sent).toHaveBeenLastCalledWith({ type: "switch", name: "tip", on: false });
   });
 });
 
@@ -285,6 +430,12 @@ describe("exports", () => {
     expect(screen.getByText("Not a G-code file")).toBeVisible();
   });
 
+  it("shows the label and the project it was saved with", () => {
+    openTab({ ...CONNECTED, exports: [{ ...EXPORT, label: "Strong", project: "saved" }] });
+
+    expect(screen.getByText(/^Strong · .* · 1 MB · with project$/)).toBeVisible();
+  });
+
   it("shows a file name as text", () => {
     openTab({ ...CONNECTED, exports: [{ ...EXPORT, name: "<img src=x>.gcode" }] });
 
@@ -304,8 +455,6 @@ describe("exports", () => {
 
 describe("texts", () => {
   it("names only texts that exist", () => {
-    const used = [...page.matchAll(/(?:say\(|data-text=)"([\w.]+)"/g)].map(([, name]) => name!);
-
-    expect(used.filter((name) => !(name in languages.en!))).toEqual([]);
+    expect(missingTexts("page.html")).toEqual([]);
   });
 });

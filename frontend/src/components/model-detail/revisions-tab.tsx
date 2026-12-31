@@ -699,6 +699,18 @@ export function RevisionsTab({
                             >
                               {uiText("Download G-code")}
                             </MenuItem>
+                            {f.project && (
+                              <MenuItem
+                                onSelect={() => {
+                                  setActionsFileId(null);
+                                  void downloadAuthenticatedFile(
+                                    `/api/v1/files/${f.id}/project`,
+                                  ).catch((error) => toast.error(error));
+                                }}
+                              >
+                                {uiText("revision.downloadProject")}
+                              </MenuItem>
+                            )}
                             {onLogPrint && (
                               <MenuItem
                                 onSelect={() => {

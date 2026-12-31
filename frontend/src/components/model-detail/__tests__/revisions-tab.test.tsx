@@ -565,6 +565,44 @@ describe("RevisionsTab", () => {
     expect(JSON.parse(view.requestsWithMethod("PATCH")[0].body ?? "{}")).toEqual(patch);
   });
 
+  describe("the project a slicer sent", () => {
+    it("downloads the one kept with the revision", async () => {
+      const user = userEvent.setup();
+      const saved = vi.fn<(filename: string) => void>();
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+        function (this: HTMLAnchorElement) {
+          saved(this.download);
+        },
+      );
+      vi.stubGlobal(
+        "URL",
+        Object.assign(URL, { createObjectURL: () => "blob:project", revokeObjectURL: () => {} }),
+      );
+      renderRevisions({
+        revisions: [aRevision({ project: { size_bytes: 7, created_at: FROZEN_NOW } })],
+        routes: {
+          "GET /api/v1/files/20/project": new Response("project", {
+            headers: { "content-disposition": 'attachment; filename="part_0.2mm.3mf"' },
+          }),
+        },
+      });
+
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
+      await user.click(screen.getByRole("menuitem", { name: "Download 3MF project" }));
+
+      await waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith("part_0.2mm.3mf"));
+    });
+
+    it("offers nothing for a revision without one", async () => {
+      const user = userEvent.setup();
+      renderRevisions();
+
+      await user.click(await screen.findByRole("button", { name: "More actions for Rev 1" }));
+
+      expect(screen.queryByRole("menuitem", { name: "Download 3MF project" })).toBeNull();
+    });
+  });
+
   describe("deleting a revision", () => {
     it("asks before deleting", async () => {
       // A revision is bytes nobody can re-slice from memory.
