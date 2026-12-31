@@ -26,7 +26,8 @@ def _request_identity(
     payload: DocumentCreate, user: User, request_id: UUID
 ) -> tuple[str, str]:
     key = sha256(f"{user.id}:{request_id}".encode()).hexdigest()
-    return key, sha256(payload.model_dump_json().encode()).hexdigest()
+    exclude = {"model_visibility"} if payload.model_visibility is None else set()
+    return key, sha256(payload.model_dump_json(exclude=exclude).encode()).hexdigest()
 
 
 def _created_by(
@@ -80,6 +81,7 @@ def create_markdown(
         created_by=user.id,
         updated_by=user.id,
     )
+    document_access.set_visibility(document, payload.model_visibility)
     session.add(document)
     try:
         session.flush()

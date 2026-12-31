@@ -260,6 +260,26 @@ groups use AND; repeated tags retain AND behavior. Saved Views store the same
 contract, so old views continue to load and new views restore all active filters.
 
 
+## Collection documents on Model pages
+
+Keep one copy of a guide in the Collection that owns it. In **Documents**, choose
+**Show upload in** before uploading a file. For a new Markdown note or an existing
+document, use **Show in** in the editor and save the change.
+
+- **This collection only** keeps the document off Model pages.
+- **This collection and its models** also shows it on Models directly in the
+  Collection. This is the default, including for existing Collection documents.
+- **This collection and all models in its tree** includes Models in subcollections
+  at every depth.
+
+Open **Documentation** on a Model to find its attachments and a separate group
+for each Collection sharing a guide. The links open the original, so a change
+applies everywhere. Readers need access to the source Collection. Moving a
+Model updates the links. Deleting a Model leaves the shared guides intact.
+
+For instructions that apply to just one Model, use **Add attachment** on that
+Model. Multipart guides stay with their Multipart Model.
+
 ## Archive review
 
 Before importing an archive, review its structure and destination collection.

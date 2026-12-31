@@ -601,6 +601,12 @@ class NotificationFailure(str, Enum):
     INSIGHT_SUBSCRIPTION_WITHDRAWN = "insight_subscription_withdrawn"
 
 
+class DocumentVisibility(StrEnum):
+    COLLECTION = "collection"
+    DIRECT = "direct"
+    SUBTREE = "subtree"
+
+
 class DocumentKind(str, Enum):
     MARKDOWN = "markdown"  # editable in-app, content in ``body``
     PDF = "pdf"  # binary blob under document_file_key

@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SharedDocuments } from "@/components/model-attachments/shared-documents";
 import { ModelAttachments } from "@/components/model-attachments";
 import { attachmentReader } from "@/components/model-attachments/attachment-reader";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
@@ -45,6 +46,46 @@ function renderAttachments(documents: DocumentListItem[], routes: RouteTable = {
     },
   });
 }
+
+describe("SharedDocuments", () => {
+  it("pages source links without offering deletion", async () => {
+    const user = userEvent.setup();
+    const links = Array.from({ length: 101 }, (_, id) => ({
+      id: id + 1,
+      name: `Guide ${id + 1}`,
+      collection_id: 5,
+      collection_name: "Kit",
+    }));
+    renderApp(<SharedDocuments modelId={42} collectionId={5} />, {
+      routes: {
+        "GET /api/v1/documents/shared?model_id=42&limit=101&offset=0": json(links),
+        "GET /api/v1/documents/shared?model_id=42&limit=101&offset=100": json(links.slice(100)),
+      },
+    });
+    expect(await screen.findByRole("heading", { name: "Shared from Kit" })).toBeVisible();
+    expect(screen.queryByText("Guide 101")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Delete/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("link", { name: "Guide 101" })).toHaveAttribute(
+      "href",
+      "/documents/101",
+    );
+  });
+
+  it("recovers a failed shared read", async () => {
+    const user = userEvent.setup();
+    const url = "GET /api/v1/documents/shared?model_id=42&limit=101&offset=0";
+    const app = renderApp(<SharedDocuments modelId={42} collectionId={5} />, {
+      routes: { [url]: json({ detail: "unavailable" }, 503) },
+    });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    app.route({
+      [url]: json([{ id: 1, name: "Guide", collection_id: 5, collection_name: "Kit" }]),
+    });
+    await user.click(retry);
+    expect(await screen.findByRole("link", { name: "Guide" })).toBeVisible();
+  });
+});
 
 describe("ModelAttachments", () => {
   afterEach(() => {

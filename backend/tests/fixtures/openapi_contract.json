@@ -3896,6 +3896,16 @@
             ],
             "title": "Model Id"
           },
+          "model_visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "multipart_model_id": {
             "anyOf": [
               {
@@ -12735,6 +12745,16 @@
             ],
             "title": "Model Id"
           },
+          "model_visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "multipart_model_id": {
             "anyOf": [
               {
@@ -12971,6 +12991,16 @@
             ],
             "title": "Model Id"
           },
+          "model_visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "multipart_model_id": {
             "anyOf": [
               {
@@ -12999,7 +13029,8 @@
           "name",
           "kind",
           "model_id",
-          "updated_at"
+          "updated_at",
+          "model_visibility"
         ],
         "title": "DocumentRead",
         "type": "object"
@@ -13019,6 +13050,16 @@
             ],
             "title": "Body"
           },
+          "model_visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "anyOf": [
               {
@@ -13035,6 +13076,15 @@
         },
         "title": "DocumentUpdate",
         "type": "object"
+      },
+      "DocumentVisibility": {
+        "enum": [
+          "collection",
+          "direct",
+          "subtree"
+        ],
+        "title": "DocumentVisibility",
+        "type": "string"
       },
       "DownloadRead": {
         "properties": {
@@ -43878,6 +43928,34 @@
         "title": "SharedCollectionRead",
         "type": "object"
       },
+      "SharedDocument": {
+        "properties": {
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "integer"
+          },
+          "collection_name": {
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "collection_id",
+          "collection_name"
+        ],
+        "title": "SharedDocument",
+        "type": "object"
+      },
       "SharedFileRead": {
         "properties": {
           "bbox_x_mm": {
@@ -62338,6 +62416,81 @@
           }
         ],
         "summary": "Create a markdown document",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/v1/documents/shared": {
+      "get": {
+        "operationId": "shared_documents_api_v1_documents_shared_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SharedDocument"
+                  },
+                  "title": "Response Shared Documents Api V1 Documents Shared Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Collection Documents shared with a Model",
         "tags": [
           "documents"
         ]

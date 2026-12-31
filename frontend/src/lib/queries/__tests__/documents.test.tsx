@@ -15,6 +15,7 @@ const document: DocumentRead = {
   kind: "markdown",
   collection: "parts",
   collection_id: 1,
+  model_visibility: "direct",
   multipart_model_id: null,
   model_id: null,
   filename: null,
