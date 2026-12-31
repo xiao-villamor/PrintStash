@@ -64,6 +64,8 @@ it as known good or failed in PrintStash once it is printed.
 - **Exports.** Each exported G-code appears in the tab and is uploaded at once. If
   PrintStash is off, the file waits on your computer and is sent later, even after you
   restart OrcaSlicer.
+- **Direct prints.** **Print** and **Upload** to a Klipper or OctoPrint printer save the
+  same file that the printer receives. Tried with a simulated printer.
 - **Bambu Lab printers.** OrcaSlicer does not tell plugins when a plate is exported, so
   each slice appears as **Sliced, not saved**. Press **Save** to keep it. Printing or
   sending saves it by itself when only one slice is waiting. Not tried with a printer.
