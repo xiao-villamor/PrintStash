@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.19.0
+
+**Verify a backup before upgrading.** This release migrates the application
+database. Stop all API and worker processes and restart them together on the
+same image. Going back to 0.18.0 requires the backup. See the
+[0.19.0 upgrade notes](UPGRADE.md#0190-notes).
+
 **After updating, PrintStash rebuilds print analytics once.** Some statistics
 panels may be unavailable while the rebuild runs. Your print history is preserved.
 For older prints without a measured duration or reliable start and finish times,
@@ -15,7 +22,6 @@ the history may now show **Not recorded**. Closed receipts stay unchanged.
 
 - **Builds.** Restrict automatic routing to a printer group and keep that choice in saved plans and copies. [Builds](docs/multipart-builds.md#queue-pieces-and-confirm-results)
 - **Bulk upload.** Select several G-code files to create a separate Model for each. [Uploads](docs/vault-maintenance-and-capture.md#upload-several-g-code-files)
-
 - **Files you already have.** Uploading a file the Library already holds asks first: use the existing Model, restore it from Trash, or go back. [Uploads](docs/vault-maintenance-and-capture.md#upload-a-file-you-already-have)
 - **Drafts of guides.** Leaving a guide with unsaved changes asks whether to save them, and a draft is offered again for 30 days if the browser closed. [Edit a guide](docs/vault-maintenance-and-capture.md#edit-a-guide)
 - **Build plans.** Save the pieces per file, the number of prints and the printer for each part of a build, and queue it another day. [Builds](docs/multipart-builds.md#queue-pieces-and-confirm-results)
@@ -23,15 +29,11 @@ the history may now show **Not recorded**. Closed receipts stay unchanged.
 - **Filter documents.** Find a guide by its name or by the words inside it, in the folder you have open.
 - **Unmarked revisions.** The Library counts and filters Models whose current Revision has no mark yet, apart from **Needs test**.
 - **MCP for print farms.** Copy a setup message for Meta Muse on WhatsApp. Give an assistant read-only access, check what needs attention, schedule checks for failed prints, and see which filament is running low. With separate permissions it can inspect a camera image, save a public URL to Pending Imports or schedule a batch after you review the plan. [Connect an assistant](docs/mcp.md#monitor-with-dots-or-grok-bot)
-
 - **Shared guides.** Open a Collection’s instructions from each Model’s Documentation tab. Choose which guides also appear on Models in subcollections. [Collection documents](docs/vault-maintenance-and-capture.md#collection-documents-on-model-pages)
-
 - **Incremental backups.** Keep encrypted snapshots on disk or in S3, verify a date and restore it on another server. Review and confirm each cleanup in Settings → Backups. [Recovery guide](docs/disaster-recovery.md#incremental-backups)
 - **Shared pages.** Switch between thumbnails and a list, then open a Model to see its size, files and available actions beside the 3D view. [Sharing](docs/sharing.md)
-
 - **Profile photos.** Add a photo in Settings → My profile. You and your administrators can see it. Remove it to use your initial again.
 - **Bambu timelapses.** Save a recording from the memory card with a completed print and download it later from history. [Printer guide](docs/provider-support.md#light-speed-start-options-and-memory-card)
-
 - **Send from your slicer.** The Upload button of OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer and Cura sends G-code to PrintStash. A printer's own address also queues the print, with a key that can only read, upload and print. [Connect a slicer](docs/slicers.md)
 - **OrcaSlicer plugin.** A PrintStash tab in OrcaSlicer 2.5.1 or later. Search your library beside the plate, add a Model with Enter, and see which settings printed them well before. Every G-code you export is saved on its Model with its 3MF project, a label and notes. If PrintStash is off, exports wait and are sent later. Tried on Linux only. [Install the plugin](docs/orcaslicer.md)
 - **Ready to print.** See the Models a free printer can start now with its loaded filament, in the Library, on Home and through assistants. [Ready to print](docs/ready-to-print.md)
@@ -80,7 +82,6 @@ the history may now show **Not recorded**. Closed receipts stay unchanged.
 - **Library filters.** Find **Ready to print** in **Filters** alongside the other quick filters.
 - **Printer tabs.** Open **Energy** for meter readings, plugs, tariffs and alerts. The reminder to clear the bed is shorter.
 - **Telegram bot.** Set up the bot and connect chats in **Settings → Telegram bot**. Manage channels and deliveries in **Notifications**.
-
 - **Easier to read.** Text uses three weights and is never smaller than 12 px, words such as "Unavailable" no longer look like figures, and labels are no longer in capitals. Icons share one line thickness, each has one meaning, and those that only decorated a title are gone.
 - **Empty screens say what to do.** Builds, Materials, the queue, printers, documents and cost reports show what goes there and the button that starts it.
 - **Search.** One row holds the type, filters, sort and view. Choose one type at a time. Saved links with several types still work.

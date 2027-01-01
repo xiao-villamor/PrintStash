@@ -8,15 +8,15 @@ Roadmap feedback belongs in
 [the public roadmap discussion](https://github.com/xiao-villamor/PrintStash/discussions/1).
 Issues are better for confirmed bugs or scoped implementation work.
 
-## 0.18.0 on main
+## 0.19.0 on main
 
-0.18.0 opens on Home and adds design history for Models, five more LAN printer
-integrations, printer cameras, filament reservations, and electricity and
-workshop costs. It also adds French and Japanese. The
-[0.18.0 changelog](../CHANGELOG.md#0180) tracks the detailed scope.
+0.19.0 takes G-code from your slicer, shows what a free printer can start now,
+and adds finish photos, failure alerts, a Telegram bot, printer discovery,
+shared collections and incremental backups. The
+[0.19.0 changelog](../CHANGELOG.md#0190) tracks the detailed scope.
 
 Check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for published images.
-Read the [0.18.0 upgrade notes](../UPGRADE.md#0180-notes) before updating.
+Read the [0.19.0 upgrade notes](../UPGRADE.md#0190-notes) before updating.
 
 SQLite plus local filesystem storage remain the default path; PostgreSQL,
 remote storage, cloud backups, and provider adapters are optional.

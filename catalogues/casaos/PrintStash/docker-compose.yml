@@ -9,7 +9,7 @@
 name: printstash
 services:
   printstash:
-    image: ghcr.io/xiao-villamor/printstash:0.18.0
+    image: ghcr.io/xiao-villamor/printstash:0.19.0
     restart: unless-stopped
     stop_grace_period: 60s
     network_mode: bridge
@@ -133,23 +133,23 @@ x-casaos:
   index: /
   scheme: http
   port_map: "3378"
-  version: "0.18.0"
-  update_at: "2026-12-28"
+  version: "0.19.0"
+  update_at: "2026-12-31"
   release_notes:
     en_US: |-
-      - PrintStash opens on Home, with running prints, items that need attention and widgets you arrange.
-      - Models keep a design history. Compare two versions and measure what changed.
-      - Follow Flashforge, stock Creality, Duet 3 SBC, UltiMaker and Raise3D printers, and add several cameras per printer.
-      - Check filament and reserve Spoolman spools before a print. Review electricity and workshop costs after it.
-      - Adds French and Japanese, simpler Settings and faster 3D previews.
-      - Verify a backup before upgrading. This release migrates the database, so going back requires restoring that backup. See https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0180-notes
+      - Send G-code from OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer and Cura. OrcaSlicer 2.5.1 or later can also open your library in a plugin.
+      - See which models a free printer can start now, and schedule a print for a set time or cheaper electricity.
+      - Get a photo when a print ends and optional failure alerts. Run your printers from a Telegram bot.
+      - Find printers on your network, and keep encrypted incremental backups on disk or in S3.
+      - Share a collection and receive print requests. Print results are recorded more reliably.
+      - Verify a backup before upgrading. This release migrates the database, so going back requires restoring that backup. Print analytics are rebuilt once. See https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0190-notes
     es_ES: |-
-      - PrintStash se abre en Inicio, con las impresiones en curso, lo que necesita atención y widgets que ordenas a tu gusto.
-      - Los modelos guardan un historial de diseño. Compara dos versiones y mide qué ha cambiado.
-      - Sigue impresoras Flashforge, Creality de serie, Duet 3 SBC, UltiMaker y Raise3D, y añade varias cámaras por impresora.
-      - Comprueba el filamento y reserva bobinas de Spoolman antes de imprimir. Revisa después la electricidad y los gastos del taller.
-      - Incorpora francés y japonés, unos Ajustes más sencillos y vistas previas 3D más rápidas.
-      - Verifica una copia de seguridad antes de actualizar. Esta versión migra la base de datos, así que para volver atrás hay que restaurar esa copia. Consulta https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0180-notes
+      - Envía G-code desde OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer y Cura. Desde OrcaSlicer 2.5.1, un complemento también abre tu biblioteca.
+      - Consulta qué modelos puede empezar ya una impresora libre y programa una impresión para una hora concreta o para cuando la electricidad sea más barata.
+      - Recibe una foto cuando termina una impresión y avisos de fallo opcionales. Controla tus impresoras desde un bot de Telegram.
+      - Encuentra las impresoras de tu red y guarda copias de seguridad incrementales y cifradas en disco o en S3.
+      - Comparte una colección y recibe solicitudes de impresión. Los resultados de las impresiones se registran mejor.
+      - Verifica una copia de seguridad antes de actualizar. Esta versión migra la base de datos, así que para volver atrás hay que restaurar esa copia. Los análisis de impresión se reconstruyen una vez. Consulta https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0190-notes
   website: https://printstash.org
   repo: https://github.com/xiao-villamor/PrintStash
   support: https://github.com/xiao-villamor/PrintStash/issues

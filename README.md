@@ -110,10 +110,10 @@ See the [repository guides](docs/README.md) for deployment and operator referenc
 
 ## Project Status & Roadmap
 
-**PrintStash 0.18.0 on `main`** opens on Home and adds design history for
-Models, five more LAN printer integrations, printer cameras, filament
-reservations, and electricity and workshop costs. It also adds French and
-Japanese. See the [0.18.0 changelog](CHANGELOG.md#0180) and
+**PrintStash 0.19.0 on `main`** takes G-code from your slicer, shows what a
+free printer can start now, and adds finish photos, failure alerts, a Telegram
+bot, printer discovery and incremental backups. See the
+[0.19.0 changelog](CHANGELOG.md#0190) and
 [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases) for
 published images.
 
@@ -121,8 +121,8 @@ published images.
 and the one-container Docker deploy on SQLite. Available printer actions depend on the
 integration; see [Printer Compatibility](#printer-compatibility).
 
-**Planning an upgrade to 0.18.0?** Verify a backup and upgrade all API and
-worker processes together. See the [0.18.0 upgrade instructions](UPGRADE.md#0180-notes);
+**Planning an upgrade to 0.19.0?** Verify a backup and upgrade all API and
+worker processes together. See the [0.19.0 upgrade instructions](UPGRADE.md#0190-notes);
 from 0.16.0 or earlier, also read the [0.17.0 notes](UPGRADE.md#0170-notes).
 
 ## Contributing

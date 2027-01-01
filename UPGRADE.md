@@ -1,5 +1,35 @@
 # PrintStash Upgrade Guide
 
+## 0.19.0 notes
+
+Before installing 0.19.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)
+for the published release. See the [changelog](CHANGELOG.md#0190) for the full scope.
+
+- Verify a backup of the application database, managed files, configuration, and
+  secrets. Back up files indexed from Library sources separately and keep the
+  previous image.
+- Stop all API and worker processes before changing the image, then restart
+  them together on the same version.
+- Startup applies the application database migrations. Allow time for them
+  on a large print history. Queued work resumes.
+- After the start, PrintStash rebuilds print analytics and the text search
+  index once, and reads G-code metadata again in the background. Some
+  statistics panels may be unavailable meanwhile. Print history is preserved.
+- For rollback, stop every process and restore the pre-upgrade database and
+  managed files before starting the 0.18.0 image. An older image cannot open
+  the migrated database. Discard the engine state too: the `-dbos` SQLite file
+  with its `-wal` and `-shm` files, or the PostgreSQL `dbos` schema.
+- If Spoolman consumption write-back is already on, prints you send to a Bambu
+  Lab printer start deducting the slicer's estimate from the spools you chose.
+  Turn write-back off in **Settings → Spoolman** before the upgrade if you do not want this.
+  See [how it is worked out](docs/provider-support.md#bambu-lab-printers).
+- When the image starts as root, programs it runs can no longer gain extra
+  permissions after it switches to `PUID`/`PGID`. Containers started directly
+  as another user need [`no-new-privileges`](docs/deployment.md) for the same protection.
+- The browser extension is installed separately from the server. Update it to
+  get its changes.
+- Upgrading from 0.17.1 or earlier also applies the [0.18.0 notes](#0180-notes).
+
 ## 0.18.0 notes
 
 Before installing 0.18.0, check [GitHub Releases](https://github.com/xiao-villamor/PrintStash/releases)

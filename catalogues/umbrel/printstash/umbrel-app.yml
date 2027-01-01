@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: files
 name: PrintStash
-version: "0.18.0"
+version: "0.19.0"
 tagline: A self-hosted 3D printing workspace, from model library to printer
 description: >-
   Sign in with the username and password Umbrel shows for this app, then choose
@@ -27,35 +27,35 @@ description: >-
   - Send prints and follow jobs on Klipper/Moonraker,
   OctoPrint, PrusaLink, Bambu Lab (LAN) and Elegoo printers.
 releaseNotes: >-
-  Version 0.18.0 opens on a Home page with running prints, items that need
-  attention and widgets you arrange. Models keep a design history whose
-  versions you can compare and measure.
+  Version 0.19.0 takes G-code straight from your slicer, shows which models a
+  free printer can start now, and follows a print until the bed is clear.
 
 
   New in this release:
 
 
-  - Live prints from Flashforge, stock Creality, Duet 3 SBC, UltiMaker and
-  Raise3D printers, and several cameras per printer.
+  - Upload from OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer and Cura,
+  and a library plugin for OrcaSlicer 2.5.1 or later.
 
-  - Filament checks and Spoolman reservations before a print, and electricity
-  and workshop costs after it.
+  - Finish photos, optional failure alerts, a Telegram bot and bed labels to
+  scan with a phone.
 
-  - French and Japanese, simpler Settings, faster 3D previews and large
-  libraries.
+  - Printer discovery, scheduled starts and encrypted incremental backups.
+
+  - Shared collections that can accept print requests.
 
 
-  Fixes uploads after a lost connection, printer starts whose reply was lost,
-  and backup restores that brought back queued prints or removed access. The
-  browser extension is updated separately.
+  Fixes how print results are recorded after power cuts, lost connections and
+  cancellations. The browser extension is updated separately.
 
 
   Verify a backup before upgrading. This release migrates the database, so
-  going back to 0.17.1 requires restoring that backup.
+  going back to 0.18.0 requires restoring that backup. Print analytics are
+  rebuilt once after the update.
 
 
-  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0180
-  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0180-notes
+  See https://github.com/xiao-villamor/PrintStash/blob/main/CHANGELOG.md#0190
+  and https://github.com/xiao-villamor/PrintStash/blob/main/UPGRADE.md#0190-notes
   for the full notes and upgrade instructions.
 developer: PrintStash contributors
 website: https://www.printstash.org
