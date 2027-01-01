@@ -1,7 +1,7 @@
 ---
 name: printstash
 description: >
-  Start here for any PrintStash task. Routes project workflows and identifies the sources for roadmap and release status.
+  Start here for any PrintStash task. Locate or explain a workflow, find its owner, or check roadmap and release status.
 ---
 
 # PrintStash
@@ -19,6 +19,11 @@ choosing an execution lane.
   caller to the assertion that would fail if the behavior broke. If a link
   has moved, search by symbol across the checkout. Then
   [choose the verification scope](../run-tests/references/running-tests.md#choose-the-smallest-useful-test-scope).
+- **Explain how it works.** Follow one concrete action from its entry point
+  through the responsible code to the result the user sees. Identify where
+  state lives, a failure path that changes the outcome, and the test that
+  distinguishes the two. Link the relevant symbols. For a live demonstration,
+  use [verify-workflow](../verify-workflow/SKILL.md).
 - **Current behavior:** code and maintained [guides](../../../docs/README.md).
   Verify claims against [provider support](../../../docs/provider-support.md)
   and [known limitations](../../../docs/known-limitations.md).
