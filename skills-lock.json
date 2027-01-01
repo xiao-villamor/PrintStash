@@ -9,6 +9,14 @@
       "skillPath": "skills/engineering/ask-matt/SKILL.md",
       "computedHash": "bf39439c0b1442fbd21cef007966c161fb4a6294a2774e228257b30ca0ba788d"
     },
+    "break-ui": {
+      "source": "emilkowalski/skills",
+      "ref": "68bb9f8d35d914dc699e2e2e0540ab88d80f3717",
+      "commit": "68bb9f8d35d914dc699e2e2e0540ab88d80f3717",
+      "sourceType": "github",
+      "skillPath": "skills/break-ui/SKILL.md",
+      "computedHash": "0c935c5466050f33881d3ee5fcd1a4f17d13372995d3c1171817066a770c8e72"
+    },
     "code-review": {
       "source": "mattpocock/skills",
       "ref": "v1.2.0",
@@ -40,6 +48,22 @@
       "sourceType": "github",
       "skillPath": "skills/engineering/domain-modeling/SKILL.md",
       "computedHash": "7fdeabdeb6be303e327f282e766507929577356615521fcb1abd2ada9ab443b9"
+    },
+    "emil-design-eng": {
+      "source": "emilkowalski/skills",
+      "ref": "68bb9f8d35d914dc699e2e2e0540ab88d80f3717",
+      "commit": "68bb9f8d35d914dc699e2e2e0540ab88d80f3717",
+      "sourceType": "github",
+      "skillPath": "skills/emil-design-eng/SKILL.md",
+      "computedHash": "cfc88d582afa9fc5bce16699a4f7c1cee1728e278cd433e6852f8164650e57ba"
+    },
+    "frontend-design": {
+      "source": "poteto/noodle",
+      "ref": "82d2921c52370f23f29086de81ccfb600939c037",
+      "commit": "82d2921c52370f23f29086de81ccfb600939c037",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/frontend-design/SKILL.md",
+      "computedHash": "c57bca9e5e9c7f20a6648904f89ff31019b7b33903a0369c78f43d9419d788ba"
     },
     "grill-me": {
       "source": "mattpocock/skills",
@@ -81,6 +105,14 @@
       "skillPath": "skills/engineering/implement/SKILL.md",
       "computedHash": "125de9503b6d2aec4eb4b5bbcdeadf7b68edd305a367dc5a14e08c543babd2ab"
     },
+    "improve-animations": {
+      "source": "emilkowalski/skills",
+      "ref": "68bb9f8d35d914dc699e2e2e0540ab88d80f3717",
+      "commit": "68bb9f8d35d914dc699e2e2e0540ab88d80f3717",
+      "sourceType": "github",
+      "skillPath": "skills/improve-animations/SKILL.md",
+      "computedHash": "07f4fecb0a4b2de6dd90754ce566ed6251536846748c2a7441dd66bc37c50014"
+    },
     "improve-codebase-architecture": {
       "source": "mattpocock/skills",
       "ref": "v1.2.0",
@@ -88,6 +120,22 @@
       "sourceType": "github",
       "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
       "computedHash": "9ea8c8491bbf8aeb631a38ff859447a6e3c3fb04e3fece2ffae378540aeadfa8"
+    },
+    "interaction-design": {
+      "source": "poteto/noodle",
+      "ref": "82d2921c52370f23f29086de81ccfb600939c037",
+      "commit": "82d2921c52370f23f29086de81ccfb600939c037",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/interaction-design/SKILL.md",
+      "computedHash": "4551ca4b21cb03186c632023883eacc5ca3b700b52741cd4d966636e85eeac08"
+    },
+    "make-interfaces-feel-better": {
+      "source": "poteto/noodle",
+      "ref": "82d2921c52370f23f29086de81ccfb600939c037",
+      "commit": "82d2921c52370f23f29086de81ccfb600939c037",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/make-interfaces-feel-better/SKILL.md",
+      "computedHash": "a33c213bb08cd9a4fb2333669287e4c0c81b67a3d4497389f7b3adf6ebc47c7d"
     },
     "prototype": {
       "source": "mattpocock/skills",
@@ -168,6 +216,14 @@
       "sourceType": "github",
       "skillPath": "skills/engineering/triage/SKILL.md",
       "computedHash": "e3ccf6b3d5add8c3a99f5499c5782d93da62cd70c681399a03c307374b1814f0"
+    },
+    "unslop": {
+      "source": "heydamir/unslop",
+      "ref": "86c7e48a902b3ebab404a79489efdf16ae068773",
+      "commit": "86c7e48a902b3ebab404a79489efdf16ae068773",
+      "sourceType": "github",
+      "skillPath": "skills/unslop/SKILL.md",
+      "computedHash": "3f6b03fb1de57e2e2fca0adb30f6c5329e3150cbb90c41d3efe3cc6b422e8d0f"
     },
     "wait-what": {
       "source": "mattpocock/skills",
