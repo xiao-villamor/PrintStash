@@ -254,6 +254,13 @@ test.describe("Prints that lack a datum", () => {
     expect(added.ok(), await added.text()).toBe(true);
     const { files }: { files: { id: number }[] } = await added.json();
     const short = files.find((item) => item.id !== file)!;
+    await expect
+      .poll(async () => {
+        const read = await (await page.request.get(`/api/v1/models/${model}`)).json();
+        return read.files.find((item: { id: number }) => item.id === short.id)?.metadata
+          ?.estimated_time_s;
+      })
+      .toBe(40);
     const printers: number[] = [];
     for (const [name, printedFile] of [
       [`Untimed ${stamp}`, file],

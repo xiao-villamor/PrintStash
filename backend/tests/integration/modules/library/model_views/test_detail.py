@@ -8,17 +8,24 @@ from sqlmodel import Session
 
 from app.core.errors import OperationError
 from app.core.time import utcnow
-from app.db.models import LibrarySourceKind, PrintJob, PrintJobState
+from app.db.models import DerivativeKind, LibrarySourceKind, PrintJob, PrintJobState
 from app.db.stored_ids import stored_id
 from app.modules.administration.runtime_config import set_external_libraries_enabled
+from app.modules.derivatives.records import model_revision
 from app.modules.library import provenance
+from app.modules.library.model_views import detail as detail_views
 from app.modules.library.model_views.detail import (
     artifact_outcomes,
     detail,
     provenance_detail,
 )
 from tests._statements import StatementLog
-from tests.factories import build_external_library, build_file, build_model
+from tests.factories import (
+    build_derivative,
+    build_external_library,
+    build_file,
+    build_model,
+)
 from tests.factories.provenance import build_cover, build_provenance_source
 
 
@@ -109,6 +116,27 @@ class TestProvenanceDetail:
         assert len(expanded.sources) == 10
         assert all(source.cover is not None for source in expanded.sources)
         assert sql_statements.count == initial_count
+
+
+class TestDerivativesRevision:
+    def test_predates_a_preview_that_finishes_during_the_read(
+        self, db_session: Session, make_user, make_model, make_file, monkeypatch
+    ):
+        model = make_model()
+        artifact = make_file(model, filename="part.stl")
+        read_previews = detail_views.preview_summaries
+
+        def finish_a_preview_after(session, models):
+            previews = read_previews(session, models)
+            build_derivative(session, artifact, DerivativeKind.THUMBNAIL)
+            return previews
+
+        monkeypatch.setattr(detail_views, "preview_summaries", finish_a_preview_after)
+
+        read = detail(db_session, model.id, make_user(superuser=True))
+
+        assert read is not None
+        assert read.derivatives_revision != model_revision(db_session, model.id)
 
 
 class TestArtifactOutcomes:
