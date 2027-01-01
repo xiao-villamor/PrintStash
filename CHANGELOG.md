@@ -116,7 +116,7 @@ the history may now show **Not recorded**. Closed receipts stay unchanged.
 - **Partial imports.** An import with failed files says **Partially completed**, and a retry resumes only those files. Empty files are refused before the upload.
 - **Failed previews.** Settings counts files and failed operations apart and lists them by file.
 - **Covers.** A Model keeps a valid cover when the file it came from is moved to Trash and restored.
-- **Cost estimates.** The prices and quantities you type stay in place when PrintStash finishes analyzing the G-code.
+- **Cost estimates.** The prices and quantities you type stay in place when PrintStash finishes analyzing the G-code. The fields you left empty fill in from the file.
 - **Library while the panel moves.** Opening or closing a side panel keeps the Models you were looking at in view, without a blank moment.
 - **Print history.** PrintStash recognizes the last movements after an OctoPrint completion so they do not count as another print. You can find photos from dismissed failure alerts on the corresponding job.
 - **Print queue.** Direct starts respect bed release. The queue keeps the selected destination, shows the full batch size and explains maintenance waits and earlier dispatch failures.

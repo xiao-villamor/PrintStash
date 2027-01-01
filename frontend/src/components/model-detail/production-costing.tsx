@@ -698,6 +698,23 @@ function ArtifactEstimate({
   );
 }
 
+function fillUntouched(draft: Draft, before: Draft, analysed: Draft): Draft {
+  return {
+    ...draft,
+    minutes: draft.minutes === before.minutes ? analysed.minutes : draft.minutes,
+    materials: draft.materials.map((line) => {
+      const blank = before.materials.find(({ key }) => key === line.key);
+      const read = analysed.materials.find(({ key }) => key === line.key);
+      if (!blank || !read) return line;
+      return {
+        ...line,
+        name: line.name === blank.name ? read.name : line.name,
+        grams: line.grams === blank.grams ? read.grams : line.grams,
+      };
+    }),
+  };
+}
+
 function useEstimateDraft(
   file: FileRead,
   row: ArtifactCostingRead,
@@ -710,12 +727,9 @@ function useEstimateDraft(
   const [estimateRead, setEstimateRead] = useState(fileEstimate !== null);
   if (!estimateRead && fileEstimate !== null) {
     setEstimateRead(true);
-    if (draft === initialDraft) {
-      const analysed = makeDraft(file, row, plate, fileEstimate);
-      setInitialDraft(analysed);
-      setDraft(analysed);
-      setNextKey(analysed.materials.length);
-    }
+    const analysed = makeDraft(file, row, plate, fileEstimate);
+    setInitialDraft(analysed);
+    setDraft(draft === initialDraft ? analysed : fillUntouched(draft, initialDraft, analysed));
   }
   return { initialDraft, draft, setDraft, nextKey, setNextKey };
 }

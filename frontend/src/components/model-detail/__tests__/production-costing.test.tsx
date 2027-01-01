@@ -516,6 +516,26 @@ describe("ProductionCosting", () => {
       expect(screen.getByLabelText("Filament per print")).toBeVisible();
     });
 
+    it("fills the time the reader left empty beside what they typed", async () => {
+      const user = await openInputs();
+      await user.type(screen.getByLabelText("Filament per print"), "100");
+
+      await user.click(screen.getByRole("button", { name: "End analysis" }));
+
+      expect(screen.getByLabelText("Estimated time per print")).toHaveValue(60);
+      expect(screen.getByLabelText("Filament per print")).toHaveValue(100);
+    });
+
+    it("keeps a typed time and fills the filament left empty", async () => {
+      const user = await openInputs();
+      await user.type(screen.getByLabelText("Estimated time per print"), "45");
+
+      await user.click(screen.getByRole("button", { name: "End analysis" }));
+
+      expect(screen.getByLabelText("Estimated time per print")).toHaveValue(45);
+      expect(screen.getByLabelText("Filament per print")).toHaveValue(6.8);
+    });
+
     it("fills untouched inputs in place", async () => {
       const user = await openInputs();
 
