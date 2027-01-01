@@ -6,6 +6,7 @@ import os
 import re
 import signal
 import tempfile
+from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from .errors import Code, Refusal
 from .files import MAX_REPLY, MAX_REQUEST, MIB, json_object, publish, read_regular
 from .inputs import prepare_inputs
 from .output import validate_output
+from .palette import resolve_palette
 from .profiles import BUILD_SURFACES, Kind, Profile, load_profile
 
 
@@ -66,7 +68,7 @@ def _plate(
         )
     except ValueError as exc:
         raise Refusal(Code.INVALID_PLATE, "Expected a valid plate request") from exc
-    if set(request) - {"extra_sha256"} != {
+    if set(request) - {"extra_sha256", "filaments"} != {
         "binary_sha256",
         "source_sha256",
         "profile_id",
@@ -89,6 +91,12 @@ def _plate(
         raise Refusal(
             Code.INCOMPATIBLE, "Engine or profile changed. Validate the plate again."
         )
+    palette = resolve_palette(
+        request.get("filaments", []),
+        profile_id,
+        profile,
+        lambda key: _approved(profiles.get(key)),
+    )
     extras = request.get("extra_sha256", [])
     if not isinstance(extras, list) or len(extras) > 15:
         raise Refusal(
@@ -101,20 +109,45 @@ def _plate(
     ):
         raise Refusal(Code.INVALID_SOURCE, "A source is missing its SHA-256 digest")
     try:
-        applied = profile.apply(request["settings"])
+        slots = len(palette) or 1
+        applied = profile.apply(request["settings"], slots=slots)
+        palette = tuple(
+            replace(
+                slot,
+                profile=applied
+                if slot.profile is profile
+                else slot.profile.apply(request["settings"], slots=slots),
+            )
+            for slot in palette
+        )
     except (ValueError, OverflowError) as exc:
         raise Refusal(
             Code.INCOMPATIBLE, "Check the process settings, material and nozzle"
         ) from exc
     objects = request["objects"]
     if operation is Operation.VALIDATE:
-        prepare_inputs(work, hashes, objects, applied, None)
+        prepare_inputs(work, hashes, objects, applied, None, palette)
         return {"valid": True}
     with tempfile.TemporaryDirectory(dir=work) as private:
         inputs = Path(private) / "inputs"
-        prepare_inputs(work, hashes, objects, applied, inputs)
-        with sandbox.run(engine, inputs, len(objects)) as output:
-            receipt = validate_output(output, applied, len(objects), Path(private))
+        project_triangles = prepare_inputs(
+            work, hashes, objects, applied, inputs, palette
+        )
+        with sandbox.run(
+            engine,
+            inputs,
+            len(objects),
+            project=project_triangles is not None,
+            slots=len(palette) or 1,
+        ) as output:
+            receipt = validate_output(
+                output,
+                applied,
+                len(objects),
+                Path(private),
+                palette=palette,
+                project_triangles=project_triangles,
+            )
         publish(Path(private), work)
         return receipt
 
@@ -149,9 +182,14 @@ def execute(config_path: Path, operation: Operation) -> dict:
             "binary_sha256": engine.sha256,
         }
         if operation is Operation.CATALOG:
-            rows = [_approved(value).describe(key) for key, value in profiles.items()]
+            rows = []
+            for key, entry in profiles.items():
+                rows.append(_approved(entry).describe(key))
+            capabilities = ["object_settings", "support_paint", "modifiers"]
+            if any(row.get("multicolor") for row in rows):
+                capabilities.extend(["multicolor", "color_paint"])
             with sandbox.run(engine):
-                return identity | {"profiles": rows}
+                return identity | {"profiles": rows, "capabilities": capabilities}
         receipt = _plate(Path.cwd(), engine, profiles, operation)
         return identity | receipt if operation is Operation.SLICE else receipt
 

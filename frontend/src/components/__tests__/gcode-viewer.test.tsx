@@ -68,6 +68,23 @@ beforeEach(() => {
 });
 
 describe("GcodeViewer", () => {
+  it("keeps slicing previews within the single-pixel renderer budget", async () => {
+    fetchMock.mockResolvedValue(textResponse(THREE_LAYERS));
+    const canvas = vi.fn(TestCanvas);
+    render(
+      <GcodeViewer
+        url="/toolpath"
+        maxPixelRatio={1}
+        canvasRenderer={canvas}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
+      />,
+    );
+    await screen.findByTestId("canvas");
+    expect(canvas.mock.calls[0][0]).toMatchObject({
+      dpr: 1,
+      gl: { antialias: false, preserveDrawingBuffer: false },
+    });
+  });
   it("toggles one slicer feature from its legend", async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValue(

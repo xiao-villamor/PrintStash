@@ -11,24 +11,41 @@ interface Props {
   plan: SlicePlan;
   catalog: SliceCatalog | null;
   grams: number;
+  index?: number;
 }
 
 function slotKey(id: string) {
   return /^(?:manual|bambu_ams):(.+)$/.exec(id)?.[1];
 }
 
-function trackedSlot(plan: SlicePlan, catalog: SliceCatalog | null) {
+function trackedSlot(plan: SlicePlan, catalog: SliceCatalog | null, index: number) {
   const { configuration, profile, target } = plan;
-  const saved = target?.feed;
+  const slot = configuration.filaments?.[index];
+  const supply = slot?.supply;
+  const assignment =
+    index === 0
+      ? configuration
+      : supply && "feed_id" in supply
+        ? { ...supply, printer_id: configuration.printer_id, filament_profile_id: null }
+        : null;
+  const saved = (index === 0 ? target : plan.additional_materials?.[index - 1])?.feed;
+  const material =
+    index === 0
+      ? profile
+      : catalog?.profiles.find(
+          (item) => item.id === slot?.profile_id && item.sha256 === slot.profile_sha256,
+        );
   if (
     !catalog ||
+    !material ||
+    !assignment ||
     !saved?.spool_id ||
     saved.stale ||
-    saved.id !== configuration.feed_id ||
-    saved.spool_id !== configuration.spool_id
+    saved.id !== assignment.feed_id ||
+    saved.spool_id !== assignment.spool_id
   )
     return null;
-  const { printer, stale } = materialOptions(catalog, profile, configuration, saved.spool_id);
+  const { printer, stale } = materialOptions(catalog, material, assignment, saved.spool_id);
   const key = slotKey(saved.id);
   if (
     !printer ||
@@ -70,8 +87,8 @@ function Reading({
   );
 }
 
-export function SpoolCheck({ text, catalog, plan, grams }: Props) {
-  const slot = trackedSlot(plan, catalog);
+export function SpoolCheck({ text, catalog, plan, grams, index = 0 }: Props) {
+  const slot = trackedSlot(plan, catalog, index);
   const enabled = slot !== null && Number.isFinite(grams) && grams > 0;
   const inventory = useFleetSpoolLevels({ enabled });
   if (

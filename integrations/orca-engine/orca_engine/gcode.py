@@ -6,6 +6,8 @@ import re
 from typing import BinaryIO
 
 from . import GENERATOR
+from .changes import AREA_MM2, Action, ToolChanges
+from .palette import Palette
 from .profiles import Bed
 from .startup import Startup
 from .toolpath import TravelBounds
@@ -79,12 +81,19 @@ class _Feed:
 
 
 class _Motion:
-    def __init__(self, bed: Bed, flavor: str, length: float):
+    def __init__(self, bed: Bed, flavor: str, summary: dict, palette: Palette):
         self.allowed = _COMMANDS[flavor]
         self.marlin = flavor == "marlin"
         self.bounds = TravelBounds(bed)
         self.calibration = TravelBounds(bed, calibration=True)
-        self.feed = _Feed(length)
+        if len(summary["filaments"]) != (len(palette) or 1):
+            raise ValueError("Unexpected number of filament statistics")
+        self.tools = ToolChanges(palette, summary) if len(palette) > 1 else None
+        self.feeds = [
+            _Feed(f["length"] - (f["flush"]["volume"] / AREA_MM2 if self.tools else 0))
+            for f in summary["filaments"]
+        ]
+        self.feed = self.feeds[0]
         self.position: dict[bytes, float] = {}
         self.shift: dict[bytes, float] = {}
         self.relative = False
@@ -147,10 +156,52 @@ class _Motion:
             or start.get(b"Y") != self.position.get(b"Y")
         )
         if delta:
+            if self.tools and (self.tools.active is None or self.tools.unloading):
+                raise ValueError("Extrusion without an active material slot")
             self.feed.record(delta, moving, approved, xy=b"X" in move or b"Y" in move)
         return moving
 
-    def deposits(self, command: bytes, startup: Startup | None) -> bool:
+    def _tool_command(self, command: bytes, layer: int) -> bool:
+        tools = self.tools
+        if tools is None:
+            return False
+        action = tools.accept(command, layer)
+        if action is Action.ORDINARY:
+            return False
+        if action is Action.PARK and (
+            self.relative
+            or not self.relative_e
+            or self.shift
+            or self.parked
+            or len(self.position) != 3
+            or not math.isclose(self.feed.retracted, 2, abs_tol=0.0002)
+        ):
+            raise ValueError("Unexpected state at a filament change")
+        if action in (Action.SELECT, Action.RESUME):
+            if tools.active is None or not self.feeds[tools.active].expected > 0:
+                raise ValueError("Unreported active filament")
+            self.feed = self.feeds[tools.active]
+        if action is Action.RESUME:
+            if tools.park_z is None:
+                raise ValueError("Missing return height")
+            self.position = {
+                b"X": 165.0,
+                b"Y": 256.0,
+                b"Z": tools.park_z,
+            }
+            self.feed.retracted = 2
+            self.extruder = -2
+        return True
+
+    def finish(self) -> None:
+        if self.tools is not None:
+            self.tools.finish()
+        for feed in self.feeds:
+            feed.finish()
+
+    def deposits(self, command: bytes, startup: Startup | None, layer: int) -> bool:
+        if self.tools is not None and self._tool_command(command, layer):
+            return False
         op, *args = command.split()
         if op not in self.allowed or not command.isascii():
             raise ValueError("Unexpected printer command")
@@ -191,19 +242,19 @@ class _Motion:
 
 
 def _check_footer(footer: list[bytes], summary: dict) -> None:
-    material = summary["filaments"][0]
+    materials = summary["filaments"]
     fields = [
-        (b"filament used [mm]", material["length"]),
-        (b"filament used [cm3]", material["volume"] / 1000),
-        (b"filament used [g]", summary["weight"]),
-        (b"filament cost", summary["filament_cost"]),
+        (b"filament used [mm]", [m["length"] for m in materials]),
+        (b"filament used [cm3]", [m["volume"] / 1000 for m in materials]),
+        (b"filament used [g]", [m["weight"] for m in materials]),
+        (b"filament cost", [m["cost"] for m in materials]),
     ]
     if len(footer) == 9:
         fields.extend(
             [
-                (b"total filament used [g]", summary["weight"]),
-                (b"total filament cost", summary["filament_cost"]),
-                (b"total layers count", summary["layer_count"]),
+                (b"total filament used [g]", [summary["weight"]]),
+                (b"total filament cost", [summary["filament_cost"]]),
+                (b"total layers count", [summary["layer_count"]]),
             ]
         )
         for label, line in zip(
@@ -215,11 +266,14 @@ def _check_footer(footer: list[bytes], summary: dict) -> None:
         raise ValueError("Missing or unexpected G-code footer")
     for line, (label, expected) in zip(footer[: len(fields)], fields, strict=True):
         key, _, raw = line.partition(b" = ")
-        if key != b"; " + label or not re.fullmatch(rb"[0-9]+(?:\.[0-9]+)?", raw):
+        if key != b"; " + label:
             raise ValueError("Malformed G-code footer")
-        value = float(raw)
-        if not math.isfinite(value) or abs(value - expected) > 0.0051:
-            raise ValueError("G-code footer disagrees with statistics")
+        for field, target in zip(raw.split(b", "), expected, strict=True):
+            if not re.fullmatch(rb"[0-9]+(?:\.[0-9]+)?", field):
+                raise ValueError("Malformed G-code footer")
+            value = float(field)
+            if not math.isfinite(value) or abs(value - target) > 0.0051:
+                raise ValueError("G-code footer disagrees with statistics")
 
 
 def digest(
@@ -229,12 +283,14 @@ def digest(
     bed: Bed,
     *,
     startup: Startup | None = None,
+    palette: Palette = (),
 ) -> str:
-    motion = _Motion(bed, flavor, summary["filaments"][0]["length"])
+    motion = _Motion(bed, flavor, summary, palette)
     checksum = hashlib.sha256()
     layers = 0
     generated = announced = active = printed = finished = config = False
     footer = []
+    role = b""
     while data := stream.readline(65537):
         if (
             len(data) > 65536
@@ -272,20 +328,28 @@ def digest(
             if startup is not None:
                 startup.finish()
                 startup = None
+            if motion.tools is not None:
+                motion.tools.check_layer()
             layers += 1
+        elif motion.tools is not None and line.startswith(b"; Z_HEIGHT: "):
+            motion.tools.record_height(layers, line.removeprefix(b"; Z_HEIGHT: "))
+        elif motion.tools is not None and line.startswith(b"; FEATURE: "):
+            role = line.removeprefix(b"; FEATURE: ")
         elif line == b"; EXECUTABLE_BLOCK_END":
             active = False
             finished = True
         elif (
             (command := line.partition(b";")[0].strip())
-            and motion.deposits(command, startup)
+            and motion.deposits(command, startup, layers)
             and layers > 0
         ):
+            if motion.tools is not None:
+                motion.tools.check_role(role)
             printed = True
     if not finished or config or not printed or layers != summary["layer_count"]:
         raise ValueError(
             "Incomplete G-code, missing extrusion or inconsistent layer count"
         )
-    motion.feed.finish()
+    motion.finish()
     _check_footer(footer, summary)
     return checksum.hexdigest()

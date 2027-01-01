@@ -33,7 +33,8 @@ import {
   VIEWER_POLE_MARGIN,
 } from "@/lib/thumbnail-camera";
 import { bedCentre, type ToolpathBed, type ToolpathData } from "@/lib/gcode";
-import { TOOLPATH_FEATURE_COLOURS, type ToolpathFeature } from "@/lib/gcode-features";
+import type { ToolpathFeature } from "@/lib/gcode-features";
+import { ToolpathLegend, type LegendFilters } from "./toolpath-legend";
 import { useToolpathResources } from "./gcode-resources";
 import { parseGcodeInWorker, ToolpathParseError } from "@/lib/gcode-worker-client";
 import { useSceneColors } from "@/lib/theme-tokens";
@@ -41,23 +42,19 @@ import { useToolpathBed, type MountBed } from "./use-toolpath-bed";
 
 import type { ViewerControls, ViewerCameraPreset } from "@/components/stl-viewer";
 
-const FEATURE_LABELS = {
-  outer_wall: "Outer wall",
-  inner_wall: "Inner wall",
-  overhang_wall: "Overhang wall",
-  top_bottom: "Top and bottom",
-  solid_infill: "Solid infill",
-  sparse_infill: "Sparse infill",
-  bridge: "Bridge",
-  support: "Support",
-  skirt_brim: "Skirt and brim",
-  other: "Other",
-} as const satisfies Record<ToolpathFeature, string>;
+const initialFilters: LegendFilters = {
+  byFilament: true,
+  hiddenFilaments: 0,
+  hiddenFeatures: new Set(),
+};
 
-function featureSwatch(feature: ToolpathFeature): React.CSSProperties & {
-  "--toolpath-feature": string;
-} {
-  return { "--toolpath-feature": TOOLPATH_FEATURE_COLOURS[feature] };
+function paletteKey(colors: readonly string[] | undefined) {
+  return colors &&
+    colors.length >= 2 &&
+    colors.length <= 4 &&
+    colors.every((color) => /^#[0-9a-f]{6}$/i.test(color))
+    ? colors.join(",")
+    : "";
 }
 
 // ---- Three.js Scene ----
@@ -199,6 +196,7 @@ function ToolpathCamera({
       />
       <OrbitControls
         ref={orbitRef}
+        enableDamping={false}
         enablePan
         enableZoom
         enableRotate
@@ -227,6 +225,8 @@ function GcodeScene({
   currentLayer,
   onlyCurrentLayer,
   hiddenFeatures,
+  filamentColors,
+  hiddenFilaments,
   showTravel,
   showBed,
   mountBed,
@@ -241,6 +241,8 @@ function GcodeScene({
   currentLayer: number;
   onlyCurrentLayer: boolean;
   hiddenFeatures: ReadonlySet<ToolpathFeature>;
+  filamentColors: readonly string[] | null;
+  hiddenFilaments: number;
   showTravel: boolean;
   showBed: boolean;
   mountBed?: MountBed;
@@ -273,8 +275,9 @@ function GcodeScene({
 
   useEffect(() => {
     extrusions.hideFeatures(hiddenFeatures);
+    extrusions.showFilaments(filamentColors, hiddenFilaments);
     invalidate();
-  }, [hiddenFeatures, extrusions, invalidate]);
+  }, [hiddenFeatures, filamentColors, hiddenFilaments, extrusions, invalidate]);
 
   const gridHalfSize =
     showBed && printerBedMm
@@ -389,7 +392,7 @@ interface CanvasRendererProps {
   children: React.ReactNode;
   className: string;
   dpr: number;
-  gl: { preserveDrawingBuffer: boolean };
+  gl: { preserveDrawingBuffer: boolean; antialias: boolean };
 }
 
 function DefaultCanvasRenderer({ children, className, dpr, gl }: CanvasRendererProps) {
@@ -405,6 +408,7 @@ interface ToolpathRequest {
   fetcher: typeof getDerivedText;
   parser: typeof parseGcodeInWorker;
   privateEventsEnabled: boolean;
+  trackFilaments: boolean;
 }
 
 const FAILURE_MESSAGES = {
@@ -479,6 +483,7 @@ export interface GcodeViewerProps {
   toolpathParser?: typeof parseGcodeInWorker;
   toolpathFetcher?: typeof getDerivedText;
   privateEventsEnabled?: boolean;
+  filamentColors?: readonly string[];
 }
 
 export function GcodeViewer({
@@ -500,6 +505,7 @@ export function GcodeViewer({
   toolpathParser = parseGcodeInWorker,
   toolpathFetcher = getDerivedText,
   privateEventsEnabled = true,
+  filamentColors,
 }: GcodeViewerProps) {
   const i18n = useOptionalI18n();
   const previewPreferences = usePreviewPreferences();
@@ -508,22 +514,30 @@ export function GcodeViewer({
   const [dimensions, setDimensions] = useState(externalDimensions ?? true);
   const showGrid = externalGrid ?? grid;
   const showDimensions = externalDimensions ?? dimensions;
-  const source = { url, fetcher: toolpathFetcher, parser: toolpathParser, privateEventsEnabled };
+  const paletteId = paletteKey(filamentColors);
+  const palette = useMemo(() => (paletteId ? paletteId.split(",") : null), [paletteId]);
+  const [filters, setFilters] = useState(initialFilters);
+  const source = {
+    url,
+    fetcher: toolpathFetcher,
+    parser: toolpathParser,
+    privateEventsEnabled,
+    trackFilaments: Boolean(palette),
+  };
   const [{ request, load }, setAttempt] = useState(() => newAttempt(source, "loading"));
   if (
     request.url !== url ||
     request.fetcher !== toolpathFetcher ||
     request.parser !== toolpathParser ||
-    request.privateEventsEnabled !== privateEventsEnabled
+    request.privateEventsEnabled !== privateEventsEnabled ||
+    request.trackFilaments !== source.trackFilaments
   ) {
+    setFilters(initialFilters);
     setAttempt(newAttempt(source, "loading"));
   }
   const [currentLayer, setCurrentLayer] = useState(0);
   const [layerEntry, setLayerEntry] = useState<string | null>(null);
   const [onlyCurrentLayer, setOnlyCurrentLayer] = useState(false);
-  const [hiddenFeatures, setHiddenFeatures] = useState<ReadonlySet<ToolpathFeature>>(
-    () => new Set(),
-  );
   const [showTravel, setShowTravel] = useState(false);
   const [showBed, setShowBed] = useState(true);
   const localControls = useRef<ViewerControls | null>(null);
@@ -563,7 +577,9 @@ export function GcodeViewer({
           recheck = setTimeout(read, PREPARING_POLL_MS);
           return;
         }
-        const data = await request.parser(derived.text, signal);
+        const data = request.trackFilaments
+          ? await request.parser(derived.text, signal, undefined, true)
+          : await request.parser(derived.text, signal);
         if (signal.aborted) return;
         setAttempt({ request, load: { status: "ready", data } });
         if (data.totalLayers > 0) setCurrentLayer(data.totalLayers - 1);
@@ -652,6 +668,9 @@ export function GcodeViewer({
     );
   }
 
+  const used = data.filaments?.mask ?? 0;
+  const colors = palette && used > 0 && used < 1 << palette.length ? palette : null;
+  const activeColors = filters.byFilament ? colors : null;
   const selectLayer = (layer: number) => {
     setCurrentLayer(layer);
     setLayerEntry(null);
@@ -697,13 +716,18 @@ export function GcodeViewer({
         <CanvasRenderer
           className="h-full w-full"
           dpr={Math.min(maxPixelRatio, previewPixelRatio(previewPreferences.previewQuality))}
-          gl={{ preserveDrawingBuffer: true }}
+          gl={{
+            preserveDrawingBuffer: false,
+            antialias: maxPixelRatio > 1 && previewPreferences.previewQuality !== "performance",
+          }}
         >
           <GcodeScene
             data={data}
             currentLayer={currentLayer}
             onlyCurrentLayer={onlyCurrentLayer}
-            hiddenFeatures={hiddenFeatures}
+            hiddenFeatures={activeColors ? initialFilters.hiddenFeatures : filters.hiddenFeatures}
+            filamentColors={activeColors}
+            hiddenFilaments={filters.hiddenFilaments}
             showTravel={showTravel}
             showBed={showBed}
             mountBed={mountBed}
@@ -801,52 +825,13 @@ export function GcodeViewer({
         </p>
         {toggle(uiText("This layer"), onlyCurrentLayer, setOnlyCurrentLayer)}
       </section>
-      {data.features.length > 0 && (
-        <section className="toolpath-section" aria-label={uiText("Features")}>
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="toolpath-section-title">{uiText("Features")}</h3>
-            {hiddenFeatures.size > 0 && (
-              <Button
-                variant="link"
-                size="sm"
-                className="h-auto p-0 text-xs"
-                onClick={() => setHiddenFeatures(new Set())}
-              >
-                {uiText("Show all")}
-              </Button>
-            )}
-          </div>
-          <ul className="toolpath-feature-list">
-            {data.features.map((feature) => {
-              const shown = !hiddenFeatures.has(feature);
-              return (
-                <li key={feature}>
-                  <button
-                    type="button"
-                    aria-pressed={shown}
-                    className="toolpath-feature"
-                    onClick={() =>
-                      setHiddenFeatures((previous) => {
-                        const next = new Set(previous);
-                        if (shown) next.add(feature);
-                        else next.delete(feature);
-                        return next;
-                      })
-                    }
-                  >
-                    <span
-                      aria-hidden
-                      className="toolpath-feature-swatch"
-                      style={featureSwatch(feature)}
-                    />
-                    <span>{uiText(FEATURE_LABELS[feature])}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+      <ToolpathLegend
+        features={data.features}
+        used={used}
+        colors={colors}
+        filters={filters}
+        change={setFilters}
+      />
     </>,
     <>
       {!sharedControls && (

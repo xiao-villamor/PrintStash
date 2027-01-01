@@ -5,6 +5,7 @@ import pytest
 from app.core.errors import OperationError
 from app.db.models import MaterialSource, PrinterRole
 from app.modules.slicing import configuration, provider
+from app.schemas.slicing import SliceInput
 from tests.factories.printers import build_material_slot, build_printer_tool
 from tests.factories.slicing import CONFIG, PROFILE, slice_input
 
@@ -228,3 +229,256 @@ class TestSlicingConfiguration:
     def test_refuses_a_replaced_preset(self, db_session, make_user, catalog, selection):
         with pytest.raises(OperationError, match="slicing_profile_changed"):
             configuration.plan(db_session, make_user(), _request(**selection), catalog)
+
+
+def _multicolor(catalog, **secondary_fields):
+    data = catalog.model_dump(mode="json")
+    data["capabilities"] = ["multicolor", "color_paint"]
+    base = data["profiles"][0]
+    base["multicolor"] = True
+    second = {**base, "id": "red", "sha256": "c" * 64, **secondary_fields}
+    data["profiles"].append(second)
+    request = _request().model_dump(mode="json")
+    config = request["configuration"]
+    config["filaments"] = [
+        {
+            "profile_id": base["id"],
+            "profile_sha256": base["sha256"],
+            "color": "#00C0FF",
+        },
+        {"profile_id": "red", "profile_sha256": "c" * 64, "color": "#FF0000"},
+    ]
+    config["objects"][0]["colors"] = [{"first": 0, "last": 2, "filament": 2}]
+    return provider.Catalog.model_validate(data), request
+
+
+class TestPalette:
+    def test_freezes_all_assigned_prices(
+        self, db_session, make_user, make_printer, make_filament_profile, catalog
+    ):
+        user = make_user(superuser=True)
+        printer = make_printer(model_name=PROFILE.machine_model)
+        build_printer_tool(db_session, printer)
+        first = make_filament_profile(
+            material="PLA", spoolman_filament_id=91, cost_per_kg=15
+        )
+        second = make_filament_profile(
+            material="PLA", spoolman_filament_id=92, cost_per_kg=25
+        )
+        third = make_filament_profile(material="PLA", cost_per_kg=18)
+        build_material_slot(
+            db_session, printer, slot_key="A1", spool_id=7, spool_filament_id=91
+        )
+        build_material_slot(
+            db_session, printer, slot_key="A2", spool_id=8, spool_filament_id=92
+        )
+        catalog, item = _multicolor(catalog)
+        options = configuration.profiles(
+            db_session, user, catalog, include_printers=True
+        )
+        feeds = {f.spool_id: f.id for f in options.printers[0].feeds}
+        config = item["configuration"]
+        config.update(printer_id=printer.id, feed_id=feeds[7], spool_id=7)
+        palette = config["filaments"]
+        palette[1]["supply"] = {"feed_id": feeds[8], "spool_id": 8}
+        palette.append(
+            {
+                **palette[0],
+                "color": "#EECC00",
+                "supply": {"filament_profile_id": third.id},
+            }
+        )
+
+        plan = configuration.plan(
+            db_session, user, SliceInput.model_validate(item), catalog
+        )
+
+        assert plan.target.filament.id == first.id
+        assert plan.additional_materials[0].feed.spool_id == 8
+        assert plan.additional_materials[0].filament.id == second.id
+        assert plan.additional_materials[0].filament.cost_per_kg == 25
+        assert plan.additional_materials[1].filament.cost_per_kg == 18
+
+    def test_rechecks_additional_spool(
+        self, db_session, make_user, make_printer, catalog
+    ):
+        user = make_user(superuser=True)
+        printer = make_printer(model_name=PROFILE.machine_model)
+        build_printer_tool(db_session, printer)
+        build_material_slot(db_session, printer, slot_key="A2", spool_id=8)
+        catalog, item = _multicolor(catalog)
+        options = configuration.profiles(
+            db_session, user, catalog, include_printers=True
+        )
+        config = item["configuration"]
+        config["printer_id"] = printer.id
+        config["filaments"][1]["supply"] = {
+            "feed_id": options.printers[0].feeds[0].id,
+            "spool_id": 4,
+        }
+
+        with pytest.raises(OperationError, match="slicing_spool_changed"):
+            configuration.plan(
+                db_session, user, SliceInput.model_validate(item), catalog
+            )
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            {"capabilities": ["multicolor"]},
+            {"capabilities": ["color_paint"]},
+            {"capabilities": []},
+            {"edit": "modifier"},
+            {"edit": "overrides"},
+            {"edit": "supports"},
+            {"multicolor": False},
+            {"machine": "Different"},
+            {"process": "Fine"},
+            {"nozzle_mm": 0.6},
+            {"filament_diameter_mm": 2.85},
+            {"material": "PETG"},
+            {"sha256": "e" * 64},
+            {"id": "gone"},
+        ],
+        ids=[
+            "no-paint",
+            "no-multi",
+            "no-options",
+            "no-modifier",
+            "no-overrides",
+            "no-supports",
+            "unsupported-machine",
+            "printer",
+            "process",
+            "nozzle",
+            "diameter",
+            "material",
+            "hash",
+            "missing",
+        ],
+    )
+    def test_refuses_unsupported_plate_options(
+        self, db_session, make_user, catalog, case
+    ):
+        change = case.copy()
+        capabilities = change.pop("capabilities", None)
+        edit = change.pop("edit", None)
+        catalog, item = _multicolor(catalog, **change)
+        config = item["configuration"]
+        if capabilities is not None:
+            catalog = provider.Catalog.model_validate(
+                {**catalog.model_dump(), "capabilities": capabilities}
+            )
+        if edit:
+            config["settings"]["enable_support"] = True
+            config["objects"][0].update(
+                {
+                    "modifier": {
+                        "modifiers": [
+                            {
+                                "kind": "negative",
+                                "x": 1,
+                                "y": 2,
+                                "z": 3,
+                                "height": 2,
+                                "depth": 2,
+                                "width": 2,
+                            }
+                        ]
+                    },
+                    "overrides": {"overrides": {"wall_loops": 6}},
+                    "supports": {
+                        "supports": [{"first": 0, "last": 0, "mode": "block"}]
+                    },
+                }[edit]
+            )
+
+        with pytest.raises(
+            OperationError, match="slicing_(incompatible|profile_changed)"
+        ):
+            configuration.plan(
+                db_session, make_user(), SliceInput.model_validate(item), catalog
+            )
+
+    def test_refuses_sibling_height_above_nozzle_limit(
+        self, db_session, make_user, catalog
+    ):
+        data = catalog.model_dump(mode="json")
+        data["profiles"][0]["layer_heights_mm"] = [0.2]
+        limited = provider.Catalog.model_validate(data)
+        item = _request().model_dump(mode="json")
+        config = item["configuration"]
+        config["other_plates"] = [
+            {
+                "number": 2,
+                "objects": config["objects"],
+                "settings": {**config["settings"], "layer_height": 0.28},
+            }
+        ]
+
+        with pytest.raises(OperationError, match="slicing_incompatible"):
+            configuration.plan(
+                db_session, make_user(), SliceInput.model_validate(item), limited
+            )
+
+
+class TestExpert:
+    @pytest.fixture
+    def expert_catalog(self, catalog):
+        data = catalog.model_dump(mode="json")
+        data["profiles"][0].update(
+            expert_defaults={
+                "initial_layer_print_height": 0.2,
+                "initial_layer_acceleration": 1000,
+                "fan_min_speed": 20,
+                "fan_max_speed": 60,
+                "ironing_spacing": 0.1,
+            },
+            initial_layer_height_range_mm=[0.1, 0.28],
+            max_acceleration_mm_s2=9000,
+        )
+        return provider.Catalog.model_validate(data)
+
+    def test_allows_supported_expert_settings(
+        self, db_session, make_user, expert_catalog
+    ):
+        request = _request().model_dump(mode="json")
+        expert = {
+            "initial_layer_print_height": 0.24,
+            "initial_layer_acceleration": 8000,
+            "fan_max_speed": 40,
+            "ironing_spacing": 0.15,
+        }
+        request["configuration"]["settings"]["expert"] = expert
+
+        plan = configuration.plan(
+            db_session, make_user(), SliceInput.model_validate(request), expert_catalog
+        )
+
+        assert plan.configuration.settings.expert == expert
+
+    @pytest.mark.parametrize(
+        "edits",
+        [
+            {"fan_min_speed": 61},
+            {"fan_max_speed": 19},
+            {"initial_layer_print_height": 0.32},
+            {"initial_layer_print_height": 0.08},
+            {"initial_layer_acceleration": 9500},
+            {"support_speed": 40},
+        ],
+        ids=["fan-min", "fan-max", "high", "low", "acceleration", "missing"],
+    )
+    def test_applies_machine_bounds_to_a_partial_override(
+        self, db_session, make_user, expert_catalog, edits
+    ):
+        request = _request().model_dump(mode="json")
+        request["configuration"]["settings"]["expert"] = edits
+
+        with pytest.raises(OperationError, match="slicing_incompatible"):
+            configuration.plan(
+                db_session,
+                make_user(),
+                SliceInput.model_validate(request),
+                expert_catalog,
+            )

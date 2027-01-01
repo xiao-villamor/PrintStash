@@ -17,7 +17,7 @@ interface FieldProps {
   commit: (value: number) => void;
 }
 
-function NumericField({ label, caption, value, min, max, commit }: FieldProps) {
+export function NumericField({ label, caption, value, min, max, commit }: FieldProps) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <label className="flex items-center gap-1.5">

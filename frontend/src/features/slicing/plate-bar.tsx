@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Copy, Ellipsis, Plus, Trash2 } from "lucide-react";
+import { Copy, Ellipsis, Eye, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Modal } from "@/components/ui/modal";
@@ -14,6 +14,7 @@ interface Props {
   text: SliceText;
   bed: BuildVolume;
   book: PlateBook;
+  previews?: number[];
   disabled: boolean;
   readOnly: boolean;
   onChange: (book: PlateBook) => void;
@@ -63,7 +64,7 @@ function PlateThumbnail({ bed, items }: { bed: BuildVolume; items: Piece[] }) {
   );
 }
 
-export function PlateBar({ text, bed, book, disabled, readOnly, onChange }: Props) {
+export function PlateBar({ text, bed, book, disabled, readOnly, onChange, previews }: Props) {
   const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const full = book.plates.length === maxPlates;
@@ -78,6 +79,11 @@ export function PlateBar({ text, bed, book, disabled, readOnly, onChange }: Prop
           <span className="inline-flex items-center gap-1.5">
             <PlateThumbnail bed={bed} items={history.present.items} />
             {name}
+            {previews?.includes(number) && (
+              <span title={text("preview")}>
+                <Eye aria-hidden className="size-3 text-muted-foreground" />
+              </span>
+            )}
           </span>
         ),
     };

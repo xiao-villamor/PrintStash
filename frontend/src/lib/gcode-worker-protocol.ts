@@ -1,5 +1,11 @@
 /** Shared replies keep the worker independent of its browser-side controller. */
-import type { ToolpathData } from "./gcode";
+import type { HeightRamp, ToolpathData } from "./gcode";
+
+export interface ToolpathWorkerRequest {
+  text: string;
+  heightRamp: HeightRamp;
+  trackFilaments?: true;
+}
 
 export const TOOLPATH_ERROR_CODES = ["limit", "invalid"] as const;
 export type ToolpathErrorCode = (typeof TOOLPATH_ERROR_CODES)[number];
@@ -22,6 +28,22 @@ export function isToolpathWorkerReply(
   if (!(data instanceof Object) || !("bounds" in data)) return false;
   const bounds = data.bounds;
   if (!(bounds instanceof Object)) return false;
+  if ("filaments" in data) {
+    const value = data.filaments;
+    if (
+      !(value instanceof Object) ||
+      !("slots" in value) ||
+      !(value.slots instanceof Uint8Array) ||
+      !("mask" in value) ||
+      !Number.isInteger(value.mask) ||
+      Number(value.mask) < 1 ||
+      Number(value.mask) > 15 ||
+      !("extrudePositions" in data) ||
+      !(data.extrudePositions instanceof Float32Array) ||
+      value.slots.length * 6 !== data.extrudePositions.length
+    )
+      return false;
+  }
   return (
     "extrudePositions" in data &&
     data.extrudePositions instanceof Float32Array &&

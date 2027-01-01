@@ -27,9 +27,11 @@ from app.db.session import get_session
 from app.modules.slicing import (
     access,
     admission,
+    browser_runtime,
     configuration,
     downloads,
-    provider,
+    engines,
+    projects,
     revisions,
     service,
     staging,
@@ -39,6 +41,7 @@ from app.modules.storage.delivery_contracts import content_disposition
 from app.schemas.slicing import (
     MAX_OBJECTS,
     Identifier,
+    ProjectIdentity,
     SaveSlice,
     SliceComparison,
     SliceHistoryPage,
@@ -58,7 +61,11 @@ UserDep = Annotated[User, Depends(require_user)]
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
-def _download(stream: downloads.Download, filename: str, media_type: str) -> Response:
+def _download(
+    stream: downloads.Download | tuple[projects.ProjectStream, int],
+    filename: str,
+    media_type: str,
+) -> Response:
     chunks, size = stream
     return render_delivery(
         DeliveryPlan(
@@ -84,7 +91,9 @@ def _inventory_allowed() -> bool:
 def _check_inventory(item: SliceInput) -> None:
     config = item.configuration
     if (
-        config.printer_id is not None or config.filament_profile_id is not None
+        config.printer_id is not None
+        or config.filament_profile_id is not None
+        or any(slot.supply is not None for slot in config.filaments)
     ) and not _inventory_allowed():
         raise OperationError("mcp_permission_denied", kind=ErrorKind.FORBIDDEN)
 
@@ -93,19 +102,66 @@ def _check_inventory(item: SliceInput) -> None:
 @allow_mcp_library_read
 @bounded_command
 def list_slicing_engines(actor: Reader) -> SlicingEngines:
-    return provider.engines()
+    return engines.discover()
 
 
 @router.get("/profiles")
 @allow_mcp_library_read
 @bounded_command
 def list_slicing_profiles(engine_id: Identifier, actor: Reader) -> SlicingProfiles:
-    catalog = provider.discovery()
-    if engine_id != catalog.identity.id:
-        raise OperationError("slicing_unavailable", kind=ErrorKind.NOT_FOUND)
+    catalog = engines.catalog(engine_id, display=True)
     with command_session(actor) as (session, user):
         return configuration.profiles(
             session, user, catalog, include_printers=_inventory_allowed()
+        )
+
+
+@router.get("/browser/runtime/{name}", response_class=Response)
+@bounded_command
+def browser_slicing_asset(name: Identifier, actor: Reader) -> Response:
+    content, media_type = browser_runtime.read_asset(name)
+    return Response(
+        content,
+        media_type=media_type,
+        headers={
+            "Cache-Control": PRIVATE_NO_STORE,
+            "X-Content-Type-Options": "nosniff",
+            "Cross-Origin-Resource-Policy": "same-origin",
+        },
+    )
+
+
+@router.post("/browser/requests", status_code=status.HTTP_202_ACCEPTED)
+@bounded_command
+def verify_browser_slice(
+    delivery: Annotated[str, Form(min_length=1, max_length=1024**2)],
+    file: UploadFile,
+    actor: Writer,
+) -> SliceStatus:
+    with command_session(actor) as (session, user):
+        return admission.accept_browser(session, user, delivery, file.file)
+
+
+@router.get("/project")
+@allow_mcp_library_read
+@bounded_command
+def inspect_slicing_project(
+    artifact: Annotated[ProjectIdentity, Query()], actor: Reader
+) -> projects.ProjectDescription:
+    with command_session(actor) as (session, user):
+        return projects.describe(session, user, artifact)
+
+
+@router.get("/project/geometry", response_class=Response)
+@bounded_command
+def read_project_geometry(
+    artifact: Annotated[ProjectIdentity, Query()], actor: Reader
+) -> Response:
+    with command_session(actor) as (session, user):
+        return _download(
+            projects.geometry(session, user, artifact),
+            "project.bin",
+            "application/octet-stream",
         )
 
 
@@ -114,7 +170,7 @@ def list_slicing_profiles(engine_id: Identifier, actor: Reader) -> SlicingProfil
 def stage_slice_source(
     model_id: Annotated[int, Form(gt=0)], file: UploadFile, actor: Writer
 ) -> StagedSource:
-    provider.require_enabled()
+    engines.require_enabled()
     with command_session(actor) as (session, user):
         access.model(session, user, model_id)
         session.expunge(user)

@@ -1,4 +1,4 @@
-import type { PlateLayout, SliceSettings, SliceStatus } from "@/types/slicing";
+import type { FilamentSlot, PlateLayout, SliceSettings, SliceStatus } from "@/types/slicing";
 import { atPose, origin, type Piece } from "./placement";
 import { fields } from "./settings";
 import { plateHistory, sliceObjects, type PlateHistory } from "./plate-state";
@@ -20,6 +20,7 @@ interface EditorPlate {
 }
 
 export interface PlateBook {
+  filaments?: FilamentSlot[];
   selected: number;
   plates: EditorPlate[];
 }
@@ -43,7 +44,12 @@ export function createBook(
       imported: null,
     };
   });
-  return { selected, plates: plates.sort((a, b) => a.number - b.number) };
+  const filaments = configuration?.filaments;
+  return {
+    selected,
+    plates: plates.sort((a, b) => a.number - b.number),
+    ...(filaments?.length && { filaments }),
+  };
 }
 
 export function activePlate(book: PlateBook) {
@@ -93,6 +99,7 @@ export function changeProcess(
     }
     if (plate.number !== book.selected) {
       for (const field of fields) preserve(field.key);
+      if (plate.settings.expert) preserve("expert");
     }
     return {
       ...plate,
@@ -121,14 +128,18 @@ export function addPlate(book: PlateBook, kind: "new" | "copy"): PlateBook {
   if (!source) throw new RangeError("slicing_invalid_source");
   const history = plateHistory(kind === "copy" ? [...items] : [atPose(source.source, origin)]);
   const next = { ...current, number, history, request: null };
-  return { selected: number, plates: [...book.plates, next].sort((a, b) => a.number - b.number) };
+  return {
+    ...book,
+    selected: number,
+    plates: [...book.plates, next].sort((a, b) => a.number - b.number),
+  };
 }
 
 export function dropPlate(book: PlateBook): PlateBook {
   if (book.plates.length === 1) return book;
   const index = book.plates.indexOf(activePlate(book));
   const plates = book.plates.filter((item) => item.number !== book.selected);
-  return { selected: plates[Math.min(index, plates.length - 1)].number, plates };
+  return { ...book, selected: plates[Math.min(index, plates.length - 1)].number, plates };
 }
 
 export function snapshot(book: PlateBook) {
@@ -140,5 +151,12 @@ export function snapshot(book: PlateBook) {
   }
   const { number: plate_number, objects, settings } = layout(current);
   const other_plates = book.plates.filter((item) => item !== current).map(layout);
-  return { files, plate_number, objects, settings, other_plates };
+  return {
+    files,
+    plate_number,
+    objects,
+    settings,
+    other_plates,
+    ...(book.filaments?.length && { filaments: book.filaments }),
+  };
 }

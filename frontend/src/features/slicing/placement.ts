@@ -6,6 +6,7 @@ export const maxTriangles = 2_000_000;
 export const maxObjects = 16;
 
 export interface MeshSource {
+  partIndex?: number;
   name: string;
   positions: Float32Array;
   file: File | null;

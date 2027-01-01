@@ -4,13 +4,14 @@ import hashlib
 import json
 import os
 import stat
-import sys
 import tempfile
 import time
 from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import lru_cache
 from io import BufferedReader
 from pathlib import Path
 from threading import Lock
@@ -30,6 +31,7 @@ from app.core.errors import ErrorKind, OperationError
 from app.db.models.types import SliceStage
 from app.modules.media import stl_reader
 from app.modules.printing.production_costing import projected_cost
+from app.modules.slicing import registry
 from app.runtime import process
 from app.runtime.process_launcher import LAUNCH_FAILED
 from app.schemas.slicing import (
@@ -38,7 +40,10 @@ from app.schemas.slicing import (
     MAX_PLATE_TRIANGLES,
     MAX_SETTINGS_BYTES,
     MAX_SOURCE_BYTES,
+    Capabilities,
     Digest,
+    FilamentSlot,
+    FilamentWeights,
     Name,
     SliceEngine,
     SliceOutcome,
@@ -47,6 +52,7 @@ from app.schemas.slicing import (
     SliceResult,
     SliceValue,
     SlicingEngines,
+    UnavailableSliceEngine,
 )
 
 _MAX_REPLY = 512 * 1024
@@ -86,7 +92,8 @@ class _Refusal(SliceValue):
     error: str = Field(max_length=256)
 
 
-class Catalog(SliceValue):
+class _CatalogReply(SliceValue):
+    capabilities: Capabilities = Field(default=(), exclude_if=lambda items: not items)
     engine: Name
     version: Name
     binary_sha256: Digest
@@ -98,17 +105,26 @@ class Catalog(SliceValue):
             raise ValueError("Ambiguous slicing profile")
         return self
 
+
+class Catalog(_CatalogReply):
+    binding: registry.Binding | None = Field(default=None, exclude=True)
+
     @property
     def identity(self) -> SliceEngine:
         return SliceEngine(
-            id="orca",
+            id=self.binding.id if self.binding else registry.LEGACY_ID,
+            label=self.binding.label if self.binding else None,
+            execution=self.binding.execution if self.binding else None,
+            provider_sha256=self.binding.provider_sha256 if self.binding else None,
+            capabilities=self.capabilities,
             name=self.engine,
             version=self.version,
             binary_sha256=self.binary_sha256,
         )
 
 
-class _Receipt(SliceValue):
+class Receipt(SliceValue):
+    filament_grams: FilamentWeights = ()
     engine: Name
     version: Name
     binary_sha256: Digest
@@ -121,7 +137,12 @@ class _Receipt(SliceValue):
 
     def result(self, plan: SlicePlan) -> SliceResult:
         if (
-            self.engine != plan.engine.name
+            len(self.filament_grams) != len(plan.configuration.filaments)
+            or (
+                self.filament_grams
+                and abs(sum(self.filament_grams) - self.grams) > 0.00025
+            )
+            or self.engine != plan.engine.name
             or self.version != plan.engine.version
             or self.binary_sha256 != plan.engine.binary_sha256
             or self.profile_sha256 != plan.profile.sha256
@@ -129,10 +150,12 @@ class _Receipt(SliceValue):
             raise OperationError("slicing_failed", kind=ErrorKind.UPSTREAM)
         target = plan.target
         material = target.filament if target else None
+        weights = self.filament_grams or (self.grams,)
         return SliceResult(
             sha256=self.sha256,
             seconds=self.seconds,
             grams=self.grams,
+            filament_grams=self.filament_grams,
             layers=self.layers,
             filament_cost=self.filament_cost,
             cost=projected_cost(
@@ -140,7 +163,13 @@ class _Receipt(SliceValue):
                 expenses=target.expenses if target else None,
                 cost_per_kg=material.cost_per_kg if material else None,
                 seconds=self.seconds,
-                grams=self.grams,
+                grams=weights[0],
+                extra_materials=tuple(
+                    (grams, item.filament.cost_per_kg if item.filament else None)
+                    for grams, item in zip(
+                        weights[1:], plan.additional_materials, strict=True
+                    )
+                ),
             ),
             warnings=plan.warnings,
         )
@@ -150,16 +179,33 @@ class _Validated(SliceValue):
     valid: Literal[True]
 
 
+class _FilamentSnapshot(FilamentSlot):
+    parents: tuple[Digest, ...] = Field(max_length=32)
+    filament: dict[str, JsonValue] = Field(min_length=1)
+
+
 class _Settings(SliceValue):
+    filaments: tuple[_FilamentSnapshot, ...] = Field(
+        default=(), max_length=4, exclude_if=lambda items: not items
+    )
     machine: dict[str, JsonValue] = Field(min_length=1)
     filament: dict[str, JsonValue] = Field(min_length=1)
     process: dict[str, JsonValue] = Field(min_length=1)
     effective: dict[str, JsonValue] = Field(min_length=1)
     parents: dict[str, list[Digest]]
 
+    def matches(self, plan: SlicePlan) -> bool:
+        slots = plan.configuration.filaments
+        return len(slots) == len(self.filaments) and all(
+            snapshot.supply is None
+            and (snapshot.profile_id, snapshot.profile_sha256, snapshot.color)
+            == (item.profile_id, item.profile_sha256, item.color)
+            for snapshot, item in zip(self.filaments, slots, strict=True)
+        )
+
 
 def enabled() -> bool:
-    return bool(settings.slicing_runner or settings.slicing_config)
+    return bool(registry.providers())
 
 
 def require_enabled() -> None:
@@ -167,31 +213,14 @@ def require_enabled() -> None:
         raise OperationError("slicing_unavailable", kind=ErrorKind.CONFLICT)
 
 
-def _paths() -> tuple[Path, Path]:
-    require_enabled()
-    runner = Path(settings.slicing_runner)
-    config = Path(settings.slicing_config)
-    if (
-        sys.platform != "linux"
-        or not runner.is_absolute()
-        or not config.is_absolute()
-        or not runner.is_file()
-        or not os.access(runner, os.X_OK)
-        or not config.is_file()
-        or not os.access(config, os.R_OK)
-    ):
-        raise OperationError("slicing_unavailable", kind=ErrorKind.UNAVAILABLE)
-    return runner, config
-
-
 def _invoke[T: SliceValue](
+    installation: registry.Installation,
     action: _Action,
     directory: Path,
     response: type[T],
     *,
     cancelled: Callable[[], bool],
 ) -> T:
-    runner, config = _paths()
     output = bytearray()
     discovery = action == _Action.CATALOG
 
@@ -207,8 +236,8 @@ def _invoke[T: SliceValue](
 
     try:
         result = process.supervise(
-            str(runner),
-            ["--config", str(config), action.value],
+            str(installation.runner),
+            ["--config", str(installation.config), action.value],
             environment={
                 "PATH": "/usr/bin:/bin",
                 "HOME": str(directory),
@@ -246,41 +275,102 @@ def _never_cancelled() -> bool:
     return False
 
 
-def catalog() -> Catalog:
+def _catalog(installation: registry.Installation) -> Catalog:
     with tempfile.TemporaryDirectory(dir=settings.staging_dir) as work:
-        return _invoke(_Action.CATALOG, Path(work), Catalog, cancelled=_never_cancelled)
+        reply = _invoke(
+            installation,
+            _Action.CATALOG,
+            Path(work),
+            _CatalogReply,
+            cancelled=_never_cancelled,
+        )
+    result = Catalog(
+        engine=reply.engine,
+        version=reply.version,
+        binary_sha256=reply.binary_sha256,
+        profiles=reply.profiles,
+        capabilities=reply.capabilities,
+        binding=installation.binding,
+    )
+    if installation.binding:
+        registry.assigned(result.identity)
+    return result
+
+
+def catalog(engine_id: str = registry.LEGACY_ID) -> Catalog:
+    return _catalog(registry.select(engine_id).resolve())
 
 
 @dataclass(frozen=True)
 class _Discovery:
-    installation: tuple[Path, Path]
+    installation: registry.Installation
     deadline: float
     value: Catalog
 
 
-_discovery_lock = Lock()
-_latest: _Discovery | None = None
+@dataclass
+class _Display:
+    lock: Lock = field(default_factory=Lock)
+    latest: _Discovery | None = None
 
 
-def discovery() -> Catalog:
-    """Share a short-lived display catalog across tabs. Admission always reads afresh."""
-    global _latest
-    with _discovery_lock:
-        installation = _paths()
+@lru_cache(maxsize=registry.MAX_PROVIDERS)
+def _display(_engine_id: str) -> _Display:
+    return _Display()
+
+
+def _discover(provider: registry.Provider) -> Catalog:
+    display = _display(provider.id)
+    with display.lock:
+        installation = provider.resolve()
+        latest = display.latest
         if (
-            _latest is None
-            or _latest.installation != installation
-            or _latest.deadline <= time.monotonic()
+            latest
+            and latest.installation == installation
+            and latest.deadline > time.monotonic()
         ):
-            fresh = catalog()
-            _latest = _Discovery(installation, time.monotonic() + 10, fresh)
-        return _latest.value
+            return latest.value
+        fresh = _catalog(installation)
+        display.latest = _Discovery(installation, time.monotonic() + 10, fresh)
+        return fresh
+
+
+def discovery(engine_id: str = registry.LEGACY_ID) -> Catalog:
+    """Share display data for one installation. Admission always reads afresh."""
+    return _discover(registry.select(engine_id))
+
+
+def _probe(provider: registry.Provider) -> SliceEngine | UnavailableSliceEngine:
+    try:
+        return _discover(provider).identity
+    except OperationError as exc:
+        if provider.registration is None or exc.code not in (
+            "slicing_unavailable",
+            "slicing_timeout",
+            "slicing_stale",
+        ):
+            raise
+        return provider.registration
 
 
 def engines() -> SlicingEngines:
-    if not enabled():
+    configured = registry.providers()
+    if not configured:
         return SlicingEngines(engines=(), enabled=False)
-    return SlicingEngines(engines=(discovery().identity,), enabled=True)
+    if len(configured) == 1:
+        results = (_probe(configured[0]),)
+    else:
+        with ThreadPoolExecutor(
+            max_workers=len(configured), thread_name_prefix="slicing-discovery"
+        ) as pool:
+            results = tuple(pool.map(_probe, configured))
+    return SlicingEngines(
+        engines=tuple(item for item in results if isinstance(item, SliceEngine)),
+        unavailable=tuple(
+            item for item in results if isinstance(item, UnavailableSliceEngine)
+        ),
+        enabled=True,
+    )
 
 
 @contextmanager
@@ -350,6 +440,11 @@ def _check_layouts(plan: SlicePlan, files: list[Path]) -> None:
     layouts = (config.objects, *(plate.objects for plate in config.other_plates))
     if sum(counts) > MAX_PLATE_TRIANGLES or any(
         sum(counts[item.source] for item in objects) > MAX_PLATE_TRIANGLES
+        or any(
+            painted.last >= counts[item.source]
+            for item in objects
+            for painted in (*item.supports, *item.colors)
+        )
         for objects in layouts
     ):
         raise OperationError("slicing_invalid_plate", kind=ErrorKind.UNPROCESSABLE)
@@ -362,56 +457,93 @@ def _stage(
     work: Path,
     *,
     preflight: bool,
-) -> None:
+) -> float | None:
     if set(extras) != {item.token for item in plan.extras}:
         raise OperationError("slicing_invalid_source", kind=ErrorKind.CONFLICT)
-    remaining = MAX_PLATE_BYTES - _copy(
-        source, work / "model.stl", plan.source_sha256, MAX_PLATE_BYTES
-    )
+    if plan.project:
+        from .imports import checked_parts
+
+        parts = checked_parts(plan, source, work.parent)
+        inputs = list(zip(parts, plan.project.parts, strict=True))
+    else:
+        inputs = [
+            (source, plan.source_sha256),
+            *((extras[item.token], item.sha256) for item in plan.extras),
+        ]
+    remaining = MAX_PLATE_BYTES
     objects = plan.configuration.objects
     active = {obj.source for obj in objects}
-    source_ids = {0: 0}
+    source_ids: dict[int, int] = {}
     hashes = []
-    inspect_project = preflight and bool(plan.configuration.other_plates)
-    files = [work / "model.stl"]
+    inspect_project = preflight and (
+        plan.engine.execution == "browser"
+        or bool(plan.configuration.other_plates)
+        or any(obj.colors or obj.supports for obj in objects)
+    )
+    files = []
     passive = []
-    for index, item in enumerate(plan.extras, 1):
+    for index, (mesh, digest) in enumerate(inputs):
         if index in active:
             compact = len(source_ids)
             source_ids[index] = compact
-            hashes.append(item.sha256)
-            target = work / f"extra-{compact}.stl"
+            hashes.append(digest)
+            target = work / (f"extra-{compact}.stl" if compact else "model.stl")
         elif inspect_project:
             target = work / f"passive-{index}.stl"
             passive.append(target)
         else:
             continue
-        remaining -= _copy(extras[item.token], target, item.sha256, remaining)
+        remaining -= _copy(mesh, target, digest, remaining)
         files.append(target)
     if inspect_project:
         _check_layouts(plan, files)
+        if plan.engine.execution == "browser":
+            from .browser_geometry import check_plate
+
+            return check_plate(plan, files)
         for path in passive:
             path.unlink()
     request = {
         "profile_id": plan.profile.id,
         "profile_sha256": plan.profile.sha256,
-        "source_sha256": plan.source_sha256,
+        "source_sha256": hashes[0],
         "binary_sha256": plan.engine.binary_sha256,
         "settings": plan.configuration.settings.model_dump(mode="json"),
         "objects": [
             {**obj.model_dump(), "source": source_ids[obj.source]} for obj in objects
         ],
-        "extra_sha256": hashes,
+        "extra_sha256": hashes[1:],
     }
-    (work / "request.json").write_text(json.dumps(request), encoding="utf-8")
+    if plan.configuration.filaments:
+        request["filaments"] = [
+            slot.model_dump(exclude={"supply"}) for slot in plan.configuration.filaments
+        ]
+    payload = json.dumps(request, separators=(",", ":"), allow_nan=False).encode()
+    if len(payload) > 1024**2:
+        raise OperationError("slicing_invalid_plate", kind=ErrorKind.TOO_LARGE)
+    (work / "request.json").write_bytes(payload)
+    return None
 
 
 def validate_plate(
     plan: SlicePlan, source: Path, extras: dict[str, Path], directory: Path
-) -> None:
+) -> float | None:
+    """Browser jobs also need the measured height to check the uploaded toolpath."""
     with tempfile.TemporaryDirectory(dir=directory) as work:
-        _stage(plan, source, extras, Path(work), preflight=True)
-        _invoke(_Action.VALIDATE, Path(work), _Validated, cancelled=_never_cancelled)
+        height = _stage(plan, source, extras, Path(work), preflight=True)
+        if plan.engine.execution == "browser":
+            return height
+        installation = registry.assigned(plan.engine)
+        _invoke(
+            installation,
+            _Action.VALIDATE,
+            Path(work),
+            _Validated,
+            cancelled=_never_cancelled,
+        )
+        if installation.binding:
+            registry.assigned(plan.engine)
+    return None
 
 
 def slice_plate(
@@ -427,7 +559,10 @@ def slice_plate(
         path = Path(work)
         _stage(plan, source, extras, path, preflight=False)
         progress(SliceStage.SLICING)
-        receipt = _invoke(_Action.SLICE, path, _Receipt, cancelled=cancelled)
+        installation = registry.assigned(plan.engine)
+        receipt = _invoke(
+            installation, _Action.SLICE, path, Receipt, cancelled=cancelled
+        )
         progress(SliceStage.CHECKING)
         result = receipt.result(plan)
         try:
@@ -439,6 +574,8 @@ def slice_plate(
                 )
         except ValidationError as exc:
             raise OperationError("slicing_failed", kind=ErrorKind.UPSTREAM) from exc
+        if not snapshots.matches(plan):
+            raise OperationError("slicing_failed", kind=ErrorKind.UPSTREAM)
         generated = path / "result.gcode"
         with _regular(generated, MAX_GCODE_BYTES, output=True) as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != result.sha256:
@@ -448,5 +585,7 @@ def slice_plate(
         outcome = SliceOutcome(
             result=result, effective_settings=snapshots.model_dump(mode="json")
         )
+        if installation.binding:
+            registry.assigned(plan.engine)
         os.link(generated, directory / "plate.gcode", follow_symlinks=False)
         return outcome

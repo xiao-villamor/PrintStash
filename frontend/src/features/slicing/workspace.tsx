@@ -13,11 +13,14 @@ import { ApiError } from "@/lib/errors";
 import type { FileRead, ModelRead } from "@/types";
 import type { SliceSettings, SliceStatus } from "@/types/slicing";
 import { Editor } from "./editor";
-import { modelHref, sliceHref, sliceSource } from "./entry";
+import { engineDisplayLabel, readPreferredEngine, SLICING_GUIDE } from "./engine-preference";
+import { chooseImportProfile, prepareProject } from "./project";
+import { ProjectReview, type AcceptedProject } from "./project-review";
+import { canSlice, modelHref, sliceHref, sliceSource } from "./entry";
 import { History } from "./history";
 import type { PlateBook } from "./plate-book";
 import { catalogOptions, enginesOptions } from "./queries";
-import { loadPlate, sameSource } from "./sources";
+import { loadPlate, loadProject, sameSource } from "./sources";
 import { useSliceText, type SliceText } from "./text";
 import { useStatus } from "./use-status";
 
@@ -75,7 +78,15 @@ function Setup({
   error,
   retry,
   file,
-}: WorkspaceProps & { file: FileRead; error: Error | null; retry: () => void }) {
+  offline,
+  missing,
+}: WorkspaceProps & {
+  file: FileRead;
+  error: Error | null;
+  retry: () => void;
+  offline: string[];
+  missing: boolean;
+}) {
   return (
     <Frame
       model={model}
@@ -86,6 +97,19 @@ function Setup({
     >
       {error ? (
         <ReadFailure title={text("unavailable")} error={error} onRetry={retry} />
+      ) : missing ? (
+        <>
+          <p role="alert">{text("engineMissing")}</p>
+          <Button variant="outline" size="sm" onClick={() => openSlice(file)}>
+            {text("fresh")}
+          </Button>
+        </>
+      ) : offline.length ? (
+        <div role="status">
+          {offline.map((message) => (
+            <p key={message}>{message}</p>
+          ))}
+        </div>
       ) : (
         <>
           <Layers aria-hidden className="size-5 text-muted-foreground" />
@@ -95,11 +119,7 @@ function Setup({
       )}
       <div className="flex flex-wrap items-center gap-2 pt-2">
         <Button asChild size="sm">
-          <a
-            href="https://github.com/xiao-villamor/PrintStash/blob/main/docs/slicers.md#slice-in-printstash"
-            target="_blank"
-            rel="noreferrer"
-          >
+          <a href={SLICING_GUIDE} target="_blank" rel="noreferrer">
             {text("guide")}
             <ArrowUpRight aria-hidden className="size-4" />
           </a>
@@ -168,7 +188,14 @@ function Opened(
   },
 ) {
   const { text, model, file, back, openSlice } = props;
+  const search = useSearchParams();
+  const [preferred] = useState(readPreferredEngine);
+  const [handoff] = useState(() => ({
+    engine: search.get("sliceEngine"),
+    profile: search.get("sliceProfile"),
+  }));
   const [replay] = useState(props.status);
+  const [accepted, setAccepted] = useState<AcceptedProject | null>(null);
   const engines = useQuery(enginesOptions());
   const [selected, setSelected] = useState<{
     id: string;
@@ -177,15 +204,31 @@ function Opened(
   } | null>(null);
   const installed = engines.data?.enabled ? engines.data.engines : [];
   const restore = selected ? null : replay;
+  const unavailable = engines.data?.unavailable ?? [];
+  const offline = unavailable.map((row) =>
+    text("engineOffline", { name: engineDisplayLabel([...installed, ...unavailable], row) }),
+  );
+  const wanted = selected?.id ?? handoff.engine;
   const engine =
     restore?.plan.engine ??
-    (selected ? installed.find((item) => item.id === selected.id) : installed[0]);
+    (wanted === null
+      ? (installed.find((item) => item.id === preferred) ?? installed[0])
+      : installed.find((item) => item.id === wanted));
   const engineId = installed.find((item) => item.id === engine?.id)?.id ?? null;
   const catalog = useQuery(catalogOptions(engineId));
+  const requestedProfile = selected || restore ? null : handoff.profile;
+  const initialProfile = catalog.data?.profiles.find((p) => p.id === requestedProfile);
+  const missing =
+    !restore &&
+    ((wanted !== null && !engine) ||
+      (requestedProfile !== null && (!initialProfile || wanted === null)));
   const mesh = useQuery({
     queryKey: ["slicing", "plate", file.id, file.sha256, replay?.id ?? null],
-    queryFn: ({ signal }) => loadPlate(file, replay, signal),
-    enabled: Boolean(replay || catalog.data?.profiles.length),
+    queryFn: async ({ signal }) =>
+      file.file_type === "stl"
+        ? loadPlate(file, replay, signal)
+        : loadProject(file, replay, signal),
+    enabled: !missing && Boolean(replay || catalog.data?.profiles.length),
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -196,13 +239,15 @@ function Opened(
     if (engineId) void catalog.refetch();
   }
   if (engines.isPending || (engineId && catalog.isPending)) return <Loading />;
-  if (!engine || (!restore && !catalog.data?.profiles.length))
-    return <Setup {...props} error={setupError} retry={refresh} />;
+  if (missing || !engine || (!restore && !catalog.data?.profiles.length))
+    return (
+      <Setup {...props} error={setupError} retry={refresh} missing={missing} offline={offline} />
+    );
   if (mesh.isError)
     return (
       <Frame model={model} back={back}>
         <ReadFailure
-          title={text("badMesh")}
+          title={text(file.file_type === "stl" ? "badMesh" : "projectFailed")}
           error={mesh.error}
           onRetry={() => void mesh.refetch()}
         />
@@ -214,19 +259,49 @@ function Opened(
       </Frame>
     );
   if (!mesh.data) return <Loading />;
+  const imported = Array.isArray(mesh.data) ? null : mesh.data;
+  const needsReview = imported && !replay && !accepted;
+  const catalogData = catalog.data ?? { profiles: [], printers: [], filaments: [] };
+  function reviewSeed(data: NonNullable<typeof imported>, active: NonNullable<typeof engine>) {
+    const profile = initialProfile ?? chooseImportProfile(data.manifest, catalogData.profiles);
+    const prepared = prepareProject(data, profile, catalogData, active, "project");
+    const { book } = prepared.incompatible
+      ? prepareProject(data, profile, catalogData, active, "geometry")
+      : prepared;
+    return { book, defaults: profile.defaults, profile };
+  }
   return (
-    <Editor
-      {...props}
-      key={engine.id}
-      pieces={mesh.data}
-      initialBook={selected ?? undefined}
-      replay={restore}
-      engine={engine}
-      engines={installed}
-      catalog={catalog.data ?? { profiles: [], printers: [], filaments: [] }}
-      onEngine={(id, book, defaults) => setSelected({ id, book, defaults })}
-      fresh={() => openSlice(file)}
-    />
+    <>
+      <Editor
+        {...props}
+        key={engine.id + String(Boolean(needsReview))}
+        pieces={Array.isArray(mesh.data) ? mesh.data : mesh.data.pieces}
+        imported={Boolean(imported)}
+        project={replay?.plan.project ?? accepted?.project ?? imported?.project}
+        initialBook={
+          selected ?? accepted ?? (needsReview ? reviewSeed(imported, engine) : undefined)
+        }
+        replay={restore}
+        engine={engine}
+        initialProfile={initialProfile}
+        offline={offline}
+        engines={installed}
+        catalog={catalogData}
+        onEngine={(id, book, defaults) => setSelected({ id, book, defaults })}
+        fresh={() => openSlice(file)}
+      />
+      {needsReview && (
+        <ProjectReview
+          initialProfile={initialProfile}
+          text={text}
+          data={imported}
+          catalog={catalogData}
+          engine={engine}
+          back={() => back()}
+          onAccept={setAccepted}
+        />
+      )}
+    </>
   );
 }
 
@@ -242,7 +317,8 @@ export default function SlicingWorkspace({ model }: { model: ModelRead }) {
   function address(source: FileRead | null, id: string | null) {
     return JSON.stringify([model.id, source?.id, source?.design_version_id, source?.sha256, id]);
   }
-  const current = address(file, requested);
+  const proposal = [search.get("sliceEngine"), search.get("sliceProfile")];
+  const current = JSON.stringify([address(file, requested), ...proposal]);
   const [project, setProject] = useState<{
     current: string;
     accepted: string | null;
@@ -264,7 +340,11 @@ export default function SlicingWorkspace({ model }: { model: ModelRead }) {
     router.push(modelHref(model.id, search, revision), navigation);
   }
   function openSlice(source: FileRead, id?: string) {
-    if ((id ?? null) === requested && source.id === file?.id) {
+    if (
+      proposal.every((value) => value === null) &&
+      (id ?? null) === requested &&
+      source.id === file?.id
+    ) {
       setProject({ current, accepted: null, generation: project.generation + 1 });
       return;
     }
@@ -282,7 +362,7 @@ export default function SlicingWorkspace({ model }: { model: ModelRead }) {
     );
   }
   if (!file && !implicit) {
-    const choices = model.files.filter((item) => item.file_type === "stl");
+    const choices = model.files.filter(canSlice);
     return (
       <Frame model={model} back={back}>
         <p>{text(choices.length ? "chooseSource" : "needSource")}</p>
@@ -310,7 +390,7 @@ export default function SlicingWorkspace({ model }: { model: ModelRead }) {
       back={back}
       openSlice={openSlice}
       accept={(source, id) => {
-        setProject({ ...project, accepted: address(source, id) });
+        setProject({ ...project, accepted: JSON.stringify([address(source, id), null, null]) });
         router.replace(sliceHref(source, search, id ?? undefined), navigation);
       }}
     />

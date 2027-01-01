@@ -66,6 +66,7 @@ from app.api.v1 import (
     shipments,
     slicer_profiles,
     slicing,
+    slicing_settings,
     snapshots,
     source_archives,
     spool_reservations,
@@ -122,6 +123,7 @@ api_router.include_router(printer_profiles.router)
 api_router.include_router(pricing_templates.router)
 api_router.include_router(slicer_profiles.router)
 api_router.include_router(slicing.router)
+api_router.include_router(slicing_settings.router)
 api_router.include_router(taxonomy.router)
 api_router.include_router(documents.router)
 api_router.include_router(printer_cameras.router)

@@ -17,6 +17,7 @@ import {
 import { bracketSoup } from "@/test-support/meshes";
 import { json, renderApp, type RouteTable } from "@/test-support/render";
 import type { SliceInput, SliceRequest, SliceStatus } from "@/types/slicing";
+import type { LoadedProject } from "../sources";
 import { origin, atPose } from "../placement";
 import SlicingWorkspace from "../workspace";
 
@@ -34,6 +35,7 @@ function open(
   replay: SliceStatus | null = null,
   at?: string,
   model = sliceModel,
+  project?: LoadedProject | null,
 ) {
   return renderApp(
     <>
@@ -54,12 +56,15 @@ function open(
         "POST /api/v1/slicing/requests": json(queued, 202),
         ...routes,
       },
-      seed: [
-        [
-          ["slicing", "plate", sliceFile.id, sliceFile.sha256, replay?.id ?? null],
-          [{ number: 1, items: [initial] }],
-        ],
-      ],
+      seed:
+        project === null
+          ? []
+          : [
+              [
+                ["slicing", "plate", sliceFile.id, sliceFile.sha256, replay?.id ?? null],
+                project ?? [{ number: 1, items: [initial] }],
+              ],
+            ],
     },
   );
 }
@@ -92,7 +97,334 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+const importedModel = {
+  ...sliceModel,
+  files: [{ ...sliceFile, file_type: "3mf" as const, original_filename: "Bracket.3mf" }],
+};
+
+function loadedProject(): LoadedProject {
+  const part = {
+    name: "Bracket",
+    sha256: "f".repeat(64),
+    size_bytes: 684,
+    triangles: 12,
+    width: 12,
+    height: 8,
+    depth: 5,
+  };
+  return {
+    project: {
+      format: "3mf",
+      manifest_sha256: "d".repeat(64),
+      parts: [part.sha256],
+      acknowledged: false,
+      warnings: ["import_metadata"],
+    },
+    manifest: {
+      format: "3mf",
+      source_sha256: "a".repeat(64),
+      units: "millimeter",
+      printer_model: null,
+      nozzle_mm: null,
+      process: null,
+      parts: [part],
+      filaments: [],
+      settings: { wall_loops: 4 },
+      plates: [{ number: 1, name: "Plate A", objects: [{ source: 0, ...origin }], settings: {} }],
+      warnings: ["import_metadata"],
+      requires_confirmation: true,
+    },
+    pieces: [{ number: 1, items: [{ ...initial, source: { ...initial.source, partIndex: 0 } }] }],
+  };
+}
+
+const browser = {
+  ...sliceEngine,
+  id: "browser",
+  execution: "browser" as const,
+  name: "Muon3D",
+  label: "Muon3D",
+  provider_sha256: "a".repeat(64),
+};
+const companion = { id: "remote", execution: "desktop", label: "Desk" };
+const browserProfile = { ...sliceProfile, id: "bbl-x1c-0.4" };
+function browserSlice() {
+  const item = aSlice();
+  item.plan.engine = browser;
+  item.plan.profile = browserProfile;
+  item.plan.configuration = {
+    ...item.plan.configuration,
+    engine_id: browser.id,
+    profile_id: browserProfile.id,
+  };
+  return item;
+}
+
+function openBrowser(routes: RouteTable, replay?: SliceStatus) {
+  return open(
+    {
+      "GET /api/v1/slicing/engines": json({ enabled: true, engines: [browser] }),
+      "GET /api/v1/slicing/profiles": json({ ...sliceCatalog, profiles: [browserProfile] }),
+      "POST /api/v1/slicing/validate": json({
+        plan: browserSlice().plan,
+        validation_token: "bound-browser",
+      }),
+      ...routes,
+    },
+    replay ?? null,
+  );
+}
+
 describe("SlicingWorkspace", () => {
+  it("uses the installed preference only for a new project", async () => {
+    const preference = await import("../engine-preference");
+    const preferred = vi.spyOn(preference, "readPreferredEngine").mockReturnValue("browser");
+    try {
+      const view = open({
+        "GET /api/v1/slicing/engines": json({ enabled: true, engines: [sliceEngine, browser] }),
+        "GET /api/v1/slicing/profiles": json({ ...sliceCatalog, profiles: [browserProfile] }),
+      });
+      expect(await screen.findByText(/Keep this tab open/)).toBeVisible();
+      expect(
+        view
+          .requestsWithMethod("GET")
+          .some((row) => row.url.endsWith("profiles?engine_id=browser")),
+      ).toBe(true);
+    } finally {
+      preferred.mockRestore();
+    }
+  });
+  it("ignores a retired preference when a working catalog remains", async () => {
+    const preference = await import("../engine-preference");
+    const preferred = vi.spyOn(preference, "readPreferredEngine").mockReturnValue("retired");
+    try {
+      const view = open();
+      expect(await screen.findByRole("button", { name: "Slice plate" })).toBeEnabled();
+      expect(
+        view.requestsWithMethod("GET").some((row) => row.url.endsWith("profiles?engine_id=orca")),
+      ).toBe(true);
+    } finally {
+      preferred.mockRestore();
+    }
+  });
+  it("opens the engine requested by a browser handoff", async () => {
+    const profiles = [
+      { ...browserProfile, id: "muon3d-m1-0.4", process: "Other machine" },
+      browserProfile,
+    ];
+    const view = open(
+      {
+        "GET /api/v1/slicing/engines": json({ enabled: true, engines: [sliceEngine, browser] }),
+        "GET /api/v1/slicing/profiles": json({ ...sliceCatalog, profiles }),
+      },
+      null,
+      "/models/1?slice=1&artifact=9&sliceEngine=browser&sliceProfile=bbl-x1c-0.4",
+    );
+    expect(await screen.findByText(/Keep this tab open/)).toBeVisible();
+    expect(
+      view.requestsWithMethod("GET").some((row) => row.url.endsWith("profiles?engine_id=browser")),
+    ).toBe(true);
+    expect(screen.getByRole("combobox", { name: "Process" })).toHaveDisplayValue(
+      browserProfile.process,
+    );
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it.each(["sliceEngine=missing", "sliceEngine=orca&sliceProfile=missing"])(
+    "waits for consent to switch an unavailable handoff",
+    async (hint) => {
+      const view = open({}, null, "/models/1?slice=1&artifact=9&" + hint);
+      expect(await screen.findByText(/selected engine or profile is unavailable/)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Slice plate" })).toBeNull();
+      await userEvent.click(button("Use current presets"));
+      expect(await screen.findByRole("button", { name: "Slice plate" })).toBeEnabled();
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    },
+  );
+  it("delivers only the checked browser bytes with their receipt", async () => {
+    const client = await import("../wasm/client");
+    const result = {
+      sha256: "8".repeat(64),
+      gcode: new Blob(["G1 X1"]),
+      seconds: 2,
+      grams: 1,
+      filament_cost: null,
+      layers: 2,
+      warnings: ["Thin wall"],
+    };
+    const worker = vi.spyOn(client, "sliceInBrowser").mockResolvedValue(result);
+    try {
+      const deliveries: FormData[] = [];
+      const view = openBrowser({
+        "POST /api/v1/slicing/browser/requests": (_, init) => {
+          deliveries.push(init?.body as FormData);
+          return json({ ...browserSlice(), stage: "queued", result: null }, 202);
+        },
+      });
+      await userEvent.click(await screen.findByRole("button", { name: "Slice plate" }));
+      await waitFor(() => expect(deliveries).toHaveLength(1));
+      expect(worker).toHaveBeenCalledOnce();
+      expect(worker.mock.calls[0][0].items).toHaveLength(1);
+      const envelope = JSON.parse(String(deliveries[0].get("delivery")));
+      expect(envelope).toEqual({
+        sha256: result.sha256,
+        warnings: result.warnings,
+        submission: expect.objectContaining({
+          validation_token: "bound-browser",
+          input: expect.objectContaining({ source_sha256: sliceFile.sha256 }),
+        }),
+      });
+      expect((deliveries[0].get("file") as File).size).toBe(result.gcode.size);
+      expect(view.requestsWithMethod("POST").map((row) => row.url)).toEqual([
+        root + "/validate",
+        root + "/browser/requests",
+      ]);
+    } finally {
+      worker.mockRestore();
+    }
+  });
+  it("retries the same browser result after an uncertain delivery", async () => {
+    const client = await import("../wasm/client");
+    const worker = vi
+      .spyOn(client, "sliceInBrowser")
+      .mockResolvedValue({
+        sha256: "9".repeat(64),
+        gcode: new Blob(["G1 X2"]),
+        seconds: 2,
+        grams: 1,
+        filament_cost: null,
+        layers: 2,
+        warnings: [],
+      });
+    try {
+      const payloads: string[] = [];
+      const view = openBrowser({
+        "POST /api/v1/slicing/browser/requests": (_, init) => {
+          payloads.push(String((init?.body as FormData).get("delivery")));
+          if (payloads.length === 1) throw new TypeError("disconnected");
+          return json({ ...browserSlice(), stage: "queued", result: null }, 202);
+        },
+      });
+      await userEvent.click(await screen.findByRole("button", { name: "Slice plate" }));
+      await screen.findByRole("alert");
+      await userEvent.click(button("Slice plate"));
+      await waitFor(() => expect(payloads).toHaveLength(2));
+      expect(worker).toHaveBeenCalledOnce();
+      expect(payloads[0]).toBe(payloads[1]);
+      expect(
+        view.requestsWithMethod("POST").filter((row) => row.url.endsWith("/validate")),
+      ).toHaveLength(1);
+    } finally {
+      worker.mockRestore();
+    }
+  });
+  it("identifies offline providers while keeping installed engines usable", async () => {
+    open({
+      "GET /api/v1/slicing/engines": json({
+        enabled: true,
+        engines: [sliceEngine],
+        unavailable: [companion],
+      }),
+    });
+    expect(await screen.findByText("Unavailable · Desk")).toBeVisible();
+    expect(button("Slice plate")).toBeEnabled();
+  });
+  it("distinguishes an offline companion from a disabled installation", async () => {
+    open({
+      "GET /api/v1/slicing/engines": json({ enabled: true, engines: [], unavailable: [companion] }),
+    });
+    expect(await screen.findByText("Unavailable · Desk")).toBeVisible();
+    expect(screen.queryByText("Slicing is optional")).not.toBeInTheDocument();
+    expect(button("Retry")).toBeEnabled();
+  });
+  it("blocks a changed installation with the same engine binary", async () => {
+    const draft = browserSlice();
+    draft.plan.engine = { ...browser, provider_sha256: "b".repeat(64) };
+    openBrowser({}, draft);
+    await screen.findByText("240 layers");
+    await userEvent.click(button("Prepare"));
+    expect(button("Use current presets")).toBeVisible();
+    expect(button("Slice plate")).toBeDisabled();
+  });
+  it("cancels the browser pass before transmitting G-code", async () => {
+    let release: (response: Response) => void = () => {};
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const view = openBrowser({
+      "GET /api/v1/slicing/browser/runtime/bbl-x1c-0.4.json": () => pending,
+    });
+    try {
+      await userEvent.click(await screen.findByRole("button", { name: "Slice plate" }));
+      await waitFor(() =>
+        expect(view.requestsWithMethod("GET").some((row) => row.url.endsWith(".json"))).toBe(true),
+      );
+      expect(screen.getByRole("progressbar")).toBeVisible();
+      await userEvent.click(button("Cancel"));
+      await waitFor(() => expect(button("Slice plate")).toBeEnabled());
+      expect(view.requestsWithMethod("POST").map((row) => row.url)).toEqual([root + "/validate"]);
+    } finally {
+      release(json({}));
+    }
+  });
+  it("refuses a browser run with a mismatched runtime", async () => {
+    const stale = browserSlice();
+    stale.plan.engine = { ...browser, provider_sha256: "b".repeat(64) };
+    const view = openBrowser({
+      "POST /api/v1/slicing/validate": json({ plan: stale.plan, validation_token: "old" }),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Slice plate" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/source or configuration changed/);
+    expect(view.requestsWithMethod("POST")).toHaveLength(1);
+  });
+  it("explains why browser drafts require review", async () => {
+    const draft = browserSlice();
+    draft.plan.warnings = ["browser_generated"];
+    openBrowser({}, draft);
+    expect(await screen.findByText(/Generated in the browser/)).toBeVisible();
+    expect(screen.getByText(/Muon3D 2.5.3/)).toBeVisible();
+  });
+
+  it("presents the project review before slicing", async () => {
+    const user = userEvent.setup();
+    const data = loadedProject();
+    const view = open({}, null, undefined, importedModel, data);
+    const dialog = await screen.findByRole("dialog", { name: "Open 3MF project" });
+    expect(within(dialog).getByText(/metadata/)).toBeVisible();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Open project" }));
+    expect(input("Wall loops")).toHaveValue(4);
+    await user.click(button("Validate"));
+    await screen.findByText("Configuration validated");
+    expect(JSON.parse(view.requestsWithMethod("POST")[0].body)).toMatchObject({
+      project: { ...data.project, acknowledged: true },
+      configuration: { objects: [{ source: 0, ...origin }], settings: { wall_loops: 4 } },
+    });
+  });
+  it("restores the selected part on replay", async () => {
+    const user = userEvent.setup();
+    const data = loadedProject();
+    const replay = aSlice();
+    replay.plan.project = { ...data.project, acknowledged: true };
+    replay.plan.configuration.settings = { ...replay.plan.configuration.settings, wall_loops: 5 };
+    open({}, replay, undefined, importedModel, data);
+    await screen.findByText("240 layers");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(button("Prepare"));
+    expect(input("Wall loops")).toHaveValue(5);
+  });
+  it("surfaces an unavailable project reader", async () => {
+    open(
+      {
+        "GET /api/v1/slicing/project/geometry": json({ detail: "slicing_import_unavailable" }, 503),
+      },
+      null,
+      undefined,
+      importedModel,
+      null,
+    );
+    expect(await screen.findByText("Couldn’t open the project")).toBeVisible();
+    expect(button("Retry")).toBeEnabled();
+  });
   it("reports an unavailable engine", async () => {
     open({ "GET /api/v1/slicing/engines": json(disabled) });
     expect(await screen.findByText("Slicing is optional")).toBeVisible();
@@ -1092,7 +1424,8 @@ describe("SlicingWorkspace", () => {
         },
       },
     );
-    await user.click(await screen.findByRole("button", { name: "From a revision" }));
+    await user.click(await screen.findByRole("button", { name: "Presets" }));
+    await user.click(tab("From a revision"));
     await user.click(await screen.findByRole("button", { name: "Use settings" }));
     expect(await screen.findByText("Settings from Smooth")).toBeVisible();
     expect(screen.getByLabelText("Layer height")).toHaveValue("0.16");
@@ -1369,7 +1702,8 @@ describe("Changing slicing profiles", () => {
     await advancedStrength(user);
     fireEvent.change(input("Wall loops"), { target: { value: "4" } });
     await user.click(button("Add plate"));
-    await user.click(button("From a revision"));
+    await user.click(button("Presets"));
+    await user.click(tab("From a revision"));
     await user.click(await screen.findByRole("button", { name: "Use settings" }));
     await user.click(button("Validate"));
     await screen.findByText("Configuration validated");

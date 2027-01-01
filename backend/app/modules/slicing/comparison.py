@@ -1,7 +1,7 @@
 from app.core.errors import ErrorKind, OperationError
 from app.schemas.slicing import SliceComparison, SlicePlan, SliceStatus
 
-type _Source = tuple[int, int, int, str] | str
+type _Source = tuple[int, int, int, str, str] | str
 
 
 def _assignments(plan: SlicePlan) -> tuple[tuple[_Source, dict[str, object]], ...]:
@@ -11,9 +11,19 @@ def _assignments(plan: SlicePlan) -> tuple[tuple[_Source, dict[str, object]], ..
         plan.source_file_id,
         plan.source_sha256,
     )
+
+    def source_key(index: int) -> _Source:
+        if plan.project is not None:
+            return (*artifact, plan.project.parts[index])
+        return (
+            (*artifact, plan.source_sha256)
+            if index == 0
+            else plan.extras[index - 1].sha256
+        )
+
     return tuple(
         (
-            artifact if obj.source == 0 else plan.extras[obj.source - 1].sha256,
+            source_key(obj.source),
             obj.model_dump(exclude={"source"}),
         )
         for obj in plan.configuration.objects
@@ -26,8 +36,12 @@ def compare(left: SliceStatus, right: SliceStatus) -> SliceComparison:
         raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
     first, second = left.plan.configuration, right.plan.configuration
     left_objects, right_objects = _assignments(left.plan), _assignments(right.plan)
-    initial = first.settings.model_dump()
-    final = second.settings.model_dump()
+    initial = first.settings.model_dump(exclude={"expert"})
+    final = second.settings.model_dump(exclude={"expert"})
+    initial.update(left.plan.profile.expert_defaults or {})
+    final.update(right.plan.profile.expert_defaults or {})
+    initial.update(first.settings.expert or {})
+    final.update(second.settings.expert or {})
     cost_delta = None
     if (
         before.cost.total is not None
@@ -35,19 +49,43 @@ def compare(left: SliceStatus, right: SliceStatus) -> SliceComparison:
         and before.cost.currency == after.cost.currency
     ):
         cost_delta = round(after.cost.total - before.cost.total, 6)
+    left_selection, right_selection = left.plan.selection(), right.plan.selection()
+    same_materials = (
+        first.filaments == second.filaments
+        and first.printer_id == second.printer_id
+        and first.feed_id == second.feed_id
+        and first.spool_id == second.spool_id
+        and first.filament_profile_id == second.filament_profile_id
+        and left_selection.target == right_selection.target
+        and left_selection.additional_materials == right_selection.additional_materials
+    )
+    weights = None
+    if (
+        same_materials
+        and first.filaments
+        and len(first.filaments)
+        == len(before.filament_grams)
+        == len(after.filament_grams)
+    ):
+        weights = tuple(
+            round(b - a, 6)
+            for a, b in zip(before.filament_grams, after.filament_grams, strict=True)
+        )
     return SliceComparison(
+        filament_grams_delta=weights,
         left=left,
         right=right,
-        changed_settings=tuple(key for key in initial if initial[key] != final[key]),
+        changed_settings=tuple(
+            key
+            for key in dict.fromkeys((*initial, *final))
+            if initial.get(key) != final.get(key)
+        ),
         source_changed={source for source, _ in left_objects}
         != {source for source, _ in right_objects},
         profile_changed=(
             left.plan.engine != right.plan.engine
             or left.plan.profile != right.plan.profile
-            or first.printer_id != second.printer_id
-            or first.feed_id != second.feed_id
-            or first.filament_profile_id != second.filament_profile_id
-            or left.plan.selection().target != right.plan.selection().target
+            or not same_materials
         ),
         placement_changed=left_objects != right_objects,
         seconds_delta=after.seconds - before.seconds,

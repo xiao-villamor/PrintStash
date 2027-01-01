@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from orca_engine.errors import Refusal
+from orca_engine.palette import resolve_palette
 from orca_engine.profiles import load_profile
 
 RUNNER = Path(__file__).absolute().parents[1] / "printstash-orca"
@@ -161,3 +163,111 @@ class TestSlice:
         assert error["code"] in ("failed", "unavailable")
         assert not (config.parent / "result.gcode").exists()
         assert not (config.parent / "settings.json").exists()
+
+
+def primary_slot(request):
+    return {key: request[key] for key in ("profile_id", "profile_sha256")} | {
+        "color": "#014AF2"
+    }
+
+
+class TestPalette:
+    def test_accepts_large_painted_request(self, config, request_file):
+        request = json.loads(request_file.read_bytes())
+        request["filaments"] = [primary_slot(request)]
+        request["settings"]["enable_support"] = True
+        request["objects"][0]["supports"] = [
+            {"first": i, "last": i, "mode": "block"} for i in range(4096)
+        ]
+        source = request_file.parent / "model.stl"
+        model = source.read_bytes()
+        source.write_bytes(
+            model[:80] + (4096).to_bytes(4, "little") + model[84:] * 1024
+        )
+        request["source_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+        request_file.write_text(json.dumps(request))
+
+        assert invoke(config, "validate") == (0, {"valid": True})
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"profile_id": "nonexistent"},
+            {"profile_sha256": "0" * 64},
+            {"color": "#abc123"},
+            {"color": "#ABC123\n"},
+            {"color": None},
+            {"path": "/tmp/filament.json"},
+            2,
+            5,
+            None,
+        ],
+        ids=[
+            "unknown",
+            "changed",
+            "case",
+            "control",
+            "missing-color",
+            "path",
+            "machine",
+            "limit",
+            "null",
+        ],
+    )
+    def test_rejects_unapproved_palette(self, config, request_file, change):
+        request = json.loads(request_file.read_bytes())
+        slot = primary_slot(request)
+        request["filaments"] = (
+            [slot | change]
+            if isinstance(change, dict)
+            else ([slot] * change if change else None)
+        )
+        request_file.write_text(json.dumps(request))
+
+        status, problem = invoke(config, "validate")
+
+        assert status != 0
+        assert problem["code"] == "incompatible"
+
+    def test_rejects_oversized_plate_request(self, config, request_file):
+        request_file.write_bytes(request_file.read_bytes() + b" " * (1024 * 1024))
+
+        status, problem = invoke(config, "validate")
+
+        assert status != 0
+        assert problem["code"] == "invalid_plate"
+
+    @pytest.mark.parametrize(
+        "kind,patch",
+        [
+            ("machine", {"printable_height": "200"}),
+            ("process", {"name": "Faster"}),
+            ("filament", {"filament_type": ["PETG"]}),
+            ("filament", {"nozzle_temperature": ["215"]}),
+            ("filament", {"cool_plate_temp": ["30"]}),
+            ("primary", {}),
+            ("hash", {}),
+        ],
+        ids=["machine", "process", "type", "nozzle", "bed", "primary", "hash"],
+    )
+    def test_rejects_incompatible_slots(self, bundle, kind, patch):
+        primary = load_profile(bundle)
+        if patch:
+            path = bundle / f"{kind}.json"
+            path.write_text(json.dumps(json.loads(path.read_bytes()) | patch))
+        other = load_profile(bundle)
+        rows = [
+            {
+                "profile_id": "primary",
+                "profile_sha256": primary.sha256,
+                "color": "#FFFFFF",
+            },
+            {"profile_id": "other", "profile_sha256": other.sha256, "color": "#BBBBBB"},
+        ]
+        if kind == "primary":
+            rows.reverse()
+        if kind == "hash":
+            rows[1]["profile_sha256"] = "0" * 64
+
+        with pytest.raises(Refusal, match="first filament|matching machine"):
+            resolve_palette(rows, "primary", primary, lambda _: other)

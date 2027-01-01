@@ -92,6 +92,18 @@ describe("ModelDetailClientView", () => {
       "/api/v1/slicing/engines",
     );
   });
+  it.each(["3mf", "step"] as const)("opens a saved project for slicing", async (file_type) => {
+    const source = { ...sliceFile, file_type, original_filename: `Support.${file_type}` };
+    const user = userEvent.setup();
+    renderView({
+      at: "/models/1?tab=files",
+      initialModel: { ...sliceModel, files: [source] },
+      routes: { "GET /api/v1/slicing/engines": json({ enabled: false, engines: [] }) },
+    });
+    const row = await screen.findByRole("article", { name: source.original_filename });
+    await user.click(within(row).getByRole("button", { name: /^Slice/ }));
+    expect(await screen.findByText("Slicing is optional")).toBeVisible();
+  });
   it("slices the selected source from Files", async () => {
     const user = userEvent.setup();
     const cover = { ...sliceFile, id: 19, original_filename: "Cover.stl", sha256: "4".repeat(64) };

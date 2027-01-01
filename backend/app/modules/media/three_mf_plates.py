@@ -249,7 +249,7 @@ def _declared_plates(
         raise PlateLayoutError(PlateLayoutFailure.LIMITS)
     plates = []
     for element in elements:
-        values = _metadata(element)
+        values = metadata(element)
         number = _positive_int(values.get("plater_id"))
         name = values.get("plater_name", "").strip()
         if len(name) > MAX_NAME_CHARS:
@@ -257,7 +257,7 @@ def _declared_plates(
         image = values.get("thumbnail_file")
         instances = []
         for instance in element.findall("model_instance"):
-            fields = _metadata(instance)
+            fields = metadata(instance)
             instances.append(
                 footprints.BuildInstance(
                     _positive_int(fields.get("object_id")),
@@ -288,7 +288,7 @@ def _declared_plates(
     return plates
 
 
-def _metadata(element: _Element) -> dict[str, str]:
+def metadata(element: _Element) -> dict[str, str]:
     values: dict[str, str] = {}
     for item in element.findall("metadata"):
         key = item.get("key")

@@ -1,4 +1,5 @@
 import { getAuthenticatedBlob, getJson, jsonHeaders, requestApi, sendForm } from "./request";
+import type { FileRead } from "@/types";
 import type {
   SliceCatalog,
   SliceComparison,
@@ -8,7 +9,7 @@ import type {
   SliceStatus,
   SliceSummary,
   SliceValidation,
-  SlicingEngine,
+  SlicingEngines,
   StagedSource,
 } from "@/types/slicing";
 
@@ -16,7 +17,7 @@ const root = "/api/v1/slicing";
 const statusPath = (id: string) => `${root}/requests/${encodeURIComponent(id)}`;
 
 export function slicingEngines(signal: AbortSignal) {
-  return getJson<{ enabled: boolean; engines: SlicingEngine[] }>(`${root}/engines`, { signal });
+  return getJson<SlicingEngines>(`${root}/engines`, { signal });
 }
 
 export function slicingProfiles(engineId: string, signal: AbortSignal) {
@@ -51,6 +52,17 @@ export function readSliceSource(id: string, index: number, signal: AbortSignal) 
   return getAuthenticatedBlob(`${statusPath(id)}/sources/${index}`, signal);
 }
 
+export function readSliceProject(file: FileRead, signal: AbortSignal) {
+  const params = new URLSearchParams({
+    model_id: String(file.model_id),
+    design_version_id: String(file.design_version_id),
+    source_file_id: String(file.id),
+    source_sha256: file.sha256,
+    format: file.file_type,
+  });
+  return getAuthenticatedBlob(`${root}/project/geometry?${params}`, signal);
+}
+
 export function readSliceModel(fileId: number, signal: AbortSignal) {
   return getAuthenticatedBlob(`/api/v1/files/${fileId}/download`, signal);
 }
@@ -71,6 +83,20 @@ export function startSlice(request: SliceRequest, signal: AbortSignal) {
     body: JSON.stringify(request),
     signal,
   });
+}
+
+export function sendBrowserSlice(
+  request: SliceRequest,
+  output: { sha256: string; warnings: string[]; gcode: Blob },
+  signal: AbortSignal,
+) {
+  const form = new FormData();
+  form.set(
+    "delivery",
+    JSON.stringify({ submission: request, sha256: output.sha256, warnings: output.warnings }),
+  );
+  form.set("file", output.gcode, "plate.gcode");
+  return sendForm<SliceStatus>(`${root}/browser/requests`, form, signal);
 }
 
 export function cancelSlice(id: string, signal: AbortSignal) {

@@ -504,6 +504,8 @@ nor the host's Docker socket needs to be mounted inside PrintStash.
 | --- | --- | --- |
 | `VAULT_SLICING_RUNNER` | Empty | Absolute path to the executable adapter or Unix socket client in the API and worker environment. |
 | `VAULT_SLICING_CONFIG` | Empty | Absolute path to that adapter's protected configuration or the client's socket configuration. |
+| `VAULT_SLICING_PROVIDERS` | Empty | Absolute path to a [provider registry](slicers.md#configure-slicing-engines) for up to four installations. Takes precedence over the runner pair. |
+| `VAULT_SLICING_BROWSER_RUNTIME` | Empty | Absolute path to the [local WebAssembly bundle](slicers.md#slice-in-the-browser). Use the same read-only directory in the API and workers. |
 
 Set both variables on the API and any worker handling slices. Clear both and
 restart those processes to disable new slicing. Keep a separate backup of

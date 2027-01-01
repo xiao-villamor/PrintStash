@@ -392,7 +392,9 @@ def _package(
         raise ProfileError(ProfileFailure.MALFORMED) from None
 
 
-def _settings(archive: zipfile.ZipFile, project: zipfile.ZipInfo) -> dict[str, object]:
+def project_settings(
+    archive: zipfile.ZipFile, project: zipfile.ZipInfo
+) -> dict[str, object]:
     settings = json.loads(
         _read(archive, project),
         object_pairs_hook=_object,
@@ -409,7 +411,9 @@ def read_slicer_identity(path: Path) -> SlicerIdentity | None:
         if project_report.REPORT_NAME in names:
             return None
         project = names.get(PROJECT_SETTINGS)
-        return _slicer(archive, names, _settings(archive, project) if project else {})
+        return _slicer(
+            archive, names, project_settings(archive, project) if project else {}
+        )
 
 
 def read_slicer(path: Path) -> ProjectSlicer | None:
@@ -434,7 +438,7 @@ def inspect_profile(path: Path) -> ProjectProfile | package.NoProjectMetadata | 
         project = names.get(PROJECT_SETTINGS)
         if project is None:
             return package.missing_project_metadata(names, len(archive.infolist()))
-        settings = _settings(archive, project)
+        settings = project_settings(archive, project)
         slices = names.get(SLICE_INFO)
         plates = _plates(_read(archive, slices)) if slices is not None else ()
         provenance = None

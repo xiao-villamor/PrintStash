@@ -597,7 +597,7 @@ jobs:
           python-version: "3.14.10"
       - name: Install backend
         working-directory: backend
-        run: uv sync --extra dev --frozen
+        run: uv sync --extra dev --extra step --frozen
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10

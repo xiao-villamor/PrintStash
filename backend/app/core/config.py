@@ -546,6 +546,8 @@ class Settings(BaseSettings):
 
     slicing_runner: str = ""
     slicing_config: str = ""
+    slicing_providers: str = ""
+    slicing_browser_runtime: str = ""
 
     mesh_step_timeout_seconds: int = Field(default=90, gt=0)
 

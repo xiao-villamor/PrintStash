@@ -26,7 +26,7 @@ from app.modules.media.mesh_telemetry import ReaderChoice, ThreeMFReader
 
 if TYPE_CHECKING:
     import numpy as np
-    from lxml.etree import _Element
+    from lxml.etree import _Element as Element
     from numpy.typing import NDArray
 
     from app.modules.media.three_mf_native import AdmittedPreflight
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     NumericScalar = TypeVar("NumericScalar", np.float64, np.int64)
 
 CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+MATERIAL_NS = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02"
 PRODUCTION_NS = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
 UNITS = {
     "micron": 0.001,
@@ -59,30 +60,42 @@ class Unsupported3MFCapability(GeometryError):
 
 
 @dataclass(frozen=True)
-class _ModelPart:
-    root: _Element
+class ModelPart:
+    root: Element
     unit: float
-    objects: dict[str, _Element]
+    objects: dict[str, Element]
 
 
-def _required_capabilities(root: _Element) -> None:
+@dataclass(frozen=True)
+class BuildGraph:
+    """Reached XML documents and unique mesh arrays before build-instance expansion."""
+
+    main: str
+    parts: dict[str, ModelPart]
+    resources: tuple[MeshResource | Assembly, ...]
+    build: tuple[Instance, ...]
+
+
+def _required_capabilities(root: Element, materials: bool) -> None:
     # Prefix labels are document-local. Only their resolved URI identifies the
     # capability; an unknown namespace called "p" is still unsupported.
     for prefix in root.get("requiredextensions", "").split():
         namespace = root.nsmap.get(prefix)
         if namespace is None:
             raise GeometryError("invalid_required_extension")
+        if namespace == MATERIAL_NS and materials:
+            continue
         if namespace not in {CORE_NS, PRODUCTION_NS}:
             raise Unsupported3MFCapability(namespace)
 
 
-def _count(mesh: _Element, path: str) -> int:
+def _count(mesh: Element, path: str) -> int:
     """Child count computed inside libxml2, without an element proxy per child."""
     return int(cast(float, mesh.xpath(f"count({path})", namespaces=_NAMESPACES)))
 
 
 def _attribute_columns(
-    mesh: _Element,
+    mesh: Element,
     path: str,
     names: tuple[str, ...],
     dtype: type[NumericScalar],
@@ -141,82 +154,131 @@ def read_scene_with_reader(
         )
 
 
+def read_document(payload: bytes) -> Element:
+    """Parse a size-limited package member without external XML capabilities."""
+    import lxml.etree as etree
+
+    try:
+        tree = etree.parse(
+            io.BytesIO(payload),
+            etree.XMLParser(
+                resolve_entities=False,
+                no_network=True,
+                load_dtd=False,
+                huge_tree=False,
+            ),
+        )
+    except etree.XMLSyntaxError as exc:
+        # libxml2 reports running out of memory as a syntax error. Under the
+        # worker's memory ceiling that is a valid model too large to read
+        # here, not a damaged file. The exception's own code, not the shared
+        # error log, which keeps entries from earlier parses.
+        if exc.code == etree.ErrorTypes.ERR_NO_MEMORY:
+            raise GeometryError("resource_limit") from exc
+        raise GeometryError("invalid_3mf") from exc
+    if tree.docinfo.doctype:
+        raise GeometryError("xml_doctype_forbidden")
+    return tree.getroot()
+
+
+def _package(archive: zipfile.ZipFile) -> tuple[str, dict[str, zipfile.ZipInfo]]:
+    entries = archive.infolist()
+    if (
+        len(entries) > 4096
+        or sum(entry.file_size for entry in entries) > 512 * 1024 * 1024
+    ):
+        raise GeometryError("archive_resource_limit")
+    names = {entry.filename: entry for entry in entries}
+    if len(names) != len(entries):
+        raise GeometryError("duplicate_archive_entry")
+    model_names = sorted(name for name in names if name.lower().endswith(".model"))
+    if not model_names:
+        raise GeometryError("empty_scene")
+    main = next(
+        (name for name in model_names if name.lower() == "3d/3dmodel.model"),
+        model_names[0],
+    )
+    if "_rels/.rels" in names:
+        relationship = names["_rels/.rels"]
+        if (
+            relationship.file_size > 1024 * 1024
+            or relationship.file_size > max(relationship.compress_size, 1) * 200
+        ):
+            raise GeometryError("archive_resource_limit")
+        payload = archive.read(relationship)
+        roots = [
+            node
+            for node in read_document(payload)
+            if node.tag
+            == "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
+            and node.get("Type")
+            == "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
+        ]
+        if len(roots) != 1 or roots[0].get("TargetMode", "Internal") != "Internal":
+            raise GeometryError("invalid_3mf_relationship")
+        target = roots[0].get("Target", "")
+        if "\\" in target or ":" in target or ".." in PurePosixPath(target).parts:
+            raise GeometryError("unsafe_resource_path")
+        main = target.lstrip("/")
+        if main not in model_names:
+            raise GeometryError("invalid_3mf_relationship")
+    return main, names
+
+
+def _read_mesh(
+    resource_id: str,
+    mesh: Element,
+    unit: float,
+    vertex_count: int,
+    triangle_count: int,
+) -> MeshResource:
+    import numpy as np
+
+    vertices = (
+        _attribute_columns(
+            mesh,
+            "c:vertices/c:vertex",
+            ("x", "y", "z"),
+            np.float64,
+            vertex_count,
+        )
+        * unit
+    )
+    faces = _attribute_columns(
+        mesh,
+        "c:triangles/c:triangle",
+        ("v1", "v2", "v3"),
+        np.int64,
+        triangle_count,
+    )
+    return MeshResource(resource_id, vertices, faces)
+
+
 def _read_scene_xml(path: Path, *, max_faces: int) -> ExpandedScene:
+    graph = read_graph(path, max_faces=max_faces)
+    return expand_scene(graph.resources, graph.build, max_faces=max_faces)
+
+
+def read_graph(
+    path: Path, *, max_faces: int = MAX_ANALYSIS_FACES, materials: bool = False
+) -> BuildGraph:
     """Parse bounded XML resources once; never flatten away resource placement.
 
     Production-extension external .model parts inside the same archive are
     supported. Package paths stay inside the ZIP namespace and never resolve
     against the filesystem or network. DTDs/entities are refused explicitly.
     """
-    import lxml.etree as etree
-    import numpy as np
 
     if type(max_faces) is not int or not 1 <= max_faces <= MAX_ANALYSIS_FACES:
         raise GeometryError("invalid_scene_budget")
     try:
         with zipfile.ZipFile(path) as archive:
-            entries = archive.infolist()
-            if (
-                len(entries) > 4096
-                or sum(entry.file_size for entry in entries) > 512 * 1024 * 1024
-            ):
-                raise GeometryError("archive_resource_limit")
-            names = {entry.filename: entry for entry in entries}
-            if len(names) != len(entries):
-                raise GeometryError("duplicate_archive_entry")
-            model_names = sorted(
-                name for name in names if name.lower().endswith(".model")
-            )
-            if not model_names:
-                raise GeometryError("empty_scene")
-            main = next(
-                (name for name in model_names if name.lower() == "3d/3dmodel.model"),
-                model_names[0],
-            )
-            if "_rels/.rels" in names:
-                relationship = names["_rels/.rels"]
-                if (
-                    relationship.file_size > 1024 * 1024
-                    or relationship.file_size > max(relationship.compress_size, 1) * 200
-                ):
-                    raise GeometryError("archive_resource_limit")
-                payload = archive.read(relationship)
-                tree = etree.parse(
-                    io.BytesIO(payload),
-                    etree.XMLParser(
-                        resolve_entities=False, no_network=True, load_dtd=False
-                    ),
-                )
-                if tree.docinfo.doctype:
-                    raise GeometryError("xml_doctype_forbidden")
-                roots = [
-                    node
-                    for node in tree.getroot()
-                    if node.tag
-                    == "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
-                    and node.get("Type")
-                    == "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
-                ]
-                if (
-                    len(roots) != 1
-                    or roots[0].get("TargetMode", "Internal") != "Internal"
-                ):
-                    raise GeometryError("invalid_3mf_relationship")
-                target = roots[0].get("Target", "")
-                if (
-                    "\\" in target
-                    or ":" in target
-                    or ".." in PurePosixPath(target).parts
-                ):
-                    raise GeometryError("unsafe_resource_path")
-                main = target.lstrip("/")
-                if main not in model_names:
-                    raise GeometryError("invalid_3mf_relationship")
-            parts: dict[str, _ModelPart] = {}
+            main, names = _package(archive)
+            parts: dict[str, ModelPart] = {}
             total_xml = total_indexed = 0
             xml_budget = settings.mesh_3mf_max_xml_mb * 1024 * 1024
 
-            def read_part(name: str) -> _ModelPart:
+            def read_part(name: str) -> ModelPart:
                 nonlocal total_xml, total_indexed
                 if name in parts:
                     return parts[name]
@@ -231,25 +293,14 @@ def _read_scene_xml(path: Path, *, max_faces: int) -> ExpandedScene:
                     payload = stream.read(xml_budget + 1)
                 if len(payload) != info.file_size:
                     raise GeometryError("invalid_archive")
-                tree = etree.parse(
-                    io.BytesIO(payload),
-                    etree.XMLParser(
-                        resolve_entities=False,
-                        no_network=True,
-                        load_dtd=False,
-                        huge_tree=False,
-                    ),
-                )
-                if tree.docinfo.doctype:
-                    raise GeometryError("xml_doctype_forbidden")
-                root = tree.getroot()
+                root = read_document(payload)
                 if root.tag != f"{{{CORE_NS}}}model":
                     raise GeometryError("invalid_3mf_model")
-                _required_capabilities(root)
+                _required_capabilities(root, materials)
                 unit = UNITS.get(root.get("unit", "millimeter"))
                 if unit is None:
                     raise GeometryError("unsupported_unit")
-                indexed: dict[str, _Element] = {}
+                indexed: dict[str, Element] = {}
                 resources = root.find(f"{{{CORE_NS}}}resources")
                 if resources is not None:
                     for obj in resources.findall(f"{{{CORE_NS}}}object"):
@@ -260,7 +311,7 @@ def _read_scene_xml(path: Path, *, max_faces: int) -> ExpandedScene:
                         total_indexed += 1
                         if total_indexed > 4096:
                             raise GeometryError("scene_resource_limit")
-                part = _ModelPart(root, unit, indexed)
+                part = ModelPart(root, unit, indexed)
                 parts[name] = part
                 return part
 
@@ -300,24 +351,9 @@ def _read_scene_xml(path: Path, *, max_faces: int) -> ExpandedScene:
                         or total_vertices > MAX_ANALYSIS_VERTICES
                     ):
                         raise GeometryError("resource_limit")
-                    vertices = (
-                        _attribute_columns(
-                            mesh,
-                            "c:vertices/c:vertex",
-                            ("x", "y", "z"),
-                            np.float64,
-                            vertex_count,
-                        )
-                        * part.unit
+                    admitted[resource_id] = _read_mesh(
+                        resource_id, mesh, part.unit, vertex_count, triangle_count
                     )
-                    faces = _attribute_columns(
-                        mesh,
-                        "c:triangles/c:triangle",
-                        ("v1", "v2", "v3"),
-                        np.int64,
-                        triangle_count,
-                    )
-                    admitted[resource_id] = MeshResource(resource_id, vertices, faces)
                 else:
                     children = obj.findall(
                         f"{{{CORE_NS}}}components/{{{CORE_NS}}}component"
@@ -335,17 +371,9 @@ def _read_scene_xml(path: Path, *, max_faces: int) -> ExpandedScene:
                     pending.extend(
                         child.resource_id for child in reversed(assembly.children)
                     )
-            return expand_scene(tuple(admitted.values()), build, max_faces=max_faces)
+            return BuildGraph(main, parts, tuple(admitted.values()), build)
     except GeometryError:
         raise
-    except etree.XMLSyntaxError as exc:
-        # libxml2 reports running out of memory as a syntax error. Under the
-        # worker's memory ceiling that is a valid model too large to read
-        # here, not a damaged file. The exception's own code, not the shared
-        # error log, which keeps entries from earlier parses.
-        if exc.code == etree.ErrorTypes.ERR_NO_MEMORY:
-            raise GeometryError("resource_limit") from exc
-        raise GeometryError("invalid_3mf") from exc
     except (
         OSError,
         ValueError,
@@ -368,7 +396,7 @@ def _object_id(value: str | None) -> str:
 
 
 def _instance(
-    element: _Element, document: str, unit: float, names: dict[str, zipfile.ZipInfo]
+    element: Element, document: str, unit: float, names: dict[str, zipfile.ZipInfo]
 ) -> Instance:
     import numpy as np
 

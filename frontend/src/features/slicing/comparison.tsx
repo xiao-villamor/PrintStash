@@ -5,7 +5,14 @@ import { formatDuration, formatGrams, formatNumber } from "@/lib/format";
 import { formatMoney } from "@/lib/currency";
 import { formatEnergy } from "@/lib/electricity";
 import type { FileRead } from "@/types";
-import type { SliceComparison, SliceResult, SliceSettings, SliceStatus } from "@/types/slicing";
+import { expertOptions, expertGroups } from "./expert";
+import type {
+  ExpertSettings,
+  SliceComparison,
+  SliceResult,
+  SliceSettings,
+  SliceStatus,
+} from "@/types/slicing";
 import { fields, type ProcessSetting } from "./settings";
 import { inputFields, priceFields, priceInputs } from "./costs";
 import type { SliceText } from "./text";
@@ -198,6 +205,55 @@ function placement(status: SliceStatus, index: number, text: SliceText) {
   });
 }
 
+function expertRows(text: SliceText, { left, right, changed_settings }: SliceComparison): Row[] {
+  const options = expertOptions(left.plan.profile);
+  function show(entry: SliceStatus, key: keyof ExpertSettings) {
+    const value =
+      entry.plan.configuration.settings.expert?.[key] ?? entry.plan.profile.expert_defaults?.[key];
+    if (value === undefined) return "—";
+    if (typeof value === "boolean") return text(value ? "active" : "inactive");
+    if (typeof value === "string") return text(value === "top" ? "ironTop" : value);
+    const field = options[key];
+    if (field.kind === "filament")
+      return value === 0 ? text("supportAutomatic") : text("slotName", { number: value });
+    const unit = field.kind === "number" ? field.unit : undefined;
+    return formatNumber(value) + (unit === "%" ? "%" : unit ? " " + unit : "");
+  }
+  return Object.values(expertGroups)
+    .flat()
+    .filter((key) => changed_settings.includes(key))
+    .map((key) => [text(key), show(left, key), show(right, key)]);
+}
+
+function filamentRows(
+  text: SliceText,
+  { left, right, filament_grams_delta }: SliceComparison,
+): Row[] {
+  const count = Math.max(
+    left.plan.configuration.filaments?.length ?? 0,
+    right.plan.configuration.filaments?.length ?? 0,
+  );
+  return Array.from({ length: count }, (_, index) => {
+    function slot(entry: SliceStatus) {
+      const current = entry.plan.configuration.filaments?.[index];
+      if (!current) return "—";
+      const grams = entry.result?.filament_grams?.[index];
+      const target = index === 0 ? entry.plan.target : entry.plan.additional_materials?.[index - 1];
+      const name = target?.feed?.spool_name ?? target?.filament?.name;
+      return [current.color, name, grams === undefined ? null : formatGrams(grams)]
+        .filter(Boolean)
+        .join(" · ");
+    }
+    const delta = filament_grams_delta?.[index];
+    return [
+      text("slotName", { number: index + 1 }),
+      slot(left),
+      slot(right),
+      delta == null ? "—" : text("grams", { value: signed(delta) }),
+    ];
+  });
+}
+
 export function Differences({
   text,
   comparison,
@@ -232,6 +288,7 @@ export function Differences({
       formatGrams(b.grams),
       text("grams", { value: signed(grams_delta) }),
     ],
+    ...filamentRows(text, comparison),
     [
       text("layerTotal"),
       formatNumber(a.layers),
@@ -246,6 +303,7 @@ export function Differences({
     ],
     ...(detail ? [...inputs, ...batchCosts(text, a, b)] : []),
     ...profileRows(text, comparison, files, profile),
+    ...expertRows(text, comparison),
     ...settings.map((field) =>
       setting(text, field, left.plan.configuration.settings, right.plan.configuration.settings),
     ),

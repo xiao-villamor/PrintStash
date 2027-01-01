@@ -101,6 +101,58 @@ def gcode(path: Path, sha256: str) -> Generator[Incoming]:
             yield item
 
 
+@contextmanager
+def browser_input(stream: BinaryIO, sha256: str) -> Generator[Incoming]:
+    limit = min(64 * 1024**2, settings.max_upload_bytes)
+    allocation = CapacityResource.for_path(
+        settings.incoming_dir, limit, role="browser slice"
+    )
+    with (
+        CapacityManager(get_session_factory()).hold(
+            f"slice:{uuid4().hex}", [allocation], transient=True
+        ),
+        _receive(stream, limit) as item,
+    ):
+        if not item.receipt.st_size or item.sha256 != sha256:
+            raise OperationError("slicing_browser_output", kind=ErrorKind.UNPROCESSABLE)
+        yield item
+
+
+def attach(
+    session: Session, job_id: str, owner_id: int, item: Incoming
+) -> StagingLease:
+    try:
+        lease = staging_leases.create_job_lease(
+            session,
+            job_id=job_id,
+            owner_user_id=owner_id,
+            path=item.path,
+            size_bytes=item.receipt.st_size,
+            sha256=item.sha256,
+        )
+    except staging_leases.StagingCapacityExceeded as exc:
+        raise OperationError("slicing_busy", kind=ErrorKind.CAPACITY) from exc
+    except staging_leases.StagingLeaseError as exc:
+        raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT) from exc
+    if not matches(lease, item.receipt):
+        raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
+    return lease
+
+
+def retained_output(
+    session: Session, job_id: str, owner_id: int, sha256: str
+) -> StagingLease:
+    leases = staging_leases.job_leases(session, job_id)
+    if (
+        len(leases) != 1
+        or leases[0].owner_user_id != owner_id
+        or leases[0].sha256 != sha256
+        or matching_path(leases[0]) is None
+    ):
+        raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
+    return leases[0]
+
+
 def _validate_stl(item: Incoming) -> None:
     with _open(item.path) as source:
         info = os.fstat(source.fileno())

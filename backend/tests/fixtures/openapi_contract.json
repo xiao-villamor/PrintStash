@@ -4393,6 +4393,28 @@
         "title": "Body_upload_document_image_api_v1_documents__document_id__images_post",
         "type": "object"
       },
+      "Body_verify_browser_slice_api_v1_slicing_browser_requests_post": {
+        "properties": {
+          "delivery": {
+            "maxLength": 1048576,
+            "minLength": 1,
+            "title": "Delivery",
+            "type": "string"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "delivery",
+          "file"
+        ],
+        "title": "Body_verify_browser_slice_api_v1_slicing_browser_requests_post",
+        "type": "object"
+      },
       "BotLocale": {
         "description": "A language the bot speaks: the languages of the interface.",
         "enum": [
@@ -4969,6 +4991,33 @@
           "created_at"
         ],
         "title": "BrowserDeviceRead",
+        "type": "object"
+      },
+      "BrowserOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "^[^\\p{Cc}\\p{Cf}]+$",
+              "type": "string"
+            },
+            "maxItems": 128,
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sha256",
+          "warnings"
+        ],
+        "title": "BrowserOutput",
         "type": "object"
       },
       "BrowserPairingClaim": {
@@ -10007,6 +10056,36 @@
         "title": "CollectionTrashPurgeRead",
         "type": "object"
       },
+      "ColorRange": {
+        "additionalProperties": false,
+        "properties": {
+          "filament": {
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Filament",
+            "type": "integer"
+          },
+          "first": {
+            "exclusiveMaximum": 2000000.0,
+            "minimum": 0.0,
+            "title": "First",
+            "type": "integer"
+          },
+          "last": {
+            "exclusiveMaximum": 2000000.0,
+            "minimum": 0.0,
+            "title": "Last",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first",
+          "last",
+          "filament"
+        ],
+        "title": "ColorRange",
+        "type": "object"
+      },
       "CompatibilityPolicy": {
         "enum": [
           "safe",
@@ -14899,6 +14978,87 @@
         "title": "EnergyTotal",
         "type": "object"
       },
+      "EngineSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "execution": {
+            "enum": [
+              "desktop",
+              "server",
+              "container",
+              "browser"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "execution",
+          "enabled"
+        ],
+        "title": "EngineSetting",
+        "type": "object"
+      },
+      "EngineSettings": {
+        "properties": {
+          "edit_epoch": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Edit Epoch",
+            "type": "string"
+          },
+          "edit_version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edit Version",
+            "type": "integer"
+          },
+          "engines": {
+            "items": {
+              "$ref": "#/components/schemas/EngineSetting"
+            },
+            "title": "Engines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "edit_epoch",
+          "edit_version",
+          "engines"
+        ],
+        "title": "EngineSettings",
+        "type": "object"
+      },
+      "EngineSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "EngineSwitch",
+        "type": "object"
+      },
       "Enrollment": {
         "additionalProperties": false,
         "properties": {
@@ -15520,6 +15680,213 @@
           "actor_id"
         ],
         "title": "ExpenseVersionRead",
+        "type": "object"
+      },
+      "ExpertSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "bottom_shell_thickness": {
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "multipleOf": 0.01,
+            "title": "Bottom Shell Thickness",
+            "type": "number"
+          },
+          "bottom_surface_pattern": {
+            "enum": [
+              "monotonicline",
+              "monotonic",
+              "rectilinear",
+              "concentric"
+            ],
+            "title": "Bottom Surface Pattern",
+            "type": "string"
+          },
+          "close_fan_the_first_x_layers": {
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Close Fan The First X Layers",
+            "type": "integer"
+          },
+          "default_acceleration": {
+            "maximum": 20000.0,
+            "minimum": 100.0,
+            "title": "Default Acceleration",
+            "type": "integer"
+          },
+          "fan_max_speed": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Fan Max Speed",
+            "type": "integer"
+          },
+          "fan_min_speed": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Fan Min Speed",
+            "type": "integer"
+          },
+          "initial_layer_acceleration": {
+            "maximum": 20000.0,
+            "minimum": 100.0,
+            "title": "Initial Layer Acceleration",
+            "type": "integer"
+          },
+          "initial_layer_infill_speed": {
+            "maximum": 400.0,
+            "minimum": 1.0,
+            "title": "Initial Layer Infill Speed",
+            "type": "integer"
+          },
+          "initial_layer_print_height": {
+            "maximum": 0.4,
+            "minimum": 0.08,
+            "multipleOf": 0.01,
+            "title": "Initial Layer Print Height",
+            "type": "number"
+          },
+          "inner_wall_acceleration": {
+            "anyOf": [
+              {
+                "maximum": 20000.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "maximum": 0.0,
+                "minimum": 0.0,
+                "type": "integer"
+              }
+            ],
+            "title": "Inner Wall Acceleration"
+          },
+          "ironing_flow": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Ironing Flow",
+            "type": "integer"
+          },
+          "ironing_spacing": {
+            "maximum": 1.0,
+            "minimum": 0.05,
+            "multipleOf": 0.01,
+            "title": "Ironing Spacing",
+            "type": "number"
+          },
+          "ironing_speed": {
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Ironing Speed",
+            "type": "integer"
+          },
+          "ironing_type": {
+            "enum": [
+              "no ironing",
+              "top",
+              "topmost",
+              "solid"
+            ],
+            "title": "Ironing Type",
+            "type": "string"
+          },
+          "outer_wall_acceleration": {
+            "maximum": 20000.0,
+            "minimum": 100.0,
+            "title": "Outer Wall Acceleration",
+            "type": "integer"
+          },
+          "overhang_fan_speed": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Overhang Fan Speed",
+            "type": "integer"
+          },
+          "support_bottom_z_distance": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "multipleOf": 0.01,
+            "title": "Support Bottom Z Distance",
+            "type": "number"
+          },
+          "support_filament": {
+            "maximum": 4.0,
+            "minimum": 0.0,
+            "title": "Support Filament",
+            "type": "integer"
+          },
+          "support_interface_bottom_layers": {
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Support Interface Bottom Layers",
+            "type": "integer"
+          },
+          "support_interface_filament": {
+            "maximum": 4.0,
+            "minimum": 0.0,
+            "title": "Support Interface Filament",
+            "type": "integer"
+          },
+          "support_interface_speed": {
+            "maximum": 400.0,
+            "minimum": 1.0,
+            "title": "Support Interface Speed",
+            "type": "integer"
+          },
+          "support_interface_top_layers": {
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Support Interface Top Layers",
+            "type": "integer"
+          },
+          "support_object_xy_distance": {
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "multipleOf": 0.01,
+            "title": "Support Object Xy Distance",
+            "type": "number"
+          },
+          "support_on_build_plate_only": {
+            "title": "Support On Build Plate Only",
+            "type": "boolean"
+          },
+          "support_speed": {
+            "maximum": 400.0,
+            "minimum": 1.0,
+            "title": "Support Speed",
+            "type": "integer"
+          },
+          "support_top_z_distance": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "multipleOf": 0.01,
+            "title": "Support Top Z Distance",
+            "type": "number"
+          },
+          "top_shell_thickness": {
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "multipleOf": 0.01,
+            "title": "Top Shell Thickness",
+            "type": "number"
+          },
+          "top_surface_pattern": {
+            "enum": [
+              "monotonicline",
+              "monotonic",
+              "rectilinear",
+              "concentric"
+            ],
+            "title": "Top Surface Pattern",
+            "type": "string"
+          },
+          "top_surface_speed": {
+            "maximum": 400.0,
+            "minimum": 1.0,
+            "title": "Top Surface Speed",
+            "type": "integer"
+          }
+        },
+        "title": "ExpertSettings",
         "type": "object"
       },
       "ExportFileRead": {
@@ -16446,6 +16813,37 @@
         "title": "FeedSelection",
         "type": "object"
       },
+      "FeedSupply": {
+        "additionalProperties": false,
+        "properties": {
+          "feed_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Feed Id",
+            "type": "string"
+          },
+          "spool_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Id"
+          }
+        },
+        "required": [
+          "feed_id",
+          "spool_id"
+        ],
+        "title": "FeedSupply",
+        "type": "object"
+      },
       "FidelityStatus": {
         "enum": [
           "preserved",
@@ -16835,6 +17233,47 @@
           }
         },
         "title": "FilamentProfileUpdate",
+        "type": "object"
+      },
+      "FilamentSlot": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "pattern": "^#[0-9A-F]{6}$",
+            "title": "Color",
+            "type": "string"
+          },
+          "profile_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "profile_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Profile Sha256",
+            "type": "string"
+          },
+          "supply": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedSupply"
+              },
+              {
+                "$ref": "#/components/schemas/InventorySupply"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supply"
+          }
+        },
+        "required": [
+          "profile_id",
+          "profile_sha256",
+          "color"
+        ],
+        "title": "FilamentSlot",
         "type": "object"
       },
       "FilamentStatRead": {
@@ -19149,6 +19588,67 @@
         "title": "GenerationRead",
         "type": "object"
       },
+      "GeometryBox": {
+        "additionalProperties": false,
+        "properties": {
+          "depth": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Depth",
+            "type": "number"
+          },
+          "height": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Height",
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "negative",
+              "support_blocker",
+              "support_enforcer"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "width": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Width",
+            "type": "number"
+          },
+          "x": {
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "Y",
+            "type": "number"
+          },
+          "z": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Z",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "z",
+          "width",
+          "depth",
+          "height",
+          "kind"
+        ],
+        "title": "GeometryBox",
+        "type": "object"
+      },
       "GoodPrint": {
         "additionalProperties": false,
         "properties": {
@@ -19537,6 +20037,302 @@
         ],
         "title": "ImageCover",
         "type": "object"
+      },
+      "ImportFilament": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-F]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "slot": {
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Slot",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slot",
+          "material",
+          "color",
+          "name"
+        ],
+        "title": "ImportFilament",
+        "type": "object"
+      },
+      "ImportManifest": {
+        "additionalProperties": false,
+        "properties": {
+          "filaments": {
+            "items": {
+              "$ref": "#/components/schemas/ImportFilament"
+            },
+            "maxItems": 4,
+            "title": "Filaments",
+            "type": "array"
+          },
+          "format": {
+            "enum": [
+              "3mf",
+              "step"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "nozzle_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nozzle Mm"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/ImportPart"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Parts",
+            "type": "array"
+          },
+          "plates": {
+            "items": {
+              "$ref": "#/components/schemas/ImportPlate"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Plates",
+            "type": "array"
+          },
+          "printer_model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printer Model"
+          },
+          "process": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process"
+          },
+          "requires_confirmation": {
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
+          "source_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Source Sha256",
+            "type": "string"
+          },
+          "units": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Units",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ImportWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "source_sha256",
+          "units",
+          "printer_model",
+          "nozzle_mm",
+          "process",
+          "filaments",
+          "settings",
+          "parts",
+          "plates",
+          "warnings",
+          "requires_confirmation"
+        ],
+        "title": "ImportManifest",
+        "type": "object"
+      },
+      "ImportPart": {
+        "additionalProperties": false,
+        "properties": {
+          "depth": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Depth",
+            "type": "number"
+          },
+          "height": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Height",
+            "type": "number"
+          },
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "exclusiveMinimum": 84.0,
+            "maximum": 52428800.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "triangles": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2000000.0,
+            "title": "Triangles",
+            "type": "integer"
+          },
+          "width": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Width",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "sha256",
+          "size_bytes",
+          "triangles",
+          "width",
+          "depth",
+          "height"
+        ],
+        "title": "ImportPart",
+        "type": "object"
+      },
+      "ImportPlate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "number": {
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Number",
+            "type": "integer"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/PlateObject"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Objects",
+            "type": "array"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          }
+        },
+        "required": [
+          "number",
+          "name",
+          "objects",
+          "settings"
+        ],
+        "title": "ImportPlate",
+        "type": "object"
+      },
+      "ImportWarning": {
+        "enum": [
+          "import_settings",
+          "import_metadata",
+          "import_materials",
+          "import_modifiers",
+          "import_placement",
+          "import_step"
+        ],
+        "title": "ImportWarning",
+        "type": "string"
       },
       "ImportedPrintJobRead": {
         "properties": {
@@ -20669,6 +21465,22 @@
           "forecast"
         ],
         "title": "InventoryReport",
+        "type": "object"
+      },
+      "InventorySupply": {
+        "additionalProperties": false,
+        "properties": {
+          "filament_profile_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Filament Profile Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filament_profile_id"
+        ],
+        "title": "InventorySupply",
         "type": "object"
       },
       "IssuedAllocation": {
@@ -25580,6 +26392,37 @@
         ],
         "title": "MaterialSource",
         "type": "string"
+      },
+      "MaterialTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "feed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedOption"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "filament": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FilamentOption"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "feed",
+          "filament"
+        ],
+        "title": "MaterialTarget",
+        "type": "object"
       },
       "MaterialToolRead": {
         "properties": {
@@ -33043,6 +33886,58 @@
       "PlateObject": {
         "additionalProperties": false,
         "properties": {
+          "colors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ColorRange"
+            },
+            "maxItems": 4096,
+            "title": "Colors",
+            "type": "array"
+          },
+          "filament": {
+            "default": 1,
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Filament",
+            "type": "integer"
+          },
+          "modifiers": {
+            "default": [],
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "modifier": "#/components/schemas/SettingsBox",
+                  "negative": "#/components/schemas/GeometryBox",
+                  "support_blocker": "#/components/schemas/GeometryBox",
+                  "support_enforcer": "#/components/schemas/GeometryBox"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/SettingsBox"
+                },
+                {
+                  "$ref": "#/components/schemas/GeometryBox"
+                }
+              ]
+            },
+            "maxItems": 8,
+            "title": "Modifiers",
+            "type": "array"
+          },
+          "overrides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SliceOverrides",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rx": {
             "maximum": 36000.0,
             "minimum": -36000.0,
@@ -33072,6 +33967,15 @@
             "minimum": 0.0,
             "title": "Source",
             "type": "integer"
+          },
+          "supports": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SupportRange"
+            },
+            "maxItems": 4096,
+            "title": "Supports",
+            "type": "array"
           },
           "x": {
             "maximum": 1000.0,
@@ -39721,6 +40625,30 @@
         "title": "ProfileSettingsKind",
         "type": "string"
       },
+      "ProjectDescription": {
+        "additionalProperties": false,
+        "properties": {
+          "manifest": {
+            "$ref": "#/components/schemas/ImportManifest"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectSource"
+          }
+        },
+        "required": [
+          "manifest",
+          "project"
+        ],
+        "title": "ProjectDescription",
+        "type": "object"
+      },
+      "ProjectFormat": {
+        "enum": [
+          "3mf",
+          "step"
+        ],
+        "type": "string"
+      },
       "ProjectProfile": {
         "properties": {
           "embedded_conversion": {
@@ -39853,6 +40781,51 @@
         ],
         "title": "ProjectSlicer",
         "type": "string"
+      },
+      "ProjectSource": {
+        "additionalProperties": false,
+        "properties": {
+          "acknowledged": {
+            "title": "Acknowledged",
+            "type": "boolean"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ProjectFormat"
+          },
+          "manifest_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Manifest Sha256",
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Parts",
+            "type": "array"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "manifest_sha256",
+          "parts",
+          "acknowledged"
+        ],
+        "title": "ProjectSource",
+        "type": "object"
       },
       "ProjectedCost": {
         "additionalProperties": false,
@@ -44461,6 +45434,22 @@
         "title": "SavedViewUpdate",
         "type": "object"
       },
+      "Scalar": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "SeamPosition": {
         "enum": [
           "aligned",
@@ -45600,6 +46589,81 @@
           "n"
         ],
         "title": "SetpointSeries",
+        "type": "object"
+      },
+      "Settings": {
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "$ref": "#/components/schemas/Scalar"
+            },
+            {
+              "$ref": "#/components/schemas/ExpertSettings"
+            }
+          ]
+        },
+        "type": "object"
+      },
+      "SettingsBox": {
+        "additionalProperties": false,
+        "properties": {
+          "depth": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Depth",
+            "type": "number"
+          },
+          "height": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Height",
+            "type": "number"
+          },
+          "kind": {
+            "const": "modifier",
+            "title": "Kind",
+            "type": "string"
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/SliceOverrides",
+            "minLength": 1
+          },
+          "width": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Width",
+            "type": "number"
+          },
+          "x": {
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 1000.0,
+            "minimum": -1000.0,
+            "title": "Y",
+            "type": "number"
+          },
+          "z": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Z",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "z",
+          "width",
+          "depth",
+          "height",
+          "kind",
+          "overrides"
+        ],
+        "title": "SettingsBox",
         "type": "object"
       },
       "SetupCheckResponse": {
@@ -49469,6 +50533,17 @@
         "title": "SkipObject",
         "type": "object"
       },
+      "SliceCapability": {
+        "enum": [
+          "object_settings",
+          "support_paint",
+          "modifiers",
+          "multicolor",
+          "color_paint"
+        ],
+        "title": "SliceCapability",
+        "type": "string"
+      },
       "SliceComparison": {
         "additionalProperties": false,
         "properties": {
@@ -49489,6 +50564,20 @@
               }
             ],
             "title": "Cost Delta"
+          },
+          "filament_grams_delta": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filament Grams Delta"
           },
           "grams_delta": {
             "title": "Grams Delta",
@@ -49565,6 +50654,15 @@
               }
             ],
             "title": "Filament Profile Id"
+          },
+          "filaments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FilamentSlot"
+            },
+            "maxItems": 4,
+            "title": "Filaments",
+            "type": "array"
           },
           "objects": {
             "items": {
@@ -49649,10 +50747,50 @@
             "title": "Binary Sha256",
             "type": "string"
           },
+          "capabilities": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SliceCapability"
+            },
+            "maxItems": 5,
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "enum": [
+                  "desktop",
+                  "server",
+                  "container",
+                  "browser"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution"
+          },
           "id": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
             "title": "Id",
             "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "name": {
             "maxLength": 256,
@@ -49660,6 +50798,18 @@
             "pattern": "^[^\\x00-\\x1f\\x7f]+$",
             "title": "Name",
             "type": "string"
+          },
+          "provider_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Sha256"
           },
           "version": {
             "maxLength": 256,
@@ -49844,6 +50994,16 @@
             "title": "Model Id",
             "type": "integer"
           },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source_file_id": {
             "exclusiveMinimum": 0.0,
             "maximum": 9.223372036854776e+18,
@@ -49866,9 +51026,74 @@
         "title": "SliceInput",
         "type": "object"
       },
+      "SliceOverrides": {
+        "additionalProperties": false,
+        "properties": {
+          "bottom_shell_layers": {
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Bottom Shell Layers",
+            "type": "integer"
+          },
+          "inner_wall_speed": {
+            "maximum": 400.0,
+            "minimum": 1.0,
+            "title": "Inner Wall Speed",
+            "type": "integer"
+          },
+          "outer_wall_speed": {
+            "maximum": 400.0,
+            "minimum": 1.0,
+            "title": "Outer Wall Speed",
+            "type": "integer"
+          },
+          "sparse_infill_density": {
+            "maximum": 80.0,
+            "minimum": 0.0,
+            "title": "Sparse Infill Density",
+            "type": "integer"
+          },
+          "sparse_infill_pattern": {
+            "$ref": "#/components/schemas/InfillPattern"
+          },
+          "top_shell_layers": {
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Top Shell Layers",
+            "type": "integer"
+          },
+          "wall_loops": {
+            "maximum": 8.0,
+            "minimum": 1.0,
+            "title": "Wall Loops",
+            "type": "integer"
+          }
+        },
+        "title": "SliceOverrides",
+        "type": "object"
+      },
       "SlicePlan": {
         "additionalProperties": false,
         "properties": {
+          "additional_materials": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MaterialTarget"
+            },
+            "maxItems": 3,
+            "title": "Additional Materials",
+            "type": "array"
+          },
+          "client_output": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrowserOutput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "configuration": {
             "$ref": "#/components/schemas/SliceConfiguration"
           },
@@ -49903,6 +51128,16 @@
           },
           "profile": {
             "$ref": "#/components/schemas/SliceProfile"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_file_id": {
             "exclusiveMinimum": 0.0,
@@ -49956,6 +51191,16 @@
           "defaults": {
             "$ref": "#/components/schemas/SliceSettings"
           },
+          "expert_defaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExpertSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "filament": {
             "maxLength": 256,
             "minLength": 1,
@@ -49979,6 +51224,33 @@
             "maximum": 10000.0,
             "title": "Initial Layer Height Mm",
             "type": "number"
+          },
+          "initial_layer_height_range_mm": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 0.4,
+                    "minimum": 0.08,
+                    "multipleOf": 0.01,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 0.4,
+                    "minimum": 0.08,
+                    "multipleOf": 0.01,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Layer Height Range Mm"
           },
           "layer_heights_mm": {
             "default": [
@@ -50016,6 +51288,24 @@
             "pattern": "^[^\\x00-\\x1f\\x7f]+$",
             "title": "Material",
             "type": "string"
+          },
+          "max_acceleration_mm_s2": {
+            "anyOf": [
+              {
+                "maximum": 20000.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Acceleration Mm S2"
+          },
+          "multicolor": {
+            "default": false,
+            "title": "Multicolor",
+            "type": "boolean"
           },
           "nozzle_mm": {
             "exclusiveMinimum": 0.0,
@@ -50076,6 +51366,16 @@
             "minimum": 0.0,
             "title": "Filament Cost",
             "type": "number"
+          },
+          "filament_grams": {
+            "default": [],
+            "items": {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 4,
+            "title": "Filament Grams",
+            "type": "array"
           },
           "grams": {
             "exclusiveMinimum": 0.0,
@@ -50145,6 +51445,16 @@
           "enable_support": {
             "title": "Enable Support",
             "type": "boolean"
+          },
+          "expert": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExpertSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "initial_layer_speed": {
             "maximum": 400.0,
@@ -50417,11 +51727,11 @@
           }
         },
         "required": [
+          "feed",
+          "filament",
           "printer_name",
           "printer_profile_id",
-          "expenses",
-          "feed",
-          "filament"
+          "expenses"
         ],
         "title": "SliceTarget",
         "type": "object"
@@ -50590,6 +51900,14 @@
               "$ref": "#/components/schemas/SliceEngine"
             },
             "title": "Engines",
+            "type": "array"
+          },
+          "unavailable": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UnavailableSliceEngine"
+            },
+            "title": "Unavailable",
             "type": "array"
           }
         },
@@ -52810,6 +54128,38 @@
         "title": "SummaryPanel",
         "type": "object"
       },
+      "SupportRange": {
+        "additionalProperties": false,
+        "properties": {
+          "first": {
+            "exclusiveMaximum": 2000000.0,
+            "minimum": 0.0,
+            "title": "First",
+            "type": "integer"
+          },
+          "last": {
+            "exclusiveMaximum": 2000000.0,
+            "minimum": 0.0,
+            "title": "Last",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "enforce",
+              "block"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "first",
+          "last",
+          "mode"
+        ],
+        "title": "SupportRange",
+        "type": "object"
+      },
       "SupportType": {
         "enum": [
           "tree(auto)",
@@ -54228,6 +55578,40 @@
         ],
         "title": "TuningControl",
         "type": "string"
+      },
+      "UnavailableSliceEngine": {
+        "additionalProperties": false,
+        "properties": {
+          "execution": {
+            "enum": [
+              "desktop",
+              "server",
+              "container",
+              "browser"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "execution"
+        ],
+        "title": "UnavailableSliceEngine",
+        "type": "object"
       },
       "UnavailableVolumeRead": {
         "additionalProperties": false,
@@ -97681,6 +99065,93 @@
         ]
       }
     },
+    "/api/v1/slicing/browser/requests": {
+      "post": {
+        "operationId": "verify_browser_slice_api_v1_slicing_browser_requests_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_verify_browser_slice_api_v1_slicing_browser_requests_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SliceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Verify Browser Slice",
+        "tags": [
+          "slicing"
+        ]
+      }
+    },
+    "/api/v1/slicing/browser/runtime/{name}": {
+      "get": {
+        "operationId": "browser_slicing_asset_api_v1_slicing_browser_runtime__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Browser Slicing Asset",
+        "tags": [
+          "slicing"
+        ]
+      }
+    },
     "/api/v1/slicing/compare": {
       "get": {
         "operationId": "compare_slices_api_v1_slicing_compare_get",
@@ -97808,6 +99279,177 @@
           }
         ],
         "summary": "List Slicing Profiles",
+        "tags": [
+          "slicing"
+        ]
+      }
+    },
+    "/api/v1/slicing/project": {
+      "get": {
+        "operationId": "inspect_slicing_project_api_v1_slicing_project_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "design_version_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Design Version Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_file_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Source File Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Source Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProjectFormat"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDescription"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Inspect Slicing Project",
+        "tags": [
+          "slicing"
+        ]
+      }
+    },
+    "/api/v1/slicing/project/geometry": {
+      "get": {
+        "operationId": "read_project_geometry_api_v1_slicing_project_geometry_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "design_version_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Design Version Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_file_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Source File Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Source Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ProjectFormat"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Project Geometry",
         "tags": [
           "slicing"
         ]
@@ -98176,6 +99818,126 @@
           }
         ],
         "summary": "Slice Source",
+        "tags": [
+          "slicing"
+        ]
+      }
+    },
+    "/api/v1/slicing/settings": {
+      "get": {
+        "operationId": "read_slicing_settings_api_v1_slicing_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Slicing Settings",
+        "tags": [
+          "slicing"
+        ]
+      }
+    },
+    "/api/v1/slicing/settings/{engine_id}": {
+      "put": {
+        "operationId": "set_slicing_engine_api_v1_slicing_settings__engine_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "engine_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+              "title": "Engine Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Strong aggregate ETag from the detail response.",
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Strong aggregate ETag from the detail response.",
+              "title": "If-Match"
+            }
+          },
+          {
+            "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+            "in": "header",
+            "name": "X-PrintStash-Edit-Contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "conditional-v1 requires If-Match. Omission retains unprotected legacy compatibility.",
+              "title": "X-Printstash-Edit-Contract"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Set Slicing Engine",
         "tags": [
           "slicing"
         ]

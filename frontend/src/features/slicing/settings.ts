@@ -1,7 +1,7 @@
 import type { SliceProfile, SliceSettings } from "@/types/slicing";
 
 type FieldsOf<T> = {
-  [K in keyof SliceSettings]: SliceSettings[K] extends T ? K : never;
+  [K in keyof SliceSettings]-?: SliceSettings[K] extends T ? K : never;
 }[keyof SliceSettings];
 type Numeric = Exclude<FieldsOf<number>, "layer_height">;
 type Setting =

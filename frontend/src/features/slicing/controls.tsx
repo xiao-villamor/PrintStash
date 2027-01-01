@@ -1,5 +1,7 @@
-import { useState } from "react";
-import { RotateCcw } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ExpertRows } from "./expert-controls";
+import { expertGroups } from "./expert";
+import { SettingRow } from "./setting-row";
 import { InspectorSection } from "@/components/model-detail/inspector-section";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,6 +24,8 @@ import {
 } from "./settings";
 
 interface ProcessProps {
+  filamentCount?: number;
+  palette?: ReactNode;
   text: SliceText;
   profile: SliceProfile;
   plateNumber: number | null;
@@ -29,7 +33,7 @@ interface ProcessProps {
   onChange: (values: SliceSettings) => void;
 }
 
-function Control({
+export function Control({
   text,
   setting,
   profile,
@@ -99,12 +103,13 @@ function Control({
   );
 }
 
-type Detail = "simple" | "advanced";
+type Detail = "simple" | "advanced" | "expert";
 const storageKey = "printstash.slicing.detail";
 
 function readDetail(): Detail {
   try {
-    return localStorage.getItem(storageKey) === "advanced" ? "advanced" : "simple";
+    const stored = localStorage.getItem(storageKey);
+    return stored === "advanced" || stored === "expert" ? stored : "simple";
   } catch {
     return "simple";
   }
@@ -123,33 +128,22 @@ function SettingRows(props: ProcessProps & { visible: ProcessSetting[] }) {
         const { key } = setting;
         const changed = values[key] !== defaults[key];
         return (
-          <div
+          <SettingRow
             key={key}
-            className="grid min-h-8 grid-cols-[8.5rem_minmax(0,1fr)_1.75rem] items-center gap-x-3"
+            label={text(key)}
+            text={text}
+            onReset={changed ? () => onChange({ ...values, [key]: defaults[key] }) : undefined}
+            error={
+              setting.kind === "number" && !validSetting(setting, values, profile)
+                ? text(setting.key === "brim_width" ? "range" : "integerRange", {
+                    min: setting.min,
+                    max: setting.max,
+                  })
+                : undefined
+            }
           >
-            <span className={changed ? "text-chart-1" : "text-muted-foreground"}>{text(key)}</span>
             <Control {...props} setting={setting} />
-            {changed && (
-              <Button
-                size="sm"
-                className="size-7 p-0"
-                variant="ghost"
-                aria-label={text("resetOne", { name: text(key) })}
-                title={text("resetOne", { name: text(key) })}
-                onClick={() => onChange({ ...values, [key]: defaults[key] })}
-              >
-                <RotateCcw className="size-4" />
-              </Button>
-            )}
-            {setting.kind === "number" && !validSetting(setting, values, profile) && (
-              <span role="alert" className="col-span-3 mt-1 text-xs text-destructive">
-                {text(setting.key === "brim_width" ? "range" : "integerRange", {
-                  min: setting.min,
-                  max: setting.max,
-                })}
-              </span>
-            )}
-          </div>
+          </SettingRow>
         );
       })}
     </>
@@ -158,9 +152,14 @@ function SettingRows(props: ProcessProps & { visible: ProcessSetting[] }) {
 
 export function Controls(props: ProcessProps) {
   const { text, profile, values, onChange, plateNumber } = props;
-  const [detail, setDetail] = useState(readDetail);
-  const [active, setActive] = useState<Group>("quality");
-  usePersisted("local", storageKey, detail);
+  const [preferred, setDetail] = useState(readDetail);
+  const supported = Boolean(profile.expert_defaults && Object.keys(profile.expert_defaults).length);
+  const detail = preferred === "expert" && !supported ? "advanced" : preferred;
+  const expertEdits = Object.keys(values.expert ?? {}).length;
+  type Section = Group | "multimaterial";
+  const [section, setActive] = useState<Section>("quality");
+  const active = section === "multimaterial" && !props.palette ? "quality" : section;
+  usePersisted("local", storageKey, preferred);
   const simple = detail === "simple";
   const { defaults } = profile;
   const changed = fields.filter((field) => values[field.key] !== defaults[field.key]);
@@ -168,9 +167,29 @@ export function Controls(props: ProcessProps) {
     (field) =>
       !basic.includes(field) && field.key !== "enable_support" && field.key !== "support_type",
   ).length;
-  const tabs = groups.map((key) => {
-    const count = settings[key].filter((field) => values[field.key] !== defaults[field.key]).length;
-    return { key, label: count ? text("changes", { name: text(key), count }) : text(key) };
+  const sections: Section[] = [...groups];
+  if (props.palette) sections.splice(sections.indexOf("other"), 0, "multimaterial");
+  const tabs = sections.map((key) => {
+    if (key === "multimaterial") return { key, label: text(key) };
+    const count =
+      settings[key].filter((field) => values[field.key] !== defaults[field.key]).length +
+      (detail === "expert"
+        ? expertGroups[key].filter((k) => values.expert?.[k] !== undefined).length
+        : 0);
+    if (!count) return { key, label: text(key) };
+    const description = text("changes", { name: text(key), count });
+    return {
+      key,
+      label: (
+        <>
+          <span className="sr-only">{description}</span>
+          <span aria-hidden title={description} className="relative">
+            {text(key)}
+            <span className="absolute -end-1.5 top-0 size-1 rounded-full bg-chart-1" />
+          </span>
+        </>
+      ),
+    };
   });
   return (
     <InspectorSection
@@ -183,6 +202,7 @@ export function Controls(props: ProcessProps) {
           options={[
             { value: "simple", label: text("simple") },
             { value: "advanced", label: text("advanced") },
+            ...(supported ? [{ value: "expert" as const, label: text("expert") }] : []),
           ]}
         />
       }
@@ -202,33 +222,52 @@ export function Controls(props: ProcessProps) {
               variant="section"
               label={text("processSettings")}
               className="mx-0 justify-between gap-0 border-y"
+              tabClassName="text-xs"
               tabs={tabs}
               active={active}
               onChange={setActive}
             />
             <section className="space-y-2 px-1 pt-3" aria-label={text(active)}>
-              <SettingRows {...props} visible={settings[active]} />
+              {active === "multimaterial" ? (
+                props.palette
+              ) : (
+                <>
+                  <SettingRows {...props} visible={settings[active]} />
+                  {detail === "expert" && <ExpertRows {...props} group={active} />}
+                </>
+              )}
             </section>
           </>
         )}
         <div className="mt-3 flex min-h-8 flex-wrap items-center justify-between gap-x-1 ps-1">
           <div className="space-y-1 text-xs text-muted-foreground">
-            {(simple || active === "quality") && (
+            {(simple || (active === "quality" && detail !== "expert")) && (
               <p>
-                {text("firstLayer", {
-                  height: formatNumber(profile.initial_layer_height_mm, {
-                    minimumFractionDigits: 2,
-                  }),
-                })}
+                {text(
+                  profile.expert_defaults?.initial_layer_print_height === undefined
+                    ? "firstLayer"
+                    : "adjustedFirstLayer",
+                  {
+                    height: formatNumber(
+                      values.expert?.initial_layer_print_height ?? profile.initial_layer_height_mm,
+                      {
+                        minimumFractionDigits: 2,
+                      },
+                    ),
+                  },
+                )}
               </p>
+            )}
+            {detail !== "expert" && expertEdits > 0 && (
+              <p>{text("expertEdits", { count: expertEdits })}</p>
             )}
             {simple && advancedEdits > 0 && (
               <p>{text("advancedEdits", { count: advancedEdits })}</p>
             )}
           </div>
-          {changed.length > 0 && (
+          {(simple || active !== "multimaterial") && changed.length + expertEdits > 0 && (
             <Button variant="ghost" size="sm" onClick={() => onChange(defaults)}>
-              {text("changes", { name: text("reset"), count: changed.length })}
+              {text("changes", { name: text("reset"), count: changed.length + expertEdits })}
             </Button>
           )}
         </div>

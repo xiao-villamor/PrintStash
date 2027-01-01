@@ -127,12 +127,16 @@ def projected_cost(
     seconds: float,
     grams: float,
     cost_per_kg: float | None,
+    extra_materials: tuple[tuple[float, float | None], ...] = (),
 ) -> ProjectedCost:
-    material = (
-        Decimal(str(grams)) * Decimal(str(cost_per_kg)) / 1000
-        if cost_per_kg is not None
-        else None
-    )
+    material: Decimal | None = Decimal(0)
+    for weight, rate in ((grams, cost_per_kg), *extra_materials):
+        if not weight:
+            continue
+        if rate is None:
+            material = None
+            break
+        material += Decimal(str(weight)) * Decimal(str(rate)) / 1000
     electricity = energy = total = machine = allowance = None
     if expenses is not None:
         hours = Decimal(str(seconds)) / 3600

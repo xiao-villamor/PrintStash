@@ -11,7 +11,7 @@ export interface Captured {
 
 const required = new Set(["layer_height", "sparse_infill_density", "wall_loops", "enable_support"]);
 
-function settingValue(raw: string, field: ProcessSetting) {
+export function settingValue(raw: string, field: ProcessSetting) {
   if (field.kind === "flag") {
     if (raw === "1") return true;
     if (raw === "0") return false;

@@ -7,7 +7,9 @@ import os
 import pytest
 
 from orca_engine.errors import Code, Refusal
-from orca_engine.output import engine_failure, validate_output
+from orca_engine.gcode import _check_footer
+from orca_engine.output import _metrics, engine_failure, validate_output
+from orca_engine.palette import Slot
 from orca_engine.profiles import load_profile
 
 HEADER = b"""; HEADER_BLOCK_START
@@ -153,6 +155,13 @@ MESH = b"PRINT_START EXTRUDER=210 BED=35 MATERIAL=PLA MESH_MIN=10,10 MESH_MAX=85
 
 
 class TestValidateOutput:
+    def test_rejects_repaired_project(self, volume, bundle, tmp_path):
+        with pytest.raises(Refusal):
+            validate_output(
+                volume, load_profile(bundle), 1, tmp_path, project_triangles=5
+            )
+        assert not (tmp_path / "result.gcode").exists()
+
     def test_summarizes_complete_plate(self, verify, tmp_path, bundle):
         result = verify()
 
@@ -969,3 +978,139 @@ class TestEngineFailure:
 
         assert error.code == expected
         assert "object-0.stl" not in str(error)
+
+
+class TestMaterialAccounting:
+    @pytest.fixture
+    def slots(self, bundle):
+        profile = load_profile(bundle)
+        return tuple(
+            Slot("primary", profile, color) for color in ("#33AB12", "#211414")
+        )
+
+    def test_preserves_approved_slot_snapshot(self, output, volume, slots, tmp_path):
+        path = output / "effective.json"
+        path.write_text(
+            json.dumps(
+                json.loads(path.read_bytes()) | {"filament_colour": [slots[0].color]}
+            )
+        )
+
+        receipt = validate_output(
+            volume, slots[0].profile, 1, tmp_path, palette=slots[:1]
+        )
+
+        assert receipt["filament_grams"] == [1.234]
+        snapshot = json.loads((tmp_path / "settings.json").read_bytes())
+        assert snapshot["filaments"] == [
+            {
+                "profile_id": "primary",
+                "profile_sha256": slots[0].profile.sha256,
+                "color": "#33AB12",
+                "filament": snapshot["filament"],
+                "parents": [],
+            }
+        ]
+
+    def test_rejects_mismatched_palette_snapshot(self, output, volume, slots, tmp_path):
+        path = output / "effective.json"
+        path.write_text(
+            json.dumps(json.loads(path.read_bytes()) | {"filament_colour": ["#010101"]})
+        )
+
+        with pytest.raises(Refusal):
+            validate_output(volume, slots[0].profile, 1, tmp_path, palette=slots[:1])
+
+        assert not (tmp_path / "result.gcode").exists()
+
+    def test_reports_material_in_slot_order(self, slots):
+        stats = STATISTICS | {
+            "summary": SUMMARY
+            | {"filaments": [MATERIAL | {"id": 2, "flush": {"volume": 0.0}}]}
+        }
+
+        report = _metrics(stats, 1, slots[0].profile, palette=slots)
+
+        assert [m["length"] for m in report["filaments"]] == [0, 411]
+        assert [m["weight"] for m in report["filaments"]] == [0, 1.234]
+        _check_footer(
+            [
+                b"; filament used [mm] = 0.00, 411.00",
+                b"; filament used [cm3] = 0.00, 0.99",
+                b"; filament used [g] = 0.00, 1.23",
+                b"; filament cost = 0.00, 0.03",
+            ],
+            report,
+        )
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"id": True},
+            {"id": 3},
+            {"length": 410},
+            {"volume": 987},
+            {"weight": 1.1},
+            {"cost": 0.08},
+            {"flush": {"volume": -1}},
+            {"flush": {"volume": 989}},
+            {"flush": None},
+            "duplicate",
+            "missing-change",
+            "extra-change",
+        ],
+        ids=[
+            "boolean",
+            "outside",
+            "length",
+            "volume",
+            "weight",
+            "cost",
+            "negative-flush",
+            "excess-flush",
+            "missing-flush",
+            "duplicate",
+            "missing-change",
+            "extra-change",
+        ],
+    )
+    def test_rejects_false_slot_statistics(self, slots, change):
+        material = MATERIAL | {"flush": {"volume": 0.0}}
+        if isinstance(change, dict):
+            material.update(change)
+        materials = [material]
+        if change in ("duplicate", "missing-change"):
+            materials.append(material | {"id": 1 if change == "duplicate" else 2})
+        summary = SUMMARY | {
+            "filaments": materials,
+            "filament_changes": 1 if change == "extra-change" else 0,
+        }
+
+        with pytest.raises(ValueError):
+            _metrics(
+                STATISTICS | {"summary": summary}, 1, slots[0].profile, palette=slots
+            )
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            b"; filament used [mm] = 411.00",
+            b"; filament used [mm] = 411.00, 0.00",
+            b"; filament used [mm] = 0.00, 4110.00",
+        ],
+        ids=["count", "order", "extra"],
+    )
+    def test_rejects_false_slot_footer(self, line):
+        zero = {"id": 1, "weight": 0.0, "volume": 0.0, "cost": 0.0, "length": 0.0}
+        summary = SUMMARY | {"filaments": [zero, MATERIAL | {"id": 2}]}
+
+        with pytest.raises(ValueError):
+            _check_footer(
+                [
+                    line,
+                    b"; filament used [cm3] = 0.00, 0.99",
+                    b"; filament used [g] = 0.00, 1.23",
+                    b"; filament cost = 0.00, 0.03",
+                ],
+                summary,
+            )

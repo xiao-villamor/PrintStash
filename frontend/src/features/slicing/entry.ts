@@ -1,11 +1,19 @@
 import type { FileRead, ModelRead } from "@/types";
 
+export function canSlice(file: FileRead) {
+  return (
+    file.file_type === "stl" ||
+    (file.file_type === "3mf" && file.sliced_geometry !== "gcode_only") ||
+    file.file_type === "step"
+  );
+}
+
 export function sliceSource(model: ModelRead, artifact: string | null): FileRead | null {
   if (model.effective_role !== "edit" && model.effective_role !== "admin") return null;
   const matches = model.files.filter(
     (file) =>
       file.model_id === model.id &&
-      file.file_type === "stl" &&
+      canSlice(file) &&
       (artifact === null
         ? file.design_version_id === model.active_design_version_id
         : String(file.id) === artifact),
@@ -15,6 +23,8 @@ export function sliceSource(model: ModelRead, artifact: string | null): FileRead
 
 export function sliceHref(file: FileRead, search: URLSearchParams, id?: string) {
   const params = new URLSearchParams(search);
+  params.delete("sliceEngine");
+  params.delete("sliceProfile");
   params.set("artifact", String(file.id));
   params.set("slice", "1");
   if (id) params.set("sliceId", id);
@@ -24,6 +34,8 @@ export function sliceHref(file: FileRead, search: URLSearchParams, id?: string) 
 
 export function modelHref(modelId: number, search: URLSearchParams, revision?: number | null) {
   const params = new URLSearchParams(search);
+  params.delete("sliceEngine");
+  params.delete("sliceProfile");
   params.delete("slice");
   params.delete("sliceId");
   if (revision !== undefined) {

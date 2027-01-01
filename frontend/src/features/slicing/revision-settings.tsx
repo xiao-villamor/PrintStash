@@ -2,11 +2,16 @@ import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { TabBar } from "@/components/ui/tabs";
+import { useAuth } from "@/lib/auth-context";
+import { SavedPresets } from "./preset-library";
+import { ImportPreset } from "./preset-import";
+import { preferenceKey, usePresetPreferences } from "./preset-preferences";
 import { ReadFailure } from "@/components/read-failure";
 import { listModelSettings } from "@/lib/api/slicer-profiles";
 import { uiText } from "@/lib/locale";
 import type { FileRead } from "@/types";
-import type { SliceProfile } from "@/types/slicing";
+import type { SliceProfile, SliceSettings } from "@/types/slicing";
 import { capturedSettings, type Captured } from "./captured";
 import type { SliceText } from "./text";
 
@@ -15,6 +20,8 @@ interface Props {
   file: FileRead;
   revisions: FileRead[];
   profiles: SliceProfile[];
+  profile: SliceProfile;
+  settings: SliceSettings;
   apply: (captured: Captured) => void;
 }
 
@@ -76,28 +83,96 @@ function Choices({ text, file, revisions, profiles, apply }: Props) {
   );
 }
 
-export function RevisionSettings(props: Props) {
-  const { file, revisions, text } = props;
-  const [open, setOpen] = useState(false);
+type Tab = "presetSaved" | "fromRevision" | "presetImport";
+
+function PresetDialog({ scope, ...props }: Props & { scope: string }) {
+  const { text, profiles, profile, settings, file, revisions, apply } = props;
+  const [active, setActive] = useState<Tab>("presetSaved");
+  const preferences = usePresetPreferences(scope, profiles);
+  const tabs: Tab[] = ["presetSaved"];
   if (
-    !revisions.some(
-      (item) => item.file_type === "gcode" && item.design_version_id === file.design_version_id,
+    revisions.some(
+      (item) =>
+        item.file_type === "gcode" &&
+        item.model_id === file.model_id &&
+        item.design_version_id === file.design_version_id,
     )
   )
-    return null;
+    tabs.push("fromRevision");
+  tabs.push("presetImport");
+  const problem = preferences.failure ?? preferences.problem;
+  return (
+    <div className="space-y-4">
+      <TabBar
+        variant="section"
+        label={text("presetTitle")}
+        tabs={tabs.map((key) => ({ key, label: text(key) }))}
+        active={active}
+        onChange={(next) => {
+          preferences.clear();
+          setActive(next);
+        }}
+      />
+      {active === "fromRevision" ? (
+        <>
+          <p className="text-sm text-muted-foreground">{text("capturedNote")}</p>
+          <Choices {...props} />
+        </>
+      ) : (
+        <>
+          {problem && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-2 text-sm text-destructive"
+            >
+              <p>{text(problem)}</p>
+              {(preferences.failure || problem === "presetConflict") && (
+                <Button size="sm" variant="outline" onClick={preferences.reload}>
+                  {uiText("Retry")}
+                </Button>
+              )}
+            </div>
+          )}
+          {!preferences.failure &&
+            (active === "presetSaved" ? (
+              <SavedPresets
+                preferences={preferences}
+                text={text}
+                profile={profile}
+                settings={settings}
+                apply={apply}
+              />
+            ) : (
+              <ImportPreset
+                preferences={preferences}
+                text={text}
+                profile={profile}
+                profiles={profiles}
+                apply={apply}
+              />
+            ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function RevisionSettings(props: Props) {
+  const { text } = props;
+  const [open, setOpen] = useState(false);
+  const { user, verified } = useAuth();
+  if (!user || verified === false) return null;
+  const scope = preferenceKey(user);
   return (
     <>
       <Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={() => setOpen(true)}>
-        {text("fromRevision")}
+        {text("presetOpen")}
       </Button>
-      <Modal
-        open={open}
-        onClose={() => setOpen(false)}
-        title={text("capturedTitle")}
-        description={text("capturedNote")}
-      >
+      <Modal open={open} onClose={() => setOpen(false)} title={text("presetTitle")}>
         {open && (
-          <Choices
+          <PresetDialog
+            key={scope}
+            scope={scope}
             {...props}
             apply={(capture) => {
               props.apply(capture);

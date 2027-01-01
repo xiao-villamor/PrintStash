@@ -31,23 +31,32 @@ from app.modules.work.contracts import (
 from app.modules.work.jobs import jobs
 from app.schemas.slicing import (
     MAX_GCODE_BYTES,
+    MAX_PLATE_BYTES,
     MAX_SETTINGS_BYTES,
     SliceOutcome,
     SlicePlan,
 )
 
-from . import access, provider, repository, staging
+from . import access, engines, provider, repository, staging
 
 _ERRORS = {
     "slicing_busy",
+    "slicing_browser_output",
+    "slicing_browser_invalid",
     "slicing_cancelled",
     "slicing_expired",
     "slicing_failed",
     "slicing_incompatible",
+    "slicing_import_limit",
+    "slicing_import_unsupported",
+    "slicing_import_unavailable",
+    "slicing_project_review",
     "slicing_invalid_plate",
     "slicing_invalid_source",
     "slicing_needs_support",
     "slicing_profile_changed",
+    "slicing_policy_invalid",
+    "slicing_registry_invalid",
     "slicing_spool_changed",
     "slicing_stale",
     "slicing_timeout",
@@ -111,7 +120,10 @@ def _progress(ctx: JobContext, stage: SliceStage) -> None:
 
 
 def _complete(
-    ctx: JobContext, plan: SlicePlan, outcome: SliceOutcome, item: staging.Incoming
+    ctx: JobContext,
+    plan: SlicePlan,
+    outcome: SliceOutcome,
+    item: staging.Incoming | None,
 ) -> None:
     snapshot = json.dumps(
         outcome.effective_settings, separators=(",", ":"), allow_nan=False
@@ -126,20 +138,17 @@ def _complete(
         user = access.account(session, row.owner_user_id, row.owner_auth_version)
         access.authorize(session, user, plan)
         CapacityManager.serialize_admission(session)
-        lease = staging_leases.create_job_lease(
-            session,
-            job_id=ctx.job_id,
-            owner_user_id=row.owner_user_id,
-            path=item.path,
-            size_bytes=item.receipt.st_size,
-            sha256=item.sha256,
-        )
-        if (lease.device, lease.inode, lease.ctime_ns) != (
-            item.receipt.st_dev,
-            item.receipt.st_ino,
-            item.receipt.st_ctime_ns,
-        ):
-            raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
+        if item is not None:
+            lease = staging.attach(session, ctx.job_id, row.owner_user_id, item)
+        else:
+            if (
+                plan.client_output is None
+                or plan.client_output.sha256 != outcome.result.sha256
+            ):
+                raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
+            lease = staging.retained_output(
+                session, ctx.job_id, row.owner_user_id, outcome.result.sha256
+            )
         staging.retain_sources(
             session, user, plan.extras, lease.expires_at, active_job_id=ctx.job_id
         )
@@ -148,8 +157,43 @@ def _complete(
         row.expires_at = lease.expires_at
         row.stage = SliceStage.COMPLETED
         session.flush()
-        item.retained = True
+        if item is not None:
+            item.retained = True
         session.commit()
+
+
+def _verify_browser(
+    ctx: JobContext,
+    plan: SlicePlan,
+    source: Path,
+    extras: dict[str, Path],
+    directory: Path,
+) -> None:
+    receipt = plan.client_output
+    if receipt is None:
+        raise OperationError("slicing_browser_output", kind=ErrorKind.UNPROCESSABLE)
+    catalog = engines.catalog(plan.engine.id)
+    if catalog.identity != plan.engine or plan.profile not in catalog.profiles:
+        raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
+    model_height = provider.validate_plate(plan, source, extras, directory)
+    _progress(ctx, SliceStage.CHECKING)
+    with get_session_factory().scoped_session() as session:
+        row = _lock(session, ctx)
+        staging.retained_output(session, ctx.job_id, row.owner_user_id, receipt.sha256)
+        custody = staging_leases.open_job_input(session, ctx.job_id)
+    from . import browser_output
+
+    with custody as path:
+        outcome = browser_output.inspect(
+            path,
+            plan,
+            receipt.sha256,
+            cancelled=ctx.cancelled,
+            model_height_mm=model_height,
+        )
+        if ctx.cancelled():
+            raise OperationCancelled()
+        _complete(ctx, plan, outcome, None)
 
 
 def _run(ctx: JobContext) -> None:
@@ -159,9 +203,17 @@ def _run(ctx: JobContext) -> None:
     if inputs is None:
         return
     plan, handle, extras = inputs
+    if plan.engine.execution == "browser":
+        with workspace.prepare(
+            handle, output_bytes=MAX_PLATE_BYTES if plan.project else 0
+        ) as prepared:
+            _verify_browser(ctx, plan, prepared.source, extras, prepared.directory)
+        return
     with workspace.prepare(
         handle,
-        output_bytes=MAX_GCODE_BYTES + MAX_SETTINGS_BYTES,
+        output_bytes=MAX_GCODE_BYTES
+        + MAX_SETTINGS_BYTES
+        + (MAX_PLATE_BYTES if plan.project else 0),
         preview_bytes=MAX_GCODE_BYTES,
     ) as prepared:
         outcome = provider.slice_plate(

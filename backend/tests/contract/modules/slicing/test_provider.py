@@ -285,3 +285,210 @@ class TestSlicePlate:
             provider.slice_plate(*plate, cancelled=started, progress=lambda _: None)
 
         assert list(directory.iterdir()) == []
+
+
+@pytest.fixture
+def painted_plate(plate):
+    plan, source, extras, work = plate
+    data = plan.model_dump(mode="json")
+    data["engine"]["capabilities"] = ["multicolor", "color_paint"]
+    config = data["configuration"]
+    primary = {
+        "color": "#EE0000",
+        "profile_id": plan.profile.id,
+        "profile_sha256": plan.profile.sha256,
+    }
+    config["filaments"] = [
+        primary,
+        {**primary, "color": "#123456", "supply": {"filament_profile_id": 91}},
+    ]
+    config["objects"][0]["colors"] = [{"first": 1, "last": 2, "filament": 2}]
+    data["additional_materials"] = [
+        {
+            "feed": None,
+            "filament": {
+                "id": 91,
+                "name": "Private spool",
+                "material": "PLA",
+                "cost_per_kg": 21,
+            },
+        }
+    ]
+    return SlicePlan.model_validate(data), source, extras, work
+
+
+class TestAdvancedPlate:
+    def test_sends_only_slicer_data_to_the_adapter(self, runner, painted_plate):
+        config = runner("capture_request")
+        plan, *_ = painted_plate
+        provider.validate_plate(*painted_plate)
+        outcome = provider.slice_plate(
+            *painted_plate, cancelled=lambda: False, progress=lambda _: None
+        )
+
+        for action in ("validate", "slice"):
+            observed = json.loads((config.parent / f"{action}.json").read_bytes())[
+                "request"
+            ]
+            assert observed["filaments"] == [
+                slot.model_dump(exclude={"supply"})
+                for slot in plan.configuration.filaments
+            ]
+            assert observed["objects"][0]["colors"] == [
+                {"first": 1, "last": 2, "filament": 2}
+            ]
+            assert "supply" not in json.dumps(observed)
+            assert "Private spool" not in json.dumps(observed)
+        assert outcome.result.filament_grams == (4, 6)
+        assert outcome.result.cost.material is None
+        slots = outcome.effective_settings["filaments"]
+        assert isinstance(slots, list)
+        assert isinstance(slots[1], dict)
+        assert slots[1]["color"] == "#123456"
+
+    @pytest.mark.parametrize(
+        "fault",
+        [
+            "absent_weights",
+            "extra_weights",
+            "wrong_total",
+            "negative_weight",
+            "wrong_color",
+            "empty_palette",
+            "wrong_profile",
+        ],
+    )
+    def test_rejects_mismatched_color_output(self, runner, painted_plate, fault):
+        runner(fault)
+
+        with pytest.raises(OperationError, match="slicing_failed"):
+            provider.slice_plate(
+                *painted_plate, cancelled=lambda: False, progress=lambda _: None
+            )
+
+        assert not (painted_plate[-1] / "plate.gcode").exists()
+
+    def test_rejects_a_painted_face_outside_the_mesh(self, runner, project):
+        plan, model, extras, work = project
+        data = plan.model_dump(mode="json")
+        plate = data["configuration"]["other_plates"][0]
+        plate["settings"]["enable_support"] = True
+        plate["objects"][1]["supports"] = [{"first": 2, "last": 12, "mode": "enforce"}]
+
+        with pytest.raises(OperationError, match="slicing_invalid_plate"):
+            provider.validate_plate(SlicePlan.model_validate(data), model, extras, work)
+
+
+@pytest.fixture
+def selected(plate, tmp_path):
+    entries = []
+    for key in ("primary", "desk"):
+        home = tmp_path / key
+        home.mkdir()
+        runner = home / "runner executable"
+        runner.write_bytes(RUNNER.read_bytes())
+        runner.chmod(0o700)
+        config = home / "profile.json"
+        config.write_text(
+            json.dumps(json.loads(CONFIG.read_bytes()) | {"fault": "capture_request"})
+        )
+        entries.append(
+            {
+                "id": key,
+                "runner": str(runner),
+                "config": str(config),
+                "label": key.title(),
+                "execution": "server" if key == "primary" else "desktop",
+                "enabled": True,
+            }
+        )
+    registration = tmp_path / "registry.json"
+    registration.write_text(json.dumps({"providers": entries}))
+    _overlay.update(slicing_providers=str(registration))
+    plan, source, extras, work = plate
+    data = plan.model_dump(mode="json")
+    data["configuration"]["engine_id"] = "desk"
+    data["engine"] = provider.catalog("desk").identity.model_dump(mode="json")
+    return (SlicePlan.model_validate(data), source, extras, work), registration
+
+
+class TestRegisteredExecution:
+    def test_routes_to_the_admitted_provider(self, selected):
+        plate, path = selected
+        metadata = json.loads(path.read_bytes())
+        metadata["providers"].reverse()
+        metadata["providers"][1]["enabled"] = False
+        path.write_text(json.dumps(metadata))
+
+        provider.validate_plate(*plate)
+        outcome = provider.slice_plate(
+            *plate, cancelled=lambda: False, progress=lambda _: None
+        )
+
+        assert outcome.result.grams == 10
+        for action in ("validate", "slice"):
+            assert (path.parent / "desk" / f"{action}.json").exists()
+            assert not (path.parent / "primary" / f"{action}.json").exists()
+
+    @pytest.mark.parametrize(
+        "change",
+        ["config", "runner", "location", "mode", "disabled", "removed", "legacy"],
+    )
+    def test_rejects_replaced_provider(self, selected, change):
+        plate, path = selected
+        metadata = json.loads(path.read_bytes())
+        current = metadata["providers"][1]
+        if change in ("config", "runner"):
+            target = Path(current[change])
+            target.write_bytes(target.read_bytes() + b"\n")
+        elif change == "location":
+            current["config"] = metadata["providers"][0]["config"]
+        elif change == "mode":
+            current["execution"] = "container"
+        elif change == "disabled":
+            current["enabled"] = False
+        elif change == "removed":
+            metadata["providers"].pop()
+        else:
+            _overlay.update(
+                slicing_providers="",
+                slicing_config=str(CONFIG),
+                slicing_runner=str(RUNNER),
+            )
+        path.write_text(json.dumps(metadata))
+
+        with pytest.raises(OperationError, match="slicing_stale"):
+            provider.validate_plate(*plate)
+        with pytest.raises(OperationError, match="slicing_stale"):
+            provider.slice_plate(
+                *plate, cancelled=lambda: False, progress=lambda _: None
+            )
+
+        assert not list(path.parent.glob("*/validate.json"))
+        assert not list(path.parent.glob("*/slice.json"))
+        assert not (plate[-1] / "plate.gcode").exists()
+
+    def test_prevents_legacy_alias_takeover(self, plate, selected):
+        _, path = selected
+        metadata = json.loads(path.read_bytes())
+        metadata["providers"][0]["id"] = "orca"
+        path.write_text(json.dumps(metadata))
+
+        with pytest.raises(OperationError, match="slicing_stale"):
+            provider.slice_plate(
+                *plate, cancelled=lambda: False, progress=lambda _: None
+            )
+
+        assert not (path.parent / "primary/slice.json").exists()
+
+    def test_rechecks_identity_before_publication(self, selected):
+        plate, path = selected
+
+        def progress(stage):
+            if stage == SliceStage.CHECKING:
+                config = path.parent / "desk/profile.json"
+                config.write_bytes(config.read_bytes() + b"\n")
+
+        with pytest.raises(OperationError, match="slicing_stale"):
+            provider.slice_plate(*plate, cancelled=lambda: False, progress=progress)
+        assert not (plate[-1] / "plate.gcode").exists()

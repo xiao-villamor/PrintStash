@@ -1,13 +1,71 @@
 import type { PrinterExpenses } from "./production-costing";
 
+export type SliceCapability =
+  | "object_settings"
+  | "support_paint"
+  | "modifiers"
+  | "multicolor"
+  | "color_paint";
+
+export interface UnavailableSliceEngine {
+  id: string;
+  execution: "desktop" | "server" | "container" | "browser";
+  label: string;
+}
+
+export interface SlicingEngines {
+  enabled: boolean;
+  engines: SlicingEngine[];
+  unavailable?: UnavailableSliceEngine[];
+}
+
 export interface SlicingEngine {
+  execution?: UnavailableSliceEngine["execution"];
+  label?: string;
+  provider_sha256?: string;
+  capabilities?: SliceCapability[];
   id: string;
   name: string;
   version: string;
   binary_sha256: string;
 }
 
+type SurfacePattern = "monotonicline" | "monotonic" | "rectilinear" | "concentric";
+
+export interface ExpertSettings {
+  initial_layer_print_height?: number;
+  initial_layer_infill_speed?: number;
+  initial_layer_acceleration?: number;
+  close_fan_the_first_x_layers?: number;
+  fan_min_speed?: number;
+  fan_max_speed?: number;
+  overhang_fan_speed?: number;
+  top_shell_thickness?: number;
+  bottom_shell_thickness?: number;
+  top_surface_pattern?: SurfacePattern;
+  bottom_surface_pattern?: SurfacePattern;
+  top_surface_speed?: number;
+  default_acceleration?: number;
+  outer_wall_acceleration?: number;
+  inner_wall_acceleration?: number;
+  support_filament?: number;
+  support_interface_filament?: number;
+  support_on_build_plate_only?: boolean;
+  support_top_z_distance?: number;
+  support_bottom_z_distance?: number;
+  support_object_xy_distance?: number;
+  support_interface_top_layers?: number;
+  support_interface_bottom_layers?: number;
+  support_speed?: number;
+  support_interface_speed?: number;
+  ironing_type?: "no ironing" | "top" | "topmost" | "solid";
+  ironing_flow?: number;
+  ironing_spacing?: number;
+  ironing_speed?: number;
+}
+
 export interface SliceSettings {
+  expert?: ExpertSettings;
   layer_height: 0.12 | 0.16 | 0.2 | 0.24 | 0.28;
   seam_position: "aligned" | "nearest" | "random" | "back";
   wall_generator: "classic" | "arachne";
@@ -43,6 +101,10 @@ export interface BedExclusion {
 }
 
 export interface SliceProfile {
+  expert_defaults?: ExpertSettings;
+  initial_layer_height_range_mm?: [number, number];
+  max_acceleration_mm_s2?: number;
+  multicolor?: boolean;
   id: string;
   sha256: string;
   machine: string;
@@ -97,7 +159,62 @@ export interface StagedSource {
   sha256: string;
 }
 
-export interface Pose {
+export type SlotMaterial =
+  | { feed_id: string; spool_id: number | null }
+  | { filament_profile_id: number };
+
+export interface FilamentSlot {
+  supply?: SlotMaterial;
+  profile_id: string;
+  profile_sha256: string;
+  color: string;
+}
+
+export type SliceOverrides = Partial<
+  Pick<
+    SliceSettings,
+    | "wall_loops"
+    | "top_shell_layers"
+    | "bottom_shell_layers"
+    | "sparse_infill_density"
+    | "sparse_infill_pattern"
+    | "outer_wall_speed"
+    | "inner_wall_speed"
+  >
+>;
+
+export interface SupportRange {
+  first: number;
+  last: number;
+  mode: "enforce" | "block";
+}
+
+export interface ColorRange {
+  first: number;
+  last: number;
+  filament: number;
+}
+
+export interface SliceModifier {
+  kind: "modifier" | "negative" | "support_enforcer" | "support_blocker";
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  depth: number;
+  height: number;
+  overrides?: SliceOverrides;
+}
+
+export interface ObjectOptions {
+  filament?: number;
+  overrides?: SliceOverrides;
+  supports?: SupportRange[];
+  colors?: ColorRange[];
+  modifiers?: SliceModifier[];
+}
+
+export interface Pose extends ObjectOptions {
   x: number;
   y: number;
   rx: number;
@@ -123,6 +240,7 @@ export interface PlateLayout {
 }
 
 export interface SliceConfiguration extends SliceTarget {
+  filaments?: FilamentSlot[];
   plate_number: number;
   other_plates: PlateLayout[];
   spool_id: number | null;
@@ -133,7 +251,48 @@ export interface SliceConfiguration extends SliceTarget {
   objects: SliceObject[];
 }
 
+export interface ProjectSource {
+  format: "3mf" | "step";
+  manifest_sha256: string;
+  warnings?: string[];
+  parts: string[];
+  acknowledged: boolean;
+}
+
+export interface ImportedPart extends BuildVolume {
+  name: string;
+  sha256: string;
+  size_bytes: number;
+  triangles: number;
+}
+
+export interface ImportManifest {
+  format: ProjectSource["format"];
+  source_sha256: string;
+  units: string;
+  printer_model: string | null;
+  nozzle_mm: number | null;
+  process: string | null;
+  filaments: { slot: number; material: string | null; color: string | null; name: string | null }[];
+  parts: ImportedPart[];
+  settings: Partial<SliceSettings>;
+  plates: {
+    number: number;
+    name: string | null;
+    objects: SliceObject[];
+    settings: Partial<SliceSettings>;
+  }[];
+  warnings: string[];
+  requires_confirmation: boolean;
+}
+
+export interface ProjectDescription {
+  manifest: ImportManifest;
+  project: ProjectSource;
+}
+
 export interface SliceInput {
+  project?: ProjectSource;
   model_id: number;
   design_version_id: number;
   source_file_id: number;
@@ -143,6 +302,8 @@ export interface SliceInput {
 }
 
 export interface SlicePlan extends SliceInput {
+  client_output?: { sha256: string; warnings: string[] };
+  additional_materials?: { feed: SliceFeed | null; filament: SliceFilament | null }[];
   engine: SlicingEngine;
   profile: SliceProfile;
   currency: string;
@@ -179,6 +340,7 @@ export type SliceStage =
   | "saved";
 
 export interface SliceResult {
+  filament_grams?: number[];
   sha256: string;
   seconds: number;
   grams: number;
@@ -234,5 +396,6 @@ export interface SliceComparison {
   placement_changed: boolean;
   seconds_delta: number;
   grams_delta: number;
+  filament_grams_delta?: number[] | null;
   cost_delta: number | null;
 }

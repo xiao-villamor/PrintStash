@@ -17,7 +17,7 @@ function RevisionActions({ status }: { status: SliceStatus }) {
   const commands = useCommands(sliceFile, text, vi.fn<() => void>());
   return (
     <>
-      <Notices commands={commands} status={status} />
+      <Notices text={text} commands={commands} status={status} />
       <RevisionForm
         text={text}
         commands={commands}
@@ -30,6 +30,14 @@ function RevisionActions({ status }: { status: SliceStatus }) {
 
 describe("RevisionForm", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("translates known import notices among runner diagnostics", async () => {
+    const draft = aSlice();
+    draft.plan = { ...draft.plan, warnings: ["import_step", "import_step", "Overhang at 4 mm"] };
+    renderApp(<RevisionActions status={draft} />);
+    expect(await screen.findByText(/STEP solids/)).toBeVisible();
+    expect(screen.getByText("Overhang at 4 mm")).toBeVisible();
+  });
 
   it("explains insufficient storage on save", async () => {
     const user = userEvent.setup();

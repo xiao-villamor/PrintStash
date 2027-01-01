@@ -79,6 +79,29 @@ describe("SpoolCheck", () => {
 
   afterEach(() => vi.useRealTimers());
 
+  function dual() {
+    const first = { ...feed, id: "manual:ams:0:2", spool_id: 8 };
+    const plan = snapshot(first);
+    const slot = { profile_id: plan.profile.id, profile_sha256: plan.profile.sha256 };
+    plan.configuration.filaments = [
+      { ...slot, color: "#FFCC00" },
+      { ...slot, color: "#00CCFF", supply: { feed_id: feed.id, spool_id: feed.spool_id } },
+    ];
+    plan.additional_materials = [{ feed, filament: null }];
+    return { plan, catalog: loaded(first, feed), index: 1, grams: 8 };
+  }
+  it("tracks secondary feeds separately", () => {
+    open(dual(), stock);
+    expect(screen.getByRole("status")).toHaveTextContent("52.4g left · 8g needed");
+  });
+  it("ignores a replacement on a secondary feed", () => {
+    const props = dual();
+    props.catalog = loaded({ ...feed, spool_id: 9 });
+    const { read } = open(props, stock);
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it.each([{ source: "manual" }, { source: "bambu_ams" }])(
     "reads only the matching physical slot for $source",
     ({ source }) => {

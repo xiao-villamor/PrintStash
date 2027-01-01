@@ -1,11 +1,12 @@
 import { Layers } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { canSlice } from "@/features/slicing/entry";
 import { uiText } from "@/lib/locale";
 import type { FileRead } from "@/types";
 
 export function createSliceAction(enabled: boolean, open: (file: FileRead) => void) {
   return function sliceAction(file: FileRead, inFiles = false) {
-    if (!enabled || file.file_type !== "stl") return null;
+    if (!enabled || !canSlice(file)) return null;
     return (
       <Button
         size="sm"

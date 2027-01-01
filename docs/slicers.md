@@ -2,30 +2,33 @@
 
 ## Slice in PrintStash
 
-The Library works without a slicing engine. To enable **Slice**, an administrator
-[connects a local OrcaSlicer installation](../integrations/orca-engine/README.md).
-You can still use **Open in slicer** and upload from a desktop slicer.
+The Library works without a slicing engine. An administrator can
+[connect engines](#configure-slicing-engines) on the server, on a desktop or in
+the browser. You can still use **Open in slicer** and upload from a desktop
+slicer.
 
-1. Open a Model you can edit. In **Files**, choose **Slice** beside the STL you
-   want. Check the dimensions in millimetres. An STL does not declare its units.
-2. In **Prepare**, choose a saved printer or a printer profile. A saved printer
-   needs a matching model and nozzle. Choose the filament and process. If a
-   compatible spool is loaded, select it for the material estimate. **From a
-   revision** applies compatible settings from that Design Version.
-3. Position the object on the plate. In **Simple**, choose a print goal, check
-   the layer height, walls and infill, then choose the supports. **Advanced**
-   shows the detailed settings for the same plate. Switching views keeps your
-   edits. **Validate** checks the geometry, placement and profile without
-   starting a Job.
-   **Slice plate** includes validation. You can leave the page, reopen the Job
-   from **Slice history**, or cancel while it runs.
-4. In **Preview**, move through the layers and inspect supports and other
+1. Open a Model you can edit. In **Files**, choose **Slice** beside an STL,
+   [3MF project or STEP file](#open-a-project). Check the dimensions in
+   millimetres. An STL does not declare its units.
+2. In **Prepare**, select an engine and a saved printer or printer profile.
+   A saved printer needs a matching model and nozzle. Choose the filament and
+   process. Select a compatible loaded spool for the material estimate.
+   **From a revision** applies compatible settings from that Design Version.
+3. Position the object. In **Simple**, choose a print goal, check layer height,
+   walls and infill, then choose the supports. **Advanced** shows detailed
+   settings. **Expert** adds controls such as first layer height, cooling and
+   acceleration when the profile supports them. Switching views keeps your edits.
+4. **Validate** checks geometry, placement and profiles without starting a Job.
+   **Slice plate** includes validation. You can cancel while it runs.
+   After the server accepts a Job, you can leave the page and reopen it in
+   **Slice history**. Keep the tab open for browser slicing or **Slice all**.
+5. In **Preview**, move through the layers and inspect supports and other
    features. Check the settings used for this slice below the estimates.
    When the loaded spool has a recent inventory reading, compare the remaining
-   weight with the estimate. **Cost breakdown** separates the preset's material estimate from
-   your inventory price, electricity, machine costs and allowance for failures.
-   A missing rate can leave the total unknown.
-5. Choose **Save revision** to keep the G-code on the source
+   weight with the estimate. **Cost breakdown** separates the preset's material
+   estimate from inventory prices, electricity, machine costs and allowance
+   for failures. A missing rate can leave the total unknown.
+6. Choose **Save revision** to keep the G-code on the source
    [Design Version](design-versions.md#revisions-and-printing). The new Revision
    starts as **Needs test**. You decide whether to mark it known good or
    recommended. **Export G-code** saves a local copy. Neither action queues a
@@ -33,9 +36,8 @@ You can still use **Open in slicer** and upload from a desktop slicer.
 
 A print goal changes only the layer height, wall count and infill density.
 For example, **Strong** uses at least four walls and 25% infill. Available
-layer heights depend on the nozzle. The first layer uses the installed
-preset. Change any of these three settings to fine-tune your plate. **Custom**
-means that the current combination differs from all the listed goals.
+layer heights depend on the nozzle. **Custom** means the current combination
+differs from all the listed goals.
 
 If OrcaSlicer finds unsupported overhangs, you can reorient the part or
 enable supports beside the warning. Review the change and choose **Slice
@@ -50,6 +52,23 @@ changes to settings, layout, time, material and cost. An older result remains
 viewable when the installed engine or preset changes. Keep the matching engine
 and profile files if you want to repeat that configuration.
 
+### Open a project
+
+For 3MF, review the parts, dimensions, plates, filament assignments and warnings.
+**Open project** restores the placements, supported settings, paint and
+modifiers that PrintStash can read with the selected profile. Choose another
+profile if the project needs more features. **Open geometry only** uses the
+parts and plate layouts with the selected preset. Check the result before
+slicing. Unsupported project data stays in the original file. A G-code-only
+3MF has no model to prepare. Project scripts never run.
+
+STEP and STP files need the full image or the backend's `step` extra. PrintStash
+converts the solids to a mesh in millimetres for slicing. Check the dimensions
+and orientation before accepting. A saved Revision remains attached to the
+Design Version of the original STEP or 3MF file.
+
+### Edit the plate
+
 Drag a part to move it. Drag the background to rotate the view, drag with the
 right button to pan, and use the wheel to zoom. The origin of the position
 fields is the centre of the plate. The ruler is in millimetres. Stripes show
@@ -62,26 +81,35 @@ The three dimensions stay proportional. **Rotate** accepts angles in degrees
 and has a quarter-turn button for each axis. Hold Shift while dragging to
 snap to whole millimetres, 15° turns or 5% steps. Press Esc to cancel a drag.
 
+Right-click a part, or focus the plate and press Shift+F10, to open the
+selected object's actions. **Object tools** lets you change its walls, infill
+and speeds separately. **Paint** uses visible faces for supports and colors.
+Hold Shift to erase. **Modifiers** lets you size and position boxes for local
+settings, negative volume or support. The tools offered depend on the engine.
+
 Use **Duplicate** for copies of the source. **Add plate** starts another plate
 with one centred copy. For a variation, use **Plate options** and **Duplicate
-plate**. You can work on up to 16 plates. They share a printer, filament and
+plate**. You can work on up to 16 plates. They share a printer, filaments and
 process preset. Each plate keeps its own layout and print settings.
 The thumbnail beside each plate name shows where its parts sit.
 
 Select a copy or added part in **Objects on plate** and choose **Move to plate**.
-Keep at least one copy of the source on each plate. If the part would overlap
-another, PrintStash tries to arrange them together. Undoing a move restores
-both layouts. Undo newer edits on the other plate first.
+Each plate needs a part. On an STL project, keep a copy of the source on each
+plate. If the part would overlap another, PrintStash tries to arrange them
+together. Undoing a move restores both layouts. Undo newer edits on the other
+plate first.
 
-**Slice plate** processes the selected plate. Repeat for each plate you need. Opening
-a result restores the layouts and settings from that request. Each G-code
-preview and saved Revision belongs to one plate.
+**Slice plate** processes the selected plate. Use its arrow and choose
+**Slice all** to process every plate in sequence. **Cancel all** stops the
+active plate and the remaining sequence. A failed validation or slice also
+stops the sequence. Finished plates keep private previews. Use the plate tabs
+or **Slice history** to inspect each G-code. Each saved Revision belongs to
+one plate. Opening a result restores the layouts and settings from that request.
 
 **Add STL** stages additional local parts. A project containing staged files
-on any plate is available for private preview and export only. Keep the
-original 3MF for projects with multiple materials, modifiers, paint or other
-project data. Exporting an STL drops that information. See [supported
-combinations and limits](../integrations/orca-engine/README.md#limits-and-failure-handling).
+on any plate is available for private preview and export only. To save a
+Revision of a multi-part project, start from a 3MF containing the parts.
+See [supported combinations and limits](../integrations/orca-engine/README.md#limits-and-failure-handling).
 
 | In Prepare | Shortcut |
 | --- | --- |
@@ -93,6 +121,111 @@ combinations and limits](../integrations/orca-engine/README.md#limits-and-failur
 | Isometric, top, bottom, front, back, left, right | Ctrl+0 to Ctrl+6 |
 | Slice plate | Ctrl+R |
 | Export G-code after slicing | Ctrl+G |
+
+### Use more than one filament
+
+With a compatible X1 Carbon preset, use the palette beside **Filament** or
+the **Multimaterial** tab in **Advanced**. Add up to four slots of the same
+material and select an approved preset and color for each. The palette applies
+to every plate. You can choose a loaded spool or inventory profile per slot.
+A loaded spool can only be assigned once. Check the actual feed order before
+printing.
+
+Use **Object tools → Filaments** to assign a slot to the selected part. For
+painted areas, select **Paint → Color** and choose a slot. Under **Expert →
+Support**, you can choose separate slots for the support structure and the
+interface that touches the part. Turn on supports first. In **Preview**, switch
+between **Filaments** and **Features**. Click a legend entry to hide or show
+its paths. The estimate lists how much of each color the plate uses.
+
+### Reuse a process
+
+Choose **Presets** to save, rename, export or import a process. Saved presets
+belong to your account in this browser. Export the JSON to move one to another
+device. A PrintStash preset records changes relative to its exact installed
+base. If the base changed, choose a compatible profile and review your settings.
+
+For an OrcaSlicer process JSON, select its parent process and a compatible
+printer first. Review any omitted keys. Confirm the base explicitly when the
+file lacks a parent. Machine macros, post-processing scripts and executable
+options cannot be imported here. The operator installs machine and filament
+profiles with the [engine](../integrations/orca-engine/README.md#2-prepare-and-review-a-profile).
+
+### Configure slicing engines
+
+For one server, follow the [native or Docker setup](../integrations/orca-engine/README.md).
+For an installed slicer on another Linux machine, use the
+[desktop companion](../integrations/orca-companion/README.md). It can connect
+through a local Unix socket or an SSH tunnel. The desktop must stay connected
+while processing a request. PrintStash ships neither OrcaSlicer nor its presets.
+
+To offer several installations, set `VAULT_SLICING_PROVIDERS` to an absolute
+path such as `/etc/printstash/providers.json` in the API and worker processes.
+This file takes precedence over the single runner settings. For example, a
+server with one local installation and one desktop can use this file.
+
+```json
+{
+  "providers": [
+    {
+      "id": "workshop",
+      "label": "Workshop",
+      "execution": "server",
+      "runner": "/opt/printstash-orca/printstash-orca",
+      "config": "/etc/printstash-orca/config.json",
+      "enabled": true
+    },
+    {
+      "id": "desk",
+      "label": "Desktop",
+      "execution": "desktop",
+      "runner": "/opt/printstash-orca/printstash-orca-client",
+      "config": "/etc/printstash/desktop.json",
+      "enabled": true
+    }
+  ]
+}
+```
+
+Use at most four distinct IDs. The ID `browser` is reserved. Use
+`"execution": "container"` for a container client. Keep these files outside
+user-writable storage. Mount the registry, adapters and configuration read-only
+at the same paths in the API and workers. A Docker client also needs the
+socket mount described in the engine guide. Restart the affected processes
+after changing their environment.
+
+In **Settings → API & assistants → Slicing engines**, administrators can
+disable or enable provisioned engines for everyone. Only entries enabled by
+the operator appear there. API and workers must share `VAULT_DATA_ROOT`,
+which holds the installation's `.slicing-policy.json`. Each account can
+choose a default engine in its browser. A disconnected engine leaves the
+others usable. Saved previews remain available when an engine is disabled.
+
+### Slice in the browser
+
+The optional browser engine runs Muon3D 0.6.0-m1.9 in a dedicated Web Worker.
+Its embedded engine identifies itself as OrcaSlicer 2.5.0-dev. Expect different
+toolpaths and estimates from the server's 2.5.3 engine. It supports
+single-material slicing with the supplied X1 Carbon or M1 0.4 mm preset.
+
+Supply a trusted local copy of that runtime. In one directory place
+`manifest.json`, `engine-st.wasm`, `engine-st.mjs`,
+`host.0f3228fe296b95e5.js`, `host-chunk.2eb1edc7a29e6cf5.js` and at least one
+of `bbl-x1c-0.4.json` or `muon3d-m1-0.4.json`. Use regular files under an
+absolute directory path without symlinks. Check the
+[pinned SHA-256 values](../backend/app/modules/slicing/browser_runtime.py).
+Set `VAULT_SLICING_BROWSER_RUNTIME` to that directory in both the API and
+workers. The app serves the verified files from your installation to
+authenticated sessions. It never needs a public runtime URL.
+
+Use a current browser with WebAssembly and Web Crypto in a secure context
+(HTTPS or localhost). The worker has two minutes to finish. Cancelling during
+that step terminates the worker. After slicing, the tab sends the G-code
+(up to 64 MiB) to PrintStash for verification and private preview. The server
+checks the source, print volume, expected settings, commands, deposits and
+statistics. It cannot prove the browser generated the intended shape.
+Review the toolpath before saving or using the file. If the M1 profile
+reports invalid line spacing, try a layer height of 0.20 mm or less.
 
 ## Send G-code from your slicer
 

@@ -1,5 +1,6 @@
 import { autoOrient } from "./orientation";
-import type { Pose, SliceObject } from "@/types/slicing";
+import { changeOptions, transformPose, validOptions } from "./part-options";
+import type { FilamentSlot, ObjectOptions, Pose, SliceObject } from "@/types/slicing";
 import {
   arrange,
   inspectPlate,
@@ -19,17 +20,20 @@ export interface Plate {
 
 interface Checkpoint extends Plate {
   transfer?: symbol;
+  palette?: { before: FilamentSlot[] | undefined; after: FilamentSlot[] | undefined };
 }
 
 export interface PlateHistory {
   present: Plate;
   past: Checkpoint[];
   future: Checkpoint[];
-  issue: "arrangeFailed" | "tooMany" | "invalidPose" | "orientationFailed" | null;
+  issue: "paintLimit" | "arrangeFailed" | "tooMany" | "invalidPose" | "orientationFailed" | null;
 }
 
 export type EditPlate =
   | { kind: "select"; index: number }
+  | { kind: "object"; changes: ObjectOptions }
+  | { kind: "paintLimit" }
   | { kind: "pose"; pose: Pose; index?: number }
   | { kind: "remove" | "undo" | "redo" }
   | { kind: "duplicate" | "arrange" | "orient"; bed: PrintableBed }
@@ -40,7 +44,8 @@ export function plateHistory(items: Piece[]): PlateHistory {
     !items.length ||
     items.length > maxObjects ||
     triangleCount(items) > maxTriangles ||
-    !items.some((item) => !item.source.file)
+    !items.some((item) => !item.source.file) ||
+    !items.every((item) => validOptions(item.pose, item.source.positions.length / 9))
   )
     throw new RangeError("slicing_invalid_plate");
   return { present: { items, selected: 0 }, past: [], future: [], issue: null };
@@ -64,6 +69,17 @@ function commit({ present, past }: PlateHistory, items: Piece[], selected: numbe
   return { present: { items, selected }, past: history, future: [], issue: null };
 }
 
+export function recordPalette(
+  state: PlateHistory,
+  before: FilamentSlot[] | undefined,
+  after: FilamentSlot[] | undefined,
+): PlateHistory {
+  const { present } = state;
+  const next = commit(state, present.items, present.selected);
+  next.past[next.past.length - 1] = { ...present, palette: { before, after } };
+  return next;
+}
+
 export function editPlate(state: PlateHistory, edit: EditPlate): PlateHistory {
   const { present, past, future } = state;
   const { items } = present;
@@ -79,8 +95,12 @@ export function editPlate(state: PlateHistory, edit: EditPlate): PlateHistory {
       const undo = edit.kind === "undo";
       const target = undo ? past.at(-1) : future[0];
       if (!target) return state;
-      const { transfer, ...restored } = target;
-      const checkpoint = transfer ? { ...present, transfer } : present;
+      const { transfer, palette, ...restored } = target;
+      const checkpoint = transfer
+        ? { ...present, transfer }
+        : palette
+          ? { ...present, palette }
+          : present;
       return {
         present: restored,
         past: undo ? past.slice(0, -1) : [...past, checkpoint],
@@ -94,9 +114,21 @@ export function editPlate(state: PlateHistory, edit: EditPlate): PlateHistory {
         ? editPlate(state, { kind: "pose", pose })
         : { ...state, issue: "orientationFailed" };
     }
+    case "paintLimit":
+      return { ...state, issue: "paintLimit" };
+    case "object": {
+      const pose = changeOptions(current.pose, edit.changes);
+      if (!validOptions(pose, current.source.positions.length / 9))
+        return { ...state, issue: "paintLimit" };
+      return commit(
+        state,
+        items.map((item, i) => (i === selected ? { ...item, pose } : item)),
+        selected,
+      );
+    }
     case "pose": {
       if (!current) return state;
-      const { pose } = edit;
+      const pose = transformPose(current.pose, edit.pose);
       if (!validPose(pose)) return { ...state, issue: "invalidPose" };
       const { rx, ry, rz, x, y, scale } = current.pose;
       const moved = pose.rx === rx && pose.ry === ry && pose.rz === rz && pose.scale === scale;
@@ -135,8 +167,8 @@ export function editPlate(state: PlateHistory, edit: EditPlate): PlateHistory {
 }
 
 export function sliceObjects(items: Piece[], files: File[] = []) {
-  const objects = items.map(({ source: { file }, pose }): SliceObject => {
-    if (!file) return { ...pose, source: 0 };
+  const objects = items.map(({ source: { file, partIndex }, pose }): SliceObject => {
+    if (!file) return { ...pose, source: partIndex ?? 0 };
     const index = files.indexOf(file);
     return { ...pose, source: index < 0 ? files.push(file) : index + 1 };
   });

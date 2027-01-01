@@ -118,3 +118,74 @@ class TestCompare:
         result = comparison.compare(_snapshot(), _snapshot(source_id=4))
 
         assert result.source_changed
+
+    def test_compares_parts_of_an_imported_artifact(self):
+        def imported(source):
+            item = _snapshot()
+            data = item.plan.model_dump(mode="json")
+            data["extras"] = []
+            data["project"] = {
+                "format": "3mf",
+                "parts": ["a" * 64, "b" * 64],
+                "manifest_sha256": "e" * 64,
+                "acknowledged": True,
+            }
+            config = data["configuration"]
+            config["objects"] = [{**config["objects"][0], "source": source}]
+            config["other_plates"] = []
+            return item.model_copy(update={"plan": SlicePlan.model_validate(data)})
+
+        result = comparison.compare(imported(0), imported(1))
+        assert result.source_changed
+
+    def test_compares_the_approved_palette(self):
+        left = _snapshot()
+        data = left.plan.model_dump(mode="json")
+        data["configuration"]["filaments"] = [
+            {
+                "profile_id": left.plan.profile.id,
+                "profile_sha256": left.plan.profile.sha256,
+                "color": "#CC00AA",
+            }
+        ]
+        right = left.model_copy(update={"plan": SlicePlan.model_validate(data)})
+
+        result = comparison.compare(left, right)
+
+        assert result.profile_changed
+        assert not result.placement_changed
+        assert not result.source_changed
+
+    def test_compares_inherited_expert_options(self):
+        left = _snapshot()
+        data = left.plan.model_dump(mode="json")
+        data["configuration"]["settings"]["expert"] = {"overhang_fan_speed": 65}
+        right = left.model_copy(update={"plan": SlicePlan.model_validate(data)})
+
+        result = comparison.compare(left, right)
+
+        assert result.changed_settings == ("overhang_fan_speed",)
+
+    def test_compares_consumption_only_with_the_same_slots(self):
+        def painted(color, weights):
+            draft = _snapshot()
+            data = draft.model_dump(mode="json")
+            data["plan"]["configuration"]["filaments"] = [
+                {
+                    "profile_id": draft.plan.profile.id,
+                    "profile_sha256": draft.plan.profile.sha256,
+                    "color": item,
+                }
+                for item in ("#00CCAA", color)
+            ]
+            data["plan"]["additional_materials"] = [{"feed": None, "filament": None}]
+            data["result"].update(grams=sum(weights), filament_grams=weights)
+            return SliceStatus.model_validate(data)
+
+        first = painted("#0000EE", [1.4, 1.5])
+        second = painted("#0000EE", [1.5, 1.0])
+        replaced = painted("#AAAA00", [1.5, 1.0])
+
+        assert comparison.compare(first, second).filament_grams_delta == (0.1, -0.5)
+        assert comparison.compare(first, replaced).filament_grams_delta is None
+        assert comparison.compare(first, _snapshot()).filament_grams_delta is None

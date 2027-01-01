@@ -10,6 +10,8 @@ import {
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { TransformControls } from "three/addons/controls/TransformControls.js";
 import type { Pose } from "@/types/slicing";
+import { changedBox, readBox, positionBox, type BoxTarget } from "./modifier-boxes";
+import type { Motion, Stroke } from "./paint-stroke";
 import { placeOnFace } from "./orientation";
 import type { Piece } from "./placement";
 import type { EditPlate } from "./plate-state";
@@ -37,6 +39,7 @@ export function dragPosition(
 }
 
 interface Target {
+  box?: BoxTarget["box"];
   group: Group;
   piece: Piece;
 }
@@ -46,9 +49,10 @@ export interface PickedPart extends Target {
   normal: Vector3;
 }
 
-type Grab = { kind: "gizmo"; hit: Target } | { kind: "direct" | "face"; hit: PickedPart };
-
-type Motion = Pick<PointerEvent, "clientX" | "clientY" | "shiftKey">;
+type Grab =
+  | { kind: "gizmo"; hit: Target }
+  | { kind: "direct" | "face"; hit: PickedPart }
+  | { kind: "paint"; hit: Target; stroke: Stroke };
 
 type Drag = Grab & {
   start: PointerEvent;
@@ -64,6 +68,8 @@ interface Options {
   transform: TransformControls;
   active: () => Target | null;
   pick: (event: PointerEvent) => PickedPart | null;
+  paint?: (event: PointerEvent) => Stroke | null | undefined;
+  context?: (event: PointerEvent) => void;
   enabled: () => boolean;
   face: () => boolean;
   render: () => void;
@@ -134,7 +140,7 @@ function gizmoInput({ transform, canvas, camera, active }: Options) {
     snap(event.shiftKey);
     aim(event);
     transform.pointerMove(null);
-    return readGizmo(hit, transform);
+    return hit.box ? readBox({ ...hit, box: hit.box }, transform.mode) : readGizmo(hit, transform);
   }
   function end() {
     transform.pointerUp(null);
@@ -144,7 +150,9 @@ function gizmoInput({ transform, canvas, camera, active }: Options) {
 }
 
 function commit({ kind, hit, pose, start }: Drag, event: PointerEvent, edit: Options["edit"]) {
-  if (kind === "face") {
+  if (hit.box) {
+    if (pose) edit({ kind: "object", changes: { modifiers: pose.modifiers } });
+  } else if (kind === "face") {
     if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 4)
       edit({ kind: "pose", index: hit.index, pose: placeOnFace(hit.piece, hit.normal) });
   } else if (kind === "direct") {
@@ -152,28 +160,81 @@ function commit({ kind, hit, pose, start }: Drag, event: PointerEvent, edit: Opt
   } else if (pose) edit({ kind: "pose", pose });
 }
 
+function directPose(
+  hit: Target,
+  camera: OrthographicCamera,
+  height: number,
+  pending: Motion,
+  start: Motion,
+) {
+  const { piece, group, box } = hit;
+  const initial = box ? { ...piece.pose, x: box.value.x, y: box.value.y } : piece.pose;
+  const pose = dragPosition(
+    camera,
+    height,
+    initial,
+    pending.clientX - start.clientX,
+    pending.clientY - start.clientY,
+    pending.shiftKey,
+  );
+  group.position.x = pose.x;
+  group.position.y = pose.y;
+  return box ? changedBox({ ...hit, box }, { x: pose.x, y: pose.y }) : pose;
+}
+
+function restoreTarget({ box, group, piece }: Target) {
+  if (box) positionBox({ box, group, piece });
+  else {
+    group.position.set(piece.pose.x, piece.pose.y, piece.height / 2);
+    group.quaternion.identity();
+    group.scale.setScalar(1);
+  }
+}
+
+function secondaryRelease({ context, enabled }: Options) {
+  let pressed: PointerEvent | null = null;
+  function cancel() {
+    pressed = null;
+  }
+  function start(event: PointerEvent) {
+    pressed =
+      context && !owner && event.isPrimary && event.button === 2 && event.buttons === 2 && enabled()
+        ? event
+        : null;
+  }
+  function track(event: PointerEvent) {
+    if (!pressed) return;
+    if (
+      pressed.pointerId !== event.pointerId ||
+      Math.hypot(event.clientX - pressed.clientX, event.clientY - pressed.clientY) >= 4
+    )
+      return cancel();
+    if (event.type === "pointermove" && event.buttons === 2) return;
+    const point = pressed;
+    cancel();
+    if (event.type === "pointerup" && event.button === 2 && !owner && enabled()) context?.(point);
+  }
+  return { start, track, cancel };
+}
+
 export function plateGestures(options: Options) {
   const { canvas, camera, controls, transform, pick, enabled, face, render, edit, report } =
     options;
   const gizmo = gizmoInput(options);
+  const menu = secondaryRelease(options);
   let drag: Drag | null = null;
   const listeners = new AbortController();
   const { signal } = listeners;
 
   function cancel() {
+    menu.cancel();
     if (!drag) return;
-    const {
-      hit: { group, piece },
-      start,
-      kind,
-      pose,
-    } = drag;
+    const { hit, start, kind, pose } = drag;
+    if (drag.kind === "paint") drag.stroke.cancel();
     drag = null;
     owner = null;
     if (kind === "gizmo") gizmo.end();
-    group.position.set(piece.pose.x, piece.pose.y, piece.height / 2);
-    group.quaternion.identity();
-    group.scale.setScalar(1);
+    restoreTarget(hit);
     controls.enabled = true;
     if (canvas.hasPointerCapture(start.pointerId)) canvas.releasePointerCapture(start.pointerId);
     if (pose) report(null);
@@ -181,6 +242,7 @@ export function plateGestures(options: Options) {
   }
 
   function start(event: PointerEvent) {
+    menu.start(event);
     if (
       owner ||
       !enabled() ||
@@ -197,9 +259,21 @@ export function plateGestures(options: Options) {
       transform.pointerDown(null);
       drag = { ...initial, kind: "gizmo", hit: target };
     } else {
-      const hit = pick(event);
-      if (!hit || hit.normal.lengthSq() === 0) return;
-      drag = { ...initial, kind: face() ? "face" : "direct", hit };
+      const stroke = options.paint?.(event);
+      if (stroke === null) return;
+      if (stroke) {
+        const hit = options.active();
+        if (!hit) {
+          stroke.cancel();
+          return;
+        }
+        drag = { ...initial, kind: "paint", hit, stroke };
+        render();
+      } else {
+        const hit = pick(event);
+        if (!hit || hit.normal.lengthSq() === 0) return;
+        drag = { ...initial, kind: face() ? "face" : "direct", hit };
+      }
     }
     owner = canvas;
     controls.enabled = false;
@@ -213,6 +287,7 @@ export function plateGestures(options: Options) {
   }
   function move(event: PointerEvent) {
     if (!drag) {
+      menu.track(event);
       if (!event.buttons && event.isPrimary && event.pointerType !== "touch") gizmo.hover(event);
       return;
     }
@@ -230,34 +305,30 @@ export function plateGestures(options: Options) {
     const { pending, start, hit } = drag;
     drag.pending = null;
     drag.previous = pending;
+    if (drag.kind === "paint") return drag.stroke.move(pending);
     if (drag.kind === "gizmo") drag.pose = gizmo.move(pending, hit);
-    else {
-      drag.pose = dragPosition(
-        camera,
-        canvas.clientHeight,
-        hit.piece.pose,
-        pending.clientX - start.clientX,
-        pending.clientY - start.clientY,
-        pending.shiftKey,
-      );
-      hit.group.position.set(drag.pose.x, drag.pose.y, hit.piece.height / 2);
-    }
+    else drag.pose = directPose(hit, camera, canvas.clientHeight, pending, start);
     if (live) report(drag.pose);
   }
   function finish(event: PointerEvent) {
-    if (!drag || drag.start.pointerId !== event.pointerId) return;
+    if (!drag) return menu.track(event);
+    if (drag.start.pointerId !== event.pointerId) return;
     flush(false);
     const finished = drag;
+    const painted = finished.kind === "paint" && enabled() ? finished.stroke.finish() : null;
     cancel();
-    if (enabled()) commit(finished, event, edit);
+    if (!enabled()) return;
+    if (painted) edit(painted);
+    else if (finished.kind !== "paint") commit(finished, event, edit);
   }
   function interrupted(event: PointerEvent) {
+    menu.cancel();
     if (drag?.start.pointerId !== event.pointerId) return;
     event.stopImmediatePropagation();
     cancel();
   }
   function shift(event: KeyboardEvent) {
-    if (!drag || event.key !== "Shift") return;
+    if (!drag || drag.kind === "paint" || event.key !== "Shift") return;
     const last = drag.pending ?? drag.previous;
     const shiftKey = event.type === "keydown";
     if (!last || last.shiftKey === shiftKey) return;
@@ -265,6 +336,7 @@ export function plateGestures(options: Options) {
     render();
   }
   function keyboard(event: KeyboardEvent) {
+    if (event.key === "Escape") menu.cancel();
     if (!drag || ["Control", "Meta", "Alt"].includes(event.key)) return;
     if (event.key === "Shift") return shift(event);
     event.preventDefault();

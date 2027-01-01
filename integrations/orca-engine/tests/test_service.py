@@ -81,6 +81,19 @@ class TestService:
         assert list(spool.iterdir()) == []
         assert request_file.read_bytes() == identity
 
+    def test_validates_large_plate_over_socket(self, bridge, request_file, spool):
+        request = json.loads(request_file.read_bytes())
+        request["settings"]["expert"] = {"initial_layer_print_height": 0.24}
+        request["objects"][0]["overrides"] = {"wall_loops": 4}
+        data = json.dumps(request).encode().ljust(1024**2)
+        request_file.write_bytes(data)
+
+        result = bridge("validate")
+
+        assert result == (0, {"valid": True})
+        assert list(spool.iterdir()) == []
+        assert request_file.read_bytes() == data
+
     def test_multipart_plate(self, bridge, request_file):
         request = json.loads(request_file.read_bytes())
         pose = request["objects"][0]
@@ -134,7 +147,7 @@ class TestService:
             b"FOO1C",
             b"PSO1B",
             b"PSO1F",
-            b"PSO1S" + struct.pack("!I", 65537),
+            b"PSO1S" + struct.pack("!I", 1024**2 + 1),
             b"PSO1V"
             + struct.pack("!I", 2)
             + b"{}"

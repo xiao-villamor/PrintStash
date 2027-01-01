@@ -150,7 +150,7 @@ def history(
     )
     revision = aliased(File)
     query = (
-        select(SliceRequest, File.sha256, revision.sha256)
+        select(SliceRequest, File.sha256, File.file_type, revision.sha256)
         .options(defer_snapshot())
         .join(File, col(File.id) == col(SliceRequest.source_file_id))
         .join(
@@ -161,7 +161,7 @@ def history(
             *scope,
             File.model_id == model_id,
             col(File.design_version_id) == col(SliceRequest.design_version_id),
-            File.file_type == FileType.STL,
+            col(File.file_type).in_(access.SLICING_FORMATS),
             col(File.purge_token).is_(None),
             live(File),
             col(DesignVersion.archived_at).is_(None),
@@ -194,13 +194,13 @@ def history(
     rows = session.exec(query).all()
     next_cursor = rows[limit - 1][0].id if len(rows) > limit else None
     candidates = [
-        (summary(row), plan_of(row), source_sha, revision_sha)
-        for row, source_sha, revision_sha in rows[:limit]
+        (summary(row), plan_of(row), source_sha, source_type, revision_sha)
+        for row, source_sha, source_type, revision_sha in rows[:limit]
     ]
     printers = (
         printer_rbac.accessible_printer_ids(session, user)
         if any(
-            plan.configuration.printer_id is not None for _, plan, _, _ in candidates
+            plan.configuration.printer_id is not None for _, plan, _, _, _ in candidates
         )
         else set()
     )
@@ -212,8 +212,10 @@ def history(
             plate_number=plan.configuration.plate_number,
             plate_count=1 + len(plan.configuration.other_plates),
         )
-        for item, plan, source_sha, revision_sha in candidates
+        for item, plan, source_sha, source_type, revision_sha in candidates
         if plan.source_sha256 == source_sha
+        and source_type
+        == (FileType(plan.project.format) if plan.project else FileType.STL)
         and _revision_matches(item, revision_sha)
         and (
             plan.configuration.printer_id is None

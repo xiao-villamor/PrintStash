@@ -8,8 +8,15 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 
+from .expert import SUPPORT_SELECTORS, apply_expert, describe_expert
 from .files import MIB, json_object, read_regular
 from .settings import LAYER_HEIGHTS_MM, apply_settings, read_settings
+
+_CHANGE_TEMPLATES = {
+    "0.4": "4cc612835c7552556046918838b9db993ddbbe0090cbb6057f8bfb3ababce689",
+    "0.6": "8850b7fa833dfe338d0df762503bdd856becb10a75c9c15463e4344339b54144",
+}
+NOZZLE_MM3 = 107
 
 
 class Kind(StrEnum):
@@ -306,7 +313,9 @@ def _layer_heights(machine: dict, process: dict) -> list[float]:
     return heights
 
 
-def _validate_pairing(machine: dict, process: dict, filament: dict) -> None:
+def _validate_pairing(
+    machine: dict, process: dict, filament: dict, *, slots: int = 1
+) -> None:
     for preset in (process, filament):
         compatible = preset.get("compatible_printers")
         if not isinstance(compatible, list) or machine["name"] not in compatible:
@@ -335,14 +344,14 @@ def _validate_pairing(machine: dict, process: dict, filament: dict) -> None:
     ):
         raise ValueError("Expected a single PLA or PETG filament with 1.75 mm diameter")
     for key in (
-        "support_filament",
-        "support_interface_filament",
+        *SUPPORT_SELECTORS,
         "sparse_infill_filament",
         "wall_filament",
         "solid_infill_filament",
         "wipe_tower_filament",
     ):
-        if key in process and process[key] not in ("0", "1"):
+        allowed = range(slots + 1) if key in SUPPORT_SELECTORS else range(2)
+        if key in process and process[key] not in tuple(map(str, allowed)):
             raise ValueError("The process requires another filament slot")
     low = _one_number(filament, "nozzle_temperature_range_low")
     high = _one_number(filament, "nozzle_temperature_range_high")
@@ -373,9 +382,12 @@ class Profile:
     bed: Bed
     parents: dict[str, list[str]]
     sha256: str
+    expert_keys: frozenset[str] = frozenset()
 
     def describe(self, profile_id: str) -> dict:
+        multicolor = supports_multicolor(self)
         return {
+            **({"multicolor": True} if multicolor else {}),
             "id": profile_id,
             "sha256": self.sha256,
             "machine": self.machine["name"],
@@ -392,12 +404,63 @@ class Profile:
             "bed": self.bed.describe(),
             "skirt_distance_mm": float(self.process["skirt_distance"]),
             "defaults": read_settings(self.process),
+            **describe_expert(
+                self.machine, self.process, self.filament, multicolor=multicolor
+            ),
         }
 
-    def apply(self, settings: dict) -> "Profile":
-        process = apply_settings(self.process, settings)
-        _validate_pairing(self.machine, process, self.filament)
-        return replace(self, process=process)
+    def apply(self, settings: dict, *, slots: int = 1) -> "Profile":
+        if type(slots) is not int or not 1 <= slots <= 4:
+            raise ValueError("Invalid number of approved filament slots")
+        if not isinstance(settings, dict) or not all(
+            isinstance(k, str) for k in settings
+        ):
+            raise ValueError("Expected print settings")
+        edits = settings.copy()
+        expert = edits.pop("expert", {})
+        process = apply_settings(self.process, edits)
+        support_slots = slots if supports_multicolor(self) else 0
+        process, filament = apply_expert(
+            self.machine, process, self.filament, expert, support_slots=support_slots
+        )
+        _validate_pairing(self.machine, process, filament, slots=slots)
+        return replace(
+            self,
+            process=process,
+            filament=filament,
+            expert_keys=self.expert_keys.union(expert),
+        )
+
+
+def supports_multicolor(profile: Profile) -> bool:
+    machine = profile.machine
+    template = machine.get("change_filament_gcode")
+    material = profile.filament["filament_type"][0]
+    temperature, high, rate = (
+        ("220", "240", "21") if material == "PLA" else ("255", "270", "15")
+    )
+    speeds = profile.filament.get("filament_max_volumetric_speed")
+    return (
+        machine["printer_model"] == "Bambu Lab X1 Carbon"
+        and machine["gcode_flavor"] == "marlin"
+        and machine.get("single_extruder_multi_material") == "1"
+        and profile.bed.bounds == Rectangle(0, 0, 256, 256)
+        and profile.bed.tool_offset == (0, 2)
+        and profile.bed.height == 250
+        and profile.filament["nozzle_temperature"][0] == temperature
+        and profile.filament["nozzle_temperature_range_high"] == [high]
+        and isinstance(speeds, list)
+        and len(speeds) > 0
+        and speeds[0] == rate
+        and machine.get("nozzle_volume") == [str(NOZZLE_MM3)] * 2
+        and machine.get("retract_length_toolchange") == ["2", "2"]
+        and isinstance(template, str)
+        and hashlib.sha256(template.encode()).hexdigest()
+        == _CHANGE_TEMPLATES.get(machine["printer_variant"])
+        and profile.filament.get("filament_long_retractions_when_cut") == ["1", "1"]
+        and profile.filament.get("filament_retraction_distances_when_cut")
+        == ["18", "18"]
+    )
 
 
 def load_profile(directory: Path) -> Profile:

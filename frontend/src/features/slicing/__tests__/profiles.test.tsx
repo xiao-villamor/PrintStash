@@ -9,15 +9,23 @@ import { offline } from "../materials";
 import english from "../messages/en.json";
 import { Profiles } from "../profiles";
 
-function ProfilePicker() {
+function ProfilePicker({ sameLabel = false }: { sameLabel?: boolean }) {
+  const engines = sameLabel
+    ? ["one", "two"].map((id) => ({
+        ...sliceEngine,
+        id,
+        label: "Desk",
+        execution: "desktop" as const,
+      }))
+    : [sliceEngine];
   const [profile, setProfile] = useState(sliceProfile);
   const textured = { ...sliceProfile, id: "x1c-textured", sha256: "f".repeat(64) };
   return (
     <Profiles
       text={(key, values) => formatMessage("en", english[key], values)}
       catalog={{ ...sliceCatalog, profiles: [...sliceCatalog.profiles, textured] }}
-      engines={[sliceEngine]}
-      engine={sliceEngine}
+      engines={engines}
+      engine={engines[0]}
       profile={profile}
       target={offline}
       spoolId={null}
@@ -31,6 +39,12 @@ function ProfilePicker() {
 }
 
 describe("Profiles", () => {
+  it("distinguishes providers sharing a visible label", () => {
+    render(<ProfilePicker sameLabel />);
+    const picker = screen.getByRole("combobox", { name: "Engine" });
+    expect(within(picker).getByRole("option", { name: /Desk \(one\)/ })).toHaveValue("one");
+    expect(within(picker).getByRole("option", { name: /Desk \(two\)/ })).toHaveValue("two");
+  });
   it("disambiguates equivalent process labels by profile ID", async () => {
     const user = userEvent.setup();
     render(<ProfilePicker />);

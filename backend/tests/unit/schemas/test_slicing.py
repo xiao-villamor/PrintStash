@@ -1,5 +1,7 @@
 """Only supported, bounded plate inputs may cross the process boundary."""
 
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -269,3 +271,365 @@ class TestSliceInput:
 
         with pytest.raises(ValidationError):
             type(item).model_validate({**item.model_dump(), "configuration": draft})
+
+
+def _palette():
+    return [
+        {"profile_id": PROFILE.id, "profile_sha256": PROFILE.sha256, "color": color}
+        for color in ("#2277BA", "#F65107", "#48BB78", "#123456")
+    ]
+
+
+_BOX = {
+    "kind": "modifier",
+    "x": -2,
+    "y": 2,
+    "z": 10,
+    "height": 20,
+    "width": 15,
+    "depth": 10,
+    "overrides": {"sparse_infill_density": 45},
+}
+
+
+class TestObjectOptions:
+    def test_roundtrips_painted_layout(self):
+        project = _project()
+        config = project["configuration"]
+        config["filaments"] = _palette()
+        config["settings"]["enable_support"] = True
+        config["objects"][0].update(
+            filament=2,
+            overrides={"wall_loops": 6, "sparse_infill_pattern": "gyroid"},
+            colors=[{"first": 0, "last": 0, "filament": 4}],
+            supports=[{"first": 1, "last": 2, "mode": "enforce"}],
+            modifiers=[_BOX],
+        )
+
+        request = SliceInput.model_validate_json(json.dumps(project))
+
+        assert request.model_dump(mode="json") == project
+
+    def test_excludes_optional_defaults_from_legacy_plates(self):
+        request = slice_input(1, 2, 3, "a" * 64).model_dump(mode="json")
+
+        assert "project" not in request
+        assert "filaments" not in request["configuration"]
+        assert set(request["configuration"]["objects"][0]) == {
+            "x",
+            "y",
+            "rx",
+            "ry",
+            "rz",
+            "scale",
+            "source",
+        }
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"overrides": {"post_process": "run"}},
+            {"overrides": {"wall_loops": True}},
+            {"overrides": {"sparse_infill_density": 81}},
+            {"overrides": {"layer_height": 0.16}},
+            {"overrides": {"inner_wall_speed": None}},
+            {"overrides": {}},
+            {"colors": [{"first": 11, "last": 2, "filament": 1}]},
+            {"colors": [{"first": 0, "last": 1, "filament": 5}]},
+            {"colors": [{"first": 0, "last": 1, "filament": 1}] * 2},
+            {"supports": [{"first": -1, "last": 0, "mode": "block"}]},
+            {"supports": [{"first": 1, "last": 2_000_000, "mode": "block"}]},
+            {"supports": [{"first": 1, "last": 1, "mode": "erase"}]},
+            {
+                "supports": [
+                    {"first": 10, "last": 12, "mode": "block"},
+                    {"first": 0, "last": 0, "mode": "enforce"},
+                ]
+            },
+            {"supports": [{"first": 0, "last": 0, "mode": "block"}] * 4097},
+            {"modifiers": [_BOX] * 9},
+            {"modifiers": [{**_BOX, "z": 9.99}]},
+            {"modifiers": [{**_BOX, "width": 0}]},
+            {"modifiers": [{**_BOX, "kind": "support_blocker"}]},
+            {"modifiers": [{k: v for k, v in _BOX.items() if k != "overrides"}]},
+            {"filament": False},
+            {"filament": 0},
+        ],
+        ids=[
+            "script",
+            "boolean",
+            "density",
+            "height",
+            "unset",
+            "empty",
+            "reversed",
+            "slot",
+            "overlap",
+            "negative",
+            "triangle",
+            "mode",
+            "sort",
+            "ranges",
+            "boxes",
+            "below",
+            "flat",
+            "wrong-kind",
+            "modifier",
+            "bool",
+            "zero",
+        ],
+    )
+    def test_rejects_malformed_object_edit(self, change):
+        pose = _project()["configuration"]["objects"][0]
+
+        with pytest.raises(ValidationError):
+            PlateObject.model_validate({**pose, **change})
+
+    @pytest.mark.parametrize(
+        "alteration",
+        [
+            {"profile_sha256": "e" * 64},
+            {"color": "#aabbcc"},
+            {"color": "#FFEE0000"},
+            {"profile_id": ""},
+            {"profile_id": "different"},
+            {"script": "run"},
+            None,
+        ],
+        ids=["sha", "case", "alpha", "empty", "profile", "script", "five"],
+    )
+    def test_requires_valid_palette(self, alteration):
+        project = _project()
+        palette = _palette()
+        if alteration is not None:
+            palette[0].update(alteration)
+        else:
+            palette.append(palette[0])
+        project["configuration"]["filaments"] = palette
+
+        with pytest.raises(ValidationError):
+            SliceInput.model_validate(project)
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"filament": 2},
+            {"colors": [{"first": 0, "last": 1, "filament": 2}]},
+            {"supports": [{"first": 0, "last": 1, "mode": "enforce"}]},
+            {
+                "modifiers": [
+                    {
+                        "kind": "support_blocker",
+                        **{
+                            k: v
+                            for k, v in _BOX.items()
+                            if k not in ("kind", "overrides")
+                        },
+                    }
+                ]
+            },
+        ],
+        ids=["unknown", "paint", "support", "support-box"],
+    )
+    def test_checks_inactive_plate_assignments(self, change):
+        project = _project()
+        second = project["configuration"]["other_plates"][0]
+        second["settings"]["enable_support"] = False
+        second["objects"][0].update(change)
+
+        with pytest.raises(ValidationError):
+            SliceInput.model_validate(project)
+
+    def test_bounds_combined_paint_payload(self):
+        project = _project()
+        config = project["configuration"]
+        ranges = [{"first": i, "last": i, "filament": 1} for i in range(4096)]
+        first = config["other_plates"][0]
+        first["objects"] = [{**first["objects"][0], "colors": ranges}] * 2
+        config["other_plates"] = [{**first, "number": i} for i in range(3, 17)]
+
+        with pytest.raises(ValidationError, match="paint budget"):
+            SliceInput.model_validate(project)
+
+
+def _imported():
+    return {
+        "format": "3mf",
+        "manifest_sha256": "a" * 64,
+        "parts": ["b" * 64, "c" * 64],
+        "acknowledged": True,
+    }
+
+
+class TestImportedSource:
+    def test_accepts_separate_parts_on_different_plates(self):
+        project = {**_project(active=(1,)), "project": _imported()}
+
+        assert SliceInput.model_validate(project).model_dump(mode="json") == project
+
+    @pytest.mark.parametrize(
+        "issue", ["extras", "fingerprint", "empty", "excess", "unknown", "ack"]
+    )
+    def test_rejects_unbound_project_parts(self, issue):
+        project = _project(
+            active=(2,) if issue == "unknown" else (0,), extras=int(issue == "extras")
+        )
+        project["project"] = {
+            **_imported(),
+            **{
+                "extras": {},
+                "fingerprint": {"manifest_sha256": "hello"},
+                "empty": {"parts": []},
+                "excess": {"parts": ["f" * 64] * 17},
+                "unknown": {},
+                "ack": {"acknowledged": "yes"},
+            }[issue],
+        }
+
+        with pytest.raises(ValidationError):
+            SliceInput.model_validate(project)
+
+    def test_rejects_unknown_file_formats(self):
+        project = {**_project(), "project": {**_imported(), "format": "gcode"}}
+
+        with pytest.raises(ValidationError):
+            SliceInput.model_validate(project)
+
+
+class TestSlotSupply:
+    @pytest.mark.parametrize(
+        ("index", "printer", "supply"),
+        [
+            (0, 3, {"filament_profile_id": 1}),
+            (1, 3, {"feed_id": "manual:A1", "spool_id": 5}),
+            (1, 3, {"feed_id": "manual:A2", "spool_id": 7}),
+            (1, 3, {"feed_id": "manual:A2", "filament_profile_id": 4}),
+            (1, None, {"feed_id": "manual:A2", "spool_id": 4}),
+        ],
+        ids=["duplicate-primary", "same-feed", "same-spool", "ambiguous", "no-printer"],
+    )
+    def test_rejects_ambiguous_supply(self, index, printer, supply):
+        project = _project()
+        config = project["configuration"]
+        config["filaments"] = _palette()
+        config["filaments"][index]["supply"] = supply
+        if printer:
+            config.update(printer_id=printer, feed_id="manual:A1", spool_id=7)
+
+        with pytest.raises(ValidationError):
+            SliceInput.model_validate(project)
+
+
+class TestExpert:
+    def test_records_separate_support_materials(self):
+        item = _project()
+        config = item["configuration"]
+        config["filaments"] = _palette()[:2]
+        edits = {"support_filament": 1, "support_interface_filament": 2}
+        config["settings"].update(enable_support=True, expert=edits)
+        checked = SliceInput.model_validate(item)
+        assert checked.configuration.settings.expert == edits
+
+    @pytest.mark.parametrize(
+        ("enabled", "choice"),
+        [(False, 1), (True, 2), (True, 1.5), (True, -1), (True, True), (True, 5)],
+    )
+    def test_requires_assigned_support_materials_on_each_plate(self, enabled, choice):
+        item = _project()
+        config = item["configuration"]
+        config["other_plates"][0]["settings"].update(
+            enable_support=enabled, expert={"support_interface_filament": choice}
+        )
+        with pytest.raises(ValidationError):
+            SliceInput.model_validate(item)
+
+    def test_keeps_automatic_support_materials_without_a_palette(self):
+        item = _project()
+        config = item["configuration"]
+        config["settings"].update(enable_support=False, expert={"support_filament": 0})
+        assert SliceInput.model_validate(item).configuration.settings.expert == {
+            "support_filament": 0
+        }
+
+    def test_accepts_a_sparse_expert_override(self):
+        settings = PROFILE.defaults.model_dump(mode="json")
+        edits = {
+            "initial_layer_print_height": 0.21,
+            "top_surface_pattern": "monotonic",
+            "overhang_fan_speed": 72,
+            "inner_wall_acceleration": 0,
+            "support_on_build_plate_only": False,
+        }
+
+        saved = SliceSettings.model_validate({**settings, "expert": edits})
+
+        assert saved.model_dump(mode="json") == {**settings, "expert": edits}
+        assert "expert" not in settings
+
+    @pytest.mark.parametrize(
+        "edits",
+        [
+            {"post_process": "run"},
+            {"machine_start_gcode": "G1"},
+            {"inner_wall_acceleration": 42},
+            {"outer_wall_acceleration": 0},
+            {"initial_layer_acceleration": 21000},
+            {"ironing_flow": True},
+            {"ironing_spacing": 0.001},
+            {"top_surface_speed": 401},
+            {"support_interface_top_layers": 11},
+            {"ironing_type": "unknown"},
+            {"bottom_surface_pattern": "unsafe"},
+            {"fan_min_speed": 80, "fan_max_speed": 40},
+            {"close_fan_the_first_x_layers": 51},
+            {"support_top_z_distance": float("inf")},
+            {"initial_layer_print_height": 0.181},
+            {"support_on_build_plate_only": 1},
+            {"support_speed": "120"},
+        ],
+        ids=[
+            "script",
+            "gcode",
+            "accel",
+            "zero",
+            "max",
+            "bool",
+            "spacing",
+            "speed",
+            "layers",
+            "ironing",
+            "surface",
+            "fan-order",
+            "cooling",
+            "finite",
+            "precision",
+            "flag",
+            "coercion",
+        ],
+    )
+    def test_blocks_unsafe_expert_values(self, edits):
+        with pytest.raises(ValidationError):
+            SliceSettings.model_validate(
+                {**PROFILE.defaults.model_dump(), "expert": edits}
+            )
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"initial_layer_height_range_mm": [0.24, 0.12]},
+            {"max_acceleration_mm_s2": 0},
+            {
+                "expert_defaults": {"default_acceleration": 8000},
+                "max_acceleration_mm_s2": 5000,
+            },
+            {"expert_defaults": {"fan_min_speed": 56, "fan_max_speed": 40}},
+            {
+                "expert_defaults": {"initial_layer_print_height": 0.3},
+                "initial_layer_height_range_mm": [0.12, 0.24],
+            },
+        ],
+        ids=["reversed", "limit", "acceleration", "fan", "height"],
+    )
+    def test_refuses_unsafe_expert_defaults(self, fields):
+        with pytest.raises(ValidationError):
+            SliceProfile.model_validate({**PROFILE.model_dump(), **fields})

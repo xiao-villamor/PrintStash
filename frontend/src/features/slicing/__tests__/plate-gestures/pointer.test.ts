@@ -56,12 +56,15 @@ function setup(mode: Tool | null, pose = origin) {
   scene.updateMatrixWorld(true);
   const edits: EditPlate[] = [];
   const reports: (Pose | null)[] = [];
+  const contexts: [number, number][] = [];
+  let enabled = true;
   const gestures = plateGestures({
     canvas,
     camera,
     controls,
     transform,
-    enabled: () => true,
+    enabled: () => enabled,
+    context: (event) => contexts.push([event.clientX, event.clientY]),
     active: () => ({ piece, group }),
     face: () => mode === "face",
     pick: () => ({ piece, group, index: 2, normal: new Vector3(1, 0, 0) }),
@@ -100,6 +103,10 @@ function setup(mode: Tool | null, pose = origin) {
     camera,
     gestures,
     pointer,
+    contexts,
+    disable: () => {
+      enabled = false;
+    },
     captured,
     canvas,
   };
@@ -198,6 +205,66 @@ describe("Gizmo preview", () => {
     const { pointer, edits } = setup("rotate", { ...origin, rz: 270 });
     pointer("pointerdown", 28, 36);
     pointer("pointerup", 28, 36);
+    expect(edits).toEqual([]);
+  });
+});
+
+const right = { button: 2, buttons: 2 };
+const release = { button: 2, buttons: 0 };
+
+describe("Object context gesture", () => {
+  it("opens the part menu only when a secondary click finishes", () => {
+    const { pointer, contexts, controls, edits } = setup("translate");
+    pointer("pointerdown", 7, 11, right);
+    pointer("pointermove", 9, 11, { buttons: 2 });
+    expect(contexts).toEqual([]);
+    pointer("pointerup", 9, 11, release);
+    expect(contexts).toEqual([[407, 189]]);
+    expect(controls.enabled).toBe(true);
+    expect(edits).toEqual([]);
+  });
+  it("keeps a returning pan out of the part menu", () => {
+    const { pointer, contexts, camera } = setup(null);
+    const start = camera.position.clone();
+    pointer("pointerdown", 0, 0, right);
+    pointer("pointermove", 4, 0, { buttons: 2 });
+    expect(camera.position.distanceTo(start)).toBeGreaterThan(0);
+    pointer("pointermove", 0, 0, { buttons: 2 });
+    pointer("pointerup", 0, 0, release);
+    expect(contexts).toEqual([]);
+  });
+  it("discards an interrupted secondary click", () => {
+    for (const reason of [
+      "blur",
+      "Escape",
+      "pointercancel",
+      "lostpointercapture",
+      "dispose",
+      "disable",
+    ]) {
+      const { pointer, contexts, gestures, disable, edits } = setup("face");
+      pointer("pointerdown", 0, 0, right);
+      if (reason === "blur") window.dispatchEvent(new Event("blur"));
+      else if (reason === "Escape") key("Escape");
+      else if (reason === "dispose") gestures.dispose();
+      else if (reason === "disable") disable();
+      else pointer(reason, 0, 0, release);
+      pointer("pointerup", 0, 0, release);
+      expect(contexts).toEqual([]);
+      expect(edits).toEqual([]);
+    }
+  });
+  it("ignores non-context clicks over the camera", () => {
+    const { pointer, contexts, edits } = setup(null);
+    pointer("pointerdown", 0, 0, { button: 1, buttons: 4 });
+    pointer("pointerup", 0, 0, { button: 1, buttons: 0 });
+    pointer("pointerdown", 0, 0, { ...right, isPrimary: false });
+    pointer("pointerup", 0, 0, { ...release, isPrimary: false });
+    pointer("pointerdown", 0, 0, { ...right, buttons: 3 });
+    pointer("pointerup", 0, 0, release);
+    pointer("pointerdown", 0, 0, right);
+    pointer("pointerup", 0, 4, release);
+    expect(contexts).toEqual([]);
     expect(edits).toEqual([]);
   });
 });

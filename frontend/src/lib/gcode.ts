@@ -31,6 +31,7 @@ export interface ToolpathData {
   extrudeColors: Uint8Array;
   /** `TOOLPATH_FEATURES` index per vertex. */
   extrudeFeatures: Uint8Array;
+  filaments?: { slots: Uint8Array; mask: number };
   /** Features the slicer marked, in legend order; empty for unmarked G-code. */
   features: ToolpathFeature[];
   travelPositions: Float32Array;
@@ -120,6 +121,34 @@ class FeatureBuffer {
   }
 }
 
+class FilamentTracker {
+  private slot = 0;
+  private mask = 0;
+  private tags: FeatureBuffer | null = new FeatureBuffer();
+
+  select(line: string) {
+    const selector = /^\s*(?:N\d+\s*)?T\s*(\d+)\s*$/.exec(line);
+    if (!selector) return;
+    const slot = Number(selector[1]);
+    if (slot !== 255 && slot !== 1000 && slot !== 1100) this.slot = slot;
+  }
+
+  append() {
+    if (this.slot > 3) {
+      this.tags = null;
+      return;
+    }
+    this.tags?.push(this.slot);
+    this.mask |= 1 << this.slot;
+  }
+
+  take() {
+    return this.tags && this.mask
+      ? { filaments: { slots: this.tags.take(), mask: this.mask } }
+      : {};
+  }
+}
+
 // camelCase: the dev React refresh transform reads an upper-case `X = y.map(fn)`
 // as a component and injects registration code that breaks this worker module.
 const featureRgb = TOOLPATH_FEATURES.map((feature) => linearRgb(TOOLPATH_FEATURE_COLOURS[feature]));
@@ -142,6 +171,45 @@ function* lines(text: string): Generator<string> {
 /** Two hex colours, low to high: the `--scene-height-*` roles. */
 export type HeightRamp = readonly [low: string, high: string];
 
+function vertexColors(
+  extArr: Float32Array,
+  extrudeFeatures: Uint8Array,
+  marked: boolean,
+  heightRamp: HeightRamp,
+  centerZ: number,
+  minZ: number,
+  maxZ: number,
+) {
+  const heightLow = linearRgb(heightRamp[0]);
+  const heightHigh = linearRgb(heightRamp[1]);
+  // Slicer features when marked; otherwise one hue by height.
+  const totalVerts = extArr.length / 3;
+  const colArr = new Uint8Array(totalVerts * 4);
+  const heightRange = maxZ - minZ || 1;
+  const seen = new Set<number>();
+  for (let vi = 0; vi < totalVerts; vi++) {
+    const out = vi * 4;
+    if (marked) {
+      const index = extrudeFeatures[vi]!;
+      const rgb = featureRgb[index]!;
+      seen.add(index);
+      colArr[out] = rgb[0];
+      colArr[out + 1] = rgb[1];
+      colArr[out + 2] = rgb[2];
+    } else {
+      const t = Math.max(0, Math.min(1, (extArr[vi * 3 + 1]! + centerZ - minZ) / heightRange));
+      for (let channel = 0; channel < 3; channel++)
+        colArr[out + channel] = Math.round(
+          heightLow[channel]! + (heightHigh[channel]! - heightLow[channel]!) * t,
+        );
+    }
+    colArr[out + 3] = 255;
+  }
+  const features = TOOLPATH_FEATURES.filter((_, index) => seen.has(index));
+
+  return { colArr, features };
+}
+
 /**
  * Unmarked G-code shades by height in one hue, lighter towards the top. The
  * caller passes the ramp because the parser runs in a worker, away from CSS.
@@ -150,9 +218,8 @@ export function parseGcode(
   text: string,
   heightRamp: HeightRamp,
   segmentLimit = DEFAULT_SEGMENT_LIMIT,
+  trackFilaments = false,
 ): ToolpathData {
-  const heightLow = linearRgb(heightRamp[0]);
-  const heightHigh = linearRgb(heightRamp[1]);
   let position: Point = [0, 0, 0];
   const offset: Point = [0, 0, 0];
   let ce = 0,
@@ -165,6 +232,7 @@ export function parseGcode(
   const extrudeSegs = new PositionBuffer();
   const travelSegs = new PositionBuffer();
   const featureSegs = new FeatureBuffer();
+  const tools = trackFilaments ? new FilamentTracker() : null;
   const OTHER = featureIndex("other");
   let feature = OTHER;
   let marked = false;
@@ -191,6 +259,7 @@ export function parseGcode(
       if (extruding) {
         featureSegs.push(feature);
         featureSegs.push(feature);
+        tools?.append();
         minX = Math.min(minX, x, nx);
         maxX = Math.max(maxX, x, nx);
         minY = Math.min(minY, y, ny);
@@ -224,7 +293,10 @@ export function parseGcode(
       .toUpperCase();
     const tokens = [...line.matchAll(/([A-Z])([+-]?(?:\d+\.?\d*|\.\d+))/g)];
     const command = tokens.find((token) => token[1] === "G" || token[1] === "M");
-    if (!command) continue;
+    if (!command) {
+      tools?.select(line);
+      continue;
+    }
     const op = command[1] + Number(command[2]);
     const values: Record<string, number> = {};
     for (const token of tokens) {
@@ -370,31 +442,16 @@ export function parseGcode(
     travArr[i + 2] += centerY;
   }
 
-  // Slicer features when marked; otherwise one hue by height.
-  const totalVerts = extArr.length / 3;
   const extrudeFeatures = featureSegs.take();
-  const colArr = new Uint8Array(totalVerts * 4);
-  const heightRange = maxZ - minZ || 1;
-  const seen = new Set<number>();
-  for (let vi = 0; vi < totalVerts; vi++) {
-    const out = vi * 4;
-    if (marked) {
-      const index = extrudeFeatures[vi]!;
-      const rgb = featureRgb[index]!;
-      seen.add(index);
-      colArr[out] = rgb[0];
-      colArr[out + 1] = rgb[1];
-      colArr[out + 2] = rgb[2];
-    } else {
-      const t = Math.max(0, Math.min(1, (extArr[vi * 3 + 1]! + centerZ - minZ) / heightRange));
-      for (let channel = 0; channel < 3; channel++)
-        colArr[out + channel] = Math.round(
-          heightLow[channel]! + (heightHigh[channel]! - heightLow[channel]!) * t,
-        );
-    }
-    colArr[out + 3] = 255;
-  }
-  const features = TOOLPATH_FEATURES.filter((_, index) => seen.has(index));
+  const { colArr, features } = vertexColors(
+    extArr,
+    extrudeFeatures,
+    marked,
+    heightRamp,
+    centerZ,
+    minZ,
+    maxZ,
+  );
 
   // Cumulative vertex counts for layer slider
   const cumulative = new Uint32Array(layerRanges.length + 1);
@@ -411,6 +468,7 @@ export function parseGcode(
     extrudePositions: extArr,
     extrudeColors: colArr,
     extrudeFeatures,
+    ...tools?.take(),
     features,
     travelPositions: travArr,
     layerRanges,

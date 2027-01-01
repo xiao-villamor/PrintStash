@@ -2,11 +2,11 @@ import * as T from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { readColorToken } from "@/lib/theme-tokens";
-import { plateGestures, type PickedPart } from "./plate-gestures";
-import { selectionFrame } from "./selection";
+import { plateGestures } from "./plate-gestures";
+import { plateObjects, type ActiveObject, type SurfaceTools } from "./plate-objects";
 import { buildPlate, plateView } from "./build-plate";
 import type { Pose } from "@/types/slicing";
-import type { MeshSource, Piece, PrintableBed } from "./placement";
+import type { PrintableBed } from "./placement";
 import type { EditPlate, Plate } from "./plate-state";
 
 export type Tool = "translate" | "rotate" | "scale" | "face";
@@ -20,104 +20,6 @@ function sceneColors() {
     sky: readColorToken("--scene-light-sky"),
     ground: readColorToken("--scene-light-ground"),
   };
-}
-
-function createMesh(source: MeshSource) {
-  const geometry = new T.BufferGeometry();
-  geometry.setAttribute("position", new T.BufferAttribute(source.positions, 3));
-  geometry.computeBoundingSphere();
-  return geometry;
-}
-
-interface ActiveObject {
-  piece: Piece;
-  group: T.Group;
-  radius: number;
-}
-
-function plateObjects(
-  scene: T.Scene,
-  colors: ReturnType<typeof sceneColors>,
-  canvas: HTMLCanvasElement,
-  camera: T.OrthographicCamera,
-) {
-  const selected = new T.MeshStandardMaterial({
-    color: colors.selected,
-    flatShading: true,
-    side: T.DoubleSide,
-  });
-  const normal = new T.MeshStandardMaterial({
-    color: colors.normal,
-    flatShading: true,
-    side: T.DoubleSide,
-  });
-  const ray = new T.Raycaster();
-  const geometries = new Map<MeshSource, T.BufferGeometry>();
-  const groups: T.Group[] = [];
-  const meshes: T.Mesh[] = [];
-  const frame = selectionFrame();
-  let pieces: Piece[] = [];
-
-  function update(plate: Plate) {
-    let active: ActiveObject | null = null;
-    for (const group of groups) scene.remove(group);
-    groups.length = 0;
-    meshes.length = 0;
-    pieces = plate.items;
-    for (const [source, geometry] of geometries) {
-      if (!plate.items.some((item) => item.source === source)) {
-        geometry.dispose();
-        geometries.delete(source);
-      }
-    }
-    for (const [index, piece] of plate.items.entries()) {
-      const { source, pose, center, height, rotation } = piece;
-      const geometry = geometries.get(source) ?? createMesh(source);
-      geometries.set(source, geometry);
-      const mesh = new T.Mesh(geometry, index === plate.selected ? selected : normal);
-      mesh.rotation.copy(rotation);
-      mesh.scale.setScalar(pose.scale / 100);
-      mesh.position.copy(center).negate();
-      const group = new T.Group();
-      group.add(mesh);
-      meshes.push(mesh);
-      group.position.set(pose.x, pose.y, height / 2);
-      groups.push(group);
-      scene.add(group);
-      if (index === plate.selected) {
-        group.add(frame.fit(piece));
-        const radius = ((geometry.boundingSphere?.radius ?? height / 2) * pose.scale) / 100;
-        active = { piece, group, radius };
-      }
-    }
-    return active;
-  }
-
-  function pick(event: PointerEvent): PickedPart | null {
-    const rect = canvas.getBoundingClientRect();
-    ray.setFromCamera(
-      new T.Vector2(
-        (2 * (event.clientX - rect.left)) / rect.width - 1,
-        1 - (2 * (event.clientY - rect.top)) / rect.height,
-      ),
-      camera,
-    );
-    const hit = ray.intersectObjects<T.Mesh>(meshes, false)[0];
-    if (!hit?.face) return null;
-    const index = meshes.indexOf(hit.object);
-    const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-    if (normal.dot(ray.ray.direction) > 0) normal.negate();
-    return { index, piece: pieces[index], group: groups[index], normal };
-  }
-
-  function dispose() {
-    for (const geometry of geometries.values()) geometry.dispose();
-    frame.dispose();
-    normal.dispose();
-    selected.dispose();
-  }
-
-  return { update, pick, dispose };
 }
 
 function createStage(el: HTMLElement, bed: PrintableBed) {
@@ -159,6 +61,8 @@ function createStage(el: HTMLElement, bed: PrintableBed) {
   return { renderer, canvas, camera, scene, transform, controls, objects, surface, dispose };
 }
 
+const fitFraction = 0.84;
+
 function frameView(
   camera: T.OrthographicCamera,
   controls: OrbitControls,
@@ -181,10 +85,45 @@ function frameView(
   } else if (name === "fit" && active) {
     target.copy(active.group.position);
     camera.position.copy(offset).add(target);
-    camera.zoom = (Math.min(camera.right, camera.top) * 0.84) / active.radius;
+    camera.zoom = (Math.min(camera.right, camera.top) * fitFraction) / active.radius;
   }
   camera.updateProjectionMatrix();
   controls.update();
+}
+
+export function plateFraming(camera: T.OrthographicCamera, controls: OrbitControls) {
+  let previous: number | undefined;
+  return function enter(number: number, items: Plate["items"]) {
+    if (previous === number) return;
+    const initial = previous === undefined;
+    previous = number;
+    if (initial) return;
+    camera.updateMatrixWorld();
+    const bounds = new T.Box3();
+    const box = new T.Box3();
+    const center = new T.Vector3();
+    const size = new T.Vector3();
+    for (const { pose, width, depth, height } of items) {
+      center.set(pose.x, pose.y, height / 2);
+      size.set(width, depth, height);
+      bounds.union(box.setFromCenterAndSize(center, size).applyMatrix4(camera.matrixWorldInverse));
+    }
+    const { min, max } = bounds;
+    const x = camera.right / camera.zoom;
+    const y = camera.top / camera.zoom;
+    if (min.x >= -x && max.x <= x && min.y >= -y && max.y <= y) return;
+    const offset = camera.position.clone().sub(controls.target);
+    controls.target.copy(camera.localToWorld(bounds.getCenter(center)));
+    camera.position.copy(offset).add(controls.target);
+    bounds.getSize(size);
+    camera.zoom = Math.min(
+      camera.zoom,
+      (fitFraction * (camera.right - camera.left)) / size.x,
+      (fitFraction * (camera.top - camera.bottom)) / size.y,
+    );
+    camera.updateProjectionMatrix();
+    controls.update();
+  };
 }
 
 export function plate(
@@ -193,12 +132,15 @@ export function plate(
   edit: (action: EditPlate) => void,
   report: (pose: Pose | null) => void,
   orientCamera: (camera: T.OrthographicCamera) => void,
+  showMenu: (index: number, x: number, y: number) => void,
 ) {
   const stage = createStage(el, bed);
   const { renderer, canvas, camera, scene, transform, controls, objects } = stage;
+  const enterPlate = plateFraming(camera, controls);
   let active: ActiveObject | null = null;
   let mode: Tool | null = null;
   let blocked = false;
+  let editingSurface = false;
 
   let frame: number | null = null;
   function render() {
@@ -206,6 +148,7 @@ export function plate(
   }
   function draw() {
     gestures.flush();
+    objects.refresh();
     if (active && !transform.dragging) {
       const size = Math.max(
         0.82,
@@ -241,10 +184,16 @@ export function plate(
     camera,
     controls,
     transform,
-    active: () => active,
+    active: () => active?.modifier ?? active,
+    paint: objects.paint,
     enabled: () => !blocked,
     face: () => mode === "face",
     pick: objects.pick,
+    context(event) {
+      if (editingSurface) return;
+      const hit = objects.pick(event);
+      if (hit && !hit.box) showMenu(hit.index, event.clientX, event.clientY);
+    },
     render,
     edit,
     report,
@@ -252,20 +201,28 @@ export function plate(
   controls.addEventListener("change", render);
   transform.addEventListener("change", render);
 
-  function update(plate: Plate, tool: Tool | null, disabled: boolean) {
+  function update(
+    plateNumber: number,
+    plate: Plate,
+    tool: Tool | null,
+    disabled: boolean,
+    tools: SurfaceTools = {},
+  ) {
     gestures.cancel();
     blocked = disabled;
+    editingSurface = !!(tools.brush || tools.modifier);
     transform.detach();
-    mode = tool;
-    active = objects.update(plate);
+    mode = tools.brush ? null : (tools.modifier?.mode ?? tool);
+    active = objects.update(plate, tools);
+    enterPlate(plateNumber, plate.items);
     transform.enabled = Boolean(active && mode && mode !== "face" && !blocked);
     if (active && mode && mode !== "face" && !blocked) {
       transform.showX = transform.showY = true;
-      transform.showZ = mode !== "translate";
+      transform.showZ = !!active.modifier || mode !== "translate";
       transform.showXY = mode !== "rotate";
-      transform.showXZ = transform.showYZ = mode === "scale";
+      transform.showXZ = transform.showYZ = !!active.modifier || mode === "scale";
       transform.setMode(mode);
-      transform.attach(active.group);
+      transform.attach(active.modifier?.group ?? active.group);
     }
     render();
   }

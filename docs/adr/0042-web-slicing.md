@@ -19,16 +19,56 @@ output checks. This keeps desktop libraries and engine releases out of the
 default installation. Connecting another engine requires it to meet the
 same contract, including all refusal paths.
 
+The [registry](../../backend/app/modules/slicing/registry.py) binds each
+installation to its adapter and configuration. Identical slicer binaries
+can sit behind different trust boundaries. A request accepted for the
+desktop must fail if that desktop disappears, even when a server runs the
+same version. A [companion](../../integrations/orca-companion/README.md)
+connects through a private socket so it can go offline without requiring a
+permanent service. [Settings](../../backend/app/modules/slicing/policy.py)
+can disable provisioned identities. Letting a browser supply an executable
+path would give a client control over the server process.
+
+Browser slicing has one additional boundary. A worker can render a useful
+toolpath without installing native libraries on the server, but a client can
+also submit an unrelated file. The server verifies the runtime identity and
+[measures the plate](../../backend/app/modules/slicing/browser_geometry.py)
+independently. The submitted bytes stay in a private staging lease. A durable
+Job checks the approved settings, allowed motion, deposited layers and
+[estimates](../../backend/app/modules/slicing/browser_output.py) against those
+bytes before releasing a preview. The digest makes a retried delivery
+identifiable. Neither a digest nor those checks prove shape equivalence.
+The browser origin and the need for review stay visible. A sessionless MCP
+caller can prepare that configuration and hand it to the editor.
+
+## Derive parts from one Artifact
+
+A STEP or 3MF file can contain the entire project. Storing only its exported
+meshes would lose the link to the original bytes and settings. Passing the
+original archive to a slicer would also let its scripts and presets influence
+execution. A [bounded importer](../../backend/app/modules/slicing/imports.py)
+extracts a manifest, part digests and warnings. Review records that exact
+description. Reopening or slicing checks the derived parts again. The
+[adapter](../../integrations/orca-engine/orca_engine/project.py) rebuilds the
+plate from the selected geometry and the supported edits. A change to the
+import result requires fresh review.
+
 ## Keep one set of effective settings
 
 A [print goal](../../frontend/src/features/slicing/simple-settings.tsx) edits
-three fields on the current plate. Both settings views work on the same
-values, including advanced overrides. The engine advertises supported
+three fields on the current plate. All settings views work on the same
+values. A local preset stores overrides with the digest of its base profile. The engine advertises supported
 layer heights for each nozzle. The browser narrows the controls to that list
 and [validation](../../backend/app/modules/slicing/configuration.py) checks
 it again for every plate. Preview and history describe the settings
 recorded in the result. A later change to the installed preset cannot
 rewrite that description.
+
+A project shares a palette across plates. A slot identifies its color,
+approved profile and optional material source. Actual grams per slot drive
+inventory costs, so using one price for the whole plate would be misleading.
+[Comparison](../../backend/app/modules/slicing/comparison.py) only subtracts
+slot weights directly when both results use the same assignments.
 
 ## Keep the plate and the toolpath together
 
@@ -51,7 +91,12 @@ keeps the [selected face level](../../frontend/src/features/slicing/__tests__/or
 
 Each request records the layout and settings of all plates so the operator
 can [reopen the project](../../frontend/tests/e2e-real/installations/slicing.spec.ts).
-Only the selected plate goes to the engine. A transfer changes two histories
+Only the selected plate goes to the engine. [Slice all](../../frontend/src/features/slicing/use-plate-jobs.ts)
+sequences those same requests. Each accepted Job is durable. Keeping the
+remaining intent in the editor prevents a second queue and stops new
+submissions on cancellation, validation failure or closing the tab.
+
+A transfer changes two histories
 together. The [paired undo](../../frontend/src/features/slicing/plate-edits.ts)
 requires both histories to reach the same transfer before either part can
 change back. This protects subsequent edits on another plate.

@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { json, renderApp } from "@/test-support/render";
 import { aSlice, sliceFile } from "@/test-support/slicing";
-import type { SliceInput, SliceStatus } from "@/types/slicing";
+import type { ProjectSource, SliceInput, SliceStatus } from "@/types/slicing";
 import { useCommands } from "../use-commands";
 
 beforeEach(() => {
@@ -14,7 +14,7 @@ afterEach(() => vi.unstubAllGlobals());
 const ready = aSlice();
 const original = ready.plan.configuration;
 
-function submitProject(count = 1) {
+function submitProject(count = 1, project?: ProjectSource) {
   const sources = Array.from({ length: count }, (_, n) => new File(["stl" + n], "clip.stl"));
   const submitted = vi.fn<(status: SliceStatus) => void>();
   const staged = vi.fn<() => Response>(() =>
@@ -30,7 +30,7 @@ function submitProject(count = 1) {
   );
   const checked = { plan: ready.plan, validation_token: "checked" };
   function Project() {
-    const commands = useCommands(sliceFile, (name) => name, submitted);
+    const commands = useCommands(sliceFile, (name) => name, submitted, project);
     const objects = [
       ...original.objects,
       ...sources.map((_, n) => ({ ...original.objects[0], source: n + 1 })),
@@ -71,6 +71,22 @@ function submitProject(count = 1) {
 }
 
 describe("Local slicing sources", () => {
+  it("binds an accepted project to the next submission", async () => {
+    const project: ProjectSource = {
+      format: "3mf",
+      manifest_sha256: "f".repeat(64),
+      parts: ["5".repeat(64)],
+      acknowledged: true,
+    };
+    const { app, accept, staged } = submitProject(0, project);
+    await accept(1);
+    const [validation, request] = app
+      .requestsWithMethod("POST")
+      .map(({ body }) => JSON.parse(body));
+    expect(validation.project).toEqual(project);
+    expect(request.input).toEqual(validation);
+    expect(staged).not.toHaveBeenCalled();
+  });
   it("reuses eight distinct mesh receipts through a fifth plate", async () => {
     const { app, staged, accept } = submitProject(8);
     for (let n = 1; n <= 5; n++) await accept(n);

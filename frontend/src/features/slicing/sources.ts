@@ -1,7 +1,8 @@
 import type { FileRead } from "@/types";
-import type { SliceObject, SliceStatus } from "@/types/slicing";
+import type { ProjectDescription, SliceObject, SliceStatus } from "@/types/slicing";
 import { ApiError } from "@/lib/errors";
-import { readSliceModel, readSliceSource } from "@/lib/api/slicing";
+import { sha256Blob } from "@/lib/artifact-upload";
+import { readSliceModel, readSliceSource, readSliceProject } from "@/lib/api/slicing";
 import { parseStl } from "@/lib/stl-parser";
 import {
   atPose,
@@ -12,7 +13,8 @@ import {
   type MeshSource,
   type Piece,
 } from "./placement";
-import { maxPlates } from "./plate-book";
+import { maxPlates, type LoadedPlate } from "./plate-book";
+import { validOptions } from "./part-options";
 
 const localLimit = 50 * 1024 * 1024;
 export const plateLimit = 84 + 50 * maxTriangles;
@@ -68,6 +70,112 @@ export function sameSource(file: FileRead, status: SliceStatus) {
     file.design_version_id === status.plan.design_version_id &&
     file.sha256 === status.plan.source_sha256
   );
+}
+
+const maxHeader = 1024 * 1024 + 8192;
+
+export async function readProjectArchive(
+  blob: Blob,
+  file: FileRead,
+  replay: SliceStatus | null,
+  signal: AbortSignal,
+) {
+  if (blob.size < 5 || blob.size > plateLimit + maxHeader + 4) throw invalidSource();
+  const length = new DataView(await blob.slice(0, 4).arrayBuffer()).getUint32(0, true);
+  let offset = length + 4;
+  if (length > maxHeader || offset > blob.size) throw invalidSource();
+  try {
+    const { manifest, project }: ProjectDescription = JSON.parse(
+      await blob.slice(4, offset).text(),
+    );
+    if (
+      manifest.source_sha256 !== file.sha256 ||
+      manifest.format !== file.file_type ||
+      project.format !== file.file_type ||
+      !/^[0-9a-f]{64}$/.test(project.manifest_sha256) ||
+      project.acknowledged !== false ||
+      !Array.isArray(manifest.plates) ||
+      !manifest.plates.length ||
+      manifest.plates.length > maxPlates ||
+      !Array.isArray(manifest.parts) ||
+      !manifest.parts.length ||
+      manifest.parts.length > maxObjects ||
+      manifest.parts.length !== project.parts.length
+    )
+      throw invalidSource();
+    if (
+      replay &&
+      (replay.plan.project?.manifest_sha256 !== project.manifest_sha256 ||
+        replay.plan.project.parts.length !== project.parts.length ||
+        replay.plan.project.parts.some((sha, i) => sha !== project.parts[i]))
+    )
+      throw new ApiError(409, "slicing_stale", "");
+    const parts: Blob[] = [];
+    let triangles = 0;
+    for (const [i, part] of manifest.parts.entries()) {
+      signal.throwIfAborted();
+      triangles += part.triangles;
+      if (
+        !Number.isInteger(part.triangles) ||
+        part.triangles < 1 ||
+        triangles > maxTriangles ||
+        part.size_bytes !== 84 + 50 * part.triangles ||
+        part.size_bytes > localLimit ||
+        part.sha256 !== project.parts[i]
+      )
+        throw invalidSource();
+      const mesh = blob.slice(offset, offset + part.size_bytes, "model/stl");
+      if (mesh.size !== part.size_bytes || (await sha256Blob(mesh)) !== part.sha256)
+        throw invalidSource();
+      offset += part.size_bytes;
+      parts.push(mesh);
+    }
+    if (offset !== blob.size) throw invalidSource();
+    return { project, manifest, parts };
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof ApiError) throw error;
+    throw invalidSource();
+  }
+}
+
+export interface LoadedProject extends ProjectDescription {
+  pieces: LoadedPlate[];
+}
+
+export async function loadProject(
+  file: FileRead,
+  replay: SliceStatus | null,
+  signal: AbortSignal,
+): Promise<LoadedProject> {
+  if (file.size_bytes > localLimit) throw invalidSource();
+  if (replay && (!sameSource(file, replay) || !replay.plan.project || replay.plan.extras.length))
+    throw new ApiError(409, "slicing_stale", "");
+  const bundle = await readSliceProject(file, signal);
+  const { manifest, project, parts } = await readProjectArchive(bundle, file, replay, signal);
+  const sources: MeshSource[] = [];
+  for (const [index, blob] of parts.entries()) {
+    const part = manifest.parts[index];
+    const mesh = await parseSource(part.name, blob, null, signal);
+    if (mesh.positions.length !== part.triangles * 9) throw invalidSource();
+    sources.push({ ...mesh, partIndex: index });
+  }
+  const config = replay?.plan.configuration;
+  const layouts = config
+    ? [{ number: config.plate_number, objects: config.objects }, ...config.other_plates]
+    : manifest.plates;
+  if (
+    !layouts.length ||
+    layouts.length > maxPlates ||
+    new Set(layouts.map((row) => row.number)).size !== layouts.length ||
+    layouts.some((row) => !row.objects.length || row.objects.length > maxObjects)
+  )
+    throw invalidSource();
+  return {
+    manifest,
+    project: replay?.plan.project ?? project,
+    pieces: restoreLayouts(layouts, sources),
+  };
 }
 
 export async function loadPlate(file: FileRead, replay: SliceStatus | null, signal: AbortSignal) {
@@ -126,7 +234,12 @@ export function restoreLayouts(
   return layouts.map(({ number, objects }) => {
     let triangles = 0;
     const items = objects.map(({ source, ...pose }) => {
-      if (!sources[source] || !validPose(pose)) throw invalidSource();
+      if (
+        !sources[source] ||
+        !validPose(pose) ||
+        !validOptions(pose, sources[source].positions.length / 9)
+      )
+        throw invalidSource();
       triangles += sources[source].positions.length / 9;
       if (triangles > maxTriangles) throw invalidSource();
       const key = [source, pose.rx, pose.ry, pose.rz, pose.scale].join(",");

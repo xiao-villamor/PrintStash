@@ -10,6 +10,7 @@ from app.modules.storage.capacity import CapacityManager
 from app.modules.work import service as work
 from app.modules.work.jobs import active_job_predicate
 from app.schemas.slicing import (
+    BrowserOutput,
     SliceComparison,
     SliceHistoryPage,
     SliceInput,
@@ -31,11 +32,20 @@ def _previous(session: Session, user: User, key: str) -> SliceStatus | None:
     return get(session, user, previous) if previous is not None else None
 
 
-def replay(session: Session, user: User, request: SubmitSlice) -> SliceStatus | None:
+def replay(
+    session: Session,
+    user: User,
+    request: SubmitSlice,
+    *,
+    client_output: BrowserOutput | None = None,
+) -> SliceStatus | None:
     previous = _previous(session, user, request.idempotency_key)
     if previous is not None:
         original = previous.plan.model_dump(include=set(SliceInput.model_fields))
-        if original != request.input.model_dump():
+        if (
+            original != request.input.model_dump()
+            or previous.plan.client_output != client_output
+        ):
             raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
     return previous
 
@@ -45,7 +55,17 @@ def create(
     user: User,
     plan: SlicePlan,
     idempotency_key: str,
+    *,
+    client_output: staging.Incoming | None = None,
 ) -> SliceStatus:
+    if (plan.engine.execution == "browser") != (client_output is not None) or (
+        client_output is not None
+        and (
+            plan.client_output is None
+            or plan.client_output.sha256 != client_output.sha256
+        )
+    ):
+        raise OperationError("slicing_browser_output", kind=ErrorKind.UNPROCESSABLE)
     if not 1 <= len(idempotency_key) <= 36:
         raise OperationError("slicing_stale", kind=ErrorKind.INVALID)
     with rollback_on_failure(session):
@@ -90,6 +110,9 @@ def create(
         row.job_id = job_id
         session.add(row)
         response = repository.status(row)
+        if client_output is not None:
+            staging.attach(session, job_id, owner_id, client_output)
+            client_output.retained = True
         session.commit()
     work.dispatch(job_id, JobKind.SLICING_SLICE)
     return response

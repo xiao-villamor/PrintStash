@@ -7,6 +7,7 @@ import { KeyReadyDialog } from "@/components/settings/key-ready-dialog";
 import { SlicerCard } from "@/components/settings/slicer-card";
 import type { ApiKeyIssuing } from "@/components/settings/use-api-key-issuing";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { EngineSettingsCard } from "@/features/slicing/engine-settings";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
 import "./access-settings.css";
@@ -70,6 +71,7 @@ export function ApiSettings({
             onRevoke={setRevoking}
           />
           <SlicerCard apiKeys={apiKeys} onCreateKey={setSlicerKey} />
+          <EngineSettingsCard userId={userId} admin={admin} />
           <McpConnectionCard userId={userId} admin={admin} />
         </div>
       )}

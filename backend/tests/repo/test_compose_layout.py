@@ -185,6 +185,38 @@ class TestAdvancedCompose:
 
 
 class TestOptionalSlicer:
+    def test_forwards_provisioning_to_every_job_process(self) -> None:
+        settings = {
+            "VAULT_SLICING_PROVIDERS": "/etc/printstash/providers.json",
+            "VAULT_SLICING_BROWSER_RUNTIME": "/opt/printstash/wasm",
+        }
+        services = _render("-f", str(ADVANCED), "--profile", "workers", **settings)[
+            "services"
+        ]
+
+        for name in ("api", "worker"):
+            env = services[name]["environment"]
+            assert {key: env[key] for key in settings} == settings
+
+    @pytest.mark.parametrize(
+        ("compose", "service"),
+        [
+            ("docker-compose.yml", "printstash"),
+            (str(ADVANCED), "api"),
+            (str(ADVANCED), "worker"),
+        ],
+    )
+    def test_keeps_optional_engines_out_of_the_default_stack(
+        self, compose, service
+    ) -> None:
+        services = _render("-f", compose, "--profile", "workers")["services"]
+
+        assert not any(
+            value
+            for key, value in services[service]["environment"].items()
+            if key.startswith("VAULT_SLICING_")
+        )
+
     @pytest.mark.parametrize(
         ("base", "overlay", "service"),
         [

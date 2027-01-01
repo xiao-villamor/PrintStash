@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Printer } from "lucide-react";
+import { engineDisplayLabel } from "./engine-preference";
 import {
   InspectorSection,
   PropertyList,
@@ -23,6 +24,7 @@ interface Props {
   spoolId: number | null;
   imported: string | null;
   restore: ReactNode;
+  palette?: ReactNode;
   onEngine: (id: string) => void;
   onProfile: (profile: SliceProfile) => void;
   onTarget: (target: SliceTarget) => void;
@@ -59,7 +61,7 @@ function Options({
       aria-label={label}
       value={value ?? "unavailable"}
       title={value === null ? uiText("Unavailable") : options.get(value)}
-      className={cn(selectClass, compact && "w-22 shrink-0")}
+      className={cn(selectClass, compact ? "w-22 shrink-0" : "min-w-0")}
       onChange={(event) => change(event.target.value)}
     >
       {value === null && (
@@ -181,6 +183,7 @@ export function Profiles({
   spoolId,
   imported,
   restore,
+  palette,
   onEngine,
   onProfile,
   onTarget,
@@ -194,7 +197,10 @@ export function Profiles({
   const models = selected?.profiles ?? [profile];
   const nozzles = models.filter((item) => item.nozzle_mm === profile.nozzle_mm);
   const filaments = nozzles.filter((item) => item.filament === profile.filament);
-  const engineName = (item: SlicingEngine) => `${item.name} ${item.version}`;
+  const engineName = (item: SlicingEngine) =>
+    item.label && item.execution
+      ? `${engineDisplayLabel(engines, item)} · ${text(item.execution)}`
+      : `${engineDisplayLabel(engines, item)} ${item.version}`;
 
   function choosePrinter(value: string) {
     const choice = [...saved, ...generic].find((item) => item.value === value);
@@ -274,12 +280,15 @@ export function Profiles({
             onChange={(size) => select(models, (item) => item.nozzle_mm === Number(size))}
           />
           <PropertyRow label={text("filament")}>
-            <Options
-              label={text("filament")}
-              value={profile.filament}
-              options={new Map(nozzles.map((item) => [item.filament, item.filament]))}
-              change={(name) => select(nozzles, (item) => item.filament === name)}
-            />
+            <div className="flex w-full min-w-0 items-center gap-1.5">
+              <Options
+                label={text("filament")}
+                value={profile.filament}
+                options={new Map(nozzles.map((item) => [item.filament, item.filament]))}
+                change={(name) => select(nozzles, (item) => item.filament === name)}
+              />
+              {palette}
+            </div>
           </PropertyRow>
           <MaterialAssignment
             text={text}

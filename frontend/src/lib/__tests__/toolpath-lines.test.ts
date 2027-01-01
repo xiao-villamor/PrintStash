@@ -41,6 +41,61 @@ describe("createToolpathLines", () => {
     "G1 X0 Y10 E3",
   ].join("\n");
 
+  function tallPrint() {
+    const base = parseGcode(gcode, TEST_HEIGHT_RAMP);
+    const count = 4099;
+    const positions = new Float32Array(count * 6);
+    positions.set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], (count - 2) * 6);
+    const colors = new Uint8Array(count * 8);
+    colors.set([170, 86, 255, 255, 33, 117, 129, 255], (count - 2) * 8);
+    const features = new Uint8Array(count * 2);
+    features.set([2, 2, 4, 4], (count - 2) * 2);
+    const slots = new Uint8Array(count);
+    slots.set([3, 1], count - 2);
+    return {
+      ...base,
+      extrudePositions: positions,
+      extrudeColors: colors,
+      extrudeFeatures: features,
+      filaments: { slots, mask: 11 },
+    };
+  }
+
+  it("binds only the requested layer on a large toolpath", () => {
+    const data = tallPrint();
+    const toolpath = createToolpathLines(data);
+    const geometry = toolpath.lines.geometry;
+    toolpath.showSegments(4097, 4099);
+    expect(geometry.instanceCount).toBe(2);
+    expect(geometry.getAttribute("instanceStart").getX(0)).toBe(1);
+    expect(geometry.getAttribute("instanceEnd").getZ(1)).toBe(12);
+    expect(geometry.getAttribute("instanceColorStart").getY(0)).toBeCloseTo(86 / 255);
+    expect(geometry.getAttribute("instanceColorEnd").getX(0)).toBeCloseTo(33 / 255);
+    expect(geometry.getAttribute("instanceFeature").getX(0)).toBe(2);
+    expect(geometry.getAttribute("instanceFilament").getX(1)).toBe(1);
+    expect(geometry.getAttribute("instanceStart").array).toBe(data.extrudePositions);
+    expect(geometry.getAttribute("instanceFilament").array).toBe(data.filaments.slots);
+    toolpath.dispose();
+  });
+
+  it("restores the original GPU bindings after inspecting one high layer", () => {
+    const data = tallPrint();
+    const toolpath = createToolpathLines(data);
+    const geometry = toolpath.lines.geometry;
+    const original = geometry.getAttribute("instanceStart");
+    toolpath.showSegments(4098, 4100);
+    expect(geometry.instanceCount).toBe(1);
+    expect(geometry.getAttribute("instanceStart").getX(0)).toBe(7);
+    toolpath.showSegments(4097, 4099);
+    expect(geometry.getAttribute("instanceStart").getX(0)).toBe(1);
+    toolpath.showSegments(4100, 4101);
+    expect(geometry.instanceCount).toBe(0);
+    toolpath.showSegments(0, 4099);
+    expect(geometry.getAttribute("instanceStart")).toBe(original);
+    expect(geometry.instanceCount).toBe(4099);
+    toolpath.dispose();
+  });
+
   it("gives each extrusion segment its own feature, with its colour", () => {
     const data = parseGcode(gcode, TEST_HEIGHT_RAMP);
     const { lines, dispose } = createToolpathLines(data);

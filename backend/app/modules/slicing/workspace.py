@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -20,7 +20,11 @@ class PreparedPlate:
 
 @contextmanager
 def prepare(
-    handle: ArtifactHandle, *, output_bytes: int = 0, preview_bytes: int = 0
+    handle: ArtifactHandle,
+    *,
+    output_bytes: int = 0,
+    preview_bytes: int = 0,
+    retain_space: ExitStack | None = None,
 ) -> Generator[PreparedPlate]:
     budget = MAX_PLATE_BYTES + output_bytes
     with source_preparation.reserve_sources((handle,), output_bytes=budget) as batch:
@@ -38,8 +42,10 @@ def prepare(
                     settings.incoming_dir, preview_bytes, role="slice preview"
                 )
             )
-        with (
-            manager.hold(f"slice:{uuid4().hex}", resources, transient=True),
-            batch.materialize(capacity_claimed=True) as paths,
-        ):
-            yield PreparedPlate(batch.directory, paths[0])
+        with ExitStack() as local:
+            space = retain_space if retain_space is not None else local
+            space.enter_context(
+                manager.hold(f"slice:{uuid4().hex}", resources, transient=True)
+            )
+            with batch.materialize(capacity_claimed=True) as paths:
+                yield PreparedPlate(batch.directory, paths[0])

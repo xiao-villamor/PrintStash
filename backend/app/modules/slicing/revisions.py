@@ -51,15 +51,25 @@ def _metadata(plan: SlicePlan, result: SliceResult) -> dict[str, object]:
         "filament_weight_g": result.grams,
         "filament_cost": result.filament_cost,
         "layer_height_mm": selected.layer_height,
-        "first_layer_height_mm": plan.profile.initial_layer_height_mm,
+        "first_layer_height_mm": (selected.expert or {}).get(
+            "initial_layer_print_height", plan.profile.initial_layer_height_mm
+        ),
         "infill_percent": selected.sparse_infill_density,
         "wall_loops": selected.wall_loops,
         "top_shell_layers": selected.top_shell_layers,
         "bottom_shell_layers": selected.bottom_shell_layers,
         "support_material": selected.enable_support,
         "material_requirements": [
-            {"tool_index": 0, "material_type": plan.profile.material}
-        ],
+            {
+                "tool_index": index,
+                "material_type": plan.profile.material,
+                "color_hex": plan.configuration.filaments[index].color,
+            }
+            for index, grams in enumerate(result.filament_grams)
+            if grams > 0
+        ]
+        if result.filament_grams
+        else [{"tool_index": 0, "material_type": plan.profile.material}],
     }
 
 

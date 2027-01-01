@@ -1,10 +1,18 @@
 /** Reject oversized or untrusted triangle headers before the geometry loader allocates any mesh. */
 // @vitest-environment node
 import { describe, expect, it, vi, afterEach } from "vitest";
+import { sha256Blob } from "@/lib/artifact-upload";
 import { aSlice, sliceFile } from "@/test-support/slicing";
 import { boxSoup } from "@/test-support/meshes";
 import { atPose, origin } from "../placement";
-import { inspectSource, loadPlate, plateLimit, projectFits, restoreLayouts } from "../sources";
+import {
+  inspectSource,
+  loadPlate,
+  plateLimit,
+  projectFits,
+  readProjectArchive,
+  restoreLayouts,
+} from "../sources";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -115,5 +123,86 @@ describe("Project geometry", () => {
     expect(() =>
       restoreLayouts([{ number: 1, objects: [first, { ...first, x: 1234 }] }], [block]),
     ).toThrow("slicing_invalid_source");
+  });
+});
+
+describe("readProjectArchive", () => {
+  const artifact = { ...sliceFile, file_type: "3mf" as const, sha256: "5".repeat(64) };
+  const signal = new AbortController().signal;
+  async function archive(issue = "") {
+    const mesh = new Uint8Array(134);
+    new DataView(mesh.buffer).setUint32(80, 1, true);
+    const hash = await sha256Blob(new Blob([mesh]));
+    const part = {
+      name: "Part",
+      size_bytes: 134,
+      sha256: hash,
+      triangles: 1,
+      width: 1,
+      height: 1,
+      depth: 1,
+    };
+    const contents = {
+      manifest: {
+        source_sha256: issue === "source" ? "3".repeat(64) : artifact.sha256,
+        format: "3mf",
+        parts: [part, { ...part, size_bytes: issue === "size" ? 133 : 134 }],
+        plates: [
+          { number: 1, objects: [{ source: 0, ...origin }] },
+          { number: 2, objects: [{ source: 1, ...origin }] },
+        ],
+      },
+      project: {
+        format: issue === "format" ? "step" : "3mf",
+        manifest_sha256: "e".repeat(64),
+        acknowledged: false,
+        parts: issue === "count" ? [hash] : [hash, issue === "digest" ? "b".repeat(64) : hash],
+      },
+    };
+    const header = new TextEncoder().encode(
+      issue === "json" ? "{broken" : JSON.stringify(contents),
+    );
+    const prefix = new ArrayBuffer(4);
+    new DataView(prefix).setUint32(0, issue === "oversize" ? 2_000_000 : header.length, true);
+    if (issue === "short") return new Blob([new Uint8Array(2)]);
+    if (issue === "corrupt") mesh[12] = 4;
+    return new Blob([prefix, header, mesh, mesh, issue === "extra" ? "x" : ""]);
+  }
+
+  it("checks the received mesh identities", async () => {
+    const result = await readProjectArchive(await archive(), artifact, null, signal);
+    expect(result.parts.map((blob) => blob.size)).toEqual([134, 134]);
+    expect(result.manifest.plates[1].objects[0].source).toBe(1);
+    expect(result.project.acknowledged).toBe(false);
+  });
+
+  it.each([
+    "short",
+    "oversize",
+    "json",
+    "extra",
+    "corrupt",
+    "source",
+    "digest",
+    "count",
+    "size",
+    "format",
+  ])("rejects a corrupt project response", async (reason) => {
+    await expect(
+      readProjectArchive(await archive(reason), artifact, null, signal),
+    ).rejects.toMatchObject({ code: "slicing_invalid_source" });
+  });
+
+  it("refuses a stale replay", async () => {
+    const replay = aSlice();
+    replay.plan.project = {
+      format: "3mf",
+      manifest_sha256: "1".repeat(64),
+      parts: [],
+      acknowledged: true,
+    };
+    await expect(
+      readProjectArchive(await archive(), artifact, replay, signal),
+    ).rejects.toMatchObject({ code: "slicing_stale" });
   });
 });

@@ -1,3 +1,4 @@
+import { noticeText } from "./notices";
 import { useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -161,7 +162,7 @@ interface NoticeProps {
   commands: Commands;
 }
 
-export function Notices({ status, commands }: Omit<NoticeProps, "text">) {
+export function Notices({ status, commands, text }: NoticeProps) {
   const { state } = commands;
   const warnings = new Set([
     ...(status?.plan.warnings ?? []),
@@ -180,9 +181,14 @@ export function Notices({ status, commands }: Omit<NoticeProps, "text">) {
           {state.message}
         </p>
       )}
+      {status?.plan.client_output?.warnings.map((message, index) => (
+        <p key={index} className="wrap-anywhere text-muted-foreground">
+          {message}
+        </p>
+      ))}
       {Array.from(warnings, (warning) => (
         <p key={warning} className="text-muted-foreground">
-          {warning}
+          {noticeText(text, warning)}
         </p>
       ))}
     </>
@@ -191,6 +197,7 @@ export function Notices({ status, commands }: Omit<NoticeProps, "text">) {
 
 export function Readiness({
   text,
+  sequence,
   status,
   commands,
   mixed,
@@ -198,6 +205,7 @@ export function Readiness({
   validate,
   enableSupport,
 }: NoticeProps & {
+  sequence?: { numbers: number[]; index: number } | null;
   mixed: boolean;
   ready: boolean;
   validate: () => void;
@@ -205,31 +213,54 @@ export function Readiness({
 }) {
   const { state, busy } = commands;
   const active = running(status);
-  const label = busy
-    ? text(busy === "save" ? "saving" : busy === "add" ? "adding" : busy)
-    : state.kind === "validated"
-      ? text("valid")
-      : status
-        ? text(status.stage)
-        : ready && state.kind !== "error"
-          ? text("ready")
-          : null;
+  const progress = state.kind === "working" ? state.progress : undefined;
+  const label =
+    progress === "sending"
+      ? text("browserUploading")
+      : progress !== undefined
+        ? text("browserRunning", { value: formatNumber(Math.round(progress)) })
+        : busy
+          ? text(busy === "save" ? "saving" : busy === "add" ? "adding" : busy)
+          : state.kind === "validated"
+            ? text("valid")
+            : status
+              ? text(status.stage)
+              : ready && state.kind !== "error"
+                ? text("ready")
+                : null;
   return (
     <div className="mt-auto shrink-0 space-y-2 border-t px-4 py-3">
-      {(active || busy) && (
-        <progress aria-label={text("progress")} className="block h-1.5 w-full accent-primary" />
+      {sequence && (
+        <div className="space-y-1">
+          <p role="status" className="font-medium tabular-nums">
+            {text("allProgress", {
+              number: sequence.numbers[sequence.index],
+              index: sequence.index + 1,
+              total: sequence.numbers.length,
+            })}
+          </p>
+          <p className="text-xs leading-relaxed text-muted-foreground">{text("allNote")}</p>
+        </div>
+      )}
+      {(active || busy || sequence) && (
+        <progress
+          aria-label={text("progress")}
+          max={100}
+          value={progress !== undefined && progress !== "sending" ? progress : undefined}
+          className="block h-1.5 w-full accent-primary"
+        />
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span role="status" className="font-medium">
           {label}
         </span>
-        {!active && (
+        {!active && !sequence && (
           <Button size="sm" variant="outline" disabled={!ready} onClick={validate}>
             {text("check")}
           </Button>
         )}
       </div>
-      <Notices commands={commands} status={status} />
+      <Notices text={text} commands={commands} status={status} />
       {ready &&
         status?.stage === "failed" &&
         status.error === "slicing_needs_support" &&

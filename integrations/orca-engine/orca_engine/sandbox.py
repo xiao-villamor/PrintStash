@@ -57,7 +57,14 @@ def installed(
 
 
 def _command(
-    engine: Installation, status: int, block: int, inputs: Path | None, count: int
+    engine: Installation,
+    status: int,
+    block: int,
+    inputs: Path | None,
+    count: int,
+    *,
+    project: bool = False,
+    slots: int = 1,
 ) -> list[str]:
     app_libs = "/app/lib/orca-runtime:/app/bin:/app/lib"
     arguments = [
@@ -145,13 +152,22 @@ def _command(
     ]
     if inputs is None:
         return arguments + ["--help"]
+    materials = [
+        "/input/filament.json",
+        *(f"/input/filament-{i}.json" for i in range(2, slots + 1)),
+    ]
+    sources = (
+        ["/input/project.3mf"]
+        if project
+        else [f"/input/object-{i}.stl" for i in range(count)]
+    )
     return arguments + [
         "--datadir",
         "/work/data",
         "--load-settings",
         "/input/machine.json;/input/process.json",
         "--load-filaments",
-        "/input/filament.json",
+        ";".join(materials),
         "--orient",
         "0",
         "--arrange",
@@ -165,7 +181,7 @@ def _command(
         "0",
         "--outputdir",
         "/out",
-        *(f"/input/object-{i}.stl" for i in range(count)),
+        *sources,
     ]
 
 
@@ -223,7 +239,12 @@ def _output_volume(
 
 @contextmanager
 def run(
-    engine: Installation, inputs: Path | None = None, count: int = 0
+    engine: Installation,
+    inputs: Path | None = None,
+    count: int = 0,
+    *,
+    project: bool = False,
+    slots: int = 1,
 ) -> Generator[int, None, None]:
     if os.getuid() == 0 or os.geteuid() == 0:
         raise Refusal(
@@ -243,7 +264,9 @@ def run(
         )
         try:
             proc = subprocess.Popen(
-                _command(engine, status, block, inputs, count),
+                _command(
+                    engine, status, block, inputs, count, project=project, slots=slots
+                ),
                 env={},
                 stdin=subprocess.DEVNULL,
                 stdout=stdout,

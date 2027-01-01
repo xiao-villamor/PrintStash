@@ -8,12 +8,16 @@ import re
 import struct
 from array import array
 from collections.abc import Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import Code, Refusal
 from .files import MAX_PLATE, MAX_SOURCE, read_regular
+from .options import OPTION_KEYS, Options, parse_options
+from .palette import Palette
 from .profiles import Profile, Rectangle
+from .project import Project, project_writer
 
 _MAX_TRIANGLES = 2_000_000
 _FACET = struct.Struct("<12f2x")
@@ -137,10 +141,11 @@ class Pose:
     ry: float
     rz: float
     scale: float
+    options: Options
 
 
-def _pose(raw: object) -> Pose:
-    if not isinstance(raw, dict) or set(raw) != {
+def _pose(raw: object, profile: Profile, slots: int) -> Pose:
+    required = {
         "source",
         "x",
         "y",
@@ -148,7 +153,8 @@ def _pose(raw: object) -> Pose:
         "ry",
         "rz",
         "scale",
-    }:
+    }
+    if not isinstance(raw, dict) or set(raw) - OPTION_KEYS != required:
         raise Refusal(
             Code.INVALID_PLATE, "Expected a source, XY position, rotations and scale"
         )
@@ -162,7 +168,9 @@ def _pose(raw: object) -> Pose:
             )
     if max(abs(raw["x"]), abs(raw["y"])) > 1000 or not 0.01 <= raw["scale"] <= 10000:
         raise Refusal(Code.INVALID_PLATE, "Check the position and scale")
-    return Pose(**raw)
+    return Pose(
+        **{k: raw[k] for k in required}, options=parse_options(raw, profile, slots)
+    )
 
 
 def _rotate(data: bytes, pose: Pose) -> tuple[array, list[float], list[float]]:
@@ -275,8 +283,13 @@ def _write_object(
 
 
 def prepare_inputs(
-    work: Path, hashes: list[str], objects: object, profile: Profile, dest: Path | None
-) -> None:
+    work: Path,
+    hashes: list[str],
+    objects: object,
+    profile: Profile,
+    dest: Path | None,
+    palette: Palette = (),
+) -> int | None:
     if (
         not isinstance(objects, list)
         or not 1 <= len(objects) <= 16
@@ -285,7 +298,9 @@ def prepare_inputs(
         raise Refusal(
             Code.INVALID_PLATE, "Place between one and sixteen objects on a plate"
         )
-    poses = [_pose(raw) for raw in objects]
+    poses = [_pose(raw, profile, len(palette) or 1) for raw in objects]
+    if sum(len(p.options.supports) + len(p.options.colors) for p in poses) > 12000:
+        raise Refusal(Code.INVALID_PLATE, "Limit each plate to 12,000 paint ranges")
     if {pose.source for pose in poses} != set(range(len(hashes))):
         raise Refusal(
             Code.INVALID_PLATE,
@@ -295,6 +310,36 @@ def prepare_inputs(
         if dest.exists() or dest.is_symlink():
             raise Refusal(Code.FAILED, "Staging requires a fresh private directory")
         dest.mkdir(mode=0o700)
+    advanced = bool(palette) or any(pose.options.advanced for pose in poses)
+    with (
+        project_writer(dest / "project.3mf", profile, palette)
+        if advanced and dest is not None
+        else nullcontext() as project
+    ):
+        triangles = _stage_objects(work, hashes, poses, profile, dest, project)
+    if dest is not None:
+        presets = {
+            "machine": profile.machine,
+            "filament": profile.filament,
+            "process": profile.process,
+        }
+        for index, slot in enumerate(palette[1:], 2):
+            presets[f"filament-{index}"] = slot.profile.filament
+        for name, value in presets.items():
+            (dest / f"{name}.json").write_text(
+                json.dumps(value, allow_nan=False), encoding="utf-8"
+            )
+    return triangles if advanced else None
+
+
+def _stage_objects(
+    work: Path,
+    hashes: list[str],
+    poses: list[Pose],
+    profile: Profile,
+    dest: Path | None,
+    project: Project | None,
+) -> int:
     placed = []
     remaining = _MAX_TRIANGLES
     budget = MAX_PLATE
@@ -319,7 +364,10 @@ def prepare_inputs(
                 profile, pose, [high[i] - low[i] for i in range(3)], placed
             )
             placed.append(footprint)
-            if dest is not None:
+            pose.options.check_mesh(footprint, high[2] - low[2], positions, profile.bed)
+            if project is not None:
+                project.add(index, pose.options, positions, low, footprint)
+            elif dest is not None:
                 _write_object(
                     dest / f"object-{index}.stl",
                     positions,
@@ -327,12 +375,4 @@ def prepare_inputs(
                     footprint.front - low[1],
                     -low[2],
                 )
-    if dest is not None:
-        for name, value in (
-            ("machine", profile.machine),
-            ("filament", profile.filament),
-            ("process", profile.process),
-        ):
-            (dest / f"{name}.json").write_text(
-                json.dumps(value, allow_nan=False), encoding="utf-8"
-            )
+    return _MAX_TRIANGLES - remaining

@@ -12,7 +12,9 @@ from app.db.models import (
 from app.db.scopes import live
 from app.modules.identity import rbac
 from app.modules.library import design_versions
-from app.schemas.slicing import MAX_SOURCE_BYTES, SlicePlan
+from app.schemas.slicing import MAX_SOURCE_BYTES, ProjectFormat, SlicePlan
+
+SLICING_FORMATS = (FileType.STL, FileType.THREE_MF, FileType.STEP)
 
 
 def account(
@@ -48,6 +50,7 @@ def source(
     design_version_id: int,
     source_file_id: int,
     source_sha256: str,
+    project_format: ProjectFormat | None = None,
 ) -> File:
     model(session, user, model_id)
     row = session.exec(
@@ -64,7 +67,8 @@ def source(
     ).first()
     if row is None:
         raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
-    if row.file_type != FileType.STL or not 84 <= row.size_bytes <= MAX_SOURCE_BYTES:
+    expected = FileType(project_format) if project_format else FileType.STL
+    if row.file_type != expected or not 84 <= row.size_bytes <= MAX_SOURCE_BYTES:
         raise OperationError("slicing_invalid_source", kind=ErrorKind.UNPROCESSABLE)
     design_versions.revision_target(session, model_id, design_version_id)
     return row
@@ -80,6 +84,7 @@ def authorize(session: Session, user: User, plan: SlicePlan) -> File:
         design_version_id=plan.design_version_id,
         source_file_id=plan.source_file_id,
         source_sha256=plan.source_sha256,
+        project_format=plan.project.format if plan.project else None,
     )
     configuration.authorize(session, user, plan)
     return artifact

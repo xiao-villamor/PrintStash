@@ -10,7 +10,7 @@ import { uiText } from "@/lib/locale";
 import type { SliceCatalog, SliceStatus } from "@/types/slicing";
 import { CostDetails, Estimates, RevisionForm, Notices, type Commands } from "./results";
 import { printRecipe } from "./recipe";
-import { SpoolCheck } from "./spool-check";
+import { MaterialUsage } from "./material-usage";
 import type { SliceText } from "./text";
 
 const toolpathView = [plateView.x, plateView.z, -plateView.y] as const;
@@ -75,6 +75,7 @@ export function Review({
             >
               <GcodeViewer
                 url={sliceGcodePath(status)}
+                filamentColors={plan.configuration.filaments?.map((slot) => slot.color)}
                 controlsContainers={{ layers, view }}
                 mountBed={mountBed}
                 isometric={toolpathView}
@@ -117,10 +118,7 @@ export function Review({
                 {plan.target?.printer_name ?? profile.machine_model} ·{" "}
                 {text("millimeters", { value: formatNumber(profile.nozzle_mm) })}
               </p>
-              <p className="truncate text-muted-foreground" title={profile.filament}>
-                {plan.target?.feed?.spool_name ?? profile.filament}
-              </p>
-              <SpoolCheck text={text} plan={plan} catalog={catalog} grams={result.grams} />
+              <MaterialUsage text={text} plan={plan} catalog={catalog} result={result} />
             </div>
             {notice && <p role="status">{notice}</p>}
             {error && <ReadFailure title={text("readFailed")} error={error} onRetry={retry} />}
@@ -152,7 +150,7 @@ export function Review({
           )}
         </div>
         <div className="shrink-0 space-y-3 border-t px-4 py-4">
-          <Notices commands={commands} status={status} />
+          <Notices text={text} commands={commands} status={status} />
           <RevisionForm
             text={text}
             status={status}

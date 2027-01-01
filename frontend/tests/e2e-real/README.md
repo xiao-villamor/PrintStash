@@ -238,8 +238,14 @@ namespaces and util-linux. Use a checkout without `backend/.env`.
 
 - [Slicing](installations/slicing.spec.ts) opens a Library STL on a default
   installation and another with a test runner. It checks plate edits, validation,
-  layer preview and the saved Revision after a reload. The runner implements
-  the local protocol with deterministic G-code so CI needs no slicer installation.
+  a separate preview for each plate after Slice all, and the saved Revision
+  after a reload. The project journeys use
+  the backend’s `step` extra to open a STEP solid, check an expert preset, paint
+  faces, edit a modifier and review both plates of an OrcaSlicer 3MF. The runner
+  produces deterministic G-code so CI needs no slicer installation.
+- [Slicing settings](installations/slicing-settings.spec.ts) switches a provisioned
+  engine off and back on, checks that a blocked registration stays hidden, and
+  opens a Library plate with the current account’s preferred engine.
 - [Restore](installations/restore.spec.ts) downloads a backup from Settings,
   uploads and restores it in the other installation and restarts the backend.
   It compares the description, revisions and Artifact bytes, and then adds a

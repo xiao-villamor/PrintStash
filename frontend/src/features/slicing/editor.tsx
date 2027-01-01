@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { Box, Download, Eye, Layers } from "lucide-react";
+import { Box, Download, Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReadFailure } from "@/components/read-failure";
+import { ApiError } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { FileRead, ModelRead } from "@/types";
 import type {
+  ProjectSource,
   SliceCatalog,
   SliceProfile,
   SliceSettings,
@@ -15,6 +17,7 @@ import type {
 } from "@/types/slicing";
 import { RevisionSettings } from "./revision-settings";
 import { Controls } from "./controls";
+import { FilamentPalette, PaletteButton } from "./filament-palette";
 import { History } from "./history";
 import { materialOptions, offline } from "./materials";
 import { Prepare } from "./prepare";
@@ -23,24 +26,28 @@ import { Readiness } from "./results";
 import { projectFits } from "./sources";
 import { Review } from "./review";
 import { TransferPart } from "./transfer-part";
-import { canStep, editBook } from "./plate-edits";
-import type { EditPlate, PlateHistory } from "./plate-state";
+import { canStep, editBook, type BookEdit } from "./plate-edits";
+import { usePartTools } from "./use-part-tools";
+import { ObjectInspector, PartWarning } from "./object-inspector";
+import { SliceAll } from "./slice-all";
+import type { PlateHistory } from "./plate-state";
 import {
   activePlate,
   changePlate,
   changeProcess,
   createBook,
   resetResults,
-  snapshot,
+  switchPlate,
   type LoadedPlate,
   type PlateBook,
 } from "./plate-book";
 import { PlateBar } from "./plate-bar";
 import { inspectPlate, printableBed, type PrintableBed } from "./placement";
-import { previewable, running } from "./queries";
+import { previewable } from "./queries";
 import { fields, validSetting } from "./settings";
+import { invalidSupportSlot, validateExpert } from "./expert";
 import type { SliceText } from "./text";
-import { useCommands } from "./use-commands";
+import { usePlateJobs } from "./use-plate-jobs";
 import { WorkspaceTitle } from "./workspace-title";
 import { useWorkspaceShortcuts } from "./use-shortcuts";
 
@@ -49,13 +56,17 @@ interface Props {
   file: FileRead;
   model: ModelRead;
   pieces: LoadedPlate[];
-  initialBook?: { book: PlateBook; defaults: SliceSettings };
+  initialProfile?: SliceProfile;
+  initialBook?: { book: PlateBook; defaults: SliceSettings; profile?: SliceProfile };
+  imported?: boolean;
+  project?: ProjectSource;
   replay: SliceStatus | null;
   status: SliceStatus | null;
   error: Error | null;
   retry: () => void;
   engine: SlicingEngine;
   engines: SlicingEngine[];
+  offline?: string[];
   catalog: SliceCatalog;
   onSelect: (id: string | null) => void;
   onEngine: (id: string, book: PlateBook, defaults: SliceSettings) => void;
@@ -82,62 +93,58 @@ function plateIssue(history: PlateHistory, bed: PrintableBed, text: SliceText) {
   });
 }
 
-function configuration(
-  book: PlateBook,
-  target: SliceTarget,
-  spoolId: number | null,
-  engine: SlicingEngine,
-  profile: SliceProfile,
-) {
-  const { files, ...plates } = snapshot(book);
-  return {
-    files,
-    input: {
-      ...target,
-      spool_id: target.feed_id ? spoolId : null,
-      engine_id: engine.id,
-      profile_id: profile.id,
-      profile_sha256: profile.sha256,
-      ...plates,
-    },
-  };
+function invalidSetting(settings: SliceSettings, profile: SliceProfile, book: PlateBook) {
+  const invalid = fields.find((field) => !validSetting(field, settings, profile));
+  if (invalid) return invalid;
+  if (
+    (settings.expert && !validateExpert(settings.expert, profile)) ||
+    invalidSupportSlot(settings, book.filaments?.length ?? 1)
+  )
+    return { key: "expert" as const };
 }
 
-function useEditor({
-  file,
-  text,
-  pieces,
-  initialBook,
-  replay,
-  status,
-  error,
-  engine,
-  engines,
-  catalog,
-  onSelect,
-}: Props) {
-  const [profile, setProfile] = useState(replay?.plan.profile ?? catalog.profiles[0]);
+function siblingIssue(book: PlateBook, profile: SliceProfile, text: SliceText) {
+  for (const plate of book.plates) {
+    if (plate.number === book.selected) continue;
+    const invalid = invalidSetting(plate.settings, profile, book);
+    const reason = invalid
+      ? text("invalidSetting", { name: text(invalid.key) })
+      : plateIssue(plate.history, printableBed(profile, plate.settings), text);
+    if (reason) return text("allIssue", { number: plate.number, reason });
+  }
+  return null;
+}
+
+function useProjectDraft({ pieces, initialBook, replay, catalog, initialProfile }: Props) {
+  const [profile, setProfile] = useState(
+    replay?.plan.profile ?? initialBook?.profile ?? initialProfile ?? catalog.profiles[0],
+  );
   const [target, setTarget] = useState(() => restoredTarget(replay));
   const [spoolId, setSpoolId] = useState(
     replay?.plan.configuration.spool_id ?? replay?.plan.target?.feed?.spool_id ?? null,
   );
   const [book, setBook] = useState(() =>
     initialBook
-      ? changeProcess(initialBook.book, initialBook.defaults, profile.defaults)
+      ? initialBook.profile
+        ? initialBook.book
+        : changeProcess(initialBook.book, initialBook.defaults, profile.defaults)
       : createBook(pieces, profile.defaults, replay),
   );
+  return { profile, setProfile, target, setTarget, spoolId, setSpoolId, book, setBook };
+}
+
+function useEditor(props: Props) {
+  const { file, text, project, replay, status, engine, engines, catalog, onSelect } = props;
+  const { profile, setProfile, target, setTarget, spoolId, setSpoolId, book, setBook } =
+    useProjectDraft(props);
   const { history, settings, imported, request } = activePlate(book);
   const [showOutput, setShowOutput] = useState(Boolean(replay));
-  const commands = useCommands(file, text, (receipt) => {
-    setBook((value) => changePlate(value, { request: receipt.id }));
-    setShowOutput(true);
-    onSelect(receipt.id);
-  });
-  const result = status?.id === request ? status : null;
-  const active = running(result);
-  const locked = Boolean(commands.busy) || active || Boolean(request && !result && !error);
-  const available = previewable(result);
-  const preview = showOutput && available && result;
+  const current = status?.id === request ? status : null;
+  const mismatch =
+    previewable(current) && current?.plan.configuration.plate_number !== book.selected;
+  const result = mismatch ? null : current;
+  const error = mismatch ? new ApiError(409, "slicing_stale", "") : props.error;
+  const reviewing = Boolean(project && !project.acknowledged && !replay);
   const { present: layout } = history;
   const bed = printableBed(profile, settings);
   const issue = projectFits(
@@ -146,12 +153,38 @@ function useEditor({
   )
     ? plateIssue(history, bed, text)
     : text("projectLimit");
-  const invalid = fields.find((field) => !validSetting(field, settings, profile));
+  const invalid = invalidSetting(settings, profile, book);
+  const currentEngine = engines.find(
+    (item) =>
+      item.id === engine.id &&
+      item.binary_sha256 === engine.binary_sha256 &&
+      item.provider_sha256 === engine.provider_sha256,
+  );
+  const parts = usePartTools(currentEngine ?? engine, catalog, profile, book, target, spoolId);
   const live =
-    engines.some((item) => item.id === engine.id && item.binary_sha256 === engine.binary_sha256) &&
+    !!currentEngine &&
     catalog.profiles.some((item) => item.id === profile.id && item.sha256 === profile.sha256);
   const { stale: staleTarget } = materialOptions(catalog, profile, target, spoolId);
-  const canRun = !locked && live && !staleTarget && !invalid && !issue && !error;
+  const jobs = usePlateJobs({
+    file,
+    project,
+    text,
+    engine,
+    profile,
+    target,
+    spoolId,
+    book,
+    setBook,
+    setShowOutput,
+    onSelect,
+    result,
+    error,
+    ready: !reviewing && live && !staleTarget && !invalid && !issue && !parts.issue && !error,
+    problem: siblingIssue(book, profile, text),
+  });
+  const { commands, submit, available } = jobs;
+  const locked = reviewing || jobs.locked;
+  const preview = showOutput && available && result;
 
   function change() {
     commands.clear();
@@ -177,18 +210,16 @@ function useEditor({
     setTarget(assignment.selected);
     if (!assignment.feed) setSpoolId(null);
   }
-  function edit(action: EditPlate) {
+  function edit(action: BookEdit) {
     const next = editBook(book, action);
-    if (activePlate(next).history.present.items !== layout.items) {
+    if (
+      activePlate(next).history.present.items !== layout.items ||
+      book.filaments !== next.filaments
+    ) {
       commands.clear();
       setShowOutput(false);
     }
     setBook(next);
-  }
-  function submit(run: boolean) {
-    if (!canRun) return;
-    const { files, input } = configuration(book, target, spoolId, engine, profile);
-    commands.submit(input, files, run);
   }
   function download() {
     if (!locked && available && result) commands.download(result);
@@ -219,19 +250,17 @@ function useEditor({
   }
   useWorkspaceShortcuts(!preview, () => submit(true), available ? download : null);
   return {
+    ...jobs,
+    error,
     result,
-    active,
-    available,
     preview,
     switchMode,
     prepared,
-    commands,
     book,
+    parts,
     selectBook,
     locked,
     mixed,
-    canRun,
-    submit,
     download,
     sourceName,
     notice,
@@ -282,6 +311,7 @@ function WorkspaceHeader({
           text={text}
           bed={editor.bed}
           book={editor.book}
+          previews={editor.previews}
           disabled={locked || Boolean(editor.invalid)}
           readOnly={!editor.live}
           onChange={editor.selectBook}
@@ -320,9 +350,24 @@ function WorkspaceHeader({
           openSlice={openSlice}
           model={model}
           current={result}
-          disabled={Boolean(commands.busy)}
+          disabled={Boolean(commands.busy) || !!editor.sequence}
         />
-        {active && result ? (
+        {editor.sequence ? (
+          <Button
+            size="sm"
+            variant="outline"
+            loading={editor.sequence.stopping}
+            onClick={editor.cancelAll}
+          >
+            {text(editor.sequence.stopping ? "cancel" : "cancelAll")}
+          </Button>
+        ) : commands.state.kind === "working" &&
+          commands.state.progress !== undefined &&
+          commands.state.progress !== "sending" ? (
+          <Button size="sm" variant="outline" onClick={commands.abortSubmission}>
+            {uiText("Cancel")}
+          </Button>
+        ) : active && result ? (
           <Button
             size="sm"
             variant="outline"
@@ -344,16 +389,16 @@ function WorkspaceHeader({
             {text(commands.busy === "export" ? "export" : "download")}
           </Button>
         ) : (
-          <Button
-            size="sm"
-            title={text("run") + " (Ctrl+R)"}
-            disabled={!canRun}
-            loading={commands.busy === "submit"}
-            onClick={() => submit(true)}
-          >
-            <Layers className="size-4" />
-            {text(commands.busy === "submit" ? "submit" : "run")}
-          </Button>
+          <SliceAll
+            text={text}
+            multiple={editor.book.plates.length > 1}
+            canRun={canRun}
+            submitting={commands.busy === "submit"}
+            busy={locked}
+            problem={editor.problem}
+            run={() => submit(true)}
+            all={editor.startAll}
+          />
         )}
       </div>
     </header>
@@ -367,10 +412,11 @@ function SettingsInspector({
   props: Props;
   editor: ReturnType<typeof useEditor>;
 }) {
-  const { file, model, text, error, retry, catalog, engine, engines, onEngine, fresh } = props;
+  const { file, model, text, retry, catalog, engine, engines, onEngine, fresh } = props;
   const {
     live,
     locked,
+    error,
     notice,
     selectTarget,
     profile,
@@ -388,6 +434,17 @@ function SettingsInspector({
     canRun,
     submit,
   } = editor;
+  const canManageFilaments = editor.parts.tabs.includes("partFilaments");
+  const inspector = {
+    tools: editor.parts,
+    text,
+    profile,
+    settings,
+    catalog,
+    printerId: target.printer_id,
+    book,
+    edit: editor.edit,
+  };
   return (
     <aside
       aria-label={text("processSettings")}
@@ -410,38 +467,74 @@ function SettingsInspector({
           </div>
         )}
         <fieldset disabled={locked || !live} className="min-w-0 space-y-5">
-          <Profiles
+          <PartWarning
             text={text}
-            catalog={live ? catalog : { ...catalog, profiles: [profile] }}
-            engines={live ? engines : [engine]}
-            engine={engine}
-            profile={profile}
-            target={target}
-            spoolId={editor.spoolId}
-            onEngine={(id) => onEngine(id, book, profile.defaults)}
-            imported={imported}
-            restore={
-              <RevisionSettings
-                file={file}
+            tools={editor.parts}
+            book={book}
+            enable={() => setSettings({ ...settings, enable_support: true })}
+            review={(issue) => {
+              editor.selectBook(
+                editBook(switchPlate(book, issue.plate), {
+                  kind: "select",
+                  index: issue.object - 1,
+                }),
+              );
+              editor.parts.setTab(issue.tab);
+            }}
+          />
+          {editor.parts.tab ? (
+            <ObjectInspector {...inspector} />
+          ) : (
+            <>
+              {props.offline?.map((message) => (
+                <p key={message} className="px-4 pt-3 text-xs text-muted-foreground">
+                  {message}
+                </p>
+              ))}
+              {live && engine.execution === "browser" && (
+                <p className="px-4 pt-3 text-xs leading-relaxed text-muted-foreground">
+                  {text("browserNotice")}
+                </p>
+              )}
+              <Profiles
+                palette={canManageFilaments && <PaletteButton {...inspector} />}
                 text={text}
-                revisions={model.files}
-                profiles={catalog.profiles}
-                apply={(capture) => {
-                  if (capture.profile.id !== profile.id) selectProfile(capture.profile);
-                  setSettings(capture.settings, capture.name);
-                }}
+                catalog={live ? catalog : { ...catalog, profiles: [profile] }}
+                engines={live ? engines : [engine]}
+                engine={engine}
+                profile={profile}
+                target={target}
+                spoolId={editor.spoolId}
+                onEngine={(id) => onEngine(id, book, profile.defaults)}
+                imported={imported}
+                restore={
+                  <RevisionSettings
+                    profile={profile}
+                    settings={settings}
+                    file={file}
+                    text={text}
+                    revisions={model.files}
+                    profiles={catalog.profiles}
+                    apply={(capture) => {
+                      if (capture.profile.id !== profile.id) selectProfile(capture.profile);
+                      setSettings(capture.settings, capture.name);
+                    }}
+                  />
+                }
+                onProfile={selectProfile}
+                onTarget={selectTarget}
               />
-            }
-            onProfile={selectProfile}
-            onTarget={selectTarget}
-          />
-          <Controls
-            plateNumber={book.plates.length > 1 ? book.selected : null}
-            text={text}
-            profile={profile}
-            values={settings}
-            onChange={setSettings}
-          />
+              <Controls
+                palette={canManageFilaments && <FilamentPalette {...inspector} projectOnly />}
+                filamentCount={book.filaments?.length ?? 1}
+                plateNumber={book.plates.length > 1 ? book.selected : null}
+                text={text}
+                profile={profile}
+                values={settings}
+                onChange={setSettings}
+              />
+            </>
+          )}
           {invalid && (
             <p className="text-destructive" role="alert">
               {text("invalidSetting", { name: text(invalid.key) })}
@@ -452,6 +545,7 @@ function SettingsInspector({
       </div>
       {!preview && (
         <Readiness
+          sequence={editor.sequence}
           text={text}
           commands={commands}
           status={result}
@@ -516,7 +610,10 @@ export function Editor(props: Props) {
             <div className="model-detail-visual">
               <div className="relative flex min-h-96 flex-1 flex-col overflow-hidden rounded-lg border border-outline-variant bg-muted">
                 <Prepare
+                  plateNumber={book.selected}
                   text={text}
+                  parts={editor.parts}
+                  imported={props.imported}
                   bed={bed}
                   layout={layout}
                   disabled={locked || !live || Boolean(preview)}
