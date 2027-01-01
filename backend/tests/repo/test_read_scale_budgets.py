@@ -13,14 +13,20 @@ PR, is ``test_read_scaling.py``.
 Budgets are about three times what a developer machine measured, to absorb a
 slower CI runner; a regression to quadratic work misses them by minutes, not
 milliseconds. The growth test does not depend on the machine at all: the library
-grows eight times, and a read may take at most sixteen times as long.
+grows eight times, and a read may take at most sixteen times as long. It pauses
+Python's garbage collector, as ``timeit`` does: a full pass walks the whole test
+process and lands in some samples only, which doubled a linear read. The budgets
+keep the collector on, because people wait for it too.
 """
 
 from __future__ import annotations
 
 import base64
+import gc
 import statistics
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -94,6 +100,16 @@ def _median_seconds(
         samples.append(time.perf_counter() - started)
         assert response.status_code == 200, response.text
     return statistics.median(samples)
+
+
+@contextmanager
+def _collector_paused() -> Iterator[None]:
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
 
 
 def _late_position(session: Session, sort: str) -> Position:
@@ -221,26 +237,30 @@ class TestLibraryReadsAtScale:
         seeded = build_library_at_scale(db_session, under=root, **AN_EIGHTH)
         if path == "/api/v1/outliner/entries":
             params = params | {"collection_id": seeded.collection_ids[0]}
-        small = max(
-            _median_seconds(
+        with _collector_paused():
+            small = max(
+                _median_seconds(
+                    client,
+                    path,
+                    params,
+                    headers,
+                    expected_tag_count=AN_EIGHTH["models"]
+                    if path == "/api/v1/tags"
+                    else None,
+                ),
+                NOISE_FLOOR_SECONDS,
+            )
+        build_library_at_scale(db_session, under=root, **THE_REST)
+
+        with _collector_paused():
+            large = _median_seconds(
                 client,
                 path,
                 params,
                 headers,
-                expected_tag_count=AN_EIGHTH["models"]
+                expected_tag_count=SUPPORTED["models"]
                 if path == "/api/v1/tags"
                 else None,
-            ),
-            NOISE_FLOOR_SECONDS,
-        )
-        build_library_at_scale(db_session, under=root, **THE_REST)
-
-        large = _median_seconds(
-            client,
-            path,
-            params,
-            headers,
-            expected_tag_count=SUPPORTED["models"] if path == "/api/v1/tags" else None,
-        )
+            )
 
         assert large / small <= MAX_GROWTH, f"{path}: {small:.3f}s -> {large:.3f}s"

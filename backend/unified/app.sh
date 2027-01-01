@@ -7,12 +7,9 @@ export NGINX_CLIENT_MAX_BODY_SIZE=${NGINX_CLIENT_MAX_BODY_SIZE:-528m}
 envsubst '${NGINX_CLIENT_MAX_BODY_SIZE}' < /app/nginx-server.template > /tmp/printstash-nginx-server.conf
 nginx -t -c /app/nginx.conf
 
-api_pid=
-nginx_pid=
 cleanup() {
   trap - EXIT TERM INT
-  if [ -n "$api_pid" ]; then kill -TERM "$api_pid" 2>/dev/null || true; fi
-  if [ -n "$nginx_pid" ]; then kill -TERM "$nginx_pid" 2>/dev/null || true; fi
+  kill -TERM $(jobs -p) 2>/dev/null || true
   wait || true
 }
 trap cleanup EXIT

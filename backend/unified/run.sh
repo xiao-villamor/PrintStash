@@ -22,11 +22,9 @@ bundled_gateway_url=http://127.0.0.1:1984
 camera_id=10002
 
 gateway_pid=
-app_pid=
 cleanup() {
   trap - EXIT TERM INT
-  if [ -n "$app_pid" ]; then kill -TERM "$app_pid" 2>/dev/null || true; fi
-  if [ -n "$gateway_pid" ]; then kill -TERM "$gateway_pid" 2>/dev/null || true; fi
+  kill -TERM $(jobs -p) 2>/dev/null || true
   wait || true
 }
 trap cleanup EXIT

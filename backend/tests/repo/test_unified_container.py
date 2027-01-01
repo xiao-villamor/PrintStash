@@ -53,7 +53,7 @@ if exit_code.exists():
         time.sleep(.01)
     sys.exit(int(exit_code.read_text()))
 while True:
-    signal.pause()
+    time.sleep(.01)
 """
 )
 
@@ -74,6 +74,16 @@ def _await(directory: Path, *names: str) -> None:
 
 def _stopped(directory: Path) -> set[str]:
     return {path.name.removesuffix(".stopped") for path in directory.glob("*.stopped")}
+
+
+def _hold_before(env: dict[str, str], directory: Path, command: str) -> None:
+    """Keep the supervisor from running `command`, so a signal lands first."""
+    hold = directory / "hold"
+    hold.write_text(
+        f"""trap 'while [ "$BASH_COMMAND" = "{command.replace("$", chr(92) + "$")}" ]; do sleep .01; done' DEBUG
+"""
+    )
+    env["BASH_ENV"] = str(hold)
 
 
 def _terminate(script: Path, env: dict[str, str], directory: Path, *names: str) -> int:
@@ -129,6 +139,19 @@ class TestUnifiedApp:
 
         assert code == 0
         assert _stopped(tmp_path) == {"nginx", "uvicorn"}
+
+    @pytest.mark.parametrize("service", ["nginx", "uvicorn"], ids=str)
+    def test_stops_a_service_told_to_stop_as_it_starts(
+        self, app_supervisor, tmp_path: Path, service: str
+    ) -> None:
+        script, env = app_supervisor
+        pid = {"nginx": "nginx_pid", "uvicorn": "api_pid"}[service]
+        _hold_before(env, tmp_path, f"{pid}=$!")
+
+        code = _terminate(script, env, tmp_path, service)
+
+        assert code == 0
+        assert service in _stopped(tmp_path)
 
     def test_rejects_invalid_nginx_configuration(
         self, app_supervisor, tmp_path: Path
@@ -335,6 +358,19 @@ class TestUnifiedRun:
 
         assert code == 0
         assert not (tmp_path / "go2rtc.ready").exists()
+
+    @pytest.mark.parametrize("service", ["go2rtc", "app"], ids=str)
+    def test_stops_a_service_told_to_stop_as_it_starts(
+        self, supervisor, tmp_path: Path, service: str
+    ) -> None:
+        script, env = supervisor
+        pid = {"go2rtc": "gateway_pid", "app": "app_pid"}[service]
+        _hold_before(env, tmp_path, f"{pid}=$!")
+
+        code = _terminate(script, env, tmp_path, service)
+
+        assert code == 0
+        assert service in _stopped(tmp_path)
 
     def test_runs_an_operator_command_through_the_api_entrypoint(
         self, supervisor, tmp_path: Path
