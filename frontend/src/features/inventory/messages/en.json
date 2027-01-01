@@ -129,5 +129,6 @@
   "activePlans": "Queued and active prints",
   "printReference": "Print #{job}",
   "feed.other_inventory": "Different inventory",
-  "rollReference": "Spool #{roll}"
+  "rollReference": "Spool #{roll}",
+  "toolReference": "Tool T{tool}"
 }

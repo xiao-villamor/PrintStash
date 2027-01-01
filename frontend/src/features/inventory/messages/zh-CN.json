@@ -129,5 +129,6 @@
   "activePlans": "排队中和进行中的打印任务",
   "printReference": "打印任务 #{job}",
   "feed.other_inventory": "其他库存",
-  "rollReference": "线盘 #{roll}"
+  "rollReference": "线盘 #{roll}",
+  "toolReference": "工具 T{tool}"
 }

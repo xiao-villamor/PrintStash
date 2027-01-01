@@ -129,5 +129,6 @@
   "activePlans": "待機中および実行中の印刷",
   "printReference": "印刷 #{job}",
   "feed.other_inventory": "別の在庫",
-  "rollReference": "スプール #{roll}"
+  "rollReference": "スプール #{roll}",
+  "toolReference": "ツール T{tool}"
 }

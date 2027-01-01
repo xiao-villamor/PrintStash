@@ -129,5 +129,6 @@
   "activePlans": "Impresiones en cola y activas",
   "printReference": "Impresión n.º {job}",
   "feed.other_inventory": "Otro inventario",
-  "rollReference": "Bobina #{roll}"
+  "rollReference": "Bobina #{roll}",
+  "toolReference": "Herramienta T{tool}"
 }

@@ -186,8 +186,10 @@ function SnapshotSummary({
               >
                 <span>
                   {text("printReference", { job: String(plan.job_id) })}
-                  {plan.tool_index !== null && ` · T${plan.tool_index}`} ·{" "}
-                  {text("rollReference", { roll: String(plan.spool_id) })}
+                  {plan.tool_index !== null && (
+                    <> · {text("toolReference", { tool: String(plan.tool_index) })}</>
+                  )}{" "}
+                  · {text("rollReference", { roll: String(plan.spool_id) })}
                 </span>
                 <span className="font-medium">{text(`feed.${plan.status}`)}</span>
               </li>

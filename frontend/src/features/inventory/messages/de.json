@@ -129,5 +129,6 @@
   "activePlans": "Geplante und laufende Drucke",
   "printReference": "Druck Nr. {job}",
   "feed.other_inventory": "Anderer Bestand",
-  "rollReference": "Spule #{roll}"
+  "rollReference": "Spule #{roll}",
+  "toolReference": "Werkzeug T{tool}"
 }

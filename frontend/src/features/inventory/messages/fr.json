@@ -129,5 +129,6 @@
   "activePlans": "Impressions en attente et en cours",
   "printReference": "Impression nº {job}",
   "feed.other_inventory": "Autre inventaire",
-  "rollReference": "Bobine #{roll}"
+  "rollReference": "Bobine #{roll}",
+  "toolReference": "Outil T{tool}"
 }
