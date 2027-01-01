@@ -83,6 +83,7 @@ class TestLocalInventory:
             "spools": [
                 {
                     "id": spool["id"],
+                    "label_ref": spool["label_ref"],
                     "revision": weighed.json()["revision"],
                     "name": "Workshop PLA",
                     "material": "PLA",

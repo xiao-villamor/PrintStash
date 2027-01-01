@@ -52,5 +52,12 @@
   "movement.gross": "Pesada con la bobina",
   "movement.net": "Filamento pesado",
   "movement.adjust": "Corrección",
-  "error.tooHeavy": "Es más de {weight}."
+  "error.tooHeavy": "Es más de {weight}.",
+  "label": "Imprimir etiqueta",
+  "labelId": "PrintStash · #{id}",
+  "openRoll": "Abrir bobina",
+  "scan": "Escanea desde un dispositivo con acceso a {host}. Inicia sesión como administrador.",
+  "allRolls": "Todas las bobinas",
+  "unknownLabel": "Esta etiqueta no corresponde a ninguna bobina local.",
+  "exportCsv": "Exportar CSV"
 }

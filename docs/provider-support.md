@@ -518,6 +518,24 @@ inventory even when you disable it.
 Local balances change manually. Finishing a print does not deduct material
 from a local roll. You can still use manual printer feeds and filament profiles.
 
+### Label a roll or register another like it
+
+Open the roll’s **More actions** menu in Materials.
+
+- **Duplicate** opens a new roll with the same details and a full starting
+  weight. Check the tare, location and remaining weight before saving.
+  The new roll has its own number and history.
+- **Print label** previews the roll number, material, name and a QR code.
+  Print from a PrintStash address your scanner can reach. The code opens
+  the roll in Materials after administrator sign-in. It grants no access
+  by itself. A label keeps pointing to the same roll after renaming or
+  archiving. Reprint it if the server address changes.
+- **All spools** returns from a label to the catalog.
+
+Choose **Export CSV** in the page header for all local rolls, including
+archived rolls and those outside the current filter. Weights are in grams.
+This file is a stock snapshot. Use a vault backup to retain movement history.
+
 ## Find a spool
 
 1. As a vault administrator, save your connection in **Settings → Spoolman**.

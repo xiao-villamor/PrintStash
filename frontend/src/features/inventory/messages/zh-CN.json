@@ -52,5 +52,12 @@
   "movement.gross": "连同料盘称重",
   "movement.net": "耗材称重",
   "movement.adjust": "修正",
-  "error.tooHeavy": "超过了 {weight}。"
+  "error.tooHeavy": "超过了 {weight}。",
+  "label": "打印标签",
+  "labelId": "PrintStash · #{id}",
+  "openRoll": "打开料卷",
+  "scan": "请用能访问 {host} 的设备扫描，需要管理员登录。",
+  "allRolls": "全部料卷",
+  "unknownLabel": "此标签未匹配到本地料卷。",
+  "exportCsv": "导出 CSV"
 }

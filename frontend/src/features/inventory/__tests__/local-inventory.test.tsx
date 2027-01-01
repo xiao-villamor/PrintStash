@@ -35,6 +35,12 @@ describe("LocalInventory", () => {
     );
   });
 
+  it("never substitutes another roll for a missing label", async () => {
+    renderInventory([aLocalSpool()], { at: "/materials?roll=missing" });
+    expect(await screen.findByText("This label does not match a local spool.")).toBeVisible();
+    expect(screen.queryByText("Ocean PLA")).toBeNull();
+  });
+
   it("finds a spool by its storage location", async () => {
     renderInventory([
       aLocalSpool(),

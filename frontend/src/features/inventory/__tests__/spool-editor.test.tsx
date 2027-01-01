@@ -39,6 +39,23 @@ async function fillRequired(dialog: Dialog) {
 }
 
 describe("AddSpoolDialog", () => {
+  it("starts a duplicate at full weight with its own opening balance", async () => {
+    const app = renderInventory([aLocalSpool({ remaining_g: 50 })]);
+    app.accept(CREATE, aLocalSpool({ id: 9, name: "New PLA" }));
+    await openFromMenu("Ocean PLA", "Duplicate");
+    const dialog = within(await screen.findByRole("dialog"));
+    await enter(dialog.getByLabelText("Name"), "New PLA");
+    await save(dialog);
+    await spoolRow(/New PLA/);
+    expect(app.sent("POST")[0].body).toMatchObject({
+      name: "New PLA",
+      remaining_g: 1000,
+      initial_g: 1000,
+      tare_g: 200,
+      material: "PLA",
+    });
+  });
+
   it("registers a partly used roll", async () => {
     const app = renderInventory([]);
     app.accept(CREATE, aLocalSpool({ remaining_g: 640.5 }));

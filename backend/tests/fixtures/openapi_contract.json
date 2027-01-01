@@ -22122,6 +22122,10 @@
             "title": "Initial G",
             "type": "number"
           },
+          "label_ref": {
+            "title": "Label Ref",
+            "type": "string"
+          },
           "location": {
             "anyOf": [
               {
@@ -22173,6 +22177,7 @@
           }
         },
         "required": [
+          "label_ref",
           "id",
           "revision",
           "name",

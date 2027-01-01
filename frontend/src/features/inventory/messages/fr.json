@@ -52,5 +52,12 @@
   "movement.gross": "Pesée avec la bobine",
   "movement.net": "Filament pesé",
   "movement.adjust": "Correction",
-  "error.tooHeavy": "C’est plus que {weight}."
+  "error.tooHeavy": "C’est plus que {weight}.",
+  "label": "Imprimer l’étiquette",
+  "labelId": "PrintStash · #{id}",
+  "openRoll": "Ouvrir la bobine",
+  "scan": "Scannez depuis un appareil ayant accès à {host}. Connexion administrateur requise.",
+  "allRolls": "Toutes les bobines",
+  "unknownLabel": "Cette étiquette ne correspond à aucune bobine locale.",
+  "exportCsv": "Exporter en CSV"
 }

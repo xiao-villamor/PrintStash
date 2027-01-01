@@ -1,0 +1,26 @@
+.spool-label {
+  display: grid;
+  grid-template-columns: 31mm 1fr;
+  align-items: center;
+  gap: 2mm;
+  width: 85mm;
+  max-width: 100%;
+  padding: 2mm;
+  border: 0.25mm solid currentColor;
+  border-radius: 2mm;
+  background: var(--paper);
+  color: var(--ink-on-light);
+  font-size: 9pt;
+  line-height: 1.2;
+}
+.spool-print-sheet {
+  display: none;
+}
+@media print {
+  body:has(> .spool-print-sheet) > :not(.spool-print-sheet) {
+    display: none !important;
+  }
+  .spool-print-sheet {
+    display: block;
+  }
+}

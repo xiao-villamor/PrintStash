@@ -52,5 +52,12 @@
   "movement.gross": "Weighed with the spool",
   "movement.net": "Filament weighed",
   "movement.adjust": "Correction",
-  "error.tooHeavy": "This is more than {weight}."
+  "error.tooHeavy": "This is more than {weight}.",
+  "label": "Print label",
+  "labelId": "PrintStash · #{id}",
+  "openRoll": "Open spool",
+  "scan": "Scan from a device that can reach {host}. Administrator sign-in is required.",
+  "allRolls": "All spools",
+  "unknownLabel": "This label does not match a local spool.",
+  "exportCsv": "Export CSV"
 }

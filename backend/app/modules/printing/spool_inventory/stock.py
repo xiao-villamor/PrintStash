@@ -14,6 +14,7 @@ from uuid import UUID
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
+from app.core.time import ensure_utc
 from app.db.models import (
     LocalSpool,
     LocalSpoolMovement,
@@ -52,7 +53,9 @@ def _grams(milligrams: int) -> float:
 
 
 def _read(spool: LocalSpool) -> LocalSpoolRead:
+    identity = f"local-spool:{stored_id(spool)}:{ensure_utc(spool.created_at).isoformat(timespec='microseconds')}"
     return LocalSpoolRead(
+        label_ref=sha256(identity.encode()).hexdigest()[:32],
         id=stored_id(spool),
         revision=spool.revision,
         name=spool.name,

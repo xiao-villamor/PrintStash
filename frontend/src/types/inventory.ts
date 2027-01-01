@@ -16,6 +16,7 @@ export interface SpoolOpening extends SpoolDetails {
 }
 
 export interface Spool extends SpoolOpening {
+  label_ref: string;
   id: number;
   revision: number;
   archived: boolean;

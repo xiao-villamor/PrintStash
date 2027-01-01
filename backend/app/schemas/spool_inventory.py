@@ -46,6 +46,7 @@ class InventorySource(StrEnum):
 
 
 class LocalSpoolRead(BaseModel):
+    label_ref: str
     id: int
     revision: int
     name: str

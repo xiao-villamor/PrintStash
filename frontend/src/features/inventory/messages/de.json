@@ -52,5 +52,12 @@
   "movement.gross": "Mit Spule gewogen",
   "movement.net": "Filament gewogen",
   "movement.adjust": "Korrektur",
-  "error.tooHeavy": "Das ist mehr als {weight}."
+  "error.tooHeavy": "Das ist mehr als {weight}.",
+  "label": "Etikett drucken",
+  "labelId": "PrintStash · #{id}",
+  "openRoll": "Spule öffnen",
+  "scan": "Zum Scannen muss das Gerät {host} erreichen. Anmeldung als Administrator erforderlich.",
+  "allRolls": "Alle Spulen",
+  "unknownLabel": "Dieses Etikett passt zu keiner lokalen Spule.",
+  "exportCsv": "CSV exportieren"
 }

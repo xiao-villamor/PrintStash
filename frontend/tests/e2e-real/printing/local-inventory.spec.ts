@@ -1,4 +1,5 @@
 /** A workshop without Spoolman can weigh a roll and trace its balance after reloading. */
+import { readFile } from "node:fs/promises";
 import { expect, SOURCE_ADMIN, test } from "../installations/fixtures";
 import { collapseNavigationSidebar } from "../util";
 
@@ -42,6 +43,32 @@ test.describe("Local inventory", () => {
       await expect(dialog).toContainText("After the enclosure print");
       await expect(dialog).toContainText(/375\s*g/);
       expect(externalReads).toEqual([]);
+    });
+    await test.step("Identify the original after registering another roll", async () => {
+      await page.keyboard.press("Escape");
+      const more = roll.getByRole("button", { name: /More actions/ });
+      await more.click();
+      await page.getByRole("menuitem", { name: "Duplicate" }).click();
+      await dialog.getByLabel("Name", { exact: true }).fill("Second PLA");
+      await save.click();
+      await expect(page.getByRole("row", { name: /Second PLA/ })).toBeVisible();
+      const download = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Export CSV" }).click();
+      const csv = await readFile(await (await download).path(), "utf8");
+      expect(csv).toContain("Second PLA");
+      expect(csv).toContain("Ocean PLA");
+      await more.click();
+      await page.getByRole("menuitem", { name: "Print label" }).click();
+      await expect(dialog.getByRole("img", { name: "Print label" })).toBeVisible();
+      await page.emulateMedia({ media: "print" });
+      await expect(page.getByRole("main")).toBeHidden();
+      await expect(page.locator(".spool-print-sheet")).toBeVisible();
+      await expect(page.locator(".spool-print-sheet")).toContainText("Ocean PLA");
+      await page.emulateMedia({ media: "screen" });
+      await dialog.getByRole("link", { name: "Open spool" }).click();
+      await expect(page.getByRole("link", { name: "All spools" })).toBeVisible();
+      await expect(roll).toContainText(/625\s*g/);
+      await expect(page.getByText("Second PLA")).toHaveCount(0);
     });
     await test.step("Show the same roll on Home", async () => {
       const { id } = await (await page.request.get("/api/v1/auth/me")).json();

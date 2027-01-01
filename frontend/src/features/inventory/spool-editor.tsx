@@ -156,10 +156,18 @@ function DetailsFields({
   );
 }
 
-export function AddSpoolDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function AddSpoolDialog({
+  open,
+  onClose,
+  template,
+}: {
+  open: boolean;
+  onClose: () => void;
+  template?: Spool;
+}) {
   const text = useInventoryText();
-  const [draft, setDraft] = useState(EMPTY);
-  const [initial, setInitial] = useState("");
+  const [draft, setDraft] = useState(() => (template ? draftOf(template) : EMPTY));
+  const [initial, setInitial] = useState(template ? String(template.initial_g) : "");
   const [remaining, setRemaining] = useState<string | null>(null);
   const [operationId] = useState(requestKey);
   const { save, saving, problem } = useSpoolSave(text, () => {

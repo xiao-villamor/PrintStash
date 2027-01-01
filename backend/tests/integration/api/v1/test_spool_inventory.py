@@ -78,6 +78,7 @@ class TestReadInventory:
             "spools": [
                 {
                     "id": spool.id,
+                    "label_ref": response.json()["spools"][0]["label_ref"],
                     "revision": 1,
                     "name": "Ocean",
                     "material": "PLA",
@@ -91,6 +92,20 @@ class TestReadInventory:
                 }
             ],
         }
+
+    def test_labels_distinguish_identical_rolls_after_a_rename(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        first = make_local_spool("PLA")
+        make_local_spool("PLA")
+        rolls = client.get(INVENTORY, headers=auth_headers).json()["spools"]
+        renamed = client.patch(
+            f"{SPOOLS}/{first.id}",
+            headers=auth_headers,
+            json={"revision": 1, "name": "Blue"},
+        )
+        assert rolls[0]["label_ref"] != rolls[1]["label_ref"]
+        assert renamed.json()["label_ref"] == rolls[0]["label_ref"]
 
     def test_lists_archived_rolls_after_the_others(
         self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
@@ -175,6 +190,7 @@ class TestCreateSpool:
         described = {key: DRAFT[key] for key in DRAFT if key != "operation_id"}
         assert created == described | {
             "id": created["id"],
+            "label_ref": created["label_ref"],
             "revision": 1,
             "archived": False,
         }
@@ -313,6 +329,7 @@ class TestUpdateSpool:
             | {
                 "id": spool.id,
                 "revision": 2,
+                "label_ref": response.json()["label_ref"],
                 "initial_g": 1000,
                 "remaining_g": 1000,
                 "archived": False,

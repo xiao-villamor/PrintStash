@@ -18,6 +18,8 @@ import { useRouter, useSearchParams } from "@/lib/navigation";
 import { toast } from "@/lib/toast";
 import type { Spool } from "@/types/inventory";
 
+import { SpoolLabelDialog } from "./label-dialog";
+import { exportInventory } from "./export";
 import { SpoolHistoryDialog } from "./history-dialog";
 import { useSpoolWrite, type useInventory } from "./queries";
 import { SpoolCatalog, type CatalogSpool } from "./spool-catalog";
@@ -59,9 +61,12 @@ function catalogSpool(spool: Spool): CatalogSpool {
   };
 }
 
-type SpoolDialog = { kind: "add" } | { kind: "edit" | "weigh" | "history"; spool: Spool };
+type SpoolDialog =
+  | { kind: "add"; template?: Spool }
+  | { kind: "label" | "edit" | "weigh" | "history"; spool: Spool };
 
 const SPOOL_DIALOGS = {
+  label: SpoolLabelDialog,
   edit: EditSpoolDialog,
   weigh: WeighSpoolDialog,
   history: SpoolHistoryDialog,
@@ -83,7 +88,7 @@ function useSpoolDialog() {
   const SpoolDialog = dialog && dialog.kind !== "add" ? SPOOL_DIALOGS[dialog.kind] : null;
   const element =
     dialog === null ? null : dialog.kind === "add" ? (
-      <AddSpoolDialog key={opened} {...controls} />
+      <AddSpoolDialog template={dialog.template} key={opened} {...controls} />
     ) : (
       SpoolDialog && <SpoolDialog key={opened} spool={dialog.spool} {...controls} />
     );
@@ -125,7 +130,10 @@ function Stock({
   const router = useRouter();
   const heading = useRef<HTMLHeadingElement>(null);
   const archive = useArchive(() => heading.current?.focus());
-  const asked = useSearchParams().get("stock");
+  const params = useSearchParams();
+  const asked = params.get("stock");
+  const ref = params.get("roll");
+  const selected = ref === null ? null : spools.filter((roll) => roll.label_ref === ref);
   const view: StockView = STOCK_VIEWS.find((known) => known === asked) ?? "all";
   const sorted = spools.toSorted((a, b) => a.id - b.id);
   const active = sorted.filter((spool) => !spool.archived);
@@ -144,12 +152,13 @@ function Stock({
     low: t("materials.noneLow"),
     archived: text("noneArchived"),
   } satisfies Record<StockView, string>;
+  const visible = selected ?? views[view];
   return (
     <SpoolCatalog
-      spools={views[view]}
-      total={views[view].length}
+      spools={visible}
+      total={visible.length}
       describe={catalogSpool}
-      scope="local"
+      scope={ref ?? "local"}
       view={view}
       loading={false}
       headingRef={heading}
@@ -160,19 +169,25 @@ function Stock({
         </p>
       }
       filter={
-        <Segmented
-          label={t("materials.stockLevel")}
-          value={view}
-          options={STOCK_VIEWS.map((value) => ({
-            value,
-            label: `${names[value]} ${formatNumber(views[value].length)}`,
-          }))}
-          onChange={(next) =>
-            router.replace(next === "all" ? "/materials" : `/materials?stock=${next}`)
-          }
-        />
+        selected ? (
+          <Link href="/materials" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            {text("allRolls")}
+          </Link>
+        ) : (
+          <Segmented
+            label={t("materials.stockLevel")}
+            value={view}
+            options={STOCK_VIEWS.map((value) => ({
+              value,
+              label: `${names[value]} ${formatNumber(views[value].length)}`,
+            }))}
+            onChange={(next) =>
+              router.replace(next === "all" ? "/materials" : `/materials?stock=${next}`)
+            }
+          />
+        )
       }
-      empty={{ title: empty[view] }}
+      empty={{ title: selected ? text("unknownLabel") : empty[view] }}
       last={{
         label: t("Actions"),
         headClass: "w-30 @min-[72rem]/page:w-52",
@@ -213,6 +228,11 @@ function Stock({
                 disabled={archive.pending}
                 items={[
                   { label: t("Edit"), onSelect: () => onShow({ kind: "edit", spool }) },
+                  {
+                    label: t("Duplicate"),
+                    onSelect: () => onShow({ kind: "add", template: spool }),
+                  },
+                  { label: text("label"), onSelect: () => onShow({ kind: "label", spool }) },
                   { label: text("archive"), onSelect: () => void archive.move(spool, true) },
                 ]}
               />
@@ -273,9 +293,22 @@ function LoadedInventory({ read }: { read: ReturnType<typeof useInventory> }) {
         title={t("nav.materials")}
         actions={
           read.data && (
-            <Button type="button" size="sm" onClick={() => dialog.show({ kind: "add" })}>
-              {text("add")}
-            </Button>
+            <>
+              {read.data.spools.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={read.isError}
+                  onClick={() => exportInventory(read.data.spools)}
+                >
+                  {text("exportCsv")}
+                </Button>
+              )}
+              <Button type="button" size="sm" onClick={() => dialog.show({ kind: "add" })}>
+                {text("add")}
+              </Button>
+            </>
           )
         }
       />

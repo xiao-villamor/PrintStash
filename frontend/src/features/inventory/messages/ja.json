@@ -52,5 +52,12 @@
   "movement.gross": "スプール込みで計量",
   "movement.net": "フィラメントを計量",
   "movement.adjust": "修正",
-  "error.tooHeavy": "{weight} を超えています。"
+  "error.tooHeavy": "{weight} を超えています。",
+  "label": "ラベルを印刷",
+  "labelId": "PrintStash · #{id}",
+  "openRoll": "スプールを開く",
+  "scan": "{host} に接続できる端末でスキャンしてください。管理者ログインが必要です。",
+  "allRolls": "すべてのスプール",
+  "unknownLabel": "このラベルに一致するローカルスプールはありません。",
+  "exportCsv": "CSV をエクスポート"
 }
