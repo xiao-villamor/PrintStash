@@ -75,5 +75,13 @@
   "remove": "Supprimer le champ",
   "groupBy": "Grouper par",
   "preset": "Profil de filament",
-  "copyPreset": "Copier les détails d’un profil"
+  "copyPreset": "Copier les détails d’un profil",
+  "database": "Base de données des bobines",
+  "findProduct": "Rechercher par marque, matériau, couleur ou taille",
+  "emptyWeight": "Tare {weight}",
+  "plastic": "Plastique",
+  "cardboard": "Carton",
+  "metal": "Métal",
+  "glossy": "Brillant",
+  "matte": "Mat"
 }

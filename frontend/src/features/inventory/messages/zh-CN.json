@@ -75,5 +75,13 @@
   "remove": "删除字段",
   "groupBy": "分组方式",
   "preset": "耗材配置",
-  "copyPreset": "从配置复制详情"
+  "copyPreset": "从配置复制详情",
+  "database": "料盘数据库",
+  "findProduct": "按品牌、材料、颜色或尺寸搜索",
+  "emptyWeight": "皮重 {weight}",
+  "plastic": "塑料",
+  "cardboard": "纸板",
+  "metal": "金属",
+  "glossy": "光面",
+  "matte": "哑光"
 }

@@ -75,5 +75,13 @@
   "remove": "項目を削除",
   "groupBy": "グループ化",
   "preset": "フィラメントプロファイル",
-  "copyPreset": "プロファイルから詳細をコピー"
+  "copyPreset": "プロファイルから詳細をコピー",
+  "database": "スプールデータベース",
+  "findProduct": "ブランド、素材、色、サイズで検索",
+  "emptyWeight": "風袋 {weight}",
+  "plastic": "プラスチック",
+  "cardboard": "紙製",
+  "metal": "金属",
+  "glossy": "光沢",
+  "matte": "マット"
 }

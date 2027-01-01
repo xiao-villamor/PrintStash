@@ -51,6 +51,7 @@ class InventorySource(StrEnum):
 class SpoolSpecifications(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    product_id: Label | None = None
     diameter_mm: float | None = Field(default=None, ge=0.1, le=10, allow_inf_nan=False)
     density_g_cm3: float | None = Field(
         default=None, ge=0.01, le=30, allow_inf_nan=False
@@ -191,3 +192,27 @@ class SpoolWeigh(BaseModel):
         elif self.grams < 0:
             raise ValueError("A measured weight must not be negative")
         return self
+
+
+class CatalogProduct(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    id: Label
+    vendor: Label
+    material: Material
+    name: Label
+    diameter_mm: float = Field(ge=0.1, le=10)
+    density_g_cm3: float = Field(ge=0.01, le=30)
+    initial_g: float = Field(gt=0, le=MAX_GRAMS)
+    tare_g: float | None = Field(ge=0, le=MAX_GRAMS)
+    colors: tuple[
+        Annotated[str, StringConstraints(pattern=r"^[0-9A-F]{6}([0-9A-F]{2})?$")], ...
+    ] = Field(min_length=1)
+    spool_type: Literal["plastic", "cardboard", "metal"] | None
+    extruder_temp: int | None
+    bed_temp: int | None
+    finish: Literal["glossy", "matte"] | None
+
+
+class CatalogPage(BaseModel):
+    total: int
+    products: list[CatalogProduct]

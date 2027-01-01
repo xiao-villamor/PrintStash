@@ -9,8 +9,9 @@ from app.core.security import require_auth, require_superuser
 from app.db.integer_range import MAX_INTEGER
 from app.db.models import User
 from app.db.session import get_session
-from app.modules.printing.spool_inventory import stock
+from app.modules.printing.spool_inventory import catalog, stock
 from app.schemas.spool_inventory import (
+    CatalogPage,
     InventoryRead,
     LocalSpoolRead,
     SpoolCreate,
@@ -60,3 +61,12 @@ def read_spool_history(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[SpoolMovementRead]:
     return stock.history(session, spool_id, before=before, limit=limit)
+
+
+@router.get("/catalog", dependencies=[Depends(require_superuser)])
+def search_catalog(
+    q: Annotated[str, Query(max_length=200)] = "",
+    offset: Annotated[int, Query(ge=0, le=MAX_INTEGER)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> CatalogPage:
+    return catalog.search(q, offset, limit)

@@ -75,5 +75,13 @@
   "remove": "Feld entfernen",
   "groupBy": "Gruppieren nach",
   "preset": "Filamentprofil",
-  "copyPreset": "Profildaten übernehmen"
+  "copyPreset": "Profildaten übernehmen",
+  "database": "Spulendatenbank",
+  "findProduct": "Marke, Material, Farbe oder Größe suchen",
+  "emptyWeight": "Tara {weight}",
+  "plastic": "Kunststoff",
+  "cardboard": "Pappe",
+  "metal": "Metall",
+  "glossy": "Glänzend",
+  "matte": "Matt"
 }

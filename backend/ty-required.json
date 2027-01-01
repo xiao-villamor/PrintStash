@@ -412,6 +412,7 @@
     "app/modules/printing/maintenance_windows.py",
     "app/modules/printing/needs_you.py",
     "app/modules/printing/spool_inventory/__init__.py",
+    "app/modules/printing/spool_inventory/catalog.py",
     "app/modules/printing/spool_inventory/ledger.py",
     "app/modules/printing/spool_inventory/source.py",
     "app/modules/printing/spool_inventory/specifications.py",

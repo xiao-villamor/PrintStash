@@ -503,6 +503,18 @@ roll keeps the inventory and its history. Switching inventories and importing
 Spoolman balances are unavailable. A saved Spoolman connection keeps its
 inventory even when you disable it.
 
+As an administrator, open **Materials → Spool database** to browse the
+bundled [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) catalog. Search
+for a brand, material, color or size, for example `Prusament Galaxy PLA`.
+The search runs locally. Selecting a product fills in the new roll’s name,
+material, manufacturer, primary color, starting weight, diameter, density
+and tare when known. Check these values against your roll before saving.
+Some catalog combinations may be unavailable from the manufacturer.
+Browsing leaves your inventory unchanged. Saving creates one physical roll
+with its own history. Later catalog updates leave existing rolls unchanged.
+
+To register a roll from scratch, follow these steps.
+
 1. As an administrator, open **Materials** and choose **Add spool**.
    Enter the roll's name, material and starting filament weight. For a
    partly used roll, enter the actual amount left as the remaining weight.

@@ -13,6 +13,7 @@ const columns = [
   "tare_g",
   "archived",
   "remaining_m",
+  "product_id",
   "diameter_mm",
   "density_g_cm3",
   "price",

@@ -8498,6 +8498,27 @@
         "title": "CatalogInsight",
         "type": "object"
       },
+      "CatalogPage": {
+        "properties": {
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogProduct"
+            },
+            "title": "Products",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "products"
+        ],
+        "title": "CatalogPage",
+        "type": "object"
+      },
       "CatalogPanel": {
         "additionalProperties": false,
         "description": "Any other catalog metric, read with the filters that metric supports.",
@@ -8577,6 +8598,148 @@
           "metric"
         ],
         "title": "CatalogPanel",
+        "type": "object"
+      },
+      "CatalogProduct": {
+        "properties": {
+          "bed_temp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bed Temp"
+          },
+          "colors": {
+            "items": {
+              "pattern": "^[0-9A-F]{6}([0-9A-F]{2})?$",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Colors",
+            "type": "array"
+          },
+          "density_g_cm3": {
+            "maximum": 30.0,
+            "minimum": 0.01,
+            "title": "Density G Cm3",
+            "type": "number"
+          },
+          "diameter_mm": {
+            "maximum": 10.0,
+            "minimum": 0.1,
+            "title": "Diameter Mm",
+            "type": "number"
+          },
+          "extruder_temp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extruder Temp"
+          },
+          "finish": {
+            "anyOf": [
+              {
+                "enum": [
+                  "glossy",
+                  "matte"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Id",
+            "type": "string"
+          },
+          "initial_g": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Initial G",
+            "type": "number"
+          },
+          "material": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "spool_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "plastic",
+                  "cardboard",
+                  "metal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Type"
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          },
+          "vendor": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Vendor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "vendor",
+          "material",
+          "name",
+          "diameter_mm",
+          "density_g_cm3",
+          "initial_g",
+          "tare_g",
+          "colors",
+          "spool_type",
+          "extruder_temp",
+          "bed_temp",
+          "finish"
+        ],
+        "title": "CatalogProduct",
         "type": "object"
       },
       "ChannelCreate": {
@@ -50326,6 +50489,20 @@
             ],
             "title": "Price"
           },
+          "product_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          },
           "purchased_on": {
             "anyOf": [
               {
@@ -73166,6 +73343,79 @@
           }
         ],
         "summary": "Read Inventory",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/catalog": {
+      "get": {
+        "operationId": "search_catalog_api_v1_inventory_catalog_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Search Catalog",
         "tags": [
           "inventory"
         ]

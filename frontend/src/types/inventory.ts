@@ -2,6 +2,7 @@
 export type InventorySource = "local" | "unconfigured" | "spoolman";
 
 export interface SpoolSpecifications {
+  product_id?: string | null;
   diameter_mm: number | null;
   density_g_cm3: number | null;
   price: number | null;
@@ -56,4 +57,25 @@ export interface SpoolMovement {
   balance_g: number;
   reason: string;
   created_at: string;
+}
+
+export interface CatalogProduct {
+  id: string;
+  name: string;
+  material: string;
+  vendor: string;
+  diameter_mm: number;
+  density_g_cm3: number;
+  initial_g: number;
+  tare_g: number | null;
+  colors: [string, ...string[]];
+  spool_type: "plastic" | "cardboard" | "metal" | null;
+  extruder_temp: number | null;
+  bed_temp: number | null;
+  finish: "glossy" | "matte" | null;
+}
+
+export interface CatalogPage {
+  total: number;
+  products: CatalogProduct[];
 }

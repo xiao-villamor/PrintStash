@@ -9,7 +9,7 @@ import { DEFAULT_FILAMENT_HEX } from "@/features/printers/spool-display";
 import { uiText } from "@/lib/locale";
 import { requestKey } from "@/lib/request-key";
 import { toast } from "@/lib/toast";
-import type { Spool, SpoolDetails } from "@/types/inventory";
+import type { Spool, SpoolDetails, SpoolOpening } from "@/types/inventory";
 
 import { SpecificationFields } from "./specification-fields";
 import { draftSpecifications, serializeSpecifications } from "./specifications";
@@ -37,7 +37,7 @@ const EMPTY: DetailsDraft = {
   tare: "",
 };
 
-function draftOf(spool: Spool, duplicate = false): DetailsDraft {
+function draftOf(spool: SpoolOpening, duplicate = false): DetailsDraft {
   return {
     specs: spool.specifications ? draftSpecifications(spool.specifications, duplicate) : undefined,
     name: spool.name,
@@ -204,7 +204,7 @@ export function AddSpoolDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  template?: Spool;
+  template?: SpoolOpening;
 }) {
   const text = useInventoryText();
   const [draft, setDraft] = useState(() => (template ? draftOf(template, true) : EMPTY));

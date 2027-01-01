@@ -1,5 +1,6 @@
 import { getJson, sendJson, type GetJsonOptions } from "@/lib/api/request";
 import type {
+  CatalogPage,
   Inventory,
   Spool,
   SpoolDetails,
@@ -52,4 +53,13 @@ export function getSpoolHistory(
   const search = new URLSearchParams({ limit: String(page.limit) });
   if (page.before !== null) search.set("before", String(page.before));
   return getJson<SpoolMovement[]>(`${spoolPath(id)}/history?${search}`, options);
+}
+
+export function searchProductCatalog(
+  q: string,
+  offset: number,
+  options?: GetJsonOptions,
+): Promise<CatalogPage> {
+  const params = new URLSearchParams({ q, offset: String(offset) });
+  return getJson<CatalogPage>(`${inventoryPath}/catalog?${params}`, options);
 }

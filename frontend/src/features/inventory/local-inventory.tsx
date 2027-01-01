@@ -16,7 +16,8 @@ import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { toast } from "@/lib/toast";
-import type { Spool } from "@/types/inventory";
+import { ProductCatalog } from "./product-catalog";
+import type { Spool, SpoolOpening } from "@/types/inventory";
 
 import { StockControls, type StockFilters } from "./stock-filters";
 import { SpoolLabelDialog } from "./label-dialog";
@@ -73,7 +74,8 @@ function catalogSpool(spool: Spool): CatalogSpool {
 }
 
 type SpoolDialog =
-  | { kind: "add"; template?: Spool }
+  | { kind: "add"; template?: SpoolOpening }
+  | { kind: "database" }
   | { kind: "label" | "edit" | "weigh" | "history"; spool: Spool };
 
 const SPOOL_DIALOGS = {
@@ -96,9 +98,15 @@ function useSpoolDialog() {
     onClose: () => setState((current) => ({ ...current, open: false })),
   };
   const { dialog, opened } = state;
-  const SpoolDialog = dialog && dialog.kind !== "add" ? SPOOL_DIALOGS[dialog.kind] : null;
+  const SpoolDialog = dialog && "spool" in dialog ? SPOOL_DIALOGS[dialog.kind] : null;
   const element =
-    dialog === null ? null : dialog.kind === "add" ? (
+    dialog === null ? null : dialog.kind === "database" ? (
+      <ProductCatalog
+        key={opened}
+        {...controls}
+        choose={(template) => show({ kind: "add", template })}
+      />
+    ) : dialog.kind === "add" ? (
       <AddSpoolDialog template={dialog.template} key={opened} {...controls} />
     ) : (
       SpoolDialog && <SpoolDialog key={opened} spool={dialog.spool} {...controls} />
@@ -334,6 +342,14 @@ function LoadedInventory({ read }: { read: ReturnType<typeof useInventory> }) {
                   {text("exportCsv")}
                 </Button>
               )}
+              <Button
+                variant="outline"
+                type="button"
+                size="sm"
+                onClick={() => dialog.show({ kind: "database" })}
+              >
+                {text("database")}
+              </Button>
               <Button type="button" size="sm" onClick={() => dialog.show({ kind: "add" })}>
                 {text("add")}
               </Button>

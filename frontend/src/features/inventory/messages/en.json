@@ -75,5 +75,13 @@
   "remove": "Remove field",
   "groupBy": "Group by",
   "preset": "Filament profile",
-  "copyPreset": "Copy details from a profile"
+  "copyPreset": "Copy details from a profile",
+  "database": "Spool database",
+  "findProduct": "Search by brand, material, color or size",
+  "emptyWeight": "Tare {weight}",
+  "plastic": "Plastic",
+  "cardboard": "Cardboard",
+  "metal": "Metal",
+  "glossy": "Glossy",
+  "matte": "Matte"
 }

@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 
 import {
+  searchProductCatalog,
   createSpool,
   getInventory,
   getSpoolHistory,
@@ -123,4 +124,17 @@ export function useLatestSpool() {
     const { spools } = await client.fetchQuery(inventoryOptions);
     return spools.find((spool) => spool.id === id) ?? null;
   };
+}
+
+export function useCatalogProducts(query: string) {
+  return useInfiniteQuery({
+    queryKey: ["filament-catalog", query],
+    initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) => searchProductCatalog(query, pageParam, { signal }),
+    getNextPageParam: (page, _pages, offset) => {
+      const next = offset + page.products.length;
+      return next < page.total && next > offset ? next : undefined;
+    },
+    staleTime: Infinity,
+  });
 }

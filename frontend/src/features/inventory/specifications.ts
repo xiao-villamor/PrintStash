@@ -2,6 +2,7 @@ import type { SpoolSpecifications } from "@/types/inventory";
 
 export function draftSpecifications(specs?: SpoolSpecifications, duplicate = false) {
   return {
+    product_id: specs?.product_id ?? "",
     diameter_mm: String(specs?.diameter_mm ?? ""),
     density_g_cm3: String(specs?.density_g_cm3 ?? ""),
     price: String(specs?.price ?? ""),
@@ -19,6 +20,7 @@ export function serializeSpecifications(draft: Draft): SpoolSpecifications | nul
   const { extra, ...values } = draft;
   if (!extra.length && !Object.values(values).some((value) => value.trim())) return null;
   return {
+    product_id: draft.product_id || null,
     diameter_mm: draft.diameter_mm ? Number(draft.diameter_mm) : null,
     density_g_cm3: draft.density_g_cm3 ? Number(draft.density_g_cm3) : null,
     price: draft.price ? Number(draft.price) : null,

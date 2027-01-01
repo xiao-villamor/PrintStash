@@ -121,4 +121,41 @@ test.describe("Local inventory", () => {
       await expect(dialog).toContainText(/Print #\d+/);
     });
   });
+
+  test("a database product starts an independent roll", async ({ site }) => {
+    const installation = await site.install("catalog", SOURCE_ADMIN);
+    const page = await site.signIn(installation, SOURCE_ADMIN);
+    await collapseNavigationSidebar(page);
+    await page.goto("/materials");
+    await page.getByRole("button", { name: "Spool database" }).click();
+    const browser = page.getByRole("dialog", { name: "Spool database" });
+    await browser.getByRole("searchbox").fill("Prusament Galaxy");
+    const option = browser.getByRole("button", {
+      name: /Prusament · Prusa Galaxy Black PLA 1.75 mm.*1,?000 g/,
+    });
+    await expect(option).toBeVisible();
+    await option.click();
+    const dialog = page.getByRole("dialog", { name: "Add spool" });
+    await expect(dialog.getByLabel("Tare (g)")).toHaveValue("193");
+    await expect(dialog.getByLabel("Starting weight (g)")).toHaveValue("1000");
+    await dialog.getByLabel("Remaining weight (g)").fill("400");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    const row = page.getByRole("row", { name: /Prusa Galaxy Black/ });
+    await expect(row).toBeVisible();
+    await page.reload();
+    await expect(row).toContainText(/400\s*g/);
+    const inventory = await (await page.request.get("/api/v1/inventory")).json();
+    expect(inventory.spools).toMatchObject([
+      {
+        vendor: "Prusament",
+        material: "PLA",
+        color_hex: "3D3E3C",
+        specifications: {
+          product_id: "prusament_pla_prusagalaxyblack_1000_175_p",
+          diameter_mm: 1.75,
+          density_g_cm3: 1.24,
+        },
+      },
+    ]);
+  });
 });

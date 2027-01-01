@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Spool database.** Search 10,502 filament variants from 92 manufacturers
+  offline in Materials. Select a product to prefill a new roll.
 - **Materials.** Track rolls without Spoolman. Register partly used spools,
   weigh them and review their balance history. Duplicate a roll, print its
   QR label or export stock as CSV. When logging a print, enter the grams

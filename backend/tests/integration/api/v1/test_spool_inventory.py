@@ -794,3 +794,52 @@ class TestSpoolSpecifications:
             SPOOLS, headers=auth_headers, json={**DRAFT, "specifications": specs}
         )
         assert response.status_code == 422
+
+
+class TestProductDatabase:
+    def test_search_does_not_activate_inventory(self, client: TestClient, auth_headers):
+        response = client.get(
+            f"{INVENTORY}/catalog",
+            params={"q": "black PRUSAMENT galaxy pla 1000g"},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200, response.text
+        assert {item["material"] for item in response.json()["products"]} == {"PLA"}
+        product = next(
+            item
+            for item in response.json()["products"]
+            if item["id"] == "prusament_pla_prusagalaxyblack_1000_175_p"
+        )
+        assert product["colors"] == ["3D3E3C"]
+        assert product["initial_g"] == 1000
+        assert product["tare_g"] == 193
+        assert product["diameter_mm"] == 1.75
+        assert product["density_g_cm3"] == 1.24
+        assert client.get(INVENTORY, headers=auth_headers).json() == {
+            "source": "unconfigured",
+            "spools": [],
+        }
+
+    def test_browse_pages_are_disjoint(self, client: TestClient, auth_headers):
+        pages = [
+            client.get(
+                f"{INVENTORY}/catalog",
+                params={"offset": offset, "limit": 5},
+                headers=auth_headers,
+            ).json()
+            for offset in (0, 5)
+        ]
+        assert pages[0]["total"] == pages[1]["total"] >= 10000
+        assert (
+            len({product["id"] for page in pages for product in page["products"]}) == 10
+        )
+        missing = client.get(
+            f"{INVENTORY}/catalog?q=missing-product-xy", headers=auth_headers
+        )
+        assert missing.json() == {"total": 0, "products": []}
+
+    def test_only_administrators_can_browse(self, client: TestClient, user_headers):
+        response = client.get(
+            f"{INVENTORY}/catalog", headers=user_headers(scope="read")
+        )
+        assert response.status_code == 403
