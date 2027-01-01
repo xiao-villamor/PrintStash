@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from typing import Annotated, Any
+from typing import Annotated, TypedDict
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, Path, Query, WebSocket
@@ -61,6 +61,11 @@ def use_spool(
     )
 
 
+class _SpoolNotice(TypedDict):
+    id: int
+    added: bool
+
+
 def _authorized(token: str) -> bool:
     with get_session_factory().scoped_session() as session:
         user = get_current_user(payload=verify_access_token(token), session=session)
@@ -93,7 +98,7 @@ async def spool_stream(websocket: WebSocket) -> None:
     access = SocketAccess(websocket, allowed, confirmed_at=confirmed_at)
     sending = asyncio.Lock()
 
-    async def deliver(notice: dict[str, Any]) -> None:
+    async def deliver(notice: _SpoolNotice) -> None:
         async with sending:
             snapshot = await run_in_threadpool(_snapshot, notice["id"])
             if snapshot is not None:
