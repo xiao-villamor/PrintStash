@@ -148,6 +148,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
         REPOSITORY
         | {"backend:unit", "backend:contract", "backend:e2e-b", "frontend-tests"},
     ),
+    ("integrations/esp32-nfc/*", REPOSITORY | {"frontend-tests"}),
     ("scripts/install-rustic.sh", BACKEND | {"browser-smoke"}),
     (".agents/*", REPOSITORY),
     (".claude/*", REPOSITORY),

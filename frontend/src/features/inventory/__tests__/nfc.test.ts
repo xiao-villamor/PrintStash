@@ -17,7 +17,7 @@ function device(...chunks: string[]) {
 describe("scanRoll", () => {
   const id = "0123456789abcdef0123456789abcdef";
 
-  it("ignores boot output and returns only the first complete spool reference", async () => {
+  it("returns the first complete spool reference after boot output", async () => {
     const port = device("x".repeat(2000) + "\nPS", "1 " + id, "\r", "\nPS1 INVALID\n");
     await expect(scanRoll(port, new AbortController().signal)).resolves.toBe(id);
     expect(port.open).toHaveBeenCalledWith({ baudRate: 115200 });
@@ -26,7 +26,7 @@ describe("scanRoll", () => {
   });
 
   it.each(["INVALID", "NO_READER", "https://external.test", id + "a", id.toUpperCase()])(
-    "rejects %s and closes the reader",
+    "closes the reader on invalid frame %s",
     async (input) => {
       const port = device("PS1 " + input + "\n");
       await expect(scanRoll(port, new AbortController().signal)).rejects.toThrow("invalid_scan");
@@ -34,7 +34,7 @@ describe("scanRoll", () => {
     },
   );
 
-  it("cancels a pending read and releases the device", async () => {
+  it("releases the device on cancellation", async () => {
     const port = device();
     const controller = new AbortController();
     const pending = scanRoll(port, controller.signal);
