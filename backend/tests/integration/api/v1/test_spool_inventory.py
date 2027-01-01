@@ -315,6 +315,36 @@ class TestCreateSpool:
 
 
 class TestUpdateSpool:
+    def test_tag_assignment_is_exclusive_until_explicitly_removed(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ):
+        first = make_local_spool("First")
+        second = make_local_spool("Second")
+        tag = "04aabbcc112233"
+
+        def change(spool, revision, uid):
+            return client.patch(
+                f"{SPOOLS}/{spool.id}",
+                headers=auth_headers,
+                json={"revision": revision, "nfc_uid": uid},
+            )
+
+        assert change(first, 1, "not-a-tag").status_code == 422
+        linked = change(first, 1, tag.upper())
+        assert linked.status_code == 200, linked.text
+        assert linked.json()["nfc_uid"] == tag
+        assert change(second, 1, tag).status_code == 409
+        assert change(first, 1, None).status_code == 409
+        assert change(second, 1, tag).status_code == 409
+        assert "nfc_uid" not in change(first, 2, None).json()
+        assert change(second, 1, tag).status_code == 200
+        rolls = client.get(INVENTORY, headers=auth_headers).json()["spools"]
+        assert [(roll["name"], roll.get("nfc_uid")) for roll in rolls] == [
+            ("First", None),
+            ("Second", tag),
+        ]
+        assert _balances(client, auth_headers, first.id) == [("opening", 1000, 1000)]
+
     def test_saves_the_edited_description(
         self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
     ) -> None:

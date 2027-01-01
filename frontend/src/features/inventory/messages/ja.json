@@ -130,5 +130,10 @@
   "printReference": "印刷 #{job}",
   "feed.other_inventory": "別の在庫",
   "rollReference": "スプール #{roll}",
-  "toolReference": "ツール T{tool}"
+  "toolReference": "ツール T{tool}",
+  "pairTag": "NFC タグを登録",
+  "unlinkTag": "NFC タグを解除",
+  "tagTaken": "先に他のスプールからタグを解除してください。",
+  "tagUnknown": "未登録のタグです。スプールを編集して登録してください。",
+  "tagLabel": "このタグには PrintStash のラベルが書き込まれています。"
 }

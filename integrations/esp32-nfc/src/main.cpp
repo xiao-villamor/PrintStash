@@ -38,6 +38,11 @@ void loop() {
   if (length == 7 && readLabel(ref)) {
     Serial.print("PS1 ");
     Serial.println(ref);
+  } else if (length == 7) {
+    char serial[15];
+    printstash::formatUid(uid, serial);
+    Serial.print("PS2 ");
+    Serial.println(serial);
   } else {
     Serial.println("PS1 INVALID");
   }

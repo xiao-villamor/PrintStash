@@ -72,6 +72,7 @@ def _read(spool: LocalSpool, in_progress_g: float | None = None) -> LocalSpoolRe
         else None
     )
     return LocalSpoolRead(
+        nfc_uid=spool.nfc_uid,
         in_progress_g=in_progress_g,
         specifications=specs,
         remaining_m=specs.length_m(_grams(spool.remaining_mg)) if specs else None,
@@ -248,6 +249,12 @@ def update(
         changes["tare_mg"] = _tare_milligrams(payload.tare_g)
     with _command(session, actor):
         spool = _at_revision(session, spool_id, payload.revision)
+        if payload.nfc_uid is not None and payload.nfc_uid != spool.nfc_uid:
+            owner = session.exec(
+                select(LocalSpool.id).where(col(LocalSpool.nfc_uid) == payload.nfc_uid)
+            ).one_or_none()
+            if owner is not None:
+                raise OperationError("spool_tag_in_use", kind=ErrorKind.CONFLICT)
         if any(getattr(spool, field) != value for field, value in changes.items()):
             ledger.mark_changed(session, spool)
             spool.sqlmodel_update(changes)

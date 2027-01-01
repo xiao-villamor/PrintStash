@@ -5,6 +5,15 @@
 #include <string.h>
 
 namespace printstash {
+inline void formatUid(const uint8_t *uid, char (&out)[15]) {
+  constexpr char hex[] = "0123456789abcdef";
+  for (size_t i = 0; i < 7; ++i) {
+    out[i * 2] = hex[uid[i] >> 4];
+    out[i * 2 + 1] = hex[uid[i] & 15];
+  }
+  out[14] = '\0';
+}
+
 enum class Result { incomplete, invalid, found };
 
 inline Result uri(const uint8_t *record, size_t size, char (&ref)[33]) {

@@ -1,8 +1,8 @@
 # USB spool reader
 
 This optional companion opens a local roll in the signed-in PrintStash tab.
-It needs no Wi-Fi, device account or API key. It reads a PrintStash URL
-written to a tag. It cannot identify stock from a manufacturer's RFID tag.
+It needs no Wi-Fi, device account or API key. It reads a PrintStash URL or a paired tag identifier.
+It does not decode proprietary filament data.
 
 ## Assemble the reference reader
 
@@ -43,9 +43,30 @@ pio run --target upload
    select the USB port, then hold the tag near the reader until the roll opens.
    Each scan stops after one result, cancellation or 30 seconds.
 
+## Reuse an existing tag
+
+For a compatible ISO 14443A tag with a stable seven-byte UID, you can keep
+the contents intact. This also works for a blank tag or a tag that points
+to your old Spoolman server. Flash the updated firmware, connect the reader
+and use a Web Serial browser as above.
+
+1. In **Materials**, open the roll menu, choose **Edit → Pair NFC tag** and
+   select the USB port. Present only the intended tag.
+2. Check the 14 hexadecimal digits and choose **Save**. PrintStash stores
+   the UID on the roll. No data is written to the tag.
+3. Choose **Scan NFC** to reopen the roll. A phone reading an existing URL
+   will still open that URL. A readable PrintStash URL takes priority over
+   UID pairing on the companion.
+4. To reuse a tag, choose **Edit → Unlink NFC tag** on the original roll
+   and save before pairing another roll. Restore archived rolls first.
+
+UIDs can be copied. Confirm the roll before weighing or assigning it.
+
 For diagnostics close the browser connection and run `pio device monitor`.
 At 115200 baud the reader emits `PS1` followed by a space and the 32-character
-roll reference. It repeats while the tag is present. `PS1 NO_READER` means
+roll reference for a PrintStash URL. Otherwise it emits `PS2` and a space
+followed by the 14 lowercase hexadecimal digits of the seven-byte UID.
+It repeats while the tag is present. `PS1 NO_READER` means
 check wiring and I²C mode. `PS1 INVALID` means retry or check the record.
 Close the monitor before scanning in the browser.
 

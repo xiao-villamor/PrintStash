@@ -130,5 +130,10 @@
   "printReference": "Druck Nr. {job}",
   "feed.other_inventory": "Anderer Bestand",
   "rollReference": "Spule #{roll}",
-  "toolReference": "Werkzeug T{tool}"
+  "toolReference": "Werkzeug T{tool}",
+  "pairTag": "NFC-Tag zuordnen",
+  "unlinkTag": "NFC-Tag trennen",
+  "tagTaken": "Trenne diesen Tag zuerst von der anderen Spule.",
+  "tagUnknown": "Unbekannter Tag. Bearbeite eine Spule, um ihn zuzuordnen.",
+  "tagLabel": "Dieser Tag enthält bereits eine PrintStash-Adresse."
 }

@@ -11,6 +11,7 @@ import { requestKey } from "@/lib/request-key";
 import { toast } from "@/lib/toast";
 import type { Spool, SpoolDetails, SpoolOpening } from "@/types/inventory";
 
+import { NfcBinding } from "./nfc-scan";
 import { ManufacturerPicker } from "./manufacturers";
 import { SpecificationFields } from "./specification-fields";
 import { draftSpecifications, serializeSpecifications } from "./specifications";
@@ -326,6 +327,7 @@ export function EditSpoolDialog({
 }) {
   const text = useInventoryText();
   const [base, setBase] = useState(spool);
+  const [uid, setUid] = useState(spool.nfc_uid ?? null);
   const [draft, setDraft] = useState(() => draftOf(spool));
   const { save, saving, problem, dismissProblem } = useSpoolSave(text, () => {
     toast.success(uiText("Saved."));
@@ -341,6 +343,7 @@ export function EditSpoolDialog({
       useLatestLabel={text("loadLatest")}
       onUseLatest={(latest) => {
         setBase(latest);
+        setUid(latest.nfc_uid ?? null);
         setDraft(draftOf(latest));
         dismissProblem();
       }}
@@ -349,7 +352,10 @@ export function EditSpoolDialog({
           kind: "edit",
           id: base.id,
           revision: base.revision,
-          details: detailsOf(draft),
+          details: {
+            ...detailsOf(draft),
+            nfc_uid: uid === (base.nfc_uid ?? null) ? undefined : uid,
+          },
         })
       }
     >
@@ -357,6 +363,7 @@ export function EditSpoolDialog({
         draft={draft}
         onChange={(change) => setDraft((current) => ({ ...current, ...change }))}
       />
+      <NfcBinding uid={uid} onChange={setUid} />
       <SpecificationFields
         draft={draft.specs}
         onChange={(specs) => setDraft((current) => ({ ...current, specs }))}

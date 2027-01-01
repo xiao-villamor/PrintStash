@@ -130,5 +130,10 @@
   "printReference": "Impression nº {job}",
   "feed.other_inventory": "Autre inventaire",
   "rollReference": "Bobine #{roll}",
-  "toolReference": "Outil T{tool}"
+  "toolReference": "Outil T{tool}",
+  "pairTag": "Associer un tag NFC",
+  "unlinkTag": "Dissocier le tag NFC",
+  "tagTaken": "Dissociez ce tag de l’autre bobine avant de continuer.",
+  "tagUnknown": "Tag inconnu. Modifiez une bobine pour l’associer.",
+  "tagLabel": "Ce tag contient déjà une adresse PrintStash."
 }

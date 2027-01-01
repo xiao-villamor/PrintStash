@@ -22729,6 +22729,18 @@
             "title": "Name",
             "type": "string"
           },
+          "nfc_uid": {
+            "anyOf": [
+              {
+                "pattern": "^[a-fA-F0-9]{14}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nfc Uid"
+          },
           "remaining_g": {
             "title": "Remaining G",
             "type": "number"
@@ -51588,6 +51600,18 @@
               }
             ],
             "title": "Name"
+          },
+          "nfc_uid": {
+            "anyOf": [
+              {
+                "pattern": "^[a-fA-F0-9]{14}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nfc Uid"
           },
           "revision": {
             "exclusiveMinimum": 0.0,

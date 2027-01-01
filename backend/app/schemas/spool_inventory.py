@@ -36,6 +36,7 @@ Material = Annotated[
         strip_whitespace=True, min_length=1, max_length=64, pattern=_PRINTABLE
     ),
 ]
+NfcUid = Annotated[str, StringConstraints(pattern=r"^[a-fA-F0-9]{14}$", to_lower=True)]
 ColorHex = Annotated[str, StringConstraints(pattern=r"^[0-9A-Fa-f]{6}$")]
 Grams = Annotated[Decimal, Field(ge=0, le=MAX_GRAMS, decimal_places=3)]
 StartingGrams = Annotated[Decimal, Field(gt=0, le=MAX_GRAMS, decimal_places=3)]
@@ -126,6 +127,7 @@ class SpoolSpecifications(BaseModel):
 
 
 class LocalSpoolRead(BaseModel):
+    nfc_uid: NfcUid | None = Field(default=None, exclude_if=lambda value: value is None)
     in_progress_g: float | None = None
     label_ref: str
     id: int
@@ -226,6 +228,7 @@ class SpoolUpdate(BaseModel):
     location: Label | None = None
     tare_g: Grams | None = None
     archived: bool | None = None
+    nfc_uid: NfcUid | None = None
 
     @model_validator(mode="after")
     def validate_changes(self) -> Self:

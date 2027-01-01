@@ -19,7 +19,10 @@ describe("scanRoll", () => {
 
   it("returns the first complete spool reference after boot output", async () => {
     const port = device("x".repeat(2000) + "\nPS", "1 " + id, "\r", "\nPS1 INVALID\n");
-    await expect(scanRoll(port, new AbortController().signal)).resolves.toBe(id);
+    await expect(scanRoll(port, new AbortController().signal)).resolves.toEqual({
+      kind: "label",
+      ref: id,
+    });
     expect(port.open).toHaveBeenCalledWith({ baudRate: 115200 });
     expect(port.readable.locked).toBe(false);
     expect(port.close).toHaveBeenCalledOnce();
@@ -31,6 +34,23 @@ describe("scanRoll", () => {
       const port = device("PS1 " + input + "\n");
       await expect(scanRoll(port, new AbortController().signal)).rejects.toThrow("invalid_scan");
       expect(port.close).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("reads a split UID without treating it as a label", async () => {
+    const port = device("PS2 0400", "01aa0bff55\r\n");
+    await expect(scanRoll(port, new AbortController().signal)).resolves.toEqual({
+      kind: "tag",
+      uid: "040001aa0bff55",
+    });
+  });
+
+  it.each(["123", "04aabbcc112233x", "04aabbcc11223g", id])(
+    "rejects malformed tag %s",
+    async (uid) => {
+      await expect(
+        scanRoll(device("PS2 " + uid + "\n"), new AbortController().signal),
+      ).rejects.toThrow("invalid_scan");
     },
   );
 

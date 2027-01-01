@@ -15,6 +15,10 @@ std::vector<uint8_t> tag(const std::string &url, uint8_t prefix = 4) {
 }
 
 int main() {
+  const uint8_t uid[] = {0x04, 0x00, 0x01, 0xaa, 0x0b, 0xff, 0x55};
+  char serial[15];
+  printstash::formatUid(uid, serial);
+  assert(std::string(serial) == "040001aa0bff55");
   const std::string id = "0123456789abcdef0123456789abcdef";
   const std::string target = "print.local:8080/materials?roll=" + id;
   char ref[33];

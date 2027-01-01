@@ -75,7 +75,12 @@ export function useSpoolHistory(id: number) {
 
 export type SpoolWrite =
   | { kind: "create"; spool: SpoolOpening; operationId: string }
-  | { kind: "edit"; id: number; revision: number; details: SpoolDetails }
+  | {
+      kind: "edit";
+      id: number;
+      revision: number;
+      details: SpoolDetails & { nfc_uid?: string | null };
+    }
   | { kind: "archive"; id: number; revision: number; archived: boolean }
   | { kind: "weigh"; id: number; revision: number; reading: SpoolReading; operationId: string };
 
@@ -96,6 +101,7 @@ function withReceipt(inventory: Inventory, receipt: Spool): Inventory {
   const known = inventory.spools.find(({ id }) => id === receipt.id);
   if (known && known.revision > receipt.revision) return inventory;
   return {
+    ...inventory,
     source: "local",
     spools: known
       ? inventory.spools.map((spool) => (spool.id === receipt.id ? receipt : spool))
@@ -174,4 +180,12 @@ export function useManufacturerWrite() {
     },
     onSettled: () => refreshInventory(client),
   });
+}
+
+export function useTagLookup() {
+  const client = useQueryClient();
+  return async (uid: string) => {
+    const { spools } = await client.fetchQuery(inventoryOptions);
+    return spools.find((row) => row.nfc_uid === uid)?.label_ref;
+  };
 }

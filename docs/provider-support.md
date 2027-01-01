@@ -575,8 +575,10 @@ can bring in opening balances from one Spoolman server.
 The import copies current balances rounded to milligrams, physical properties,
 prices, storage locations, lot numbers, comments and compatible custom values.
 The first use date supplies the opening date. Verify the currency matches.
-Old movements, printer assignments, tags and custom field definitions stay in
-Spoolman. The import does not establish a connection or synchronize later edits.
+Old movements, printer assignments and custom field definitions stay in
+Spoolman. To reuse an existing NFC tag, [pair its UID with the imported
+roll](../integrations/esp32-nfc/README.md#reuse-an-existing-tag) in Materials.
+The JSON import does not assign physical tags. The import does not establish a connection or synchronize later edits.
 
 ### Read local rolls from a printer client
 

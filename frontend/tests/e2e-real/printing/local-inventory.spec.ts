@@ -1,8 +1,30 @@
 /** A workshop without Spoolman can weigh a roll and trace its balance after reloading. */
 import { drain, enqueue, importPlate, openWorkshop, trackSpools, read, job } from "./workshop";
+import type { Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { expect, SOURCE_ADMIN, test } from "../installations/fixtures";
 import { collapseNavigationSidebar, uploadGcodeModel, openModelPage } from "../util";
+
+async function attachReader(page: Page, frame: string) {
+  await page.addInitScript((message: string) => {
+    Object.defineProperty(navigator, "serial", {
+      configurable: true,
+      value: {
+        requestPort: async () => ({
+          open: async () => {},
+          readable: new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(`${message}\r\n`));
+            },
+          }),
+          close: async () => {
+            document.body.dataset.reader = "closed";
+          },
+        }),
+      },
+    });
+  }, frame);
+}
 
 test.describe("Local inventory", () => {
   test("a connected workshop can check saved feeds without changing inventory", async ({
@@ -241,24 +263,7 @@ test.describe("Local inventory", () => {
     ]);
     await test.step("Scan the saved spool over USB", async () => {
       const ref = inventory.spools[0].label_ref;
-      await page.addInitScript((id: string) => {
-        Object.defineProperty(navigator, "serial", {
-          configurable: true,
-          value: {
-            requestPort: async () => ({
-              open: async () => {},
-              readable: new ReadableStream({
-                start(controller) {
-                  controller.enqueue(new TextEncoder().encode(`PS1 ${id}\r\n`));
-                },
-              }),
-              close: async () => {
-                document.body.dataset.reader = "closed";
-              },
-            }),
-          },
-        });
-      }, ref);
+      await attachReader(page, `PS1 ${ref}`);
       await page.reload();
       await page.getByRole("button", { name: "Scan NFC" }).click();
       await expect(page).toHaveURL(new RegExp(`/materials[?]roll=${ref}$`));
@@ -312,6 +317,20 @@ test.describe("Local inventory", () => {
     }
     await roll.getByRole("button", { name: "History" }).click();
     await expect(page.getByRole("dialog")).toContainText("Spoolman #17");
+    await page.keyboard.press("Escape");
+    await attachReader(page, "PS2 040001aa0bff55");
+    await page.reload();
+    await roll.getByRole("button", { name: /More actions/ }).click();
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "Edit spool" });
+    await editor.getByRole("button", { name: "Pair NFC tag" }).click();
+    await expect(editor).toContainText("040001aa0bff55");
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(editor).toBeHidden();
+    await page.reload();
+    await page.getByRole("button", { name: "Scan NFC" }).click();
+    await expect(page).toHaveURL(/materials[?]roll=[a-f0-9]{32}$/);
+    await expect(roll).toContainText(/325\s*g/);
   });
 
   test("an inventory open in another tab follows committed measurements", async ({ site }) => {

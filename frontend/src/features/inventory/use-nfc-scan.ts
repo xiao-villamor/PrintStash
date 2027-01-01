@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "@/lib/navigation";
 import { toast } from "@/lib/toast";
 import { scanRoll, serialReader } from "./nfc";
+import { useTagLookup } from "./queries";
 import { useInventoryText } from "./text";
 
-export function useNfcScan() {
+export function useNfcScan(pair?: (uid: string) => void) {
+  const lookup = useTagLookup();
   const active = useRef<AbortController | null>(null);
   const [reading, setReading] = useState(false);
   const router = useRouter();
@@ -25,8 +27,17 @@ export function useNfcScan() {
     try {
       const port = await serial.requestPort();
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
-      const ref = await scanRoll(port, signal);
-      if (!controller.signal.aborted) router.push(`/materials?roll=${ref}`);
+      const scan = await scanRoll(port, signal);
+      if (controller.signal.aborted) return;
+      if (pair) {
+        if (scan.kind === "tag") pair(scan.uid);
+        else toast.error(text("tagLabel"));
+        return;
+      }
+      const ref = scan.kind === "label" ? scan.ref : await lookup(scan.uid);
+      if (controller.signal.aborted) return;
+      if (ref) router.push(`/materials?roll=${ref}`);
+      else toast.error(text("tagUnknown"));
     } catch (error) {
       if (
         !controller.signal.aborted &&

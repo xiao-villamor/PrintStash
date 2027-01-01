@@ -38,6 +38,7 @@ class LocalSpool(SQLModel, table=True):
     material: str = Field(max_length=64)
     color_hex: str | None = Field(default=None, max_length=6)
     vendor: str | None = Field(default=None, max_length=200)
+    nfc_uid: str | None = Field(default=None, max_length=14, unique=True, index=True)
     location: str | None = Field(default=None, max_length=200)
     specifications: dict | None = Field(
         default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)

@@ -26,7 +26,9 @@ With Spoolman connected, **Materials → Preview migration** compares the saved
 printer feeds and active print plans with a Spoolman JSON export. It lists
 each planned tool and flags selections from a different inventory, missing or archived rolls,
 different filament IDs and assignments that cannot be verified. The preview
-leaves the connection and printer assignments unchanged.
+leaves the connection and printer assignments unchanged. After importing,
+operators can [pair existing NFC tags](../integrations/esp32-nfc/README.md#reuse-an-existing-tag)
+with local rolls without rewriting the tags.
 
 The remaining goal is to support the workflows people rely on in Spoolman.
 
@@ -34,7 +36,7 @@ The remaining goal is to support the workflows people rely on in Spoolman.
   roll’s usage. Keep combined totals available for operator review.
 - Reuse custom field definitions across rolls, filaments and manufacturers.
   Keep each roll’s measurements independent of future changes to defaults.
-- Verify tag references and transfer printer and queue assignments when
+- Transfer printer and queue assignments and verify imported tag mappings when
   an existing installation switches inventory owners.
 - Support printer clients that use the Spoolman API. Verify the workflows
   with Moonraker and OctoPrint, including reconnects and repeated reports.

@@ -9,7 +9,9 @@ export function serialReader() {
   return (navigator as Navigator & { serial?: { requestPort(): Promise<ReaderPort> } }).serial;
 }
 
-export async function scanRoll(port: ReaderPort, signal: AbortSignal): Promise<string> {
+type Scan = { kind: "label"; ref: string } | { kind: "tag"; uid: string };
+
+export async function scanRoll(port: ReaderPort, signal: AbortSignal): Promise<Scan> {
   signal.throwIfAborted();
   await port.open({ baudRate: 115200 });
   try {
@@ -30,7 +32,10 @@ export async function scanRoll(port: ReaderPort, signal: AbortSignal): Promise<s
             continue;
           }
           const match = /^PS1 ([a-f0-9]{32})\r?$/.exec(line);
-          if (match) return match[1];
+          if (match) return { kind: "label", ref: match[1] };
+          const tag = /^PS2 ([a-f0-9]{14})\r?$/.exec(line);
+          if (tag) return { kind: "tag", uid: tag[1] };
+          if (line.startsWith("PS2 ")) throw new Error("invalid_scan");
           if (line.startsWith("PS1 ")) throw new Error("invalid_scan");
           line = "";
         }

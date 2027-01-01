@@ -130,5 +130,10 @@
   "printReference": "Print #{job}",
   "feed.other_inventory": "Different inventory",
   "rollReference": "Spool #{roll}",
-  "toolReference": "Tool T{tool}"
+  "toolReference": "Tool T{tool}",
+  "pairTag": "Pair NFC tag",
+  "unlinkTag": "Unlink NFC tag",
+  "tagTaken": "This tag is already paired. Unlink it from the other spool first.",
+  "tagUnknown": "Unknown tag. Edit a spool to pair it.",
+  "tagLabel": "This tag already contains a PrintStash label."
 }
