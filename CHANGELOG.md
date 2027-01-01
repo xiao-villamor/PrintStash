@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Live filament usage.** Follow measured grams in Materials or Prometheus
+  during single-roll jobs. Printer clients can list local rolls and report
+  grams or millimeters through the [inventory API](docs/provider-support.md#read-local-rolls-from-a-printer-client).
+
 - **USB NFC reader.** Open a local roll in Materials with an optional
   [ESP32 and PN532 companion](integrations/esp32-nfc/README.md).
 - **Spool database.** Search 10,502 filament variants from 92 manufacturers

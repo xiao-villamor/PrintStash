@@ -75,6 +75,41 @@ def append_movement(
     spool.revision += 1
 
 
+def active_usage(session: Session) -> dict[int, float]:
+    """Current printer counters, separate from settled stock and reservations."""
+    target = source.stock_target(*spoolman_editing.read(session))
+    if target is None or not source.is_local_target(target):
+        return {}
+    rows = session.exec(
+        select(PrintJob, SpoolReservationAttempt)
+        .join(
+            SpoolReservationAttempt, col(SpoolReservationAttempt.job_id) == PrintJob.id
+        )
+        .where(
+            col(PrintJob.state).in_([PrintJobState.PRINTING, PrintJobState.PAUSED]),
+            PrintJob.spool_selection_target == target,
+            SpoolReservationAttempt.selection_target == target,
+            SpoolReservationAttempt.state == StockAttemptState.COMMAND_PENDING,
+            SpoolReservationAttempt.dispatch_number == PrintJob.dispatch_attempts,
+        )
+    )
+    totals: dict[int, int] = {}
+    for job, attempt in rows:
+        grams = job.filament_used_g
+        if (
+            job.spool_id is None
+            or attempt.printer_id != job.printer_id
+            or attempt.plate_index != job.plate_index
+            or set(attempt.demands_g) != {str(job.spool_id)}
+            or grams is None
+            or not isfinite(grams)
+            or grams <= 0
+        ):
+            continue
+        totals[job.spool_id] = totals.get(job.spool_id, 0) + round(grams * 1000)
+    return {key: value / 1000 for key, value in totals.items()}
+
+
 def charge_measured_run(
     session: Session,
     job: PrintJob,

@@ -1,4 +1,5 @@
 {
+  "printingUsage": "Druck läuft · {grams} g verbraucht",
   "scanNfc": "NFC scannen",
   "standardSize": "85 × 40 mm",
   "compactSize": "50 × 25 mm",

@@ -567,11 +567,33 @@ The first use date supplies the opening date. Verify the currency matches.
 Old movements, printer assignments, tags and custom field definitions stay in
 Spoolman. The import does not establish a connection or synchronize later edits.
 
+### Read local rolls from a printer client
+
+Use a PrintStash administrator bearer token. A read token can list active
+rolls with `GET /api/v1/spool` or read one with `GET /api/v1/spool/{id}`.
+The list accepts `allow_archived=true`, `offset` and `limit`. Each roll has its
+own filament snapshot. Names identify manufacturers.
+
+A write token can report consumption to `PUT /api/v1/spool/{id}/use`.
+Send exactly one of `{"use_weight": 2.5}` in grams or `{"use_length": 1000}`
+in millimeters. Length requires a diameter and density. Set the
+`Idempotency-Key` header to a new UUID for each report and reuse that UUID
+on retry. Without the header, every request deducts stock. Choose one
+reporter per print to prevent duplicate deductions.
+
+These routes support a subset of the Spoolman HTTP API. Clients that need
+Spoolman's WebSocket or cannot send a bearer token still need an adapter.
+
 ### Monitor stock in Prometheus
 
 Scrape `/api/v1/inventory/metrics` with a read-only administrator API
 token as a bearer token. This endpoint is separate from the general server
-metrics. Each series carries only the local `spool_id`. Track
+metrics. During an active or paused single-roll print, Materials shows measured grams
+separately from the recorded balance. The corresponding gauge is
+`printstash_spool_in_progress_grams`. A successful print with reliable final
+measurements records one deduction. Multi-roll totals remain unattributed.
+
+Each series carries only the local `spool_id`. Track
 `printstash_spool_remaining_grams`, `printstash_spool_used_grams` and
 `printstash_spool_archived`. The used amount is the difference from the
 starting weight, floored at zero. Weighing can correct that value in either

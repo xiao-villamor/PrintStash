@@ -199,7 +199,15 @@ function Stock({
     <SpoolCatalog
       spools={visible}
       total={visible.length}
-      describe={catalogSpool}
+      describe={(roll) => ({
+        ...catalogSpool(roll),
+        liveUsage:
+          roll.in_progress_g == null
+            ? undefined
+            : text("printingUsage", {
+                grams: formatNumber(roll.in_progress_g, { maximumFractionDigits: 3 }),
+              }),
+      })}
       scope={ref ?? "local"}
       view={JSON.stringify([view, filters])}
       controls={

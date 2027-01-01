@@ -82,6 +82,7 @@ class TestReadInventory:
                     "label_ref": response.json()["spools"][0]["label_ref"],
                     "specifications": None,
                     "remaining_m": None,
+                    "in_progress_g": None,
                     "revision": 1,
                     "name": "Ocean",
                     "material": "PLA",
@@ -196,6 +197,7 @@ class TestCreateSpool:
             "label_ref": created["label_ref"],
             "specifications": None,
             "remaining_m": None,
+            "in_progress_g": None,
             "revision": 1,
             "archived": False,
         }
@@ -337,6 +339,7 @@ class TestUpdateSpool:
                 "label_ref": response.json()["label_ref"],
                 "specifications": None,
                 "remaining_m": None,
+                "in_progress_g": None,
                 "initial_g": 1000,
                 "remaining_g": 1000,
                 "archived": False,
@@ -998,6 +1001,7 @@ class TestInventoryMetrics:
         key = f'{{spool_id="{spool.id}"}}'
         assert f"printstash_spool_remaining_grams{key} 625.0" in response.text
         assert f"printstash_spool_used_grams{key} 375.0" in response.text
+        assert f"printstash_spool_in_progress_grams{key} 0.0" in response.text
         assert f"printstash_spool_remaining_meters{key} 159.155" in response.text
         assert (
             client.post(

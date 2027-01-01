@@ -27,7 +27,8 @@ from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.printing import print_spools, spoolman_editing
 from app.modules.printing.spool_consumption_admin import require_current_admin
-from app.modules.printing.spool_inventory import ledger, source
+from app.modules.printing.spool_inventory import compat, ledger, source
+from app.schemas.spool_compat import LengthUse, SpoolRecord, WeightUse
 from app.schemas.spool_inventory import (
     MAX_GRAMS,
     InventoryRead,
@@ -57,7 +58,7 @@ def _grams(milligrams: int) -> float:
     return milligrams / _MG_PER_GRAM
 
 
-def _read(spool: LocalSpool) -> LocalSpoolRead:
+def _read(spool: LocalSpool, in_progress_g: float | None = None) -> LocalSpoolRead:
     identity = f"local-spool:{stored_id(spool)}:{ensure_utc(spool.created_at).isoformat(timespec='microseconds')}"
     specs = (
         SpoolSpecifications.model_validate(spool.specifications)
@@ -65,6 +66,7 @@ def _read(spool: LocalSpool) -> LocalSpoolRead:
         else None
     )
     return LocalSpoolRead(
+        in_progress_g=in_progress_g,
         specifications=specs,
         remaining_m=specs.length_m(_grams(spool.remaining_mg)) if specs else None,
         label_ref=sha256(identity.encode()).hexdigest()[:32],
@@ -89,8 +91,10 @@ def inventory(session: Session) -> InventoryRead:
             col(LocalSpool.archived), col(LocalSpool.name), col(LocalSpool.id)
         )
     ).all()
+    active = ledger.active_usage(session)
     return InventoryRead(
-        source=source.selected(config), spools=[_read(spool) for spool in spools]
+        source=source.selected(config),
+        spools=[_read(spool, active.get(stored_id(spool))) for spool in spools],
     )
 
 
@@ -343,3 +347,34 @@ def import_snapshot(
             spool.archived = row.archived
             created += 1
     return ImportReceipt(created=created, unchanged=len(snapshot.root) - created)
+
+
+def report_usage(
+    session: Session,
+    actor: User,
+    spool_id: int,
+    amount: LengthUse | WeightUse,
+    operation_id: UUID,
+) -> SpoolRecord:
+    digest = sha256(f"use:{spool_id}:{amount.model_dump_json()}".encode()).hexdigest()
+    with _command(session, actor) as config:
+        if not config.local_inventory_enabled:
+            raise OperationError("spool_not_found", kind=ErrorKind.NOT_FOUND)
+        row = _earlier_result(session, operation_id, digest)
+        if row is None:
+            row = compat.roll(session, spool_id)
+            if row.archived:
+                raise OperationError("spool_archived", kind=ErrorKind.CONFLICT)
+            used = compat.usage_mg(row, amount)
+            ledger.append_movement(
+                session,
+                row,
+                row.remaining_mg - used,
+                kind=SpoolMovementKind.ADJUST,
+                reason="External filament usage",
+                operation_id=str(operation_id),
+                digest=digest,
+                actor_id=stored_id(actor),
+            )
+        result = compat.record(row)
+    return result

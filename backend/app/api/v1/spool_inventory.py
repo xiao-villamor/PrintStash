@@ -1,8 +1,9 @@
 """Filament rolls PrintStash keeps itself: list, register, edit, weigh, history."""
 
 from typing import Annotated
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Header, Path, Query
 from fastapi.responses import PlainTextResponse
 from prometheus_client import CONTENT_TYPE_LATEST
 from sqlmodel import Session
@@ -11,7 +12,8 @@ from app.core.security import require_auth, require_superuser
 from app.db.integer_range import MAX_INTEGER
 from app.db.models import User
 from app.db.session import get_session
-from app.modules.printing.spool_inventory import catalog, metrics, stock
+from app.modules.printing.spool_inventory import catalog, compat, metrics, stock
+from app.schemas.spool_compat import LengthUse, SpoolRecord, WeightUse
 from app.schemas.spool_inventory import (
     CatalogPage,
     InventoryRead,
@@ -89,3 +91,34 @@ def import_spoolman_snapshot(
 )
 def read_inventory_metrics(session: Database) -> PlainTextResponse:
     return PlainTextResponse(metrics.render(session), media_type=CONTENT_TYPE_LATEST)
+
+
+spool_router = APIRouter(prefix="/spool", tags=["inventory"])
+
+
+@spool_router.get("", dependencies=[Depends(require_superuser)])
+def list_spools(
+    session: Database,
+    allow_archived: bool = False,
+    offset: Annotated[int, Query(ge=0, le=MAX_INTEGER)] = 0,
+    limit: Annotated[int | None, Query(ge=1, le=MAX_INTEGER)] = None,
+) -> list[SpoolRecord]:
+    return compat.records(session, allow_archived, offset, limit)
+
+
+@spool_router.get("/{spool_id}", dependencies=[Depends(require_superuser)])
+def get_spool(spool_id: SpoolId, session: Database) -> SpoolRecord:
+    return compat.record(compat.roll(session, spool_id))
+
+
+@spool_router.put("/{spool_id}/use", dependencies=[Depends(require_auth)])
+def use_spool(
+    spool_id: SpoolId,
+    payload: LengthUse | WeightUse,
+    actor: Admin,
+    session: Database,
+    idempotency_key: Annotated[UUID | None, Header()] = None,
+) -> SpoolRecord:
+    return stock.report_usage(
+        session, actor, spool_id, payload, idempotency_key or uuid4()
+    )

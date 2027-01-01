@@ -21,7 +21,7 @@ from app.modules.printing import (
     spool_reservations,
     spoolman_editing,
 )
-from app.modules.printing.spool_inventory import source
+from app.modules.printing.spool_inventory import ledger, source
 from tests.factories import build_file, build_model, build_print_job, build_printer
 from tests.factories.protocols import MakeLocalSpool
 
@@ -108,3 +108,59 @@ class TestLocalStockExecution:
         assert len(db_session.exec(select(LocalSpoolMovement)).all()) == (
             2 if charged else 1
         )
+
+    @pytest.mark.parametrize(
+        ("state", "multi", "expected"),
+        [
+            (PrintJobState.PRINTING, False, 2.75),
+            (PrintJobState.PAUSED, False, 2.75),
+            (PrintJobState.PRINTING, True, None),
+            (PrintJobState.COMPLETED, False, None),
+        ],
+    )
+    def test_active_usage_requires_an_unambiguous_current_dispatch(
+        self,
+        db_session: Session,
+        make_local_spool: MakeLocalSpool,
+        state,
+        multi,
+        expected,
+    ):
+        roll = make_local_spool("Copper", remaining_g=100)
+        target = source.stock_target(*spoolman_editing.read(db_session))
+        assert target is not None
+        printer = build_printer(db_session)
+        job = build_print_job(
+            db_session,
+            build_file(db_session, build_model(db_session)),
+            printer=printer,
+            state=state,
+            filament_used_g=2.75,
+            filament_used_mm=900,
+        )
+        print_spools.stage_plan(
+            db_session,
+            job,
+            print_spools.plan_from_legacy(roll.id, roll.name, None),
+            selection_target=print_spools.VerifiedSpoolTarget(target),
+        )
+        demands = {str(roll.id): "60"}
+        if multi:
+            demands["98765"] = "20"
+        attempt = SpoolReservationAttempt(
+            job_id=job.id,
+            printer_id=printer.id,
+            plate_index=job.plate_index,
+            dispatch_number=job.dispatch_attempts,
+            selection_target=target,
+            demands_g=demands,
+            state=StockAttemptState.COMMAND_PENDING,
+        )
+        db_session.add(attempt)
+        db_session.commit()
+        assert ledger.active_usage(db_session).get(roll.id) == expected
+        job.dispatch_attempts += 1
+        db_session.add(job)
+        db_session.commit()
+        assert ledger.active_usage(db_session) == {}
+        assert roll.remaining_mg == 100000

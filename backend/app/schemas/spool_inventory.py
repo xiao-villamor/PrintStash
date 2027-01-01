@@ -79,6 +79,7 @@ class SpoolSpecifications(BaseModel):
 
 
 class LocalSpoolRead(BaseModel):
+    in_progress_g: float | None = None
     label_ref: str
     id: int
     revision: int

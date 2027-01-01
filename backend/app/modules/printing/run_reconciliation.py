@@ -91,6 +91,8 @@ from app.modules.printing.run_matching import (
     StartUnproven,
     Unanswered,
 )
+from app.modules.printing.spool_inventory import ledger
+from app.modules.printing.spool_inventory import source as inventory_source
 from app.modules.printing.spool_usage_windows import UsageEvidence
 from app.modules.printing.start_evidence import RunAge, proves_own_run
 
@@ -1013,10 +1015,15 @@ def _apply_report(
                 Counter.FILAMENT: report.filament_used_mm,
             },
         )
+    local_roll = (
+        job.spool_selection_target is not None
+        and inventory_source.is_local_target(job.spool_selection_target)
+    )
     if just_finished or (
-        job.production_rates is not None
+        (job.production_rates is not None or local_roll)
         and (pending_start is None or job.provider_started_at is not None)
     ):
+        previous_grams = job.filament_used_g
         changed |= _capture_job_measurements(
             session,
             job,
@@ -1024,6 +1031,8 @@ def _apply_report(
             provider=report.provider,
             preserve_started_measurements=job.production_rates is not None,
         )
+        if local_roll and (just_finished or previous_grams != job.filament_used_g):
+            ledger.mark_changed(session)
     consumption = (
         _settle_finished_run(session, job, new_state, printer, print_stats, usage)
         if just_finished

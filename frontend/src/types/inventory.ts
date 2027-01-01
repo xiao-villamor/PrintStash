@@ -29,6 +29,7 @@ export interface SpoolOpening extends SpoolDetails {
 }
 
 export interface Spool extends SpoolOpening {
+  in_progress_g?: number | null;
   remaining_m: number | null;
   label_ref: string;
   id: number;

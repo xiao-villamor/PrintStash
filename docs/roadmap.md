@@ -8,6 +8,31 @@ Roadmap feedback belongs in
 [the public roadmap discussion](https://github.com/xiao-villamor/PrintStash/discussions/1).
 Issues are better for confirmed bugs or scoped implementation work.
 
+## Native spool inventory — in development
+
+New installations will start in **Materials** with local inventory. Adding
+or importing the first roll selects PrintStash as the inventory owner.
+Existing Spoolman installations keep their connection and history. Only one
+system should charge a physical print.
+
+[Implementation in progress](https://github.com/xiao-villamor/PrintStash/pull/1134)
+covers an offline filament catalog, individual rolls, profiles, custom fields,
+weighing and history, grouped stock, QR labels, an optional USB NFC reader,
+queue reservations, measured usage, CSV export, snapshot import and monitoring.
+
+The remaining goal is to support the workflows people rely on in Spoolman.
+
+- Show measured use during a print and reconcile the final amount once.
+  Support multiple feeds when the printer identifies each roll's usage.
+- Manage reusable manufacturers, filament specifications and typed fields.
+- Let existing users preview and verify a migration, including references
+  from printers and tags, before changing the inventory owner.
+- Support printer clients that use the Spoolman API. Verify the workflows
+  with Moonraker and OctoPrint, including reconnects and repeated reports.
+
+Track progress against [Spoolman's features](https://github.com/Donkie/Spoolman#features).
+Keep SQLite and local storage sufficient for a fresh installation.
+
 ## 0.19.0 on main
 
 0.19.0 takes G-code from your slicer, shows what a free printer can start now,
@@ -109,22 +134,10 @@ compressed and printers want plain-text G-code) — delivered in 0.7.3.
 
 ## 0.8 — Spoolman Integration (delivered in 0.8.0)
 
-Goal: track filament inventory and per-print consumption by integrating with
-[Spoolman](https://github.com/Donkie/Spoolman) rather than reimplementing it.
-
-Spoolman is mature, well-documented, self-hosted filament-inventory software with
-a clean REST API, and our homelab audience already runs it. PrintStash already
-captures real consumption per print (`PrintJob.filament_used_g`, derived from
-Moonraker via `modules/printing/filament.mm_to_grams`), so the work is to *feed* that
-inventory, not duplicate it. Spoolman becomes the source of truth for spools,
-vendors, and remaining weight; PrintStash reads it for display and writes
-consumption back.
-
-This supersedes the earlier "build our own spool inventory" plan: a parallel
-inventory would split the source of truth and ship a weaker copy of what
-Spoolman already does well. Integration stays optional and OFF by default,
-behind a master switch, with no hard dependency — consistent with the
-local-first principles below.
+Version 0.8 introduced [Spoolman](https://github.com/Donkie/Spoolman)
+as an optional external inventory. Installations that choose it keep Spoolman
+as the authority for rolls, vendors and balances. The native inventory plan
+above supersedes the earlier decision to rely exclusively on that service.
 
 Shipped in 0.8.0:
 

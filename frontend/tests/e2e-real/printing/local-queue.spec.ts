@@ -15,7 +15,7 @@ import {
 
 test.describe("Local stock", () => {
   test("a completed queue attempt deducts measured filament once", async ({ site }) => {
-    const shop = await openWorkshop(site, ["--print-seconds=5"]);
+    const shop = await openWorkshop(site, ["--print-seconds=22"]);
     const { page } = shop;
     await drain(shop, true);
     const created = await page.request.post("/api/v1/inventory/spools", {
@@ -40,7 +40,12 @@ test.describe("Local stock", () => {
     const history = () =>
       read<{ balance_g: number; reason: string }[]>(page, `inventory/spools/${id}/history`);
     expect(await history()).toHaveLength(1);
+    await page.goto("/materials");
+    const roll = page.getByRole("row", { name: /Copper PLA/ });
+    await expect(roll).toBeVisible();
     await drain(shop, false);
+    await expect(roll).toContainText(/Printing · [0-9.]+ g used/, { timeout: 60000 });
+    expect(await history()).toHaveLength(1);
     await expect
       .poll(async () => (await job(shop, queued.id)).state, { timeout: 90000 })
       .toBe("completed");
@@ -49,7 +54,20 @@ test.describe("Local stock", () => {
     expect(last.balance_g).toBe(100 - Math.round(PRINT_GRAMS * 100) / 100);
     expect(last.reason).toBe(`Print #${queued.id}`);
     expect((await spool(shop)).uses).toBe(0);
-    await page.goto("/materials");
-    await expect(page.getByRole("row", { name: /Copper PLA/ })).toContainText(/96[.,]4/);
+    await expect(roll).toContainText(/96[.,]4/);
+    await expect(roll).not.toContainText("Printing ·");
+    await test.step("Replay an external usage report with one operation key", async () => {
+      const headers = { "Idempotency-Key": randomUUID() };
+      const path = `/api/v1/spool/${id}`;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await page.request.put(`${path}/use`, {
+          headers,
+          data: { use_weight: 1 },
+        });
+        expect(response.ok(), await response.text()).toBeTruthy();
+      }
+      await expect(roll).toContainText(/95[.,]4/);
+      expect(await history()).toHaveLength(3);
+    });
   });
 });

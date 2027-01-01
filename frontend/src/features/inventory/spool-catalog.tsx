@@ -33,6 +33,7 @@ export interface CatalogSpool {
   location: string | null;
   remaining: number | null;
   keywords?: string;
+  liveUsage?: string;
   meters?: number | null;
   fill: number | null;
 }
@@ -109,6 +110,11 @@ function SpoolRow({ spool, children }: { spool: CatalogSpool; children: ReactNod
       </Fact>
       <Fact label={t("materials.remaining")} className="@min-[56rem]/page:text-end">
         <span className="block tabular-nums">{spoolWeight(spool.remaining)}</span>
+        {spool.liveUsage && (
+          <span className="block text-xs tabular-nums text-muted-foreground">
+            {spool.liveUsage}
+          </span>
+        )}
         {spool.meters != null && (
           <span className="block text-xs tabular-nums text-muted-foreground">
             {new Intl.NumberFormat(locale, {
