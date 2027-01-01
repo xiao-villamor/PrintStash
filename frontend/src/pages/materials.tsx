@@ -293,7 +293,6 @@ function SpoolmanInventory({ session }: { session: number }) {
   );
 }
 
-/** The installation has one inventory. Its source decides which one this page shows. */
 function Inventory({ session }: { session: number }) {
   const inventory = useInventory();
   return inventory.data?.source === "spoolman" ? (

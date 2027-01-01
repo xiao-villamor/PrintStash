@@ -237,7 +237,6 @@ function Stock({
 
 const nothing = () => null;
 
-/** Keeps the page in place while the source of the stock is still unknown. */
 function LoadingInventory() {
   const { t } = useI18n();
   return (

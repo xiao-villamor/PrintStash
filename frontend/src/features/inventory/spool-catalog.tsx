@@ -176,6 +176,21 @@ function LoadingRows() {
   ));
 }
 
+interface SpoolCatalogProps<T extends { id: number }> {
+  spools: readonly T[] | null;
+  total: number;
+  describe: (spool: T) => CatalogSpool;
+  scope: string | null;
+  view: string;
+  loading: boolean;
+  observation?: ReactNode;
+  filter?: ReactNode;
+  empty: { title: string; description?: string };
+  last: LastColumn<T>;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
+  children?: ReactNode;
+}
+
 /** The searchable table of spools. Its owner reads the stock and decides what each row can do. */
 export function SpoolCatalog<T extends { id: number }>({
   spools,
@@ -190,24 +205,7 @@ export function SpoolCatalog<T extends { id: number }>({
   last,
   headingRef,
   children,
-}: {
-  /** The spools of the chosen view, or null until a read is confirmed. */
-  spools: readonly T[] | null;
-  /** How many spools there are before choosing a view. */
-  total: number;
-  /** Keep its identity stable: the search index is rebuilt when it changes. */
-  describe: (spool: T) => CatalogSpool;
-  /** A new scope is a different inventory, so the search starts over. */
-  scope: string | null;
-  view: string;
-  loading: boolean;
-  observation?: ReactNode;
-  filter?: ReactNode;
-  empty: { title: string; description?: string };
-  last: LastColumn<T>;
-  headingRef?: RefObject<HTMLHeadingElement | null>;
-  children?: ReactNode;
-}) {
+}: SpoolCatalogProps<T>) {
   const { t, locale } = useI18n();
   const titleId = useId();
   const [search, setSearch] = useState("");

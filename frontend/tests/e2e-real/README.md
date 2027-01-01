@@ -106,7 +106,7 @@ A journey with a zero stays out, because a cheaper test already stops the change
 Take the rest from the highest down while the browser job ends within eight minutes.
 Of two journeys that catch the same break, tag the shorter one.
 
-`printing/local-inventory.spec.ts` registers a local roll on a fresh installation, weighs it and checks the balance and history after reload.
+`printing/local-inventory.spec.ts` registers a local roll on a fresh installation, weighs it and checks the balance and history after reload, then verifies the Home widget.
 
 `spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an
 OS-assigned port. It applies the deduction once and drops the success

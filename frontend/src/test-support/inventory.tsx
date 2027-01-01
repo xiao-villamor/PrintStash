@@ -1,4 +1,3 @@
-/** Renders the local inventory over a small in-memory server that applies each confirmed write. */
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -26,7 +25,6 @@ export function renderInventory(spools: Spool[], { routes, ...options }: RenderA
   });
   return {
     ...app,
-    /** Answer one write with this spool, and keep it for later reads. */
     accept: (request: string, receipt: Spool) =>
       app.route({
         [request]: () => {
@@ -34,7 +32,6 @@ export function renderInventory(spools: Spool[], { routes, ...options }: RenderA
           return json(receipt);
         },
       }),
-    /** Another person changes the stock on the server. */
     changeElsewhere: (next: Spool[]) => {
       stored = next;
     },

@@ -42,7 +42,6 @@ function draftOf(spool: Spool): DetailsDraft {
   };
 }
 
-/** The weight of a field that already passed its check. */
 function grams(value: string): number {
   const read = readWeight(value);
   if ("problem" in read) throw new Error(`spool_weight_unchecked: ${read.problem}`);

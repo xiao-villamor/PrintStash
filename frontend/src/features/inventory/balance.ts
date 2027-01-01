@@ -19,7 +19,6 @@ export function readWeight(text: string): WeightInput {
   return { grams: sign && sign !== "+" && grams !== 0 ? -grams : grams };
 }
 
-/** Add weights in milligrams, as the server keeps them. */
 function sum(a: number, b: number): number {
   return (Math.round(a * MILLIGRAMS) + Math.round(b * MILLIGRAMS)) / MILLIGRAMS;
 }

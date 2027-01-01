@@ -4,7 +4,6 @@ export type InventorySource = "local" | "unconfigured" | "spoolman";
 export interface SpoolDetails {
   name: string;
   material: string;
-  /** Six hexadecimal digits, without `#`. */
   color_hex: string | null;
   vendor: string | null;
   location: string | null;

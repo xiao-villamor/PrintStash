@@ -43,5 +43,14 @@ test.describe("Local inventory", () => {
       await expect(dialog).toContainText(/375\s*g/);
       expect(externalReads).toEqual([]);
     });
+    await test.step("Show the same roll on Home", async () => {
+      const { id } = await (await page.request.get("/api/v1/auth/me")).json();
+      await page.goto(`/home?layout=spools-0-0-3-3&account=${id}`);
+      await page.getByRole("dialog").getByRole("button", { name: "Preview" }).click();
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      const shelf = page.getByRole("region", { name: "Spools" });
+      await expect(shelf).toContainText("Ocean PLA");
+      await expect(shelf).toContainText(/625\s*g/);
+    });
   });
 });
