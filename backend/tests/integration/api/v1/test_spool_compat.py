@@ -10,6 +10,10 @@ KEY = "4483abef-5d46-4742-9ec8-0e22e3a71d11"
 
 
 class TestSpoolCompatibility:
+    def test_rejects_oversized_pages(self, client: TestClient, auth_headers):
+        response = client.get(SPOOLS, params={"limit": 1001}, headers=auth_headers)
+        assert response.status_code == 422
+
     def test_lists_active_rolls_by_default(
         self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
     ):

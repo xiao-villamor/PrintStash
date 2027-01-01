@@ -21743,6 +21743,22 @@
         "title": "LegacyUnassessedVolumeRead",
         "type": "object"
       },
+      "LengthUse": {
+        "additionalProperties": false,
+        "properties": {
+          "use_length": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000000.0,
+            "title": "Use Length",
+            "type": "number"
+          }
+        },
+        "required": [
+          "use_length"
+        ],
+        "title": "LengthUse",
+        "type": "object"
+      },
       "LibraryCountsRead": {
         "description": "Model and file totals for a dashboard, scoped to the caller's model access.",
         "properties": {
@@ -22472,6 +22488,17 @@
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "in_progress_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Progress G"
           },
           "initial_g": {
             "title": "Initial G",
@@ -50402,6 +50429,111 @@
         "title": "SpoolCreate",
         "type": "object"
       },
+      "SpoolFilament": {
+        "properties": {
+          "color_hex": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Hex"
+          },
+          "density": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Density"
+          },
+          "diameter": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "material": {
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "registered": {
+            "format": "date-time",
+            "title": "Registered",
+            "type": "string"
+          },
+          "spool_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Weight"
+          },
+          "vendor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolVendor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "registered",
+          "name",
+          "material",
+          "vendor",
+          "color_hex",
+          "diameter",
+          "density",
+          "weight",
+          "spool_weight",
+          "external_id"
+        ],
+        "title": "SpoolFilament",
+        "type": "object"
+      },
       "SpoolMovementKind": {
         "enum": [
           "opening",
@@ -50661,6 +50793,141 @@
           "id"
         ],
         "title": "SpoolRead",
+        "type": "object"
+      },
+      "SpoolRecord": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "extra": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Extra",
+            "type": "object"
+          },
+          "filament": {
+            "$ref": "#/components/schemas/SpoolFilament"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "initial_weight": {
+            "title": "Initial Weight",
+            "type": "number"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "lot_nr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Nr"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "registered": {
+            "format": "date-time",
+            "title": "Registered",
+            "type": "string"
+          },
+          "remaining_length": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Length"
+          },
+          "remaining_weight": {
+            "title": "Remaining Weight",
+            "type": "number"
+          },
+          "spool_weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Weight"
+          },
+          "used_length": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Length"
+          },
+          "used_weight": {
+            "title": "Used Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "registered",
+          "filament",
+          "initial_weight",
+          "spool_weight",
+          "remaining_weight",
+          "used_weight",
+          "remaining_length",
+          "used_length",
+          "archived",
+          "location",
+          "price",
+          "lot_nr",
+          "comment",
+          "extra"
+        ],
+        "title": "SpoolRecord",
         "type": "object"
       },
       "SpoolSelectionTarget": {
@@ -50952,6 +51219,19 @@
           "revision"
         ],
         "title": "SpoolUpdate",
+        "type": "object"
+      },
+      "SpoolVendor": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SpoolVendor",
         "type": "object"
       },
       "SpoolWeigh": {
@@ -55966,6 +56246,22 @@
         ],
         "title": "WeekStart",
         "type": "integer"
+      },
+      "WeightUse": {
+        "additionalProperties": false,
+        "properties": {
+          "use_weight": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Use Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "use_weight"
+        ],
+        "title": "WeightUse",
+        "type": "object"
       },
       "WorkFailure": {
         "properties": {
@@ -98365,6 +98661,215 @@
         "summary": "Download an archive file from its Library source",
         "tags": [
           "source-archives"
+        ]
+      }
+    },
+    "/api/v1/spool": {
+      "get": {
+        "operationId": "list_spools_api_v1_spool_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "allow_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Allow Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SpoolRecord"
+                  },
+                  "title": "Response List Spools Api V1 Spool Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Spools",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/spool/{spool_id}": {
+      "get": {
+        "operationId": "get_spool_api_v1_spool__spool_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spool_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Spool Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpoolRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get Spool",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/spool/{spool_id}/use": {
+      "put": {
+        "operationId": "use_spool_api_v1_spool__spool_id__use_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spool_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Spool Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LengthUse"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WeightUse"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpoolRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Use Spool",
+        "tags": [
+          "inventory"
         ]
       }
     },

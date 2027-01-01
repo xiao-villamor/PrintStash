@@ -571,7 +571,9 @@ Spoolman. The import does not establish a connection or synchronize later edits.
 
 Use a PrintStash administrator bearer token. A read token can list active
 rolls with `GET /api/v1/spool` or read one with `GET /api/v1/spool/{id}`.
-The list accepts `allow_archived=true`, `offset` and `limit`. Each roll has its
+The list accepts `allow_archived=true`, `offset` and `limit`. The default and
+maximum page size is 1,000 rolls. Advance `offset` by the number of rolls
+returned until a page is empty. Each roll has its
 own filament snapshot. Names identify manufacturers.
 
 A write token can report consumption to `PUT /api/v1/spool/{id}/use`.

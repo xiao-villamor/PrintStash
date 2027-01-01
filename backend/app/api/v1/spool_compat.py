@@ -26,7 +26,7 @@ def list_spools(
     session: Database,
     allow_archived: bool = False,
     offset: Annotated[int, Query(ge=0, le=MAX_INTEGER)] = 0,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_INTEGER)] = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
 ) -> list[SpoolRecord]:
     return compat.records(session, allow_archived, offset, limit)
 

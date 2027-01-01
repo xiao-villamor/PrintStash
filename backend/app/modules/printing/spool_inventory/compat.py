@@ -95,11 +95,10 @@ def record(row: LocalSpool) -> SpoolRecord:
 
 
 def records(
-    session: Session, allow_archived: bool, offset: int, limit: int | None
+    session: Session, allow_archived: bool, offset: int, limit: int
 ) -> list[SpoolRecord]:
     query = select(LocalSpool).order_by(col(LocalSpool.id)).offset(offset)
     if not allow_archived:
         query = query.where(col(LocalSpool.archived).is_(False))
-    if limit is not None:
-        query = query.limit(limit)
+    query = query.limit(limit)
     return [record(row) for row in session.exec(query)]
