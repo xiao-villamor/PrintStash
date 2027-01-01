@@ -5,12 +5,15 @@ library view that its pages were stale: the view re-read every loaded page while
 the reader scrolled. Only the columns a listing reads may advance the revision.
 """
 
+from datetime import timedelta
+
 import pytest
 from sqlalchemy import text
 from sqlmodel import Session
 
+from app.core.time import utcnow
 from app.db import library_browse_v6
-from app.db.models import FileType, PrinterStatus
+from app.db.models import FileType, PrinterStatus, PrintJobState
 from app.modules.library.model_views.browse import revision
 from app.modules.printing.printer_files import upsert_printer_file
 from app.schemas.library_browse import BrowseRevisionRead
@@ -31,6 +34,27 @@ def job(db_session: Session):
     )
     job = printers.build_print_job(db_session, file, printer=printer)
     db_session.commit()
+    return job
+
+
+@pytest.fixture
+def unproven_job(db_session: Session):
+    """A finished print whose start and end nobody vouched for yet."""
+    file = library.build_file(
+        db_session, library.build_model(db_session), file_type=FileType.GCODE
+    )
+    finished_at = utcnow()
+    job = printers.build_print_job(
+        db_session,
+        file,
+        printer=printers.build_printer(db_session),
+        state=PrintJobState.COMPLETED,
+        started_at=finished_at - timedelta(hours=2),
+        finished_at=finished_at,
+        start_time_known=False,
+        finish_time_known=False,
+    )
+    assert not job.elapsed_known
     return job
 
 
@@ -97,6 +121,18 @@ class TestTelemetry:
 
         assert _authority(db_session) == before
 
+    def test_proving_when_a_print_ran_advances_nothing(
+        self, db_session: Session, unproven_job
+    ) -> None:
+        before = _authority(db_session)
+
+        unproven_job.start_time_known = True
+        unproven_job.finish_time_known = True
+
+        assert _authority(db_session) == before
+        db_session.refresh(unproven_job)
+        assert unproven_job.elapsed_known
+
     def test_touching_a_user_advances_nothing(self, db_session: Session) -> None:
         user = identity.build_user(db_session)
         before = _authority(db_session)
@@ -128,6 +164,26 @@ class TestListingChanges:
         db_session.execute(
             text(f"UPDATE print_jobs SET {assignment} WHERE id=:id"), {"id": job.id}
         )
+
+        assert _authority(db_session).browse_revision != before.browse_revision
+
+    @pytest.mark.parametrize(
+        "watched",
+        [
+            {"finished_at": utcnow() + timedelta(hours=1)},
+            {"actual_duration_s": 3600},
+        ],
+        ids=["corrected-end", "measured-duration"],
+    )
+    def test_a_listed_fact_beside_the_proof_advances_the_revision(
+        self, db_session: Session, unproven_job, watched
+    ) -> None:
+        before = _authority(db_session)
+
+        for field, value in watched.items():
+            setattr(unproven_job, field, value)
+        unproven_job.start_time_known = True
+        unproven_job.finish_time_known = True
 
         assert _authority(db_session).browse_revision != before.browse_revision
 

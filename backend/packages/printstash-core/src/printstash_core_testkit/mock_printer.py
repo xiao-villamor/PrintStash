@@ -67,6 +67,7 @@ import argparse
 import asyncio
 import json
 import math
+import re
 import shlex
 import time
 from collections.abc import Collection, Mapping, Sequence
@@ -118,6 +119,22 @@ class KlipperState(StrEnum):
     READY = "ready"
     SHUTDOWN = "shutdown"
     ERROR = "error"
+
+
+def _file_metadata(content: bytes) -> dict[str, float]:
+    """The size and the slicer's own figures, as Moonraker reads them."""
+    text = content.decode(errors="replace")
+    metadata: dict[str, float] = {"size": len(content)}
+    if time_line := re.search(r"; estimated printing time.*", text):
+        metadata["estimated_time"] = sum(
+            int(amount) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[unit]
+            for amount, unit in re.findall(r"(\d+)([dhms])", time_line.group())
+        )
+    if filament := re.search(r"filament used \[mm\] = (.*)", text):
+        metadata["filament_total"] = sum(
+            float(length) for length in re.findall(r"[\d.]+", filament.group(1))
+        )
+    return metadata
 
 
 def _changes(
@@ -548,7 +565,7 @@ class MockState:
             "total_duration": 0.0,
             "start_time": self._job_started_at,
             "end_time": None,
-            "metadata": {"size": len(content)} if content else {},
+            "metadata": _file_metadata(content) if content else {},
             "auxiliary_data": [spools] if self._job_spool_ids else [],
         }
 

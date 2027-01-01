@@ -1,16 +1,24 @@
 /** Inline inspection shares real query/edit/session owners; keys must keep that command context. */
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { LibraryModelInspector } from "@/components/library-model-inspector";
 import { aModel, aModelListItem, aPrinter, aPrintJob, aRevision } from "@/test-support/factories";
-import { json, renderApp, type RouteTable } from "@/test-support/render";
+import { aFleetRow, aFleetSummary, type FleetRow } from "@/test-support/fleet-summary";
+import { json, renderApp, type RouteAnswer, type RouteTable } from "@/test-support/render";
+import { queryClient, queryKeys } from "@/lib/query-client";
+import type { PrinterRead } from "@/types";
 import { NO_PREVIEWS } from "@/types/previews";
 
 const file = aRevision({ id: 7, model_id: 1, gcode_revision_number: 1, is_recommended: true });
 const model = aModel({ name: "Bracket", description: "Original description", files: [file] });
 const printer = aPrinter({ id: 7, name: "Workshop" });
+const SUMMARY = "GET /api/v1/fleet/summary";
+const fleet = (...printers: PrinterRead[]): RouteTable => ({
+  "GET /api/v1/printers": json(printers),
+  [SUMMARY]: json(aFleetSummary(printers.map((item) => aFleetRow(item)))),
+});
 function setup(routes: RouteTable = {}, canWrite = true, motionLocked = false) {
   const onClose = vi.fn<() => void>();
   return {
@@ -26,7 +34,7 @@ function setup(routes: RouteTable = {}, canWrite = true, motionLocked = false) {
       {
         routes: {
           "GET /api/v1/models/1": json(model),
-          "GET /api/v1/printers": json([printer]),
+          ...fleet(printer),
           ...routes,
         },
       },
@@ -44,6 +52,7 @@ beforeAll(async () => {
   await import("@/components/library-model-inspector-content");
 });
 beforeEach(() => window.localStorage.clear());
+afterEach(() => queryClient.setQueryDefaults(queryKeys.fleetSummary, {}));
 
 describe("Library model inspector", () => {
   it("mounts the interactive details after the opening motion settles", async () => {
@@ -128,6 +137,166 @@ describe("Library model inspector", () => {
     await userEvent.click(review.getByRole("button", { name: "Use this printer" }));
 
     await waitFor(() => expect(sent()).toHaveLength(1));
+  });
+
+  describe("the printer it proposes", () => {
+    const away = aPrinter({ id: 8, name: "Neptune 4", status: "offline", is_default: true });
+    const stopped = aPrinter({ id: 9, name: "Voron", drain_mode: true });
+    const composerRoutes: RouteTable = {
+      "GET /api/v1/models/1/printer-files": json([]),
+      "GET /api/v1/fleet/failed-destination": json(null),
+    };
+    const choice = () => screen.getByRole("combobox", { name: "Printer for printing and logging" });
+
+    it("is a ready one before an offline default", async () => {
+      setup({ ...composerRoutes, ...fleet(away, stopped, printer) });
+      await ready();
+      await waitFor(() => expect(choice()).toHaveDisplayValue("Workshop"));
+
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+      const composer = within(await screen.findByRole("dialog"));
+      const destination = await composer.findByRole("button", { name: "Destination" });
+      await waitFor(() => expect(destination).toHaveTextContent("Workshop"));
+    });
+
+    it("is one that accepts the file", async () => {
+      const binaryOnly = aPrinter({
+        id: 10,
+        name: "Binary only",
+        is_default: true,
+        capabilities: { ...printer.capabilities, accepted_print_formats: ["bgcode_binary"] },
+      });
+      setup(fleet(binaryOnly, printer));
+      await ready();
+
+      await waitFor(() => expect(choice()).toHaveDisplayValue("Workshop"));
+    });
+
+    it("is none when every printer is out of service", async () => {
+      setup({ ...composerRoutes, ...fleet(away, stopped) });
+      await ready();
+      expect(choice()).toHaveDisplayValue("Choose printer");
+      expect(within(choice()).getByRole("option", { name: "Neptune 4 · offline" })).toBeEnabled();
+      expect(within(choice()).getByRole("option", { name: "Voron · No new jobs" })).toBeEnabled();
+
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+      const composer = within(await screen.findByRole("dialog"));
+      await composer.findByText("Choose a printer to continue.");
+      expect(composer.getByRole("button", { name: "Send to printer" })).toBeDisabled();
+    });
+
+    it("stays the offline one someone chose", async () => {
+      setup({ ...composerRoutes, ...fleet(away, printer) });
+      await ready();
+      await userEvent.selectOptions(choice(), "Neptune 4 · offline");
+
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+
+      const composer = within(await screen.findByRole("dialog"));
+      const destination = await composer.findByRole("button", { name: "Destination" });
+      await waitFor(() => expect(destination).toHaveTextContent("Neptune 4"));
+    });
+
+    describe("when the summary holds the default", () => {
+      const main = aPrinter({ id: 12, name: "Atlas", is_default: true });
+      const held = (hold: Partial<FleetRow>) =>
+        json(aFleetSummary([aFleetRow(main, hold), aFleetRow(printer)]));
+      const routes = (answer: RouteAnswer): RouteTable => ({
+        ...composerRoutes,
+        "GET /api/v1/printers": json([main, printer]),
+        [SUMMARY]: answer,
+      });
+      const openComposer = async () => {
+        await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+        const composer = within(await screen.findByRole("dialog"));
+        return composer.findByRole("button", { name: "Destination" });
+      };
+
+      it.each([
+        ["Remove the finished part", { pending_operator_release: true }],
+        ["Maintenance", { maintenance: true }],
+      ])("is the free one while the default says why it is not: %s", async (reason, hold) => {
+        setup(routes(held(hold)));
+        await ready();
+
+        await waitFor(() => expect(choice()).toHaveDisplayValue("Workshop"));
+        expect(within(choice()).getByRole("option", { name: `Atlas · ${reason}` })).toBeEnabled();
+        const destination = await openComposer();
+        await waitFor(() => expect(destination).toHaveTextContent("Workshop"));
+      });
+
+      it("is none until the summary arrives", async () => {
+        const answer = Promise.withResolvers<Response>();
+        setup(routes(() => answer.promise));
+        await ready();
+        expect(choice()).toHaveDisplayValue("Choose printer");
+        const destination = await openComposer();
+
+        answer.resolve(held({ maintenance: true }));
+
+        await waitFor(() => expect(destination).toHaveTextContent("Workshop"));
+      });
+
+      it("is none when the summary could not be read", async () => {
+        const app = setup(routes(json({ detail: "unavailable" }, 503)));
+        await ready();
+        await waitFor(() =>
+          expect(app.client.getQueryState(queryKeys.fleetSummary)?.status).toBe("error"),
+        );
+
+        expect(choice()).toHaveDisplayValue("Choose printer");
+        await userEvent.selectOptions(choice(), "Atlas");
+        const destination = await openComposer();
+        await waitFor(() => expect(destination).toHaveTextContent("Atlas"));
+      });
+
+      it("stays the held one someone chose", async () => {
+        setup(routes(held({ maintenance: true })));
+        await ready();
+        await userEvent.selectOptions(
+          choice(),
+          await within(choice()).findByRole("option", { name: "Atlas · Maintenance" }),
+        );
+
+        const destination = await openComposer();
+
+        await waitFor(() => expect(destination).toHaveTextContent("Atlas"));
+      });
+
+      it("leaves the dialog to decide while an old summary is being reread", async () => {
+        queryClient.setQueryDefaults(queryKeys.fleetSummary, { staleTime: 0 });
+        const answer = Promise.withResolvers<Response>();
+        const app = setup(routes(held({})));
+        await ready();
+        await waitFor(() => expect(choice()).toHaveDisplayValue("Atlas"));
+        app.route({ [SUMMARY]: () => answer.promise });
+        act(() => void app.client.invalidateQueries({ queryKey: queryKeys.fleetSummary }));
+        const destination = await openComposer();
+
+        answer.resolve(held({ maintenance: true }));
+
+        await waitFor(() => expect(destination).toHaveTextContent("Workshop"));
+      });
+    });
+
+    it("does not move an open dialog when the printers refresh", async () => {
+      const second = aPrinter({ id: 11, name: "Second" });
+      const app = setup({ ...composerRoutes, ...fleet(printer, second) });
+      await ready();
+      await userEvent.click(screen.getByRole("button", { name: "Send to printer" }));
+      const composer = within(await screen.findByRole("dialog"));
+      const destination = await composer.findByRole("button", { name: "Destination" });
+      await waitFor(() => expect(destination).toHaveTextContent("Workshop"));
+
+      act(() =>
+        app.client.setQueryData(queryKeys.printers, [{ ...printer, status: "offline" }, second]),
+      );
+
+      await composer.findByText(/offline/);
+      expect(destination).toHaveTextContent("Workshop");
+    });
   });
 
   it("offers download when there is no configured printer", async () => {

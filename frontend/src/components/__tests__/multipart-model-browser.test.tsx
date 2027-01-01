@@ -391,7 +391,7 @@ describe("MultipartModelDetailPage", () => {
       });
       expect(await screen.findByRole("link", { name: "Build history" })).toHaveAttribute(
         "href",
-        "/builds",
+        "/builds?set=7",
       );
       expect(
         screen

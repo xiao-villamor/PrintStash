@@ -15,6 +15,8 @@ from app.modules.analytics.duckdb_projection import (
     connect,
     project_print_jobs,
     projected_monthly_totals,
+    projection_matches,
+    rebuild_print_projection,
 )
 from app.modules.analytics.monthly_prints import monthly_printer_totals
 from app.modules.analytics.outbox import pending_print_jobs
@@ -55,6 +57,29 @@ class TestProjectPrintJobs:
 
         assert projected_monthly_totals(path) == monthly_printer_totals(db_session)
         assert pending_print_jobs(db_session) == []
+
+    def test_verifies_a_dispatch_that_never_printed(
+        self, db_session, make_model, make_file, make_print_job, tmp_path
+    ):
+        job = make_print_job(
+            make_file(make_model()),
+            state=PrintJobState.FAILED,
+            dispatch_attempts=3,
+            start_requested_at=None,
+            finished_at=datetime(2026, 1, 15),
+        )
+        path = tmp_path / "analytics.duckdb"
+        rebuild_print_projection(db_session, path)
+
+        project_print_jobs(db_session, path)
+        db_session.commit()
+
+        with connect(path) as stored:
+            assert stored.execute(
+                "SELECT id, state, dispatch_ended_at FROM print_job"
+            ).fetchall() == [(job.id, None, datetime(2026, 1, 15))]
+        assert projection_matches(db_session, path)
+        assert projected_monthly_totals(path) == []
 
     def test_replays_without_double_counting(
         self, db_session, make_model, make_file, make_print_job, tmp_path

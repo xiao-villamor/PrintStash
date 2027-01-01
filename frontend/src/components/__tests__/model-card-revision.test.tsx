@@ -13,6 +13,7 @@ import {
   aPrintJob,
   aRevision,
 } from "@/test-support/factories";
+import { aFleetRow, aFleetSummary } from "@/test-support/fleet-summary";
 import { json, memberSession, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { ModelListItem } from "@/types";
 import type { CardRevision } from "@/types/library-browse";
@@ -254,6 +255,7 @@ describe("printing from a card", () => {
       const app = renderRevision(shown, {
         routes: {
           "GET /api/v1/printers": json([other]),
+          "GET /api/v1/fleet/summary": json(aFleetSummary([aFleetRow(other)])),
           "GET /api/v1/fleet/failed-destination": json({ detail: "unavailable" }, 503),
         },
       });

@@ -234,6 +234,116 @@ describe("ShipmentsPanel", () => {
     expect(JSON.parse(app.requestsWithMethod("POST").at(-1)?.body ?? "")).toEqual(draft);
   });
 
+  describe("a draft above the available stock", () => {
+    const shortage =
+      "You can save this draft, but you need more stock to reserve it. Requested 4 pieces. Available now: 3.";
+
+    it("warns while the quantity is typed", async () => {
+      const app = setup(null);
+      const dialog = await app.action("New shipment");
+      await app.chooseLot(dialog, firstLot.reference);
+      await app.user.click(await dialog.findByRole("button", { name: "Add lot" }));
+      const quantity = dialog.getByRole("spinbutton", { name: "Pieces from Workshop A" });
+      await app.user.clear(quantity);
+      await app.user.type(quantity, "4");
+
+      expect(dialog.getByText(shortage)).toBeVisible();
+      expect(quantity).toHaveAccessibleDescription(shortage);
+    });
+
+    it("describes the quantity only while it exceeds the stock", async () => {
+      const app = setup({ ...initial, items: [{ lot_id: 11, quantity: 4 }] });
+      await app.open();
+      const dialog = await app.action("Edit draft");
+      const quantity = await dialog.findByRole("spinbutton", { name: "Pieces from Workshop A" });
+      await waitFor(() => expect(quantity).toHaveAccessibleDescription(shortage));
+
+      await app.user.clear(quantity);
+      await app.user.type(quantity, "3");
+
+      expect(dialog.queryByText(/Available now/)).toBeNull();
+      expect(quantity).not.toHaveAttribute("aria-describedby");
+    });
+
+    it("still saves the demand", async () => {
+      const items = [{ lot_id: 11, quantity: 4 }];
+      const app = setup({ ...initial, items: [{ lot_id: 11, quantity: 2 }] });
+      app.route({ [`PATCH ${detail}`]: () => app.publish({ ...initial, version: 2, items }) });
+      await app.open();
+      const dialog = await app.action("Edit draft");
+      const quantity = await dialog.findByRole("spinbutton");
+      await app.user.clear(quantity);
+      await app.user.type(quantity, "4");
+      await dialog.findByText(shortage);
+
+      await app.user.click(dialog.getByRole("button", { name: "Save draft" }));
+
+      expect(await screen.findByText("Shipment updated.")).toBeVisible();
+      expect(JSON.parse(app.requestsWithMethod("PATCH")[0].body)).toEqual({ version: 1, items });
+      expect(await screen.findByText(shortage)).toBeVisible();
+    });
+
+    it("counts the pieces a replaced reservation gives back", async () => {
+      const app = setup(reserved, {
+        routes: { [`GET ${base}/availability?lot_id=11`]: () => json(stock(firstLot, 2)) },
+      });
+      await app.open();
+      const dialog = await app.action("Replace reservation");
+      const quantity = await dialog.findByRole("spinbutton", { name: "Pieces from Workshop A" });
+      await dialog.findByText("Available including this reservation: 3");
+      await app.user.clear(quantity);
+      await app.user.type(quantity, "3");
+      expect(dialog.queryByText(/Available now/)).toBeNull();
+
+      await app.user.clear(quantity);
+      await app.user.type(quantity, "4");
+
+      expect(quantity).toHaveAccessibleDescription(
+        "The lot no longer has enough free pieces. Check current availability. Requested 4 pieces. Available now: 3.",
+      );
+      expect(dialog.queryByText(/You can save this draft/)).toBeNull();
+    });
+
+    it("warns beside the reserve command of a saved draft", async () => {
+      const app = setup({ ...initial, items: [{ lot_id: 11, quantity: 4 }] });
+      await app.open();
+
+      expect(await screen.findByText(shortage)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Reserve pieces" })).toBeEnabled();
+    });
+
+    it("retries stock that could not be read", async () => {
+      let failing = true;
+      const app = setup(
+        { ...initial, items: [{ lot_id: 11, quantity: 4 }] },
+        {
+          routes: {
+            [`GET ${base}/availability?lot_id=11`]: () =>
+              failing ? json({ detail: "unavailable" }, 503) : json(stock(firstLot)),
+          },
+        },
+      );
+      await app.open();
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      expect(screen.queryByText(shortage)).toBeNull();
+      failing = false;
+
+      await app.user.click(retry);
+
+      expect(await screen.findByText(shortage)).toBeVisible();
+    });
+
+    it("says nothing about a reservation that already holds its pieces", async () => {
+      const app = setup(reserved, {
+        routes: { [`GET ${base}/availability?lot_id=11`]: () => json(stock(firstLot, 3)) },
+      });
+      await app.open();
+      await screen.findByRole("button", { name: "Replace reservation" });
+
+      expect(screen.queryByText(/Available now/)).toBeNull();
+    });
+  });
+
   it("issues the reviewed server allocation as a dispatch receipt", async () => {
     const app = setup(initial);
     const dispatchReview = {

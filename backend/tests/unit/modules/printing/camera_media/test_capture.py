@@ -1,10 +1,14 @@
 """Camera capture shares recent frames, bounds concurrent work, and ends live views cleanly."""
 
 import asyncio
+import errno
+import ssl
 from collections.abc import AsyncIterator
 from uuid import uuid4
 
+import httpx
 import pytest
+from printstash_core.cameras.bambu_chamber import ChamberIdentityError
 
 from app.db.models.cameras import CameraKind
 from app.modules.printing.camera_media import capture, sources
@@ -104,10 +108,56 @@ class TestFrame:
     async def test_reports_an_upstream_failure_as_unavailable(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _snapshots(monkeypatch, OSError("connection reset"))
+        _snapshots(monkeypatch, OSError("secret upstream detail"))
 
-        with pytest.raises(CameraUnavailable, match="camera_unavailable"):
+        with pytest.raises(CameraUnavailable, match="^camera_unavailable$"):
             await capture.CameraCapture().frame(_target())
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("failure", "code"),
+        [
+            (ssl.SSLCertVerificationError("secret"), "camera_untrusted"),
+            (ChamberIdentityError("chamber_identity_mismatch"), "camera_untrusted"),
+            (ChamberIdentityError("chamber_tls_required"), "camera_untrusted"),
+            (ConnectionRefusedError("secret"), "camera_refused"),
+            (TimeoutError("secret"), "camera_timeout"),
+            (httpx.ReadTimeout("secret"), "camera_timeout"),
+            (OSError(errno.EHOSTUNREACH, "secret"), "camera_unreachable"),
+            (OSError(errno.ENETUNREACH, "secret"), "camera_unreachable"),
+            (asyncio.IncompleteReadError(b"secret", 16), "camera_closed"),
+            (ConnectionResetError("secret"), "camera_closed"),
+            (httpx.RemoteProtocolError("secret"), "camera_closed"),
+        ],
+        ids=lambda value: value if isinstance(value, str) else type(value).__name__,
+    )
+    async def test_names_why_the_camera_failed(
+        self, monkeypatch: pytest.MonkeyPatch, failure: Exception, code: str
+    ) -> None:
+        _snapshots(monkeypatch, failure)
+
+        with pytest.raises(CameraUnavailable, match=f"^{code}$"):
+            await capture.CameraCapture().frame(_target())
+
+    @pytest.mark.asyncio
+    async def test_names_the_cause_behind_a_wrapped_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        wrapped = httpx.ConnectError("All connection attempts failed")
+        wrapped.__cause__ = ConnectionRefusedError("secret")
+        _snapshots(monkeypatch, wrapped)
+
+        with pytest.raises(CameraUnavailable, match="^camera_refused$"):
+            await capture.CameraCapture().frame(_target())
+
+    @pytest.mark.asyncio
+    async def test_does_not_blame_the_camera_for_a_gateway_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _snapshots(monkeypatch, ConnectionRefusedError("secret"))
+
+        with pytest.raises(CameraUnavailable, match="^camera_unavailable$"):
+            await capture.CameraCapture().frame(_target(CameraKind.GATEWAY))
 
     @pytest.mark.asyncio
     async def test_shares_a_failure_with_a_coalesced_waiter(

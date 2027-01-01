@@ -607,4 +607,6 @@ def _portable_print_job(job: PrintJob) -> dict[str, object]:
         "start_requested_at": _json_value(job.start_requested_at),
         "started_at": _json_value(job.started_at),
         "finished_at": _json_value(job.finished_at),
+        "start_time_known": job.start_time_known,
+        "finish_time_known": job.finish_time_known,
     }

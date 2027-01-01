@@ -1,12 +1,48 @@
 """Manufacturing contracts: quantities are units, never implicit job counts."""
 
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
 from app.db.models import CollectionRole, RoutingStrategy
 from app.schemas.fleet import BatchRouting
 from app.schemas.instants import UtcInstant
+
+
+def _named_group(value: str) -> str:
+    name = value.strip()
+    if not name:
+        raise ValueError("target_group_empty")
+    return name
+
+
+PrinterGroup = Annotated[
+    str, Field(min_length=1, max_length=128), AfterValidator(_named_group)
+]
+
+
+class BuildRouting(BatchRouting):
+    """A group limits automatic routing, so it never comes with another strategy."""
+
+    target_group: PrinterGroup | None = None
+
+    @model_validator(mode="after")
+    def limits_automatic_routing_only(self) -> "BuildRouting":
+        if (
+            self.target_group is not None
+            and self.strategy != RoutingStrategy.LEAST_BUSY
+        ):
+            raise ValueError("target_group_not_allowed")
+        if self.target_group is not None and self.printer_id is not None:
+            raise ValueError("printer_id_not_allowed")
+        return self
 
 
 class BuildCreate(BaseModel):
@@ -33,7 +69,7 @@ class BuildQueue(BuildVersion):
     job_count: int | None = Field(default=None, ge=1, le=1000)
     expected_remaining_units: int | None = Field(default=None, ge=0)
     confirm_excess: bool = False
-    routing: BatchRouting = Field(default_factory=BatchRouting)
+    routing: BuildRouting = Field(default_factory=BuildRouting)
 
 
 class BuildPlanWrite(BuildVersion):
@@ -41,6 +77,19 @@ class BuildPlanWrite(BuildVersion):
     job_count: int = Field(ge=1, le=1000)
     strategy: RoutingStrategy
     printer_id: int | None = Field(default=None, gt=0)
+    target_group: PrinterGroup | None = Field(
+        default=None,
+        description="Only printers of this group may take the jobs (least_busy).",
+    )
+
+    @model_validator(mode="after")
+    def names_a_group_only_when_least_busy(self) -> "BuildPlanWrite":
+        if (
+            self.target_group is not None
+            and self.strategy != RoutingStrategy.LEAST_BUSY
+        ):
+            raise ValueError("target_group_not_allowed")
+        return self
 
     @model_validator(mode="after")
     def names_a_printer_only_when_manual(self) -> "BuildPlanWrite":
@@ -75,6 +124,17 @@ class BuildChoiceRead(BaseModel):
     available: bool
 
 
+class BuildJobRead(BaseModel):
+    """Where an attempt's job is now, for someone who may see its printer."""
+
+    printer_id: int | None
+    printer_name: str | None
+    target_group: str | None
+    blocked_reason: str | None
+    hold_reason: str | None
+    error: str | None
+
+
 class BuildAttemptRead(BaseModel):
     id: int
     job_id: int | None
@@ -85,6 +145,9 @@ class BuildAttemptRead(BaseModel):
     suggested_valid_units: int
     state: str
     version: int
+    job: BuildJobRead | None = Field(
+        description="Null when the job is gone or its printer is hidden from the reader."
+    )
 
 
 class BuildPlanChange(StrEnum):
@@ -93,6 +156,7 @@ class BuildPlanChange(StrEnum):
     REMAINING = "remaining"
     REVISION = "revision"
     PRINTER = "printer"
+    GROUP = "group"
 
 
 class BuildPlanRead(BaseModel):
@@ -102,6 +166,7 @@ class BuildPlanRead(BaseModel):
     revision_id: int
     strategy: RoutingStrategy
     printer_id: int | None
+    target_group: str | None
     changes: list[BuildPlanChange]
 
 

@@ -137,6 +137,11 @@ class ProductionAttempt(SQLModel, table=True):
     observed_finished_at: NaiveDatetime | None = None
     provider_started_at: NaiveDatetime | None = None
     provider_finished_at: NaiveDatetime | None = None
+    elapsed_known: bool | None = Field(
+        default=None,
+        description="Whether finished_at - started_at is how long it printed. Attempts"
+        " recorded before this was kept have no answer and keep their costs.",
+    )
     provider_job_id: str | None = Field(default=None, max_length=255)
     external_task_id: str | None = Field(default=None, max_length=255)
     external_subtask_id: str | None = Field(default=None, max_length=255)

@@ -27,12 +27,12 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"^;[ \t]*(BambuStudio[ \t]+\d[\d.]*)[ \t]*\r?$", re.MULTILINE),
     ),
     "printer_model": (
-        re.compile(r";\s*printer_model\s*=\s*(.+)", re.IGNORECASE),
-        re.compile(r";\s*printer_settings_id\s*=\s*(.+)", re.IGNORECASE),
-        re.compile(r";\s*machine_name\s*=\s*(.+)", re.IGNORECASE),
+        re.compile(r";\s*printer_model\s*=[ \t]*(.+)", re.IGNORECASE),
+        re.compile(r";\s*printer_settings_id\s*=[ \t]*(.+)", re.IGNORECASE),
+        re.compile(r";\s*machine_name\s*=[ \t]*(.+)", re.IGNORECASE),
     ),
     "printer_preset_name": (
-        re.compile(r";\s*printer_settings_id\s*=\s*(.+)", re.IGNORECASE),
+        re.compile(r";\s*printer_settings_id\s*=[ \t]*(.+)", re.IGNORECASE),
     ),
     "nozzle_diameter_mm": (
         re.compile(r";\s*nozzle_diameter\s*=\s*([\d.]+)", re.IGNORECASE),
@@ -72,10 +72,10 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r";\s*bottom_layers\s*=\s*(\d+)", re.IGNORECASE),
     ),
     "support_material_raw": (
-        re.compile(r";\s*enable_support\s*=\s*([^\r\n;]+)", re.IGNORECASE),
-        re.compile(r";\s*support_material\s*=\s*([^\r\n;]+)", re.IGNORECASE),
-        re.compile(r";\s*support_enable\s*=\s*([^\r\n;]+)", re.IGNORECASE),
-        re.compile(r";\s*support\s*[:=]\s*([^\r\n;]+)", re.IGNORECASE),
+        re.compile(r";\s*enable_support\s*=[ \t]*([^\r\n;]+)", re.IGNORECASE),
+        re.compile(r";\s*support_material\s*=[ \t]*([^\r\n;]+)", re.IGNORECASE),
+        re.compile(r";\s*support_enable\s*=[ \t]*([^\r\n;]+)", re.IGNORECASE),
+        re.compile(r";\s*support\s*[:=][ \t]*([^\r\n;]+)", re.IGNORECASE),
     ),
     "nozzle_temperature_c": (
         re.compile(r";\s*nozzle_temperature\s*=\s*([\d.]+)", re.IGNORECASE),
@@ -91,11 +91,11 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r";\s*print_bed_temperature\s*=\s*([\d.]+)", re.IGNORECASE),
     ),
     "estimated_time_raw": (
-        re.compile(r";\s*estimated printing time.*?=\s*(.+)", re.IGNORECASE),
-        re.compile(r";\s*estimated_printing_time\s*=\s*(.+)", re.IGNORECASE),
+        re.compile(r";\s*estimated printing time.*?=[ \t]*(.+)", re.IGNORECASE),
+        re.compile(r";\s*estimated_printing_time\s*=[ \t]*(.+)", re.IGNORECASE),
         # BambuStudio: "; model printing time: 10m 5s; total estimated time: 17m 21s".
         # The total includes calibration and filament changes, as the slicer shows it.
-        re.compile(r"total estimated time\s*:\s*([^;\r\n]+)", re.IGNORECASE),
+        re.compile(r"total estimated time\s*:[ \t]*([^;\r\n]+)", re.IGNORECASE),
         re.compile(r";\s*time\s*:\s*(\d+)", re.IGNORECASE),
     ),
     "filament_weight_g": (
@@ -120,13 +120,13 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r";\s*filament cost\s*=\s*([\d.]+)", re.IGNORECASE),
     ),
     "material_type": (
-        re.compile(r";\s*filament_type\s*=\s*([^\r\n]+)", re.IGNORECASE),
-        re.compile(r";\s*filament type\s*[:=]\s*([^\r\n]+)", re.IGNORECASE),
+        re.compile(r";\s*filament_type\s*=[ \t]*([^\r\n]+)", re.IGNORECASE),
+        re.compile(r";\s*filament type\s*[:=][ \t]*([^\r\n]+)", re.IGNORECASE),
     ),
     "material_brand": (
-        re.compile(r";\s*filament_brand\s*=\s*([^\r\n]+)", re.IGNORECASE),
-        re.compile(r";\s*filament_vendor\s*=\s*([^\r\n]+)", re.IGNORECASE),
-        re.compile(r";\s*filament_settings_id\s*=\s*([^\r\n]+)", re.IGNORECASE),
+        re.compile(r";\s*filament_brand\s*=[ \t]*([^\r\n]+)", re.IGNORECASE),
+        re.compile(r";\s*filament_vendor\s*=[ \t]*([^\r\n]+)", re.IGNORECASE),
+        re.compile(r";\s*filament_settings_id\s*=[ \t]*([^\r\n]+)", re.IGNORECASE),
     ),
 }
 
@@ -136,8 +136,8 @@ _USED_SLOTS_RE = re.compile(
 )
 
 _FILAMENT_COLOR_PATTERNS = (
-    re.compile(r";\s*filament_colou?r\s*=\s*([^\r\n]+)", re.IGNORECASE),
-    re.compile(r";\s*filament colou?r\s*[:=]\s*([^\r\n]+)", re.IGNORECASE),
+    re.compile(r";\s*filament_colou?r\s*=[ \t]*([^\r\n]+)", re.IGNORECASE),
+    re.compile(r";\s*filament colou?r\s*[:=][ \t]*([^\r\n]+)", re.IGNORECASE),
 )
 _DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([dhms])", re.IGNORECASE)
 _DURATION_UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
@@ -226,8 +226,8 @@ def _read_window(path: Path) -> str:
 def _first_match(text: str, patterns: tuple[re.Pattern[str], ...]) -> str | None:
     for pattern in patterns:
         match = pattern.search(text)
-        if match:
-            return match.group(1).strip()
+        if match and (value := match.group(1).strip()):
+            return value
     return None
 
 

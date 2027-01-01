@@ -3,12 +3,17 @@ import type { MultipartBuild } from "@/types/multipart-builds";
 import type { BatchCreate, RoutingStrategy } from "@/types";
 
 const base = "/api/v1/multipart-builds";
+export interface MultipartBuildPage {
+  includeArchived: boolean;
+  multipartModelId: number | null;
+  offset: number;
+}
 export function listMultipartBuilds(
-  archived = false,
-  offset = 0,
+  { includeArchived, multipartModelId, offset }: MultipartBuildPage,
   options: GetJsonOptions = {},
 ): Promise<MultipartBuild[]> {
-  return getJson(`${base}?archived=${archived}&offset=${offset}&limit=50`, {
+  const set = multipartModelId === null ? "" : `&multipart_model_id=${multipartModelId}`;
+  return getJson(`${base}?include_archived=${includeArchived}&offset=${offset}&limit=50${set}`, {
     ...options,
   });
 }
@@ -45,6 +50,7 @@ export function saveBuildPartPlan(
     job_count: number;
     strategy: RoutingStrategy;
     printer_id?: number;
+    target_group?: string;
   },
 ): Promise<MultipartBuild> {
   return requestApi(`${base}/${id}/parts/${partId}/plan`, {

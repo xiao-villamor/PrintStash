@@ -4,25 +4,16 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 from app.core.errors import ErrorKind, OperationError
-from app.core.time import ensure_utc
 from app.db.models.expense_catalog import ExpenseScope
 from app.db.models.production_attempts import ProductionAttempt
 from app.db.models.types import PrintJobState
 from app.modules.printing.expenses.calculation import compose_expenses
 from app.modules.printing.expenses.charges import AttemptCharge
 from app.modules.printing.expenses.money import Money
+from app.modules.printing.print_durations import attempt_print_time
 from app.schemas.attempt_receipts import ManualAmounts
 from app.schemas.expenses import ExpenseLine
 from app.schemas.production_costing import JobCostRates, JobProductionCost
-
-
-def _duration(attempt: ProductionAttempt) -> Decimal | None:
-    if attempt.actual_duration_s is not None:
-        return Decimal(attempt.actual_duration_s)
-    if attempt.started_at is not None and attempt.finished_at is not None:
-        elapsed = ensure_utc(attempt.finished_at) - ensure_utc(attempt.started_at)
-        return Decimal(str(elapsed.total_seconds()))
-    return None
 
 
 def _material(
@@ -92,7 +83,8 @@ def compose_attempt(
     material, estimated = _material(attempt, rates, receipt)
     if manual.material is not None:
         material, estimated = manual.material, False
-    seconds = _duration(attempt)
+    print_time = attempt_print_time(attempt)
+    seconds = print_time.seconds
     machine = manual.machine
     electricity = manual.electricity
     combined = False
@@ -102,6 +94,7 @@ def compose_attempt(
                 str(rates.electricity_per_hour)
             )
             machine = seconds * hourly / 3600
+            estimated |= print_time.estimated
         if scheduled and electricity is None:
             electricity = scheduled_amount
             estimated |= energy_estimated

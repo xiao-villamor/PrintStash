@@ -103,6 +103,10 @@ def _current(flags: dict[str, bool], completion: float, **extra: Any) -> dict:
     }
 
 
+def _event(kind: str) -> dict[str, Any]:
+    return {"event": {"type": kind, "payload": {"name": "cube.gcode"}}}
+
+
 class TestPush:
     @pytest.mark.asyncio
     async def test_reports_push_estimates(self) -> None:
@@ -180,6 +184,109 @@ class TestPush:
                 "remaining_minutes": None,
             }
         }
+
+    async def _states(self, *messages: dict[str, Any]) -> list[tuple[str, str]]:
+        stop = asyncio.Event()
+        received: list[tuple[str, str]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            stats = status["print_stats"]
+            received.append((stats["state"], stats["filename"]))
+
+        client = _client(
+            _http({"name": "u", "session": "s"}),
+            _connector(_FakeSocket(list(messages), stop), []),
+        )
+        await client.subscribe_status(on_status, stop_event=stop)
+        return received
+
+    @pytest.mark.parametrize(
+        "flags",
+        [
+            pytest.param({"printing": True, "finishing": True}, id="flagged"),
+            pytest.param({"printing": True}, id="without-the-flag"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_print_that_is_done_does_not_print_again_while_it_finishes(
+        self, flags: dict[str, bool]
+    ) -> None:
+        states = await self._states(
+            _current({"printing": True}, 99.0),
+            _event("PrintDone"),
+            _current(flags, 100.0),
+            _current(flags, 100.0),
+            _current({"operational": True}, 100.0),
+        )
+
+        assert states == [
+            ("printing", "cube.gcode"),
+            *[("complete", "cube.gcode")] * 4,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_print_that_is_done_has_no_time_left(self) -> None:
+        stop = asyncio.Event()
+        received: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            received.append(status)
+
+        finishing = _current(
+            {"printing": True},
+            100.0,
+            progress={"completion": 100.0, "printTimeLeft": 60},
+            temps=[{"bed": {"actual": 59, "target": 60}}],
+        )
+        socket = _FakeSocket([_event("PrintDone"), finishing], stop)
+        client = _client(_http({"name": "u", "session": "s"}), _connector(socket, []))
+        await client.subscribe_status(on_status, stop_event=stop)
+
+        assert received[1]["print_stats"]["remaining_minutes"] is None
+        assert received[1]["heater_bed"] == {"temperature": 59, "target": 60}
+
+    @pytest.mark.parametrize(
+        "between",
+        [
+            pytest.param([{"PrintStarted": "cube.gcode"}], id="announced"),
+            pytest.param([{"operational": True}], id="idle-between"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_the_same_file_started_again_prints(
+        self, between: list[dict[str, Any]]
+    ) -> None:
+        messages = [
+            _event("PrintStarted") if "PrintStarted" in step else _current(step, 100.0)
+            for step in between
+        ]
+
+        states = await self._states(
+            _current({"printing": True}, 99.0),
+            _event("PrintDone"),
+            _current({"printing": True, "finishing": True}, 100.0),
+            *messages,
+            _current({"printing": True}, 0.0),
+        )
+
+        assert states[-1] == ("printing", "cube.gcode")
+
+    @pytest.mark.parametrize(
+        ("flags", "filename", "state"),
+        [
+            pytest.param({"printing": True}, "other.gcode", "printing", id="other"),
+            pytest.param({"paused": True}, "cube.gcode", "paused", id="paused"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_what_a_finishing_print_cannot_show_is_another_print(
+        self, flags: dict[str, bool], filename: str, state: str
+    ) -> None:
+        frame = _current(flags, 0.0, job={"file": {"name": filename}})
+
+        states = await self._states(_event("PrintDone"), frame, frame)
+
+        assert states[1:] == [(state, filename)] * 2
 
     @pytest.mark.parametrize(
         ("event", "state"),
@@ -496,3 +603,130 @@ class TestPush:
 
 async def _ignore(_status: dict[str, Any]) -> None:
     return None
+
+
+FINISHING = {"operational": True, "printing": True, "finishing": True}
+
+
+class TestFinishing:
+    """A connection that opens during ``Finishing`` never hears ``PrintDone``.
+
+    OctoPrint enters that state only from the end of a file, so its flag alone tells
+    that the print ended. The printer still moves, so it is not free either.
+    """
+
+    @staticmethod
+    async def _followed(client: OctoPrintClient, stop: asyncio.Event) -> list[Any]:
+        received: list[dict[str, Any]] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            received.append(status["print_stats"])
+
+        await client.subscribe_status(on_status, stop_event=stop)
+        return received
+
+    @pytest.fixture
+    def polled(self):
+        def build(flags: dict[str, bool], completion: float = 100.0) -> OctoPrintClient:
+            shown = _current(flags, completion, progress={"completion": completion})
+            return _client(
+                _http(
+                    404,
+                    **{
+                        "/api/printer": {"state": shown["current"]["state"]},
+                        "/api/job": {
+                            key: shown["current"][key] for key in ("job", "progress")
+                        },
+                    },
+                )
+            )
+
+        return build
+
+    async def _pushed(self, *messages: object) -> list[dict[str, Any]]:
+        stop = asyncio.Event()
+        socket = _FakeSocket(list(messages), stop)
+        client = _client(_http({"name": "u", "session": "s"}), _connector(socket, []))
+        return await self._followed(client, stop)
+
+    @pytest.mark.asyncio
+    async def test_a_new_socket_hears_the_end(self) -> None:
+        frame = _current(
+            FINISHING, 100.0, progress={"completion": 100.0, "printTimeLeft": 0}
+        )
+
+        received = await self._pushed({"history": frame["current"]}, frame)
+
+        assert [
+            (stats["state"], stats["filename"], stats["remaining_minutes"])
+            for stats in received
+        ] == [("complete", "cube.gcode", None)] * 2
+
+    @pytest.mark.asyncio
+    async def test_a_poll_hears_the_end(self, polled) -> None:
+        stop = asyncio.Event()
+        received: list[str] = []
+
+        async def on_status(status: dict[str, Any]) -> None:
+            received.append(status["print_stats"]["state"])
+            stop.set()
+
+        await polled(FINISHING).subscribe_status(on_status, stop_event=stop)
+
+        assert received == ["complete"]
+
+    @pytest.mark.asyncio
+    async def test_a_status_query_says_the_printer_is_occupied(self, polled) -> None:
+        status = await polled(FINISHING).query_status()
+
+        assert status["result"]["status"]["print_stats"]["state"] == "busy"
+
+    @pytest.mark.parametrize(
+        ("flags", "state"),
+        [
+            pytest.param({"printing": True}, "printing", id="full-without-the-flag"),
+            pytest.param({"finishing": True}, "complete", id="flag-of-an-idle-printer"),
+            pytest.param({**FINISHING, "cancelling": True}, "cancelling", id="cancel"),
+            pytest.param({**FINISHING, "paused": True}, "paused", id="paused"),
+            pytest.param(
+                {"finishing": True, "closedOrError": True, "error": True},
+                "error",
+                id="connection-error",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_no_other_state_is_taken_for_the_end(
+        self, polled, flags: dict[str, bool], state: str
+    ) -> None:
+        status = await polled(flags).query_status()
+
+        assert status["result"]["status"]["print_stats"]["state"] == state
+
+    @pytest.mark.parametrize(
+        "between",
+        [
+            pytest.param([_event("PrintStarted")], id="announced"),
+            pytest.param([_current({"operational": True}, 100.0)], id="idle-between"),
+            pytest.param([], id="flag-gone"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_the_same_file_started_after_it_prints(
+        self, between: list[dict[str, Any]]
+    ) -> None:
+        received = await self._pushed(
+            _current(FINISHING, 100.0), *between, _current({"printing": True}, 0.0)
+        )
+
+        assert received[0]["state"] == "complete"
+        assert received[-1]["state"] == "printing"
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_while_it_finishes_is_still_told(self) -> None:
+        received = await self._pushed(
+            _current(FINISHING, 100.0),
+            _current({"printing": True, "cancelling": True}, 100.0),
+        )
+
+        assert [stats["state"] for stats in received] == ["complete", "cancelling"]

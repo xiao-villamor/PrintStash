@@ -1,9 +1,10 @@
 /** A cold visit's compressed download is measured from the build, as nginx would send it. */
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inspectDependencies, readDependencyProject } from "../../scripts/dependency-boundaries";
 import { documentAssets, startupCosts } from "../../scripts/startup-budget";
 import { readStartupManifest, startupPreloadScript } from "../../scripts/startup-preload";
 
@@ -77,5 +78,21 @@ describe("startup budget", () => {
     expect(() => startupCosts(dist, { "/printers": 1 })).toThrow(
       "startup_budget_without_route: /printers",
     );
+  });
+
+  it("leaves the send dialog out of the code a Model's page starts with", () => {
+    const { edges } = inspectDependencies(readDependencyProject(resolve(__dirname, "../..")));
+    const started = new Set(["src/components/model-detail/index.tsx"]);
+    for (const file of started)
+      for (const edge of edges)
+        if (
+          edge.from === file &&
+          !edge.typeOnly &&
+          (edge.kind === "static" || edge.kind === "reexport")
+        )
+          started.add(edge.target);
+
+    expect(started).toContain("src/components/model-detail/revision-delivery-actions.tsx");
+    expect(started).not.toContain("src/components/model-detail/send-to-buttons.tsx");
   });
 });

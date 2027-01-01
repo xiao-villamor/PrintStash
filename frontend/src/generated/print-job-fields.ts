@@ -9,6 +9,7 @@ export interface PrintJobFields {
   state: "queued" | "uploading" | "started" | "printing" | "paused" | "completed" | "cancelled" | "failed";
   is_print: boolean;
   progress: number;
+  elapsed_known: boolean;
   source: string;
   external_display_name: string | null;
   external_task_id: string | null;

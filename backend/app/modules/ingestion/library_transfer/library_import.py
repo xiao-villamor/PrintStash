@@ -165,6 +165,8 @@ def _import_print_jobs(
                     if job_data.get("finished_at")
                     else None
                 ),
+                start_time_known=job_data.get("start_time_known") is True,
+                finish_time_known=job_data.get("finish_time_known") is True,
             )
         )
         imported_jobs += 1

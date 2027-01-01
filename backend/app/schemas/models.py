@@ -291,6 +291,9 @@ class ModelPrintJobRead(BaseModel):
     failure_category: FailureCategory | None = None
     # Measured outcome captured from the printer (null when unknown).
     filament_used_g: Optional[float] = None
+    elapsed_known: bool = Field(
+        description="Whether finished_at - started_at is how long it printed."
+    )
     actual_duration_s: Optional[int] = None
     filament_cost: Optional[float] = None
     production_cost: JobProductionCost | None = None

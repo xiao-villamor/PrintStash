@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OptionPicker } from "@/components/ui/option-picker";
@@ -8,26 +8,31 @@ import { currentLocale, uiText } from "@/lib/locale";
 import { vaultConfigOptions } from "@/lib/queries/settings-config";
 import { ExpenseLines } from "../expense-lines";
 import type { useDraft } from "./draft-state";
-import { shipmentText as text } from "./presentation";
+import { exceedsStock, shipmentText as text } from "./presentation";
 import { MorePages, ReadState } from "./read-state";
 import { useClosedLots, useLotAvailability, useLotName } from "./queries";
-import { Stock } from "./receipt";
+import { Stock, StockShortage } from "./receipt";
 
 function SelectedLot({
   row,
   index,
   availableAgain,
+  replacing,
   onChange,
   onRemove,
 }: {
   row: ReturnType<typeof useDraft>["rows"][number];
   index: number;
   availableAgain: number;
+  replacing: boolean;
   onChange: (quantity: string) => void;
   onRemove: () => void;
 }) {
   const query = useLotAvailability(row.lotId);
   const title = useLotName(row.lotId, !row.label);
+  const shortage = useId();
+  const requested = Number(row.quantity);
+  const short = query.isSuccess && exceedsStock(requested, query.data.free + availableAgain);
   const label = row.label ?? title.data?.reference ?? text("lotFallback", { number: index + 1 });
   return (
     <li className="flex items-center gap-3 py-3">
@@ -40,9 +45,18 @@ function SelectedLot({
               {text("kept", { count: query.data.free + availableAgain })}
             </span>
           )}
+          {query.data && (
+            <StockShortage
+              id={shortage}
+              requested={requested}
+              free={query.data.free + availableAgain}
+              replacing={replacing}
+            />
+          )}
         </ReadState>
       </div>
       <Input
+        aria-describedby={short ? shortage : undefined}
         className="w-24 text-right tabular-nums"
         aria-label={text("quantity", { lot: label })}
         type="number"
@@ -143,6 +157,7 @@ export function DraftFields({
                 row={row}
                 index={index}
                 availableAgain={reserved.find((item) => item.lot_id === row.lotId)?.quantity ?? 0}
+                replacing={reserved.length > 0}
                 onChange={(quantity) =>
                   draft.setRows(
                     draft.rows.map((item) => (item === row ? { ...row, quantity } : item)),

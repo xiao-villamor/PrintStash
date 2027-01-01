@@ -18,7 +18,17 @@ from io import BufferedReader, RawIOBase
 from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Awaitable, BinaryIO, Callable, Iterator, TypeVar
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Awaitable,
+    BinaryIO,
+    Callable,
+    Iterator,
+    NotRequired,
+    TypedDict,
+    TypeVar,
+)
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from app.core.topology import try_lease
@@ -53,6 +63,9 @@ from app.modules.storage.transports.base import (
     TransportKind,
     TransportSpec,
 )
+
+if TYPE_CHECKING:
+    from asyncssh import SSHKnownHosts
 
 _Result = TypeVar("_Result")
 
@@ -840,6 +853,16 @@ def _sftp_modified_at(attrs) -> datetime | None:
     return datetime.fromtimestamp(seconds, timezone.utc)
 
 
+class _SFTPConnectionOptions(TypedDict):
+    host: str
+    port: int
+    username: str
+    known_hosts: str | SSHKnownHosts
+    client_keys: list[str] | None
+    password: NotRequired[str]
+    passphrase: NotRequired[str]
+
+
 class _AsyncSSHSFTPOperator:
     """Synchronous, pinned-host SFTP operator with exclusive creation.
 
@@ -862,7 +885,7 @@ class _AsyncSSHSFTPOperator:
         self._host_key = str(options.get("host_key") or "").strip()
         self._root = str(options["root"]).strip("/")
 
-    def _known_hosts(self):
+    def _known_hosts(self) -> str | SSHKnownHosts:
         if not self._host_key:
             raise StorageConfigurationError("sftp_host_key_required")
         if os.path.isfile(self._host_key):
@@ -874,20 +897,18 @@ class _AsyncSSHSFTPOperator:
         except Exception as exc:
             raise StorageConfigurationError("sftp_host_key_invalid") from exc
 
-    def _connection_options(self) -> dict[str, object]:
-        options: dict[str, object] = {
+    def _connection_options(self) -> _SFTPConnectionOptions:
+        options: _SFTPConnectionOptions = {
             "host": self._host,
             "port": self._port,
             "username": self._username,
             "known_hosts": self._known_hosts(),
+            "client_keys": None if self._password else [self._key_path],
         }
         if self._password:
             options["password"] = self._password
-            options["client_keys"] = None
-        else:
-            options["client_keys"] = [self._key_path]
-            if self._passphrase:
-                options["passphrase"] = self._passphrase
+        elif self._passphrase:
+            options["passphrase"] = self._passphrase
         return options
 
     def _path(self, relative: str) -> str:

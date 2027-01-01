@@ -442,6 +442,14 @@ Bambu `.3mf` files, and refuses them.
 - PrusaLink and OctoPrint feeds are manual in this release, and so are those of a
   Centauri Carbon without a Canvas.
 
+When you send a file from the Library, PrintStash looks for a ready
+printer first, then one that is printing or paused. It skips printers in
+maintenance, printers waiting for a part to be removed and printers that
+are offline or blocked from taking work. If the fleet summary cannot
+confirm a destination, choose one yourself. You can still select a printer
+to upload a file without starting a print. A new reading never replaces a
+choice you made.
+
 **Prepare print** lists the filaments the print needs beside the slots of the
 chosen printer. A sliced 3MF gives the material, color and estimated weight for
 the selected plate. Any other G-code gives the materials and colors listed in
@@ -809,6 +817,26 @@ If the last print of a file failed on one printer and you send or queue it to an
 or let the queue choose, PrintStash names the printer where it failed and asks you to
 confirm.
 
+### Finding work in the queue
+
+Choose **View queue** on a printer to see its jobs in the list. The routing
+map still shows the fleet. Selecting a group filters both the list and the
+map. The address keeps your selection when you reload. When you open
+**Add to queue** from a filtered view, PrintStash suggests a destination
+within the selected printer or group. If you have permission to route automatically,
+you can send the job to a group and let it wait there for a free printer.
+When you select a printer, PrintStash warns you about a known mismatch
+with the machine, material or nozzle before you submit. It checks again
+when you send the job.
+
+A batch can span several views. Each heading shows how many copies are in
+that view and how many you requested in total. If maintenance is keeping
+a job on its assigned printer from starting, the queue shows when the
+maintenance window ends. For a group, you can see the earliest end time
+when every suitable printer is in maintenance and you have access to the
+whole group. If another condition could block the group, the queue leaves
+the time out.
+
 ### Fleet cards
 
 The foot of each printer card on **Printers → Fleet** shows its first four
@@ -880,13 +908,25 @@ which Revision was uploaded.
 
 A print sent from a slicer to a Klipper printer is linked to the Revision with the same
 file name and size, even when PrintStash receives the G-code after the print. The size
-tells apart files that share a name. If no size matches, only a name that one Model
-uses links the print, once it ends. Two Models with the same file leave it unlinked.
+tells apart files that share a name. Moonraker makes a file larger when it marks the
+objects in it. The print time and filament that the slicer wrote in the file then tell
+its Revision, if only one Model uses the name. This needs Moonraker's print history. A
+file with neither its size nor those figures goes by its name once the print ends, and a
+Revision with other time and filament is left out. Two Models with the same file leave
+the print unlinked.
 
 In **Jobs**, search runs or filter by outcome, then select a run for timestamps,
-evidence and repeat printing. A file that was only transferred reads **Sent to printer**
-and does not count as a print. When the printer has sent nothing for two minutes, the page
-shows **Last reading** with its age, even while the page itself is connected. **Materials & maintenance** puts the loaded feeds,
+evidence and repeat printing. The heading counts the filtered results. Files
+that were only transferred appear as **Sent to printer** and have a separate
+count. With camera access, you can reopen [failure alert photos](failure-alerts.md#what-happens-during-a-print)
+even after the alert was dismissed.
+
+When reports stop, the printer page replaces **Live** with the age of the
+last reading. It does this after about 20 seconds during a running or paused
+print, or two minutes when idle. A connection to the server alone cannot
+confirm that the printer is still reporting.
+
+**Materials & maintenance** puts the loaded feeds,
 nozzle, service history and scheduling controls together. **Diagnostics** shows
 individual check results and the capabilities reported for the integration.
 
@@ -963,8 +1003,18 @@ there, such as `SDCARD_PRINT_FILE`, sends it to Klipper as written.
 add a printer. The queue then waits after every print until someone selects
 **Release only** or records how the print came out. This includes a print started
 at the printer, when the queue can print there and PrintStash saw it running.
-Releasing the bed needs the print role on the printer. You can change the
-setting on the printer's page.
+This check also applies when you start a file from the printer’s **Files**
+tab or choose to start it immediately after upload. If a part is waiting,
+remove it and release the bed in the queue before trying again. Releasing
+the bed needs the print role on the printer. You can change the setting on
+the printer’s page.
+
+If another print starts at the printer while the first still awaits release,
+check the bed after the latest print. Releasing that print also clears
+earlier pending requests for prints known to have ended before it started.
+A deliberate operator hold stays in place. If records arrive out of order
+and PrintStash cannot establish that the bed was cleared, it can still ask
+you to check it.
 
 A print can also start and end at the printer while PrintStash is off or
 disconnected. Moonraker, OctoPrint, Elegoo Centauri, UltiMaker and stock Creality
@@ -1713,6 +1763,13 @@ using an `X-Api-Key`. Supported:
 Raw G-code commands and measured filament consumption are not supported.
 The socket reports OctoPrint's brief cancelling state and its print-done,
 cancelled and failed events, so a cancelled print is recorded as cancelled.
+
+The printer can still be moving when OctoPrint reports that a file finished.
+PrintStash records the completion once and waits for the printer to become
+available before starting another job. After a reconnect, the `finishing`
+flag identifies these last moves. If the server omits that flag and the
+connection missed the completion event, the same print can appear twice.
+
 OctoPrint keeps only the latest run of each file and counts a cancel as a
 failure, so history recovers at most one run per file, as completed or failed.
 A failed print shows a reason only when OctoPrint gives an error text.

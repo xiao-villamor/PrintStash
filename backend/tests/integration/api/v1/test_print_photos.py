@@ -1,7 +1,7 @@
 """Photos of a print answer only to people who may see that printer's camera."""
 
 import io
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from PIL import Image
@@ -10,6 +10,7 @@ from sqlmodel import select
 from app.core.time import utcnow
 from app.db.models import PrinterRole, PrintJobState, PrintPhotoKind, User
 from app.db.models.cameras import CameraRole
+from app.db.models.failure_alerts import FailureAlertState
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_stored_print_photo, jpeg_bytes
 
@@ -63,6 +64,45 @@ class TestListPrintPhotos:
             "size_bytes": len(jpeg_bytes()),
             "width": 640,
             "height": 360,
+            "alert": None,
+        }
+
+    @pytest.mark.parametrize(
+        ("state", "closed"),
+        [
+            (FailureAlertState.OPEN, False),
+            (FailureAlertState.DISMISSED, True),
+            (FailureAlertState.ENDED, True),
+        ],
+    )
+    def test_dates_the_failure_alert_a_photo_belongs_to(
+        self,
+        client,
+        viewer,
+        printer,
+        job,
+        make_print_photo,
+        make_failure_alert,
+        state,
+        closed,
+    ) -> None:
+        raised = datetime(2026, 12, 30, 7, 40, 3)
+        answered = datetime(2026, 12, 30, 7, 43, 10) if closed else None
+        suspected = make_print_photo(job, kind=PrintPhotoKind.ALERT)
+        make_failure_alert(
+            job,
+            photo_id=suspected.id,
+            raised_at=raised,
+            state=state,
+            closed_at=answered,
+        )
+
+        (listed,) = client.get(_photos_url(printer, job), headers=viewer).json()
+
+        assert listed["alert"] == {
+            "raised_at": "2026-12-30T07:40:03Z",
+            "state": state.value,
+            "closed_at": "2026-12-30T07:43:10Z" if closed else None,
         }
 
     def test_lists_nothing_for_a_print_without_photos(

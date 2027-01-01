@@ -32,9 +32,10 @@ import {
   type CameraUpdate,
   type PrinterCamera,
 } from "@/lib/api/printer-cameras";
-import { userMessage } from "@/lib/errors";
+import { parseApiError, userMessage } from "@/lib/errors";
 import { useUiLocale } from "@/lib/i18n";
 import { uiText } from "@/lib/locale";
+import { cameraFailureText } from "./failure";
 import { cameraKeys, refreshCameras } from "./queries";
 import { CameraFrameView } from "./viewer";
 
@@ -340,7 +341,7 @@ function CameraEditor({
         : await testDraftCamera(printer, source(), controller.signal);
       if (!controller.signal.aborted) setFrame(result);
     } catch (failure) {
-      if (!controller.signal.aborted) setError(userMessage(failure));
+      if (!controller.signal.aborted) setError(cameraFailureText(parseApiError(failure)));
     } finally {
       if (!controller.signal.aborted) setPending(null);
     }

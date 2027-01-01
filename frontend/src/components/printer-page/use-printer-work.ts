@@ -18,14 +18,16 @@ export function usePrinterWork(
   const inventory = useMemo(() => printerArtifactInventory(files), [files]);
   const activeState = activePrintState(snapshot.print_stats?.state);
   const own = jobs.filter((job) => job.printer_id === printerId);
+  const started = own.find((job) => ON_THE_PRINTER.includes(job.state));
   return {
     jobs,
     inventory,
     activeState,
-    hasActivePrint: activeState !== null || own.some((job) => ON_THE_PRINTER.includes(job.state)),
+    hasActivePrint: activeState !== null || started !== undefined,
     running: activeState
       ? identifyRunningPrint(printerId, snapshot.print_stats, jobs, inventory)
       : null,
+    started,
     last: own.find((job) => job.finished_at !== null),
     unreleased: own.some((job) => job.operator_gate_state === "pending"),
     next: own

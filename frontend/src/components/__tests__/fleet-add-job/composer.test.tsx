@@ -117,6 +117,67 @@ describe("Queue composer", () => {
     });
   });
 
+  describe("a known mismatch", () => {
+    const mismatch: CompatibilityRead = {
+      ...report(1),
+      printers: [
+        {
+          printer_id: 8,
+          verdict: "mismatch",
+          reasons: ["material_type_mismatch"],
+          missing_materials: ["PLA"],
+          color_advisories: [],
+        },
+      ],
+    };
+
+    it("is told before the print is queued", async () => {
+      const app = openDialog([bench], { "POST /api/v1/fleet/compatibility": json(mismatch) });
+      await chooseModel();
+
+      expect(await screen.findByText(/^The selected G-code material or nozzle/)).toBeVisible();
+      expect(command()).toBeEnabled();
+      expect(app.commands()).toEqual([]);
+    });
+
+    it("names the machine a file was sliced for", async () => {
+      openDialog([bench], {
+        "POST /api/v1/fleet/compatibility": json({
+          ...mismatch,
+          sliced_for: "Neptune 4 Pro",
+          printers: [{ ...mismatch.printers[0], reasons: ["sliced_for_other_machine"] }],
+        }),
+      });
+      await chooseModel();
+
+      expect(
+        await screen.findByText(
+          "This file was sliced for Neptune 4 Pro. Allow the mismatch to confirm it for this printer.",
+        ),
+      ).toBeVisible();
+    });
+
+    it("goes away with a printer that fits", async () => {
+      openDialog([bench, aPrinter({ id: 9, name: "Spare", status: "ready" })], {
+        "POST /api/v1/fleet/compatibility": (_url, init) =>
+          json(
+            JSON.parse(String(init?.body)).printer_ids[0] === 8
+              ? mismatch
+              : { ...report(1), printers: [{ ...report(1).printers[0], printer_id: 9 }] },
+          ),
+      });
+      await chooseModel();
+      await screen.findByText(/^The selected G-code material or nozzle/);
+
+      await userEvent.click(printer());
+      await userEvent.click(await screen.findByRole("option", { name: /Spare/ }));
+
+      await waitFor(() =>
+        expect(screen.queryByText(/^The selected G-code material or nozzle/)).toBeNull(),
+      );
+    });
+  });
+
   describe("what the command says", () => {
     it("asks for the model first", () => {
       openDialog();

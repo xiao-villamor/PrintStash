@@ -50,11 +50,15 @@ POST_V6_TELEMETRY_FIELDS = {
         "spool_selection_target",
         "last_run_before_start",
         "latest_start_at",
+        "printer_file_filament_mm",
+        "printer_file_seconds",
         "printer_file_size",
         "scheduled_start_at",
         "start_confirmed_at",
         "start_mode",
         "start_requested_at",
+        "start_time_known",
+        "finish_time_known",
     },
 }
 

@@ -320,6 +320,8 @@ def build_history_sync(
 
 
 def _ask_to_start(state: PrintJobState, overrides: dict[str, Any]) -> None:
+    overrides.setdefault("start_time_known", overrides.get("started_at") is not None)
+    overrides.setdefault("finish_time_known", overrides.get("finished_at") is not None)
     if state in _ENDED and overrides.get("source", "vault") == "vault":
         overrides.setdefault("start_requested_at", utcnow())
 

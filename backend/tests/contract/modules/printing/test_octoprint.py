@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import timedelta
 
 import pytest
 from printstash_core.printers.models import CHAMBER_SENSOR
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
+from app.core.time import utcnow
 from app.db.models import (
     FileType,
     Printer,
@@ -24,6 +26,10 @@ from app.db.models import (
 )
 from app.db.models.types import PROVIDER_JOB_DISAPPEARED
 from app.db.session import get_session_factory
+from app.modules.printing.dispatch_readiness import (
+    StartRefused,
+    require_ready_to_start,
+)
 from app.modules.printing.printer_provider import (
     build_provider_registry,
     get_provider_client,
@@ -210,6 +216,99 @@ class TestStart:
             with get_session_factory().session() as s:
                 jobs = s.exec(select(PrintJob)).all()
                 assert [(job.id, job.state) for job in jobs] == [
+                    (job_id, PrintJobState.COMPLETED)
+                ]
+        finally:
+            running.stop()
+
+
+class TestRepeatedAtThePrinter:
+    @pytest.mark.parametrize("push", [True, False], ids=["push", "polling"])
+    def test_the_same_file_printed_twice_is_two_prints(
+        self, db_session: Session, push: bool
+    ) -> None:
+        app, sim = create_app(
+            total_seconds=10.0,
+            print_seconds=3.0,
+            finishing_seconds=0.5,
+            api_key=API_KEY,
+            push=push,
+            stored=[REMOTE],
+        )
+        running = start_server(app)
+        try:
+            printer_id, first_id = _seed(db_session, running.base_url)
+
+            async def body() -> None:
+                await _wait_job_state(first_id, PrintJobState.COMPLETED)
+                await asyncio.sleep(3.0)
+                sim.start(REMOTE)
+                deadline = time.time() + 20
+                while len(self._completed()) < 2 and time.time() < deadline:
+                    await asyncio.sleep(0.1)
+                await asyncio.sleep(3.0)
+
+            sim.start(REMOTE)
+            asyncio.run(_run_hub(printer_id, body))
+
+            assert self._completed() == ["vault", "external"]
+            with get_session_factory().session() as session:
+                assert len(session.exec(select(PrintJob)).all()) == 2
+        finally:
+            running.stop()
+
+    @staticmethod
+    def _completed() -> list[str]:
+        with get_session_factory().session() as session:
+            return [
+                job.source
+                for job in session.exec(select(PrintJob).order_by(PrintJob.id))
+                if job.state is PrintJobState.COMPLETED
+            ]
+
+
+class TestConnectedWhileFinishing:
+    """The connection opened after ``PrintDone`` and before the printer rested."""
+
+    @pytest.mark.parametrize("push", [True, False], ids=["push", "polling"])
+    @pytest.mark.parametrize(
+        "recorded", [PrintJobState.COMPLETED, PrintJobState.PRINTING]
+    )
+    def test_the_print_that_ended_stays_one_job(
+        self, db_session: Session, push: bool, recorded: PrintJobState
+    ) -> None:
+        app, sim = create_app(
+            finishing_seconds=600, api_key=API_KEY, push=push, stored=[REMOTE]
+        )
+        running = start_server(app)
+        try:
+            printer_id, job_id = _seed(db_session, running.base_url)
+            now = utcnow()
+            job = db_session.get_one(PrintJob, job_id)
+            job.state = recorded
+            job.started_at = now - timedelta(minutes=5)
+            if recorded is PrintJobState.COMPLETED:
+                job.finished_at = now
+            db_session.add(job)
+            db_session.commit()
+            sim.start(REMOTE)
+            sim.speed = float("inf")
+            assert sim.progress() == 1.0
+            client = get_provider_client(
+                db_session.get_one(Printer, printer_id), registry=REGISTRY
+            )
+
+            async def body() -> None:
+                await _wait_job_state(job_id, PrintJobState.COMPLETED)
+                await asyncio.sleep(3.0)
+                with pytest.raises(StartRefused, match="printer_busy"):
+                    await require_ready_to_start(client)
+
+            asyncio.run(_run_hub(printer_id, body))
+
+            with get_session_factory().session() as session:
+                jobs = session.exec(select(PrintJob)).all()
+                assert [(row.id, row.state) for row in jobs] == [
                     (job_id, PrintJobState.COMPLETED)
                 ]
         finally:

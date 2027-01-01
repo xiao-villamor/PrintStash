@@ -272,7 +272,8 @@ function LastJob({ job, title }: { job: PrintJobRead; title: string }) {
   return (
     <>
       <p className="break-words text-xs text-muted-foreground">
-        {uiText("Last job")} · {title} · {uiText(OUTCOME_LABELS[shownOutcome(job)])}
+        {uiText("Last job")} · {title} · {uiText(OUTCOME_LABELS[shownOutcome(job)])} ·{" "}
+        {uiText("Run #{value1}", { value1: String(job.id) })}
       </p>
       {reported && <p className="text-xs text-muted-foreground">{reported}</p>}
       {job.state === "failed" && job.error && (
@@ -282,14 +283,27 @@ function LastJob({ job, title }: { job: PrintJobRead; title: string }) {
   );
 }
 
+function UnconfirmedJob({ job }: { job: PrintJobRead }) {
+  return (
+    <p className="break-words text-xs text-muted-foreground">
+      {[
+        uiText("Run #{value1}", { value1: String(job.id) }),
+        uiText("printer.lastConfirmed", { state: uiText(OUTCOME_LABELS[shownOutcome(job)]) }),
+        percentText(job.progress * 100),
+      ].join(" · ")}
+    </p>
+  );
+}
+
 /**
  * The job on the machine, the one before it and the one after, with what may be done now.
- * Progress uses whichever clocks and counters the provider reports.
+ * Progress uses whichever clocks and counters the provider reports. Without
+ * a live report, a print that never ended stands as last confirmed.
  */
 export function PrinterCurrentWork({
   printer,
   telemetry,
-  work: { activeState, running, last, unreleased, next, inventory },
+  work: { activeState, running, started, last, unreleased, next, inventory },
   commands,
   availability,
   tabs,
@@ -310,7 +324,8 @@ export function PrinterCurrentWork({
   const current = useCurrentReading(telemetry);
   const readAt = lastReadingAt(printer, telemetry);
   const progress = printedPercent(telemetry.snapshot);
-  const finished = !bambu && !activeState ? last : undefined;
+  const unconfirmed = !activeState && !telemetry.live ? started : undefined;
+  const finished = !bambu && !activeState && !unconfirmed ? last : undefined;
   const lastTitle = finished && identifyPrintJob(finished, inventory).title;
   const lastPhoto = finished ? finishPhotoOf(finished, finished.printer_id, lastTitle ?? "") : null;
   const browseFiles = capabilities.can_list_files && (
@@ -343,9 +358,11 @@ export function PrinterCurrentWork({
           <p className="break-words text-base font-semibold">
             {activeState
               ? (running?.title ?? uiText("Print name not reported"))
-              : telemetry.snapshot.print_stats?.state
-                ? uiText("No active print")
-                : uiText("Waiting for printer status")}
+              : unconfirmed
+                ? identifyPrintJob(unconfirmed, inventory).title
+                : telemetry.snapshot.print_stats?.state
+                  ? uiText("No active print")
+                  : uiText("Waiting for printer status")}
           </p>
           {running && running.title !== running.filename && (
             <p className="break-all text-xs text-muted-foreground">{running.filename}</p>
@@ -353,6 +370,7 @@ export function PrinterCurrentWork({
           {!activeState && <StartHold printer={printer} unreleased={unreleased} />}
           {activeState && <PrintStageLine snapshot={telemetry.snapshot} />}
           {activeState && <SkippedObjects snapshot={telemetry.snapshot} />}
+          {unconfirmed && <UnconfirmedJob job={unconfirmed} />}
           {finished && <LastJob job={finished} title={lastTitle ?? ""} />}
         </div>
         {activeState ? (
@@ -390,7 +408,8 @@ export function PrinterCurrentWork({
       {notice}
       <PrinterFaults printer={printer} snapshot={telemetry.snapshot} />
       {(telemetry.state === "offline" ||
-        (telemetry.state === "waiting" && printer.status === "offline")) && (
+        ((telemetry.state === "waiting" || telemetry.state === "silent") &&
+          printer.status === "offline")) && (
         <OfflineHelp
           printer={printer}
           openDiagnostics={access.can_admin ? () => tabs.open("diagnostics") : undefined}
@@ -409,7 +428,7 @@ export function PrinterCurrentWork({
           )}
           {access.can_print && (
             <Link
-              href="/printers?tab=queue"
+              href={`/printers?tab=queue&printer=${printer.id}`}
               className={buttonVariants({ variant: "outline", size: "xs" })}
             >
               <ListOrdered className="size-4" aria-hidden="true" />

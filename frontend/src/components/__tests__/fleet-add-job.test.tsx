@@ -374,14 +374,17 @@ describe("Fleet Add to queue", () => {
 
   it("guards a double gesture while compatibility is pending", async () => {
     const pending = Promise.withResolvers<Response>();
-    const app = setup({ "POST /api/v1/fleet/compatibility": () => pending.promise });
-    await selectRevision();
-    await userEvent.dblClick(screen.getByRole("button", { name: "Add to queue" }));
-    expect(
+    const app = setup({
+      "POST /api/v1/fleet/compatibility": async () => (await pending.promise).clone(),
+    });
+    const checks = () =>
       app
         .requestsWithMethod("POST")
-        .filter((request) => request.url.endsWith("/fleet/compatibility")),
-    ).toHaveLength(1);
+        .filter((request) => request.url.endsWith("/fleet/compatibility")).length;
+    await selectRevision();
+    await waitFor(() => expect(checks()).toBe(1));
+    await userEvent.dblClick(screen.getByRole("button", { name: "Add to queue" }));
+    expect(checks()).toBe(2);
     await act(async () => pending.resolve(json(report())));
     await waitFor(() => expect(app.onClose).toHaveBeenCalledOnce());
     expect(
@@ -710,7 +713,7 @@ describe("Fleet Add to queue", () => {
       app
         .requestsWithMethod("POST")
         .filter((request) => request.url.endsWith("/fleet/compatibility")),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   });
 
   it("restricts automatic routing to administrators", async () => {

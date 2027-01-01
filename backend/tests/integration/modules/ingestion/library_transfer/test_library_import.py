@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import zipfile
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -106,6 +107,48 @@ class TestImportArchive:
             assert result2["imported_jobs"] == 0
         finally:
             archive_path.unlink(missing_ok=True)
+
+    @pytest.mark.parametrize(
+        ("said", "known"), [(True, True), (False, False), (None, False)]
+    )
+    def test_keeps_whether_the_times_of_a_print_are_known(
+        self,
+        db_session: Session,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+        said: bool | None,
+        known: bool,
+    ) -> None:
+        """An archive made before this was kept says nothing, which proves nothing."""
+        user, _model, file_row = seed_library(db_session, tmp_path)
+        build_print_job(
+            db_session,
+            file_row,
+            state=PrintJobState.COMPLETED,
+            started_at=utcnow() - timedelta(hours=1),
+            finished_at=utcnow(),
+            start_time_known=bool(said),
+            finish_time_known=bool(said),
+        )
+        archive_path = library_export.create_archive(db_session, user)
+
+        def elsewhere(manifest: dict) -> None:
+            manifest["models"][0]["hash"] = "f" * 64
+            manifest["models"][0]["slug"] = "calibration-cube-imported"
+            if said is None:
+                for job in manifest["print_jobs"]:
+                    del job["start_time_known"], job["finish_time_known"]
+
+        try:
+            rewrite_manifest(archive_path, elsewhere)
+            library_import.import_archive(db_session, archive_path, user)
+        finally:
+            archive_path.unlink(missing_ok=True)
+
+        copy = db_session.exec(
+            select(PrintJob).join(Model).where(Model.hash == "f" * 64)
+        ).one()
+        assert copy.elapsed_known is known
 
     @pytest.mark.parametrize("asked", [utcnow(), None])
     def test_an_imported_failure_stays_what_it_was(

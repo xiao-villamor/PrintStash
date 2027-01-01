@@ -66,10 +66,9 @@ class PrintTally:
 
 
 def _print_time_s(item: DashboardPrint) -> int | None:
-    """The recorded duration, or the slicer's estimate when none was recorded."""
-    if item.actual_duration_s is not None:
-        return item.actual_duration_s
-    return item.estimated_time_s
+    """The observed duration, or the slicer's estimate when nothing was observed."""
+    observed = item.observed_duration_s
+    return item.estimated_time_s if observed is None else observed
 
 
 def _tallied[K: Hashable](
@@ -258,7 +257,7 @@ def data_coverage(completed: Iterable[DashboardPrint]) -> PrintDataCoverageRead:
     """How many prints were measured, and how many only have the slicer's estimate."""
     counts: Counter[str] = Counter()
     for item in completed:
-        if item.actual_duration_s is not None:
+        if item.observed_duration_s is not None:
             counts["recorded_time"] += 1
         elif item.estimated_time_s is not None:
             counts["slicer_time"] += 1

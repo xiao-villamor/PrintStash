@@ -182,7 +182,14 @@ class TestAsyncSSHSFTPOperator:
         )
         monkeypatch.setattr(operator, "_known_hosts", lambda: "verified-hosts")
 
-        assert operator._connection_options()["passphrase"] == "phrase"
+        assert operator._connection_options() == {
+            "host": "host",
+            "port": 22,
+            "username": "user",
+            "known_hosts": "verified-hosts",
+            "client_keys": ["/tmp/key"],
+            "passphrase": "phrase",
+        }
 
     def test_rejects_missing_host_key_verification(self) -> None:
         operator = storage_opendal._AsyncSSHSFTPOperator(
@@ -509,7 +516,10 @@ class TestAsyncSSHSFTPOperator:
         )
         monkeypatch.setattr(operator, "_known_hosts", lambda: "known")
 
-        assert operator._connection_options()["client_keys"] == ["/tmp/key"]
+        options = operator._connection_options()
+        assert options["client_keys"] == ["/tmp/key"]
+        assert "passphrase" not in options
+        assert "password" not in options
 
     def test_runs_an_asyncssh_operation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         class ClientContext:

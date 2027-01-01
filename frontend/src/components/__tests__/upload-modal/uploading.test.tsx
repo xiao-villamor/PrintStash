@@ -722,6 +722,54 @@ describe("UploadModal ingestion", () => {
       expect(uploadRequests()).toHaveLength(2);
     });
 
+    it("uploads each G-code as a Model of its own", async () => {
+      const user = userEvent.setup();
+      const { container, uploadRequests } = renderUpload();
+      await user.click(screen.getByRole("tab", { name: /\s*Bulk\s*/ }));
+      await user.upload(fileInputs(container)[0], [
+        new File(["G28"], "left.gcode"),
+        new File(["GCDE"], "right.bgcode"),
+        new File(["PK"], "plate.gcode.3mf"),
+      ]);
+
+      await user.click(await screen.findByRole("button", { name: "Upload 3 models" }));
+
+      await waitFor(() => expect(uploadRequests()).toHaveLength(3), { timeout: 5000 });
+      expect(
+        uploadRequests().map(({ purpose, target_role, model_name, source_hash }) => ({
+          purpose,
+          target_role,
+          model_name,
+          source_hash,
+        })),
+      ).toEqual(
+        ["left", "right", "plate"].map((model_name) => ({
+          purpose: "gcode",
+          target_role: "new_model",
+          model_name,
+          source_hash: undefined,
+        })),
+      );
+    });
+
+    it("does not link a G-code to the mesh beside it", async () => {
+      const user = userEvent.setup();
+      const { container, uploadRequests } = renderUpload();
+      await user.click(screen.getByRole("tab", { name: /\s*Bulk\s*/ }));
+      await user.upload(fileInputs(container)[0], [
+        new File(["x"], "bracket.stl"),
+        new File(["G28"], "bracket.gcode"),
+      ]);
+
+      await user.click(await screen.findByRole("button", { name: "Upload 2 models" }));
+
+      await waitFor(() => expect(uploadRequests()).toHaveLength(2), { timeout: 5000 });
+      expect(uploadRequests().map(({ purpose, source_hash }) => [purpose, source_hash])).toEqual([
+        ["model", undefined],
+        ["gcode", undefined],
+      ]);
+    });
+
     it("queues one job per file", async () => {
       const user = userEvent.setup();
       const { container, uploadRequests } = renderUpload();

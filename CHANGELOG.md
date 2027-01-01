@@ -2,11 +2,19 @@
 
 ## Unreleased
 
+**After updating, PrintStash rebuilds print analytics once.** Some statistics
+panels may be unavailable while the rebuild runs. Your print history is preserved.
+For older prints without a measured duration or reliable start and finish times,
+the history may now show **Not recorded**. Closed receipts stay unchanged.
+
 ### Security
 
 - **Container startup.** When PrintStash drops root privileges, programs it starts can no longer gain extra permissions through setuid or file capabilities. Docker builds now use pinned Python, Node.js and nginx base images.
 
 ### Added
+
+- **Builds.** Restrict automatic routing to a printer group and keep that choice in saved plans and copies. [Builds](docs/multipart-builds.md#queue-pieces-and-confirm-results)
+- **Bulk upload.** Select several G-code files to create a separate Model for each. [Uploads](docs/vault-maintenance-and-capture.md#upload-several-g-code-files)
 
 - **Files you already have.** Uploading a file the Library already holds asks first: use the existing Model, restore it from Trash, or go back. [Uploads](docs/vault-maintenance-and-capture.md#upload-a-file-you-already-have)
 - **Drafts of guides.** Leaving a guide with unsaved changes asks whether to save them, and a draft is offered again for 30 days if the browser closed. [Edit a guide](docs/vault-maintenance-and-capture.md#edit-a-guide)
@@ -98,7 +106,7 @@
 
 ### Fixed
 
-- **Prints sent from the slicer.** A print you start from OrcaSlicer on a Klipper printer appears on its Model while it prints, on the Revision it used, even if another slice has the same name or PrintStash was off. [Printer files](docs/provider-support.md)
+- **Prints sent from the slicer.** A print you start from OrcaSlicer on a Klipper printer appears on its Model while it prints, on the Revision it used, even if another slice has the same name or PrintStash was off. This also works when Moonraker adds object labels to the file. [Printer files](docs/provider-support.md)
 - **Uploads that changed other Models.** Uploading a known file no longer restores a Model from Trash or adds your tags to it without asking. A slicer, which cannot ask, creates another Model.
 - **Two people editing a guide.** Saving a new title no longer replaces a paragraph that someone else saved. If both changed the text, you see the two versions and choose. [Edit a guide](docs/vault-maintenance-and-capture.md#edit-a-guide)
 - **Accents in searches.** `calibracion` finds `Calibración` in Search, folders and documents. The text index is rebuilt once after the update.
@@ -108,9 +116,12 @@
 - **Partial imports.** An import with failed files says **Partially completed**, and a retry resumes only those files. Empty files are refused before the upload.
 - **Failed previews.** Settings counts files and failed operations apart and lists them by file.
 - **Covers.** A Model keeps a valid cover when the file it came from is moved to Trash and restored.
+- **Print history.** PrintStash recognizes the last movements after an OctoPrint completion so they do not count as another print. You can find photos from dismissed failure alerts on the corresponding job.
+- **Print queue.** Direct starts respect bed release. The queue keeps the selected destination, shows the full batch size and explains maintenance waits and earlier dispatch failures.
+- **Statistics.** Completed prints use measured time first, then a reliable start and finish, then the slicer estimate. Time spent waiting to reconnect after a print ends no longer counts as printing. Small filament amounts are easier to compare, and the utilization and maintenance panels handle the full history.
 - **Files sent to a printer.** They read **Sent to printer** in the history, not as a print.
 - **Cancelled prints.** A print cancelled right after it starts is recorded once. Duplicates already in the history stay there.
-- **Silent printers.** The printer page shows the age of the last reading when a printer has sent nothing for two minutes, instead of **Live**.
+- **Silent printers.** When updates stop, the printer page shows the age of the last reading after about 20 seconds during an active or paused print, or two minutes when idle.
 - **Exported sets.** The result says how many of the requested pieces are in the 3MF, and its name says when parts are missing.
 - **Aligned versions.** Comparing design versions says how far a turned part really moved.
 - **Cost reports.** A report opened from a dashboard keeps its dates, time zone, currency and amount after a reload.
@@ -160,6 +171,7 @@
 - **Unfinished browser captures.** A capture whose review period ended while the server restarted, or whose partial upload was gone from disk, stayed in the Inbox for good: it could not be dismissed, and the files it had already uploaded were never removed from storage. It now expires, and one that was already stuck can be dismissed.
 - **Printables packs.** When Printables answers the pack download with an error, PrintStash now downloads the files one by one instead of failing the import.
 - **Damaged files.** G-code with an endless or absurd print time, weight or thumbnail size, or padded with zeros by a cut-off copy, no longer fails to read; the unusable figure is left out. The same goes for project files and GLB meshes with broken metadata, and a GLB can no longer declare a negative size to pass the memory limit. G-code metadata is read again in the background after the upgrade.
+- **Empty slicer settings.** G-code whose printer name, print time, material or color was left empty no longer takes the next line of the file as the value, such as “Sliced for ; printer_notes =” in **Ready to print**.
 - **Record result.** It lists the prints of that revision, so you can mark one as a success or a failure instead of adding it a second time. A print that failed or was cancelled after it started can be marked too, for a part that came out well anyway, and the history keeps what the printer reported. For a print that is not listed, your only printer is already chosen ([#1093](https://github.com/xiao-villamor/PrintStash/issues/1093)). [Did it come out well?](docs/cameras.md#did-it-come-out-well)
 - **Results written by hand.** A print you recorded as completed keeps that result. When its finish time was empty, a later report from the printer could change it.
 - **Comparing Revisions.** When the print results cannot be loaded, the comparison says so and offers to try again. Before, it looked as if neither file had been printed.

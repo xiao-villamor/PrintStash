@@ -13,6 +13,7 @@ import numpy as np
 from app.modules.analytics.duckdb_projection import connect
 from app.modules.analytics.duckdb_state_intervals import (
     StateIntervalRange,
+    first_observation,
     read_utilization,
 )
 from app.modules.analytics.layout import id_list
@@ -79,8 +80,8 @@ _FILAMENT = Measure(
 _COST = Measure("total_cost", "round_even(fsum(cost){where}, 4)", "cost", _COMPLETE)
 _HOURS = Measure(
     "print_hours",
-    "sum(coalesce(actual_duration_s, estimated_time_s)){where} / 3600",
-    "coalesce(actual_duration_s, estimated_time_s)",
+    "sum(coalesce(observed_seconds, estimated_time_s)){where} / 3600",
+    "coalesce(observed_seconds, estimated_time_s)",
     _COMPLETE,
 )
 _OUTCOMES = (
@@ -209,7 +210,7 @@ _SQL = {
         ),
     ),
     MetricKind.DISPATCH_RETRIES: _metric(
-        Measure("retries", f"sum({_RETRIES}){{where}}", "*", "dispatch_attempts > 0")
+        Measure("retries", f"sum({_RETRIES}){{where}}", "*")
     ),
     MetricKind.BETWEEN_FAILURES: _metric(
         Measure("mean_prints", "avg(interval_prints)", "interval_prints"),
@@ -409,6 +410,14 @@ def _bind_scope(
     )
 
 
+_OBSERVED_SECONDS = """
+    coalesce(p.actual_duration_s, CASE
+        WHEN p.state = 'completed' AND p.elapsed_known AND p.finished_at > p.started_at
+        THEN floor(epoch(p.finished_at - p.started_at))::BIGINT
+    END)
+"""
+
+
 def _print_inputs(
     definition: MetricDefinition,
     filters: MetricFilters,
@@ -421,6 +430,7 @@ def _print_inputs(
         terms.extend(_period("p.occurred_at", filters, bindings))
     return f"""
         SELECT p.*, m.collection_id,
+            {_OBSERVED_SECONDS} AS observed_seconds,
             coalesce(p.cost, p.production_material_cost, round_even(
                 coalesce(p.filament_used_g,
                     CASE WHEN p.progress > 0 AND p.progress <= 1
@@ -447,8 +457,8 @@ _FAILURE_INTERVALS = """
     FROM (
         SELECT printer_id, id, occurred_at, state,
             count_if(state = 'completed') OVER timeline AS prints,
-            count_if(state = 'completed' AND actual_duration_s IS NULL) OVER timeline AS unknown,
-            sum(CASE WHEN state = 'completed' THEN coalesce(actual_duration_s, 0)
+            count_if(state = 'completed' AND observed_seconds IS NULL) OVER timeline AS unknown,
+            sum(CASE WHEN state = 'completed' THEN coalesce(observed_seconds, 0)
                      ELSE 0 END) OVER timeline AS seconds
         FROM jobs
         WHERE printer_id IS NOT NULL AND state IN ('completed', 'failed')
@@ -472,6 +482,20 @@ def _source(
     match definition.source:
         case MetricSource.PRINT_JOB:
             return _Source("SELECT * FROM jobs")
+        case MetricSource.DISPATCH:
+            terms = [
+                scope,
+                *predicates.values(),
+                *_period("p.dispatch_ended_at", filters, bindings),
+            ]
+            return _Source(
+                f"""
+                SELECT p.printer_id, p.dispatch_attempts, p.dispatch_ended_at
+                FROM print_job p LEFT JOIN models m ON m.id = p.model_id
+                WHERE p.dispatch_ended_at IS NOT NULL AND ({_where(terms)})
+            """,
+                "dispatch_ended_at",
+            )
         case MetricSource.MODEL_PRINT_COUNTS:
             model_filters = _where(
                 [
@@ -505,7 +529,9 @@ def _source(
         case MetricSource.FAILURE_INTERVAL:
             return _Source(_FAILURE_INTERVALS)
         case MetricSource.MAINTENANCE:
-            printer = predicates.get(MetricFilter.PRINTER, "TRUE")
+            printer = (
+                "TRUE" if filters.printer_id is None else "e.printer_id = $printer_id"
+            )
             event_period = _where(_period("e.performed_at", filters, bindings))
             return _Source(f"""
                 WITH last_events AS (
@@ -516,7 +542,7 @@ def _source(
                 )
                 SELECT event.printer_id, event.category,
                     epoch($end_at::TIMESTAMP - event.performed_at) / 3600 AS elapsed_hours,
-                    j.id AS print_id, j.actual_duration_s AS print_seconds
+                    j.id AS print_id, j.observed_seconds AS print_seconds
                 FROM last_events event LEFT JOIN jobs j
                     ON event.printer_id = j.printer_id
                     AND j.state = 'completed' AND j.occurred_at >= event.performed_at
@@ -668,10 +694,15 @@ class DuckDBMetricReader:
 def _read_utilization(
     engine: "DuckDBPyConnection", filters: MetricFilters, scope: VisiblePrinters
 ) -> list[MetricRow]:
-    if filters.start_at is None or filters.end_at is None:
-        raise ValueError("Printer utilization requires both period bounds")
+    if filters.end_at is None:
+        raise ValueError("Printer utilization requires a period end")
+    start_at = filters.start_at
+    if start_at is None:
+        start_at = first_observation(engine, scope.ids)
+        if start_at is None or start_at >= filters.end_at:
+            return []
     rows = read_utilization(
-        engine, scope.ids, StateIntervalRange(filters.start_at, filters.end_at)
+        engine, scope.ids, StateIntervalRange(start_at, filters.end_at)
     )
     return [
         MetricRow(

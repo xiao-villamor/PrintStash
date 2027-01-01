@@ -289,6 +289,18 @@ Search lists the guides kept in collections. A guide attached to a Model is not 
 open the Model and read it in **Documentation**. The **Documents** section of the Library
 has its own filter, which also looks inside Markdown guides.
 
+## Upload several G-code files
+
+Choose **Upload** and **Bulk**, then select the G-code files together. Each
+new file gets its own Model. To keep a 3D model and its sliced file together,
+use the single upload form and put each file in its own field. When you drag
+one model file and one G-code file onto the Library together, they open in
+that form. If you drop several G-code files together, each G-code or model
+file opens as a separate entry in **Bulk**.
+
+When you select a folder, keep folder review enabled to include G-code.
+Importing a folder directly skips G-code files, images and guides.
+
 ## Upload a file you already have
 
 When the Library already holds the same file, PrintStash asks before changing anything:

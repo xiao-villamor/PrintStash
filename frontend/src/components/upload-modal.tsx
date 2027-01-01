@@ -30,13 +30,14 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { useComboboxNav } from "@/lib/use-combobox-nav";
 import {
   entriesFromDataTransfer,
-  extensionOf,
   fileListToItems,
   GCODE_ACCEPT,
   isArchiveFile,
+  isBulkFile,
   isGcodeFile,
   isSourceFile,
   mergeBulkItems,
+  modelNameOf,
   walkEntries,
   ARCHIVE_ACCEPT,
   SOURCE_ACCEPT,
@@ -76,20 +77,18 @@ type UploadTab = Exclude<UploadMode, "zip">;
 type BulkSelection = { kind: "bulk"; items: BulkItem[] } | { kind: "zip"; file: File };
 const EMPTY_BULK: BulkSelection = { kind: "bulk", items: [] };
 
-function isBulkModel({ file }: BulkItem) {
-  return isSourceFile(file.name) && !isGcodeFile(file.name);
+const inFolder = ({ relPath }: BulkItem) => relPath !== "";
+
+function isBulkModel(item: BulkItem) {
+  return isBulkFile(item.file.name) && !(inFolder(item) && isGcodeFile(item.file.name));
 }
 
 // Whether a filename matches a comma-separated `accept` extension list
 // (e.g. ".stl,.3mf,.obj"). Used to validate drag-and-drop drops, which —
 // unlike a native file input — don't enforce the `accept` attribute.
 function acceptsFile(accept: string, name: string): boolean {
-  const exts = accept.split(",").map((e) => e.trim().toLowerCase());
-  return exts.includes(extensionOf(name));
-}
-
-function stemName(filename: string): string {
-  return filename.replace(/\.[^/.]+$/, "");
+  const lower = name.toLowerCase();
+  return accept.split(",").some((extension) => lower.endsWith(extension));
 }
 
 export function UploadModal({
@@ -126,9 +125,6 @@ export function UploadModal({
   const modeMotion = useContentReveal(mode, { enabled: open && !onboarding, scroll: "parent" });
   const collectionTrigger = useRef<HTMLButtonElement>(null);
   const tagField = useRef<HTMLInputElement>(null);
-  // Bulk mode: each mesh becomes its own model, queued as an independent
-  // ingest task. No mesh+G-code linking (that stays on the "Files" tab).
-  // Picking/dropping a folder mirrors its subfolders into nested collections.
   const [bulkSelection, setBulkSelection] = useState<BulkSelection>(EMPTY_BULK);
   const [archiveInFiles, setArchiveInFiles] = useState(false);
   const bulkFiles = bulkSelection.kind === "bulk" ? bulkSelection.items : [];
@@ -142,7 +138,7 @@ export function UploadModal({
     if (!open) folderPreparation.current?.abort();
   }, [open]);
   const known = useKnownFileCheck(open);
-  const hasFolder = bulkFiles.some((item) => item.relPath !== "");
+  const hasFolder = bulkFiles.some(inFolder);
   const modelFiles = bulkFiles.filter(isBulkModel);
   const chosenFiles =
     submissionKind === "files"
@@ -223,7 +219,10 @@ export function UploadModal({
       const items = seed.preloadItems?.length
         ? seed.preloadItems
         : fileListToItems(seed.preloadFiles ?? []);
-      setBulkSelection({ kind: "bulk", items: items.filter(isBulkModel) });
+      setBulkSelection({
+        kind: "bulk",
+        items: items.some(inFolder) ? items : items.filter(isBulkModel),
+      });
     } else if (seed.initialMode === "zip") {
       const file = seed.preloadFiles?.[0];
       setBulkSelection(file ? { kind: "zip", file } : EMPTY_BULK);
@@ -313,14 +312,12 @@ export function UploadModal({
   });
 
   function autoName(f: File) {
-    if (!modelName) setModelName(stemName(f.name));
+    if (!modelName) setModelName(modelNameOf(f.name));
   }
 
-  // Merge newly picked/dropped meshes into the bulk queue (drops non-mesh
-  // files and duplicates), then surface a notice for anything skipped.
   function addBulkItems(items: BulkItem[]) {
     // A folder keeps its guides and images so review can retain them as Documents.
-    if (hasFolder || items.some((item) => item.relPath !== "")) {
+    if (hasFolder || items.some(inFolder)) {
       try {
         setBulkSelection({ kind: "bulk", items: mergeFolderItems(bulkFiles, items) });
       } catch {
@@ -340,7 +337,7 @@ export function UploadModal({
         items: mergeBulkItems(prev.kind === "bulk" ? prev.items : [], models).items,
       }));
       if (archives.length > 0) {
-        toast.warning(uiText("Archives were skipped because Model files were selected."));
+        toast.warning(uiText("uploads.archivesSkipped"));
       }
     } else if (archives.length > 0) {
       setBulkSelection({ kind: "zip", file: archives[0].file });
@@ -1236,7 +1233,7 @@ function FileSlot({
   );
 }
 
-const bulkAccept = `${SOURCE_ACCEPT},${ARCHIVE_ACCEPT}`;
+const bulkAccept = `${SOURCE_ACCEPT},${GCODE_ACCEPT},${ARCHIVE_ACCEPT}`;
 
 // Exported for unit tests; not used outside this module.
 export function BulkFiles({
@@ -1337,9 +1334,7 @@ export function BulkFiles({
         className="upload-drop-zone upload-bulk-drop cursor-action"
       >
         <Upload className="upload-drop-icon" aria-hidden />
-        <p className="text-field text-muted-foreground">
-          {uiText("Drop Model files, a folder or an archive")}
-        </p>
+        <p className="text-field text-muted-foreground">{uiText("uploads.bulkDrop")}</p>
         <div className="flex flex-wrap items-center justify-center gap-2 text-field">
           <button
             type="button"
@@ -1370,11 +1365,7 @@ export function BulkFiles({
         )}
       </div>
       {!archive && (
-        <p className="text-xs text-muted-foreground">
-          {uiText(
-            "Each Model file creates a separate Model. Subfolders become nested Collections.",
-          )}
-        </p>
+        <p className="text-xs text-muted-foreground">{uiText("uploads.bulkSeparate")}</p>
       )}
       <input
         ref={fileInputRef}

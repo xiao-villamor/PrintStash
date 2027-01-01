@@ -120,7 +120,7 @@ import { CostingTab } from "./costing-tab";
 import { RevisionsTab } from "./revisions-tab";
 import { RevisionDeliveryActions } from "./revision-delivery-actions";
 import { useRevisionUpdater } from "./use-revision-updater";
-import { SendToButtons } from "./send-to-buttons";
+import { DeferredSendDialog } from "./deferred-send-dialog";
 import { ShareDialog } from "./share-dialog";
 import { SettingsTab } from "./settings-tab";
 import { SourceTab } from "./source-tab";
@@ -1637,7 +1637,7 @@ function ModelDetailPresentation({
             </div>
 
             {hasGcode && canViewPrinters && (
-              <SendToButtons
+              <DeferredSendDialog
                 modelName={model.name}
                 gcodeFiles={gcodeFiles}
                 printerFiles={printerFiles}

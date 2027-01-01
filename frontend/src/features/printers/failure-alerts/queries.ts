@@ -7,6 +7,7 @@ import {
   getFailureDetector,
   getPrinterFailureAlerts,
   installFailureModel,
+  listPrintPhotos,
   removeFailureDetector,
   saveFailureDetector,
   savePrinterFailureAlerts,
@@ -20,6 +21,8 @@ import { toast } from "@/lib/toast";
 
 const DETECTOR_KEY = ["failure-detector"] as const;
 const printerKey = (printer: number) => ["printers", printer, "failure-alerts"] as const;
+
+const pastAlertsKey = (printer: number) => [...printerKey(printer), "past"] as const;
 
 const WATCHED_REFRESH = 15_000;
 const INSTALLING_REFRESH = 1_000;
@@ -59,6 +62,19 @@ export function failureAlertPhotoOptions(printer: number, alert: FailureAlert) {
         : ({ signal }) => getAuthenticatedBlob(failureAlertPhotoPath(printer, job, photo), signal),
     staleTime: Infinity,
     retry: 1,
+  });
+}
+
+export function pastFailureAlertsOptions(printer: number, job: number) {
+  return queryOptions({
+    queryKey: [...pastAlertsKey(printer), job],
+    queryFn: ({ signal }) => listPrintPhotos(printer, job, signal),
+    staleTime: 0,
+    retry: false,
+    select: (photos) =>
+      photos.flatMap(({ id, alert }) =>
+        alert ? [{ ...alert, id, path: failureAlertPhotoPath(printer, job, id) }] : [],
+      ),
   });
 }
 
@@ -107,6 +123,7 @@ export function usePrinterFailureAlertCommands(printer: number) {
   const accept = (alerts: PrinterFailureAlerts) => {
     client.setQueryData(printerKey(printer), alerts);
     void client.invalidateQueries({ queryKey: ["fleet"] });
+    void client.invalidateQueries({ queryKey: pastAlertsKey(printer) });
   };
   return {
     save: useMutation({

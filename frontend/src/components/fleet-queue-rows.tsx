@@ -7,6 +7,7 @@ import { Localized } from "@/components/ui/localized";
 import { Printer3D } from "@/components/ui/printer-3d";
 import type { updateFleetJob } from "@/lib/api";
 import { useUiLocale } from "@/lib/i18n";
+import { recordedDate } from "@/features/printers/attempts";
 import { printErrorText } from "@/features/printers/print-error";
 import { upcomingStart, waitsForStart } from "@/features/printers/start-schedule";
 import { knownUiText, uiText } from "@/lib/locale";
@@ -17,10 +18,11 @@ import {
   shownOutcome,
   type ShownOutcome,
 } from "@/features/printers/outcomes";
-import { blockedReasonText, waitingForPrinter } from "@/features/printers/routing-hold";
+import { blockedReasonText, queuedWait } from "@/features/printers/routing-hold";
 import { jobsToTellApart, jobTitle } from "@/lib/queue-job-name";
 import { placeInLine, type visibleQueue } from "@/lib/queue-lanes";
-import type { PrinterRead, PrintJobRead } from "@/types";
+import { Link } from "@/lib/link";
+import type { EarlierAttemptRead, PrinterRead, PrintJobRead } from "@/types";
 
 /** The waiting jobs. Live progress of an active print must not redraw them. */
 export const WaitingJobs = memo(function WaitingJobs({
@@ -157,11 +159,33 @@ const ENDED: ReadonlySet<ShownOutcome> = new Set([
   "sent",
 ]);
 
+function earlierAttemptText(attempt: EarlierAttemptRead): string {
+  return [
+    uiText("queue.earlierAttempt", {
+      printer:
+        attempt.printer_name ?? uiText("Printer {value1}", { value1: attempt.printer_id ?? "" }),
+      reason: attempt.error ? printErrorText(attempt.error) : uiText("queue.failureUnknown"),
+    }),
+    recordedDate(attempt.failed_at),
+  ].join(" · ");
+}
+
+function batchHeading(entries: readonly { job: PrintJobRead }[]): string {
+  const { batch_id, batch_quantity } = entries[0].job;
+  if (batch_quantity != null && batch_quantity !== entries.length)
+    return uiText("queue.batchCopies", {
+      id: batch_id ?? "",
+      shown: entries.length,
+      total: batch_quantity,
+    });
+  return uiText("Batch #{value1} · {value2} copies", {
+    value1: String(batch_id ?? ""),
+    value2: String(entries.length),
+  });
+}
+
 function QueueJobState({ job, printer }: { job: PrintJobRead; printer: PrinterRead | undefined }) {
-  const waiting =
-    job.state === "queued" && !job.hold_reason
-      ? waitingForPrinter(job.blocked_reason, printer)
-      : null;
+  const waiting = job.state === "queued" && !job.hold_reason ? queuedWait(job, printer) : null;
   const shown = shownOutcome(job);
   const reported = overruledReport(job);
   return (
@@ -171,6 +195,7 @@ function QueueJobState({ job, printer }: { job: PrintJobRead; printer: PrinterRe
         job.stock_held ||
         job.hold_reason ||
         job.blocked_reason ||
+        waiting ||
         job.operator_gate_state === "pending"
           ? "held"
           : shown
@@ -190,12 +215,34 @@ function QueueJobState({ job, printer }: { job: PrintJobRead; printer: PrinterRe
       )}
       {job.stock_held && <small>{uiText("fleet.reservations.held")}</small>}
       {job.hold_reason && <small>{queueHoldLabel(job.hold_reason)}</small>}
-      {job.blocked_reason && (
-        <small>{waiting?.detail ?? blockedReasonText(job.blocked_reason, printer?.status)}</small>
+      {waiting ? (
+        <small>{waiting.detail}</small>
+      ) : (
+        job.blocked_reason && (
+          <small>{blockedReasonText(job.blocked_reason, printer?.status)}</small>
+        )
       )}
       {job.error && (job.state === "failed" || isFileRefusal(job.error)) && (
         <small className="wrap-anywhere">{printErrorText(job.error)}</small>
       )}
+      {job.state === "failed" && shown === "failed" && !job.error && (
+        <small>
+          {uiText("queue.failureUnknown")}
+          {job.printer_id !== null && (
+            <>
+              {" "}
+              <Link href={`/printers/${job.printer_id}`} className="underline underline-offset-2">
+                {uiText("Open printer")}
+              </Link>
+            </>
+          )}
+        </small>
+      )}
+      {job.earlier_attempts?.map((attempt, index) => (
+        <small key={index} className="wrap-anywhere">
+          {earlierAttemptText(attempt)}
+        </small>
+      ))}
       {job.feed_assignment?.some((feed) => feed.spool_replaced) && (
         <small>{uiText("Spool replaced")}</small>
       )}
@@ -338,12 +385,7 @@ export function QueueSection({
             ) : (
               <section key={key} className="border-b border-border last:border-b-0">
                 <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 bg-muted/30 px-4 py-1.5">
-                  <h4 className="text-sm font-semibold text-foreground">
-                    {uiText("Batch #{value1} · {value2} copies", {
-                      value1: String(entries[0].job.batch_id ?? ""),
-                      value2: String(entries.length ?? ""),
-                    })}
-                  </h4>
+                  <h4 className="text-sm font-semibold text-foreground">{batchHeading(entries)}</h4>
                   {batchAction?.(entries[0].job)}
                 </div>
                 {entries.map(({ job, index }) => row(job, index))}

@@ -22,7 +22,7 @@ from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, column_property
 from sqlmodel import Field, select
 
-from app.core.time import utcnow
+from app.core.time import ensure_utc, utcnow
 from app.db.encrypted import EncryptedText
 from app.db.enum_columns import EnumText, enum_check
 
@@ -705,6 +705,15 @@ class PrintJob(SQLModel, table=True):
             "The size in bytes of the file on the printer; null when it did not say."
         ),
     )
+    printer_file_seconds: int | None = Field(
+        default=None,
+        index=True,
+        description="The print time the printer read in its file; null if unknown.",
+    )
+    printer_file_filament_mm: float | None = Field(
+        default=None,
+        description="The filament the printer read in its file; null if unknown.",
+    )
     # Measured by an energy sensor the printer host tracks per job (Moonraker
     # ``[sensor]`` history fields). Null when no sensor reported it.
     energy_kwh: Optional[float] = None
@@ -743,8 +752,30 @@ class PrintJob(SQLModel, table=True):
     updated_by: Optional[int] = Field(default=None, foreign_key="users.id")
     started_at: Optional[NaiveDatetime] = None
     finished_at: Optional[NaiveDatetime] = None
+    start_time_known: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default="0")
+    )
+    finish_time_known: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default="0")
+    )
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+    @property
+    def elapsed_known(self) -> bool:
+        """Whether the time from start to finish is how long the print took.
+
+        Each flag tells that its time is when the print really began or ended, not
+        when PrintStash heard of it. It is written together with that time. One
+        report that set both times measured nothing.
+        """
+        return (
+            self.start_time_known
+            and self.finish_time_known
+            and self.started_at is not None
+            and self.finished_at is not None
+            and ensure_utc(self.finished_at) > ensure_utc(self.started_at)
+        )
 
 
 class PrinterHistorySync(SQLModel, table=True):
@@ -818,6 +849,21 @@ class PrintDispatchResolution(SQLModel, table=True):
     )
     resolved_by: int | None = Field(default=None, foreign_key="users.id")
     resolved_at: NaiveDatetime = Field(default_factory=utcnow, primary_key=True)
+
+
+class PrintDispatchFailure(SQLModel, table=True):
+    """A start that failed before any print began, kept when the job is retried."""
+
+    __tablename__ = "print_dispatch_failures"
+
+    id: int | None = Field(default=None, primary_key=True)
+    job_id: int = Field(foreign_key="print_jobs.id", ondelete="CASCADE", index=True)
+    printer_id: int | None = Field(
+        default=None, foreign_key="printers.id", ondelete="SET NULL", index=True
+    )
+    printer_name: str | None = Field(default=None, max_length=128)
+    error: str | None = Field(default=None, max_length=1024)
+    failed_at: NaiveDatetime
 
 
 class PrintJobFeedAssignment(SQLModel, table=True):
@@ -1060,6 +1106,11 @@ class MultipartBuildPartPlan(SQLModel, table=True):
         CheckConstraint("units_per_job > 0", name="units_per_job_positive"),
         CheckConstraint("job_count > 0", name="job_count_positive"),
         CheckConstraint("remaining_units >= 0", name="remaining_units_not_negative"),
+        CheckConstraint(
+            "target_group IS NULL OR (routing_strategy = "
+            f"'{RoutingStrategy.LEAST_BUSY.value}' AND trim(target_group) <> '')",
+            name="target_group_routes_by_load",
+        ),
     )
     part_id: int = Field(
         sa_column=Column(
@@ -1079,6 +1130,7 @@ class MultipartBuildPartPlan(SQLModel, table=True):
     printer_id: int | None = Field(
         default=None, foreign_key="printers.id", ondelete="SET NULL", index=True
     )
+    target_group: str | None = Field(default=None, max_length=128)
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 

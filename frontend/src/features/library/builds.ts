@@ -1,6 +1,10 @@
 import { useCallback, useRef, useState } from "react";
 import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { getMultipartBuild, listMultipartBuilds } from "@/lib/api/multipart-builds";
+import {
+  getMultipartBuild,
+  listMultipartBuilds,
+  type MultipartBuildPage,
+} from "@/lib/api/multipart-builds";
 import { getSessionVersion } from "@/lib/session-transport";
 import { queryKeys } from "@/lib/query-client";
 import type { MultipartBuild } from "@/types/multipart-builds";
@@ -9,10 +13,10 @@ import { useCommandLifecycle } from "@/lib/use-command-lifecycle";
 const lists = ["multipart-builds", "list"] as const;
 const detail = (id: number) => ["multipart-builds", "detail", id] as const;
 
-export function buildListOptions(archived: boolean, offset: number) {
+export function buildListOptions(page: MultipartBuildPage) {
   return queryOptions({
-    queryKey: [...lists, archived, offset],
-    queryFn: ({ signal }) => listMultipartBuilds(archived, offset, { signal }),
+    queryKey: [...lists, page],
+    queryFn: ({ signal }) => listMultipartBuilds(page, { signal }),
     staleTime: 0,
     retry: false,
   });

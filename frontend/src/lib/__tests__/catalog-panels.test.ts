@@ -8,6 +8,7 @@ import {
   CATALOG_METRICS,
   CATALOG_SPECS,
   catalogFigure,
+  catalogFormat,
   catalogList,
   catalogMonths,
   catalogNames,
@@ -91,6 +92,13 @@ describe("catalogFigure", () => {
     expect(figure.detail).toMatch(/16\.00 of material lost$/);
   });
 
+  it("reads a small waste in fractions of a gram", () => {
+    const rows = [row({}, { measured_grams: value(0.32), estimated_grams: value(null, 0) })];
+
+    expect(catalogFigure("failed_waste", rows, ctx).shown).toBe("0.32 g");
+    expect(catalogFormat("failed_waste", ctx)(0.32)).toBe("0.32 g");
+  });
+
   it("has no figure without prints to measure", () => {
     expect(catalogFigure("reprint_rate", [], ctx)).toEqual({
       value: null,
@@ -138,7 +146,13 @@ describe("catalogList", () => {
       "spool_consumption",
       row({ spool_id: 1011 }, { filament_kg: value(0.22) }),
       "Spool #1011",
-      /0\.22 kg/,
+      /^220 g$/,
+    ],
+    [
+      "spool_consumption",
+      row({ spool_id: 1012 }, { filament_kg: value(0.00072) }),
+      "Spool #1012",
+      /^0\.72 g$/,
     ],
     [
       "thermal_stability",
@@ -150,10 +164,10 @@ describe("catalogList", () => {
       "thermal_deviation",
       row(
         { printer_id: 1, material_type: "ASA", sensor: "nozzle" },
-        { mean_deviation_c: value(5) },
+        { mean_deviation_c: value(6.7, 3) },
       ),
       "Voron · Nozzle · ASA",
-      /\+5 °C/,
+      /^6\.7 °C · 3 prints$/,
     ],
     [
       "heatup_time",

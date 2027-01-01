@@ -99,4 +99,67 @@ test.describe("queue material", () => {
     await expect(await recentRow(shop, hungry)).toContainText(/completed/i);
     expect(await jobs(shop)).toHaveLength(3);
   });
+
+  test("the queue explains material conflicts or group maintenance before dispatch", async ({
+    site,
+  }, info) => {
+    const shop = await openWorkshop(site, ["--print-seconds=3"], { group: "Rack" });
+    const { page, printer } = shop;
+    const evidence = (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`) });
+    async function load(material_type: string) {
+      const saved = await page.request.put(`/api/v1/printers/${printer.id}/material-state/manual`, {
+        data: { slots: [{ slot_key: "slot0", label: "Spool", state: "loaded", material_type }] },
+      });
+      expect(saved.status(), await saved.text()).toBe(200);
+    }
+    await load("PETG");
+    const plate = await importPlate(page, "pla-plate", 6.8, "; filament_type = PLA");
+    const advice = page.getByText(/^The selected G-code material or nozzle does not match/);
+
+    const dialog = await preparePrint(shop, plate);
+    await expect(advice).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Add to queue", exact: true })).toBeEnabled();
+    expect(await jobs(shop)).toEqual([]);
+    await advice.scrollIntoViewIfNeeded();
+    await evidence("model-dialog-advice");
+    await dialog.getByRole("button", { name: "Add to queue", exact: true }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Print with a known material mismatch?" }),
+    ).toBeVisible();
+    expect(await jobs(shop)).toEqual([]);
+
+    const now = Date.now();
+    const hour = 3_600_000;
+    const planned = await page.request.post(
+      `/api/v1/fleet/printers/${printer.id}/maintenance-windows`,
+      {
+        data: {
+          starts_at: new Date(now - hour).toISOString(),
+          ends_at: new Date(now + 2 * hour).toISOString(),
+        },
+      },
+    );
+    expect(planned.status(), await planned.text()).toBe(201);
+    const fitting = await importPlate(page, "petg-plate", 6.8, "; filament_type = PETG");
+    const queued = await page.request.post("/api/v1/fleet/queue", {
+      data: { file_id: fitting.fileId, strategy: "least_busy", target_group: "Rack" },
+    });
+    expect(queued.status(), await queued.text()).toBe(201);
+    expect((await queued.json()).printer_id).toBeNull();
+
+    await page.goto("/printers?tab=queue");
+    const list = page.getByRole("region", { name: "Queued print jobs" });
+    await expect(list.getByText("Waiting for Rack", { exact: true })).toBeVisible();
+    await expect(list.getByText(/^Maintenance until /)).toBeVisible();
+    await evidence("group-maintenance");
+
+    await load("PLA");
+    await list.getByRole("button", { name: "Edit petg-plate", exact: true }).click();
+    const edit = page.getByRole("dialog", { name: "Edit queue job", exact: true });
+    await edit.getByLabel("Routing").selectOption("manual");
+    await edit.getByLabel("Printer", { exact: true }).selectOption(String(printer.id));
+    await expect(edit.getByText(/^The selected G-code material or nozzle/)).toBeVisible();
+    await evidence("queue-edit-advice");
+    expect(commands(shop)).toEqual([]);
+  });
 });

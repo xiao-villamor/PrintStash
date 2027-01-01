@@ -297,6 +297,14 @@ export interface FeedAssignment extends FeedSelection {
   printer_estimated_usage_pct_points?: number | null;
 }
 
+/** Where a retried job failed before. */
+export interface EarlierAttemptRead {
+  printer_id: number | null;
+  printer_name: string | null;
+  error: string | null;
+  failed_at: string;
+}
+
 /** A printer's own job list says how each print came out; a queue answer does not. */
 export interface PrintJobRead extends PrintJobFields, Partial<PrintOutcomeFields> {
   is_print: boolean;
@@ -318,6 +326,9 @@ export interface PrintJobRead extends PrintJobFields, Partial<PrintOutcomeFields
   download_url?: string | null;
   batch_id?: number | null;
   copy_index?: number | null;
+  batch_quantity?: number | null;
+  waits_for_maintenance_until?: string | null;
+  earlier_attempts?: EarlierAttemptRead[];
   priority?: JobPriority;
   target_group?: string | null;
   compatibility_policy?: CompatibilityPolicy;

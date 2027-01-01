@@ -354,7 +354,9 @@ describe("formatMeasure", () => {
     ["print_hours", 12.34, "12.3 h"],
     ["print_hours", 57 / 3600, "57s"],
     ["print_hours", 0, "0 h"],
-    ["filament_kg", 0.456, "0.46 kg"],
+    ["filament_kg", 0.456, "456 g"],
+    ["filament_kg", 0.00072, "0.72 g"],
+    ["filament_kg", 1.456, "1.46 kg"],
     ["completed_prints", 42, "42"],
   ] as const)("shows %s as %s", (measure, value, shown) => {
     expect(formatMeasure(measure, value, null)).toBe(shown);

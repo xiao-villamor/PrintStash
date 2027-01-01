@@ -32,20 +32,24 @@ async function setBothHeaters(
  * The emergency stop deliberately bypasses that lock. It passes a command that is still
  * unanswered, and holds back every other one until it has its own answer. Cancelling
  * discards a running print for good, so it asks first, like the emergency stop. A typed
- * heater target is cleared only once the printer has taken it.
+ * heater target is cleared only once the printer has taken it. What was asked of one print,
+ * and the question about cancelling it, end when `printRun` says another one is running.
  */
 export function usePrinterCommands({
   printerId,
   auth,
+  printRun,
   beginRequest,
 }: {
   printerId: number;
   auth: UseRequireAuthReturn;
+  printRun: number;
   beginRequest: PrinterConnection["beginRequest"];
 }) {
   const [pending, setPending] = useState<PrinterCommandPanel | null>(null);
   const [outcomes, setOutcomes] = useState<CommandOutcomes>({});
-  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [jobOutcomeRun, setJobOutcomeRun] = useState(printRun);
+  const [cancelAskedFor, setCancelAskedFor] = useState<number | null>(null);
   const commandPending = useRef<symbol | null>(null);
   const emergency = useEmergencyStop(printerId, auth);
 
@@ -69,6 +73,7 @@ export function usePrinterCommands({
     const request = beginRequest();
     setPending(key);
     settle(key, undefined);
+    if (key === "job") setJobOutcomeRun(printRun);
     try {
       await command();
       if (!request.isCurrent()) return;
@@ -94,13 +99,15 @@ export function usePrinterCommands({
 
   async function confirmCancel() {
     await run("job", () => cancelPrinter(printerId), uiMessage("Cancel command sent"));
-    setConfirmingCancel(false);
+    setCancelAskedFor(null);
   }
 
   return {
     pending,
     busy: pending !== null || emergency.sending,
-    receipts: displayCommandReceipts(outcomes),
+    receipts: displayCommandReceipts(
+      jobOutcomeRun === printRun ? outcomes : { ...outcomes, job: undefined },
+    ),
     run,
     pause: () => run("job", () => pausePrinter(printerId), uiMessage("Pause command sent")),
     resume: () => run("job", () => resumePrinter(printerId), uiMessage("Resume command sent")),
@@ -127,9 +134,9 @@ export function usePrinterCommands({
       );
     },
     cancellation: {
-      open: confirmingCancel,
-      ask: () => setConfirmingCancel(true),
-      dismiss: () => setConfirmingCancel(false),
+      open: cancelAskedFor === printRun,
+      ask: () => setCancelAskedFor(printRun),
+      dismiss: () => setCancelAskedFor(null),
       confirm: confirmCancel,
     },
     emergency,

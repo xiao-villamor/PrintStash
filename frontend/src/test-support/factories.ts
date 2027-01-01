@@ -337,6 +337,7 @@ export function aPrintJob(override?: Partial<PrintJobRead>): PrintJobRead {
     state: "queued",
     is_print: !["queued", "uploading"].includes(override?.state ?? "queued"),
     progress: 0,
+    elapsed_known: override?.started_at != null && override.finished_at != null,
     source: "vault",
     external_display_name: null,
     external_task_id: null,
@@ -733,6 +734,21 @@ export function aBuildAttempt(
     suggested_valid_units: 0,
     state: "failed",
     version: 0,
+    job: aBuildJob(),
+    ...override,
+  };
+}
+
+export function aBuildJob(
+  override?: Partial<import("@/types/multipart-builds").MultipartBuildJob>,
+): import("@/types/multipart-builds").MultipartBuildJob {
+  return {
+    printer_id: 7,
+    printer_name: "P2S",
+    target_group: null,
+    blocked_reason: null,
+    hold_reason: null,
+    error: null,
     ...override,
   };
 }

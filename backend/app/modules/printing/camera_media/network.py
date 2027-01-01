@@ -1,14 +1,18 @@
 """Pinned LAN transport for camera sources and the operator's gateway."""
 
+import asyncio
 import errno
 import ipaddress
 import json
 import socket
-from collections.abc import AsyncIterator
+import ssl
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from enum import StrEnum
 from functools import lru_cache
 
 import httpx
+from printstash_core.cameras.bambu_chamber import ChamberIdentityError
 from printstash_core.networking.url_safety import (
     PinnedTarget,
     UnsafeUrlError,
@@ -25,6 +29,50 @@ GATEWAY_CAMERA_TIMEOUT = 12
 
 class CameraUnavailable(Exception):
     """External camera failure whose upstream details must stay private."""
+
+
+class CaptureFailure(StrEnum):
+    """What a person can act on when a camera sends no image."""
+
+    UNTRUSTED = "camera_untrusted"
+    REFUSED = "camera_refused"
+    TIMEOUT = "camera_timeout"
+    UNREACHABLE = "camera_unreachable"
+    CLOSED = "camera_closed"
+    UNAVAILABLE = "camera_unavailable"
+
+
+_CAUSES: tuple[tuple[tuple[type[BaseException], ...], CaptureFailure], ...] = (
+    ((ssl.SSLCertVerificationError, ChamberIdentityError), CaptureFailure.UNTRUSTED),
+    ((ConnectionRefusedError,), CaptureFailure.REFUSED),
+    ((TimeoutError, httpx.TimeoutException), CaptureFailure.TIMEOUT),
+    (
+        (asyncio.IncompleteReadError, ConnectionError, httpx.RemoteProtocolError),
+        CaptureFailure.CLOSED,
+    ),
+)
+_NO_ROUTE = frozenset({errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN})
+
+
+def _causes(error: BaseException) -> Iterator[BaseException]:
+    """The error and what it wraps: HTTPX hides the socket error behind its own."""
+    seen: set[int] = set()
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        yield cause
+        cause = cause.__cause__ or cause.__context__
+
+
+def capture_failure(error: BaseException) -> CaptureFailure:
+    """Name the failure without repeating anything the camera or its address said."""
+    for cause in _causes(error):
+        for kinds, failure in _CAUSES:
+            if isinstance(cause, kinds):
+                return failure
+        if isinstance(cause, OSError) and cause.errno in _NO_ROUTE:
+            return CaptureFailure.UNREACHABLE
+    return CaptureFailure.UNAVAILABLE
 
 
 @lru_cache(maxsize=16)

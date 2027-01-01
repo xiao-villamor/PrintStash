@@ -38,7 +38,10 @@ changes, update the printer connection and the camera follows.
 
 - **A1, A1 mini, A2L, P1P and P1S** send still images. Some printers admit one
   chamber viewer at a time. Close Bambu Studio live view if the chamber returns
-  no image.
+  no image. If **Test camera** reports an unverified certificate, check the
+  printer address and serial number. PrintStash checks the camera’s identity
+  before sending the access code. If the connection is refused, check that
+  the printer is on and allows live view.
 - **X1, X1 Carbon, X1E, X2D, P2S and the H2 series** send video over RTSP. This
   needs the go2rtc gateway, and LAN live view turned on at the printer.
   The gateway does not verify the printer's certificate.
@@ -114,12 +117,13 @@ goes out as text. See [Notification channels](notifications.md).
 
 ## Did it come out well?
 
-A printer can only report how a print ended, not how the part came out. For a
-completed print, or one that failed or was cancelled after it started, you can answer **Yes** or **No**, and with
-**No** name what went wrong. The question is with the last job on the printer
-page and with each print in the histories, and the print link of a notification
-opens it. **Record result** on a Model asks the same: choose the print it is
-about, or **Another print that is not listed** to add one PrintStash never saw.
+After a print finishes or fails, you can record whether the part came out
+well. If you cancelled a print after it started, choose **Record partial
+result** to say whether the part is usable. Choose **No** to record what
+went wrong. The question appears with the last job on the printer page
+and in print history. You can also follow the print link in a notification.
+On a Model, choose **Record result** and select a print, or choose **Another
+print that is not listed** to add one PrintStash never saw.
 If the printer waits for someone to release its bed, **Came out well** and **Came out badly** in the queue answer and
 release it at once. Answering needs the Print role on
 that printer. You can change or remove the answer at any time, and an

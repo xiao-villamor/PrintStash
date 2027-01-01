@@ -41,6 +41,13 @@ import {
   reviewPrintJob,
 } from "@/lib/api";
 import { getFailedDestination, getFocusedFleetJob } from "@/lib/api/fleet";
+import {
+  groupOptionValue,
+  printerGroup,
+  WHOLE_FLEET,
+  type FleetScope,
+} from "@/components/fleet-scope";
+import { FleetGroupSelect } from "@/components/fleet-group-select";
 import { useAuth } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-client";
 import { isDispatchDestination } from "@/lib/printer-providers";
@@ -278,9 +285,13 @@ export function FleetQueuePanel({
   focusJobId,
   focusCatalogReady = false,
   onAdd,
+  scope,
+  onScopeChange,
   deps,
 }: {
   printers: PrinterRead[];
+  scope?: FleetScope;
+  onScopeChange?: (scope: FleetScope) => void;
   initialView?: FleetQueueView;
   focusJobId?: number;
   focusCatalogReady?: boolean;
@@ -300,8 +311,9 @@ export function FleetQueuePanel({
     rememberQueueOverview(view);
   }
   const [queueView, setQueueView] = useState<FleetQueueView>(initialView);
-  const [printerFilter, setPrinterFilter] = useState("all");
-  const [groupFilter, setGroupFilter] = useState("all");
+  const [ownScope, setOwnScope] = useState(WHOLE_FLEET);
+  const { printer: printerFilter, group: groupFilter } = scope ?? ownScope;
+  const setScope = onScopeChange ?? setOwnScope;
   const [historyLimit, setHistoryLimit] = useState(20);
   const commandClient = useQueryClient();
   const focusMode = focusJobId !== undefined;
@@ -436,11 +448,8 @@ export function FleetQueuePanel({
     return destination !== undefined;
   }
 
-  const groups = [
-    ...new Set(printers.flatMap((printer) => (printer.group ? [printer.group] : []))),
-  ].sort();
   function showPrinterJobs(id: string, view?: FleetQueueView) {
-    setPrinterFilter(id);
+    setScope({ printer: id === "all" ? null : id, group: groupFilter });
     // Toggling a table row only changes the filter. An explicit link to a
     // queue view should take the user to the results, even on a second click.
     if (!view) return;
@@ -456,12 +465,12 @@ export function FleetQueuePanel({
 
   const matchesFilters = useCallback(
     (job: PrintJobRead) => {
-      const group =
-        job.target_group ?? printers.find((printer) => printer.id === job.printer_id)?.group;
+      const printer = printers.find(({ id }) => id === job.printer_id);
+      const group = job.target_group?.trim() || (printer && printerGroup(printer));
       return (
-        (printerFilter === "all" ||
+        (printerFilter === null ||
           (job.printer_id == null ? "unassigned" : String(job.printer_id)) === printerFilter) &&
-        (groupFilter === "all" || groupFilter === group)
+        (groupFilter === null || (group !== undefined && groupFilter === groupOptionValue(group)))
       );
     },
     [groupFilter, printerFilter, printers],
@@ -470,11 +479,12 @@ export function FleetQueuePanel({
   const active = jobs.filter((job) => ACTIVE.has(job.state));
   const farmRows = (summaryQuery.data?.printers ?? []).filter(
     (row) =>
-      destinationById.has(row.printer_id) && (groupFilter === "all" || row.group === groupFilter),
+      destinationById.has(row.printer_id) &&
+      (groupFilter === null || groupFilter === groupOptionValue(printerGroup(row))),
   );
   const recent = jobs.filter((job) => !ACTIVE.has(job.state) && job.state !== "queued");
 
-  const filtered = printerFilter !== "all" || groupFilter !== "all";
+  const filtered = printerFilter !== null || groupFilter !== null;
   const emptyState = filtered
     ? uiText("No jobs match these filters.")
     : queueView === "queued"
@@ -483,14 +493,7 @@ export function FleetQueuePanel({
         ? uiText("No active prints")
         : uiText("No recent jobs");
   const emptyAction = filtered ? (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => {
-        setPrinterFilter("all");
-        setGroupFilter("all");
-      }}
-    >
+    <Button variant="outline" size="sm" onClick={() => setScope(WHOLE_FLEET)}>
       {uiText("Clear filters")}
     </Button>
   ) : queueView === "queued" && active.length ? (
@@ -1105,7 +1108,7 @@ export function FleetQueuePanel({
                     queued={queued}
                     jobs={jobById}
                     rows={farmRows}
-                    selected={printerFilter}
+                    selected={printerFilter ?? "all"}
                     onSelect={showPrinterJobs}
                   />
                 )}
@@ -1155,8 +1158,8 @@ export function FleetQueuePanel({
                   <select
                     className={inputClasses}
                     aria-label={uiText("Printer")}
-                    value={printerFilter}
-                    onChange={(event) => setPrinterFilter(event.target.value)}
+                    value={printerFilter ?? "all"}
+                    onChange={(event) => showPrinterJobs(event.target.value)}
                   >
                     <option value="all">{uiText("All printers")}</option>
                     <option value="unassigned">{uiText("Unassigned")}</option>
@@ -1165,26 +1168,23 @@ export function FleetQueuePanel({
                         {printer.name}
                       </option>
                     ))}
+                    {printerFilter !== null &&
+                      printerFilter !== "unassigned" &&
+                      !printerById.has(Number(printerFilter)) && (
+                        <option value={printerFilter}>
+                          {uiText("Printer {value1}", { value1: printerFilter })}
+                        </option>
+                      )}
                   </select>
                 </label>
                 <label>
                   {uiText("Group")}
-                  <select
+                  <FleetGroupSelect
                     className={inputClasses}
-                    aria-label={uiText("Group")}
-                    value={groupFilter}
-                    onChange={(event) => {
-                      setGroupFilter(event.target.value);
-                      setPrinterFilter("all");
-                    }}
-                  >
-                    <option value="all">{uiText("All groups")}</option>
-                    {groups.map((group) => (
-                      <option key={group} value={group}>
-                        {group}
-                      </option>
-                    ))}
-                  </select>
+                    printers={printers}
+                    group={groupFilter}
+                    onChange={setScope}
+                  />
                 </label>
                 {canReviewStock && (
                   <Button

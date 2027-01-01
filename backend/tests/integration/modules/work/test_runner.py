@@ -605,6 +605,21 @@ class TestExecutionContext:
             "first.stl",
         )
 
+    def test_held_progress_leaves_another_savepoint_open(
+        self, engine: InlineJobEngine, make_job, db_session: Session
+    ) -> None:
+        _overlay["jobs_progress_hold_seconds"] = 0.1
+        job = make_job(kind=MUTATING, state=JobState.RUNNING, attempts=1)
+        _context(job).update(processed=1)
+
+        with db_session.begin_nested():
+            db_session.get_one(Job, job.id).subject_key = "seen"
+            db_session.flush()
+            time.sleep(0.4)
+        db_session.commit()
+
+        assert _status(job.id).state is JobState.RUNNING
+
     def test_an_attempt_that_ended_inside_its_hold_is_not_written_again(
         self, engine: InlineJobEngine, make_job, writes: list[str]
     ) -> None:

@@ -6,6 +6,10 @@ OrcaSlicer 2.5 runs Python plugins that can add a tab and see every exported fil
 
 Orca knows a local plugin by the name of its file. A wheel with its version in the name would install beside the older one, with a second tab and without the connection. Every release therefore attaches `PrintStash.whl`. Orca keeps the settings when the file is replaced, but forgets the permissions, so the plugin asks for the server again when its tab is added.
 
+The Plugin Hub of Orca Cloud is the other way to install it. Orca offers an update there when the published version is higher than the installed one, so the release tag is the version of both and `pyproject.toml` holds none. A release that did not change the plugin is not published: updating makes Orca ask for its permissions again, for nothing. GitHub signs each publication, so no key is stored. The address of the plugin on Orca Cloud is the repository variable `ORCACLOUD_PUBLISH_URL`, and without it only the release file is made.
+
+A plugin from the Hub is named after its identifier there. Orca therefore treats it as another plugin than `PrintStash.whl`, with its own settings: whoever changes from one to the other connects again and removes the first.
+
 ## Keep a limited key
 
 The password makes one key that can read the library and add files. Orca stores plugin settings as plain text, so nothing stronger is stored: not the password, and not a browser session.

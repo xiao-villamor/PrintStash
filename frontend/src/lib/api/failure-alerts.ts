@@ -126,6 +126,19 @@ export function dismissFailureAlert(printer: number, alert: number) {
   });
 }
 
+export interface PrintPhoto {
+  id: number;
+  alert: {
+    raised_at: string;
+    state: "open" | "dismissed" | "ended";
+    closed_at: string | null;
+  } | null;
+}
+
+export function listPrintPhotos(printer: number, job: number, signal?: AbortSignal) {
+  return getJson<PrintPhoto[]>(`/api/v1/printers/${printer}/jobs/${job}/photos`, { signal });
+}
+
 export function failureAlertPhotoPath(printer: number, job: number, photo: number) {
   return `/api/v1/printers/${printer}/jobs/${job}/photos/${photo}`;
 }

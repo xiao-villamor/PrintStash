@@ -28,7 +28,7 @@ import {
 } from "@/lib/catalog-panels";
 import { formatMoney } from "@/lib/currency";
 import { formatNumber } from "@/lib/format";
-import { hoursText } from "@/lib/statistics-readings";
+import { hoursText, weightScale, weightText } from "@/lib/statistics-readings";
 import { isMessageKey, uiText, type MessageKey, type MessageValues } from "@/lib/locale";
 
 export function costDashboardText(key: `costDashboards.${string}`, values?: MessageValues) {
@@ -426,7 +426,7 @@ export function formatMeasure(measure: DashboardMeasure, value: number, currency
     case "print_hours":
       return hoursText(value, 1);
     case "filament_kg":
-      return `${formatNumber(value, { maximumFractionDigits: 2 })} kg`;
+      return weightText(value);
     case "print_cost":
       return currency
         ? formatMoney(value, currency)
@@ -434,6 +434,17 @@ export function formatMeasure(measure: DashboardMeasure, value: number, currency
     default:
       return formatNumber(value, { maximumFractionDigits: 0 });
   }
+}
+
+/** How a chart of `values` writes one of them, in the same unit throughout. */
+export function measureFormat(
+  measure: DashboardMeasure,
+  values: readonly (number | null | undefined)[],
+  currency: string | null,
+): (value: number) => string {
+  return measure === "filament_kg"
+    ? weightScale(values)
+    : (value) => formatMeasure(measure, value, currency);
 }
 
 /* --------------------------------------------------------------------------

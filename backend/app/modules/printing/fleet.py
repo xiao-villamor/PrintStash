@@ -34,6 +34,7 @@ from app.db.models import (
     MultipartBuildAttempt,
     OperatorGateState,
     PrintBatch,
+    PrintDispatchFailure,
     Printer,
     PrinterDispatchLease,
     PrinterHistorySync,
@@ -94,7 +95,7 @@ from app.modules.printing.printer_provider import (
     capabilities_for_provider,
     routing_capabilities,
 )
-from app.modules.printing.production_costing import finish_job_cost
+from app.modules.printing.production_costing import finish_job_cost, remember_last_seen
 from app.schemas.fleet import (
     BatchCreate,
     PrinterRoutingUpdate,
@@ -1213,6 +1214,7 @@ def operator_decision(
     now = utcnow()
     if action == "release":
         release_bed(job, by=current_user.id)
+        dispatch_leases.withdraw_earlier_holds(session, job)
     elif action == "hold":
         job.operator_gate_state = OperatorGateState.HELD
         printer.drain_mode = True
@@ -1315,6 +1317,10 @@ def _leave_feeds_behind(session: Session, job: PrintJob, actor_id: int) -> None:
         feed_assignments.set_hold(job, FeedHoldReason.REQUIRED)
     elif job.hold_reason in (FeedHoldReason.UNSUPPORTED, FeedHoldReason.STATE_UNKNOWN):
         feed_assignments.set_hold(job, None)
+
+
+def _assigned_printer(session: Session, job: PrintJob) -> Printer | None:
+    return None if job.printer_id is None else session.get(Printer, job.printer_id)
 
 
 def update_queue_job(
@@ -1461,9 +1467,7 @@ def update_queue_job(
             session.add(row)
     assert current_user.id is not None
     if payload.feed_assignment is not None:
-        printer = (
-            session.get(Printer, job.printer_id) if job.printer_id is not None else None
-        )
+        printer = _assigned_printer(session, job)
         try:
             feed_assignments.validate(
                 session,
@@ -1591,9 +1595,7 @@ def resolve_active_job(
         raise FleetError("queue_job_not_found")
     if job.state not in _RESOLVABLE_STATES:
         raise FleetError("queue_job_not_resolvable")
-    printer = (
-        session.get(Printer, job.printer_id) if job.printer_id is not None else None
-    )
+    printer = _assigned_printer(session, job)
     if printer is not None and printer.deleted_at is not None:
         printer = None
     if printer is not None and printer.status in _PRINTER_EXECUTING_STATES:
@@ -1616,7 +1618,8 @@ def resolve_active_job(
     job.error = "operator_marked_failed" if resolution == "failed" else None
     job.finished_at = now
     if reached_the_printer:
-        dispatch_leases.hold_bed(job, printer, part_left=True)
+        remember_last_seen(job)
+        dispatch_leases.hold_bed(session, job, printer, part_left=True)
     if bound_upload:
         dispatch_leases.release_unstarted(session, job)
     else:
@@ -1650,10 +1653,8 @@ def resolve_dispatch(
     if not dispatch_leases.settle_unknown(session, job, resolution, actor_id=user.id):
         raise FleetError("queue_job_not_resolvable")
     if resolution is DispatchResolution.PRINTED:
-        printer = (
-            session.get(Printer, job.printer_id) if job.printer_id is not None else None
-        )
-        dispatch_leases.hold_bed(job, printer, part_left=True)
+        printer = _assigned_printer(session, job)
+        dispatch_leases.hold_bed(session, job, printer, part_left=True)
         finish_job_cost(job)
         attempt = production_attempts.record(
             session, job, observed=True, end_observed=False
@@ -1728,7 +1729,15 @@ def retry_queue_job(
                     raise FleetError(exc.code) from exc
                 blocked = exc.code
         spool_reservations.stage_no_start(session, job)
-    production_attempts.retire_for_retry(session, job)
+    failure = PrintDispatchFailure(
+        job_id=job_id,
+        printer_id=job.printer_id,
+        printer_name=job.printer_name,
+        error=job.error,
+        failed_at=job.finished_at or job.updated_at,
+    )
+    if production_attempts.retire_for_retry(session, job) is None:
+        session.add(failure)
     job.printer_id = printer.id if printer else None
     job.printer_name = printer.name if printer else None
     job.blocked_reason = blocked

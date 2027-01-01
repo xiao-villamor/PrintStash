@@ -1515,6 +1515,8 @@ def create_manual_print_job(
         source="manual",
         started_at=payload.started_at,
         finished_at=payload.finished_at,
+        start_time_known=payload.started_at is not None,
+        finish_time_known=payload.finished_at is not None,
         error=payload.error,
     )
     session.add(job)
@@ -1573,6 +1575,7 @@ def create_manual_print_job(
         is_print=True,
         started_at=job.started_at,
         finished_at=job.finished_at,
+        elapsed_known=job.elapsed_known,
         created_at=job.created_at,
         **reproducibility_payload(
             job,

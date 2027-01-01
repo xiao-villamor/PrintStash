@@ -39,13 +39,15 @@ def _columns(row: File | PrintJob) -> dict:
 
 def _active_versions(session: Session, model_ids: Sequence[int]) -> dict[int, int]:
     """Each Model's active Design Version, creating v1 in bulk where absent."""
-    active = dict(
-        session.exec(
-            select(Model.id, Model.active_design_version_id).where(
-                col(Model.id).in_(model_ids)
-            )
-        ).all()
-    )
+    active: dict[int, int | None] = {}
+    for start in range(0, len(model_ids), _BATCH):
+        active.update(
+            session.exec(
+                select(Model.id, Model.active_design_version_id).where(
+                    col(Model.id).in_(model_ids[start : start + _BATCH])
+                )
+            ).all()
+        )
     missing = [model_id for model_id in model_ids if active.get(model_id) is None]
     for start in range(0, len(missing), _BATCH):
         chunk = missing[start : start + _BATCH]
@@ -158,6 +160,8 @@ def build_print_history_at_scale(
                 "created_at": finished_at - timedelta(hours=1),
                 "started_at": finished_at - timedelta(minutes=50),
                 "finished_at": finished_at,
+                "start_time_known": True,
+                "finish_time_known": True,
                 "actual_duration_s": 3000,
                 "filament_used_g": 24.0,
                 "filament_g_effective": 24.0,

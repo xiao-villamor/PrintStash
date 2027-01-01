@@ -108,7 +108,9 @@ describe("Queue again", () => {
     expect(await screen.findByText("Bracket · First print")).toBeVisible();
     expect(screen.getByText("Workshop")).toBeVisible();
     expect(screen.queryByText(/New recommendation/)).not.toBeInTheDocument();
-    expect(app.requestsWithMethod("POST")).toHaveLength(0);
+    expect(
+      app.requestsWithMethod("POST").filter(({ url }) => !url.endsWith("/fleet/compatibility")),
+    ).toEqual([]);
   });
 
   it("submits the saved Revision to the same printer after confirmation", async () => {
@@ -120,7 +122,8 @@ describe("Queue again", () => {
     await userEvent.click(save);
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    const [check, queue] = app.requestsWithMethod("POST");
+    const [shown, check, queue] = app.requestsWithMethod("POST");
+    expect(shown?.url).toMatch(/\/fleet\/compatibility$/);
     expect(check?.url).toMatch(/\/fleet\/compatibility$/);
     expect(queue?.url).toMatch(/\/fleet\/queue$/);
     expect(JSON.parse(queue?.body ?? "{}")).toEqual({
@@ -275,7 +278,9 @@ describe("Queue again", () => {
 
   it("retires the confirmation when its session ends", async () => {
     const pending = Promise.withResolvers<Response>();
-    const app = setup(completed, { "POST /api/v1/fleet/compatibility": () => pending.promise });
+    const app = setup(completed, {
+      "POST /api/v1/fleet/compatibility": async () => (await pending.promise).clone(),
+    });
     await waitFor(() => expect(screen.getByRole("button", { name: "Queue again" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Queue again" }));
     const save = await screen.findByRole("button", { name: "Add to queue" });
@@ -284,7 +289,9 @@ describe("Queue again", () => {
     await act(async () => clearLogin());
     await act(async () => pending.resolve(json(compatibility)));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(app.requestsWithMethod("POST")).toHaveLength(1);
+    expect(
+      app.requestsWithMethod("POST").filter(({ url }) => !url.endsWith("/fleet/compatibility")),
+    ).toEqual([]);
   });
 });
 

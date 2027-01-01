@@ -88,6 +88,7 @@ from app.modules.printing import (
     printer_registration,
     production_attempts,
     production_costing,
+    queue_context,
     remote_start,
     start_options,
 )
@@ -962,11 +963,12 @@ async def _printer_control(
         for job in active_jobs:
             PRINT_JOB.enter(job, PrintJobState.CANCELLED)
             job.finished_at = now
+            job.finish_time_known = True
             job.updated_at = now
             production_costing.finish_job_cost(job)
             production_attempts.record(session, job, observed=True, end_observed=True)
             dispatch_leases.hold_bed(
-                job, session.get(Printer, printer_id), part_left=True
+                session, job, session.get(Printer, printer_id), part_left=True
             )
             session.add(job)
             assert job.id is not None
@@ -1367,26 +1369,21 @@ def list_jobs(
     role = printer_rbac.require_printer_role(
         session, current_user, printer_id, PrinterRole.VIEW
     )
-    stmt = select(PrintJob).where(
-        PrintJob.printer_id == printer_id,
-        live(PrintJob),
+    rows = job_outcomes.page_for_printer(
+        session, printer_id, job_id=job_id, offset=offset, limit=limit
     )
-    if job_id is not None:
-        stmt = stmt.where(PrintJob.id == job_id)
-    rows = session.exec(
-        stmt.order_by(col(PrintJob.created_at).desc(), col(PrintJob.id))
-        .offset(offset)
-        .limit(limit)
-    ).all()
     files = job_names.job_files(session, current_user, rows)
     assignments = feed_assignments.selections_for_jobs(
         session, {stored_id(job) for job in rows if job.plate_index is not None}
     )
     outcomes = job_outcomes.for_printer(session, current_user, role, printer_id, rows)
+    contexts = queue_context.for_jobs(session, current_user, rows)
     return [
         PrintJobRead(
             **outcomes[stored_id(j)],
+            **contexts[stored_id(j)],
             **job_names.shown_names(j, file),
+            elapsed_known=j.elapsed_known,
             feed_assignment=[
                 FeedAssignmentRead(**row.model_dump())
                 for row in assignments.get(stored_id(j), [])

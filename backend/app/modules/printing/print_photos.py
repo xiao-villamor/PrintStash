@@ -14,6 +14,7 @@ from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import (
+    PrintFailureAlert,
     PrintJob,
     PrintPhoto,
     PrintPhotoKind,
@@ -157,6 +158,18 @@ def list_photos(
             .limit(limit)
         )
     )
+
+
+def photo_alerts(
+    session: Session, photo_ids: Collection[int]
+) -> dict[int, PrintFailureAlert]:
+    """The failure alert behind each photo. The caller already checked camera access."""
+    if not photo_ids:
+        return {}
+    alerts = session.exec(
+        select(PrintFailureAlert).where(col(PrintFailureAlert.photo_id).in_(photo_ids))
+    )
+    return {alert.photo_id: alert for alert in alerts if alert.photo_id is not None}
 
 
 def get_photo(

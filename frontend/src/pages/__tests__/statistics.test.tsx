@@ -337,6 +337,13 @@ describe("StatisticsPage", () => {
       expect(await screen.findByText("Filament used")).toBeInTheDocument();
     });
 
+    it("reports a small filament use in fractions of a gram", async () => {
+      renderStatistics({ stats: statistics({ total_filament_g: 0.72, avg_filament_g: 0.36 }) });
+
+      expect((await screen.findByText("Filament used")).parentElement).toHaveTextContent("0.72 g");
+      expect(screen.getByText("Avg / print").parentElement).toHaveTextContent("0.36 g");
+    });
+
     it("lists the collections printed from most", async () => {
       renderStatistics();
 

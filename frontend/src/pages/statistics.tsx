@@ -62,7 +62,7 @@ import { usePrintStatistics, useVaultConfig } from "@/lib/queries";
 import { clearReportWindow, enterReport, leaveReport } from "@/lib/report-period";
 import { readStatsRange, writeStatsRange, type StatsRange } from "@/lib/stats-range";
 import { formatDuration } from "@/lib/format";
-import { printTimeText, withoutModelText } from "@/lib/statistics-readings";
+import { printTimeText, weightText, withoutModelText } from "@/lib/statistics-readings";
 import { formatMoney } from "@/lib/currency";
 import { useI18n } from "@/lib/i18n";
 import { translateUiText } from "@/lib/locale";
@@ -162,9 +162,7 @@ function ChartTooltip({
 
 function formatFilament(grams: number | null | undefined): string {
   if (grams == null) return "—";
-  if (grams >= 1000)
-    return `${formatNumber(grams / 1000, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg`;
-  return `${Math.round(grams)} g`;
+  return weightText(grams / 1000);
 }
 
 function Segmented<T extends string>({

@@ -3,20 +3,20 @@ import type { UploadMode } from "@/components/upload-modal";
 import {
   entriesFromDataTransfer,
   isArchiveFile,
+  isBulkFile,
   isGcodeFile,
-  isSourceFile,
   walkEntries,
   type BulkItem,
 } from "@/lib/bulk-upload";
 import type { LibraryUpload } from "./use-library-upload";
 
 function classifyDrop(files: File[]): { files: File[]; mode: UploadMode } | null {
-  const meshes = files.filter((file) => isSourceFile(file.name) && !isGcodeFile(file.name));
-  const gcodes = files.filter((file) => isGcodeFile(file.name));
+  const models = files.filter((file) => isBulkFile(file.name));
+  const gcodes = models.filter((file) => isGcodeFile(file.name));
+  const sources = models.filter((file) => !isGcodeFile(file.name));
   const zips = files.filter((file) => isArchiveFile(file.name));
-  if (meshes.length >= 2) return { mode: "bulk", files: meshes };
-  if (meshes.length === 1) return { mode: "files", files: [...meshes, ...gcodes.slice(0, 1)] };
-  if (gcodes.length > 0) return { mode: "files", files: [gcodes[0]] };
+  if (sources.length > 1 || gcodes.length > 1) return { mode: "bulk", files: models };
+  if (models.length > 0) return { mode: "files", files: [...sources, ...gcodes] };
   if (zips.length > 0) return { mode: "zip", files: [zips[0]] };
   return null;
 }

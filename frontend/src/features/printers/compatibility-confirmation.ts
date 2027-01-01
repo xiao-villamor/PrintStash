@@ -39,6 +39,16 @@ export function otherMachine(report: Pick<CompatibilityRead, "sliced_for" | "pri
   return differs ? (report.sliced_for ?? null) : null;
 }
 
+/** What a print that does not fit its printer is told before anything is asked. */
+export function mismatchText(report: CompatibilityRead): string {
+  const machine = otherMachine(report);
+  return machine
+    ? uiText("mismatch.machineRefused", { machine })
+    : uiText(
+        "The selected G-code material or nozzle does not match the printer’s known loaded state. Continuing records an audited override. Color differences alone do not block printing.",
+      );
+}
+
 /** What a person is asked before a print that does not fit its printer. */
 export function mismatchReviewCopy(mismatches: readonly ReviewedMismatch[]) {
   const machine = otherMachine({

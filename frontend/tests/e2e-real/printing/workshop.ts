@@ -37,7 +37,10 @@ export async function read<T>(page: Page, path: string): Promise<T> {
 export async function openWorkshop(
   site: Site,
   printer: string[],
-  settings: Pick<Partial<PrinterRead>, "operator_release_required" | "provider_variant"> = {},
+  settings: Pick<
+    Partial<PrinterRead>,
+    "group" | "operator_release_required" | "provider_variant"
+  > = {},
 ): Promise<Workshop> {
   const installation = await site.install("workshop", OPERATOR, {
     printer: [
