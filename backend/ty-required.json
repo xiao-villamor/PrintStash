@@ -74,6 +74,7 @@
     "app/api/v1/similarity.py",
     "app/api/v1/slicer_profiles.py",
     "app/api/v1/snapshots.py",
+    "app/api/v1/spool_compat.py",
     "app/api/v1/spool_inventory.py",
     "app/api/v1/spool_reservations.py",
     "app/api/v1/spoolman.py",
