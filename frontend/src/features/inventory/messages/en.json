@@ -59,5 +59,18 @@
   "scan": "Scan from a device that can reach {host}. Administrator sign-in is required.",
   "allRolls": "All spools",
   "unknownLabel": "This label does not match a local spool.",
-  "exportCsv": "Export CSV"
+  "exportCsv": "Export CSV",
+  "details": "Filament and purchase details",
+  "diameter": "Diameter (mm)",
+  "density": "Density (g/cm³)",
+  "price": "Purchase price",
+  "purchased": "Purchased on",
+  "opened": "Opened on",
+  "lot": "Lot number",
+  "notes": "Notes",
+  "addField": "Add custom field",
+  "field": "Field name",
+  "value": "Value",
+  "repeated": "Use a different field name.",
+  "remove": "Remove field"
 }

@@ -59,5 +59,18 @@
   "scan": "{host} に接続できる端末でスキャンしてください。管理者ログインが必要です。",
   "allRolls": "すべてのスプール",
   "unknownLabel": "このラベルに一致するローカルスプールはありません。",
-  "exportCsv": "CSV をエクスポート"
+  "exportCsv": "CSV をエクスポート",
+  "details": "フィラメントと購入の詳細",
+  "diameter": "直径 (mm)",
+  "density": "密度 (g/cm³)",
+  "price": "購入価格",
+  "purchased": "購入日",
+  "opened": "開封日",
+  "lot": "ロット番号",
+  "notes": "メモ",
+  "addField": "カスタム項目を追加",
+  "field": "項目名",
+  "value": "値",
+  "repeated": "別の項目名を入力してください。",
+  "remove": "項目を削除"
 }

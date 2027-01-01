@@ -31,6 +31,8 @@ export interface CatalogSpool {
   color_hex: string | null;
   location: string | null;
   remaining: number | null;
+  keywords?: string;
+  meters?: number | null;
   fill: number | null;
 }
 
@@ -108,6 +110,15 @@ function SpoolRow({ spool, children }: { spool: CatalogSpool; children: ReactNod
       </Fact>
       <Fact label={t("materials.remaining")} className="@min-[56rem]/page:text-end">
         <span className="block tabular-nums">{spoolWeight(spool.remaining)}</span>
+        {spool.meters != null && (
+          <span className="block text-xs tabular-nums text-muted-foreground">
+            {new Intl.NumberFormat(locale, {
+              style: "unit",
+              unit: "meter",
+              maximumFractionDigits: 2,
+            }).format(spool.meters)}
+          </span>
+        )}
         {spool.fill !== null && (
           <span className="@min-[56rem]/page:ms-auto mt-1.5 flex max-w-36 items-center gap-2">
             <SpoolFillMeter percent={spool.fill} className="min-w-0 flex-1" />
@@ -223,7 +234,9 @@ export function SpoolCatalog<T extends { id: number }>({
   const index = useMemo(
     () =>
       buildSpoolSearchIndex(
-        rows.map(({ facts }) => facts),
+        rows.map(({ facts }) =>
+          facts.keywords ? { ...facts, name: [facts.name, facts.keywords].join(" ") } : facts,
+        ),
         locale,
       ),
     [locale, rows],

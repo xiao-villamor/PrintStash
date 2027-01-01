@@ -336,6 +336,9 @@ async def list_spools(
                 vendor_name=roll.vendor,
                 material=roll.material,
                 color_hex=roll.color_hex,
+                cost_per_kg=roll.specifications.price * 1000 / roll.initial_g
+                if roll.specifications and roll.specifications.price is not None
+                else None,
                 remaining_weight=roll.remaining_g,
                 used_weight=max(0, round(roll.initial_g - roll.remaining_g, 3)),
                 location=roll.location,

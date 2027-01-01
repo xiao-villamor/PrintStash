@@ -59,5 +59,18 @@
   "scan": "Scannez depuis un appareil ayant accès à {host}. Connexion administrateur requise.",
   "allRolls": "Toutes les bobines",
   "unknownLabel": "Cette étiquette ne correspond à aucune bobine locale.",
-  "exportCsv": "Exporter en CSV"
+  "exportCsv": "Exporter en CSV",
+  "details": "Filament et achat",
+  "diameter": "Diamètre (mm)",
+  "density": "Densité (g/cm³)",
+  "price": "Prix d’achat",
+  "purchased": "Date d’achat",
+  "opened": "Date d’ouverture",
+  "lot": "Numéro de lot",
+  "notes": "Notes",
+  "addField": "Ajouter un champ personnalisé",
+  "field": "Nom du champ",
+  "value": "Valeur",
+  "repeated": "Utilisez un autre nom de champ.",
+  "remove": "Supprimer le champ"
 }

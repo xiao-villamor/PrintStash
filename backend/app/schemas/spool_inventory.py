@@ -1,7 +1,9 @@
 """Wire contract of the filament inventory PrintStash keeps itself."""
 
+from datetime import date
 from decimal import Decimal
 from enum import StrEnum
+from math import pi
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
@@ -10,6 +12,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
@@ -45,6 +48,35 @@ class InventorySource(StrEnum):
     SPOOLMAN = "spoolman"
 
 
+class SpoolSpecifications(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    diameter_mm: float | None = Field(default=None, ge=0.1, le=10, allow_inf_nan=False)
+    density_g_cm3: float | None = Field(
+        default=None, ge=0.01, le=30, allow_inf_nan=False
+    )
+    price: float | None = Field(default=None, ge=0, le=1_000_000, allow_inf_nan=False)
+    purchased_on: date | None = None
+    opened_on: date | None = None
+    lot: Label | None = None
+    notes: str | None = Field(default=None, max_length=4000)
+    extra: dict[Label, Label] = Field(default_factory=dict, max_length=32)
+
+    @field_validator("extra", mode="before")
+    @classmethod
+    def unique_names(cls, value: object) -> object:
+        if isinstance(value, dict):
+            names = [name.strip() for name in value if isinstance(name, str)]
+            if len(names) != len(set(names)):
+                raise ValueError("Custom field names must be distinct")
+        return value
+
+    def length_m(self, grams: float) -> float | None:
+        if self.density_g_cm3 is None or self.diameter_mm is None:
+            return None
+        return round(grams / (self.density_g_cm3 * pi * (self.diameter_mm / 2) ** 2), 3)
+
+
 class LocalSpoolRead(BaseModel):
     label_ref: str
     id: int
@@ -53,6 +85,8 @@ class LocalSpoolRead(BaseModel):
     material: str
     color_hex: str | None
     vendor: str | None
+    remaining_m: float | None
+    specifications: SpoolSpecifications | None = None
     location: str | None
     tare_g: float | None
     initial_g: float
@@ -94,6 +128,7 @@ class SpoolCreate(BaseModel):
     material: Material
     color_hex: ColorHex | None = None
     vendor: Label | None = None
+    specifications: SpoolSpecifications | None = None
     location: Label | None = None
     tare_g: Grams | None = None
     initial_g: StartingGrams
@@ -116,6 +151,7 @@ class SpoolUpdate(BaseModel):
     material: Material | None = None
     color_hex: ColorHex | None = None
     vendor: Label | None = None
+    specifications: SpoolSpecifications | None = None
     location: Label | None = None
     tare_g: Grams | None = None
     archived: bool | None = None

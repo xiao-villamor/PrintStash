@@ -514,6 +514,14 @@ inventory even when you disable it.
 4. Use **History** to check how the balance changed. To correct a mistake,
    record a new measurement or adjustment with a reason.
 
+Expand **Filament and purchase details** to record diameter, density, price,
+purchase and opening dates, a lot number, notes or custom fields. Search for
+a lot number or custom value to find its rolls. Enter both diameter and density
+to see remaining meters alongside grams. Use the purchase price of the whole
+roll in your installation’s currency. A completed print using that roll costs
+the fraction of the price corresponding to the grams used. For example, 50 g
+from a 1 kg roll bought for €20 costs €1.
+
 ### Record a print against a roll
 
 On the model page, choose **Record result** for a print missing from history.

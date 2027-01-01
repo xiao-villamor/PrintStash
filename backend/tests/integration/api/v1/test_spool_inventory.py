@@ -79,6 +79,8 @@ class TestReadInventory:
                 {
                     "id": spool.id,
                     "label_ref": response.json()["spools"][0]["label_ref"],
+                    "specifications": None,
+                    "remaining_m": None,
                     "revision": 1,
                     "name": "Ocean",
                     "material": "PLA",
@@ -191,6 +193,8 @@ class TestCreateSpool:
         assert created == described | {
             "id": created["id"],
             "label_ref": created["label_ref"],
+            "specifications": None,
+            "remaining_m": None,
             "revision": 1,
             "archived": False,
         }
@@ -330,6 +334,8 @@ class TestUpdateSpool:
                 "id": spool.id,
                 "revision": 2,
                 "label_ref": response.json()["label_ref"],
+                "specifications": None,
+                "remaining_m": None,
                 "initial_g": 1000,
                 "remaining_g": 1000,
                 "archived": False,
@@ -737,3 +743,54 @@ class TestSpoolmanBesideLocalRolls:
         )
 
         assert response.status_code == 200, response.text
+
+
+class TestSpoolSpecifications:
+    def test_derives_length_from_the_saved_physical_properties(
+        self, client: TestClient, auth_headers
+    ):
+        specs = {
+            "diameter_mm": 2,
+            "density_g_cm3": 1.25,
+            "price": 24,
+            "lot": "F-12",
+            "purchased_on": "2026-04-20",
+            "extra": {"Finish": "Satin"},
+        }
+        response = client.post(
+            SPOOLS, headers=auth_headers, json={**DRAFT, "specifications": specs}
+        )
+        assert response.status_code == 201, response.text
+        spool = response.json()
+        assert spool["remaining_m"] == 254.648
+        saved = client.get(INVENTORY, headers=auth_headers).json()["spools"][0]
+        assert {key: saved["specifications"][key] for key in specs} == specs
+        unchanged = client.patch(
+            f"{SPOOLS}/{spool['id']}",
+            headers=auth_headers,
+            json={"revision": 1, "specifications": specs},
+        )
+        assert unchanged.json()["revision"] == 1
+        updated = client.patch(
+            f"{SPOOLS}/{spool['id']}",
+            headers=auth_headers,
+            json={"revision": 1, "specifications": None},
+        )
+        assert updated.json()["remaining_m"] is None
+
+    @pytest.mark.parametrize(
+        "specs",
+        [
+            {"density_g_cm3": 0},
+            {"price": -1},
+            {"diameter_mm": 0},
+            {"extra": {"": "invalid"}},
+            {"extra": {"Finish": "Satin", " Finish ": "Matte"}},
+            {"opened_on": "yesterday"},
+        ],
+    )
+    def test_refuses_invalid_properties(self, client: TestClient, auth_headers, specs):
+        response = client.post(
+            SPOOLS, headers=auth_headers, json={**DRAFT, "specifications": specs}
+        )
+        assert response.status_code == 422

@@ -1,7 +1,19 @@
 /** `unconfigured` becomes `local` with the first spool. */
 export type InventorySource = "local" | "unconfigured" | "spoolman";
 
+export interface SpoolSpecifications {
+  diameter_mm: number | null;
+  density_g_cm3: number | null;
+  price: number | null;
+  purchased_on: string | null;
+  opened_on: string | null;
+  lot: string | null;
+  notes: string | null;
+  extra: Record<string, string>;
+}
+
 export interface SpoolDetails {
+  specifications?: SpoolSpecifications | null;
   name: string;
   material: string;
   color_hex: string | null;
@@ -16,6 +28,7 @@ export interface SpoolOpening extends SpoolDetails {
 }
 
 export interface Spool extends SpoolOpening {
+  remaining_m: number | null;
   label_ref: string;
   id: number;
   revision: number;

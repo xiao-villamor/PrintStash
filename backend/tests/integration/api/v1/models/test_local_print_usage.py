@@ -23,7 +23,7 @@ def usage(
     model = build_model(db_session)
     file = build_file(db_session, model, file_type=FileType.GCODE)
     printer = build_printer(db_session)
-    spool = make_local_spool("Copper", remaining_g=100)
+    spool = make_local_spool("Copper", remaining_g=100, specifications={"price": 20})
     roll = client.get("/api/v1/inventory", headers=auth_headers).json()["spools"][0]
     return f"/api/v1/models/{model.id}/print-jobs", {
         "file_id": file.id,
@@ -50,6 +50,7 @@ class TestLocalPrintUsage:
         assert client.post(path, headers=auth_headers, json=payload).status_code == 409
         job = db_session.exec(select(PrintJob)).one()
         assert job.filament_used_g == 12.345
+        assert job.cost == (0.2469 if state == "completed" else None)
         history = client.get(
             f"/api/v1/inventory/spools/{job.spool_id}/history", headers=auth_headers
         ).json()

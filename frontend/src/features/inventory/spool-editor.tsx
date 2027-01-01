@@ -8,6 +8,8 @@ import { requestKey } from "@/lib/request-key";
 import { toast } from "@/lib/toast";
 import type { Spool, SpoolDetails } from "@/types/inventory";
 
+import { SpecificationFields } from "./specification-fields";
+import { draftSpecifications, serializeSpecifications } from "./specifications";
 import { readWeight } from "./balance";
 import { SpoolForm, TextField, WeightField } from "./spool-form";
 import { useInventoryText } from "./text";
@@ -19,6 +21,7 @@ interface DetailsDraft {
   color: string | null;
   vendor: string;
   location: string;
+  specs?: ReturnType<typeof draftSpecifications>;
   tare: string;
 }
 
@@ -31,8 +34,9 @@ const EMPTY: DetailsDraft = {
   tare: "",
 };
 
-function draftOf(spool: Spool): DetailsDraft {
+function draftOf(spool: Spool, duplicate = false): DetailsDraft {
   return {
+    specs: spool.specifications ? draftSpecifications(spool.specifications, duplicate) : undefined,
     name: spool.name,
     material: spool.material,
     color: spool.color_hex,
@@ -50,6 +54,7 @@ function grams(value: string): number {
 
 function detailsOf(draft: DetailsDraft): SpoolDetails {
   return {
+    specifications: draft.specs ? serializeSpecifications(draft.specs) : undefined,
     name: draft.name.trim(),
     material: draft.material.trim(),
     color_hex: draft.color,
@@ -152,6 +157,7 @@ function DetailsFields({
           onChange={(tare) => onChange({ tare })}
         />
       </div>
+      <SpecificationFields draft={draft.specs} onChange={(specs) => onChange({ specs })} />
     </div>
   );
 }
@@ -166,7 +172,7 @@ export function AddSpoolDialog({
   template?: Spool;
 }) {
   const text = useInventoryText();
-  const [draft, setDraft] = useState(() => (template ? draftOf(template) : EMPTY));
+  const [draft, setDraft] = useState(() => (template ? draftOf(template, true) : EMPTY));
   const [initial, setInitial] = useState(template ? String(template.initial_g) : "");
   const [remaining, setRemaining] = useState<string | null>(null);
   const [operationId] = useState(requestKey);

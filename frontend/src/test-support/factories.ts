@@ -176,6 +176,8 @@ export function aLocalSpool(
   override: Partial<import("@/types/inventory").Spool> = {},
 ): import("@/types/inventory").Spool {
   return {
+    remaining_m: null,
+    specifications: null,
     label_ref: "a17d02d312984fc9ab229d61d47a091c",
     id: 7,
     revision: 1,

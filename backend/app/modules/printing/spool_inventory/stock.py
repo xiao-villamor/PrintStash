@@ -33,6 +33,7 @@ from app.schemas.spool_inventory import (
     LocalSpoolRead,
     SpoolCreate,
     SpoolMovementRead,
+    SpoolSpecifications,
     SpoolUpdate,
     SpoolWeigh,
 )
@@ -55,7 +56,14 @@ def _grams(milligrams: int) -> float:
 
 def _read(spool: LocalSpool) -> LocalSpoolRead:
     identity = f"local-spool:{stored_id(spool)}:{ensure_utc(spool.created_at).isoformat(timespec='microseconds')}"
+    specs = (
+        SpoolSpecifications.model_validate(spool.specifications)
+        if spool.specifications is not None
+        else None
+    )
     return LocalSpoolRead(
+        specifications=specs,
+        remaining_m=specs.length_m(_grams(spool.remaining_mg)) if specs else None,
         label_ref=sha256(identity.encode()).hexdigest()[:32],
         id=stored_id(spool),
         revision=spool.revision,
@@ -123,7 +131,14 @@ def _command(session: Session, actor: User) -> Generator[SystemConfig]:
 
 
 def _digest(target: str, payload: SpoolCreate | SpoolWeigh) -> str:
-    return sha256(f"{target}:{payload.model_dump_json()}".encode()).hexdigest()
+    excluded = (
+        {"specifications"}
+        if isinstance(payload, SpoolCreate) and payload.specifications is None
+        else set()
+    )
+    return sha256(
+        f"{target}:{payload.model_dump_json(exclude=excluded)}".encode()
+    ).hexdigest()
 
 
 def _earlier_result(
@@ -171,6 +186,9 @@ def _open(
         color_hex=payload.color_hex,
         vendor=payload.vendor,
         location=payload.location,
+        specifications=payload.specifications.model_dump(mode="json")
+        if payload.specifications
+        else None,
         tare_mg=_tare_milligrams(payload.tare_g),
         initial_mg=_milligrams(payload.initial_g),
         remaining_mg=remaining_mg,
@@ -196,7 +214,11 @@ def update(
     session: Session, actor: User, spool_id: int, payload: SpoolUpdate
 ) -> LocalSpoolRead:
     """Edit what describes a roll. An edit that changes nothing keeps its revision."""
-    changes = payload.model_dump(exclude_unset=True, exclude={"revision", "tare_g"})
+    changes = payload.model_dump(
+        mode="json", exclude_unset=True, exclude={"revision", "tare_g"}
+    )
+    if payload.specifications is not None:
+        changes["specifications"] = payload.specifications.model_dump(mode="json")
     if "tare_g" in payload.model_fields_set:
         changes["tare_mg"] = _tare_milligrams(payload.tare_g)
     with _command(session, actor):

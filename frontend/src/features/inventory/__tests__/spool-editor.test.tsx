@@ -39,6 +39,29 @@ async function fillRequired(dialog: Dialog) {
 }
 
 describe("AddSpoolDialog", () => {
+  it("keeps the original opening date off a duplicate", async () => {
+    const specs = {
+      price: 0,
+      diameter_mm: 2,
+      density_g_cm3: 1.25,
+      opened_on: "2025-01-21",
+      purchased_on: null,
+      lot: "B12",
+      notes: null,
+      extra: { Finish: "Satin" },
+    };
+    const app = renderInventory([aLocalSpool({ specifications: specs })]);
+    app.accept(CREATE, aLocalSpool({ id: 9, name: "New PLA" }));
+    await openFromMenu("Ocean PLA", "Duplicate");
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.click(dialog.getByText("Filament and purchase details"));
+    expect(dialog.getByDisplayValue("Satin")).toBeVisible();
+    await save(dialog);
+    await spoolRow(/New PLA/);
+    expect(app.sent("POST")[0].body).toMatchObject({
+      specifications: { ...specs, opened_on: null },
+    });
+  });
   it("starts a duplicate at full weight with its own opening balance", async () => {
     const app = renderInventory([aLocalSpool({ remaining_g: 50 })]);
     app.accept(CREATE, aLocalSpool({ id: 9, name: "New PLA" }));

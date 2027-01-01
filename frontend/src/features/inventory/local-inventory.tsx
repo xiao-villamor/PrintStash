@@ -57,6 +57,16 @@ function catalogSpool(spool: Spool): CatalogSpool {
     color_hex: spool.color_hex,
     location: spool.location,
     remaining: spool.remaining_g,
+    meters: spool.remaining_m,
+    keywords: spool.specifications
+      ? [
+          spool.specifications.lot,
+          spool.specifications.notes,
+          ...Object.entries(spool.specifications.extra).flat(),
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : undefined,
     fill: fillOf(spool),
   };
 }

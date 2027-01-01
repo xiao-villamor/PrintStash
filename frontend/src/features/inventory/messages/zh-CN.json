@@ -59,5 +59,18 @@
   "scan": "请用能访问 {host} 的设备扫描，需要管理员登录。",
   "allRolls": "全部料卷",
   "unknownLabel": "此标签未匹配到本地料卷。",
-  "exportCsv": "导出 CSV"
+  "exportCsv": "导出 CSV",
+  "details": "耗材和购买详情",
+  "diameter": "直径 (mm)",
+  "density": "密度 (g/cm³)",
+  "price": "购买价格",
+  "purchased": "购买日期",
+  "opened": "开封日期",
+  "lot": "批号",
+  "notes": "备注",
+  "addField": "添加自定义字段",
+  "field": "字段名称",
+  "value": "值",
+  "repeated": "请使用其他字段名称。",
+  "remove": "删除字段"
 }

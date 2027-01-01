@@ -25,6 +25,14 @@ test.describe("Local inventory", () => {
       await dialog.getByLabel("Starting weight (g)").fill("1000");
       await dialog.getByLabel("Remaining weight (g)").fill("1000");
       await dialog.getByLabel("Tare (g)").fill("200");
+      await dialog.getByText("Filament and purchase details").click();
+      await dialog.getByLabel("Diameter (mm)").fill("2");
+      await dialog.getByLabel("Density (g/cm³)").fill("1.25");
+      await dialog.getByLabel("Purchase price").fill("20");
+      await dialog.getByLabel("Lot number").fill("OC-42");
+      await dialog.getByRole("button", { name: "Add custom field" }).click();
+      await dialog.getByLabel("Field name").fill("Finish");
+      await dialog.getByLabel("Value").fill("Silk");
       await save.click();
       await expect(roll).toBeVisible();
     });
@@ -39,6 +47,7 @@ test.describe("Local inventory", () => {
       await page.reload();
       await expect(roll).toBeVisible();
       await expect(roll.getByText(/625\s*g/)).toBeVisible();
+      await expect(roll).toContainText(/159.16\s*m/);
       await page.getByRole("button", { name: "History" }).click();
       await expect(dialog).toContainText("After the enclosure print");
       await expect(dialog).toContainText(/375\s*g/);
@@ -55,6 +64,8 @@ test.describe("Local inventory", () => {
       const download = page.waitForEvent("download");
       await page.getByRole("button", { name: "Export CSV" }).click();
       const csv = await readFile(await (await download).path(), "utf8");
+      expect(csv).toContain("OC-42");
+      expect(csv).toContain("Silk");
       expect(csv).toContain("Second PLA");
       expect(csv).toContain("Ocean PLA");
       await more.click();

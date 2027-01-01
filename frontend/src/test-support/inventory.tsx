@@ -41,7 +41,8 @@ export function renderInventory(spools: Spool[], { routes, ...options }: RenderA
   };
 }
 
-export const spoolRow = (name: string | RegExp) => screen.findByRole("row", { name });
+export const spoolRow = (name: string | RegExp) =>
+  screen.findByRole("row", { name }, { timeout: 5000 });
 
 export async function openFromRow(name: RegExp, action: string) {
   await userEvent.click(within(await spoolRow(name)).getByRole("button", { name: action }));

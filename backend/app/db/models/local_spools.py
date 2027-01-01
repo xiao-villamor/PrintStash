@@ -3,7 +3,7 @@
 from enum import StrEnum
 
 from pydantic import NaiveDatetime
-from sqlalchemy import BigInteger, CheckConstraint, Column, Index, text
+from sqlalchemy import JSON, BigInteger, CheckConstraint, Column, Index, text
 from sqlmodel import Field
 
 from app.core.time import utcnow
@@ -38,6 +38,9 @@ class LocalSpool(SQLModel, table=True):
     color_hex: str | None = Field(default=None, max_length=6)
     vendor: str | None = Field(default=None, max_length=200)
     location: str | None = Field(default=None, max_length=200)
+    specifications: dict | None = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
     tare_mg: int | None = Field(default=None, sa_type=BigInteger)
     initial_mg: int = Field(sa_type=BigInteger)
     remaining_mg: int = Field(sa_type=BigInteger)

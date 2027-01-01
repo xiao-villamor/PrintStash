@@ -10,7 +10,9 @@
   used to deduct them from a roll. Adding the first roll selects
   [local inventory](docs/provider-support.md#track-spools-locally). Select local rolls for printer
   feeds and queue reservations. Completed single-roll jobs deduct measured
-  usage when the printer supplies a matching final reading.
+  usage when the printer supplies a matching final reading. Record purchase
+  prices, dates, lots and custom fields. Diameter and density determine
+  how many meters remain.
 
 ## 0.19.0
 

@@ -59,5 +59,18 @@
   "scan": "Zum Scannen muss das Gerät {host} erreichen. Anmeldung als Administrator erforderlich.",
   "allRolls": "Alle Spulen",
   "unknownLabel": "Dieses Etikett passt zu keiner lokalen Spule.",
-  "exportCsv": "CSV exportieren"
+  "exportCsv": "CSV exportieren",
+  "details": "Filament und Kauf",
+  "diameter": "Durchmesser (mm)",
+  "density": "Dichte (g/cm³)",
+  "price": "Kaufpreis",
+  "purchased": "Kaufdatum",
+  "opened": "Geöffnet am",
+  "lot": "Chargennummer",
+  "notes": "Notizen",
+  "addField": "Eigenes Feld hinzufügen",
+  "field": "Feldname",
+  "value": "Wert",
+  "repeated": "Anderen Feldnamen wählen.",
+  "remove": "Feld entfernen"
 }

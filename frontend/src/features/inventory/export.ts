@@ -1,4 +1,4 @@
-import type { Spool } from "@/types/inventory";
+import type { Spool, SpoolSpecifications } from "@/types/inventory";
 
 const columns = [
   "id",
@@ -12,10 +12,20 @@ const columns = [
   "remaining_g",
   "tare_g",
   "archived",
-] as const satisfies readonly (keyof Spool)[];
+  "remaining_m",
+  "diameter_mm",
+  "density_g_cm3",
+  "price",
+  "purchased_on",
+  "opened_on",
+  "lot",
+  "notes",
+  "extra",
+] as const satisfies readonly (keyof (Spool & SpoolSpecifications))[];
 
 function cell(spool: Spool, key: (typeof columns)[number]) {
-  const value = String(spool[key] ?? "");
+  const row = { ...spool, ...spool.specifications };
+  const value = key === "extra" && row.extra ? JSON.stringify(row.extra) : String(row[key] ?? "");
   if (key === "id" || key === "archived" || key.endsWith("_g")) return value;
   const safe = /^\s*[=+@-]/u.test(value) ? "'" + value : value;
   return '"' + safe.replaceAll('"', '""') + '"';

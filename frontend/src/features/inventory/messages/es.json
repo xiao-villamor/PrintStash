@@ -59,5 +59,18 @@
   "scan": "Escanea desde un dispositivo con acceso a {host}. Inicia sesión como administrador.",
   "allRolls": "Todas las bobinas",
   "unknownLabel": "Esta etiqueta no corresponde a ninguna bobina local.",
-  "exportCsv": "Exportar CSV"
+  "exportCsv": "Exportar CSV",
+  "details": "Detalles del filamento y de la compra",
+  "diameter": "Diámetro (mm)",
+  "density": "Densidad (g/cm³)",
+  "price": "Precio de compra",
+  "purchased": "Fecha de compra",
+  "opened": "Fecha de apertura",
+  "lot": "Número de lote",
+  "notes": "Notas",
+  "addField": "Añadir campo personalizado",
+  "field": "Nombre del campo",
+  "value": "Valor",
+  "repeated": "Usa otro nombre de campo.",
+  "remove": "Eliminar campo"
 }

@@ -1,0 +1,31 @@
+import type { SpoolSpecifications } from "@/types/inventory";
+
+export function draftSpecifications(specs?: SpoolSpecifications, duplicate = false) {
+  return {
+    diameter_mm: String(specs?.diameter_mm ?? ""),
+    density_g_cm3: String(specs?.density_g_cm3 ?? ""),
+    price: String(specs?.price ?? ""),
+    purchased_on: specs?.purchased_on ?? "",
+    opened_on: duplicate ? "" : (specs?.opened_on ?? ""),
+    lot: specs?.lot ?? "",
+    notes: specs?.notes ?? "",
+    extra: Object.entries(specs?.extra ?? {}).map(([name, value], id) => ({ name, value, id })),
+  };
+}
+
+export type Draft = ReturnType<typeof draftSpecifications>;
+
+export function serializeSpecifications(draft: Draft): SpoolSpecifications | null {
+  const { extra, ...values } = draft;
+  if (!extra.length && !Object.values(values).some((value) => value.trim())) return null;
+  return {
+    diameter_mm: draft.diameter_mm ? Number(draft.diameter_mm) : null,
+    density_g_cm3: draft.density_g_cm3 ? Number(draft.density_g_cm3) : null,
+    price: draft.price ? Number(draft.price) : null,
+    purchased_on: draft.purchased_on || null,
+    opened_on: draft.opened_on || null,
+    lot: draft.lot.trim() || null,
+    notes: draft.notes.trim() || null,
+    extra: Object.fromEntries(extra.map(({ name, value }) => [name.trim(), value.trim()])),
+  };
+}

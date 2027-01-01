@@ -15,6 +15,7 @@ from app.db.models import (
     StockAttemptState,
 )
 from app.modules.printing import (
+    print_results,
     print_spools,
     production_attempts,
     spool_reservations,
@@ -45,7 +46,11 @@ class TestLocalStockExecution:
         final_mm,
         expected,
     ):
-        roll = make_local_spool("Copper", remaining_g=100)
+        roll = make_local_spool(
+            "Copper",
+            remaining_g=100,
+            specifications={"diameter_mm": 2, "density_g_cm3": 1.25, "price": 20},
+        )
         target = source.stock_target(*spoolman_editing.read(db_session))
         assert target is not None
         file = build_file(db_session, build_model(db_session))
@@ -66,6 +71,12 @@ class TestLocalStockExecution:
             print_spools.plan_from_legacy(roll.id, roll.name, None),
             selection_target=print_spools.VerifiedSpoolTarget(target),
         )
+        basis = print_results.filament_mass_basis(db_session, job)
+        assert basis is not None and basis.grams(1000) == 3.93
+        if grams:
+            assert print_results.resolve_completion_cost(db_session, job)[1] == round(
+                grams * 0.02, 4
+            )
         attempt = SpoolReservationAttempt(
             job_id=job.id,
             printer_id=printer.id,

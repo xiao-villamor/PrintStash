@@ -22192,9 +22192,30 @@
             "title": "Remaining G",
             "type": "number"
           },
+          "remaining_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining M"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
+          },
+          "specifications": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSpecifications"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tare_g": {
             "anyOf": [
@@ -22227,6 +22248,7 @@
           "material",
           "color_hex",
           "vendor",
+          "remaining_m",
           "location",
           "tare_g",
           "initial_g",
@@ -49853,6 +49875,16 @@
             ],
             "title": "Remaining G"
           },
+          "specifications": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSpecifications"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tare_g": {
             "anyOf": [
               {
@@ -50197,6 +50229,119 @@
         "title": "SpoolShortageEvidence",
         "type": "object"
       },
+      "SpoolSpecifications": {
+        "additionalProperties": false,
+        "properties": {
+          "density_g_cm3": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 0.01,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Density G Cm3"
+          },
+          "diameter_mm": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diameter Mm"
+          },
+          "extra": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[^\\x00-\\x1f\\x7f]+$": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Extra",
+            "type": "object"
+          },
+          "lot": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "opened_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opened On"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "purchased_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchased On"
+          }
+        },
+        "title": "SpoolSpecifications",
+        "type": "object"
+      },
       "SpoolUpdate": {
         "additionalProperties": false,
         "description": "Only the sent fields change. Weight changes go through a weighing.",
@@ -50271,6 +50416,16 @@
             "maximum": 9.223372036854776e+18,
             "title": "Revision",
             "type": "integer"
+          },
+          "specifications": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpoolSpecifications"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tare_g": {
             "anyOf": [
