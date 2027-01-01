@@ -50156,7 +50156,7 @@
         "type": "object"
       },
       "SpoolSelectionTarget": {
-        "pattern": "^spoolman-target-e[0-9a-f]{32}-v[1-9][0-9]{0,18}$",
+        "pattern": "^(?:spoolman-target-e[0-9a-f]{32}-v[1-9][0-9]{0,18}|local-target-e[0-9a-f]{32})$",
         "type": "string"
       },
       "SpoolShortageEvidence": {
@@ -50436,6 +50436,11 @@
               }
             ],
             "title": "Http Status"
+          },
+          "local_inventory": {
+            "default": false,
+            "title": "Local Inventory",
+            "type": "boolean"
           },
           "native_hook_detected": {
             "default": false,
@@ -55031,9 +55036,16 @@
         "additionalProperties": false,
         "properties": {
           "spool_filament_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Spool Filament Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spool Filament Id"
           },
           "spool_id": {
             "exclusiveMinimum": 0.0,

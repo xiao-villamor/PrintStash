@@ -30,6 +30,7 @@ from app.db.models import ArtifactMaterialRequirement, PrintJob, PrintJobSpool, 
 from app.db.models import PrintSpoolRole as Role
 from app.modules.media.sliced_gcode import plate_requirements
 from app.modules.printing import spoolman_editing
+from app.modules.printing.spool_inventory import source as inventory_source
 
 # One spool per G-code tool, and printers report a short flat list. The bound
 # keeps a malformed request or history entry from writing unbounded rows.
@@ -205,11 +206,7 @@ def verify_selection_target(
     ):
         return None
     edit, config = spoolman_editing.read(session)
-    if (
-        config is None
-        or not config.spoolman_enabled
-        or supplied != spoolman_editing.inventory_target(edit, config)
-    ):
+    if config is None or supplied != inventory_source.stock_target(edit, config):
         raise OperationError(
             "spool_selection_target_changed", kind=ErrorKind.PRECONDITION_FAILED
         )

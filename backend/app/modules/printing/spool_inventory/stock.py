@@ -25,7 +25,7 @@ from app.db.models import (
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.printing.spool_consumption_admin import require_current_admin
-from app.modules.printing.spool_inventory import source
+from app.modules.printing.spool_inventory import ledger, source
 from app.schemas.spool_inventory import (
     MAX_GRAMS,
     InventoryRead,
@@ -253,20 +253,16 @@ def _stage_reading(
     if spool.archived:
         raise OperationError("spool_archived", kind=ErrorKind.CONFLICT)
     balance_mg = _balance_after(spool, payload)
-    session.add(
-        LocalSpoolMovement(
-            spool_id=stored_id(spool),
-            kind=payload.kind,
-            delta_mg=balance_mg - spool.remaining_mg,
-            balance_mg=balance_mg,
-            reason=payload.reason,
-            operation_id=str(payload.operation_id),
-            request_digest=digest,
-            actor_id=actor.id,
-        )
+    ledger.append_movement(
+        session,
+        spool,
+        balance_mg,
+        kind=payload.kind,
+        reason=payload.reason,
+        operation_id=str(payload.operation_id),
+        digest=digest,
+        actor_id=actor.id,
     )
-    spool.remaining_mg = balance_mg
-    spool.revision += 1
 
 
 def stage_print_usage(

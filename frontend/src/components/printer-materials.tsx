@@ -179,12 +179,15 @@ function MaterialEditor({
   const canReadSpools = useAuth().user?.is_superuser === true;
   const spoolmanStatus = useSpoolmanStatus({ enabled: canReadSpools });
   const statusDenied = [401, 403].includes(parseApiError(spoolmanStatus.error).status);
-  const spoolmanEnabled =
-    canReadSpools && !statusDenied && !catalogDenied && spoolmanStatus.data?.enabled === true;
-  const spoolsQuery = useSpools({ enabled: spoolmanEnabled });
+  const inventoryEnabled =
+    canReadSpools &&
+    !statusDenied &&
+    !catalogDenied &&
+    (spoolmanStatus.data?.enabled === true || spoolmanStatus.data?.local_inventory === true);
+  const spoolsQuery = useSpools({ enabled: inventoryEnabled });
   const spoolsUnavailable = spoolsQuery.isError;
   const spools =
-    spoolmanEnabled && !spoolmanStatus.isError && !spoolsUnavailable
+    inventoryEnabled && !spoolmanStatus.isError && !spoolsUnavailable
       ? (spoolsQuery.data ?? [])
       : [];
   const pickedCurrentSpool =
@@ -758,7 +761,7 @@ function MaterialEditor({
                     </span>
                   </div>
                 </label>
-                {spoolmanEnabled && (
+                {inventoryEnabled && (
                   <div className="min-w-0 space-y-2 sm:col-span-2">
                     <SpoolPicker
                       label={uiText("Tracked spool")}

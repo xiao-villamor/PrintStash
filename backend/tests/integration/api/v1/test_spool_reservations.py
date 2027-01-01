@@ -1033,6 +1033,7 @@ def seed_sliced_hold(
             plan,
             selection_target=print_spools.VerifiedSpoolTarget(target),
         )
+        assert job.id is not None
         db_session.add(
             SpoolReservationPlan(
                 job_id=job.id,
@@ -2360,3 +2361,44 @@ class TestAmsStockMapping:
 
         assert response.status_code == 200, response.text
         assert response.json()["held"] is False
+
+
+class TestLocalReservations:
+    def test_local_picker_reserves_stock_without_provider_io(
+        self, client: TestClient, auth_headers, db_session: Session, make_local_spool
+    ):
+        from tests.factories import build_file, build_model, build_printer
+        from tests.factories.stock_reservations import build_plain_demand
+
+        roll = make_local_spool("Copper", remaining_g=100, color_hex="FA7000")
+        printer = build_printer(db_session)
+        artifact = build_file(
+            db_session,
+            build_model(db_session),
+            filename="plate.gcode",
+            metadata={"filament_weight_g": 60, "material_type": "PLA"},
+        )
+        build_plain_demand(db_session, artifact, 60)
+        db_session.commit()
+        status = client.get("/api/v1/spoolman", headers=auth_headers).json()
+        assert status["local_inventory"] and not status["enabled"]
+        (selected,) = client.get("/api/v1/spoolman/spools", headers=auth_headers).json()
+        assert selected["name"] == roll.name
+        assert selected["remaining_weight"] == 100
+        assert selected["selection_target"] == f"local-target-e{status['edit_epoch']}"
+        request = {
+            "file_id": artifact.id,
+            "printer_id": printer.id,
+            "strategy": "manual",
+            "spool_id": roll.id,
+            "spool_selection_target": selected["selection_target"],
+        }
+        for held in (False, True):
+            response = client.post(
+                "/api/v1/fleet/queue", headers=auth_headers, json=request
+            )
+            assert response.status_code == 201, response.text
+            assert response.json().get("stock_held", False) is held
+        review = client.get(ROOT + "/queue", headers=auth_headers)
+        assert review.status_code == 200, review.text
+        assert review.json()["spools"][0]["spool_id"] == roll.id

@@ -518,11 +518,12 @@ def _store_admission(
             current.plan,
             {
                 roll.spool_id: print_spools.SpoolSnapshot(
-                    roll.spool_id, roll.name[:256] if roll.name else None, filament_id
+                    roll.spool_id,
+                    roll.name[:256] if roll.name else None,
+                    roll.filament_id,
                 )
-                for key in identities
-                if (filament_id := (roll := observation.spools[int(key)]).filament_id)
-                is not None
+                for roll in observation.spools.values()
+                if str(roll.spool_id) in identities
             },
         )
     # Reselecting a spool reuses the plan and its independent physical approval.

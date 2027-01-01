@@ -58,7 +58,7 @@ class SaveMargin(ReservationRequest):
 
 
 class VerifiedReplacementSpool(PlannedSpoolWrite):
-    spool_filament_id: int = Field(gt=0)
+    spool_filament_id: int | None = Field(gt=0)
 
 
 class ReselectHeldPlan(ReservationRequest):
@@ -67,6 +67,14 @@ class ReselectHeldPlan(ReservationRequest):
     spool_plan: list[VerifiedReplacementSpool] = Field(
         min_length=1, max_length=MAX_SPOOLS
     )
+
+    @model_validator(mode="after")
+    def require_filament_identity(self) -> "ReselectHeldPlan":
+        if not self.spool_selection_target.startswith("local-target-e") and any(
+            entry.spool_filament_id is None for entry in self.spool_plan
+        ):
+            raise ValueError("spool_selection_unverified")
+        return self
 
     def requested_plan(self) -> tuple[PlannedSpool, ...]:
         return tuple(

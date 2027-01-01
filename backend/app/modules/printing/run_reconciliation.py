@@ -1355,6 +1355,9 @@ def _record_change(
         observed=True,
         end_observed=just_finished,
         terminal_usage=just_finished,
+        terminal_filament_mm=telemetry_number(print_stats.get("filament_used"))
+        if just_finished
+        else None,
         receipt_id=receipt_id,
     )
     if not just_finished:

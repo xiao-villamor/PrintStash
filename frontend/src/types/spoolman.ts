@@ -11,6 +11,7 @@ export type SpoolmanFailure =
   | "http";
 
 export interface SpoolmanStatus extends EditingBase {
+  local_inventory?: boolean;
   enabled: boolean;
   base_url: string | null;
   has_api_key: boolean;

@@ -886,7 +886,10 @@ function useSpoolPlan({
   const [withoutSpools, setWithoutSpools] = useState(false);
   const status = useSpoolmanStatus({ enabled: canReadSpools });
   const statusDenied = !canReadSpools || [401, 403].includes(parseApiError(status.error).status);
-  const spoolman = !statusDenied && status.data?.enabled === true && !!status.data.base_url;
+  const spoolman =
+    !statusDenied &&
+    (status.data?.local_inventory === true ||
+      (status.data?.enabled === true && !!status.data.base_url));
   const manual = fileId !== null && printerId !== null;
   const active = spoolman && manual && !withoutSpools;
   const inventory = useSpools({ enabled: active });
@@ -920,7 +923,10 @@ function useSpoolPlan({
   );
   const reviewPrevious = readsPrevious && manual && !withoutSpools;
   const inventoryOff =
-    status.isSuccess && status.fetchStatus === "idle" && status.data?.enabled === false;
+    status.isSuccess &&
+    status.fetchStatus === "idle" &&
+    status.data?.enabled === false &&
+    !status.data.local_inventory;
   const historyReady = previousSpools !== undefined && previous.fetchStatus === "idle";
   function unresolvedRepeatRead() {
     if (!reviewPrevious || inventoryOff || (historyReady && !previousPlan)) return null;

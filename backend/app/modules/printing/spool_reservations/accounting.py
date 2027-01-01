@@ -20,6 +20,8 @@ from app.db.models.spool_consumption import (
     SpoolConsumptionState,
 )
 from app.modules.printing import print_spools, spoolman_editing
+from app.modules.printing.spool_inventory import ledger
+from app.modules.printing.spool_inventory import source as inventory_source
 
 from .allocation import attempt_rows, receipt_accounted
 from .inventory import connection, invalidate_spools, lock_stock, require_actor
@@ -146,6 +148,7 @@ def stage_terminal(
     *,
     receipt_id: int | None = None,
     production_attempt_id: int | None = None,
+    terminal_filament_mm: float | None = None,
 ) -> None:
     target = job.spool_selection_target
     if target is None or job.id is None:
@@ -208,8 +211,16 @@ def stage_terminal(
         and not attached
     ):
         return
+    charged = (
+        inventory_source.is_local_target(target)
+        and production is not None
+        and receipt is None
+        and terminal_filament_mm is not None
+        and production.filament_used_mm == terminal_filament_mm
+        and ledger.charge_measured_run(session, job, attempt, production)
+    )
     attempt.dispatch_number = job.dispatch_attempts
-    attempt.state = StockAttemptState.TERMINAL
+    attempt.state = StockAttemptState.SETTLED if charged else StockAttemptState.TERMINAL
     if receipt is not None:
         attempt.receipt_id = receipt.id
     attempt.version += 1
@@ -310,8 +321,8 @@ def _close_estimates(
 def read_accounting(session: Session, actor: StockActor) -> tuple[StockAccounting, ...]:
     require_actor(session, actor)
     edit, config = spoolman_editing.read(session)
-    target = spoolman_editing.inventory_target(edit, config)
-    if target is None or config is None or not config.spoolman_enabled:
+    target = inventory_source.stock_target(edit, config)
+    if target is None:
         return ()
     return tuple(
         StockAccounting(

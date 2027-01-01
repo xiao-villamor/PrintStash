@@ -27,6 +27,7 @@ from app.modules.printing import (
     spoolman_editing,
 )
 from app.modules.printing.spool_inventory import source as inventory_source
+from app.modules.printing.spool_inventory import stock
 from app.modules.printing.spoolman import (
     SpoolmanClient,
     SpoolmanError,
@@ -48,6 +49,7 @@ _SECRET_MASK = "********"
 # schemas
 # --------------------------------------------------------------------------- #
 class SpoolmanStatus(EditingBase):
+    local_inventory: bool = False
     enabled: bool = False
     base_url: Optional[str] = None
     has_api_key: bool = False
@@ -178,6 +180,7 @@ def _status_snapshot(session: Session) -> tuple[SpoolmanStatus, str | None]:
     base, config = spoolman_editing.read(session)
     result = SpoolmanStatus(
         **base.model_dump(),
+        local_inventory=bool(config and config.local_inventory_enabled),
         enabled=False if config is None else config.spoolman_enabled,
         base_url=None if config is None else config.spoolman_base_url,
         has_api_key=bool(config and config.spoolman_api_key),
@@ -324,6 +327,24 @@ async def list_spools(
     expected = spoolman_editing.expected_base(precondition)
     edit, config = spoolman_editing.read(session)
     _require_inventory_base(expected, edit)
+    if config is not None and config.local_inventory_enabled:
+        target = inventory_source.stock_target(edit, config)
+        return [
+            SpoolRead(
+                id=roll.id,
+                name=roll.name,
+                vendor_name=roll.vendor,
+                material=roll.material,
+                color_hex=roll.color_hex,
+                remaining_weight=roll.remaining_g,
+                used_weight=max(0, round(roll.initial_g - roll.remaining_g, 3)),
+                location=roll.location,
+                archived=roll.archived,
+                selection_target=target,
+            )
+            for roll in stock.inventory(session).spools
+            if include_archived or not roll.archived
+        ]
     if config is None or not config.spoolman_enabled:
         return []
     target = spoolman_editing.inventory_target(edit, config)

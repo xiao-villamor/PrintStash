@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
@@ -149,6 +150,32 @@ class TestGetPrinterMaterialState:
 
 
 class TestReplaceManualMaterialState:
+    def test_selects_an_active_local_roll_by_current_identity(
+        self, client: TestClient, auth_headers, printer: Printer, make_local_spool
+    ) -> None:
+        roll = make_local_spool("Copper")
+        (choice,) = client.get("/api/v1/spoolman/spools", headers=auth_headers).json()
+        slot = {
+            **LOADED_SLOT,
+            "spool_id": roll.id,
+            "spool_name": "Stale",
+            "spool_selection_target": choice["selection_target"],
+        }
+        url = f"/api/v1/printers/{printer.id}/material-state/manual"
+        saved = client.put(
+            url, headers=auth_headers, json={"tools": [TOOL], "slots": [slot]}
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["slots"][0]["spool_name"] == "Copper"
+        slot["spool_id"] = 99999
+        assert (
+            client.put(
+                url, headers=auth_headers, json={"tools": [TOOL], "slots": [slot]}
+            ).status_code
+            == 409
+        )
+        assert _state(client, printer, auth_headers)["slots"][0]["spool_id"] == roll.id
+
     @pytest.mark.parametrize(
         ("shift", "suffix"),
         [(timedelta(), ""), (timedelta(), "Z"), (timedelta(hours=2), "+02:00")],
@@ -377,6 +404,7 @@ class TestReplaceManualMaterialState:
         )
         received = datetime.fromisoformat(initial["updated_at"]) + timedelta(seconds=30)
         monkeypatch.setattr(printer_hub, "utcnow", lambda: received)
+        assert isinstance(client.app, FastAPI)
         client.app.state.printer_hub._mark_status_db(
             printer.id, PrinterStatus.READY, None
         )
@@ -416,6 +444,7 @@ class TestReplaceManualMaterialState:
         )
         received = datetime.fromisoformat(initial["updated_at"]) + timedelta(seconds=30)
         monkeypatch.setattr(material_reports, "utcnow", lambda: received)
+        assert printer.id is not None
         material_reports.record_material_report(
             get_session_factory(),
             printer.id,

@@ -8,8 +8,9 @@
   weigh them and review their balance history. Duplicate a roll, print its
   QR label or export stock as CSV. When logging a print, enter the grams
   used to deduct them from a roll. Adding the first roll selects
-  [local inventory](docs/provider-support.md#track-spools-locally). Automatic
-  print deductions and queue reservations still require Spoolman.
+  [local inventory](docs/provider-support.md#track-spools-locally). Select local rolls for printer
+  feeds and queue reservations. Completed single-roll jobs deduct measured
+  usage when the printer supplies a matching final reading.
 
 ## 0.19.0
 

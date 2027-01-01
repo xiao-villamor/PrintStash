@@ -50,6 +50,7 @@ from app.modules.printing.printer_provider import (
     CapabilityLookup,
     capabilities_for_provider,
 )
+from app.modules.printing.spool_inventory import source as inventory_source
 from app.modules.printing.spool_reservations import StockReason
 from app.schemas.editing import EditingBase, EditPrecondition
 from app.schemas.feed_assignments import FeedSelection
@@ -505,7 +506,7 @@ def _job_version(job: PrintJob, *, held: bool) -> int:
 
 
 def _planned_read(
-    plan: Sequence[print_spools.PlannedSpool], rolls: Sequence[RollRead]
+    plan: Sequence[print_spools.PlannedSpool], rolls: Sequence[RollRead], *, local: bool
 ) -> list[PlannedSpoolRead]:
     current = {roll.stock.spool_id: roll.stock for roll in rolls}
     return [
@@ -516,7 +517,7 @@ def _planned_read(
             spool_name=(
                 roll.name
                 if (roll := current.get(entry.spool.spool_id)) is not None
-                and roll.filament_id is not None
+                and (local or roll.filament_id is not None)
                 and roll.filament_id == entry.spool.spool_filament_id
                 else None
             ),
@@ -528,7 +529,7 @@ def _planned_read(
 def _saved_role_material(
     saved: SpoolReservationPlan | None, entry: print_spools.PlannedSpool
 ) -> str | None:
-    if saved is None or entry.spool.spool_filament_id is None:
+    if saved is None:
         return None
     identity = saved.identities.get(str(entry.spool.spool_id))
     if (
@@ -626,9 +627,7 @@ def _plan_requirements(
 
 
 def _stock_target(edit: EditingBase, config: SystemConfig | None) -> str | None:
-    if config is None or not config.spoolman_enabled:
-        return None
-    return spoolman_editing.inventory_target(edit, config)
+    return inventory_source.stock_target(edit, config)
 
 
 def _visible_accounting(
@@ -924,7 +923,7 @@ async def queue_review(
                     or status.reason == ReservationReason.PLAN_UNVERIFIED
                 )
             )
-            actions = []
+            actions: list[Literal["reselect", "release"]] = []
             if _can_reselect(
                 job,
                 held=saved_hold,
@@ -954,7 +953,12 @@ async def queue_review(
                     **status.model_dump(),
                     held=held,
                     actions=actions,
-                    planned=_planned_read(plan, status.rolls),
+                    planned=_planned_read(
+                        plan,
+                        status.rolls,
+                        local=target is not None
+                        and inventory_source.is_local_target(target),
+                    ),
                     plan_requirements=(
                         _plan_requirements(
                             evidence.get((job.file_id, job.plate_index)),

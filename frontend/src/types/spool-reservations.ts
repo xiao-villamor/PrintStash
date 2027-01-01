@@ -170,7 +170,7 @@ export type ReservationQueueDecision =
   | {
       action: "reselect";
       spool_selection_target: string;
-      spool_plan: (PlannedSpoolWrite & { spool_filament_id: number })[];
+      spool_plan: PlannedSpoolWrite[];
     };
 
 export interface ReservationJobReceipt {

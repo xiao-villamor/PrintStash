@@ -473,11 +473,23 @@ function pickerStockHasExpired(deadline: number) {
 /** Read the eligible stock from the current session cache without starting a request. */
 export function currentPickerStock(client: QueryClient): readonly SpoolRead[] | undefined {
   const settings = client.getQueryState<SpoolmanStatus>(queryKeys.spoolmanStatus);
-  if (!settings?.data?.enabled || stockRefusal(settings.error)) return undefined;
+  if (
+    (!settings?.data?.enabled && !settings?.data?.local_inventory) ||
+    stockRefusal(settings.error)
+  )
+    return undefined;
   const stock = client.getQueryState<PickerStock>(queryKeys.spools);
+  const localTarget = settings.data.local_inventory
+    ? `local-target-e${settings.data.edit_epoch}`
+    : null;
   if (
     stock?.status === "success" &&
     Array.isArray(stock.data) &&
+    stock.data.every((roll) =>
+      localTarget
+        ? roll.selection_target === localTarget
+        : !roll.selection_target?.startsWith("local-target-e"),
+    ) &&
     !pickerStockHasExpired(pickerStockExpiresAt(stock.dataUpdatedAt))
   )
     return stock.data;
@@ -556,7 +568,8 @@ export function spoolmanStatusOptions(
         const current = await read({ signal });
         signal.throwIfAborted();
         requireSessionVersion(session);
-        const configured = current.enabled && Boolean(current.base_url);
+        const configured =
+          current.local_inventory || (current.enabled && Boolean(current.base_url));
         const changed = previous?.data && !sameSpoolmanSettings(current, previous.data);
         if (!configured || changed) {
           clearPrepareStock(client);
@@ -574,7 +587,10 @@ export function spoolmanStatusOptions(
           clearPrepareStock(client);
         } else {
           if (previous?.error && stockRefusal(previous.error)) throw previous.error;
-          if (previous?.data?.enabled && previous.data.base_url)
+          if (
+            previous?.data?.local_inventory ||
+            (previous?.data?.enabled && previous.data.base_url)
+          )
             withholdPickerStock(client, earlier, failure);
         }
         throw error;
@@ -587,7 +603,7 @@ export function publishSpoolmanSettingsReceipt(client: QueryClient, row: Spoolma
   const previous = client.getQueryData<SpoolmanStatus>(queryKeys.spoolmanStatus);
   const publish =
     previous && previous.edit_epoch === row.edit_epoch && previous.edit_version <= row.edit_version;
-  const configured = row.enabled && Boolean(row.base_url);
+  const configured = row.local_inventory || (row.enabled && Boolean(row.base_url));
   if (publish) {
     if (!configured || !sameSpoolmanSettings(row, previous)) clearPrepareStock(client, true);
     client.setQueryData(queryKeys.spoolmanStatus, row);

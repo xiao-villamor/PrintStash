@@ -15,6 +15,7 @@ import {
   updateSpool,
   weighSpool,
 } from "@/lib/api/inventory";
+import { queryKeys } from "@/lib/query-client";
 import type {
   Inventory,
   Spool,
@@ -38,7 +39,11 @@ export function useInventory(enabled = true) {
 }
 
 export function refreshInventory(client: QueryClient) {
-  return client.invalidateQueries({ queryKey: inventoryRoot });
+  return Promise.all([
+    client.invalidateQueries({ queryKey: inventoryRoot }),
+    client.invalidateQueries({ queryKey: queryKeys.spools }),
+    client.invalidateQueries({ queryKey: queryKeys.spoolmanStatus }),
+  ]);
 }
 
 const historyKey = (id: number) => [...inventoryRoot, "history", id] as const;

@@ -106,6 +106,8 @@ A journey with a zero stays out, because a cheaper test already stops the change
 Take the rest from the highest down while the browser job ends within eight minutes.
 Of two journeys that catch the same break, tag the shorter one.
 
+`printing/local-queue.spec.ts` queues a local roll on an emulated printer and checks the final measured deduction with Spoolman disabled.
+
 `printing/local-inventory.spec.ts` registers a local roll on a fresh installation, weighs it and checks the balance and history after reload, then duplicates the roll, exports CSV, follows its printable QR link and verifies the Home widget. It logs a print on an unlisted printer and checks the deduction in Materials.
 
 `spoolman-consumption.spec.ts` starts a dedicated loopback emulator on an

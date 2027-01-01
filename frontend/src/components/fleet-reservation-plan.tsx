@@ -17,7 +17,12 @@ type Choices = ReadonlyMap<number | null, SpoolChoice | null>;
 
 function savedChoice(job: ReservationQueueRow, tool: number | null): SpoolChoice | undefined {
   const planned = job.planned.find(({ tool_index }) => tool === tool_index);
-  if (!job.selection_target || !planned || planned.spool_filament_id === null) return;
+  if (
+    !job.selection_target ||
+    !planned ||
+    (planned.spool_filament_id === null && !job.selection_target.startsWith("local-target-e"))
+  )
+    return;
   return {
     spool_id: planned.spool_id,
     spool_filament_id: planned.spool_filament_id,
@@ -44,7 +49,7 @@ function preservedSpool(
   if (rgb === proof.color_hex) return spool;
 }
 
-type VerifiedSpool = SpoolRead & { selection_target: string; filament_id: number };
+type VerifiedSpool = SpoolRead & { selection_target: string };
 
 function selectableSpool(
   spool: SpoolRead,
@@ -62,7 +67,7 @@ function selectableSpool(
   return Boolean(
     !spool.archived &&
     spool.selection_target &&
-    spool.filament_id !== null &&
+    (spool.filament_id !== null || spool.selection_target.startsWith("local-target-e")) &&
     material &&
     !incompatible,
   );

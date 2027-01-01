@@ -497,8 +497,7 @@ label. A saved number alone cannot confirm which inventory supplied it.
 
 ## Track spools locally
 
-If you want automatic deductions or queue reservations, set up
-[Spoolman](#find-a-spool) before adding a local roll. **Adding the first
+**Adding the first
 local spool selects local inventory for the installation.** Archiving every
 roll keeps the inventory and its history. Switching inventories and importing
 Spoolman balances are unavailable. A saved Spoolman connection keeps its
@@ -523,9 +522,23 @@ used in grams. Check the balance shown before saving. This works for completed,
 failed and cancelled prints. The spool history records the print number.
 
 Leave **No spool** selected if you already accounted for that material.
-Recording an existing print’s verdict and live printer updates leave local
-stock unchanged. If someone weighs the roll while you are editing, check
+Changing an existing print’s verdict leaves its balance unchanged. If someone weighs the roll while you are editing, check
 the new balance and select the roll again.
+
+### Reserve local stock for a print
+
+Choose a local spool in **Prepare print** or when adding a job to the queue.
+You can also record the physical roll on a printer feed. Select the spool on
+the job to reserve it. Queue reservations use the slicer’s demand. For
+example, after one job reserves 60 g on a 100 g roll, a second 60 g job
+needs 20 g more. Open **Review stock** in the queue to change its assignment.
+
+When a single-roll print finishes successfully, PrintStash converts the
+printer’s final extrusion length to grams and records the deduction once.
+A missing or inconsistent final reading, several rolls, an intervening
+weighing, or insufficient stock leaves the attempt for review. Check the
+roll, correct its balance in Materials if needed, then resolve the attempt
+in **Review stock**. The printer’s progress alone never changes the balance.
 
 ### Label a roll or register another like it
 

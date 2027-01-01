@@ -9,6 +9,8 @@ from sqlmodel import Session
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import SystemConfig
 from app.modules.administration import config_repository
+from app.modules.printing import spoolman_editing
+from app.schemas.editing import EditingBase
 from app.schemas.spool_inventory import InventorySource
 
 
@@ -21,6 +23,20 @@ def selected(config: SystemConfig | None) -> InventorySource:
     if config.spoolman_enabled or config.spoolman_base_url is not None:
         return InventorySource.SPOOLMAN
     return InventorySource.UNCONFIGURED
+
+
+def stock_target(edit: EditingBase, config: SystemConfig | None) -> str | None:
+    if config is None:
+        return None
+    if config.local_inventory_enabled:
+        return f"local-target-e{edit.edit_epoch}"
+    if config.spoolman_enabled:
+        return spoolman_editing.inventory_target(edit, config)
+    return None
+
+
+def is_local_target(target: str) -> bool:
+    return target.startswith("local-target-e")
 
 
 def lock(session: Session) -> SystemConfig:

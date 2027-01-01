@@ -15,7 +15,10 @@ from app.modules.printing.print_spools import (
 )
 
 type SpoolSelectionTarget = Annotated[
-    str, Field(pattern=r"^spoolman-target-e[0-9a-f]{32}-v[1-9][0-9]{0,18}$")
+    str,
+    Field(
+        pattern=r"^(?:spoolman-target-e[0-9a-f]{32}-v[1-9][0-9]{0,18}|local-target-e[0-9a-f]{32})$"
+    ),
 ]
 
 

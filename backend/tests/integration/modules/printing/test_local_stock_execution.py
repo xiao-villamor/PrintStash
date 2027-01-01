@@ -1,0 +1,99 @@
+"""One physical execution settles a local commitment at most once.
+
+Slicer demand reserves capacity. Without an unambiguous printer measurement,
+the stock must stay open for operator review.
+"""
+
+import pytest
+from sqlmodel import Session, select
+
+from app.core.time import utcnow
+from app.db.models import (
+    LocalSpoolMovement,
+    PrintJobState,
+    SpoolReservationAttempt,
+    StockAttemptState,
+)
+from app.modules.printing import (
+    print_spools,
+    production_attempts,
+    spool_reservations,
+    spoolman_editing,
+)
+from app.modules.printing.spool_inventory import source
+from tests.factories import build_file, build_model, build_print_job, build_printer
+from tests.factories.protocols import MakeLocalSpool
+
+
+class TestLocalStockExecution:
+    @pytest.mark.parametrize(
+        ("grams", "final_mm", "expected"),
+        [
+            (3.4567, 1200, 96543),
+            (None, 1200, 100000),
+            (0, 1200, 100000),
+            (101, 1200, 100000),
+            (3.4567, None, 100000),
+            (3.4567, 10, 100000),
+        ],
+    )
+    def test_terminal_replay_preserves_measured_balance(
+        self,
+        db_session: Session,
+        make_local_spool: MakeLocalSpool,
+        grams,
+        final_mm,
+        expected,
+    ):
+        roll = make_local_spool("Copper", remaining_g=100)
+        target = source.stock_target(*spoolman_editing.read(db_session))
+        assert target is not None
+        file = build_file(db_session, build_model(db_session))
+        printer = build_printer(db_session)
+        job = build_print_job(
+            db_session,
+            file,
+            printer=printer,
+            state=PrintJobState.COMPLETED,
+            started_at=utcnow(),
+            finished_at=utcnow(),
+            filament_used_g=grams,
+            filament_used_mm=1200,
+        )
+        print_spools.stage_plan(
+            db_session,
+            job,
+            print_spools.plan_from_legacy(roll.id, roll.name, None),
+            selection_target=print_spools.VerifiedSpoolTarget(target),
+        )
+        attempt = SpoolReservationAttempt(
+            job_id=job.id,
+            printer_id=printer.id,
+            plate_index=None,
+            dispatch_number=job.dispatch_attempts,
+            selection_target=target,
+            demands_g={str(roll.id): "60"},
+            state=StockAttemptState.COMMAND_PENDING,
+        )
+        db_session.add(attempt)
+        db_session.commit()
+        production_attempts.record(
+            db_session,
+            job,
+            observed=True,
+            end_observed=True,
+            terminal_usage=True,
+            terminal_filament_mm=final_mm,
+        )
+        db_session.commit()
+        spool_reservations.stage_terminal(db_session, job)
+        db_session.commit()
+        db_session.refresh(roll)
+        assert roll.remaining_mg == expected
+        charged = expected < 100000
+        assert attempt.state == (
+            StockAttemptState.SETTLED if charged else StockAttemptState.TERMINAL
+        )
+        assert len(db_session.exec(select(LocalSpoolMovement)).all()) == (
+            2 if charged else 1
+        )

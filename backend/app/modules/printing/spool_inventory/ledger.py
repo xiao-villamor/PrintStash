@@ -1,0 +1,105 @@
+"""Balance changes in the caller's locked inventory transaction."""
+
+from decimal import Decimal
+from hashlib import sha256
+from math import isfinite
+from uuid import uuid4
+
+from sqlmodel import Session, col, select
+
+from app.core.time import ensure_utc
+from app.db.models import (
+    LocalSpool,
+    LocalSpoolMovement,
+    PrintJob,
+    PrintJobState,
+    ProductionAttempt,
+    SpoolMovementKind,
+    SpoolReservationAttempt,
+    StockAttemptState,
+)
+from app.db.models.production_attempts import ProductionAttemptSource
+from app.db.stored_ids import stored_id
+from app.modules.printing import spoolman_editing
+from app.modules.printing.spool_inventory import source
+
+
+def append_movement(
+    session: Session,
+    spool: LocalSpool,
+    balance_mg: int,
+    *,
+    kind: SpoolMovementKind,
+    reason: str,
+    operation_id: str,
+    digest: str,
+    actor_id: int | None,
+) -> None:
+    session.add(
+        LocalSpoolMovement(
+            spool_id=stored_id(spool),
+            kind=kind,
+            delta_mg=balance_mg - spool.remaining_mg,
+            balance_mg=balance_mg,
+            reason=reason,
+            operation_id=operation_id,
+            request_digest=digest,
+            actor_id=actor_id,
+        )
+    )
+    spool.remaining_mg = balance_mg
+    spool.revision += 1
+
+
+def charge_measured_run(
+    session: Session,
+    job: PrintJob,
+    attempt: SpoolReservationAttempt,
+    run: ProductionAttempt,
+) -> bool:
+    """Only a confirmed single-roll command with measured usage can settle itself."""
+    grams = run.filament_used_g
+    if (
+        attempt.state != StockAttemptState.COMMAND_PENDING
+        or attempt.dispatch_number != job.dispatch_attempts
+        or run.source != ProductionAttemptSource.VAULT
+        or run.state != PrintJobState.COMPLETED
+        or run.observed_finished_at is None
+        or job.spool_id is None
+        or set(attempt.demands_g) != {str(job.spool_id)}
+        or grams is None
+        or not isfinite(grams)
+        or grams <= 0
+        or run.filament_used_mm is None
+        or not isfinite(run.filament_used_mm)
+        or run.filament_used_mm <= 0
+        or attempt.selection_target
+        != source.stock_target(*spoolman_editing.read(session))
+    ):
+        return False
+    started = job.start_requested_at or run.observed_started_at
+    if started is None:
+        return False
+    spool = session.get(LocalSpool, job.spool_id, populate_existing=True)
+    used = round(Decimal(str(grams)) * 1000)
+    if spool is None or spool.archived or not 0 < used <= spool.remaining_mg:
+        return False
+    latest = session.exec(
+        select(LocalSpoolMovement.created_at)
+        .where(LocalSpoolMovement.spool_id == job.spool_id)
+        .order_by(col(LocalSpoolMovement.id).desc())
+        .limit(1)
+    ).first()
+    if latest is None or ensure_utc(latest) >= ensure_utc(started):
+        return False
+    append_movement(
+        session,
+        spool,
+        spool.remaining_mg - used,
+        kind=SpoolMovementKind.ADJUST,
+        reason=f"Print #{job.id}",
+        operation_id=str(uuid4()),
+        digest=sha256(f"attempt:{run.id}:{used}".encode()).hexdigest(),
+        actor_id=None,
+    )
+    return True
