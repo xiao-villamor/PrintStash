@@ -5,9 +5,18 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from sqlmodel import select
 
 from app.core.config import _overlay
-from app.db.models import File, FileRevisionStatus
+from app.db.models import (
+    CollectionRole,
+    File,
+    FileRevisionStatus,
+    Job,
+    JobKind,
+    Model,
+    SliceRequest,
+)
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories.meshes import box_stl
 from tests.factories.printers import build_material_slot, build_printer_tool
@@ -19,12 +28,12 @@ _REQUESTS = f"{_ROOT}/requests"
 
 
 @pytest.fixture
-def plate(local_storage, make_file, make_model, db_session):
+def plate(local_storage, make_file, make_model, make_collection, db_session):
     _overlay.update(slicing_runner=str(RUNNER), slicing_config=str(CONFIG))
     mesh = box_stl(10, 12, 16)
     digest = hashlib.sha256(mesh).hexdigest()
     backend = get_backend()
-    model = make_model()
+    model = make_model(collection=make_collection())
     key = backend.blob_key(model.slug, 1, "test.stl")
     store_owned_bytes(db_session, backend, key, mesh, object_kind="artifact")
     artifact = make_file(
@@ -113,6 +122,104 @@ class TestSlicingDiscovery:
             reply.json()["profiles"][0]["defaults"]
             == plate["configuration"]["settings"]
         )
+
+
+@pytest.fixture
+def editing_operator(db_session, plate, make_user, headers_for, grant_role):
+    operator = make_user()
+    model = db_session.get(Model, plate["model_id"])
+    grant = grant_role(operator, model.collection_id, CollectionRole.EDIT)
+
+    def demote():
+        grant.role = CollectionRole.VIEW
+        db_session.commit()
+
+    return headers_for(operator), demote
+
+
+def _stage_extra(client, headers, plate, mesh):
+    return client.post(
+        f"{_ROOT}/sources",
+        data={"model_id": plate["model_id"]},
+        files={"file": ("clip.stl", mesh, "model/stl")},
+        headers=headers,
+    )
+
+
+class TestSlicePermissions:
+    def test_requires_edit_access_to_stage_extra_parts(
+        self, client, plate, editing_operator
+    ):
+        headers, demote = editing_operator
+        demote()
+
+        reply = _stage_extra(client, headers, plate, box_stl(6, 8, 10))
+
+        assert reply.status_code == 403
+        assert reply.json()["detail"] == "collection_permission_denied"
+
+    def test_requires_edit_access_to_validate_a_slice(
+        self, client, plate, editing_operator
+    ):
+        headers, demote = editing_operator
+        demote()
+
+        reply = _validate(client, headers, plate)
+
+        assert reply.status_code == 403
+        assert reply.json()["detail"] == "collection_permission_denied"
+
+    def test_refuses_a_valid_receipt_after_permission_changes(
+        self, client, db_session, plate, editing_operator
+    ):
+        headers, demote = editing_operator
+        request = _validated(client, headers, plate)
+        demote()
+
+        reply = client.post(_REQUESTS, headers=headers, json=request)
+
+        assert reply.status_code == 403
+        assert reply.json()["detail"] == "collection_permission_denied"
+        assert not db_session.exec(select(SliceRequest)).all()
+        assert not db_session.exec(
+            select(Job).where(Job.kind == JobKind.SLICING_SLICE)
+        ).all()
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            ("GET", "requests?model_id={model}"),
+            ("GET", "requests/{key}"),
+            ("GET", "requests/{key}/gcode"),
+            ("GET", "requests/{key}/sources/1"),
+            ("GET", "compare?left={key}&right={key}"),
+            ("POST", "requests/{key}/cancel"),
+            ("POST", "requests/{key}/save"),
+        ],
+    )
+    def test_protects_owned_requests_after_loss_of_edit_access(
+        self, client, plate, editing_operator, work_engine, method, path
+    ):
+        headers, demote = editing_operator
+        if path.endswith("/sources/1"):
+            staged = _stage_extra(client, headers, plate, box_stl(6, 8, 10))
+            assert staged.status_code == 201
+            plate["extras"].append(staged.json())
+            objects = plate["configuration"]["objects"]
+            objects.append({**objects[0], "source": 1, "x": 45})
+        key = _submit(client, headers, plate)
+        if not path.endswith("/cancel"):
+            work_engine.drain()
+            status = client.get(f"{_REQUESTS}/{key}", headers=headers)
+            assert status.json()["stage"] == "completed", status.text
+        demote()
+        url = f"{_ROOT}/" + path.format(key=key, model=plate["model_id"])
+        payload = {"revision_label": None} if path.endswith("/save") else None
+
+        reply = client.request(method, url, headers=headers, json=payload)
+
+        assert reply.status_code == 403
+        assert reply.json()["detail"] == "collection_permission_denied"
 
 
 class TestSliceValidation:
@@ -488,12 +595,7 @@ class TestSliceRequests:
         self, client, auth_headers, plate, work_engine
     ):
         extra = box_stl(6, 8, 10)
-        staged = client.post(
-            f"{_ROOT}/sources",
-            data={"model_id": plate["model_id"]},
-            files={"file": ("clip.stl", extra, "model/stl")},
-            headers=auth_headers,
-        )
+        staged = _stage_extra(client, auth_headers, plate, extra)
         assert staged.status_code == 201
         plate["extras"].append(staged.json())
         config = plate["configuration"]
@@ -524,12 +626,7 @@ class TestSliceRequests:
         self, client, auth_headers, plate, work_engine
     ):
         extra = box_stl(6, 8, 10)
-        staged = client.post(
-            f"{_ROOT}/sources",
-            data={"model_id": plate["model_id"]},
-            files={"file": ("clip.stl", extra, "model/stl")},
-            headers=auth_headers,
-        )
+        staged = _stage_extra(client, auth_headers, plate, extra)
         assert staged.status_code == 201, staged.text
         plate["extras"].append(staged.json())
         objects = plate["configuration"]["objects"]
