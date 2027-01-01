@@ -9,7 +9,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from decimal import Decimal
 from hashlib import sha256
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlmodel import Session, col, select
 
@@ -29,6 +29,7 @@ from app.modules.printing.spool_inventory import source
 from app.schemas.spool_inventory import (
     MAX_GRAMS,
     InventoryRead,
+    LocalPrintUsage,
     LocalSpoolRead,
     SpoolCreate,
     SpoolMovementRead,
@@ -215,23 +216,7 @@ def weigh(
         spool = _earlier_result(session, payload.operation_id, digest)
         if spool is None:
             spool = _at_revision(session, spool_id, payload.revision)
-            if spool.archived:
-                raise OperationError("spool_archived", kind=ErrorKind.CONFLICT)
-            balance_mg = _balance_after(spool, payload)
-            session.add(
-                LocalSpoolMovement(
-                    spool_id=spool_id,
-                    kind=payload.kind,
-                    delta_mg=balance_mg - spool.remaining_mg,
-                    balance_mg=balance_mg,
-                    reason=payload.reason,
-                    operation_id=str(payload.operation_id),
-                    request_digest=digest,
-                    actor_id=actor.id,
-                )
-            )
-            spool.remaining_mg = balance_mg
-            spool.revision += 1
+            _stage_reading(session, actor, spool, payload, digest)
         result = _read(spool)
     return result
 
@@ -260,3 +245,45 @@ def _balance_after(spool: LocalSpool, payload: SpoolWeigh) -> int:
                     "spool_balance_too_large", kind=ErrorKind.UNPROCESSABLE
                 )
             return balance_mg
+
+
+def _stage_reading(
+    session: Session, actor: User, spool: LocalSpool, payload: SpoolWeigh, digest: str
+) -> None:
+    if spool.archived:
+        raise OperationError("spool_archived", kind=ErrorKind.CONFLICT)
+    balance_mg = _balance_after(spool, payload)
+    session.add(
+        LocalSpoolMovement(
+            spool_id=stored_id(spool),
+            kind=payload.kind,
+            delta_mg=balance_mg - spool.remaining_mg,
+            balance_mg=balance_mg,
+            reason=payload.reason,
+            operation_id=str(payload.operation_id),
+            request_digest=digest,
+            actor_id=actor.id,
+        )
+    )
+    spool.remaining_mg = balance_mg
+    spool.revision += 1
+
+
+def stage_print_usage(
+    session: Session, actor: User, job_id: int, usage: LocalPrintUsage
+) -> LocalSpoolRead:
+    """Charge the exact roll revision in the print record's transaction."""
+    config = source.lock(session)
+    require_current_admin(session, stored_id(actor), actor.auth_version, lock=True)
+    spool = _at_revision(session, usage.spool_id, usage.revision)
+    if not config.local_inventory_enabled or _read(spool).label_ref != usage.label_ref:
+        raise OperationError("spool_changed", kind=ErrorKind.CONFLICT)
+    reading = SpoolWeigh(
+        revision=usage.revision,
+        operation_id=uuid4(),
+        kind=SpoolMovementKind.ADJUST,
+        grams=-usage.grams,
+        reason=f"Print #{job_id}",
+    )
+    _stage_reading(session, actor, spool, reading, _digest(f"print:{job_id}", reading))
+    return _read(spool)

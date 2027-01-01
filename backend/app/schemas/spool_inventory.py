@@ -77,6 +77,15 @@ class SpoolMovementRead(BaseModel):
     created_at: StoredUtcInstant
 
 
+class LocalPrintUsage(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    spool_id: Revision
+    revision: Revision
+    label_ref: str = Field(pattern=r"^[a-f0-9]{32}$")
+    grams: StartingGrams
+
+
 class SpoolCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 

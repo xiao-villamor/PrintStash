@@ -1,7 +1,7 @@
 /** A workshop without Spoolman can weigh a roll and trace its balance after reloading. */
 import { readFile } from "node:fs/promises";
 import { expect, SOURCE_ADMIN, test } from "../installations/fixtures";
-import { collapseNavigationSidebar } from "../util";
+import { collapseNavigationSidebar, uploadGcodeModel, openModelPage } from "../util";
 
 test.describe("Local inventory", () => {
   test("a weighed roll retains its movement history after reload", async ({ site }) => {
@@ -78,6 +78,25 @@ test.describe("Local inventory", () => {
       const shelf = page.getByRole("region", { name: "Spools" });
       await expect(shelf).toContainText("Ocean PLA");
       await expect(shelf).toContainText(/625\s*g/);
+    });
+    await test.step("Record actual usage on an unlisted printer", async () => {
+      const result = page.getByRole("dialog", { name: "Record result" });
+      await uploadGcodeModel(page, "Ocean bracket");
+      await openModelPage(page, "Ocean bracket");
+      await page.getByRole("button", { name: "Record result", exact: true }).click();
+      await result.getByRole("button", { name: "Printer", exact: true }).click();
+      await page.getByRole("button", { name: "Other (not listed)…", exact: true }).click();
+      await result.getByLabel("Printer name").fill("Workshop printer");
+      await result.getByRole("button", { name: "Spool", exact: true }).click();
+      await page.getByRole("option", { name: /Ocean PLA/ }).click();
+      await result.getByLabel("Filament used (g)").fill("25");
+      await expect(result).toContainText(/After saving, 600\s*g/);
+      await result.getByRole("button", { name: "Save record" }).click();
+      await expect(result).toBeHidden();
+      await page.goto("/materials");
+      await expect(roll).toContainText(/600\s*g/);
+      await roll.getByRole("button", { name: "History" }).click();
+      await expect(dialog).toContainText(/Print #\d+/);
     });
   });
 });

@@ -5,7 +5,9 @@
 ### Added
 
 - **Materials.** Track rolls without Spoolman. Register partly used spools,
-  weigh them and review their balance history. Duplicate a roll, print its QR label or export stock as CSV. Adding the first roll selects
+  weigh them and review their balance history. Duplicate a roll, print its
+  QR label or export stock as CSV. When logging a print, enter the grams
+  used to deduct them from a roll. Adding the first roll selects
   [local inventory](docs/provider-support.md#track-spools-locally). Automatic
   print deductions and queue reservations still require Spoolman.
 

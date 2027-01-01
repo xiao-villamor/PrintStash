@@ -22097,6 +22097,49 @@
         "title": "LoadAverage",
         "type": "object"
       },
+      "LocalPrintUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "grams": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Grams"
+          },
+          "label_ref": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Label Ref",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "spool_id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Spool Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "spool_id",
+          "revision",
+          "label_ref",
+          "grams"
+        ],
+        "title": "LocalPrintUsage",
+        "type": "object"
+      },
       "LocalSpoolRead": {
         "properties": {
           "archived": {
@@ -24880,6 +24923,16 @@
               }
             ],
             "title": "Finished At"
+          },
+          "local_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalPrintUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "printer_id": {
             "anyOf": [

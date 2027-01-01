@@ -586,6 +586,7 @@ export interface ModelUpdate {
 }
 
 export interface ManualPrintJobCreate {
+  local_usage?: { spool_id: number; revision: number; label_ref: string; grams: number };
   printer_id?: number | null;
   printer_name?: string | null;
   file_id: number;

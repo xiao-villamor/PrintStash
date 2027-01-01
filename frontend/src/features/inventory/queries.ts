@@ -33,8 +33,12 @@ const inventoryOptions = queryOptions({
   staleTime: 0,
 });
 
-export function useInventory() {
-  return useQuery(inventoryOptions);
+export function useInventory(enabled = true) {
+  return useQuery({ ...inventoryOptions, enabled });
+}
+
+export function refreshInventory(client: QueryClient) {
+  return client.invalidateQueries({ queryKey: inventoryRoot });
 }
 
 const historyKey = (id: number) => [...inventoryRoot, "history", id] as const;
@@ -102,7 +106,7 @@ export function useSpoolWrite() {
     mutationFn: send,
     onSuccess: (receipt) => publish(client, receipt),
     onSettled: () => {
-      void client.invalidateQueries({ queryKey: inventoryRoot });
+      void refreshInventory(client);
     },
   });
 }

@@ -515,8 +515,17 @@ inventory even when you disable it.
 4. Use **History** to check how the balance changed. To correct a mistake,
    record a new measurement or adjustment with a reason.
 
-Local balances change manually. Finishing a print does not deduct material
-from a local roll. You can still use manual printer feeds and filament profiles.
+### Record a print against a roll
+
+On the model page, choose **Record result** for a print missing from history.
+Choose the printer or enter its name, select a spool and enter the filament
+used in grams. Check the balance shown before saving. This works for completed,
+failed and cancelled prints. The spool history records the print number.
+
+Leave **No spool** selected if you already accounted for that material.
+Recording an existing print’s verdict and live printer updates leave local
+stock unchanged. If someone weighs the roll while you are editing, check
+the new balance and select the roll again.
 
 ### Label a roll or register another like it
 

@@ -38,6 +38,7 @@ from app.schemas.printers import (
 )
 from app.schemas.production_costing import JobProductionCost, PrinterExpenses
 from app.schemas.revision_projects import RevisionProjectRead
+from app.schemas.spool_inventory import LocalPrintUsage
 
 
 class MetadataRead(BaseModel):
@@ -850,6 +851,30 @@ class ModelUpdate(BaseModel):
 
 class ManualPrintJobCreate(SpoolPlanRequest):
     model_config = ConfigDict(extra="forbid")
+
+    local_usage: LocalPrintUsage | None = None
+
+    @model_validator(mode="after")
+    def validate_local_usage(self) -> "ManualPrintJobCreate":
+        if self.local_usage is not None:
+            if self.state not in {
+                PrintJobState.COMPLETED,
+                PrintJobState.FAILED,
+                PrintJobState.CANCELLED,
+            }:
+                raise ValueError("local_usage_requires_finished_print")
+            if any(
+                field is not None
+                for field in (
+                    self.spool_id,
+                    self.spool_name,
+                    self.spool_filament_id,
+                    self.spool_selection_target,
+                    self.spool_plan,
+                )
+            ):
+                raise ValueError("local_usage_conflicts_with_spool_plan")
+        return self
 
     # Either reference a registered printer (`printer_id`) or pass a free-text
     # `printer_name` for an ad-hoc printer that isn't in the vault.
