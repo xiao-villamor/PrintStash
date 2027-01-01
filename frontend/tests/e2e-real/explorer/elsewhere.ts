@@ -240,6 +240,7 @@ export const ELSEWHERE = {
     "chooseTelegramLanguage",
     "createTelegramPairing",
   ),
+  inventory: of("materials", "createSpool", "updateSpool", "weighSpool"),
   "spool-reservations": of(
     "materials",
     "previewReservation",
