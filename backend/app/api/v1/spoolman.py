@@ -26,6 +26,7 @@ from app.modules.printing import (
     spool_consumption_admin,
     spoolman_editing,
 )
+from app.modules.printing.spool_inventory import source as inventory_source
 from app.modules.printing.spoolman import (
     SpoolmanClient,
     SpoolmanError,
@@ -68,6 +69,16 @@ class SpoolmanUpdate(BaseModel):
     api_key: Optional[str] = None
     write_enabled: Optional[bool] = None
     write_force: Optional[bool] = Field(default=None, deprecated=True)
+
+    @property
+    def connects(self) -> bool:
+        """Whether saving this would set up Spoolman rather than clear it."""
+        return bool(
+            self.enabled
+            or self.write_enabled
+            or (self.base_url is not None and self.base_url.strip())
+            or self.api_key not in (None, "", _SECRET_MASK)
+        )
 
 
 class SpoolmanTestRequest(BaseModel):
@@ -208,6 +219,8 @@ async def update_status(
     config = config_repository.get_or_create(session, commit=False)
     session.flush()
     spoolman_editing.claim(session, actor, config, base)
+    if body.connects:
+        inventory_source.refuse_while_local(config)
     was_enabled = config.spoolman_enabled
     if body.base_url is not None or body.api_key is not None:
         changes = {}

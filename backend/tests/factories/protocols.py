@@ -60,6 +60,7 @@ from app.db.models import (
     Job,
     JobKind,
     JobState,
+    LocalSpool,
     MeshFingerprintContinuation,
     Metadata,
     Model,
@@ -372,6 +373,12 @@ class MakePrintJob(Protocol):
         state: PrintJobState = ...,
         **overrides: Any,
     ) -> PrintJob: ...
+
+
+class MakeLocalSpool(Protocol):
+    def __call__(
+        self, name: str | None = None, *, remaining_g: int = ..., **overrides: Any
+    ) -> LocalSpool: ...
 
 
 class MakePrintReview(Protocol):
@@ -719,6 +726,7 @@ __all__ = [
     "MakePrintJob",
     "MakePrintPhoto",
     "MakeRevisionProject",
+    "MakeLocalSpool",
     "MakePrintReview",
     "MakeFailureAlert",
     "MakeFailureDetector",

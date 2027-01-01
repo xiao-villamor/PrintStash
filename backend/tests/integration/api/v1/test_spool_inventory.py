@@ -1,0 +1,722 @@
+"""The filament inventory PrintStash keeps itself, as its HTTP clients see it.
+
+If this goes red, an operator without Spoolman can lose track of a roll: a
+weight changes without a movement explaining it, a repeated request counts
+twice, a stale tab overwrites a newer weighing, or two inventories are active.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from app.db.models import (
+    LocalSpool,
+    LocalSpoolMovement,
+    SpoolMovementKind,
+    SystemConfig,
+)
+from tests._statements import StatementLog
+from tests.factories.protocols import (
+    HeadersFor,
+    MakeLocalSpool,
+    MakeSystemConfig,
+    MakeUser,
+)
+
+INVENTORY = "/api/v1/inventory"
+SPOOLS = f"{INVENTORY}/spools"
+FIRST_OPERATION = "00000000-0000-4000-8000-000000000001"
+SECOND_OPERATION = "00000000-0000-4000-8000-000000000002"
+DRAFT: dict[str, Any] = {
+    "operation_id": FIRST_OPERATION,
+    "name": "Workshop PLA",
+    "material": "PLA",
+    "color_hex": "FF6A13",
+    "vendor": "Example Filaments",
+    "location": "Shelf A",
+    "tare_g": 200,
+    "initial_g": 1000,
+    "remaining_g": 1000,
+}
+WEIGHING: dict[str, Any] = {
+    "revision": 1,
+    "operation_id": SECOND_OPERATION,
+    "kind": "net",
+    "grams": 625,
+    "reason": "After a print",
+}
+SPOOLMAN_URL = "http://spoolman.local:7912"
+
+
+def _balances(client: TestClient, headers: dict[str, str], spool_id: int | None):
+    response = client.get(f"{SPOOLS}/{spool_id}/history", headers=headers)
+    assert response.status_code == 200, response.text
+    return [(row["kind"], row["delta_g"], row["balance_g"]) for row in response.json()]
+
+
+class TestReadInventory:
+    def test_starts_unconfigured(self, client: TestClient, auth_headers) -> None:
+        response = client.get(INVENTORY, headers=auth_headers)
+
+        assert response.json() == {"source": "unconfigured", "spools": []}
+
+    def test_lists_every_field_of_a_roll(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        spool = make_local_spool(
+            "Ocean", remaining_g=350, color_hex="0A84FF", tare_mg=200_500
+        )
+
+        response = client.get(INVENTORY, headers=auth_headers)
+
+        assert response.json() == {
+            "source": "local",
+            "spools": [
+                {
+                    "id": spool.id,
+                    "revision": 1,
+                    "name": "Ocean",
+                    "material": "PLA",
+                    "color_hex": "0A84FF",
+                    "vendor": None,
+                    "location": None,
+                    "tare_g": 200.5,
+                    "initial_g": 1000,
+                    "remaining_g": 350,
+                    "archived": False,
+                }
+            ],
+        }
+
+    def test_lists_archived_rolls_after_the_others(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        make_local_spool("A finished roll", archived=True)
+        make_local_spool("Roll in use")
+
+        spools = client.get(INVENTORY, headers=auth_headers).json()["spools"]
+
+        assert [spool["name"] for spool in spools] == ["Roll in use", "A finished roll"]
+
+    @pytest.mark.parametrize(
+        "configured",
+        [
+            pytest.param(
+                {"spoolman_enabled": True, "spoolman_base_url": SPOOLMAN_URL},
+                id="connected",
+            ),
+            pytest.param({"spoolman_base_url": SPOOLMAN_URL}, id="switched-off"),
+            pytest.param({"spoolman_enabled": True}, id="without-address"),
+        ],
+    )
+    def test_keeps_an_existing_spoolman_as_the_source(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_system_config: MakeSystemConfig,
+        configured: dict[str, Any],
+    ) -> None:
+        make_system_config(**configured)
+
+        response = client.get(INVENTORY, headers=auth_headers)
+
+        assert response.json() == {"source": "spoolman", "spools": []}
+
+    @pytest.mark.parametrize("history", [False, True], ids=["stock", "history"])
+    def test_refuses_a_member_read(
+        self,
+        client: TestClient,
+        user_headers,
+        make_local_spool: MakeLocalSpool,
+        history: bool,
+    ) -> None:
+        spool = make_local_spool("Shared roll")
+        path = f"{SPOOLS}/{spool.id}/history" if history else INVENTORY
+
+        response = client.get(path, headers=user_headers(scope="read"))
+
+        assert response.status_code == 403
+
+    def test_reads_many_rolls_with_the_same_statements(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_local_spool: MakeLocalSpool,
+        sql_statements: StatementLog,
+    ) -> None:
+        make_local_spool()
+        with sql_statements.recording():
+            client.get(INVENTORY, headers=auth_headers)
+        with_one = sql_statements.count
+        for _ in range(10):
+            make_local_spool()
+
+        with sql_statements.recording():
+            client.get(INVENTORY, headers=auth_headers)
+
+        assert sql_statements.count == with_one
+
+    def test_requires_a_signed_in_user(self, client: TestClient) -> None:
+        assert client.get(INVENTORY).status_code == 401
+
+
+class TestCreateSpool:
+    def test_returns_the_registered_roll(
+        self, client: TestClient, auth_headers
+    ) -> None:
+        response = client.post(SPOOLS, headers=auth_headers, json=DRAFT)
+
+        assert response.status_code == 201, response.text
+        created = response.json()
+        described = {key: DRAFT[key] for key in DRAFT if key != "operation_id"}
+        assert created == described | {
+            "id": created["id"],
+            "revision": 1,
+            "archived": False,
+        }
+
+    def test_activates_the_local_inventory(
+        self, client: TestClient, auth_headers
+    ) -> None:
+        client.post(SPOOLS, headers=auth_headers, json=DRAFT)
+
+        response = client.get(INVENTORY, headers=auth_headers)
+
+        assert response.json()["source"] == "local"
+
+    def test_opens_a_partly_used_roll_at_its_remaining_weight(
+        self, client: TestClient, auth_headers
+    ) -> None:
+        response = client.post(
+            SPOOLS, headers=auth_headers, json=DRAFT | {"remaining_g": 350.125}
+        )
+
+        assert _balances(client, auth_headers, response.json()["id"]) == [
+            ("opening", 350.125, 350.125)
+        ]
+
+    def test_accepts_an_empty_roll(self, client: TestClient, auth_headers) -> None:
+        response = client.post(
+            SPOOLS, headers=auth_headers, json=DRAFT | {"remaining_g": 0}
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json()["remaining_g"] == 0
+
+    def test_repeating_the_request_returns_the_same_roll(
+        self, client: TestClient, auth_headers, db_session: Session
+    ) -> None:
+        first = client.post(SPOOLS, headers=auth_headers, json=DRAFT)
+
+        repeated = client.post(SPOOLS, headers=auth_headers, json=DRAFT)
+
+        assert repeated.json() == first.json()
+        assert len(db_session.exec(select(LocalSpool)).all()) == 1
+
+    def test_refuses_an_operation_id_used_for_another_roll(
+        self, client: TestClient, auth_headers, db_session: Session
+    ) -> None:
+        client.post(SPOOLS, headers=auth_headers, json=DRAFT)
+
+        response = client.post(
+            SPOOLS, headers=auth_headers, json=DRAFT | {"name": "Another roll"}
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "spool_operation_reused"
+        assert len(db_session.exec(select(LocalSpool)).all()) == 1
+
+    def test_refuses_a_roll_while_spoolman_is_configured(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_system_config: MakeSystemConfig,
+        db_session: Session,
+    ) -> None:
+        make_system_config(spoolman_base_url=SPOOLMAN_URL)
+
+        response = client.post(SPOOLS, headers=auth_headers, json=DRAFT)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "spoolman_inventory_active"
+        assert db_session.exec(select(LocalSpool)).all() == []
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param({"name": "  "}, id="blank-name"),
+            pytest.param({"name": "a\x00b"}, id="control-character"),
+            pytest.param({"name": "a" * 201}, id="long-name"),
+            pytest.param({"material": None}, id="no-material"),
+            pytest.param({"color_hex": "#FF6A1"}, id="colour-with-hash"),
+            pytest.param({"initial_g": 0}, id="zero-starting-weight"),
+            pytest.param({"remaining_g": -1}, id="negative-remaining"),
+            pytest.param({"remaining_g": 1000.001}, id="remaining-over-starting"),
+            pytest.param({"remaining_g": 1.0001}, id="finer-than-a-milligram"),
+            pytest.param({"initial_g": 1_000_001}, id="over-a-tonne"),
+            pytest.param({"tare_g": -1}, id="negative-tare"),
+            pytest.param({"operation_id": "again"}, id="operation-not-a-uuid"),
+            pytest.param({"revision": 1}, id="unknown-field"),
+        ],
+    )
+    def test_refuses_an_invalid_roll(
+        self, client: TestClient, auth_headers, change: dict[str, Any]
+    ) -> None:
+        response = client.post(SPOOLS, headers=auth_headers, json=DRAFT | change)
+
+        assert response.status_code == 422, response.text
+
+    def test_refuses_a_user_who_is_not_an_administrator(
+        self, client: TestClient, user_headers, db_session: Session
+    ) -> None:
+        response = client.post(SPOOLS, headers=user_headers(scope="write"), json=DRAFT)
+
+        assert response.status_code == 403, response.text
+        assert db_session.exec(select(LocalSpool)).all() == []
+
+    def test_refuses_an_administrator_with_a_read_token(
+        self, client: TestClient, make_user: MakeUser, headers_for: HeadersFor
+    ) -> None:
+        reader = headers_for(make_user(superuser=True), scope="read")
+
+        response = client.post(SPOOLS, headers=reader, json=DRAFT)
+
+        assert response.status_code == 401, response.text
+
+
+class TestUpdateSpool:
+    def test_saves_the_edited_description(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        spool = make_local_spool("Roll", vendor="Old", tare_mg=100_000)
+        edits = {
+            "name": "Ocean",
+            "material": "PETG",
+            "color_hex": "0A84FF",
+            "vendor": None,
+            "location": "Shelf B",
+            "tare_g": 201.5,
+        }
+
+        response = client.patch(
+            f"{SPOOLS}/{spool.id}", headers=auth_headers, json={"revision": 1, **edits}
+        )
+
+        assert response.status_code == 200, response.text
+        saved = client.get(INVENTORY, headers=auth_headers).json()["spools"]
+        assert saved == [
+            edits
+            | {
+                "id": spool.id,
+                "revision": 2,
+                "initial_g": 1000,
+                "remaining_g": 1000,
+                "archived": False,
+            }
+        ]
+
+    @pytest.mark.parametrize(
+        "archived", [pytest.param(True, id="archive"), pytest.param(False, id="return")]
+    )
+    def test_changes_whether_a_roll_is_archived(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_local_spool: MakeLocalSpool,
+        archived: bool,
+    ) -> None:
+        spool = make_local_spool(archived=not archived)
+
+        response = client.patch(
+            f"{SPOOLS}/{spool.id}",
+            headers=auth_headers,
+            json={"revision": 1, "archived": archived},
+        )
+
+        assert response.json()["archived"] is archived, response.text
+
+    def test_keeps_the_history_of_an_archived_roll(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        spool = make_local_spool(remaining_g=40)
+
+        client.patch(
+            f"{SPOOLS}/{spool.id}",
+            headers=auth_headers,
+            json={"revision": 1, "archived": True},
+        )
+
+        assert _balances(client, auth_headers, spool.id) == [("opening", 40, 40)]
+
+    def test_keeps_the_revision_when_nothing_changes(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        spool = make_local_spool("Ocean")
+
+        response = client.patch(
+            f"{SPOOLS}/{spool.id}",
+            headers=auth_headers,
+            json={"revision": 1, "name": "Ocean"},
+        )
+
+        assert response.json()["revision"] == 1, response.text
+
+    def test_refuses_a_stale_edit(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        spool = make_local_spool("Ocean", revision=2)
+
+        response = client.patch(
+            f"{SPOOLS}/{spool.id}",
+            headers=auth_headers,
+            json={"revision": 1, "name": "Overwritten"},
+        )
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "spool_changed"
+        saved = client.get(INVENTORY, headers=auth_headers).json()["spools"]
+        assert saved[0]["name"] == "Ocean"
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param({}, id="no-change"),
+            pytest.param({"name": None}, id="null-name"),
+            pytest.param({"material": None}, id="null-material"),
+            pytest.param({"archived": None}, id="null-archived"),
+            pytest.param({"remaining_g": 10}, id="remaining-weight"),
+            pytest.param({"initial_g": 10}, id="starting-weight"),
+        ],
+    )
+    def test_refuses_an_invalid_edit(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_local_spool: MakeLocalSpool,
+        change: dict[str, Any],
+    ) -> None:
+        spool = make_local_spool()
+
+        response = client.patch(
+            f"{SPOOLS}/{spool.id}", headers=auth_headers, json={"revision": 1} | change
+        )
+
+        assert response.status_code == 422, response.text
+
+    def test_reports_a_missing_roll(self, client: TestClient, auth_headers) -> None:
+        response = client.patch(
+            f"{SPOOLS}/404", headers=auth_headers, json={"revision": 1, "name": "Roll"}
+        )
+
+        assert response.status_code == 404, response.text
+
+    def test_refuses_a_user_who_is_not_an_administrator(
+        self, client: TestClient, user_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        spool = make_local_spool()
+
+        response = client.patch(
+            f"{SPOOLS}/{spool.id}",
+            headers=user_headers(scope="write"),
+            json={"revision": 1, "name": "Roll"},
+        )
+
+        assert response.status_code == 403, response.text
+
+
+class TestWeighSpool:
+    @pytest.mark.parametrize(
+        ("kind", "grams", "delta", "balance"),
+        [
+            pytest.param("gross", 825, -375, 625, id="gross"),
+            pytest.param("gross", 200, -1000, 0, id="gross-equal-to-tare"),
+            pytest.param("net", 625.125, -374.875, 625.125, id="net"),
+            pytest.param("net", 1012, 12, 1012, id="net-over-starting-weight"),
+            pytest.param("net", 1000, 0, 1000, id="net-unchanged"),
+            pytest.param("adjust", -42, -42, 958, id="adjust-down"),
+            pytest.param("adjust", -1000, -1000, 0, id="adjust-to-zero"),
+            pytest.param("adjust", 0.001, 0.001, 1000.001, id="adjust-up"),
+        ],
+    )
+    def test_records_the_balance_with_its_movement(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_local_spool: MakeLocalSpool,
+        kind: str,
+        grams: float,
+        delta: float,
+        balance: float,
+    ) -> None:
+        spool = make_local_spool(tare_mg=200_000)
+
+        response = client.post(
+            f"{SPOOLS}/{spool.id}/weigh",
+            headers=auth_headers,
+            json=WEIGHING | {"kind": kind, "grams": grams},
+        )
+
+        assert response.status_code == 200, response.text
+        weighed = response.json()
+        assert (weighed["remaining_g"], weighed["revision"]) == (balance, 2)
+        assert _balances(client, auth_headers, spool.id)[0] == (kind, delta, balance)
+
+    def test_repeating_the_request_counts_once(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        url = f"{SPOOLS}/{make_local_spool().id}"
+        adjustment = WEIGHING | {"kind": "adjust", "grams": -42}
+        client.post(f"{url}/weigh", headers=auth_headers, json=adjustment)
+
+        repeated = client.post(f"{url}/weigh", headers=auth_headers, json=adjustment)
+
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json()["remaining_g"] == 958
+        history = client.get(f"{url}/history", headers=auth_headers).json()
+        assert len(history) == 2
+
+    def test_refuses_an_operation_id_used_for_another_weighing(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        url = f"{SPOOLS}/{make_local_spool().id}/weigh"
+        client.post(url, headers=auth_headers, json=WEIGHING)
+
+        response = client.post(url, headers=auth_headers, json=WEIGHING | {"grams": 1})
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "spool_operation_reused"
+
+    def test_refuses_an_operation_id_used_for_another_roll(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        weighed, other = make_local_spool(), make_local_spool()
+        client.post(f"{SPOOLS}/{weighed.id}/weigh", headers=auth_headers, json=WEIGHING)
+
+        response = client.post(
+            f"{SPOOLS}/{other.id}/weigh", headers=auth_headers, json=WEIGHING
+        )
+
+        assert response.status_code == 409, response.text
+        assert _balances(client, auth_headers, other.id) == [("opening", 1000, 1000)]
+
+    @pytest.mark.parametrize(
+        ("roll", "weighing", "status", "detail"),
+        [
+            pytest.param({"revision": 2}, {}, 409, "spool_changed", id="stale"),
+            pytest.param({"archived": True}, {}, 409, "spool_archived", id="archived"),
+            pytest.param(
+                {"tare_mg": None},
+                {"kind": "gross", "grams": 825},
+                422,
+                "spool_tare_unknown",
+                id="gross-without-tare",
+            ),
+            pytest.param(
+                {"tare_mg": 200_000},
+                {"kind": "gross", "grams": 199.999},
+                422,
+                "spool_gross_below_tare",
+                id="gross-below-tare",
+            ),
+            pytest.param(
+                {},
+                {"kind": "adjust", "grams": -1000.001},
+                422,
+                "spool_balance_negative",
+                id="below-zero",
+            ),
+            pytest.param(
+                {},
+                {"kind": "adjust", "grams": 1_000_000},
+                422,
+                "spool_balance_too_large",
+                id="over-a-tonne",
+            ),
+        ],
+    )
+    def test_keeps_the_balance_when_it_refuses(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_local_spool: MakeLocalSpool,
+        roll: dict[str, Any],
+        weighing: dict[str, Any],
+        status: int,
+        detail: str,
+    ) -> None:
+        spool = make_local_spool(**roll)
+
+        response = client.post(
+            f"{SPOOLS}/{spool.id}/weigh",
+            headers=auth_headers,
+            json=WEIGHING | weighing,
+        )
+
+        assert (response.status_code, response.json()["detail"]) == (status, detail)
+        assert _balances(client, auth_headers, spool.id) == [("opening", 1000, 1000)]
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param({"kind": "opening"}, id="opening"),
+            pytest.param({"kind": "adjust", "grams": 0}, id="adjust-by-nothing"),
+            pytest.param({"grams": -1}, id="negative-net"),
+            pytest.param({"kind": "gross", "grams": -1}, id="negative-gross"),
+            pytest.param({"grams": 1.0001}, id="finer-than-a-milligram"),
+            pytest.param({"reason": " "}, id="blank-reason"),
+        ],
+    )
+    def test_refuses_an_invalid_weighing(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_local_spool: MakeLocalSpool,
+        change: dict[str, Any],
+    ) -> None:
+        response = client.post(
+            f"{SPOOLS}/{make_local_spool().id}/weigh",
+            headers=auth_headers,
+            json=WEIGHING | change,
+        )
+
+        assert response.status_code == 422, response.text
+
+    def test_reports_a_missing_roll(self, client: TestClient, auth_headers) -> None:
+        response = client.post(
+            f"{SPOOLS}/404/weigh", headers=auth_headers, json=WEIGHING
+        )
+
+        assert response.status_code == 404, response.text
+
+    def test_refuses_a_user_who_is_not_an_administrator(
+        self, client: TestClient, user_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        response = client.post(
+            f"{SPOOLS}/{make_local_spool().id}/weigh",
+            headers=user_headers(scope="write"),
+            json=WEIGHING,
+        )
+
+        assert response.status_code == 403, response.text
+
+
+class TestReadSpoolHistory:
+    def test_explains_the_newest_change_first(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        url = f"{SPOOLS}/{make_local_spool().id}"
+        client.post(f"{url}/weigh", headers=auth_headers, json=WEIGHING)
+
+        history = client.get(f"{url}/history", headers=auth_headers).json()
+
+        assert [row["reason"] for row in history] == [
+            "After a print",
+            "Opening balance",
+        ]
+
+    def test_continues_below_an_already_read_movement(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        url = f"{SPOOLS}/{make_local_spool().id}"
+        client.post(f"{url}/weigh", headers=auth_headers, json=WEIGHING)
+        newest = client.get(f"{url}/history?limit=1", headers=auth_headers).json()
+
+        older = client.get(
+            f"{url}/history?limit=1&before={newest[0]['id']}", headers=auth_headers
+        ).json()
+
+        assert [row["kind"] for row in newest + older] == ["net", "opening"]
+
+    def test_leaves_out_the_movements_of_other_rolls(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        spool = make_local_spool(remaining_g=100)
+        make_local_spool(remaining_g=50)
+
+        assert _balances(client, auth_headers, spool.id) == [("opening", 100, 100)]
+
+    def test_records_who_weighed_the_roll(
+        self,
+        client: TestClient,
+        db_session: Session,
+        make_local_spool: MakeLocalSpool,
+        make_user: MakeUser,
+        headers_for: HeadersFor,
+    ) -> None:
+        admin = make_user(superuser=True)
+        client.post(
+            f"{SPOOLS}/{make_local_spool().id}/weigh",
+            headers=headers_for(admin, scope="admin"),
+            json=WEIGHING,
+        )
+
+        movement = db_session.exec(
+            select(LocalSpoolMovement).where(
+                LocalSpoolMovement.kind == SpoolMovementKind.NET
+            )
+        ).one()
+
+        assert movement.actor_id == admin.id
+
+    def test_reports_a_missing_roll(self, client: TestClient, auth_headers) -> None:
+        response = client.get(f"{SPOOLS}/404/history", headers=auth_headers)
+
+        assert response.status_code == 404, response.text
+
+    def test_requires_a_signed_in_user(
+        self, client: TestClient, make_local_spool: MakeLocalSpool
+    ) -> None:
+        response = client.get(f"{SPOOLS}/{make_local_spool().id}/history")
+
+        assert response.status_code == 401
+
+
+class TestSpoolmanBesideLocalRolls:
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            pytest.param({"enabled": True}, id="enable"),
+            pytest.param({"base_url": SPOOLMAN_URL}, id="address"),
+            pytest.param({"api_key": "fake-key"}, id="key"),
+            pytest.param({"write_enabled": True}, id="writes"),
+        ],
+    )
+    def test_refuses_to_connect_spoolman(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_local_spool: MakeLocalSpool,
+        db_session: Session,
+        settings: dict[str, Any],
+    ) -> None:
+        make_local_spool()
+
+        response = client.put("/api/v1/spoolman", headers=auth_headers, json=settings)
+
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "local_inventory_active"
+        db_session.expire_all()
+        config = db_session.get_one(SystemConfig, 1)
+        assert (
+            config.spoolman_enabled,
+            config.spoolman_base_url,
+            config.spoolman_api_key,
+            config.spoolman_write_enabled,
+        ) == (False, None, None, False)
+
+    def test_accepts_settings_that_leave_spoolman_off(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ) -> None:
+        make_local_spool()
+
+        response = client.put(
+            "/api/v1/spoolman",
+            headers=auth_headers,
+            json={"enabled": False, "base_url": "", "write_enabled": False},
+        )
+
+        assert response.status_code == 200, response.text

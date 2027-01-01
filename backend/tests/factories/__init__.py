@@ -108,6 +108,7 @@ from tests.factories.library import (
     tag_model,
     tag_multipart_model,
 )
+from tests.factories.local_spools import build_local_spool
 from tests.factories.manufacturing import (
     build_multipart_build,
     build_multipart_build_attempt,
@@ -335,6 +336,7 @@ __all__ = [
     "build_printer_bed_label",
     "build_print_photo",
     "build_print_review",
+    "build_local_spool",
     "build_stored_print_photo",
     "build_revision_project",
     "build_stored_revision_project",

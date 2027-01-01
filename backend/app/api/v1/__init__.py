@@ -67,6 +67,7 @@ from app.api.v1 import (
     slicer_profiles,
     snapshots,
     source_archives,
+    spool_inventory,
     spool_reservations,
     spoolman,
     statistics_dashboards,
@@ -158,6 +159,7 @@ api_router.include_router(printer_care.router)
 api_router.include_router(notifications.router)
 api_router.include_router(telegram.router)
 api_router.include_router(spoolman.router)
+api_router.include_router(spool_inventory.router)
 api_router.include_router(spool_reservations.router)
 api_router.include_router(share.router)
 api_router.include_router(share.admin_router)
