@@ -563,6 +563,17 @@ The first use date supplies the opening date. Verify the currency matches.
 Old movements, printer assignments, tags and custom field definitions stay in
 Spoolman. The import does not establish a connection or synchronize later edits.
 
+### Monitor stock in Prometheus
+
+Scrape `/api/v1/inventory/metrics` with a read-only administrator API
+token as a bearer token. This endpoint is separate from the general server
+metrics. Each series carries only the local `spool_id`. Track
+`printstash_spool_remaining_grams`, `printstash_spool_used_grams` and
+`printstash_spool_archived`. The used amount is the difference from the
+starting weight, floored at zero. Weighing can correct that value in either
+direction. `printstash_spool_remaining_meters` appears when diameter and
+density are known.
+
 ### Record a print against a roll
 
 On the model page, choose **Record result** for a print missing from history.

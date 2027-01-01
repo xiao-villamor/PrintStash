@@ -955,3 +955,43 @@ class TestSpoolmanSnapshot:
         response = client.post(self.path, headers=auth_headers, json=[self.item])
         assert response.status_code == 409
         assert client.get(INVENTORY, headers=auth_headers).json()["spools"] == []
+
+
+class TestInventoryMetrics:
+    def test_scrape_tracks_the_current_balance_only(
+        self, client: TestClient, auth_headers, make_local_spool: MakeLocalSpool
+    ):
+        spool = make_local_spool(
+            "Private blue",
+            remaining_g=625,
+            location="Private room",
+            specifications={"density_g_cm3": 1.25, "diameter_mm": 2},
+        )
+        response = client.get(f"{INVENTORY}/metrics", headers=auth_headers)
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/plain")
+        assert "Private" not in response.text
+        key = f'{{spool_id="{spool.id}"}}'
+        assert f"printstash_spool_remaining_grams{key} 625.0" in response.text
+        assert f"printstash_spool_used_grams{key} 375.0" in response.text
+        assert f"printstash_spool_remaining_meters{key} 159.155" in response.text
+        assert (
+            client.post(
+                f"{SPOOLS}/{spool.id}/weigh",
+                headers=auth_headers,
+                json={**WEIGHING, "kind": "net", "grams": 0},
+            ).status_code
+            == 200
+        )
+        updated = client.get(f"{INVENTORY}/metrics", headers=auth_headers)
+        assert f"printstash_spool_remaining_grams{key} 0.0" in updated.text
+        assert "625.0" not in updated.text
+
+    def test_metrics_require_admin_access(self, client: TestClient, user_headers):
+        assert client.get(f"{INVENTORY}/metrics").status_code == 401
+        assert (
+            client.get(
+                f"{INVENTORY}/metrics", headers=user_headers(scope="read")
+            ).status_code
+            == 403
+        )

@@ -73805,6 +73805,32 @@
         ]
       }
     },
+    "/api/v1/inventory/metrics": {
+      "get": {
+        "operationId": "read_inventory_metrics_api_v1_inventory_metrics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read Inventory Metrics",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
     "/api/v1/inventory/spools": {
       "post": {
         "operationId": "create_spool_api_v1_inventory_spools_post",

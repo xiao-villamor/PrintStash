@@ -17,7 +17,8 @@
   usage when the printer supplies a matching final reading. Record purchase
   prices, dates, lots and custom fields. Diameter and density determine
   how many meters remain. Reuse a filament profile and group stock by
-  material, manufacturer or storage location.
+  material, manufacturer or storage location. Administrators can monitor
+  stock through a dedicated Prometheus endpoint.
 
 ## 0.19.0
 

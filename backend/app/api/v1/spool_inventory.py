@@ -3,13 +3,15 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
+from fastapi.responses import PlainTextResponse
+from prometheus_client import CONTENT_TYPE_LATEST
 from sqlmodel import Session
 
 from app.core.security import require_auth, require_superuser
 from app.db.integer_range import MAX_INTEGER
 from app.db.models import User
 from app.db.session import get_session
-from app.modules.printing.spool_inventory import catalog, stock
+from app.modules.printing.spool_inventory import catalog, metrics, stock
 from app.schemas.spool_inventory import (
     CatalogPage,
     InventoryRead,
@@ -78,3 +80,12 @@ def import_spoolman_snapshot(
     payload: SpoolmanSnapshot, actor: Admin, session: Database
 ) -> ImportReceipt:
     return stock.import_snapshot(session, actor, payload)
+
+
+@router.get(
+    "/metrics",
+    dependencies=[Depends(require_superuser)],
+    response_class=PlainTextResponse,
+)
+def read_inventory_metrics(session: Database) -> PlainTextResponse:
+    return PlainTextResponse(metrics.render(session), media_type=CONTENT_TYPE_LATEST)

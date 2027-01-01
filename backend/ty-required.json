@@ -414,6 +414,7 @@
     "app/modules/printing/spool_inventory/__init__.py",
     "app/modules/printing/spool_inventory/catalog.py",
     "app/modules/printing/spool_inventory/ledger.py",
+    "app/modules/printing/spool_inventory/metrics.py",
     "app/modules/printing/spool_inventory/source.py",
     "app/modules/printing/spool_inventory/specifications.py",
     "app/modules/printing/spool_inventory/stock.py",

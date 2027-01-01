@@ -184,13 +184,11 @@ test.describe("Local inventory", () => {
     ];
     for (let attempt = 0; attempt < 2; attempt++) {
       await page.getByRole("button", { name: "Import from Spoolman" }).click();
-      await dialog
-        .getByLabel("Spoolman JSON file")
-        .setInputFiles({
-          name: "spools.json",
-          mimeType: "application/json",
-          buffer: Buffer.from(JSON.stringify(snapshot)),
-        });
+      await dialog.getByLabel("Spoolman JSON file").setInputFiles({
+        name: "spools.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(snapshot)),
+      });
       await dialog.getByRole("button", { name: "Import (1)" }).click();
       await expect(dialog).toBeHidden();
       await expect(roll).toHaveCount(1);
