@@ -13,6 +13,10 @@ test.describe("Local inventory", () => {
       const path = new URL(request.url()).pathname;
       if (path.startsWith("/api/v1/spoolman")) externalReads.push(path);
     });
+    const preset = await page.request.post("/api/v1/filament-profiles", {
+      data: { name: "Ocean PLA", material_type: "PLA", cost_per_kg: 20 },
+    });
+    expect(preset.ok(), await preset.text()).toBeTruthy();
     await page.goto("/materials");
     const dialog = page.getByRole("dialog");
     const roll = page.getByRole("row", { name: /Ocean PLA/ });
@@ -20,15 +24,15 @@ test.describe("Local inventory", () => {
     await test.step("Register the roll", async () => {
       await expect(page.getByText(/can’t switch to Spoolman later/)).toBeVisible();
       await page.getByRole("button", { name: "Add spool" }).click();
-      await dialog.getByLabel("Name", { exact: true }).fill("Ocean PLA");
-      await dialog.getByLabel("Material", { exact: true }).fill("PLA");
+      await dialog.getByLabel("Filament profile").selectOption({ label: "Ocean PLA" });
+      await expect(dialog.getByLabel("Material", { exact: true })).toHaveValue("PLA");
       await dialog.getByLabel("Starting weight (g)").fill("1000");
       await dialog.getByLabel("Remaining weight (g)").fill("1000");
       await dialog.getByLabel("Tare (g)").fill("200");
       await dialog.getByText("Filament and purchase details").click();
       await dialog.getByLabel("Diameter (mm)").fill("2");
       await dialog.getByLabel("Density (g/cm³)").fill("1.25");
-      await dialog.getByLabel("Purchase price").fill("20");
+      await expect(dialog.getByLabel("Purchase price")).toHaveValue("20");
       await dialog.getByLabel("Lot number").fill("OC-42");
       await dialog.getByRole("button", { name: "Add custom field" }).click();
       await dialog.getByLabel("Field name").fill("Finish");
@@ -59,8 +63,14 @@ test.describe("Local inventory", () => {
       await more.click();
       await page.getByRole("menuitem", { name: "Duplicate" }).click();
       await dialog.getByLabel("Name", { exact: true }).fill("Second PLA");
+      await dialog.getByLabel("Storage location").fill("Dry box");
       await save.click();
       await expect(page.getByRole("row", { name: /Second PLA/ })).toBeVisible();
+      await page.getByRole("combobox", { name: "Group by" }).selectOption("material");
+      await expect(page.getByRole("rowheader", { name: /^PLA 2/ })).toContainText(/1,?625\s*g/);
+      const location = page.getByRole("combobox", { name: "Storage location" });
+      await location.selectOption("Dry box");
+      await expect(roll).toHaveCount(0);
       const download = page.waitForEvent("download");
       await page.getByRole("button", { name: "Export CSV" }).click();
       const csv = await readFile(await (await download).path(), "utf8");
@@ -68,6 +78,7 @@ test.describe("Local inventory", () => {
       expect(csv).toContain("Silk");
       expect(csv).toContain("Second PLA");
       expect(csv).toContain("Ocean PLA");
+      await location.selectOption("");
       await more.click();
       await page.getByRole("menuitem", { name: "Print label" }).click();
       await expect(dialog.getByRole("img", { name: "Print label" })).toBeVisible();

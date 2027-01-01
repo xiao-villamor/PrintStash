@@ -196,6 +196,8 @@ interface SpoolCatalogProps<T extends { id: number }> {
   loading: boolean;
   observation?: ReactNode;
   filter?: ReactNode;
+  controls?: ReactNode;
+  groupBy?: (spool: T) => string | null;
   empty: { title: string; description?: string };
   last: LastColumn<T>;
   headingRef?: RefObject<HTMLHeadingElement | null>;
@@ -212,6 +214,8 @@ export function SpoolCatalog<T extends { id: number }>({
   loading,
   observation,
   filter,
+  controls,
+  groupBy,
   empty,
   last,
   headingRef,
@@ -283,6 +287,7 @@ export function SpoolCatalog<T extends { id: number }>({
             }}
           />
         </div>
+        {controls}
         {spools && (
           <p role="status" className="text-sm text-muted-foreground">
             {t("materials.shownCount", {
@@ -310,17 +315,13 @@ export function SpoolCatalog<T extends { id: number }>({
           <table aria-busy={loading} className="w-full table-fixed text-sm">
             <caption className="sr-only">{t("materials.inventory")}</caption>
             <SpoolTableHead last={last} />
-            <tbody>
-              {loading ? (
+            {loading ? (
+              <tbody>
                 <LoadingRows />
-              ) : (
-                filtered.slice(0, visible).map(({ spool, facts }) => (
-                  <SpoolRow key={spool.id} spool={facts}>
-                    <td className={`${cellClass} ${last.cellClass}`}>{last.render(spool)}</td>
-                  </SpoolRow>
-                ))
-              )}
-            </tbody>
+              </tbody>
+            ) : (
+              <StockRows rows={filtered} visible={visible} last={last} groupBy={groupBy} />
+            )}
           </table>
         </div>
       )}
@@ -342,4 +343,59 @@ export function SpoolCatalog<T extends { id: number }>({
       )}
     </Card>
   );
+}
+
+function StockRows<T extends { id: number }>({
+  rows,
+  visible,
+  last,
+  groupBy,
+}: {
+  rows: { spool: T; facts: CatalogSpool }[];
+  visible: number;
+  last: LastColumn<T>;
+  groupBy?: (spool: T) => string | null;
+}) {
+  const { t, locale } = useI18n();
+  const groups = new Map<string | null, typeof rows>();
+  for (const row of rows) {
+    const key = groupBy?.(row.spool) ?? null;
+    const existing = groups.get(key);
+    if (existing) existing.push(row);
+    else groups.set(key, [row]);
+  }
+  let left = visible;
+  const sections: ReactNode[] = [];
+  for (const [key, items] of [...groups].sort(([a], [b]) =>
+    (a ?? "").localeCompare(b ?? "", locale),
+  )) {
+    if (left <= 0) break;
+    const page = items.slice(0, left);
+    left -= page.length;
+    sections.push(
+      <tbody key={JSON.stringify(key)}>
+        {groupBy && (
+          <tr className="border-t bg-muted/40">
+            <th
+              scope="rowgroup"
+              colSpan={7}
+              className="px-3 py-2 text-start font-medium wrap-anywhere"
+            >
+              {key ?? t("Unknown")}{" "}
+              <span className="ms-2 text-xs tabular-nums text-muted-foreground">
+                {formatNumber(items.length)} ·{" "}
+                {spoolWeight(items.reduce((sum, row) => sum + (row.facts.remaining ?? 0), 0))}
+              </span>
+            </th>
+          </tr>
+        )}
+        {page.map(({ spool, facts }) => (
+          <SpoolRow key={spool.id} spool={facts}>
+            <td className={`${cellClass} ${last.cellClass}`}>{last.render(spool)}</td>
+          </SpoolRow>
+        ))}
+      </tbody>,
+    );
+  }
+  return sections;
 }

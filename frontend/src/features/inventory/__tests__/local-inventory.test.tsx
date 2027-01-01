@@ -24,6 +24,24 @@ afterEach(() => {
 });
 
 describe("LocalInventory", () => {
+  it("totals only matching stock in each material group", async () => {
+    renderInventory([
+      aLocalSpool({ remaining_g: 125 }),
+      aLocalSpool({ id: 9, name: "Satin", remaining_g: 275, location: "Dry box" }),
+      aLocalSpool({ id: 10, name: "Ice", material: "PETG", remaining_g: 10 }),
+    ]);
+    await spoolRow(/Ocean PLA/);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Group by" }), "material");
+    expect(screen.getByRole("rowheader", { name: /PLA.*400 g/ })).toBeVisible();
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Storage location" }),
+      "Dry box",
+    );
+    expect(screen.getByRole("rowheader", { name: /PLA.*275 g/ })).toBeVisible();
+    expect(screen.queryByText("Ice")).toBeNull();
+    await enter(screen.getByRole("searchbox"), "Ocean");
+    expect(screen.queryByRole("rowheader")).toBeNull();
+  });
   it("shows what is left on each spool", async () => {
     renderInventory([aLocalSpool({ remaining_g: 625 })]);
 

@@ -39,6 +39,44 @@ async function fillRequired(dialog: Dialog) {
 }
 
 describe("AddSpoolDialog", () => {
+  it("prices a partial-size roll from the profile until manually overridden", async () => {
+    const app = renderInventory([], {
+      routes: {
+        "GET /api/v1/filament-profiles": () =>
+          json([
+            {
+              id: 1,
+              name: "Ocean PLA",
+              material_type: "PLA",
+              material_brand: "Prusament",
+              diameter_mm: 1.75,
+              density_g_cm3: 1.24,
+              cost_per_kg: 22,
+            },
+          ]),
+      },
+    });
+    app.accept(CREATE, aLocalSpool());
+    const dialog = await openAdd();
+    await userEvent.selectOptions(
+      await dialog.findByRole("combobox", { name: /Filament profile/ }),
+      "1",
+    );
+    await enter(dialog.getByLabelText("Starting weight (g)"), "500");
+    await userEvent.click(dialog.getByText("Filament and purchase details"));
+    const price = dialog.getByLabelText(/Purchase price/);
+    expect(price).toHaveValue(11);
+    await enter(price, "9");
+    await enter(dialog.getByLabelText("Starting weight (g)"), "750");
+    await save(dialog);
+    await spoolRow(/Ocean PLA/);
+    expect(app.sent("POST")[0].body).toMatchObject({
+      name: "Ocean PLA",
+      material: "PLA",
+      vendor: "Prusament",
+      specifications: { price: 9, diameter_mm: 1.75, density_g_cm3: 1.24 },
+    });
+  });
   it("keeps the original opening date off a duplicate", async () => {
     const specs = {
       price: 0,

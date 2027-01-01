@@ -19,6 +19,7 @@ export function renderInventory(spools: Spool[], { routes, ...options }: RenderA
     ...options,
     seed: [[["feature-messages", "inventory", "en"], english], ...(options.seed ?? [])],
     routes: {
+      "GET /api/v1/filament-profiles": () => json([]),
       [`GET ${INVENTORY}`]: () =>
         json({ source: stored.length > 0 ? "local" : "unconfigured", spools: stored }),
       ...routes,

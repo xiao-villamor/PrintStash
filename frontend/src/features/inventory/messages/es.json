@@ -72,5 +72,8 @@
   "field": "Nombre del campo",
   "value": "Valor",
   "repeated": "Usa otro nombre de campo.",
-  "remove": "Eliminar campo"
+  "remove": "Eliminar campo",
+  "groupBy": "Agrupar por",
+  "preset": "Perfil de filamento",
+  "copyPreset": "Copiar datos de un perfil"
 }

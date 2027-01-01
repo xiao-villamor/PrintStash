@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { Disclosure } from "@/features/printers/disclosure";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
@@ -16,6 +17,7 @@ export function SpecificationFields({
 }) {
   const text = useInventoryText();
   const id = useId();
+  const [open, setOpen] = useState(false);
   const update = (patch: Partial<Draft>) => onChange({ ...draft, ...patch });
   const changeField = (
     key: number,
@@ -25,9 +27,14 @@ export function SpecificationFields({
       extra: draft.extra.map((field) => (field.id === key ? { ...field, ...patch } : field)),
     });
   return (
-    <details className="sm:col-span-2">
-      <summary className="cursor-pointer text-sm font-medium">{text("details")}</summary>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+    <Disclosure
+      className="sm:col-span-2"
+      label={text("details")}
+      triggerClassName="text-sm font-medium"
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <div className="mt-4 grid gap-4 sm:grid-cols-2" onInvalidCapture={() => setOpen(true)}>
         {(
           [
             ["diameter_mm", "diameter", 0.1, 10],
@@ -140,6 +147,6 @@ export function SpecificationFields({
           {text("addField")}
         </Button>
       </div>
-    </details>
+    </Disclosure>
   );
 }

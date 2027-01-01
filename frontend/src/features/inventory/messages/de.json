@@ -72,5 +72,8 @@
   "field": "Feldname",
   "value": "Wert",
   "repeated": "Anderen Feldnamen wählen.",
-  "remove": "Feld entfernen"
+  "remove": "Feld entfernen",
+  "groupBy": "Gruppieren nach",
+  "preset": "Filamentprofil",
+  "copyPreset": "Profildaten übernehmen"
 }

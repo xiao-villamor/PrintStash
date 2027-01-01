@@ -72,5 +72,8 @@
   "field": "字段名称",
   "value": "值",
   "repeated": "请使用其他字段名称。",
-  "remove": "删除字段"
+  "remove": "删除字段",
+  "groupBy": "分组方式",
+  "preset": "耗材配置",
+  "copyPreset": "从配置复制详情"
 }

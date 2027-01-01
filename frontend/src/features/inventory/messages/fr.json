@@ -72,5 +72,8 @@
   "field": "Nom du champ",
   "value": "Valeur",
   "repeated": "Utilisez un autre nom de champ.",
-  "remove": "Supprimer le champ"
+  "remove": "Supprimer le champ",
+  "groupBy": "Grouper par",
+  "preset": "Profil de filament",
+  "copyPreset": "Copier les détails d’un profil"
 }

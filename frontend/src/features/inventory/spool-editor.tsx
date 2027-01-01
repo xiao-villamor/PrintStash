@@ -1,3 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
+import { filamentProfilesOptions } from "@/lib/queries/profiles";
+import type { FilamentProfileRead } from "@/types";
 import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -157,9 +160,41 @@ function DetailsFields({
           onChange={(tare) => onChange({ tare })}
         />
       </div>
-      <SpecificationFields draft={draft.specs} onChange={(specs) => onChange({ specs })} />
     </div>
   );
+}
+
+function FilamentTemplate({ onApply }: { onApply: (profile: FilamentProfileRead) => void }) {
+  const profiles = useQuery(filamentProfilesOptions());
+  const text = useInventoryText();
+  const id = useId();
+  if (!profiles.data?.length) return null;
+  return (
+    <FormField label={text("preset")} htmlFor={id} optional>
+      <select
+        id={id}
+        className="h-9 w-full rounded-md border border-field-edge bg-field-surface px-2 text-sm"
+        value=""
+        onChange={(event) => {
+          const selected = profiles.data.find((row) => String(row.id) === event.target.value);
+          if (selected) onApply(selected);
+        }}
+      >
+        <option value="">{text("copyPreset")}</option>
+        {profiles.data.map((profile) => (
+          <option key={profile.id} value={profile.id}>
+            {profile.name}
+          </option>
+        ))}
+      </select>
+    </FormField>
+  );
+}
+
+function rollPrice(rate: number | null, weight: string) {
+  const mass = readWeight(weight);
+  if (rate === null || !("grams" in mass) || mass.grams <= 0) return "";
+  return String(Math.round(rate * mass.grams * 10) / 10000);
 }
 
 export function AddSpoolDialog({
@@ -174,6 +209,7 @@ export function AddSpoolDialog({
   const text = useInventoryText();
   const [draft, setDraft] = useState(() => (template ? draftOf(template, true) : EMPTY));
   const [initial, setInitial] = useState(template ? String(template.initial_g) : "");
+  const [rate, setRate] = useState<number | null>(null);
   const [remaining, setRemaining] = useState<string | null>(null);
   const [operationId] = useState(requestKey);
   const { save, saving, problem } = useSpoolSave(text, () => {
@@ -200,6 +236,25 @@ export function AddSpoolDialog({
         void save({ kind: "create", spool, operationId });
       }}
     >
+      {!template && (
+        <FilamentTemplate
+          onApply={(profile) => {
+            setRate(profile.cost_per_kg);
+            setDraft((current) => ({
+              ...current,
+              name: profile.name,
+              material: profile.material_type ?? "",
+              vendor: profile.material_brand ?? "",
+              specs: {
+                ...(current.specs ?? draftSpecifications()),
+                diameter_mm: String(profile.diameter_mm ?? ""),
+                density_g_cm3: String(profile.density_g_cm3 ?? ""),
+                price: rollPrice(profile.cost_per_kg, initial),
+              },
+            }));
+          }}
+        />
+      )}
       <DetailsFields
         draft={draft}
         onChange={(change) => setDraft((current) => ({ ...current, ...change }))}
@@ -210,7 +265,17 @@ export function AddSpoolDialog({
           hint={uiText("Exclude the empty spool.")}
           value={initial}
           check={(value) => (value <= 0 ? text("error.start") : null)}
-          onChange={setInitial}
+          onChange={(weight) => {
+            setInitial(weight);
+            if (rate !== null)
+              setDraft((current) => ({
+                ...current,
+                specs: {
+                  ...(current.specs ?? draftSpecifications()),
+                  price: rollPrice(rate, weight),
+                },
+              }));
+          }}
         />
         <WeightField
           label={text("remaining")}
@@ -223,6 +288,13 @@ export function AddSpoolDialog({
           onChange={setRemaining}
         />
       </div>
+      <SpecificationFields
+        draft={draft.specs}
+        onChange={(specs) => {
+          if (specs.price !== draft.specs?.price) setRate(null);
+          setDraft((current) => ({ ...current, specs }));
+        }}
+      />
     </SpoolForm>
   );
 }
@@ -268,6 +340,10 @@ export function EditSpoolDialog({
       <DetailsFields
         draft={draft}
         onChange={(change) => setDraft((current) => ({ ...current, ...change }))}
+      />
+      <SpecificationFields
+        draft={draft.specs}
+        onChange={(specs) => setDraft((current) => ({ ...current, specs }))}
       />
     </SpoolForm>
   );

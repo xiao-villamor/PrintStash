@@ -514,6 +514,15 @@ inventory even when you disable it.
 4. Use **History** to check how the balance changed. To correct a mistake,
    record a new measurement or adjustment with a reason.
 
+If you have filament profiles, choose one in **Add spool** to copy its
+material, manufacturer and available physical properties. The rate per kg
+sets the price for the starting weight. You can override that price.
+Later profile edits leave the roll’s details unchanged.
+
+In Materials, filter by material, manufacturer or storage location. Choose
+**Group by** to total the matching rolls and grams in each group. Search
+and stock filters also apply to these totals.
+
 Expand **Filament and purchase details** to record diameter, density, price,
 purchase and opening dates, a lot number, notes or custom fields. Search for
 a lot number or custom value to find its rolls. Enter both diameter and density

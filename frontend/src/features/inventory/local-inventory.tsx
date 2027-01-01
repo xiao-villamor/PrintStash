@@ -18,6 +18,7 @@ import { useRouter, useSearchParams } from "@/lib/navigation";
 import { toast } from "@/lib/toast";
 import type { Spool } from "@/types/inventory";
 
+import { StockControls, type StockFilters } from "./stock-filters";
 import { SpoolLabelDialog } from "./label-dialog";
 import { exportInventory } from "./export";
 import { SpoolHistoryDialog } from "./history-dialog";
@@ -162,14 +163,30 @@ function Stock({
     low: t("materials.noneLow"),
     archived: text("noneArchived"),
   } satisfies Record<StockView, string>;
-  const visible = selected ?? views[view];
+  const [filters, setFilters] = useState<StockFilters>({});
+  const { group, material, vendor, location } = filters;
+  const visible =
+    selected ??
+    views[view].filter(
+      (spool) =>
+        (!material || material === spool.material) &&
+        (!vendor || vendor === spool.vendor) &&
+        (!location || location === spool.location),
+    );
+  const narrowed = Boolean(material || vendor || location);
   return (
     <SpoolCatalog
       spools={visible}
       total={visible.length}
       describe={catalogSpool}
       scope={ref ?? "local"}
-      view={view}
+      view={JSON.stringify([view, filters])}
+      controls={
+        !selected && (spools.length > 1 || narrowed) ? (
+          <StockControls spools={spools} filters={filters} onChange={setFilters} />
+        ) : null
+      }
+      groupBy={!selected && group ? (spool) => spool[group] : undefined}
       loading={false}
       headingRef={heading}
       observation={
@@ -197,7 +214,9 @@ function Stock({
           />
         )
       }
-      empty={{ title: selected ? text("unknownLabel") : empty[view] }}
+      empty={{
+        title: selected ? text("unknownLabel") : narrowed ? t("materials.noMatches") : empty[view],
+      }}
       last={{
         label: t("Actions"),
         headClass: "w-30 @min-[72rem]/page:w-52",
