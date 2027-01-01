@@ -50,6 +50,8 @@ class TestLocalPrintUsage:
         assert client.post(path, headers=auth_headers, json=payload).status_code == 409
         job = db_session.exec(select(PrintJob)).one()
         assert job.filament_used_g == 12.345
+        assert job.spool_selection_target is not None
+        assert job.spool_selection_target.startswith("local-target-e")
         assert job.cost == (0.2469 if state == "completed" else None)
         history = client.get(
             f"/api/v1/inventory/spools/{job.spool_id}/history", headers=auth_headers

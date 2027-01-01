@@ -1523,28 +1523,14 @@ def create_manual_print_job(
     session.add(job)
     session.flush()
     assert job.id is not None
-    roll = None
     if payload.local_usage is not None:
-        roll = stock.stage_print_usage(
-            session, current_user, job.id, payload.local_usage
-        )
-        plan = print_spools.plan_from_legacy(roll.id, roll.name, None)
-        job.filament_used_g = float(payload.local_usage.grams)
-        job.filament_g_effective = job.filament_used_g
-    print_spools.stage_plan(session, job, plan)
+        stock.stage_print_usage(session, current_user, job, payload.local_usage)
+    else:
+        print_spools.stage_plan(session, job, plan)
     if state == PrintJobState.COMPLETED:
         job.filament_g_effective, job.cost = print_results.resolve_completion_cost(
             session, job
         )
-        if (
-            roll is not None
-            and roll.specifications is not None
-            and roll.specifications.price is not None
-            and job.filament_used_g is not None
-        ):
-            job.cost = round(
-                roll.specifications.price * job.filament_used_g / roll.initial_g, 4
-            )
     category = None
     if state == PrintJobState.FAILED:
         category = (

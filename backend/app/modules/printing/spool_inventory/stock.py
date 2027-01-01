@@ -18,12 +18,14 @@ from app.core.time import ensure_utc
 from app.db.models import (
     LocalSpool,
     LocalSpoolMovement,
+    PrintJob,
     SpoolMovementKind,
     SystemConfig,
     User,
 )
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
+from app.modules.printing import print_spools, spoolman_editing
 from app.modules.printing.spool_consumption_admin import require_current_admin
 from app.modules.printing.spool_inventory import ledger, source
 from app.schemas.spool_inventory import (
@@ -288,9 +290,10 @@ def _stage_reading(
 
 
 def stage_print_usage(
-    session: Session, actor: User, job_id: int, usage: LocalPrintUsage
-) -> LocalSpoolRead:
+    session: Session, actor: User, job: PrintJob, usage: LocalPrintUsage
+) -> None:
     """Charge the exact roll revision in the print record's transaction."""
+    job_id = stored_id(job)
     config = source.lock(session)
     require_current_admin(session, stored_id(actor), actor.auth_version, lock=True)
     spool = _at_revision(session, usage.spool_id, usage.revision)
@@ -304,4 +307,13 @@ def stage_print_usage(
         reason=f"Print #{job_id}",
     )
     _stage_reading(session, actor, spool, reading, _digest(f"print:{job_id}", reading))
-    return _read(spool)
+    target = source.stock_target(*spoolman_editing.read(session))
+    assert target is not None
+    print_spools.stage_plan(
+        session,
+        job,
+        print_spools.plan_from_legacy(stored_id(spool), spool.name, None),
+        selection_target=print_spools.VerifiedSpoolTarget(target),
+    )
+    job.filament_used_g = float(usage.grams)
+    job.filament_g_effective = job.filament_used_g
