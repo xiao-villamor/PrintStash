@@ -28,8 +28,12 @@ async function openRevisionFromLibrary(page: Page) {
   const card = page.getByRole("article").filter({
     has: page.getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true }),
   });
-  await card.hover();
-  await card.getByRole("button", { name: "Print Rev 1", exact: true }).click();
+  const print = card.getByRole("button", { name: "Print Rev 1", exact: true });
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    await card.hover();
+    await print.click({ timeout: 1_000 });
+  }).toPass();
 }
 
 interface RoutedFarm {

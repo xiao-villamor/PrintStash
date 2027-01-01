@@ -116,6 +116,7 @@ the history may now show **Not recorded**. Closed receipts stay unchanged.
 - **Partial imports.** An import with failed files says **Partially completed**, and a retry resumes only those files. Empty files are refused before the upload.
 - **Failed previews.** Settings counts files and failed operations apart and lists them by file.
 - **Covers.** A Model keeps a valid cover when the file it came from is moved to Trash and restored.
+- **Back to your place.** Returning from a Model to a long Library no longer lands two rows away from the card you left.
 - **Undo after a move.** Moving Models out of an open folder no longer reloads the Library and removes **Undo** when the server answers slowly.
 - **Cost estimates.** The prices and quantities you type stay in place when PrintStash finishes analyzing the G-code. The fields you left empty fill in from the file.
 - **Stopping the all-in-one container.** A stop request that arrives while the services start now ends them cleanly.

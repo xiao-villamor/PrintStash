@@ -13,6 +13,25 @@ import { scrollToLibraryEntry } from "./_scroll";
 
 useMockApi();
 
+function delayFirstScrollNotices(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    const { scrollTo } = Element.prototype;
+    const scroll: (this: Element, options: ScrollToOptions) => void = scrollTo;
+    const hold = (event: Event) => event.stopImmediatePropagation();
+    const release = () => {
+      Element.prototype.scrollTo = scrollTo;
+      window.removeEventListener("scroll", hold, true);
+    };
+    Element.prototype.scrollTo = function (this: Element, options?: ScrollToOptions | number) {
+      if (!(options instanceof Object)) return;
+      scroll.call(this, options);
+      if ((options.top ?? 0) > 0) release();
+    };
+    window.addEventListener("scroll", hold, true);
+    setTimeout(release, 1_500);
+  });
+}
+
 // These specs supply synthetic list pages. Supply their matching detail reads
 // too, since visible cards now display revision/geometry evidence from them.
 test.beforeEach(async ({ page }) => {
@@ -461,7 +480,7 @@ test.describe("Loaded Library surfaces", () => {
     expect(visible?.width).toBeGreaterThanOrEqual(40);
   });
 
-  for (const recovery of ["available", "removed", "stale"] as const) {
+  for (const recovery of ["available", "removed", "stale", "scrolled late"] as const) {
     test(`reconstructs six virtual pages when the anchor is ${recovery}`, async ({ page }) => {
       // Twelve paginated reads plus a real detail-page visit need room on a busy runner.
       test.setTimeout(60_000);
@@ -538,33 +557,38 @@ test.describe("Loaded Library surfaces", () => {
       const before = await settledTop(anchor);
       // Install before leaving so the query eviction timer uses this clock.
       await page.clock.install();
-      await openPage.click();
-      await expect(
-        page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
-      ).toBeVisible();
-      await page.clock.runFor(1_000);
-      await page.clock.fastForward(301_000);
-      returning = true;
-      await page.getByRole("link", { name: "Back", exact: true }).click();
-      if (recovery !== "removed") {
-        await expect(anchor).toBeVisible();
-
-        await expect
-          .poll(() => anchor.evaluate((node) => node.getBoundingClientRect().top))
-          .toBeCloseTo(before, 0);
-      } else {
+      const trips = recovery === "scrolled late" ? 6 : 1;
+      for (let trip = 0; trip < trips; trip += 1) {
+        returning = false;
+        restored.length = 0;
+        await openPage.click();
         await expect(
-          page.getByText(
-            "Your previous reading position could not be restored. Showing the start of this view.",
-          ),
+          page.getByRole("heading", { name: "skadis_kitchen-roll_screw", exact: true }),
         ).toBeVisible();
+        await page.clock.runFor(1_000);
+        await page.clock.fastForward(301_000);
+        if (recovery === "scrolled late") await delayFirstScrollNotices(page);
+        returning = true;
+        await page.getByRole("link", { name: "Back", exact: true }).click();
+        if (recovery !== "removed") {
+          await expect(anchor).toBeVisible();
+          const top = () => anchor.evaluate((node) => node.getBoundingClientRect().top);
+          await expect.poll(top).toBeCloseTo(before, 0);
+          expect(await settledTop(anchor)).toBeCloseTo(before, 0);
+        } else {
+          await expect(
+            page.getByText(
+              "Your previous reading position could not be restored. Showing the start of this view.",
+            ),
+          ).toBeVisible();
+        }
+        expect(restored.filter((cursor) => cursor !== null)).toEqual(
+          recovery === "stale"
+            ? ["24", "fresh-24", "fresh-48", "fresh-72", "fresh-96", "fresh-120"]
+            : ["24", "48", "72", "96", "120"],
+        );
+        expect(restored).not.toContain("192");
       }
-      expect(restored.filter((cursor) => cursor !== null)).toEqual(
-        recovery === "stale"
-          ? ["24", "fresh-24", "fresh-48", "fresh-72", "fresh-96", "fresh-120"]
-          : ["24", "48", "72", "96", "120"],
-      );
-      expect(restored).not.toContain("192");
     });
   }
 

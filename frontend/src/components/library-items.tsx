@@ -883,6 +883,7 @@ export function LibraryItems<T>({
           left: 0,
           width: "100%",
           transform: `translateY(${renderedRows[0].start - geometry.margin}px)`,
+          overflowAnchor: "none",
           gridTemplateColumns,
           gridTemplateRows: tracks.join(" "),
           gap,

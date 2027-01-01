@@ -42,9 +42,7 @@ export function useLibraryRefreshState(entry: LibraryEntry) {
  * the scroll range under a reading viewer.
  *
  * The saved identity is resolved before its current children, whose new parent
- * key may have no observer yet, so that entry is fetched explicitly. So are the
- * pages: their query stays disabled until a render after the lookup, and
- * `refetchQueries` would skip it, ending the refresh on the page it replaces. Other
+ * key may have no observer yet, so that entry is fetched explicitly. Other
  * metadata is only marked stale, without starting duplicate reads of this view.
  *
  * The cards on screen read their revisions again after the swap, so a finished
@@ -89,14 +87,6 @@ export function useLibraryRefresh(
     });
   }
 
-  async function rereadPages(addressed: boolean) {
-    const pages = queryClient
-      .getQueryCache()
-      .find({ queryKey: libraryBrowseKeys.pages(params), exact: true });
-    if (!pages || (pages.isDisabled() && !(addressed && pages.isFetched()))) return;
-    await pages.fetch(undefined, { cancelRefetch: true });
-  }
-
   return async function refresh() {
     const session = getSessionVersion();
     if (entry.session !== session || authorizationChanged || current?.status === "pending") return;
@@ -126,19 +116,20 @@ export function useLibraryRefresh(
       await queryClient.invalidateQueries({ queryKey: libraryBrowseKeys.all, refetchType: "none" });
       if (!isCurrent()) return;
       let parentId: number | null = null;
-      let addressed = true;
       if (collection !== null) {
         const lookup = await destination.lookup.refetch({ throwOnError: true });
         if (!isCurrent()) return;
         if (!lookup.data) throw new Error("Collection refresh returned no lookup");
         parentId = lookup.data.collection.id;
-        addressed = lookup.data.collection.path === collection;
       }
       lookupPending = false;
       await queryClient.cancelQueries({ queryKey: folderKeyOf(parentId), exact: true });
       if (!isCurrent()) return;
       await Promise.all([
-        rereadPages(addressed),
+        queryClient.refetchQueries(
+          { queryKey: libraryBrowseKeys.pages(params), exact: true },
+          { throwOnError: true },
+        ),
         rereadFolders(parentId, isCurrent),
         queryClient.invalidateQueries({ queryKey: queryKeys.multipartModels }),
         queryClient.invalidateQueries({ queryKey: queryKeys.tags }),
