@@ -58,12 +58,22 @@ async function recordReceipt(request: APIRequestContext, job: number) {
   const { items }: { items: { id: number }[] } = await attempts.json();
   const address = `/api/v1/production-attempts/${items[0].id}`;
   const manual = { currency: "USD", material: "0.42" };
-  const proposal = await request.get(`${address}/cost`);
-  const { version, preview_hash } = await proposal.json();
-  const closed = await request.post(`${address}/reconcile`, {
-    headers: { "Idempotency-Key": crypto.randomUUID() },
-    data: { manual, reason: "Weighed", version, preview_hash },
-  });
+  const close = async () => {
+    const proposal = await request.get(`${address}/cost`);
+    const { version, preview_hash } = await proposal.json();
+    return request.post(`${address}/reconcile`, {
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      data: { manual, reason: "Weighed", version, preview_hash },
+    });
+  };
+  let closed = await close();
+  await expect
+    .poll(async () => {
+      const changed = (await closed.text()).includes("attempt_cost_changed");
+      if (changed) closed = await close();
+      return changed;
+    })
+    .toBe(false);
   expect(closed.ok(), await closed.text()).toBe(true);
 }
 
