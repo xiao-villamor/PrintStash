@@ -80,8 +80,8 @@ export function SpoolLabelDialog({
             value={size}
             onChange={setSize}
             options={[
-              { value: "standard", label: "85 × 40 mm" },
-              { value: "compact", label: "50 × 25 mm" },
+              { value: "standard", label: text("standardSize") },
+              { value: "compact", label: text("compactSize") },
             ]}
           />
           <label htmlFor={id} className="flex items-center gap-2 text-sm">

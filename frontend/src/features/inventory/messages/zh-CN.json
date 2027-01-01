@@ -1,4 +1,9 @@
 {
+  "standardSize": "85 × 40 mm",
+  "compactSize": "50 × 25 mm",
+  "scan": "请用能访问 {host} 的设备扫描，需要管理员登录。",
+  "cancelScan": "取消 NFC 扫描",
+  "scanFailed": "无法读取线轴。请检查 USB 读卡器并重试。",
   "databaseSource": "SpoolmanDB",
   "add": "添加料盘",
   "added": "已添加料盘",
@@ -57,7 +62,6 @@
   "label": "打印标签",
   "labelId": "PrintStash · #{id}",
   "openRoll": "打开料卷",
-  "scan": "请用能访问 {host} 的设备扫描，需要管理员登录。",
   "allRolls": "全部料卷",
   "unknownLabel": "此标签未匹配到本地料卷。",
   "exportCsv": "导出 CSV",

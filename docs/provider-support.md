@@ -502,6 +502,9 @@ the installation.** Archiving every roll keeps the inventory and its history.
 A saved Spoolman connection keeps its inventory even when you disable it.
 You cannot switch sources here.
 
+For USB scanning, see the [ESP32 NFC reader setup](../integrations/esp32-nfc/README.md).
+It reads the same roll URL as a printed QR label.
+
 As an administrator, open **Materials → Spool database** to browse the
 bundled [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) catalog. Search
 for a brand, material, color or size, for example `Prusament Galaxy PLA`.

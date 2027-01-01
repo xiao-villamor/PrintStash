@@ -1,5 +1,3 @@
-import { useEffect } from "react";
-import { followInventory } from "@/lib/events";
 import {
   queryOptions,
   useInfiniteQuery,
@@ -40,17 +38,6 @@ const inventoryOptions = queryOptions({
 
 export function useInventory(enabled = true) {
   return useQuery({ ...inventoryOptions, enabled });
-}
-
-export function useInventoryUpdates() {
-  const client = useQueryClient();
-  useEffect(
-    () =>
-      followInventory(() => {
-        void refreshInventory(client);
-      }),
-    [client],
-  );
 }
 
 export function refreshInventory(client: QueryClient) {

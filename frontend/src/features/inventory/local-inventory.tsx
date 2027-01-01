@@ -16,6 +16,7 @@ import { useI18n } from "@/lib/i18n";
 import { Link } from "@/lib/link";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { toast } from "@/lib/toast";
+import { NfcScan } from "./nfc-scan";
 import { SnapshotDialog } from "./snapshot-dialog";
 import { ProductCatalog } from "./product-catalog";
 import type { Spool, SpoolOpening } from "@/types/inventory";
@@ -24,7 +25,8 @@ import { StockControls, type StockFilters } from "./stock-filters";
 import { SpoolLabelDialog } from "./label-dialog";
 import { exportInventory } from "./export";
 import { SpoolHistoryDialog } from "./history-dialog";
-import { useInventoryUpdates, useSpoolWrite, type useInventory } from "./queries";
+import { useInventoryUpdates } from "./use-inventory-updates";
+import { useSpoolWrite, type useInventory } from "./queries";
 import { SpoolCatalog, type CatalogSpool } from "./spool-catalog";
 import { AddSpoolDialog, EditSpoolDialog } from "./spool-editor";
 import {
@@ -343,6 +345,7 @@ function LoadedInventory({ read }: { read: ReturnType<typeof useInventory> }) {
         actions={
           read.data && (
             <>
+              {read.data.spools.length > 0 && <NfcScan />}
               <Button
                 type="button"
                 size="sm"

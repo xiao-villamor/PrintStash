@@ -1,4 +1,9 @@
 {
+  "standardSize": "85 × 40 mm",
+  "compactSize": "50 × 25 mm",
+  "scan": "{host} に接続できる端末でスキャンしてください。管理者ログインが必要です。",
+  "cancelScan": "NFC 読み取りを中止",
+  "scanFailed": "スプールを読み取れません。USB リーダーを確認してもう一度お試しください。",
   "databaseSource": "SpoolmanDB",
   "add": "スプールを追加",
   "added": "スプールを追加しました",
@@ -57,7 +62,6 @@
   "label": "ラベルを印刷",
   "labelId": "PrintStash · #{id}",
   "openRoll": "スプールを開く",
-  "scan": "{host} に接続できる端末でスキャンしてください。管理者ログインが必要です。",
   "allRolls": "すべてのスプール",
   "unknownLabel": "このラベルに一致するローカルスプールはありません。",
   "exportCsv": "CSV をエクスポート",

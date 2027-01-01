@@ -1,4 +1,9 @@
 {
+  "standardSize": "85 × 40 mm",
+  "compactSize": "50 × 25 mm",
+  "scan": "Scan from a device that can reach {host}. Administrator sign-in is required.",
+  "cancelScan": "Cancel NFC scan",
+  "scanFailed": "Couldn’t read this spool. Check the USB reader and try the tag again.",
   "databaseSource": "SpoolmanDB",
   "add": "Add spool",
   "added": "Spool added",
@@ -57,7 +62,6 @@
   "label": "Print label",
   "labelId": "PrintStash · #{id}",
   "openRoll": "Open spool",
-  "scan": "Scan from a device that can reach {host}. Administrator sign-in is required.",
   "allRolls": "All spools",
   "unknownLabel": "This label does not match a local spool.",
   "exportCsv": "Export CSV",

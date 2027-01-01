@@ -1,4 +1,9 @@
 {
+  "standardSize": "85 × 40 mm",
+  "compactSize": "50 × 25 mm",
+  "scan": "Zum Scannen muss das Gerät {host} erreichen. Anmeldung als Administrator erforderlich.",
+  "cancelScan": "NFC-Scan abbrechen",
+  "scanFailed": "Spule nicht erkannt. USB-Leser prüfen und erneut scannen.",
   "databaseSource": "SpoolmanDB",
   "add": "Spule hinzufügen",
   "added": "Spule hinzugefügt",
@@ -57,7 +62,6 @@
   "label": "Etikett drucken",
   "labelId": "PrintStash · #{id}",
   "openRoll": "Spule öffnen",
-  "scan": "Zum Scannen muss das Gerät {host} erreichen. Anmeldung als Administrator erforderlich.",
   "allRolls": "Alle Spulen",
   "unknownLabel": "Dieses Etikett passt zu keiner lokalen Spule.",
   "exportCsv": "CSV exportieren",

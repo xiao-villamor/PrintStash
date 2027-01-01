@@ -109,7 +109,8 @@ Of two journeys that catch the same break, tag the shorter one.
 `printing/local-queue.spec.ts` queues a local roll on an emulated printer and checks the final measured deduction with Spoolman disabled.
 
 `printing/local-inventory.spec.ts` registers separate rolls from the offline
-database and a filament profile on fresh installations. It also checks
+database and a filament profile on fresh installations. It scans a saved roll
+with a simulated Web Serial reader and verifies the port closes. It also checks
 that retrying a Spoolman JSON import keeps one opening balance. A separate
 case changes stock through the API while the inventory is open. It groups stock by
 material, filters by location, weighs a roll and checks the balance and history after reload, then duplicates the roll, exports CSV, follows its printable QR link and verifies the Home widget. It logs a print on an unlisted printer and checks the deduction in Materials.

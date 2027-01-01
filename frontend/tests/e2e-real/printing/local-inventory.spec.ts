@@ -166,6 +166,33 @@ test.describe("Local inventory", () => {
         },
       },
     ]);
+    await test.step("Scan the saved spool over USB", async () => {
+      const ref = inventory.spools[0].label_ref;
+      await page.addInitScript((id: string) => {
+        Object.defineProperty(navigator, "serial", {
+          configurable: true,
+          value: {
+            requestPort: async () => ({
+              open: async () => {},
+              readable: new ReadableStream({
+                start(controller) {
+                  controller.enqueue(new TextEncoder().encode(`PS1 ${id}\r\n`));
+                },
+              }),
+              close: async () => {
+                document.body.dataset.reader = "closed";
+              },
+            }),
+          },
+        });
+      }, ref);
+      await page.reload();
+      await page.getByRole("button", { name: "Scan NFC" }).click();
+      await expect(page).toHaveURL(new RegExp(`/materials[?]roll=${ref}$`));
+      await expect(page.locator("body")).toHaveAttribute("data-reader", "closed");
+      await expect(page.getByRole("link", { name: "All spools" })).toBeVisible();
+      await expect(row).toContainText(/400\s*g/);
+    });
   });
 
   test("a Spoolman snapshot can be retried without duplicating rolls", async ({ site }) => {

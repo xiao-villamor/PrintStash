@@ -147,6 +147,7 @@ Each row starts with the visible action. For Library, Prepare print and the view
 | Diagnostics → check provider capabilities | `components/printer-diagnostics.tsx` `lib/printer-providers.ts` | `printers.py` | `printing/printer_provider.py` | `printing.py` |
 | Materials tab → observe or assign loaded tools and slots | `components/printer-materials.tsx` `features/printers/materials.ts` | `printers.py` | `printing/materials.py` `printing/observations.py` | `printing.py` |
 | Materials page → Import from Spoolman | `features/inventory/snapshot-dialog.tsx` | `spool_inventory.py` | `printing/spool_inventory/stock.py` | `local_spools.py` |
+| Materials page → Scan NFC | `features/inventory/nfc-scan.tsx` | Web Serial | `integrations/esp32-nfc/` | Existing label reference |
 | Materials page → Spool database | `features/inventory/product-catalog.tsx` | `spool_inventory.py` | `printing/spool_inventory/catalog.py` | `printing/spool_inventory/products.csv` |
 | Materials page → register, duplicate, label, export, weigh and archive local rolls | `pages/materials.tsx` | `spool_inventory.py` | `printing/spool_inventory/stock.py` | `local_spools.py` |
 | Materials page → search spools, Settings → Spoolman connection | `pages/materials.tsx` `components/spoolman-connect-card.tsx` | `spoolman.py` | `printing/spoolman.py` `printing/spool_levels.py` | `administration.py` |

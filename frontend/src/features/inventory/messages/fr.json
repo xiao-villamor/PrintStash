@@ -1,4 +1,9 @@
 {
+  "standardSize": "85 × 40 mm",
+  "compactSize": "50 × 25 mm",
+  "scan": "Scannez depuis un appareil ayant accès à {host}. Connexion administrateur requise.",
+  "cancelScan": "Annuler la lecture NFC",
+  "scanFailed": "Lecture impossible. Vérifiez le lecteur USB et réessayez.",
   "databaseSource": "SpoolmanDB",
   "add": "Ajouter une bobine",
   "added": "Bobine ajoutée",
@@ -57,7 +62,6 @@
   "label": "Imprimer l’étiquette",
   "labelId": "PrintStash · #{id}",
   "openRoll": "Ouvrir la bobine",
-  "scan": "Scannez depuis un appareil ayant accès à {host}. Connexion administrateur requise.",
   "allRolls": "Toutes les bobines",
   "unknownLabel": "Cette étiquette ne correspond à aucune bobine locale.",
   "exportCsv": "Exporter en CSV",

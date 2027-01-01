@@ -4,6 +4,8 @@
 
 ### Added
 
+- **USB NFC reader.** Open a local roll in Materials with an optional
+  [ESP32 and PN532 companion](integrations/esp32-nfc/README.md).
 - **Spool database.** Search 10,502 filament variants from 92 manufacturers
   offline in Materials. Select a product to prefill a new roll. Import
   Spoolman JSON to start with existing balances and archived rolls on an
