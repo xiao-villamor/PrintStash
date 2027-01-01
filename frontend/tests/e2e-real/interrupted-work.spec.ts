@@ -9,7 +9,8 @@
  *
  * The moment of the kill is never a guess. `interrupt` holds the database's only write
  * lock from outside while it looks, so what it saw is still true when the process dies.
- * It asks for a busy lock again at once: SQLite's own wait sleeps past a short step.
+ * It looks after each write of the server, and once the work has begun it lets nothing else
+ * of this process run in between: the steps of an upload are a few milliseconds apart.
  * If the work already ended, the test fails instead of proving nothing. An upload is
  * interrupted while its Model is in the library and its file is not, the worst moment to
  * stop for good; a file to read is long enough to be caught while it is read.
@@ -33,11 +34,13 @@ const SQLITE_BUSY = 5;
 const RECOVERY = { timeout: 90_000 };
 
 type Point = {
+  begun?: string;
   underWay: string;
   over: string;
 };
 
 const INGESTING: Point = {
+  begun: `SELECT 1 FROM jobs WHERE kind = 'ingestion.artifact_upload' AND state = 'running'`,
   underWay: `SELECT 1 FROM jobs, models
     WHERE jobs.kind = 'ingestion.artifact_upload' AND jobs.state = 'running'
     AND models.name <> '__external__' AND NOT EXISTS (
@@ -76,7 +79,7 @@ function locked(database: DatabaseSync): boolean {
 
 async function interrupt(
   installation: Installation,
-  { underWay, over }: Point,
+  { begun, underWay, over }: Point,
   meanwhile: () => Promise<void> = async () => {},
 ) {
   const database = openDatabase(installation);
@@ -84,15 +87,18 @@ async function interrupt(
     database.exec("PRAGMA busy_timeout = 0");
     const seen = (query: string) => database.prepare(query).get() !== undefined;
     const deadline = Date.now() + POINT_TIMEOUT_MS;
+    const written = () => database.prepare("PRAGMA data_version").get()?.data_version;
+    let looked: ReturnType<typeof written>;
     for (;;) {
-      if (locked(database)) {
+      if (written() !== looked && locked(database)) {
         if (seen(underWay)) break;
         const missed = seen(over);
+        looked = written();
         database.exec("ROLLBACK");
         if (missed) throw new Error("The work ended before it could be interrupted");
       }
       if (Date.now() > deadline) throw new Error("The work to interrupt never started");
-      await turn();
+      if (!begun || !seen(begun)) await turn();
     }
     await meanwhile();
     await killBackend(installation);

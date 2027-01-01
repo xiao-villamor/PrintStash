@@ -66,10 +66,15 @@ describe("Playwright evidence", () => {
         CI: "1",
       });
 
-      expect(normal.reporter).toEqual([["github"], ["html", { open: "never" }]]);
+      expect(normal.reporter).toEqual([
+        ["github"],
+        ["html", { open: "never" }],
+        ["./tests/server-log-reporter.ts"],
+      ]);
       expect(critical.reporter).toEqual([
         ["github"],
         ["html", { open: "never" }],
+        ["./tests/server-log-reporter.ts"],
         ["./tests/critical-reporter.ts"],
       ]);
     },
