@@ -135,6 +135,33 @@ function useArchive(onMoved: () => void) {
   return { move, pending: write.isPending };
 }
 
+function useStockView(spools: readonly Spool[]) {
+  const params = useSearchParams();
+  const asked = params.get("stock");
+  const ref = params.get("roll");
+  const selected = ref === null ? null : spools.filter((roll) => roll.label_ref === ref);
+  const view: StockView = STOCK_VIEWS.find((known) => known === asked) ?? "all";
+  const sorted = spools.toSorted((a, b) => a.id - b.id);
+  const active = sorted.filter((spool) => !spool.archived);
+  const views = {
+    all: active,
+    low: active.filter(runsLow),
+    archived: sorted.filter((spool) => spool.archived),
+  } satisfies Record<StockView, Spool[]>;
+  const [filters, setFilters] = useState<StockFilters>({});
+  const { material, vendor, location } = filters;
+  const visible =
+    selected ??
+    views[view].filter(
+      (spool) =>
+        (!material || material === spool.material) &&
+        (!vendor || vendor === spool.vendor) &&
+        (!location || location === spool.location),
+    );
+  const narrowed = Boolean(material || vendor || location);
+  return { view, views, visible, filters, setFilters, narrowed, selected, ref };
+}
+
 function Stock({
   spools,
   problem,
@@ -149,18 +176,9 @@ function Stock({
   const router = useRouter();
   const heading = useRef<HTMLHeadingElement>(null);
   const archive = useArchive(() => heading.current?.focus());
-  const params = useSearchParams();
-  const asked = params.get("stock");
-  const ref = params.get("roll");
-  const selected = ref === null ? null : spools.filter((roll) => roll.label_ref === ref);
-  const view: StockView = STOCK_VIEWS.find((known) => known === asked) ?? "all";
-  const sorted = spools.toSorted((a, b) => a.id - b.id);
-  const active = sorted.filter((spool) => !spool.archived);
-  const views = {
-    all: active,
-    low: active.filter(runsLow),
-    archived: sorted.filter((spool) => spool.archived),
-  } satisfies Record<StockView, Spool[]>;
+  const { view, views, visible, filters, setFilters, narrowed, selected, ref } =
+    useStockView(spools);
+  const { group } = filters;
   const names = {
     all: t("All"),
     low: t("materials.runningLow"),
@@ -171,17 +189,6 @@ function Stock({
     low: t("materials.noneLow"),
     archived: text("noneArchived"),
   } satisfies Record<StockView, string>;
-  const [filters, setFilters] = useState<StockFilters>({});
-  const { group, material, vendor, location } = filters;
-  const visible =
-    selected ??
-    views[view].filter(
-      (spool) =>
-        (!material || material === spool.material) &&
-        (!vendor || vendor === spool.vendor) &&
-        (!location || location === spool.location),
-    );
-  const narrowed = Boolean(material || vendor || location);
   return (
     <SpoolCatalog
       spools={visible}

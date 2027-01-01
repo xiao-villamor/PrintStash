@@ -3,12 +3,17 @@
 import csv
 from functools import cache
 from importlib.resources import files
+from threading import Lock
 from unicodedata import combining, normalize
 
 from app.schemas.spool_inventory import CatalogPage, CatalogProduct
 
+_index_lock = Lock()
+
 
 def _fold(value: str) -> str:
+    if value.isascii():
+        return value.lower()
     return "".join(c for c in normalize("NFKD", value.casefold()) if not combining(c))
 
 
@@ -45,9 +50,11 @@ def _references() -> tuple[tuple[str, CatalogProduct], ...]:
 
 def search(query: str, offset: int, limit: int) -> CatalogPage:
     terms = _fold(query).split()
+    with _index_lock:
+        references = _references()
     matches = [
         product
-        for text, product in _references()
+        for text, product in references
         if all(term in text or term == product.spool_type for term in terms)
     ]
     return CatalogPage(total=len(matches), products=matches[offset : offset + limit])

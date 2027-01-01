@@ -131,7 +131,7 @@ test.describe("Local inventory", () => {
     const browser = page.getByRole("dialog", { name: "Spool database" });
     await browser.getByRole("searchbox").fill("Prusament Galaxy");
     const option = browser.getByRole("button", {
-      name: /Prusament · Prusa Galaxy Black PLA 1.75 mm.*1,?000 g/,
+      name: /Prusament · Prusa Galaxy Black PLA · 1[.]75 mm.*1,?000 g/,
     });
     await expect(option).toBeVisible();
     await option.click();
