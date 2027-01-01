@@ -17,6 +17,7 @@ from app.db.models import (
     File,
     FilePlate,
     FileType,
+    LocalSpool,
     MaterialSource,
     Model,
     Printer,
@@ -30,6 +31,7 @@ from app.db.models import (
     SystemConfig,
     User,
 )
+from app.db.models.spool_consumption import SpoolConsumptionResolution
 from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN
 from app.db.scopes import live
 from app.db.transactions import begin_write, read_snapshot, rollback_on_failure
@@ -57,8 +59,10 @@ from app.schemas.feed_assignments import FeedSelection
 from app.schemas.print_spools import PlannedSpoolRead
 from app.schemas.spool_reservations import (
     AccountingItem,
+    AccountingRoll,
     AttemptAccountingDecision,
     AttemptAccountingReceipt,
+    DeductRoll,
     HeldPlanDecision,
     HeldPlanReceipt,
     ManualLoadingRead,
@@ -666,8 +670,28 @@ def _visible_accounting(
             .where(col(PrintJob.id).in_(ids), live(PrintJob), live(File), live(Model))
         )
     }
+    local_ids = {
+        key
+        for item in pending
+        if inventory_source.is_local_target(item.selection_target)
+        for key in item.spool_ids
+    }
+    local_rolls = {
+        roll.id: AccountingRoll(
+            name=roll.name, revision=roll.revision, remaining_g=roll.remaining_mg / 1000
+        )
+        for ids in batched(sorted(local_ids), 500, strict=False)
+        for roll in session.exec(
+            select(LocalSpool).where(
+                col(LocalSpool.id).in_(ids), col(LocalSpool.archived).is_(False)
+            )
+        )
+    }
     return [
         AccountingItem(
+            local_rolls={
+                key: local_rolls[key] for key in item.spool_ids if key in local_rolls
+            },
             attempt_id=item.attempt_id,
             job_id=item.job_id,
             printer_id=item.printer_id if item.printer_id in printers else None,
@@ -1329,7 +1353,17 @@ def account_attempt(
         edit, _ = spoolman_editing.read(session)
         if base.edit_epoch != edit.edit_epoch:
             raise OperationError("edit_conflict", kind=ErrorKind.PRECONDITION_FAILED)
-        resolutions = {item.spool_id: item.resolution for item in body.spools}
+        resolutions = {
+            item.spool_id: SpoolConsumptionResolution.ALREADY_ACCOUNTED
+            if isinstance(item, DeductRoll)
+            else item.resolution
+            for item in body.spools
+        }
+        deductions = {
+            item.spool_id: (item.revision, item.grams)
+            for item in body.spools
+            if isinstance(item, DeductRoll)
+        }
         # The domain fences old observations and PRI-86 receipt races in the
         # transaction. The next fresh stock read is required to free capacity.
         stock.stage_accounting_review(
@@ -1338,6 +1372,7 @@ def account_attempt(
             attempt_id,
             expected_version=base.edit_version,
             resolutions=resolutions,
+            deductions=deductions,
         )
         receipt = AttemptAccountingReceipt(
             attempt_id=attempt_id,

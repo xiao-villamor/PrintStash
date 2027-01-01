@@ -546,6 +546,15 @@ roll in your installation’s currency. A completed print using that roll costs
 the fraction of the price corresponding to the grams used. For example, 50 g
 from a 1 kg roll bought for €20 costs €1.
 
+### Record usage for several rolls
+
+In the print queue, open **Review stock → Review accounting** for a print
+awaiting a decision. For each active local roll, choose **Filament used (g)**
+and enter its measured share, or record that the balance is already correct.
+Enter only the amount still owed after any manual weighing. A combined printer
+measurement cannot tell which roll supplied how much. **Save accounting**
+applies all shares together. If a balance changed, recheck stock first.
+
 ### Import a Spoolman snapshot
 
 On an installation without a saved Spoolman connection, an administrator
@@ -583,8 +592,58 @@ in millimeters. Length requires a diameter and density. Set the
 on retry. Without the header, every request deducts stock. Choose one
 reporter per print to prevent duplicate deductions.
 
-These routes support a subset of the Spoolman HTTP API. Clients that need
-Spoolman's WebSocket or cannot send a bearer token still need an adapter.
+Connect to `/api/v1/spool` over WebSocket with the same administrator bearer
+header. A committed creation emits `added`. Corrections, deductions and archive
+changes emit `updated`. Messages include `resource` (`spool`), `type`, `date` and
+the current roll in `payload`. Refetch the list on reconnect to cover missed
+events. The socket closes when access expires or is revoked.
+
+### Use a local Moonraker proxy
+
+[Moonraker's Spoolman component](https://github.com/Arksine/moonraker/blob/master/moonraker/components/spoolman.py)
+opens its socket without a bearer header. For a trusted, single-user host
+running Moonraker and PrintStash together, an Nginx loopback listener can
+attach the header. Every process that can reach that listener can read and
+charge rolls. Keep the listener off the LAN and out of shared containers.
+Do not enable this writer for prints already charged by PrintStash.
+
+Place this server block in the Nginx HTTP configuration. Adjust the upstream
+port for the local PrintStash server. In a separate file readable only by the
+Nginx administrator, set `proxy_set_header Authorization "Bearer TOKEN";` with
+a valid administrator access token. Renew the token before expiry and reload
+Nginx. Use the same IP address in the Moonraker configuration.
+
+```nginx
+server {
+    listen 127.0.0.1:7913;
+    server_name 127.0.0.1;
+    if ($host != 127.0.0.1) { return 403; }
+    if ($http_origin != "") { return 403; }
+    location ~ ^/api/v1/spool(/[0-9]+(/use)?)?$ {
+        limit_except GET PUT { deny all; }
+        proxy_pass http://127.0.0.1:8000$uri$is_args$args;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Cookie "";
+        include /etc/nginx/printstash-spool-token;
+        proxy_read_timeout 1h;
+        proxy_next_upstream off;
+    }
+    location / { return 404; }
+}
+```
+
+```ini
+[spoolman]
+server: http://127.0.0.1:7913
+```
+
+Select a roll by its PrintStash ID. Length reports need its diameter and
+density. If Moonraker loses a response and retries without an operation
+key, check movement history before correcting the balance. The proxy covers
+spool reads, usage reports and spool events. Other Spoolman resources
+are unavailable through this listener.
 
 ### Monitor stock in Prometheus
 

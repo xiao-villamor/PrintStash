@@ -352,6 +352,7 @@ def stage_accounting_review(
     *,
     expected_version: int,
     resolutions: dict[int, SpoolConsumptionResolution],
+    deductions: dict[int, tuple[int, Decimal]] | None = None,
 ) -> None:
     lock_stock(session)
     require_actor(session, actor, lock=True)
@@ -367,6 +368,23 @@ def stage_accounting_review(
         raise OperationError(
             "stock_accounting_incomplete", kind=ErrorKind.UNPROCESSABLE
         )
+    if deductions:
+        if (
+            not inventory_source.is_local_target(attempt.selection_target)
+            or not deductions.keys() <= resolutions.keys()
+        ):
+            raise OperationError(
+                "stock_accounting_not_reviewable", kind=ErrorKind.CONFLICT
+            )
+        for key, (revision, grams) in deductions.items():
+            ledger.deduct_reviewed(
+                session,
+                key,
+                revision,
+                grams,
+                attempt_id=attempt_id,
+                actor_id=actor.user_id,
+            )
     _close_estimates(session, actor, attempt, resolutions)
     attempt.state = StockAttemptState.SETTLED
     attempt.version += 1

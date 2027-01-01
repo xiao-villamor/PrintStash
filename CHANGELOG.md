@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Stock review.** Record measured grams per roll in one operation. Printer
+  clients can follow committed [spool events](docs/provider-support.md#read-local-rolls-from-a-printer-client)
+  over an authenticated WebSocket.
+
 - **Live filament usage.** Follow measured grams in Materials or Prometheus
   during single-roll jobs. Printer clients can list local rolls and report
   grams or millimeters through the [inventory API](docs/provider-support.md#read-local-rolls-from-a-printer-client).

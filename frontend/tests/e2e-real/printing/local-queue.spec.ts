@@ -5,6 +5,9 @@ import {
   PRINT_GRAMS,
   addToQueue,
   drain,
+  enqueue,
+  recentRow,
+  reservations,
   importPlate,
   job,
   openWorkshop,
@@ -69,5 +72,52 @@ test.describe("Local stock", () => {
       await expect(roll).toContainText(/95[.,]4/);
       expect(await history()).toHaveLength(3);
     });
+  });
+  test("a measured review settles a roll weighed during a print", async ({ site }) => {
+    const shop = await openWorkshop(site, ["--print-seconds=20"]);
+    const { page } = shop;
+    const created = await page.request.post("/api/v1/inventory/spools", {
+      data: {
+        operation_id: randomUUID(),
+        name: "Copper PLA",
+        material: "PLA",
+        initial_g: 100,
+        remaining_g: 100,
+      },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const { id, revision } = await created.json();
+    const [selected] = await read<{ selection_target: string }[]>(page, "spoolman/spools");
+    const plate = await importPlate(page, "review-local", 20);
+    const queued = await enqueue(shop, plate, {
+      spool_id: id,
+      spool_selection_target: selected.selection_target,
+    });
+    await expect
+      .poll(async () => (await job(shop, queued.id)).state, { timeout: 60000 })
+      .toBe("printing");
+    const weighed = await page.request.post(`/api/v1/inventory/spools/${id}/weigh`, {
+      data: {
+        revision,
+        operation_id: randomUUID(),
+        kind: "net",
+        grams: 99,
+        reason: "Scale correction",
+      },
+    });
+    expect(weighed.ok(), await weighed.text()).toBeTruthy();
+    await expect
+      .poll(async () => (await reservations(shop)).review, { timeout: 60000 })
+      .toEqual([queued.id]);
+    await recentRow(shop, queued);
+    await page.getByRole("button", { name: "Review stock", exact: true }).click();
+    const stock = page.getByRole("dialog", { name: "Review stock", exact: true });
+    await stock.getByRole("button", { name: "Review accounting" }).click();
+    await stock.getByLabel(`Spool ${id}`).selectOption("deduct");
+    await stock.getByRole("textbox", { name: /Copper PLA/ }).fill("2.5");
+    await stock.getByRole("button", { name: "Save accounting" }).click();
+    await expect.poll(async () => (await reservations(shop)).review).toEqual([]);
+    const [last] = await read<{ balance_g: number }[]>(page, `inventory/spools/${id}/history`);
+    expect(last.balance_g).toBe(96.5);
   });
 });

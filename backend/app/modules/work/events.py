@@ -70,6 +70,11 @@ def job_changed(status: JobStatus) -> None:
 
 
 INVENTORY_CHANNEL = "inventory:changed"
+SPOOL_CHANNEL = "inventory:spools"
+
+
+def spool_changed(spool_id: int, *, added: bool) -> None:
+    _publish(SPOOL_CHANNEL, {"id": spool_id, "added": added})
 
 
 def inventory_changed() -> None:

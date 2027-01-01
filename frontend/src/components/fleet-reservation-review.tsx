@@ -829,6 +829,7 @@ function ReservationReviewDialog({
                                 {active && item.receipt_id === null && item.can_account && (
                                   <FleetReservationAccounting
                                     spoolIds={active.base.spool_ids}
+                                    localRolls={active.base.local_rolls}
                                     focusRef={focusEditor}
                                     busy={busy}
                                     expired={expired}

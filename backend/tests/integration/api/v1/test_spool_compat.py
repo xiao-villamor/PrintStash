@@ -2,6 +2,7 @@
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from tests.factories.protocols import MakeLocalSpool
 
@@ -97,3 +98,21 @@ class TestSpoolCompatibility:
             ).status_code
             == 403
         )
+
+
+class TestSpoolSocket:
+    def test_refuses_missing_credentials(self, client: TestClient):
+        with (
+            pytest.raises(WebSocketDisconnect) as closed,
+            client.websocket_connect(SPOOLS),
+        ):
+            pytest.fail("Unauthenticated spool stream")
+        assert closed.value.code == 1008
+
+    def test_refuses_members(self, client: TestClient, user_headers):
+        with (
+            pytest.raises(WebSocketDisconnect) as closed,
+            client.websocket_connect(SPOOLS, headers=user_headers(scope="read")),
+        ):
+            pytest.fail("Member received the administrator spool stream")
+        assert closed.value.code == 1008

@@ -37,6 +37,13 @@
             ],
             "title": "Job Id"
           },
+          "local_rolls": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AccountingRoll"
+            },
+            "title": "Local Rolls",
+            "type": "object"
+          },
           "plate_index": {
             "anyOf": [
               {
@@ -102,6 +109,29 @@
           "etag"
         ],
         "title": "AccountingItem",
+        "type": "object"
+      },
+      "AccountingRoll": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "remaining_g": {
+            "title": "Remaining G",
+            "type": "number"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "remaining_g",
+          "revision"
+        ],
+        "title": "AccountingRoll",
         "type": "object"
       },
       "ActionEvidence": {
@@ -1866,7 +1896,14 @@
         "properties": {
           "spools": {
             "items": {
-              "$ref": "#/components/schemas/RollAccountingDecision"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RollAccountingDecision"
+                },
+                {
+                  "$ref": "#/components/schemas/DeductRoll"
+                }
+              ]
             },
             "maxItems": 64,
             "minItems": 1,
@@ -12154,6 +12191,43 @@
           "action"
         ],
         "title": "DecisionRequest",
+        "type": "object"
+      },
+      "DeductRoll": {
+        "additionalProperties": false,
+        "properties": {
+          "grams": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Grams"
+          },
+          "resolution": {
+            "const": "deduct",
+            "title": "Resolution",
+            "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/PositiveID"
+          },
+          "spool_id": {
+            "$ref": "#/components/schemas/PositiveID"
+          }
+        },
+        "required": [
+          "spool_id",
+          "resolution",
+          "revision",
+          "grams"
+        ],
+        "title": "DeductRoll",
         "type": "object"
       },
       "DefinitionRead": {

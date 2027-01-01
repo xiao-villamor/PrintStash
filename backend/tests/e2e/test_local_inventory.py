@@ -13,10 +13,13 @@ from uuid import UUID
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app.main import app
+from app.modules.work import events
 from tests.e2e._backup_helpers import setup_and_login, sign_in
 from tests.e2e._jobs import create_backup
+from tests.factories import bearer, build_user
 
 CREATE_OPERATION = UUID("00000000-0000-4000-8000-000000000001")
 WEIGH_OPERATION = UUID("00000000-0000-4000-8000-000000000002")
@@ -153,3 +156,42 @@ class TestLocalInventory:
         assert inventory.json() == {"source": "local", "spools": [spool]}
         history = await api.get(f"{path}/history", headers=headers)
         assert [entry["balance_g"] for entry in history.json()] == [350]
+
+    def test_printer_receives_committed_spool_events(self, e2e_db, app):
+        admin = build_user(e2e_db, "spool-admin", superuser=True)
+        headers = bearer(admin)
+        client = TestClient(app)
+        bus = app.state.event_bus
+        with client.websocket_connect("/api/v1/spool", headers=headers) as ws:
+            ws.portal.call(bus.start)
+            events.bind(bus)
+            try:
+                created = client.post(
+                    "/api/v1/inventory/spools",
+                    headers=headers,
+                    json={
+                        "operation_id": str(CREATE_OPERATION),
+                        "name": "Blue",
+                        "material": "PLA",
+                        "initial_g": 1000,
+                        "remaining_g": 800,
+                    },
+                )
+                assert created.status_code == 201, created.text
+                notice = ws.receive_json()
+                assert notice["type"] == "added"
+                assert notice["resource"] == "spool"
+                assert notice["payload"]["id"] == created.json()["id"]
+                used = client.put(
+                    f"/api/v1/spool/{created.json()['id']}/use",
+                    headers=headers,
+                    json={"use_weight": 15},
+                )
+                assert used.status_code == 200, used.text
+                updated = ws.receive_json()
+                assert updated["type"] == "updated"
+                assert updated["payload"] == used.json()
+                assert updated["payload"]["remaining_weight"] == 785
+            finally:
+                events.bind(None)
+                ws.portal.call(bus.stop)

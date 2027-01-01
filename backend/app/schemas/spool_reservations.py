@@ -100,8 +100,17 @@ class RollAccountingDecision(ReservationRequest):
     resolution: SpoolConsumptionResolution
 
 
+class DeductRoll(ReservationRequest):
+    spool_id: PositiveID
+    resolution: Literal["deduct"]
+    revision: PositiveID
+    grams: Decimal = Field(gt=0, le=1_000_000, allow_inf_nan=False, decimal_places=3)
+
+
 class AttemptAccountingDecision(ReservationRequest):
-    spools: list[RollAccountingDecision] = Field(min_length=1, max_length=MAX_SPOOLS)
+    spools: list[RollAccountingDecision | DeductRoll] = Field(
+        min_length=1, max_length=MAX_SPOOLS
+    )
 
     @model_validator(mode="after")
     def _unique_spools(self) -> "AttemptAccountingDecision":
@@ -261,7 +270,14 @@ class QueueShortage(QueueIdentity):
     rolls: list[RollRead]
 
 
+class AccountingRoll(BaseModel):
+    name: str
+    remaining_g: float
+    revision: int
+
+
 class AccountingItem(BaseModel):
+    local_rolls: dict[int, AccountingRoll] = Field(default_factory=dict)
     attempt_id: int
     job_id: int | None
     printer_id: int | None

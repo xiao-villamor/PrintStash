@@ -18,12 +18,13 @@ system should charge a physical print.
 [Implementation in progress](https://github.com/xiao-villamor/PrintStash/pull/1134)
 covers an offline filament catalog, individual rolls, profiles, custom fields,
 weighing and history, grouped stock, QR labels, an optional USB NFC reader,
-queue reservations, measured usage, CSV export, snapshot import and monitoring.
+queue reservations, live usage, measured per-roll adjustments, CSV export,
+snapshot import, monitoring and authenticated spool HTTP and WebSocket routes.
 
 The remaining goal is to support the workflows people rely on in Spoolman.
 
-- Show measured use during a print and reconcile the final amount once.
-  Support multiple feeds when the printer identifies each roll's usage.
+- Automatically reconcile multiple feeds when a printer identifies each
+  roll’s usage. Keep combined totals available for operator review.
 - Manage reusable manufacturers, filament specifications and typed fields.
 - Let existing users preview and verify a migration, including references
   from printers and tags, before changing the inventory owner.

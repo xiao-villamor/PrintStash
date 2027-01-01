@@ -2402,3 +2402,58 @@ class TestLocalReservations:
         review = client.get(ROOT + "/queue", headers=auth_headers)
         assert review.status_code == 200, review.text
         assert review.json()["spools"][0]["spool_id"] == roll.id
+
+    def test_measured_rolls_settle_together(
+        self, client: TestClient, auth_headers, db_session: Session, make_local_spool
+    ):
+        from app.db.models import SpoolReservationAttempt, StockAttemptState
+        from app.modules.printing import spoolman_editing
+        from app.modules.printing.spool_inventory import source
+
+        first = make_local_spool("Copper", remaining_g=100)
+        second = make_local_spool("Silver", remaining_g=50)
+        target = source.stock_target(*spoolman_editing.read(db_session))
+        assert target is not None
+        attempt = SpoolReservationAttempt(
+            selection_target=target,
+            printer_id=None,
+            plate_index=None,
+            state=StockAttemptState.TERMINAL,
+            demands_g={str(first.id): "10", str(second.id): "20"},
+        )
+        db_session.add(attempt)
+        db_session.commit()
+        queue = client.get(ROOT + "/queue", headers=auth_headers)
+        assert queue.status_code == 200, queue.text
+        [item] = queue.json()["accounting"]
+        assert item["local_rolls"][str(first.id)]["remaining_g"] == 100
+        url = ROOT + f"/attempts/{attempt.id}/accounting"
+        headers = {**auth_headers, "If-Match": item["etag"]}
+        rolls = [
+            {
+                "resolution": "deduct",
+                "spool_id": first.id,
+                "grams": 12.345,
+                "revision": 1,
+            },
+            {"resolution": "deduct", "spool_id": second.id, "grams": 51, "revision": 1},
+        ]
+        assert (
+            client.post(url, headers=headers, json={"spools": rolls}).status_code == 422
+        )
+        db_session.refresh(first)
+        assert first.remaining_mg == 100000
+        rolls[1]["grams"] = 25
+        rolls[1]["revision"] = 2
+        assert (
+            client.post(url, headers=headers, json={"spools": rolls}).status_code == 409
+        )
+        rolls[1]["revision"] = 1
+        response = client.post(url, headers=headers, json={"spools": rolls})
+        assert response.status_code == 200, response.text
+        assert (
+            client.post(url, headers=headers, json={"spools": rolls}).status_code == 412
+        )
+        db_session.refresh(first)
+        db_session.refresh(second)
+        assert (first.remaining_mg, second.remaining_mg) == (87655, 25000)

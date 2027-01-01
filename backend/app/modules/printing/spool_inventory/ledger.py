@@ -9,6 +9,7 @@ from sqlalchemy import event
 from sqlalchemy.orm import SessionTransaction
 from sqlmodel import Session, col, select
 
+from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc
 from app.db.models import (
     LocalSpool,
@@ -29,13 +30,22 @@ from app.modules.work import events
 _NOTICE = "inventory_changed_after_commit"
 
 
-def mark_changed(session: Session) -> None:
-    session.info[_NOTICE] = True
+def mark_changed(
+    session: Session, spool: LocalSpool | None = None, *, added: bool = False
+) -> None:
+    changes = session.info.setdefault(_NOTICE, {})
+    if spool is not None:
+        changes.setdefault(stored_id(spool), added)
 
 
 def _announce(session: Session) -> None:
-    if not session.in_nested_transaction() and session.info.pop(_NOTICE, False):
+    if session.in_nested_transaction():
+        return
+    changes = session.info.pop(_NOTICE, None)
+    if changes is not None:
         events.inventory_changed()
+        for spool_id, added in changes.items():
+            events.spool_changed(spool_id, added=added)
 
 
 def _discard(session: Session, previous: SessionTransaction) -> None:
@@ -70,9 +80,37 @@ def append_movement(
             actor_id=actor_id,
         )
     )
-    mark_changed(session)
+    mark_changed(session, spool)
     spool.remaining_mg = balance_mg
     spool.revision += 1
+
+
+def deduct_reviewed(
+    session: Session,
+    spool_id: int,
+    revision: int,
+    grams: Decimal,
+    *,
+    attempt_id: int,
+    actor_id: int,
+) -> None:
+    """Apply one measured share while the stock and attempt are locked."""
+    roll = session.get(LocalSpool, spool_id, populate_existing=True)
+    if roll is None or roll.archived or roll.revision != revision:
+        raise OperationError("spool_changed", kind=ErrorKind.CONFLICT)
+    used = int(grams * 1000)
+    if not 0 < used <= roll.remaining_mg:
+        raise OperationError("spool_balance_negative", kind=ErrorKind.UNPROCESSABLE)
+    append_movement(
+        session,
+        roll,
+        roll.remaining_mg - used,
+        kind=SpoolMovementKind.ADJUST,
+        reason=f"Stock review #{attempt_id}",
+        operation_id=str(uuid4()),
+        digest=sha256(f"review:{attempt_id}:{spool_id}:{used}".encode()).hexdigest(),
+        actor_id=actor_id,
+    )
 
 
 def active_usage(session: Session) -> dict[int, float]:
