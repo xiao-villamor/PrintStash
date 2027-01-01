@@ -72,6 +72,8 @@ export function importSpoolmanSnapshot(
   return sendJson(`${inventoryPath}/import/spoolman`, "POST", rows);
 }
 
+type ReferenceStatus = "matched" | "missing" | "archived" | "mismatch" | "unverified";
+
 export function previewSpoolmanSnapshot(rows: unknown[]): Promise<{
   new: number;
   archived: number;
@@ -82,7 +84,13 @@ export function previewSpoolmanSnapshot(rows: unknown[]): Promise<{
     printer: string;
     slot: string;
     spool_id: number;
-    status: "matched" | "missing" | "archived" | "mismatch" | "unverified";
+    status: ReferenceStatus;
+  }[];
+  prints?: {
+    job_id: number;
+    tool_index: number | null;
+    spool_id: number;
+    status: ReferenceStatus | "other_inventory";
   }[];
 }> {
   return sendJson(`${inventoryPath}/import/spoolman/preview`, "POST", rows);

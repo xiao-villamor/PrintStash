@@ -19808,6 +19808,20 @@
             "title": "New",
             "type": "integer"
           },
+          "prints": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PrintComparison"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prints"
+          },
           "unchanged": {
             "title": "Unchanged",
             "type": "integer"
@@ -34690,6 +34704,56 @@
           "updated_at"
         ],
         "title": "PrintBatchRead",
+        "type": "object"
+      },
+      "PrintComparison": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "integer"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "missing",
+                  "archived",
+                  "mismatch",
+                  "unverified",
+                  "matched"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "other_inventory",
+                "type": "string"
+              }
+            ],
+            "title": "Status"
+          },
+          "tool_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Index"
+          }
+        },
+        "required": [
+          "job_id",
+          "tool_index",
+          "spool_id",
+          "status"
+        ],
+        "title": "PrintComparison",
         "type": "object"
       },
       "PrintCountsRead": {

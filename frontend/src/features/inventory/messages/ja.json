@@ -118,12 +118,16 @@
   "deleteManufacturer": "このメーカーを削除しますか？",
   "manufacturerConflict": "名前が既に使われているか、保存した情報が変更されました。一覧を確認して再試行してください。",
   "previewMigration": "移行のプレビュー",
-  "previewNotice": "保存済みのプリンターの供給口をファイルと照合します。Spoolman との接続は維持され、スプールやプリンターの設定は変更されません。",
+  "previewNotice": "保存済みの供給口と印刷計画をファイルと照合します。Spoolman との接続は維持され、割り当てや残量は変更されません。",
   "noFeedLinks": "スプールが割り当てられた供給口はありません。",
   "feed.matched": "フィラメント ID が一致",
   "feed.missing": "ファイルにありません",
   "feed.archived": "アーカイブ済み",
   "feed.mismatch": "フィラメント ID が不一致",
-  "feed.unverified": "フィラメント ID 不明",
-  "connectedSummary": "ファイルにはスプール {count} 個（アーカイブ済み {archived} 個）と使用可能な在庫 {weight} g が含まれます。"
+  "feed.unverified": "割り当て未確認",
+  "connectedSummary": "ファイルにはスプール {count} 個（アーカイブ済み {archived} 個）と使用可能な在庫 {weight} g が含まれます。",
+  "activePlans": "待機中および実行中の印刷",
+  "printReference": "印刷 #{job}",
+  "feed.other_inventory": "別の在庫",
+  "rollReference": "スプール #{roll}"
 }

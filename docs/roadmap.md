@@ -23,7 +23,8 @@ queue reservations, live usage, measured per-roll adjustments, CSV export,
 snapshot preview and import, monitoring and authenticated spool HTTP and WebSocket routes.
 
 With Spoolman connected, **Materials → Preview migration** compares the saved
-printer feeds with a Spoolman JSON export. It flags missing or archived rolls,
+printer feeds and active print plans with a Spoolman JSON export. It lists
+each planned tool and flags selections from a different inventory, missing or archived rolls,
 different filament IDs and assignments that cannot be verified. The preview
 leaves the connection and printer assignments unchanged.
 
@@ -33,7 +34,7 @@ The remaining goal is to support the workflows people rely on in Spoolman.
   roll’s usage. Keep combined totals available for operator review.
 - Reuse custom field definitions across rolls, filaments and manufacturers.
   Keep each roll’s measurements independent of future changes to defaults.
-- Verify tag and queue references and transfer printer assignments when
+- Verify tag references and transfer printer and queue assignments when
   an existing installation switches inventory owners.
 - Support printer clients that use the Spoolman API. Verify the workflows
   with Moonraker and OctoPrint, including reconnects and repeated reports.

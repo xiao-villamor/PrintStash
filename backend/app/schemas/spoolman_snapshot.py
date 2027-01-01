@@ -133,14 +133,27 @@ class ImportReceipt(BaseModel):
     unchanged: int
 
 
+ReferenceStatus = Literal["missing", "archived", "mismatch", "unverified", "matched"]
+
+
+class PrintComparison(BaseModel):
+    job_id: int
+    tool_index: int | None
+    spool_id: int
+    status: ReferenceStatus | Literal["other_inventory"]
+
+
 class FeedComparison(BaseModel):
     printer: str
     slot: str
     spool_id: int
-    status: Literal["missing", "archived", "mismatch", "unverified", "matched"]
+    status: ReferenceStatus
 
 
 class ImportPreview(BaseModel):
+    prints: list[PrintComparison] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     feeds: list[FeedComparison] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

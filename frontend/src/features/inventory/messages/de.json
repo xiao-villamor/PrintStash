@@ -118,12 +118,16 @@
   "deleteManufacturer": "Diesen Hersteller löschen?",
   "manufacturerConflict": "Der Name ist vergeben oder die Daten wurden geändert. Prüfe die Liste und versuche es erneut.",
   "previewMigration": "Migration prüfen",
-  "previewNotice": "Die gespeicherten Druckerzuführungen werden mit der Datei verglichen. Spoolman bleibt verbunden. Spulen und Druckereinstellungen bleiben unverändert.",
+  "previewNotice": "Zuführungen und Druckpläne werden mit der Datei verglichen. Spoolman bleibt verbunden. Zuordnungen und Bestände bleiben unverändert.",
   "noFeedLinks": "Keine gespeicherte Zuführung verweist auf eine Spule.",
   "feed.matched": "Filament-ID stimmt überein",
   "feed.missing": "Fehlt in der Datei",
   "feed.archived": "Archivierte Spule",
   "feed.mismatch": "Andere Filament-ID",
-  "feed.unverified": "Filament-ID fehlt",
-  "connectedSummary": "Die Datei enthält {count} Spulen ({archived} archiviert) und {weight} g aktiven Bestand."
+  "feed.unverified": "Zuordnung ungeprüft",
+  "connectedSummary": "Spulen in der Datei · {count} ({archived} archiviert) · {weight} g aktiver Bestand",
+  "activePlans": "Geplante und laufende Drucke",
+  "printReference": "Druck Nr. {job}",
+  "feed.other_inventory": "Anderer Bestand",
+  "rollReference": "Spule #{roll}"
 }

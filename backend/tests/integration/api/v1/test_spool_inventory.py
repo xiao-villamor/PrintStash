@@ -17,9 +17,11 @@ from app.db.models import (
     LocalSpool,
     LocalSpoolMovement,
     PrinterMaterialSlot,
+    PrintJobState,
     SpoolMovementKind,
     SystemConfig,
 )
+from app.modules.printing import print_spools, spoolman_editing
 from app.modules.work import events
 from tests._statements import StatementLog
 from tests.factories.protocols import (
@@ -1124,6 +1126,75 @@ class TestSpoolmanSnapshot:
             19,
             20,
             21,
+        ]
+
+    def test_checks_active_plans_without_counting_reports_or_finished_jobs(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        make_system_config,
+        make_print_job,
+        make_file,
+        make_model,
+    ):
+        make_system_config(spoolman_base_url=SPOOLMAN_URL)
+        target = spoolman_editing.inventory_target(*spoolman_editing.read(db_session))
+        assert target
+        artifact = make_file(make_model(), filename="part.gcode")
+        job = make_print_job(artifact)
+        print_spools.stage_plan(
+            db_session,
+            job,
+            [
+                print_spools.PlannedSpool(
+                    tool, print_spools.SpoolSnapshot(spool, None, 7)
+                )
+                for tool, spool in [(0, 18), (1, 19)]
+            ],
+            selection_target=print_spools.VerifiedSpoolTarget(target),
+        )
+        print_spools.stage_reports(
+            db_session,
+            {
+                job.id: [
+                    print_spools.ReportedSpool(
+                        "spoolman", print_spools.SpoolSnapshot(99, None, None)
+                    )
+                ]
+            },
+        )
+        db_session.commit()
+        old = make_print_job(
+            artifact,
+            spool_id=18,
+            spool_filament_id=7,
+            spool_selection_target="previous",
+        )
+        legacy = make_print_job(
+            artifact, state=PrintJobState.PAUSED, spool_id=18, spool_filament_id=7
+        )
+        make_print_job(artifact, state=PrintJobState.COMPLETED, spool_id=18)
+        preview = client.post(
+            self.path + "/preview",
+            headers=auth_headers,
+            json=[{**self.item, "archived": False}],
+        )
+        assert preview.json()["prints"] == [
+            {"job_id": job.id, "tool_index": 0, "spool_id": 18, "status": "matched"},
+            {"job_id": job.id, "tool_index": 1, "spool_id": 19, "status": "missing"},
+            {
+                "job_id": old.id,
+                "tool_index": None,
+                "spool_id": 18,
+                "status": "other_inventory",
+            },
+            {
+                "job_id": legacy.id,
+                "tool_index": None,
+                "spool_id": 18,
+                "status": "unverified",
+            },
         ]
 
     def test_refuses_a_connected_source(

@@ -118,12 +118,16 @@
   "deleteManufacturer": "Supprimer ce fabricant ?",
   "manufacturerConflict": "Ce nom existe déjà ou les données ont changé. Vérifiez la liste et réessayez.",
   "previewMigration": "Aperçu de la migration",
-  "previewNotice": "Les entrées de filament enregistrées sont comparées au fichier. Spoolman reste connecté. Les bobines et les réglages des imprimantes restent inchangés.",
+  "previewNotice": "Les entrées et les plans d’impression sont comparés au fichier. Spoolman reste connecté. Les affectations et les quantités restent inchangées.",
   "noFeedLinks": "Aucune entrée enregistrée ne référence de bobine.",
   "feed.matched": "Identifiant de filament identique",
   "feed.missing": "Absent du fichier",
   "feed.archived": "Bobine archivée",
   "feed.mismatch": "Identifiant de filament différent",
-  "feed.unverified": "Identifiant de filament indisponible",
-  "connectedSummary": "Le fichier contient {count} bobines dont {archived} archivées et {weight} g de stock actif."
+  "feed.unverified": "Affectation non vérifiée",
+  "connectedSummary": "Bobines du fichier · {count} (archives · {archived}) · {weight} g de stock actif",
+  "activePlans": "Impressions en attente et en cours",
+  "printReference": "Impression nº {job}",
+  "feed.other_inventory": "Autre inventaire",
+  "rollReference": "Bobine #{roll}"
 }

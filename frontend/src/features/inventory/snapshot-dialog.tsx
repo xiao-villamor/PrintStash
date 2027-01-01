@@ -167,12 +167,33 @@ function SnapshotSummary({
           {summary.feeds.map((feed, index) => (
             <li className="flex flex-wrap justify-between gap-2 py-2" key={index}>
               <span className="wrap-anywhere">
-                {feed.printer} · {feed.slot} · #{feed.spool_id}
+                {feed.printer} · {feed.slot} ·{" "}
+                {text("rollReference", { roll: String(feed.spool_id) })}
               </span>
               <span className="font-medium">{text(`feed.${feed.status}`)}</span>
             </li>
           ))}
         </ul>
+      )}
+      {summary.prints && summary.prints.length > 0 && (
+        <section className="pt-3">
+          <h3 className="font-medium">{text("activePlans")}</h3>
+          <ul className="divide-y">
+            {summary.prints.map((plan) => (
+              <li
+                key={plan.job_id + "-" + plan.tool_index}
+                className="flex flex-wrap justify-between gap-2 py-2"
+              >
+                <span>
+                  {text("printReference", { job: String(plan.job_id) })}
+                  {plan.tool_index !== null && ` · T${plan.tool_index}`} ·{" "}
+                  {text("rollReference", { roll: String(plan.spool_id) })}
+                </span>
+                <span className="font-medium">{text(`feed.${plan.status}`)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {summary.conflicts.length > 0 && (
         <p className="wrap-anywhere">

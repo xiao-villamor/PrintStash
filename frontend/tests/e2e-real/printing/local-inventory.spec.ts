@@ -1,5 +1,5 @@
 /** A workshop without Spoolman can weigh a roll and trace its balance after reloading. */
-import { openWorkshop, trackSpools, read } from "./workshop";
+import { drain, enqueue, importPlate, openWorkshop, trackSpools, read, job } from "./workshop";
 import { readFile } from "node:fs/promises";
 import { expect, SOURCE_ADMIN, test } from "../installations/fixtures";
 import { collapseNavigationSidebar, uploadGcodeModel, openModelPage } from "../util";
@@ -27,6 +27,12 @@ test.describe("Local inventory", () => {
       },
     });
     expect(saved.ok(), await saved.text()).toBeTruthy();
+    await drain(shop, true);
+    const plate = await importPlate(page, "migration-check", 10);
+    const queued = await enqueue(shop, plate, {
+      spool_id: roll.id,
+      spool_selection_target: roll.selection_target,
+    });
     await page.goto("/materials");
     await page.getByRole("button", { name: "Preview migration" }).click();
     const dialog = page.getByRole("dialog", { name: "Preview migration" });
@@ -45,12 +51,14 @@ test.describe("Local inventory", () => {
       ),
     });
     await expect(dialog).toContainText("Rear holder");
-    await expect(dialog).toContainText("Missing from file");
+    await expect(dialog.getByText("Missing from file")).toHaveCount(2);
+    await expect(dialog).toContainText(`Print #${queued.id} · Spool #${roll.id}`);
     await expect(dialog.getByRole("button", { name: /Import/ })).toHaveCount(0);
     await expect(dialog).toContainText("330 g of active stock");
     await page.keyboard.press("Escape");
     await page.reload();
     await expect(page.getByRole("button", { name: "Preview migration" })).toBeVisible();
+    expect((await job(shop, queued.id)).state).toBe("queued");
     expect(await read(page, "inventory")).toEqual({ source: "spoolman", spools: [] });
   });
 

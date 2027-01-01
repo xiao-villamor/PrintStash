@@ -118,12 +118,16 @@
   "deleteManufacturer": "Delete this manufacturer?",
   "manufacturerConflict": "This name is taken or the saved details changed. Check the list and try again.",
   "previewMigration": "Preview migration",
-  "previewNotice": "This preview checks saved printer feeds against the file. Spoolman stays connected. No rolls or printer settings will change.",
+  "previewNotice": "This checks saved printer feeds and print plans against the file. Spoolman stays connected. No assignments or balances will change.",
   "noFeedLinks": "No saved printer feeds reference a spool.",
   "feed.matched": "Filament ID matches",
   "feed.missing": "Missing from file",
   "feed.archived": "Archived roll",
   "feed.mismatch": "Different filament ID",
-  "feed.unverified": "Filament ID unavailable",
-  "connectedSummary": "The file contains {count} rolls ({archived} archived) and {weight} g of active stock."
+  "feed.unverified": "Assignment unverified",
+  "connectedSummary": "Rolls in file · {count} ({archived} archived) · {weight} g of active stock",
+  "activePlans": "Queued and active prints",
+  "printReference": "Print #{job}",
+  "feed.other_inventory": "Different inventory",
+  "rollReference": "Spool #{roll}"
 }

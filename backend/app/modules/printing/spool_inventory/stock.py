@@ -379,8 +379,10 @@ def preview_snapshot(session: Session, snapshot: SpoolmanSnapshot) -> ImportPrev
             unchanged += 1
         else:
             conflicts.append(row.id)
+    feeds, prints = source.compare_references(session, snapshot)
     return ImportPreview(
-        feeds=source.compare_feeds(session, snapshot),
+        feeds=feeds,
+        prints=prints,
         new=new,
         archived=archived,
         active_grams=_grams(active_mg),

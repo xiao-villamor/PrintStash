@@ -4,16 +4,33 @@
 against a Spoolman connection being saved at the same time.
 """
 
+from sqlalchemy import and_
+from sqlalchemy import select as sa_select
+from sqlalchemy.orm import Session as OrmSession
 from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import Printer, PrinterMaterialSlot, SystemConfig
+from app.db.models import (
+    Printer,
+    PrinterMaterialSlot,
+    PrintJob,
+    PrintJobSpool,
+    PrintSpoolRole,
+    SystemConfig,
+)
+from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
 from app.db.scopes import live
 from app.modules.administration import config_repository
 from app.modules.printing import spoolman_editing
 from app.schemas.editing import EditingBase
 from app.schemas.spool_inventory import InventorySource
-from app.schemas.spoolman_snapshot import FeedComparison, SpoolmanSnapshot
+from app.schemas.spoolman_snapshot import (
+    FeedComparison,
+    PrintComparison,
+    ReferenceStatus,
+    SnapshotRow,
+    SpoolmanSnapshot,
+)
 
 
 def selected(config: SystemConfig | None) -> InventorySource:
@@ -62,13 +79,30 @@ def refuse_while_local(config: SystemConfig) -> None:
         raise OperationError("local_inventory_active", kind=ErrorKind.CONFLICT)
 
 
-def compare_feeds(
+def _compare(row: SnapshotRow | None, filament_id: int | None) -> ReferenceStatus:
+    if row is None:
+        return "missing"
+    if row.archived:
+        return "archived"
+    if filament_id is None or row.filament.id is None:
+        return "unverified"
+    return "matched" if row.filament.id == filament_id else "mismatch"
+
+
+def compare_references(
     session: Session, snapshot: SpoolmanSnapshot
-) -> list[FeedComparison] | None:
+) -> tuple[list[FeedComparison], list[PrintComparison]] | tuple[None, None]:
     """Compare only external references. A local roll can reuse the same numeric ID."""
-    if selected(session.get(SystemConfig, 1)) != InventorySource.SPOOLMAN:
-        return None
+    edit, config = spoolman_editing.read(session)
+    if selected(config) != InventorySource.SPOOLMAN:
+        return None, None
     rolls = {row.id: row for row in snapshot.root}
+    return _feeds(session, rolls), _prints(
+        session, rolls, spoolman_editing.inventory_target(edit, config)
+    )
+
+
+def _feeds(session: Session, rolls: dict[int, SnapshotRow]) -> list[FeedComparison]:
     slot = PrinterMaterialSlot
     statement = (
         select(Printer.name, slot.label, slot.spool_id, slot.spool_filament_id)
@@ -80,17 +114,69 @@ def compare_feeds(
     comparisons = []
     for printer, label, spool_id, filament_id in session.exec(statement):
         assert spool_id is not None
-        row = rolls.get(spool_id)
-        comparison = FeedComparison(
-            printer=printer, slot=label, spool_id=spool_id, status="unverified"
-        )
-        if row is None:
-            comparison.status = "missing"
-        elif row.archived:
-            comparison.status = "archived"
-        elif filament_id is not None and row.filament.id is not None:
-            comparison.status = (
-                "matched" if row.filament.id == filament_id else "mismatch"
+        comparisons.append(
+            FeedComparison(
+                printer=printer,
+                slot=label,
+                spool_id=spool_id,
+                status=_compare(rolls.get(spool_id), filament_id),
             )
-        comparisons.append(comparison)
+        )
     return comparisons
+
+
+def _prints(
+    session: OrmSession, rolls: dict[int, SnapshotRow], current: str | None
+) -> list[PrintComparison]:
+    """A tool plan supersedes the whole-job projection. Reports never identify a plan."""
+    plan = PrintJobSpool
+    statement = (
+        sa_select(
+            col(PrintJob.id),
+            col(PrintJob.spool_selection_target),
+            col(PrintJob.spool_id),
+            col(PrintJob.spool_filament_id),
+            col(plan.tool_index),
+            col(plan.spool_id),
+            col(plan.spool_filament_id),
+        )
+        .select_from(PrintJob)
+        .outerjoin(
+            plan,
+            and_(
+                col(plan.print_job_id) == col(PrintJob.id),
+                col(plan.role) == PrintSpoolRole.PLANNED,
+            ),
+        )
+        .where(live(PrintJob), ACTIVE_PRINT_STATE_PREDICATE)
+        .order_by(col(PrintJob.id), col(plan.tool_index), col(plan.id))
+    )
+    result = []
+    for (
+        job_id,
+        target,
+        legacy_id,
+        legacy_filament,
+        tool,
+        spool_id,
+        filament_id,
+    ) in session.execute(statement):
+        if spool_id is None:
+            spool_id, filament_id = legacy_id, legacy_filament
+        if spool_id is None:
+            continue
+        assert job_id is not None
+        status = _compare(rolls.get(spool_id), filament_id)
+        if target is None and status == "matched":
+            status = "unverified"
+        result.append(
+            PrintComparison(
+                job_id=job_id,
+                tool_index=tool,
+                spool_id=spool_id,
+                status="other_inventory"
+                if target is not None and target != current
+                else status,
+            )
+        )
+    return result
