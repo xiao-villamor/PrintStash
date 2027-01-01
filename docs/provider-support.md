@@ -532,7 +532,8 @@ Later profile edits leave the roll’s details unchanged.
 
 In Materials, filter by material, manufacturer or storage location. Choose
 **Group by** to total the matching rolls and grams in each group. Search
-and stock filters also apply to these totals.
+and stock filters also apply to these totals. An open inventory refreshes
+when another administrator records a change or a print consumes stock.
 
 Expand **Filament and purchase details** to record diameter, density, price,
 purchase and opening dates, a lot number, notes or custom fields. Search for
@@ -608,7 +609,9 @@ Open the roll’s **More actions** menu in Materials.
   weight. Check the tare, location and remaining weight before saving.
   The new roll has its own number and history.
 - **Print label** previews the roll number, material, name and a QR code.
-  Print from a PrintStash address your scanner can reach. The code opens
+  Choose 85 × 40 mm or 50 × 25 mm and up to 12 copies. Select the details
+  to include and check the preview for long names. Use actual size in the
+  print dialog. Print from a PrintStash address your scanner can reach. The code opens
   the roll in Materials after administrator sign-in. It grants no access
   by itself. A label keeps pointing to the same roll after renaming or
   archiving. Reprint it if the server address changes.

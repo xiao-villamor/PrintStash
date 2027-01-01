@@ -93,5 +93,7 @@
   "badSnapshot": "请检查料盘编号、材料及重量。未导入任何料盘。",
   "importConflict": "料盘编号与以前的导入冲突，或已连接 Spoolman。未导入任何料盘。",
   "imported": "已添加 {created} 个，已导入过 {unchanged} 个。",
-  "importCount": "导入 ({count})"
+  "importCount": "导入 ({count})",
+  "labelSize": "标签尺寸",
+  "copies": "份数"
 }

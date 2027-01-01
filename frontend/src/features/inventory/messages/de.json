@@ -93,5 +93,7 @@
   "badSnapshot": "Prüfe Spulen-IDs, Materialien und Gewichte. Nichts wurde importiert.",
   "importConflict": "Eine ID kollidiert mit einem früheren Import oder Spoolman ist verbunden. Nichts wurde importiert.",
   "imported": "Hinzugefügt {created}. Bereits importiert {unchanged}.",
-  "importCount": "Importieren ({count})"
+  "importCount": "Importieren ({count})",
+  "labelSize": "Etikettengröße",
+  "copies": "Exemplare"
 }

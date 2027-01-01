@@ -18,7 +18,8 @@
   prices, dates, lots and custom fields. Diameter and density determine
   how many meters remain. Reuse a filament profile and group stock by
   material, manufacturer or storage location. Administrators can monitor
-  stock through a dedicated Prometheus endpoint.
+  stock through a dedicated Prometheus endpoint. Open inventories refresh
+  after committed changes. Choose a label size, details and copy count.
 
 ## 0.19.0
 

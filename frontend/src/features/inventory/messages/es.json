@@ -93,5 +93,7 @@
   "badSnapshot": "Revisa los identificadores, materiales y pesos. No se importó nada.",
   "importConflict": "Un identificador entra en conflicto con una importación anterior o Spoolman está conectado. No se importó nada.",
   "imported": "Añadidas {created}. Ya importadas {unchanged}.",
-  "importCount": "Importar ({count})"
+  "importCount": "Importar ({count})",
+  "labelSize": "Tamaño de etiqueta",
+  "copies": "Copias"
 }

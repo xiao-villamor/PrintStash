@@ -5,6 +5,8 @@ from hashlib import sha256
 from math import isfinite
 from uuid import uuid4
 
+from sqlalchemy import event
+from sqlalchemy.orm import SessionTransaction
 from sqlmodel import Session, col, select
 
 from app.core.time import ensure_utc
@@ -22,6 +24,27 @@ from app.db.models.production_attempts import ProductionAttemptSource
 from app.db.stored_ids import stored_id
 from app.modules.printing import spoolman_editing
 from app.modules.printing.spool_inventory import source
+from app.modules.work import events
+
+_NOTICE = "inventory_changed_after_commit"
+
+
+def mark_changed(session: Session) -> None:
+    session.info[_NOTICE] = True
+
+
+def _announce(session: Session) -> None:
+    if not session.in_nested_transaction() and session.info.pop(_NOTICE, False):
+        events.inventory_changed()
+
+
+def _discard(session: Session, previous: SessionTransaction) -> None:
+    if not previous.nested:
+        session.info.pop(_NOTICE, None)
+
+
+event.listen(Session, "after_commit", _announce)
+event.listen(Session, "after_soft_rollback", _discard)
 
 
 def append_movement(
@@ -47,6 +70,7 @@ def append_movement(
             actor_id=actor_id,
         )
     )
+    mark_changed(session)
     spool.remaining_mg = balance_mg
     spool.revision += 1
 

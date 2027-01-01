@@ -93,5 +93,7 @@
   "badSnapshot": "Check spool IDs, materials and weights. No rolls were imported.",
   "importConflict": "A spool ID conflicts with a previous import or Spoolman is connected. Nothing was imported.",
   "imported": "Added {created}. Already imported {unchanged}.",
-  "importCount": "Import ({count})"
+  "importCount": "Import ({count})",
+  "labelSize": "Label size",
+  "copies": "Copies"
 }

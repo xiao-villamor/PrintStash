@@ -202,6 +202,7 @@ def _open(
         remaining_mg=remaining_mg,
     )
     session.add(spool)
+    ledger.mark_changed(session)
     session.flush()
     session.add(
         LocalSpoolMovement(
@@ -232,6 +233,7 @@ def update(
     with _command(session, actor):
         spool = _at_revision(session, spool_id, payload.revision)
         if any(getattr(spool, field) != value for field, value in changes.items()):
+            ledger.mark_changed(session)
             spool.sqlmodel_update(changes)
             spool.revision += 1
         result = _read(spool)

@@ -24,7 +24,7 @@ import { StockControls, type StockFilters } from "./stock-filters";
 import { SpoolLabelDialog } from "./label-dialog";
 import { exportInventory } from "./export";
 import { SpoolHistoryDialog } from "./history-dialog";
-import { useSpoolWrite, type useInventory } from "./queries";
+import { useInventoryUpdates, useSpoolWrite, type useInventory } from "./queries";
 import { SpoolCatalog, type CatalogSpool } from "./spool-catalog";
 import { AddSpoolDialog, EditSpoolDialog } from "./spool-editor";
 import {
@@ -327,6 +327,7 @@ function LoadingInventory() {
 function LoadedInventory({ read }: { read: ReturnType<typeof useInventory> }) {
   const { t } = useI18n();
   const text = useInventoryText();
+  useInventoryUpdates();
   const dialog = useSpoolDialog();
   const problem = read.isError
     ? {

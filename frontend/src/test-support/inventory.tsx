@@ -38,7 +38,10 @@ export function renderInventory(spools: Spool[], { routes, ...options }: RenderA
       stored = next;
     },
     sent: (method: string) =>
-      app.requestsWithMethod(method).map(({ url, body }) => ({ url, body: JSON.parse(body) })),
+      app
+        .requestsWithMethod(method)
+        .filter(({ url }) => url !== "/api/v1/events/ticket")
+        .map(({ url, body }) => ({ url, body: JSON.parse(body) })),
   };
 }
 

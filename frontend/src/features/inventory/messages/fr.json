@@ -93,5 +93,7 @@
   "badSnapshot": "Vérifiez les identifiants, les matériaux et les poids. Aucun import effectué.",
   "importConflict": "Un identifiant entre en conflit avec un import précédent ou Spoolman est connecté. Aucun import effectué.",
   "imported": "Ajoutées {created}. Déjà importées {unchanged}.",
-  "importCount": "Importer ({count})"
+  "importCount": "Importer ({count})",
+  "labelSize": "Format de l’étiquette",
+  "copies": "Exemplaires"
 }

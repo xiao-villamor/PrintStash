@@ -93,5 +93,7 @@
   "badSnapshot": "ID、素材、重量を確認してください。インポートされませんでした。",
   "importConflict": "以前の ID と競合するか、Spoolman が接続されています。インポートされませんでした。",
   "imported": "追加 {created} 件。登録済み {unchanged} 件。",
-  "importCount": "インポート ({count})"
+  "importCount": "インポート ({count})",
+  "labelSize": "ラベルサイズ",
+  "copies": "枚数"
 }

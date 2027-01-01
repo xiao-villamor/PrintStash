@@ -19,6 +19,7 @@ from app.db.models import (
     SpoolMovementKind,
     SystemConfig,
 )
+from app.modules.work import events
 from tests._statements import StatementLog
 from tests.factories.protocols import (
     HeadersFor,
@@ -872,6 +873,29 @@ class TestSpoolmanSnapshot:
         "comment": "Last roll",
         "extra": {"finish": '"silk"'},
     }
+
+    def test_publishes_once_per_committed_import(
+        self, client: TestClient, auth_headers, monkeypatch
+    ):
+        notices = []
+        monkeypatch.setattr(
+            events, "inventory_changed", lambda: notices.append("change")
+        )
+        snapshot = [self.item, {**self.item, "id": 20}]
+        assert (
+            client.post(self.path, headers=auth_headers, json=snapshot).status_code
+            == 200
+        )
+        assert (
+            client.post(self.path, headers=auth_headers, json=snapshot).status_code
+            == 200
+        )
+        rejected = [{**self.item, "id": 23}, {**self.item, "location": "Changed"}]
+        assert (
+            client.post(self.path, headers=auth_headers, json=rejected).status_code
+            == 409
+        )
+        assert notices == ["change"]
 
     def test_import_preserves_spool_overrides_on_retry(
         self, client: TestClient, auth_headers

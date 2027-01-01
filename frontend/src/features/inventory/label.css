@@ -4,6 +4,9 @@
   align-items: center;
   gap: 2mm;
   width: 85mm;
+  height: 40mm;
+  break-inside: avoid;
+  overflow: hidden;
   max-width: 100%;
   padding: 2mm;
   border: 0.25mm solid currentColor;
@@ -13,6 +16,22 @@
   font-size: 9pt;
   line-height: 1.2;
 }
+.spool-label-name {
+  font-size: 11pt;
+  margin-block: 1mm;
+}
+.spool-label[data-size="compact"] {
+  width: 50mm;
+  height: 25mm;
+  grid-template-columns: 20mm 1fr;
+  padding: 1mm;
+  gap: 1mm;
+  font-size: 6.5pt;
+}
+.spool-label[data-size="compact"] .spool-label-name {
+  font-size: 7pt;
+  margin-block: 0.5mm;
+}
 .spool-print-sheet {
   display: none;
 }
@@ -21,6 +40,9 @@
     display: none !important;
   }
   .spool-print-sheet {
-    display: block;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2mm;
+    print-color-adjust: exact;
   }
 }

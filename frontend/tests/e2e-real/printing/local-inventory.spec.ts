@@ -82,7 +82,16 @@ test.describe("Local inventory", () => {
       await more.click();
       await page.getByRole("menuitem", { name: "Print label" }).click();
       await expect(dialog.getByRole("img", { name: "Print label" })).toBeVisible();
+      await dialog.getByRole("radio", { name: "50 × 25 mm" }).click();
+      await dialog.getByLabel("Copies").selectOption("2");
+      await dialog.getByRole("checkbox", { name: "Starting weight (g)" }).click();
+      await expect(dialog).toContainText(/1,?000\s*g/);
       await page.emulateMedia({ media: "print" });
+      await expect(page.locator(".spool-print-sheet .spool-label")).toHaveCount(2);
+      await expect(page.locator(".spool-print-sheet .spool-label").first()).toHaveAttribute(
+        "data-size",
+        "compact",
+      );
       await expect(page.getByRole("main")).toBeHidden();
       await expect(page.locator(".spool-print-sheet")).toBeVisible();
       await expect(page.locator(".spool-print-sheet")).toContainText("Ocean PLA");
@@ -197,5 +206,37 @@ test.describe("Local inventory", () => {
     }
     await roll.getByRole("button", { name: "History" }).click();
     await expect(page.getByRole("dialog")).toContainText("Spoolman #17");
+  });
+
+  test("an inventory open in another tab follows committed measurements", async ({ site }) => {
+    const installation = await site.install("live", SOURCE_ADMIN);
+    const page = await site.signIn(installation, SOURCE_ADMIN);
+    await collapseNavigationSidebar(page);
+    await page.goto("/materials");
+    await expect(page.getByRole("button", { name: "Add spool" })).toBeVisible();
+    const created = await page.request.post("/api/v1/inventory/spools", {
+      data: {
+        operation_id: "28dde6f5-23be-4728-9d6d-241fa34ecbac",
+        name: "Live PLA",
+        material: "PLA",
+        initial_g: 500,
+        remaining_g: 500,
+      },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const row = page.getByRole("row", { name: /Live PLA/ });
+    await expect(row).toContainText(/500\s*g/);
+    const { id, revision } = await created.json();
+    const updated = await page.request.post(`/api/v1/inventory/spools/${id}/weigh`, {
+      data: {
+        revision,
+        operation_id: "21750935-c923-415c-8425-652a917da944",
+        kind: "net",
+        grams: 425,
+        reason: "Measured",
+      },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    await expect(row).toContainText(/425\s*g/);
   });
 });

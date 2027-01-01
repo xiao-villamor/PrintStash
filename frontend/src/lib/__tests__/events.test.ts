@@ -263,6 +263,21 @@ describe("subscribeEvents", () => {
   });
 });
 
+describe("followInventory", () => {
+  it("refreshes only for inventory notices or reconnection", async () => {
+    const heard = vi.fn<(notice: EventNotice) => void>();
+    stops.push(events.followInventory(heard));
+    const socket = await connected();
+    const subscribed = { type: "subscribed", channel: "inventory:changed" };
+    const changed = { type: "inventory_changed" };
+    const resync = { type: "resync" };
+    expect(socket.sent()).toEqual([JSON.stringify({ subscribe: "inventory:changed" })]);
+    for (const notice of [{ type: "analytics_changed" }, subscribed, changed, resync])
+      socket.frame(JSON.stringify(notice));
+    expect(heard.mock.calls).toEqual([[subscribed], [changed], [resync]]);
+  });
+});
+
 describe("followAnalyticsInsights", () => {
   it("delivers the notices that refresh insights", async () => {
     const heard = vi.fn<(notice: EventNotice) => void>();
