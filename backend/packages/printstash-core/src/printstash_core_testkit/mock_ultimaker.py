@@ -30,7 +30,7 @@ from urllib.request import parse_http_list, parse_keqv_list
 from uuid import UUID, uuid4
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from starlette.datastructures import UploadFile
 
 Scenario = Literal[
@@ -233,12 +233,13 @@ def create_app() -> tuple[FastAPI, UltiMakerDevice]:
         return device.pause_source
 
     @app.put("/api/v1/print_job/state", status_code=204)
-    async def change_state(request: Request) -> None:
+    async def change_state(request: Request) -> Response:
         device.authorize(request)
         body = await request.json()
         if not isinstance(body, dict):
             raise HTTPException(400)
         device.change(body.get("target"))
+        return Response(status_code=204)
 
     @app.get("/api/v1/history/print_jobs")
     async def history(

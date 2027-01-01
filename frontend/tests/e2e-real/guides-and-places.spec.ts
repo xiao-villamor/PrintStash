@@ -256,7 +256,17 @@ test.describe("a place in the Library", () => {
 
   test("opens one Search view alike from both of its pickers", async ({ page }) => {
     const word = `Espátula ${STAMP}`;
-    await guide(page, word, "x");
+    const { id } = await guide(page, word, "x");
+    await expect
+      .poll(
+        async () => {
+          const found = await page.request.get("/api/v1/search", { params: { q: word } });
+          const { items }: { items: { subject_id: number }[] } = await found.json();
+          return items.map((item) => item.subject_id);
+        },
+        { timeout: 60_000 },
+      )
+      .toContain(id);
     const view = await created(page, "saved-views", {
       name: `search-view-${STAMP}`,
       filters: { section: "search", q: word },

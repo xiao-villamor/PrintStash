@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import socket
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
@@ -92,8 +93,42 @@ class TestHttpClient:
         assert answer.status_code == 204
         assert looked_up == []
 
+    @pytest.mark.asyncio
+    async def test_reaches_a_server_behind_a_unix_socket(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        server = await asyncio.start_unix_server(_http_answer, "printer.sock")
+        transport = dialing.http_transport(uds="printer.sock")
+        async with server, dialing.http_client(transport=transport) as client:
+            answer = await client.get("http://printer/")
+
+        assert answer.text.lower() == "host: printer"
+
+    @pytest.mark.asyncio
+    async def test_tries_again_as_often_as_it_was_told(self, looked_up):
+        transport = dialing.http_transport(retries=1)
+        async with dialing.http_client(transport=transport) as client:
+            with pytest.raises(httpx.ConnectError):
+                await client.get("http://mk4.local:1/")
+
+        assert looked_up == ["mk4.local", "mk4.local"]
+
 
 class TestPrinterWebsocket:
+    @pytest.mark.asyncio
+    async def test_dials_the_found_address_with_a_connector_of_its_own(self, looked_up):
+        dialed: list[tuple[str, str]] = []
+
+        @asynccontextmanager
+        async def connect(url: str, *, host: str) -> AsyncGenerator[str]:
+            dialed.append((url, host))
+            yield "opened"
+
+        url = "ws://mk4.local:9999/"
+        async with dialing.printer_websocket(url, connect=connect) as opened:
+            assert opened == "opened"
+
+        assert dialed == [(url, "127.0.0.1")]
+
     @pytest.mark.asyncio
     async def test_keeps_the_name_in_the_handshake(self, looked_up, monkeypatch):
         monkeypatch.setenv("http_proxy", "http://192.0.2.1:3128")

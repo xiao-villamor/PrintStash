@@ -11,6 +11,7 @@ import {
 import { NO_PREVIEWS } from "../../src/types/previews";
 import type { CompatibilityRead, VaultConfigUpdate, PrinterUpdate } from "../../src/types";
 import { aCaption } from "../../src/test-support/captions";
+import { aFleetRow, aFleetSummary } from "../../src/test-support/fleet-summary";
 import { searchPreferences, searchStatus } from "../../src/test-support/search";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
@@ -1462,6 +1463,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     });
     return;
   }
+  if (url.pathname === "/api/v1/fleet/failed-destination") {
+    sendJson(res, null);
+    return;
+  }
   // Statistics reads: two failure causes, and no dated prints.
   if (url.pathname === "/api/v1/analytics/metrics/failures_by_printer") {
     sendJson(res, {
@@ -2234,13 +2239,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   }
   if (url.pathname === "/api/v1/fleet/summary") {
     sendJson(res, {
-      total_printers: 1,
-      queued_jobs: 0,
+      ...aFleetSummary([aFleetRow(printer)]),
       active_jobs: fleetJobState === "paused" ? 1 : 0,
-      draining_printers: 0,
-      maintenance_printers: 0,
-      attention_jobs: 0,
-      printers: [],
     });
     return;
   }
@@ -2429,6 +2429,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   }
   if (url.pathname === "/api/v1/printers/3/files") {
     sendJson(res, printerFiles);
+    return;
+  }
+  if (url.pathname === "/api/v1/printers/3/jobs/1/photos") {
+    sendJson(res, []);
     return;
   }
   if (url.pathname === "/api/v1/printers/3/jobs") {

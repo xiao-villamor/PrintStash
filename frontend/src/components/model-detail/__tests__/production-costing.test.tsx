@@ -462,6 +462,90 @@ describe("ProductionCosting", () => {
     expect(form.getByRole("spinbutton", { name: "Pieces per print" })).toHaveValue(5);
   });
 
+  describe("a file whose analysis ends with the estimate open", () => {
+    function Analysed() {
+      const [ended, setEnded] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setEnded(true)}>
+            End analysis
+          </button>
+          <ProductionCosting
+            modelId={1}
+            files={[
+              aRevision({
+                metadata: ended
+                  ? aMetadata({ filament_weight_g: 6.8, estimated_time_s: 3600 })
+                  : null,
+              }),
+            ]}
+            initialFileId={1}
+            jobs={[]}
+            canEdit
+            admin={false}
+          />
+        </>
+      );
+    }
+
+    async function openInputs() {
+      renderApp(<Analysed />, {
+        routes: {
+          "GET /api/v1/files/1/production-cost": json({
+            ...anEditingBase(),
+            currency: "USD",
+            estimate: null,
+            costs: null,
+          }),
+          "GET /api/v1/printer-profiles": json([]),
+          "GET /api/v1/filament-profiles": json([]),
+        },
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Edit inputs" }));
+      return user;
+    }
+
+    it("keeps what the reader already typed", async () => {
+      const user = await openInputs();
+      await user.type(screen.getByLabelText("Filament per print"), "100");
+
+      await user.click(screen.getByRole("button", { name: "End analysis" }));
+
+      expect(screen.getByLabelText("Filament per print")).toHaveValue(100);
+      expect(screen.getByLabelText("Filament per print")).toBeVisible();
+    });
+
+    it("fills the time the reader left empty beside what they typed", async () => {
+      const user = await openInputs();
+      await user.type(screen.getByLabelText("Filament per print"), "100");
+
+      await user.click(screen.getByRole("button", { name: "End analysis" }));
+
+      expect(screen.getByLabelText("Estimated time per print")).toHaveValue(60);
+      expect(screen.getByLabelText("Filament per print")).toHaveValue(100);
+    });
+
+    it("fills the filament the reader left empty beside a typed time", async () => {
+      const user = await openInputs();
+      await user.type(screen.getByLabelText("Estimated time per print"), "45");
+
+      await user.click(screen.getByRole("button", { name: "End analysis" }));
+
+      expect(screen.getByLabelText("Estimated time per print")).toHaveValue(45);
+      expect(screen.getByLabelText("Filament per print")).toHaveValue(6.8);
+    });
+
+    it("fills untouched inputs in place", async () => {
+      const user = await openInputs();
+
+      await user.click(screen.getByRole("button", { name: "End analysis" }));
+
+      expect(screen.getByLabelText("Filament per print")).toHaveValue(6.8);
+      expect(screen.getByLabelText("Filament per print")).toBeVisible();
+    });
+  });
+
   it("shows cost sources that failed to load as an error with Retry, not as none", async () => {
     const app = renderApp(
       <ProductionCosting

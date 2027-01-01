@@ -39,7 +39,7 @@ test.describe("Browser onboarding", () => {
     const password = page.getByLabel("Contraseña", { exact: true });
     const confirmation = page.getByLabel("Confirmar contraseña", { exact: true });
 
-    await expect(progress.getByRole("listitem")).toHaveCount(5);
+    await expect(progress.getByRole("listitem")).toHaveCount(6);
     // Every step label, the longest being "Almacenamiento", stays on one line.
     const stepBounds = await progress
       .getByRole("listitem")
@@ -53,7 +53,7 @@ test.describe("Browser onboarding", () => {
         return new Set([...label.getClientRects()].map((line) => line.top)).size;
       }),
     );
-    expect(labelLines).toEqual([1, 1, 1, 1, 1]);
+    expect(labelLines).toEqual([1, 1, 1, 1, 1, 1]);
     await expect(progress.locator('[aria-current="step"]')).toHaveText(/Cuenta/);
     await expectCenteredSetupCard(frame);
     const passwordBounds = (await password.boundingBox())!;
@@ -155,16 +155,26 @@ test.describe("Browser onboarding", () => {
       await expectCenteredSetupCard(frame);
       await page.screenshot({ path: testInfo.outputPath("telemetry-desktop.png"), fullPage: true });
       await page.getByRole("button", { name: "Continue", exact: true }).press("Enter");
+      await expect(page.getByRole("heading", { name: "Watch prints for failures" })).toBeFocused();
+      await expect(
+        page.getByRole("switch", { name: "Install the detection model" }),
+      ).toHaveAttribute("aria-checked", "false");
+      await expectCenteredSetupCard(frame);
+      await page.screenshot({ path: testInfo.outputPath("failures-desktop.png"), fullPage: true });
+      await page.getByRole("button", { name: "Continue", exact: true }).press("Enter");
       await expect(
         page.getByRole("heading", { name: "Review before creating your account" }),
       ).toBeVisible();
       const summary = page.getByRole("group", { name: "Review before creating your account" });
       await expect(summary.getByText("Sage", { exact: true })).toBeVisible();
-      await expect(summary.getByText("Off", { exact: true })).toBeVisible();
       await expect(summary.getByText("6 views · top and bottom")).toBeVisible();
-      const telemetrySummary = summary
-        .locator("section")
-        .filter({ has: page.getByRole("heading", { name: "Telemetry" }) });
+      const summaryOf = (heading: string) =>
+        summary
+          .locator("section")
+          .filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
+      const telemetrySummary = summaryOf("Telemetry");
+      await expect(summaryOf("Appearance").getByText("Off", { exact: true })).toBeVisible();
+      await expect(summaryOf("Failure alerts").getByText("Off", { exact: true })).toBeVisible();
       await expect(telemetrySummary.getByText("On", { exact: true })).toBeVisible();
       await expect(telemetrySummary.getByText("15 seconds", { exact: true })).toBeVisible();
       await expectCenteredSetupCard(frame);

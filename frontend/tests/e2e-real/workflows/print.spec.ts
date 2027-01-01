@@ -85,7 +85,7 @@ test.describe("print", () => {
     const recent = page.getByRole("region", { name: "Recent print jobs" });
     const release = (id: number) =>
       recent
-        .getByText(new RegExp(`^#${id} ·`))
+        .getByText(new RegExp(`^#${id}(?: ·|$)`))
         .locator("xpath=ancestor::*[.//button][1]")
         .getByRole("button", { name: "Release only", exact: true });
     const openRecent = async () => {

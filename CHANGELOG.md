@@ -116,6 +116,12 @@ the history may now show **Not recorded**. Closed receipts stay unchanged.
 - **Partial imports.** An import with failed files says **Partially completed**, and a retry resumes only those files. Empty files are refused before the upload.
 - **Failed previews.** Settings counts files and failed operations apart and lists them by file.
 - **Covers.** A Model keeps a valid cover when the file it came from is moved to Trash and restored.
+- **Back to your place.** Returning from a Model to a long Library no longer lands two rows away from the card you left.
+- **Undo after a move.** Moving Models out of an open folder no longer reloads the Library and removes **Undo** when the server answers slowly.
+- **Cost estimates.** The prices and quantities you type stay in place when PrintStash finishes analyzing the G-code. The fields you left empty fill in from the file.
+- **Stopping the all-in-one container.** A stop request that arrives while the services start now ends them cleanly.
+- **New previews.** A Model opened while its preview was finishing now shows it without a reload.
+- **Library while the panel moves.** Opening or closing a side panel keeps the Models you were looking at in view, without a blank moment.
 - **Print history.** PrintStash recognizes the last movements after an OctoPrint completion so they do not count as another print. You can find photos from dismissed failure alerts on the corresponding job.
 - **Print queue.** Direct starts respect bed release. The queue keeps the selected destination, shows the full batch size and explains maintenance waits and earlier dispatch failures.
 - **Statistics.** Completed prints use measured time first, then a reliable start and finish, then the slicer estimate. Time spent waiting to reconnect after a print ends no longer counts as printing. Small filament amounts are easier to compare, and the utilization and maintenance panels handle the full history.

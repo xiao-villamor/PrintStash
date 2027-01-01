@@ -7,11 +7,12 @@
  * file, leaves a Model without its file, creates a second one, or leaves a page that
  * waits for ever.
  *
- * The moment of the kill is never a guess. `interrupt` holds the database's only write
- * lock from outside while it looks, so what it saw is still true when the process dies.
- * If the work already ended, the test fails instead of proving nothing. An upload is
- * interrupted while its Model is in the library and its file is not, the worst moment to
- * stop for good; a file to read is long enough to be caught while it is read.
+ * The moment of the kill is never a guess. An upload is interrupted while its Model is in
+ * the library and its file is not, the worst moment to stop for good: a trigger added from
+ * outside keeps the server from ever finishing the write of that file, and goes away once
+ * the server is dead. Of a derivative, `interrupt` holds the database's only write lock
+ * while it looks, so what it saw is still true when the process dies. If that work already
+ * ended, the test fails instead of proving nothing; a file to read is long enough for it.
  *
  * `watch` proves that the page was never reloaded and that its live connection came back.
  * Each test starts the server twice, and one start may take half a minute.
@@ -35,15 +36,18 @@ type Point = {
   over: string;
 };
 
-const INGESTING: Point = {
-  underWay: `SELECT 1 FROM jobs, models
-    WHERE jobs.kind = 'ingestion.artifact_upload' AND jobs.state = 'running'
-    AND models.name <> '__external__' AND NOT EXISTS (
-      SELECT 1 FROM files WHERE files.model_id = models.id
-    )`,
-  over: `SELECT 1 FROM files JOIN models ON models.id = files.model_id
-    WHERE models.name <> '__external__'`,
-};
+const INGESTING = `SELECT 1 FROM jobs, models
+  WHERE jobs.kind = 'ingestion.artifact_upload' AND jobs.state = 'running'
+  AND models.name <> '__external__' AND NOT EXISTS (
+    SELECT 1 FROM files WHERE files.model_id = models.id
+  )`;
+
+const NEVER_FINISH_A_FILE = `CREATE TRIGGER never_finish_a_file BEFORE INSERT ON files BEGIN
+  SELECT count(*) FROM (
+    WITH RECURSIVE endless(step) AS (SELECT 1 UNION ALL SELECT step + 1 FROM endless)
+    SELECT step FROM endless
+  );
+END`;
 
 const deriving = (kind: "thumbnail" | "metadata"): Point => ({
   underWay: `SELECT 1 FROM artifact_derivatives WHERE kind = '${kind}' AND state = 'running'`,
@@ -84,6 +88,27 @@ async function interrupt(
     await meanwhile();
     await killBackend(installation);
     expect(seen(underWay), "the work was still under way when the server died").toBe(true);
+  } finally {
+    database.close();
+  }
+}
+
+async function interruptUpload(
+  installation: Installation,
+  upload: () => Promise<void>,
+  meanwhile: () => Promise<void> = async () => {},
+) {
+  const database = openDatabase(installation);
+  try {
+    database.exec("PRAGMA busy_timeout = 5000");
+    const halfway = () => database.prepare(INGESTING).get() !== undefined;
+    database.exec(NEVER_FINISH_A_FILE);
+    await upload();
+    await expect.poll(halfway, { timeout: POINT_TIMEOUT_MS }).toBe(true);
+    await meanwhile();
+    await killBackend(installation);
+    database.exec("DROP TRIGGER never_finish_a_file");
+    expect(halfway(), "the work was still under way when the server died").toBe(true);
   } finally {
     database.close();
   }
@@ -157,13 +182,15 @@ async function installed(site: Site) {
   return { installation, page: await site.signIn(installation, SOURCE_ADMIN) };
 }
 
+const FINALIZE = /\/artifact-uploads\/[^/]+\/finalize$/;
+
 async function withholdAnswer(page: Page) {
   let lose = () => {};
   const lost = new Promise<void>((resolve) => {
     lose = resolve;
   });
   await page.route(
-    /\/artifact-uploads\/[^/]+\/finalize$/,
+    FINALIZE,
     async (route) => {
       await Promise.all([route.fetch().catch(() => null), lost]);
       await route.abort("connectionreset");
@@ -180,8 +207,14 @@ test.describe("work the server was doing when it died", () => {
     const name = "interrupted-upload";
     const file = mesh(name);
     const { installation, page } = await installed(site);
-    await submit(page, name, file);
-    await interrupt(installation, INGESTING);
+    const answered = page.waitForResponse(FINALIZE);
+    await interruptUpload(
+      installation,
+      () => submit(page, name, file),
+      async () => {
+        await (await answered).finished();
+      },
+    );
     const recovered = await watch(page);
     await page.getByRole("button", { name: "Notifications" }).click();
     await expect(taskOf(page, name).getByText(unfinished)).toBeVisible();
@@ -258,7 +291,14 @@ test.describe("work the server was doing when it died", () => {
     { does: "only waits", meanwhile: async () => {} },
     {
       does: "uploads the file again",
-      meanwhile: (page: Page, name: string, file: Upload) => submit(page, name, file),
+      meanwhile: async (page: Page, name: string, file: Upload) => {
+        await expect(modelCard(page, name)).toBeVisible(RECOVERY);
+        await submit(page, name, file);
+        await page
+          .getByRole("dialog", { name: "Already in your Library" })
+          .getByRole("button", { name: "Use existing Model" })
+          .click();
+      },
     },
   ])
     test(`keeps one Model when a user who got no answer ${does}`, async ({ site }) => {
@@ -266,8 +306,7 @@ test.describe("work the server was doing when it died", () => {
       const file = mesh(name);
       const { installation, page } = await installed(site);
       const lose = await withholdAnswer(page);
-      await submit(page, name, file);
-      await interrupt(installation, INGESTING);
+      await interruptUpload(installation, () => submit(page, name, file));
       const recovered = await watch(page);
       lose();
       await page.getByRole("button", { name: "Notifications" }).click();

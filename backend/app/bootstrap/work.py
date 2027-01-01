@@ -32,6 +32,8 @@ from app.modules.work.contracts import JobDefinition, JobEngine
 
 logger = get_logger(__name__)
 
+_HEARTBEAT_STOP_SECONDS = 5.0
+
 
 def definitions() -> list[JobDefinition]:
     """Every job definition, collected from the module that owns its work."""
@@ -381,6 +383,8 @@ def stop() -> None:
     if runtime is None:
         return
     runtime.stop.set()
+    if runtime.heartbeat is not None:
+        runtime.heartbeat.join(timeout=_HEARTBEAT_STOP_SECONDS)
     try:
         runtime.engine.shutdown()
     finally:

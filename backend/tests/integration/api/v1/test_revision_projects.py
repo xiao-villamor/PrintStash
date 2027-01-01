@@ -1,18 +1,24 @@
 """The project a Revision was sliced from is kept once and opens again as it was."""
 
+import io
+import zipfile
+
 import pytest
-from sqlmodel import select
+from sqlmodel import Session, select
 
 from app.db.models import (
     ApiKeyAccess,
     CollectionRole,
+    File,
     FileType,
     OwnedStorageObject,
     RevisionProject,
     StorageObjectState,
 )
+from app.modules.library import revision_projects
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories import build_stored_revision_project, project_bytes
+from tests.factories.revision_projects import build_revision_project
 
 
 def _url(revision) -> str:
@@ -25,6 +31,14 @@ def _send(client, revision, headers, content: bytes = b""):
         headers=headers,
         files={"file": ("plate.3mf", content or project_bytes(), "model/3mf")},
     )
+
+
+def _package_without_a_model() -> bytes:
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("_rels/.rels", "<Relationships/>")
+    return stream.getvalue()
 
 
 @pytest.fixture(autouse=True)
@@ -97,7 +111,9 @@ class TestKeepProject:
         assert body["files"][0]["project"] == kept
 
     @pytest.mark.parametrize(
-        "content", [b"G28\n", project_bytes()[:-40]], ids=["gcode", "cut-short"]
+        "content",
+        [b"G28\n", project_bytes()[:-40], _package_without_a_model()],
+        ids=["gcode", "cut-short", "no-model"],
     )
     def test_refuses_what_is_not_a_project(
         self, client, db_session, revision, plugin_key, content
@@ -107,6 +123,77 @@ class TestKeepProject:
         assert response.status_code == 422, response.text
         assert response.json()["detail"] == "revision_project_invalid"
         assert db_session.exec(select(RevisionProject)).all() == []
+
+    @pytest.fixture
+    def meanwhile(self, monkeypatch):
+        """Run something in the database just before the project is recorded."""
+
+        def arrange(change) -> None:
+            prepare = revision_projects.prepare_file
+
+            def prepared(session: Session, *args, **options):
+                candidate = prepare(session, *args, **options)
+                change(session)
+                session.commit()
+                return candidate
+
+            monkeypatch.setattr(revision_projects, "prepare_file", prepared)
+
+        return arrange
+
+    @staticmethod
+    def _committed(session: Session) -> list[OwnedStorageObject]:
+        return [
+            owned
+            for owned in session.exec(
+                select(OwnedStorageObject).where(
+                    OwnedStorageObject.object_kind == "revision_project"
+                )
+            )
+            if owned.state is StorageObjectState.COMMITTED
+        ]
+
+    def test_two_uploads_at_once_keep_one_project(
+        self, client, db_session, revision, plugin_key, meanwhile
+    ) -> None:
+        meanwhile(
+            lambda session: build_revision_project(session, revision, size_bytes=77)
+        )
+
+        response = _send(client, revision, plugin_key)
+
+        assert response.status_code == 200, response.text
+        db_session.expire_all()
+        assert db_session.exec(select(RevisionProject)).one().size_bytes == 77
+        assert self._committed(db_session) == []
+
+    def test_a_revision_deleted_meanwhile_is_not_found(
+        self, client, db_session, revision, plugin_key, meanwhile
+    ) -> None:
+        meanwhile(lambda session: session.delete(session.get_one(File, revision.id)))
+
+        response = _send(client, revision, plugin_key)
+
+        assert (response.status_code, response.json()["detail"]) == (
+            404,
+            "file_not_found",
+        )
+        assert self._committed(db_session) == []
+
+    def test_a_failure_while_recording_leaves_nothing(
+        self, client, db_session, revision, plugin_key, monkeypatch
+    ) -> None:
+        def broken(*_arguments) -> None:
+            raise RuntimeError("disk")
+
+        monkeypatch.setattr(revision_projects, "content_changed", broken)
+
+        with pytest.raises(RuntimeError, match="disk"):
+            _send(client, revision, plugin_key)
+
+        db_session.expire_all()
+        assert db_session.exec(select(RevisionProject)).all() == []
+        assert self._committed(db_session) == []
 
     def test_refuses_a_project_for_a_source_file(
         self, client, make_model, make_file, plugin_key

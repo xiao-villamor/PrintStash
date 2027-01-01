@@ -14,6 +14,7 @@ export function realServers(
     {
       command: "exec bash tests/e2e-real/scripts/start-backend.sh",
       gracefulShutdown: backendShutdown,
+      stdout: process.env.CI ? "pipe" : "ignore",
       url: `${apiBase}/api/v1/health`,
       reuseExistingServer: false,
       timeout: 240_000,

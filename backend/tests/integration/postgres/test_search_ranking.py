@@ -101,7 +101,8 @@ class TestSearch:
             seeds = [build_model(session, "Bracket"), build_model(session, "Gear")]
             _index(session, *seeds)
             replicate_models(session, seeds, None, count=MODELS)
-            rebuild_partition(session)
+            while rebuild_partition(session):
+                pass
             session.execute(update(Model).values(collection_id=shared.id))
             session.execute(
                 update(SearchPassage).values(

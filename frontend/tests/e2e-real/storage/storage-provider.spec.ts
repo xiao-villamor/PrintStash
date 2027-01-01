@@ -55,7 +55,9 @@ async function previewExpiredTrashWithoutApproval(page: Page, modelName: string)
   const saved = await page.request.put("/api/v1/config", { data: { trash_retention_days: 0 } });
   expect(saved.ok(), await saved.text()).toBe(true);
   await page.goto("/settings?section=trash");
-  await expect(page.getByText(modelName)).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Deleted items" }).getByText(modelName),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Review expired" }).click();
   const dialog = page.getByRole("dialog", { name: "Review expired items?" });
   await expect(dialog).toContainText("Their expiry dates stay the same.");
@@ -107,6 +109,8 @@ test.describe("storage provider setup", () => {
     await expect(page.getByRole("heading", { name: "Customize previews" })).toBeVisible();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Save printer readings" })).toBeVisible();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Watch prints for failures" })).toBeVisible();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/getting-started$/);

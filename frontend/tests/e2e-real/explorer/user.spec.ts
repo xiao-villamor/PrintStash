@@ -49,7 +49,7 @@ const test = base.extend<{ user: User }>({
           pathname === "/login"
             ? LOGIN
             : pathname === "/home"
-              ? `<main><a href="/?type=all">Library</a></main>`
+              ? `<nav aria-label="Navigation"><a href="/?type=all">Library</a></nav>`
               : PAGE,
       });
     });

@@ -532,6 +532,30 @@ class TestCanonicalizeBrowserMarketplaces:
             canonicalize_provider_url(provider, url, "456")
 
     @pytest.mark.parametrize(
+        ("provider", "url"),
+        [
+            pytest.param(
+                "thangs",
+                "https://thangs.com/designer/Test/models/Cube-123",
+                id="thangs",
+            ),
+            pytest.param(
+                "crealitycloud",
+                "https://www.crealitycloud.com/en/user-detail/123",
+                id="crealitycloud",
+            ),
+            pytest.param(
+                "makeronline",
+                "https://www.makeronline.com/en/news/Cube/123.html",
+                id="makeronline",
+            ),
+        ],
+    )
+    def test_rejects_a_page_that_is_not_a_publication(self, provider, url):
+        with pytest.raises(CaptureContractError, match="path does not match provider"):
+            canonicalize_provider_url(provider, url)
+
+    @pytest.mark.parametrize(
         "slug", ["%2e%2e", "one%2ftwo", "one%5ctwo", "%252e%252e", "%00", "%GG"]
     )
     def test_rejects_ambiguous_encoded_names(self, slug):

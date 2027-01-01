@@ -132,6 +132,12 @@ class TestAttachPhoto:
     def test_a_message_that_cannot_hold_an_image_stays_text(self, target, config):
         assert _attached(target, config) is None
 
+    def test_refuses_a_target_without_a_rule_for_photos(self):
+        text = render(NotificationTarget.DISCORD, CONTEXT, {"url": "https://d/x"})
+
+        with pytest.raises(AssertionError):
+            attach_photo("pager", text, PHOTO)
+
 
 class TestPhotoMessage:
     CONFIG = {"url": "https://wecom.test/x"}

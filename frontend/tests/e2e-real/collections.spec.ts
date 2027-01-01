@@ -429,7 +429,9 @@ test.describe("collections", () => {
     await expect(parentRow).toHaveCount(0);
 
     await page.goto("/settings?section=trash");
-    await expect(page.getByText(model)).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Deleted items" }).getByText(model),
+    ).toBeVisible();
     await page
       .getByRole("checkbox", { name: `Select deleted model ${model}`, exact: true })
       .locator("..")
@@ -464,7 +466,9 @@ test.describe("collections", () => {
 
     // The contained model landed in the trash (recycle bin), not hard-deleted.
     await page.goto("/settings?section=trash");
-    await expect(page.getByText(model)).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Deleted items" }).getByText(model),
+    ).toBeVisible();
 
     // Clean up: purge it forever so the shared DB doesn't accumulate trash.
     await page

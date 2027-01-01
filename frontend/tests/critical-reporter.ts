@@ -6,7 +6,7 @@ import manifest from "../../critical-capabilities.json" with { type: "json" };
 
 export function browserReporters(): ReporterDescription[] {
   const reporters: ReporterDescription[] = process.env.CI
-    ? [["github"], ["html", { open: "never" }]]
+    ? [["github"], ["html", { open: "never" }], ["./tests/server-log-reporter.ts"]]
     : [["list"]];
   if (process.env.PRINTSTASH_CRITICAL) reporters.push(["./tests/critical-reporter.ts"]);
   return reporters;

@@ -28,8 +28,12 @@ async function openRevisionFromLibrary(page: Page) {
   const card = page.getByRole("article").filter({
     has: page.getByRole("link", { name: "skadis_kitchen-roll_screw", exact: true }),
   });
-  await card.hover();
-  await card.getByRole("button", { name: "Print Rev 1", exact: true }).click();
+  const print = card.getByRole("button", { name: "Print Rev 1", exact: true });
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    await card.hover();
+    await print.click({ timeout: 1_000 });
+  }).toPass();
 }
 
 interface RoutedFarm {
@@ -280,6 +284,11 @@ test.describe("printer routes", () => {
     await expect(demo).toHaveCount(0);
     await page.reload();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(lab.getByRole("link", { name: "Lab Voron" })).toBeVisible();
+    await expect(ungrouped).toHaveCount(0);
+    await page
+      .getByRole("combobox", { name: "Group", exact: true })
+      .selectOption({ label: "All groups" });
     await expect(ungrouped.getByRole("link", { name: "Standalone printer" })).toBeVisible();
     await toggle.click();
     await expect(ungrouped).toHaveCount(0);
@@ -968,6 +977,12 @@ test.describe("printer routes", () => {
       const response = await route.fetch();
       const [printer] = await response.json();
       await route.fulfill({ response, json: [{ ...printer, status: "error" }] });
+    });
+    await page.route("**/api/v1/fleet/summary", async (route) => {
+      const response = await route.fetch();
+      const summary: FleetSummary = await response.json();
+      const printers = summary.printers.map((row) => ({ ...row, status: "error" }));
+      await route.fulfill({ response, json: { ...summary, printers } });
     });
     await page.goto("/printers");
     const toggle = page.getByRole("button", { name: "Toggle sidebar" });

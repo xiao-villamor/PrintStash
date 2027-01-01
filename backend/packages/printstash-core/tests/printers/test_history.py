@@ -72,6 +72,21 @@ class TestProviderRun:
             ({"started_at": datetime(2026, 1, 1, 12)}, "start must be timezone"),
             ({"finished_at": datetime(2026, 1, 1, 13)}, "end must be timezone"),
             ({"finished_at": START - timedelta(seconds=1)}, "end before it starts"),
+            (
+                {"corrected_start": datetime(2026, 1, 1, 11)},
+                "corrected run start must be timezone",
+            ),
+            (
+                {"corrected_start": START - timedelta(hours=1)},
+                "only a run's end can correct its start",
+            ),
+            (
+                {
+                    "corrected_start": START + timedelta(hours=2),
+                    "finished_at": START + timedelta(hours=1),
+                },
+                "end before it starts",
+            ),
             ({"run_id": ""}, "id must not be blank"),
             ({"print_duration_s": -1.0}, "print duration"),
             ({"total_duration_s": float("inf")}, "total duration"),
@@ -93,6 +108,20 @@ class TestProviderRun:
     ) -> None:
         with pytest.raises(ValueError, match=message):
             _run(**overrides)
+
+    def test_without_its_end_a_run_keeps_only_what_its_start_settled(self) -> None:
+        ended = _run(
+            finished_at=START + timedelta(hours=1),
+            corrected_start=START + timedelta(minutes=5),
+            print_duration_s=3000.0,
+            total_duration_s=3300.0,
+            filament_used_mm=1234.5,
+            energy_kwh=0.12,
+            run_id="7",
+        )
+
+        assert ended.began_at == START + timedelta(minutes=5)
+        assert ended.without_end() == _run(run_id="7")
 
 
 class TestRunSpools:

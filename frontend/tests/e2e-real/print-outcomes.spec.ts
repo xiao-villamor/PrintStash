@@ -32,6 +32,13 @@ async function gcodeFileId(page: Page, name: string): Promise<number> {
 }
 
 test.describe("print outcomes", () => {
+  test.afterEach(async ({ page }) => {
+    const printers: PrinterRead[] = await (await page.request.get("/api/v1/printers")).json();
+    for (const { id, name } of printers)
+      if (name.startsWith("Outcomes "))
+        expect((await page.request.delete(`/api/v1/printers/${id}`)).ok()).toBe(true);
+  });
+
   test("tells a sent file from a judged cancellation in Print history", async ({ page }) => {
     const printer = await addPrinter(page);
     const api = `/api/v1/printers/${printer.id}`;
@@ -63,11 +70,16 @@ test.describe("print outcomes", () => {
     await expect(row(print.id)).toContainText("Cancelled");
     const runs = await history.getByRole("row", { name: /Run #/ }).count();
     const sentRows = await history.getByRole("row", { name: /Sent to printer/ }).count();
-    await expect(page.getByText(new RegExp(`^${runs - sentRows} runs?$`))).toBeVisible();
+    await expect(
+      page.getByText(new RegExp(`^${runs - sentRows} runs? · ${sentRows} files? sent$`)),
+    ).toBeVisible();
 
     await row(print.id).getByRole("button").click();
     const run = page.getByRole("complementary", { name: "Selected run" });
-    await run.getByRole("button", { name: "Yes", exact: true }).click();
+    await run.getByRole("button", { name: "Record partial result", exact: true }).click();
+    const answer = page.getByRole("dialog");
+    await answer.getByRole("radio", { name: "Yes", exact: true }).check();
+    await answer.getByRole("button", { name: "Save", exact: true }).click();
     await expect(row(print.id)).toContainText("Printer reported: Cancelled");
     await outcome.selectOption("completed");
     await expect(row(print.id)).toContainText("Came out well");

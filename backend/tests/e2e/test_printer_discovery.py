@@ -15,7 +15,7 @@ from ipaddress import IPv4Network
 
 import httpx
 import pytest
-from printstash_core.printers.discovery import PrinterSighting, Report
+from printstash_core.printers.discovery import PrinterSighting, Report, probe
 from printstash_core.printers.discovery.interfaces import NetworkMode
 from printstash_core.printers.discovery.mdns import browse_mdns
 from printstash_core.printers.discovery.probe import probe_hosts
@@ -58,6 +58,13 @@ class BridgedNetwork(network.SystemNetwork):
             report,
             dial=lambda host, port: ("127.0.0.1", self.routes.get((host, port), 1)),
         )
+
+
+@pytest.fixture(autouse=True)
+def patient_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let an emulator on a busy machine take longer than a printer would."""
+    monkeypatch.setattr(probe, "CONNECT_SECONDS", 10.0)
+    monkeypatch.setattr(probe, "ANSWER_SECONDS", 10.0)
 
 
 @pytest.fixture

@@ -1,4 +1,3 @@
-import type { GcodePlateMetadata } from "@/lib/api/plates";
 import { useGcodePlates } from "@/lib/queries/file-plates";
 import {
   useEffect,
@@ -65,91 +64,17 @@ import {
   matchingPrinterPresets,
   previewPieceCosts,
 } from "./costing-defaults";
+import {
+  blankMaterial,
+  useEstimateDraft,
+  type DefaultEstimate,
+  type Draft,
+  type MaterialDraft,
+  type PlateCostInput,
+} from "./estimate-draft";
 import { fileLabel, revisionLabel } from "./file-label";
 import { EstimatesElsewhere, OtherEstimates, type EstimateLinks } from "./other-estimates";
 import { Link } from "@/lib/link";
-
-type PlateCostInput = {
-  fileId: number;
-  number: number;
-  metadata: GcodePlateMetadata;
-};
-
-type MaterialDraft = {
-  key: number;
-  name: string;
-  grams: string;
-  rate: string | null;
-  spoolId: number | null;
-};
-type Draft = {
-  pieces: string;
-  minutes: string;
-  materials: MaterialDraft[];
-  printer: ProductionInputs["printer"] | undefined;
-};
-
-function blankMaterial(key: number): MaterialDraft {
-  return { key, name: "", grams: "", rate: "", spoolId: null };
-}
-
-/** The estimate a new draft starts from when the file itself carries one. */
-type DefaultEstimate = {
-  time: number | null;
-  grams: number | null;
-  plateMetadata: GcodePlateMetadata[];
-};
-
-function makeDraft(
-  file: FileRead,
-  row: ArtifactCostingRead,
-  plate: PlateCostInput | undefined,
-  fileEstimate: DefaultEstimate | null,
-): Draft {
-  const saved = row.estimate;
-  if (saved) {
-    return {
-      pieces: String(saved.pieces),
-      minutes: String(saved.print_minutes),
-      materials: saved.materials.map((line, key) => ({
-        key,
-        name: line.name,
-        grams: String(line.grams),
-        rate: String(line.cost_per_kg),
-        spoolId: line.spool_id,
-      })),
-      printer: saved.printer,
-    };
-  }
-  const metadata = plate?.metadata ?? fileEstimate?.plateMetadata[0] ?? file.metadata;
-  const grams = plate
-    ? plate.metadata.filament_weight_g
-    : fileEstimate
-      ? fileEstimate.grams
-      : metadata?.filament_weight_g;
-  const time = plate
-    ? plate.metadata.estimated_time_s
-    : fileEstimate
-      ? fileEstimate.time
-      : metadata?.estimated_time_s;
-  return {
-    pieces: "1",
-    minutes: time == null ? "" : String(Math.round((time / 60) * 100) / 100),
-    materials: [
-      {
-        ...blankMaterial(0),
-        name:
-          row.multiple_filaments || ((fileEstimate?.plateMetadata.length ?? 0) > 1 && !plate)
-            ? uiText("Filament")
-            : [metadata?.material_brand, metadata?.material_type].filter(Boolean).join(" ") ||
-              (grams == null ? "" : uiText("Filament")),
-        rate: null,
-        grams: grams == null ? "" : String(grams),
-      },
-    ],
-    printer: undefined,
-  };
-}
 
 function numberInRange(value: string, minimum: number, maximum: number) {
   if (!value.trim()) return null;
@@ -604,7 +529,7 @@ function ArtifactEstimate({
       />
       {canEdit ? (
         <EstimateForm
-          key={`${file.id}-${formVersion}-${fileEstimate === null ? "waiting" : "ready"}`}
+          key={`${file.id}-${formVersion}`}
           file={file}
           plate={plate}
           fileEstimate={fileEstimate}
@@ -752,11 +677,14 @@ function EstimateForm({
   const breakdown = useRef<HTMLDivElement>(null);
   useEffect(() => () => previewRequest.current?.abort(), []);
   const [estimatePlate] = useState(() => (row.estimate ? undefined : plate));
-  const [initialDraft] = useState(() => makeDraft(file, row, estimatePlate, fileEstimate));
-  const [draft, setDraft] = useState(initialDraft);
+  const { initialDraft, draft, setDraft, nextKey, setNextKey } = useEstimateDraft(
+    file,
+    initialRow,
+    estimatePlate,
+    fileEstimate,
+  );
   const [editingInputs, setEditingInputs] = useState(false);
   const [manualPrinterChoice, setManualPrinterChoice] = useState<string | null>(null);
-  const [nextKey, setNextKey] = useState(draft.materials.length);
   // Where each material's rate came from, until the reader types over it.
   const [rateOrigins, setRateOrigins] = useState<Record<number, { value: string; label: string }>>(
     {},

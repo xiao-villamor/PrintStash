@@ -13,6 +13,7 @@ test.use({ viewport: { width: 320, height: 568 } });
 
 async function expectSearchHintToFit(page: Page) {
   const field = page.getByRole("searchbox", { name: "Buscar en la biblioteca" });
+  await expect(field).toHaveCount(1);
   await expect(field).toBeInViewport();
   await page.evaluate(() => document.fonts.ready);
   const space = await field.evaluate((el: HTMLInputElement) => {
@@ -244,6 +245,7 @@ test.describe("Pixel 9", () => {
     await field.fill("test");
     await expect(page).toHaveURL(/[?&]q=test/);
     await page.setViewportSize(PIXEL_9.viewport);
+    await expect(field).toHaveCount(1);
     await expect(field).toBeInViewport();
     await expect(field).toHaveValue("test");
     await page.getByRole("link", { name: "Inicio", exact: true }).tap();

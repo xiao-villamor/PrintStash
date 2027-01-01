@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import { useLibraryBrowse } from "@/features/library/browse";
+import { useQueryClient } from "@tanstack/react-query";
+import { libraryBrowseKeys, useLibraryBrowse } from "@/features/library/browse";
 import type { ModelListFilters } from "@/lib/queries";
 import type { LibraryBrowseParams } from "@/types/library-browse";
 import { UNMEASURED_PAGE_SIZE } from "./library-capacity";
@@ -53,6 +54,9 @@ export function useLibraryScope(address: LibraryAddress) {
  *
  * The loading cards are measured before the first browse request, and that size
  * stays with the mounted view so resizing cannot replace its accepted cursors.
+ * A folder is confirmed before its first read. Confirming it again, as a refresh
+ * does, keeps the loaded pages enabled: `refetchQueries` skips a disabled query, and
+ * the refresh would end on the pages it came to replace.
  * Documents still need the collection snapshot but have no Model placeholder to
  * measure, so they keep a bounded read.
  */
@@ -76,10 +80,12 @@ export function useLibraryPages(
     sort: address.sort,
   });
   const params = paramsFor();
+  const { lookup, resolved } = destination;
+  const loaded = useQueryClient().getQueryData(libraryBrowseKeys.pages(params)) !== undefined;
+  const folder = loaded && !lookup.error ? lookup.data?.collection : resolved;
   const query = useLibraryBrowse(
     params,
-    pageSize !== null &&
-      (address.collectionId === null || destination.resolved?.path === address.collection),
+    pageSize !== null && (address.collectionId === null || folder?.path === address.collection),
     firstRowSize,
   );
   const page = query.isPlaceholderData ? undefined : query.data?.pages[0];

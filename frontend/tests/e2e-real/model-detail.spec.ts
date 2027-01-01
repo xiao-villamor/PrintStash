@@ -91,14 +91,14 @@ test.describe("model detail", () => {
 
     await page.reload();
     await page.getByRole("tab", { name: /^Activity/ }).click();
-    const rows = page.getByRole("article");
+    const rows = page.getByRole("list", { name: "Print history" }).getByRole("listitem");
     await expect(rows).toHaveCount(3);
-    const stopped = rows.filter({ hasText: "Garage Voron" });
-    await expect(stopped.getByText("Cancelled", { exact: true })).toBeVisible();
-    await expect(stopped.getByRole("button", { name: /Came out badly/ })).toBeVisible();
-    const failed = rows.filter({ hasText: "Attic Ender" });
-    await expect(failed.getByText("Failed", { exact: true })).toBeVisible();
-    await expect(failed.getByRole("button", { name: /Came out well/ })).toBeVisible();
+    await expect(
+      rows.getByRole("button", { name: /^Cancelled on Garage Voron Came out badly/ }),
+    ).toBeVisible();
+    await expect(
+      rows.getByRole("button", { name: /^Failed on Attic Ender Came out well/ }),
+    ).toBeVisible();
     expect(
       await (
         await page.request.get(`${modelPath}/artifact-outcomes?file_id=${files[0].id}`)

@@ -230,3 +230,63 @@ class TestProbeHosts:
 
         assert await lan.search(*hosts) == []
         assert 1 < peak <= probe.CONNECTIONS
+
+    @pytest.mark.asyncio
+    async def test_drops_a_web_page_that_closes_before_it_says_what_it_is(self, lan):
+        app = FastAPI()
+
+        @app.get("/api/version")
+        async def version() -> Response:
+            return Response(status_code=404)
+
+        @app.get("/api/v1/printer")
+        async def flood() -> Response:
+            return Response(b" " * 70_000)
+
+        lan.add(HOST, 80, app)
+
+        assert await lan.search(HOST) == []
+
+    @pytest.mark.asyncio
+    async def test_drops_a_guarded_page_without_the_octoprint_probe(self, lan):
+        app = FastAPI()
+
+        @app.get("/api/version")
+        async def version() -> Response:
+            return Response(status_code=403)
+
+        @app.get("/plugin/appkeys/probe")
+        async def flood() -> Response:
+            return Response(b" " * 70_000)
+
+        lan.add(HOST, 80, app)
+
+        assert await lan.search(HOST) == []
+
+    @pytest.mark.asyncio
+    async def test_drops_a_creality_socket_that_never_names_a_printer(self, lan):
+        app = FastAPI()
+
+        @app.websocket("/")
+        async def chatter(opened: WebSocket) -> None:
+            await opened.accept()
+            for _ in range(5):
+                await opened.send_text("{}")
+
+        lan.add(HOST, 9999, app)
+
+        assert await lan.search(HOST) == []
+
+    @pytest.mark.asyncio
+    async def test_asks_the_address_itself_by_default(self, monkeypatch):
+        server = start_server(mock_octoprint.create_app()[0])
+        monkeypatch.setattr(probe, "OCTOPRINT_PORT", server.port)
+        for name in ("WEB_PORT", "MOONRAKER_PORT", "CREALITY_PORT"):
+            monkeypatch.setattr(probe, name, 1)
+        found: list[PrinterSighting] = []
+        try:
+            await probe.probe_hosts(["127.0.0.1"], found.append)
+        finally:
+            server.stop()
+
+        assert [item.address for item in found] == [f"http://127.0.0.1:{server.port}"]

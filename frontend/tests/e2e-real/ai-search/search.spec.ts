@@ -75,8 +75,8 @@ test.describe("AI Search", () => {
         .toEqual(expect.arrayContaining(["thumbnail", "multiview"]));
       await page.goto("/search");
       await page
-        .getByRole("region", { name: "Search options" })
-        .getByRole("button", { name: "Search by image", exact: true })
+        .getByRole("complementary", { name: "Search panel" })
+        .getByRole("button", { name: "Image search", exact: true })
         .click();
       await expect(page).toHaveURL(/\/search\?image=1$/);
       const transfer = await page.evaluateHandle(

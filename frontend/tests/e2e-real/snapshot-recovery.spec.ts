@@ -46,7 +46,7 @@ async function purgeModel(page: Page, name: string): Promise<void> {
   await clickModelAction(page, "Delete model");
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await page.goto("/settings?section=trash");
-  await expect(page.getByText(name)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Deleted items" }).getByText(name)).toBeVisible();
   await page.getByRole("checkbox", { name: `Select deleted model ${name}`, exact: true }).click();
   await page.getByRole("button", { name: "Delete selected", exact: true }).click();
   await page.getByRole("button", { name: "Delete forever" }).click();

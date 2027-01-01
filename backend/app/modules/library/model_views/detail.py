@@ -166,7 +166,13 @@ def _provenance_sources(session: Session, model_id: int) -> list[ProvenanceSourc
 
 
 def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
-    """Full model detail with files + metadata. None when missing or trashed."""
+    """Full model detail with files + metadata. None when missing or trashed.
+
+    The derivatives revision is read first. One that finishes during the read
+    then makes the revision look old, and the reader asks again; read last, it
+    would mark fields from before the change as current.
+    """
+    derivatives_revision = derivative_records.model_revision(session, model_id)
     m = session.get(Model, model_id)
     if m is None or m.deleted_at is not None:
         return None
@@ -240,7 +246,7 @@ def detail(session: Session, model_id: int, user: User) -> ModelRead | None:
         ],
         library_source=_library_source(session, model_id),
         starred=starred,
-        derivatives_revision=derivative_records.model_revision(session, model_id),
+        derivatives_revision=derivatives_revision,
     )
 
 

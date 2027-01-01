@@ -355,13 +355,13 @@ test.describe("printer Files and Jobs", () => {
       await expect(jobRow(completed.id).getByRole("cell").last()).not.toHaveText("—");
       const noStart = "No print start recorded";
       const transferOutcome = jobRow(uploadOnly.id).getByRole("cell", {
-        name: `Completed ${noStart}`,
+        name: `Sent to printer ${noStart}`,
         exact: true,
       });
       await expect(transferOutcome).toBeVisible();
       await expect(
         jobRow(uploadOnly.id).getByRole("button", { name: modelName }),
-      ).toHaveAccessibleDescription(new RegExp(`Completed ${noStart}$`));
+      ).toHaveAccessibleDescription(new RegExp(`Sent to printer ${noStart}$`));
       await transferOutcome.click();
       await expect(run.getByText(noStart, { exact: true })).toBeVisible();
       await expect(run.getByRole("button", { name: "Queue again" })).toHaveCount(0);
