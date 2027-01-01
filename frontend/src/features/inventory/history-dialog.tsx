@@ -38,7 +38,9 @@ function Movements({ rows }: { rows: readonly SpoolMovement[] }) {
             <tr key={row.id} className="border-t border-border align-top">
               <th scope="row" className="py-2.5 text-start font-normal wrap-anywhere">
                 <span className="block font-medium">{text(`movement.${row.kind}`)}</span>
-                {row.kind !== "opening" && <span className="block">{row.reason}</span>}
+                {(row.kind !== "opening" || row.reason !== "Opening balance") && (
+                  <span className="block">{row.reason}</span>
+                )}
                 {at && (
                   <time
                     dateTime={at.toISOString()}

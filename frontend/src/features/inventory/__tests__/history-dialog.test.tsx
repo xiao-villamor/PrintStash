@@ -29,6 +29,13 @@ afterEach(() => {
 });
 
 describe("SpoolHistoryDialog", () => {
+  it("shows the source number for an imported opening", async () => {
+    renderInventory([aLocalSpool()], {
+      routes: { [HISTORY]: json([aMovement({ reason: "Spoolman #17" })]) },
+    });
+    const dialog = await openHistory();
+    expect(await dialog.findByText("Spoolman #17")).toBeVisible();
+  });
   it("explains each balance, newest first", async () => {
     renderInventory([aLocalSpool({ remaining_g: 625 })], {
       routes: {
