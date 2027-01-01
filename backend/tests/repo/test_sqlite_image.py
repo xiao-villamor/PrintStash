@@ -114,5 +114,7 @@ class TestSQLiteImage:
         }
 
         assert images["sqlite-builder"] == "python-builder"
-        assert images["python-builder"].partition("@")[0] == images["base"]
-        assert images["base"] == "python:3.14.10-slim-trixie"
+        assert images["base"] == "python-builder"
+        assert (
+            images["python-builder"].partition("@")[0] == "python:3.14.10-slim-trixie"
+        )

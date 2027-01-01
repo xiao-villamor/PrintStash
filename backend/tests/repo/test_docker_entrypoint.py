@@ -72,15 +72,18 @@ esac
     _write_executable(
         fake_bin / "setpriv",
         """#!/bin/sh
+no_new_privs=0
 for option; do
   case "$option" in
     --reuid=*) uid=${option#*=} ;;
     --regid=*) gid=${option#*=} ;;
     --groups=*) groups=${option#*=} ;;
+    --no-new-privs) no_new_privs=1 ;;
     *) break ;;
   esac
   shift
 done
+export FAKE_NO_NEW_PRIVS=$no_new_privs
 FAKE_UID=$uid FAKE_GID=$gid FAKE_SUPPLEMENTARY_GROUPS=$groups exec "$@"
 """,
     )
@@ -217,6 +220,17 @@ class TestDockerEntrypointIdentity:
             line.startswith("server:10001:10001:")
             for line in log.read_text().splitlines()
         )
+
+    @pytest.mark.parametrize("role", [None, "worker"], ids=["api", "worker"])
+    def test_blocks_privilege_gains_after_the_identity_drop(
+        self, tmp_path: Path, role: str | None
+    ) -> None:
+        script, _log, fake_bin, server = _entrypoint_harness(tmp_path)
+
+        result = _run_entrypoint(script, fake_bin, server, tmp_path=tmp_path, role=role)
+
+        assert result.returncode == 0, result.stderr
+        assert _server_env(tmp_path)["FAKE_NO_NEW_PRIVS"] == "1"
 
     @pytest.mark.parametrize("directory", MANAGED_DIRECTORIES)
     def test_creates_the_layout_under_the_data_root(

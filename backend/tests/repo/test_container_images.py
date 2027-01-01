@@ -164,7 +164,7 @@ class TestBakeFile:
             stage
             for builder, stage in re.findall(r"^FROM (\S+) AS (\S+)$", dockerfile, re.M)
             if builder in {"python-builder", "rust-builder"}
-        } - {"duckdb-requirement"}
+        } - {"base", "duckdb-requirement"}
 
     def test_builds_without_a_remote_cache(self) -> None:
         for target in _plan(CACHE="", CACHE_PUSH="true")["target"].values():
@@ -182,14 +182,21 @@ class TestBakeFile:
             "dependencies-full": "target:_system"
         }
 
-    @pytest.mark.parametrize("builder", ["python-builder", "rust-builder"])
-    def test_compiles_on_an_exact_base(self, builder: str) -> None:
-        dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text()
+    @pytest.mark.parametrize(
+        ("dockerfile", "stage"),
+        [
+            ("backend/Dockerfile", "python-builder"),
+            ("backend/Dockerfile", "rust-builder"),
+            ("frontend/Dockerfile", "base"),
+            ("frontend/Dockerfile", "runner"),
+        ],
+    )
+    def test_pins_external_base_images(self, dockerfile: str, stage: str) -> None:
+        source = (REPO_ROOT / dockerfile).read_text()
 
-        (image,) = re.findall(rf"^FROM (\S+) AS {builder}$", dockerfile, re.M)
-        assert re.search(r"@sha256:[0-9a-f]{64}$", image), (
-            "a rebuilt base tag would compile DuckDB and OpenDAL again"
-        )
+        (image,) = re.findall(rf"^FROM (\S+) AS {stage}$", source, re.M)
+
+        assert re.search(r"@sha256:[0-9a-f]{64}$", image), image
 
     @pytest.mark.parametrize(
         ("stage", "builder"),
