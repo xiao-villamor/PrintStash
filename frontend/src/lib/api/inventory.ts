@@ -78,6 +78,12 @@ export function previewSpoolmanSnapshot(rows: unknown[]): Promise<{
   active_grams: number;
   unchanged: number;
   conflicts: number[];
+  feeds?: {
+    printer: string;
+    slot: string;
+    spool_id: number;
+    status: "matched" | "missing" | "archived" | "mismatch" | "unverified";
+  }[];
 }> {
   return sendJson(`${inventoryPath}/import/spoolman/preview`, "POST", rows);
 }

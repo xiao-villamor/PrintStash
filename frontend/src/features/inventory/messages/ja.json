@@ -116,5 +116,14 @@
   "chooseManufacturer": "メーカーを選択",
   "futureOnly": "変更は今後追加するスプールにのみ適用されます。",
   "deleteManufacturer": "このメーカーを削除しますか？",
-  "manufacturerConflict": "名前が既に使われているか、保存した情報が変更されました。一覧を確認して再試行してください。"
+  "manufacturerConflict": "名前が既に使われているか、保存した情報が変更されました。一覧を確認して再試行してください。",
+  "previewMigration": "移行のプレビュー",
+  "previewNotice": "保存済みのプリンターの供給口をファイルと照合します。Spoolman との接続は維持され、スプールやプリンターの設定は変更されません。",
+  "noFeedLinks": "スプールが割り当てられた供給口はありません。",
+  "feed.matched": "フィラメント ID が一致",
+  "feed.missing": "ファイルにありません",
+  "feed.archived": "アーカイブ済み",
+  "feed.mismatch": "フィラメント ID が不一致",
+  "feed.unverified": "フィラメント ID 不明",
+  "connectedSummary": "ファイルにはスプール {count} 個（アーカイブ済み {archived} 個）と使用可能な在庫 {weight} g が含まれます。"
 }

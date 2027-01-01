@@ -116,5 +116,14 @@
   "chooseManufacturer": "Choisir un fabricant",
   "futureOnly": "Les modifications concernent uniquement les futures bobines.",
   "deleteManufacturer": "Supprimer ce fabricant ?",
-  "manufacturerConflict": "Ce nom existe déjà ou les données ont changé. Vérifiez la liste et réessayez."
+  "manufacturerConflict": "Ce nom existe déjà ou les données ont changé. Vérifiez la liste et réessayez.",
+  "previewMigration": "Aperçu de la migration",
+  "previewNotice": "Les entrées de filament enregistrées sont comparées au fichier. Spoolman reste connecté. Les bobines et les réglages des imprimantes restent inchangés.",
+  "noFeedLinks": "Aucune entrée enregistrée ne référence de bobine.",
+  "feed.matched": "Identifiant de filament identique",
+  "feed.missing": "Absent du fichier",
+  "feed.archived": "Bobine archivée",
+  "feed.mismatch": "Identifiant de filament différent",
+  "feed.unverified": "Identifiant de filament indisponible",
+  "connectedSummary": "Le fichier contient {count} bobines dont {archived} archivées et {weight} g de stock actif."
 }

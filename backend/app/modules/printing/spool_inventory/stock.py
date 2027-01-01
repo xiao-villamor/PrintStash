@@ -380,6 +380,7 @@ def preview_snapshot(session: Session, snapshot: SpoolmanSnapshot) -> ImportPrev
         else:
             conflicts.append(row.id)
     return ImportPreview(
+        feeds=source.compare_feeds(session, snapshot),
         new=new,
         archived=archived,
         active_grams=_grams(active_mg),

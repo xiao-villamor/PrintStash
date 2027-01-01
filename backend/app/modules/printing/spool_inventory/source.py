@@ -4,14 +4,15 @@
 against a Spoolman connection being saved at the same time.
 """
 
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
-from app.db.models import SystemConfig
+from app.db.models import Printer, PrinterMaterialSlot, SystemConfig
 from app.modules.administration import config_repository
 from app.modules.printing import spoolman_editing
 from app.schemas.editing import EditingBase
 from app.schemas.spool_inventory import InventorySource
+from app.schemas.spoolman_snapshot import FeedComparison, SpoolmanSnapshot
 
 
 def selected(config: SystemConfig | None) -> InventorySource:
@@ -58,3 +59,37 @@ def refuse_while_local(config: SystemConfig) -> None:
     """Spoolman cannot be connected over rolls PrintStash already keeps."""
     if selected(config) is InventorySource.LOCAL:
         raise OperationError("local_inventory_active", kind=ErrorKind.CONFLICT)
+
+
+def compare_feeds(
+    session: Session, snapshot: SpoolmanSnapshot
+) -> list[FeedComparison] | None:
+    """Compare only external references. A local roll can reuse the same numeric ID."""
+    if selected(session.get(SystemConfig, 1)) != InventorySource.SPOOLMAN:
+        return None
+    rolls = {row.id: row for row in snapshot.root}
+    slot = PrinterMaterialSlot
+    statement = (
+        select(Printer.name, slot.label, slot.spool_id, slot.spool_filament_id)
+        .select_from(slot)
+        .join(Printer, col(Printer.id) == col(slot.printer_id))
+        .where(col(Printer.deleted_at).is_(None), col(slot.spool_id).is_not(None))
+        .order_by(col(Printer.name), col(Printer.id), col(slot.label), col(slot.id))
+    )
+    comparisons = []
+    for printer, label, spool_id, filament_id in session.exec(statement):
+        assert spool_id is not None
+        row = rolls.get(spool_id)
+        comparison = FeedComparison(
+            printer=printer, slot=label, spool_id=spool_id, status="unverified"
+        )
+        if row is None:
+            comparison.status = "missing"
+        elif row.archived:
+            comparison.status = "archived"
+        elif filament_id is not None and row.filament.id is not None:
+            comparison.status = (
+                "matched" if row.filament.id == filament_id else "mismatch"
+            )
+        comparisons.append(comparison)
+    return comparisons

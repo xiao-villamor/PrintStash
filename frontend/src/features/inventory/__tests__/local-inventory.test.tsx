@@ -24,6 +24,31 @@ afterEach(() => {
 });
 
 describe("LocalInventory", () => {
+  it("blocks import if Spoolman was connected after opening Materials", async () => {
+    const app = renderInventory([], {
+      routes: {
+        [`POST ${INVENTORY}/import/spoolman/preview`]: () =>
+          json({
+            new: 1,
+            archived: 0,
+            active_grams: 200,
+            unchanged: 0,
+            conflicts: [],
+            feeds: [],
+          }),
+      },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Import from Spoolman" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.upload(
+      dialog.getByLabelText("Spoolman JSON file"),
+      new File(['[{"id":1}]'], "snapshot.json", { type: "application/json" }),
+    );
+    expect(await dialog.findByText(/No saved printer feeds/)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Import (0)" })).toBeDisabled();
+    expect(app.sent("POST")).toHaveLength(1);
+  });
+
   it("keeps malformed files out of the import request", async () => {
     const app = renderInventory([]);
     await userEvent.click(await screen.findByRole("button", { name: "Import from Spoolman" }));

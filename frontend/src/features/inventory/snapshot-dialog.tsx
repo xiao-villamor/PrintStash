@@ -9,9 +9,31 @@ import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
 import { useSnapshotImport, useSnapshotPreview } from "./queries";
-import { useInventoryText } from "./text";
+import { InventoryTextContext, useLoadedInventoryText, useInventoryText } from "./text";
 
-export function SnapshotDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function MigrationPreview() {
+  const text = useLoadedInventoryText();
+  const [open, setOpen] = useState(false);
+  if (!text) return null;
+  return (
+    <InventoryTextContext value={text}>
+      <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
+        {text("previewMigration")}
+      </Button>
+      {open && <SnapshotDialog open previewOnly onClose={() => setOpen(false)} />}
+    </InventoryTextContext>
+  );
+}
+
+export function SnapshotDialog({
+  open,
+  onClose,
+  previewOnly = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  previewOnly?: boolean;
+}) {
   const text = useInventoryText();
   const id = useId();
   const [rows, setRows] = useState<unknown[]>([]);
@@ -40,7 +62,7 @@ export function SnapshotDialog({ open, onClose }: { open: boolean; onClose: () =
         return;
       }
       const result = await preview.mutateAsync(data);
-      if (result.conflicts.length === 0) setRows(data);
+      if (!previewOnly && !result.feeds && result.conflicts.length === 0) setRows(data);
     } catch (error) {
       setProblem(
         error instanceof SyntaxError
@@ -83,20 +105,22 @@ export function SnapshotDialog({ open, onClose }: { open: boolean; onClose: () =
       open={open}
       onClose={onClose}
       dismissible={!busy}
-      title={text("importTitle")}
+      title={text(previewOnly ? "previewMigration" : "importTitle")}
       footer={
         <>
           <Button variant="outline" type="button" disabled={busy} onClick={onClose}>
-            {uiText("Cancel")}
+            {previewOnly ? uiText("Close") : uiText("Cancel")}
           </Button>
-          <Button
-            type="button"
-            loading={write.isPending}
-            disabled={!rows.length || busy}
-            onClick={submit}
-          >
-            {text("importCount", { count: formatNumber(rows.length) })}
-          </Button>
+          {!previewOnly && (
+            <Button
+              type="button"
+              loading={write.isPending}
+              disabled={!rows.length || busy}
+              onClick={submit}
+            >
+              {text("importCount", { count: formatNumber(rows.length) })}
+            </Button>
+          )}
         </>
       }
     >
@@ -111,26 +135,50 @@ export function SnapshotDialog({ open, onClose }: { open: boolean; onClose: () =
             onChange={(event) => void read(event.target.files?.[0])}
           />
         </FormField>
-        {summary && (
-          <div role="status" className="space-y-1 text-sm">
-            <p>
-              {text("snapshotPreview", {
-                count: formatNumber(summary.new),
-                archived: formatNumber(summary.archived),
-                weight: formatNumber(summary.active_grams, { maximumFractionDigits: 3 }),
-                unchanged: formatNumber(summary.unchanged),
-              })}
-            </p>
-            {summary.conflicts.length > 0 && (
-              <p className="wrap-anywhere">
-                {text("importConflict")} {summary.conflicts.map((id) => `#${id}`).join(", ")}
-              </p>
-            )}
-          </div>
-        )}
-        <p className="text-sm">{text("snapshotNotice")}</p>
+        {summary && <SnapshotSummary summary={summary} />}
+        <p className="text-sm">
+          {text(previewOnly || summary?.feeds ? "previewNotice" : "snapshotNotice")}
+        </p>
         {problem && <ErrorState message={problem} />}
       </div>
     </Modal>
+  );
+}
+
+function SnapshotSummary({
+  summary,
+}: {
+  summary: NonNullable<ReturnType<typeof useSnapshotPreview>["data"]>;
+}) {
+  const text = useInventoryText();
+  return (
+    <div role="status" className="space-y-1 text-sm">
+      <p>
+        {text(summary.feeds ? "connectedSummary" : "snapshotPreview", {
+          count: formatNumber(summary.new),
+          archived: formatNumber(summary.archived),
+          weight: formatNumber(summary.active_grams, { maximumFractionDigits: 3 }),
+          unchanged: formatNumber(summary.unchanged),
+        })}
+      </p>
+      {summary.feeds && (
+        <ul className="divide-y">
+          {summary.feeds.length === 0 && <li>{text("noFeedLinks")}</li>}
+          {summary.feeds.map((feed, index) => (
+            <li className="flex flex-wrap justify-between gap-2 py-2" key={index}>
+              <span className="wrap-anywhere">
+                {feed.printer} · {feed.slot} · #{feed.spool_id}
+              </span>
+              <span className="font-medium">{text(`feed.${feed.status}`)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {summary.conflicts.length > 0 && (
+        <p className="wrap-anywhere">
+          {text("importConflict")} {summary.conflicts.map((id) => `#${id}`).join(", ")}
+        </p>
+      )}
+    </div>
   );
 }

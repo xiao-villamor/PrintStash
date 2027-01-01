@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
@@ -26,6 +26,7 @@ class Vendor(BaseModel):
 
 
 class Filament(BaseModel):
+    id: Revision | None = None
     name: Label | None = None
     vendor: Vendor | None = None
     material: Material
@@ -132,7 +133,17 @@ class ImportReceipt(BaseModel):
     unchanged: int
 
 
+class FeedComparison(BaseModel):
+    printer: str
+    slot: str
+    spool_id: int
+    status: Literal["missing", "archived", "mismatch", "unverified", "matched"]
+
+
 class ImportPreview(BaseModel):
+    feeds: list[FeedComparison] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     new: int
     archived: int
     active_grams: float

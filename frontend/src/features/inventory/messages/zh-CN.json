@@ -116,5 +116,14 @@
   "chooseManufacturer": "选择制造商",
   "futureOnly": "更改仅适用于新线盘。",
   "deleteManufacturer": "删除此制造商？",
-  "manufacturerConflict": "名称已被占用或数据已更改。请检查列表后重试。"
+  "manufacturerConflict": "名称已被占用或数据已更改。请检查列表后重试。",
+  "previewMigration": "预览迁移",
+  "previewNotice": "将已保存的打印机进料口与文件进行比较。Spoolman 保持连接，线盘和打印机设置不会更改。",
+  "noFeedLinks": "没有已保存的进料口关联线盘。",
+  "feed.matched": "耗材 ID 匹配",
+  "feed.missing": "文件中缺失",
+  "feed.archived": "已归档的线盘",
+  "feed.mismatch": "耗材 ID 不同",
+  "feed.unverified": "耗材 ID 未知",
+  "connectedSummary": "文件中有 {count} 个线盘（已归档 {archived} 个），可用库存为 {weight} g。"
 }

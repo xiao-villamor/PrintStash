@@ -1,9 +1,59 @@
 /** A workshop without Spoolman can weigh a roll and trace its balance after reloading. */
+import { openWorkshop, trackSpools, read } from "./workshop";
 import { readFile } from "node:fs/promises";
 import { expect, SOURCE_ADMIN, test } from "../installations/fixtures";
 import { collapseNavigationSidebar, uploadGcodeModel, openModelPage } from "../util";
 
 test.describe("Local inventory", () => {
+  test("a connected workshop can check saved feeds without changing inventory", async ({
+    site,
+  }) => {
+    const shop = await openWorkshop(site, []);
+    await trackSpools(shop);
+    const { page, printer } = shop;
+    const [roll] = await read<{ id: number; selection_target: string }[]>(page, "spoolman/spools");
+    const saved = await page.request.put(`/api/v1/printers/${printer.id}/material-state/manual`, {
+      data: {
+        slots: [
+          {
+            slot_key: "slot0",
+            label: "Rear holder",
+            state: "loaded",
+            material_type: "PLA",
+            spool_id: roll.id,
+            spool_selection_target: roll.selection_target,
+          },
+        ],
+      },
+    });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+    await page.goto("/materials");
+    await page.getByRole("button", { name: "Preview migration" }).click();
+    const dialog = page.getByRole("dialog", { name: "Preview migration" });
+    await dialog.getByLabel("Spoolman JSON file").setInputFiles({
+      name: "spools.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        JSON.stringify([
+          {
+            id: roll.id + 1000,
+            archived: false,
+            filament: { material: "PLA", weight: 1000 },
+            remaining_weight: 330,
+          },
+        ]),
+      ),
+    });
+    await expect(dialog).toContainText("Rear holder");
+    await expect(dialog).toContainText("Missing from file");
+    await expect(dialog.getByRole("button", { name: /Import/ })).toHaveCount(0);
+    await expect(dialog).toContainText("330 g of active stock");
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Preview migration" })).toBeVisible();
+    expect(await read(page, "inventory")).toEqual({ source: "spoolman", spools: [] });
+  });
+
   test("a weighed roll retains its movement history after reload", async ({ site }) => {
     const installation = await site.install("materials", SOURCE_ADMIN);
     const page = await site.signIn(installation, SOURCE_ADMIN);

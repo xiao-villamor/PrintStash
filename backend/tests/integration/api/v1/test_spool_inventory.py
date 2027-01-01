@@ -16,6 +16,7 @@ from sqlmodel import Session, select
 from app.db.models import (
     LocalSpool,
     LocalSpoolMovement,
+    PrinterMaterialSlot,
     SpoolMovementKind,
     SystemConfig,
 )
@@ -1067,6 +1068,63 @@ class TestSpoolmanSnapshot:
             self.path, headers=user_headers(scope="write"), json=[self.item]
         )
         assert response.status_code == 403
+
+    def test_connected_preview_compares_live_feeds_without_reassigning_them(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        make_system_config,
+        make_printer,
+    ):
+        make_system_config(spoolman_base_url=SPOOLMAN_URL)
+        printer = make_printer("Bench")
+        retired = make_printer("Old", trashed=True)
+        for index, (spool, filament) in enumerate(
+            [(18, 7), (19, 7), (19, 8), (19, None), (20, 7), (21, 7)]
+        ):
+            db_session.add(
+                PrinterMaterialSlot(
+                    printer_id=retired.id if index == 5 else printer.id,
+                    slot_key=str(index),
+                    label=f"Feed {index}",
+                    spool_id=spool,
+                    spool_filament_id=filament,
+                )
+            )
+        db_session.commit()
+        rows = [self.item, {**self.item, "id": 19, "archived": False}]
+        preview = client.post(self.path + "/preview", headers=auth_headers, json=rows)
+        assert preview.json()["feeds"] == [
+            {
+                "printer": "Bench",
+                "slot": f"Feed {i}",
+                "spool_id": spool,
+                "status": status,
+            }
+            for i, (spool, status) in enumerate(
+                [
+                    (18, "archived"),
+                    (19, "matched"),
+                    (19, "mismatch"),
+                    (19, "unverified"),
+                    (20, "missing"),
+                ]
+            )
+        ]
+        assert client.get(INVENTORY, headers=auth_headers).json() == {
+            "source": "spoolman",
+            "spools": [],
+        }
+        db_session.expire_all()
+        assert sorted(db_session.exec(select(PrinterMaterialSlot.spool_id)).all()) == [
+            18,
+            19,
+            19,
+            19,
+            20,
+            21,
+        ]
 
     def test_refuses_a_connected_source(
         self, client: TestClient, auth_headers, make_system_config: MakeSystemConfig

@@ -10,6 +10,7 @@ import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import {
   LocalInventory,
+  MigrationPreview,
   SpoolCatalog,
   useInventory,
   type CatalogSpool,
@@ -250,6 +251,7 @@ function SpoolmanInventory({ session }: { session: number }) {
         title={t("nav.materials")}
         actions={
           <>
+            {configured && !refused && <MigrationPreview key={configured.edit_epoch} />}
             {!unconnected && settings}
             <Button
               type="button"

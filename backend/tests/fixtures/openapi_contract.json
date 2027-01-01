@@ -16486,6 +16486,41 @@
         "title": "FeedAssignmentRead",
         "type": "object"
       },
+      "FeedComparison": {
+        "properties": {
+          "printer": {
+            "title": "Printer",
+            "type": "string"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          },
+          "spool_id": {
+            "title": "Spool Id",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "missing",
+              "archived",
+              "mismatch",
+              "unverified",
+              "matched"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "printer",
+          "slot",
+          "spool_id",
+          "status"
+        ],
+        "title": "FeedComparison",
+        "type": "object"
+      },
       "FeedHoldReason": {
         "enum": [
           "feed_assignment_required",
@@ -16680,6 +16715,19 @@
               }
             ],
             "title": "External Id"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
           },
           "material": {
             "maxLength": 64,
@@ -19741,6 +19789,20 @@
             },
             "title": "Conflicts",
             "type": "array"
+          },
+          "feeds": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FeedComparison"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feeds"
           },
           "new": {
             "title": "New",
