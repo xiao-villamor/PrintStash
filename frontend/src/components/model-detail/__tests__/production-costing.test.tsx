@@ -526,7 +526,7 @@ describe("ProductionCosting", () => {
       expect(screen.getByLabelText("Filament per print")).toHaveValue(100);
     });
 
-    it("keeps a typed time and fills the filament left empty", async () => {
+    it("fills the filament the reader left empty beside a typed time", async () => {
       const user = await openInputs();
       await user.type(screen.getByLabelText("Estimated time per print"), "45");
 

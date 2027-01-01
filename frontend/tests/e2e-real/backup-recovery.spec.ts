@@ -66,7 +66,9 @@ test.describe("backup recovery", () => {
       await clickModelAction(page, "Delete model");
       await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
       await page.goto("/settings?section=trash");
-      await expect(page.getByText(name)).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "Deleted items" }).getByText(name),
+      ).toBeVisible();
       await page.getByRole("button", { name: "Delete", exact: true }).click();
       await page.getByRole("button", { name: "Delete forever" }).click();
       await expect(page.getByText(name)).toHaveCount(0);
