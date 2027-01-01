@@ -2683,6 +2683,66 @@ describe("ModelBrowser", () => {
       );
     });
 
+    it("keeps Undo while the folder a Model left is read again", async () => {
+      const SLOW_PAGE_MS = 200;
+      const user = userEvent.setup();
+      const folders = collectionTreeRoutes([aCollection()]);
+      const lookup = Promise.withResolvers<void>();
+      let moved = false;
+      const authority = () => ({
+        browse_revision: moved ? "r2" : "r1",
+        authorization_revision: moved ? "a2" : "a1",
+      });
+      renderVault({
+        at: "/?c=parts&cid=1",
+        collections: [aCollection()],
+        routes: {
+          "GET /api/v1/models/browse/revision": () =>
+            json({ ...authority(), geometry_revision: "g1" }),
+          "GET /api/v1/models/browse": async () => {
+            if (moved) await new Promise((resolve) => setTimeout(resolve, SLOW_PAGE_MS));
+            return json({
+              items: moved
+                ? []
+                : [{ kind: "model", model: aModelListItem({ id: 1, name: "Benchy" }) }],
+              total: moved ? 0 : 1,
+              next_cursor: null,
+              ...authority(),
+              geometry_revision: null,
+            });
+          },
+          "GET /api/v1/collections/lookup": async (url, init) => {
+            if (moved) await lookup.promise;
+            const answer = folders["GET /api/v1/collections/lookup"];
+            return answer instanceof Function ? answer(url, init) : answer!;
+          },
+          "POST /api/v1/models/batch/move": () => {
+            moved = true;
+            return json({
+              succeeded_ids: [1],
+              succeeded_versions: { 1: anEditingBase({ edit_version: 9 }) },
+              succeeded_count: 1,
+              failed: [],
+              failed_count: 0,
+            });
+          },
+        },
+      });
+      await selectBoth(user);
+      await user.click(await screen.findByRole("button", { name: "Move" }));
+      const dialog = await screen.findByRole("dialog");
+      await user.click(await within(dialog).findByRole("option", { name: "None (root)" }));
+      await user.click(within(dialog).getByRole("button", { name: "Move here" }));
+
+      expect(await screen.findByRole("button", { name: "Undo" })).toBeVisible();
+      lookup.resolve();
+
+      await waitFor(() =>
+        expect(within(screen.getByRole("main")).queryByText("Benchy")).not.toBeInTheDocument(),
+      );
+      expect(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+    });
+
     it("deletes the selection in one request", async () => {
       const user = userEvent.setup();
       const { requestsWithMethod } = renderVault({

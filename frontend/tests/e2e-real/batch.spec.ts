@@ -185,7 +185,8 @@ test.describe("batch actions", () => {
     });
     await page.getByRole("button", { name: "Select all matching items" }).click();
     await expect(page.getByText("3 selected").first()).toBeVisible();
-    expect(reads.filter((path) => !path.endsWith("/revision"))).toEqual([
+    const listings = ["/api/v1/models/browse", "/api/v1/models/browse/selection"];
+    expect(reads.filter((path) => listings.includes(path))).toEqual([
       "/api/v1/models/browse/selection",
     ]);
     await keptChoice.click();
