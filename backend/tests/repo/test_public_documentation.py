@@ -2,6 +2,7 @@
 
 Ignore rules must exclude new reports by default while keeping reviewed public
 guides available. Inspect the index too so force-adding a private file fails CI.
+Claude Code and Codex must resolve the same project guide and skills.
 """
 
 from __future__ import annotations
@@ -16,6 +17,16 @@ from tests.paths import REPO_ROOT
 
 
 class TestPublicDocumentation:
+    @pytest.mark.parametrize(
+        ("alias", "source"),
+        [
+            pytest.param("CLAUDE.md", "AGENTS.md", id="guide"),
+            pytest.param(".claude/skills", ".agents/skills", id="skills"),
+        ],
+    )
+    def test_agent_guidance_has_one_source(self, alias: str, source: str) -> None:
+        assert (REPO_ROOT / alias).samefile(REPO_ROOT / source)
+
     def test_app_map_links_target_tracked_files(self) -> None:
         markdown = (REPO_ROOT / "APP-MAP.md").read_text(encoding="utf-8")
         # The map uses inline links relative to the repository root.
@@ -58,6 +69,7 @@ class TestPublicDocumentation:
     @pytest.mark.parametrize(
         "path",
         [
+            ".agents/preferences.local.md",
             "reports/private-notes.md",
             "browser-extension/STORE-VALIDATION.md",
             "docs/internal/notes.md",
@@ -76,6 +88,7 @@ class TestPublicDocumentation:
             "docs/artifact-cache-design.md",
         ],
         ids=[
+            "agent-preferences",
             "private-notes",
             "extension-validation",
             "internal-notes",
@@ -115,6 +128,7 @@ class TestPublicDocumentation:
                 "--ignored",
                 "--exclude-per-directory=.gitignore",
                 "--",
+                ".agents/preferences.local.md",
                 "docs",
                 "reports",
                 "browser-extension",
@@ -126,6 +140,6 @@ class TestPublicDocumentation:
         )
 
         assert result.stdout == "", (
-            "Private documents are tracked; preserve them under reports/ and "
-            "remove them from the index:\n" + result.stdout
+            "Remove private documents from the index and keep local copies:\n"
+            + result.stdout
         )

@@ -51,6 +51,7 @@ frontend/packages/*/coverage/
 .vscode/
 
 # Project tools — ignore local config, keep docs and skills
+/.agents/preferences.local.md
 .opencode/openai-key.txt
 .opencode/opencode.json
 .opencode/local.settings.json

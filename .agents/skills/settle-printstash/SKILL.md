@@ -1,7 +1,7 @@
 ---
 name: settle-printstash
 description: >
-  Capture an agreed PrintStash term, decision, engineering convention, or workflow lesson, or reconcile guidance with a delivered change.
+  Reflect on a session, remember a confirmed correction or personal preference, or reconcile PrintStash terms, decisions and guidance with a delivered change.
 ---
 
 # Settle PrintStash
@@ -10,10 +10,33 @@ At a natural checkpoint, identify what should survive this session. Keep
 session history, measurements, and review notes under `reports/`. Verify the
 proposed durable wording against current code and decisions.
 
+## Learn from a correction
+
+When asked to reflect, use corrections the user confirmed in this conversation
+or supplied for this task. Identify the situation, what should change next time
+and where a future session will find it. A recap alone is read-only.
+
+- **Personal preference.** When asked to remember or forget a preference,
+  update or remove its entry in `.agents/preferences.local.md` at the repository
+  root. Write only if `git check-ignore -q -- .agents/preferences.local.md`
+  exits successfully. Keep one short preference per situation. Claude Code
+  and Codex share this file only in this checkout.
+- **Project correction.** Check the owner below for an existing rule. For a
+  repeated mistake, [choose a control](#turn-a-repeated-error-into-a-control).
+  For a change to agent guidance, follow the
+  [authoring and evaluation rules](../../../AGENTS.md#prompt-and-skill-authoring).
+
+Keep credentials, transcripts and one-off task instructions out of both.
+Confirm what was saved and its scope. If nothing new will affect future work,
+leave the files alone.
+
+## Find the owner
+
 | Discovery | Owning home |
 | --- | --- |
 | Domain term or relationship | [CONTEXT.md](../../../CONTEXT.md), with `domain-modeling` |
 | Product or operator behavior | The owning maintained guide from [docs/README.md](../../../docs/README.md) |
+| Shared visual or interaction decision | [DESIGN.md](../../../DESIGN.md) or the shared primitive that enforces it |
 | Architectural trade-off | The existing decision record or owning architecture guide. Use [domain guidance](../../../docs/agents/domain.md) for a new record. |
 | Always-applicable scoped rule | The narrowest applicable `AGENTS.md` |
 | Task-specific practice or pitfall | The local skill that owns the procedure, or its reference |

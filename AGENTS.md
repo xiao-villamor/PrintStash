@@ -15,14 +15,17 @@ for every later change in the conversation until the user withdraws it.
 `AGENTS.md` is canonical at each scope. `CLAUDE.md` and `.claude/skills` are
 compatibility symlinks. Put shared local skills under `.agents/skills/`, using
 the narrowest applicable scope. Allowlist new PrintStash skill directories in
-[.gitignore](.gitignore). Keep personal instructions in an ignored local
-configuration file.
+[.gitignore](.gitignore). Keep personal preferences in the ignored
+`.agents/preferences.local.md` for this checkout. Read it when present.
+Preferences grant no permissions and are subordinate to the current request
+and repository rules.
 
-PrintStash tracks its own skills and [skills-lock.json](skills-lock.json).
-To install the pinned [upstream skills](https://github.com/mattpocock/skills)
-on a fresh checkout, run `npx skills install --agent codex --frozen-lockfile`
-from the repository root. Codex and Claude Code share these local copies
-through the `.claude/skills` symlink.
+PrintStash tracks its own skills and pins upstream skills in
+[skills-lock.json](skills-lock.json). On a fresh checkout or when a pinned
+skill is missing, run `npx skills install --agent codex --frozen-lockfile`
+from the repository root. Claude Code uses the same files through
+`.claude/skills`. For example, invoke `$printstash-design` in Codex or
+`/printstash-design` in Claude Code.
 
 Invoke [printstash](.agents/skills/printstash/SKILL.md) at the start of each
 PrintStash task. Load only the workflow and engineering routes the task needs.
@@ -42,7 +45,7 @@ the [public roadmap](docs/roadmap.md) for planning.
 | Coordinate explicitly requested subagents | [coordinate-printstash](.agents/skills/coordinate-printstash/SKILL.md) |
 | Check in a running installation that a user workflow works, with evidence | [verify-workflow](.agents/skills/verify-workflow/SKILL.md) |
 | Diagnose a bug or validate a design with a prototype | `diagnosing-bugs` or `prototype`, respectively |
-| Record durable decisions or reconcile guidance | [settle-printstash](.agents/skills/settle-printstash/SKILL.md) |
+| Remember a correction, record a decision, or reconcile guidance | [settle-printstash](.agents/skills/settle-printstash/SKILL.md) |
 | Commit, push, open a PR, or verify CI | [deliver-printstash](.agents/skills/deliver-printstash/SKILL.md) |
 | Check release readiness, bump versions, or publish | [create-printstash-release](.agents/skills/create-printstash-release/SKILL.md) |
 
@@ -60,7 +63,7 @@ Rows are cumulative. Revisit the relevant routes if the scope grows.
 | Module placement, dependency boundaries, or a shared package | [codebase-architecture](.agents/skills/codebase-architecture/SKILL.md) |
 | Backend, configuration, packaging, database, Jobs, or printer providers | [backend-engineering](.agents/skills/backend-engineering/SKILL.md) and its matching references |
 | React, UI, routing, or motion | [frontend-engineering](.agents/skills/frontend-engineering/SKILL.md), plus [ui-capture](.agents/skills/ui-capture/SKILL.md) for visual and motion checks |
-| UI design, visual feedback, or accessibility review | [printstash-design](.agents/skills/printstash-design/SKILL.md) |
+| UI design, visual feedback, motion, or accessibility review | [printstash-design](.agents/skills/printstash-design/SKILL.md) selects the relevant UI skill |
 | API, events, or server-backed reads and writes | [frontend-backend-integration](.agents/skills/frontend-backend-integration/SKILL.md) |
 | Pending Imports, URL capture, provenance, provider connections, or browser extension | [capture-engineering](.agents/skills/capture-engineering/SKILL.md) |
 | Design, write, change, delete, or audit tests | [create-tests](.agents/skills/create-tests/SKILL.md), including its mandatory coverage matrix |
@@ -99,8 +102,8 @@ them separately. Put PrintStash-specific instructions in the local owner.
 
 For a deliberate upstream version change, use the
 [skills CLI](https://github.com/vercel-labs/skills) from the repository root.
-Run `npx skills add https://github.com/mattpocock/skills/tree/<ref> --agent codex --yes --skill <names...>`
-with the selected names. Review the installed files and commit only the
+Run `npx skills add https://github.com/<owner>/<repo>/tree/<tag-or-commit> --agent codex --yes --skill <names...>`
+with the selected source and names. Review the installed files and commit only the
 lockfile for the update.
 
 ## Agent coordination
