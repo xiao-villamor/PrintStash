@@ -592,6 +592,7 @@
     "app/schemas/source_archives.py",
     "app/schemas/spool_consumption.py",
     "app/schemas/spool_inventory.py",
+    "app/schemas/spoolman_snapshot.py",
     "app/schemas/start_options.py",
     "app/schemas/telegram.py",
     "app/schemas/vault_migration.py",

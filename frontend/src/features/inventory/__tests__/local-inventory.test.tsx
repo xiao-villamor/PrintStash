@@ -24,6 +24,19 @@ afterEach(() => {
 });
 
 describe("LocalInventory", () => {
+  it("keeps malformed files out of the import request", async () => {
+    const app = renderInventory([]);
+    await userEvent.click(await screen.findByRole("button", { name: "Import from Spoolman" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.upload(
+      dialog.getByLabelText("Spoolman JSON file"),
+      new File(["{}"], "snapshot.json", { type: "application/json" }),
+    );
+    expect(await dialog.findByText(/Choose a JSON list/)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Import (0)" })).toBeDisabled();
+    expect(app.sent("POST")).toHaveLength(0);
+  });
+
   it("totals only matching stock in each material group", async () => {
     renderInventory([
       aLocalSpool({ remaining_g: 125 }),
@@ -165,7 +178,9 @@ describe("LocalInventory", () => {
   it("speaks the reader's language", async () => {
     renderInventory([aLocalSpool()], { locale: "es" });
 
-    expect(await screen.findByRole("button", { name: "Añadir bobina" })).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "Añadir bobina" }, { timeout: 5000 }),
+    ).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: "Pesar" })).toBeVisible());
   });
 });

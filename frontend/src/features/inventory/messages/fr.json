@@ -1,4 +1,5 @@
 {
+  "databaseSource": "SpoolmanDB",
   "add": "Ajouter une bobine",
   "added": "Bobine ajoutée",
   "edit": "Modifier la bobine",
@@ -83,5 +84,14 @@
   "cardboard": "Carton",
   "metal": "Métal",
   "glossy": "Brillant",
-  "matte": "Mat"
+  "matte": "Mat",
+  "importTitle": "Importer depuis Spoolman",
+  "snapshotFile": "Fichier JSON Spoolman",
+  "snapshotHelp": "Enregistrez la liste JSON de /api/v1/spool?allow_archived=true sur votre serveur Spoolman. Choisissez un fichier de 1 000 bobines maximum (8 Mo).",
+  "snapshotNotice": "Les poids initiaux des bobines, même archivées, seront enregistrés. L’import active le stock local et empêche le retour à Spoolman ici.",
+  "badFile": "Choisissez une liste JSON de 1 à 1 000 bobines de 8 Mo maximum.",
+  "badSnapshot": "Vérifiez les identifiants, les matériaux et les poids. Aucun import effectué.",
+  "importConflict": "Un identifiant entre en conflit avec un import précédent ou Spoolman est connecté. Aucun import effectué.",
+  "imported": "Ajoutées {created}. Déjà importées {unchanged}.",
+  "importCount": "Importer ({count})"
 }

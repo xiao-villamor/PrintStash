@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { FilamentSpool } from "@/components/filament-spool";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
@@ -50,9 +51,13 @@ function ProductRow({
         className="flex w-full items-center gap-3 rounded-md px-2 py-3 text-start text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => choose(opening(product))}
       >
-        <span aria-hidden className="flex size-8 shrink-0 overflow-hidden rounded-full border">
+        <span aria-hidden className="flex w-10 shrink-0 flex-wrap justify-center">
           {product.colors.map((color, index) => (
-            <span key={index} className="flex-1" style={{ backgroundColor: "#" + color }} />
+            <FilamentSpool
+              key={index}
+              colorHex={color.slice(0, 6)}
+              className={product.colors.length > 1 ? "size-5" : "size-9"}
+            />
           ))}
         </span>
         <span className="min-w-0 flex-1 wrap-anywhere">
@@ -118,7 +123,7 @@ export function ProductCatalog({
                 shown: formatNumber(items.length),
                 count: formatNumber(total),
               })}{" "}
-          · SpoolmanDB
+          · {text("databaseSource")}
         </p>
         {total === 0 && <p className="text-sm">{t("materials.noMatches")}</p>}
         <ul className="divide-y">

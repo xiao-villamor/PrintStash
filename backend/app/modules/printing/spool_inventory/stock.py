@@ -39,6 +39,7 @@ from app.schemas.spool_inventory import (
     SpoolUpdate,
     SpoolWeigh,
 )
+from app.schemas.spoolman_snapshot import ImportReceipt, SpoolmanSnapshot
 
 OPENING_REASON = "Opening balance"
 _MG_PER_GRAM = 1000
@@ -179,7 +180,12 @@ def create(session: Session, actor: User, payload: SpoolCreate) -> LocalSpoolRea
 
 
 def _open(
-    session: Session, actor: User, payload: SpoolCreate, digest: str
+    session: Session,
+    actor: User,
+    payload: SpoolCreate,
+    digest: str,
+    *,
+    reason: str = OPENING_REASON,
 ) -> LocalSpool:
     remaining_mg = _milligrams(payload.remaining_g)
     spool = LocalSpool(
@@ -203,7 +209,7 @@ def _open(
             kind=SpoolMovementKind.OPENING,
             delta_mg=remaining_mg,
             balance_mg=remaining_mg,
-            reason=OPENING_REASON,
+            reason=reason,
             operation_id=str(payload.operation_id),
             request_digest=digest,
             actor_id=actor.id,
@@ -317,3 +323,21 @@ def stage_print_usage(
     )
     job.filament_used_g = float(usage.grams)
     job.filament_g_effective = job.filament_used_g
+
+
+def import_snapshot(
+    session: Session, actor: User, snapshot: SpoolmanSnapshot
+) -> ImportReceipt:
+    """Apply one source's opening balances without overwriting subsequent local work."""
+    created = 0
+    with _command(session, actor) as config:
+        source.activate_local(config)
+        for row in snapshot.root:
+            opening = row.opening()
+            digest = _digest(f"spoolman:{row.id}:{row.archived}", opening)
+            if _earlier_result(session, opening.operation_id, digest) is not None:
+                continue
+            spool = _open(session, actor, opening, digest, reason=f"Spoolman #{row.id}")
+            spool.archived = row.archived
+            created += 1
+    return ImportReceipt(created=created, unchanged=len(snapshot.root) - created)

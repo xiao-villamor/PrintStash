@@ -63,3 +63,9 @@ export function searchProductCatalog(
   const params = new URLSearchParams({ q, offset: String(offset) });
   return getJson<CatalogPage>(`${inventoryPath}/catalog?${params}`, options);
 }
+
+export function importSpoolmanSnapshot(
+  rows: unknown[],
+): Promise<{ created: number; unchanged: number }> {
+  return sendJson(`${inventoryPath}/import/spoolman`, "POST", rows);
+}

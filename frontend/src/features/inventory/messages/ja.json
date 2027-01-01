@@ -1,4 +1,5 @@
 {
+  "databaseSource": "SpoolmanDB",
   "add": "スプールを追加",
   "added": "スプールを追加しました",
   "edit": "スプールを編集",
@@ -83,5 +84,14 @@
   "cardboard": "紙製",
   "metal": "金属",
   "glossy": "光沢",
-  "matte": "マット"
+  "matte": "マット",
+  "importTitle": "Spoolman からインポート",
+  "snapshotFile": "Spoolman JSON ファイル",
+  "snapshotHelp": "Spoolman サーバーの /api/v1/spool?allow_archived=true から JSON リストを保存し、最大 1,000 件（8 MB）のファイルを選択してください。",
+  "snapshotNotice": "アーカイブ済みも含めて現在の残量を登録します。インポート後はローカル在庫が有効になり、ここから Spoolman に戻すことはできません。",
+  "badFile": "1～1,000 件、8 MB 以下の JSON リストを選択してください。",
+  "badSnapshot": "ID、素材、重量を確認してください。インポートされませんでした。",
+  "importConflict": "以前の ID と競合するか、Spoolman が接続されています。インポートされませんでした。",
+  "imported": "追加 {created} 件。登録済み {unchanged} 件。",
+  "importCount": "インポート ({count})"
 }

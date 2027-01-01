@@ -843,3 +843,115 @@ class TestProductDatabase:
             f"{INVENTORY}/catalog", headers=user_headers(scope="read")
         )
         assert response.status_code == 403
+
+
+class TestSpoolmanSnapshot:
+    path = f"{INVENTORY}/import/spoolman"
+    item = {
+        "id": 18,
+        "filament": {
+            "id": 7,
+            "vendor": {"name": "Workshop"},
+            "name": "Blue",
+            "material": "PLA",
+            "weight": 1000,
+            "spool_weight": 170,
+            "price": 25,
+            "color_hex": "112233FF",
+            "diameter": 1.75,
+            "density": 1.24,
+        },
+        "initial_weight": 750,
+        "spool_weight": 150,
+        "remaining_weight": 230.123456,
+        "used_weight": 519.876544,
+        "price": 0,
+        "location": "Rack 4",
+        "lot_nr": "L7",
+        "archived": True,
+        "comment": "Last roll",
+        "extra": {"finish": '"silk"'},
+    }
+
+    def test_import_preserves_spool_overrides_on_retry(
+        self, client: TestClient, auth_headers
+    ):
+        snapshot = [
+            self.item,
+            {
+                **self.item,
+                "id": 20,
+                "initial_weight": None,
+                "remaining_weight": None,
+                "archived": False,
+            },
+        ]
+        for expected in [2, 0]:
+            response = client.post(self.path, headers=auth_headers, json=snapshot)
+            assert response.status_code == 200, response.text
+            assert response.json()["created"] == expected
+        active, archived = client.get(INVENTORY, headers=auth_headers).json()["spools"]
+        assert active["remaining_g"] == 480.123
+        assert archived["remaining_g"] == 230.123
+        assert archived["initial_g"] == 750
+        assert archived["tare_g"] == 150
+        assert archived["archived"] is True
+        assert archived["vendor"] == "Workshop"
+        assert archived["color_hex"] == "112233"
+        assert archived["specifications"]["price"] == 0
+        assert archived["specifications"]["lot"] == "L7"
+        assert archived["specifications"]["extra"] == {"finish": "silk"}
+        history = client.get(
+            f"{SPOOLS}/{archived['id']}/history", headers=auth_headers
+        ).json()
+        assert len(history) == 1
+        assert history[0]["reason"] == "Spoolman #18"
+
+    def test_conflicting_second_row_rolls_back_first(
+        self, client: TestClient, auth_headers
+    ):
+        assert (
+            client.post(self.path, headers=auth_headers, json=[self.item]).status_code
+            == 200
+        )
+        batch = [{**self.item, "id": 19}, {**self.item, "location": "Changed"}]
+        assert (
+            client.post(self.path, headers=auth_headers, json=batch).status_code == 409
+        )
+        assert len(client.get(INVENTORY, headers=auth_headers).json()["spools"]) == 1
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"id": 18},
+            {"remaining_weight": -1},
+            {"remaining_weight": 751},
+            {"filament": {}},
+            {"used_weight": None, "remaining_weight": None},
+        ],
+    )
+    def test_rejects_bad_snapshot_before_activation(
+        self, client: TestClient, auth_headers, change
+    ):
+        batch = [self.item, {**self.item, "id": 19, **change}]
+        assert (
+            client.post(self.path, headers=auth_headers, json=batch).status_code == 422
+        )
+        assert (
+            client.get(INVENTORY, headers=auth_headers).json()["source"]
+            == "unconfigured"
+        )
+
+    def test_requires_an_administrator(self, client: TestClient, user_headers):
+        response = client.post(
+            self.path, headers=user_headers(scope="write"), json=[self.item]
+        )
+        assert response.status_code == 403
+
+    def test_refuses_a_connected_source(
+        self, client: TestClient, auth_headers, make_system_config: MakeSystemConfig
+    ):
+        make_system_config(spoolman_base_url=SPOOLMAN_URL)
+        response = client.post(self.path, headers=auth_headers, json=[self.item])
+        assert response.status_code == 409
+        assert client.get(INVENTORY, headers=auth_headers).json()["spools"] == []

@@ -1,4 +1,4 @@
-import { Disclosure } from "@/features/printers/disclosure";
+import { Disclosure } from "@/components/ui/disclosure";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";

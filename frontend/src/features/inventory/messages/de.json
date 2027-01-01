@@ -1,4 +1,5 @@
 {
+  "databaseSource": "SpoolmanDB",
   "add": "Spule hinzufügen",
   "added": "Spule hinzugefügt",
   "edit": "Spule bearbeiten",
@@ -83,5 +84,14 @@
   "cardboard": "Pappe",
   "metal": "Metall",
   "glossy": "Glänzend",
-  "matte": "Matt"
+  "matte": "Matt",
+  "importTitle": "Aus Spoolman importieren",
+  "snapshotFile": "Spoolman-JSON-Datei",
+  "snapshotHelp": "Speichere die JSON-Liste von /api/v1/spool?allow_archived=true auf deinem Spoolman-Server. Wähle eine Datei mit bis zu 1.000 Spulen (8 MB).",
+  "snapshotNotice": "Die Bestände einschließlich archivierter Spulen werden übernommen. Der Import aktiviert den lokalen Bestand. Ein Wechsel zurück zu Spoolman ist hier nicht möglich.",
+  "badFile": "Wähle eine JSON-Liste mit 1 bis 1.000 Spulen und höchstens 8 MB.",
+  "badSnapshot": "Prüfe Spulen-IDs, Materialien und Gewichte. Nichts wurde importiert.",
+  "importConflict": "Eine ID kollidiert mit einem früheren Import oder Spoolman ist verbunden. Nichts wurde importiert.",
+  "imported": "Hinzugefügt {created}. Bereits importiert {unchanged}.",
+  "importCount": "Importieren ({count})"
 }

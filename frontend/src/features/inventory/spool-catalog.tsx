@@ -1,6 +1,7 @@
 import { Search, SearchX } from "lucide-react";
 import { useId, useMemo, useState, type ReactNode, type RefObject } from "react";
 
+import { FilamentSpool as ColorSpool } from "@/components/filament-spool";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -94,11 +95,9 @@ function SpoolRow({ spool, children }: { spool: CatalogSpool; children: ReactNod
       <Fact label={t("Color")}>
         {color ? (
           <span className="flex items-center gap-2" title={color.hex}>
-            <span
-              aria-hidden
-              className="size-5 shrink-0 rounded-full border border-border-strong"
-              style={{ backgroundColor: color.hex }}
-            />
+            <span aria-hidden>
+              <ColorSpool colorHex={spool.color_hex} className="size-6" />
+            </span>
             {color.label}
           </span>
         ) : (

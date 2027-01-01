@@ -10,6 +10,7 @@ import {
 
 import {
   searchProductCatalog,
+  importSpoolmanSnapshot,
   createSpool,
   getInventory,
   getSpoolHistory,
@@ -136,5 +137,16 @@ export function useCatalogProducts(query: string) {
       return next < page.total && next > offset ? next : undefined;
     },
     staleTime: Infinity,
+  });
+}
+
+export function useSnapshotImport() {
+  const client = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: importSpoolmanSnapshot,
+    onSettled: () => {
+      void refreshInventory(client);
+    },
   });
 }

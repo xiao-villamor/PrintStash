@@ -1,4 +1,5 @@
 {
+  "databaseSource": "SpoolmanDB",
   "add": "Add spool",
   "added": "Spool added",
   "edit": "Edit spool",
@@ -83,5 +84,14 @@
   "cardboard": "Cardboard",
   "metal": "Metal",
   "glossy": "Glossy",
-  "matte": "Matte"
+  "matte": "Matte",
+  "importTitle": "Import from Spoolman",
+  "snapshotFile": "Spoolman JSON file",
+  "snapshotHelp": "Save the JSON list from /api/v1/spool?allow_archived=true on your Spoolman server. Choose a file with up to 1,000 rolls (8 MB).",
+  "snapshotNotice": "This adds opening balances, including archived rolls. Importing selects local inventory. You cannot switch back to Spoolman here.",
+  "badFile": "Choose a JSON list of 1–1,000 rolls up to 8 MB.",
+  "badSnapshot": "Check spool IDs, materials and weights. No rolls were imported.",
+  "importConflict": "A spool ID conflicts with a previous import or Spoolman is connected. Nothing was imported.",
+  "imported": "Added {created}. Already imported {unchanged}.",
+  "importCount": "Import ({count})"
 }

@@ -19,6 +19,7 @@ from app.schemas.spool_inventory import (
     SpoolUpdate,
     SpoolWeigh,
 )
+from app.schemas.spoolman_snapshot import ImportReceipt, SpoolmanSnapshot
 
 router = APIRouter(prefix="/inventory", tags=["inventory"])
 
@@ -70,3 +71,10 @@ def search_catalog(
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> CatalogPage:
     return catalog.search(q, offset, limit)
+
+
+@router.post("/import/spoolman", dependencies=[Depends(require_auth)])
+def import_spoolman_snapshot(
+    payload: SpoolmanSnapshot, actor: Admin, session: Database
+) -> ImportReceipt:
+    return stock.import_snapshot(session, actor, payload)

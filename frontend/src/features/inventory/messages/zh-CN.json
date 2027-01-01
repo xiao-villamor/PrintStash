@@ -1,4 +1,5 @@
 {
+  "databaseSource": "SpoolmanDB",
   "add": "添加料盘",
   "added": "已添加料盘",
   "edit": "编辑料盘",
@@ -83,5 +84,14 @@
   "cardboard": "纸板",
   "metal": "金属",
   "glossy": "光面",
-  "matte": "哑光"
+  "matte": "哑光",
+  "importTitle": "从 Spoolman 导入",
+  "snapshotFile": "Spoolman JSON 文件",
+  "snapshotHelp": "从 Spoolman 服务器的 /api/v1/spool?allow_archived=true 保存 JSON 列表。选择最多包含 1,000 个料盘的文件（8 MB）。",
+  "snapshotNotice": "将导入当前余量，包括已归档的料盘。导入将启用本地库存，之后无法在此切回 Spoolman。",
+  "badFile": "请选择包含 1 至 1,000 个料盘且不超过 8 MB 的 JSON 列表。",
+  "badSnapshot": "请检查料盘编号、材料及重量。未导入任何料盘。",
+  "importConflict": "料盘编号与以前的导入冲突，或已连接 Spoolman。未导入任何料盘。",
+  "imported": "已添加 {created} 个，已导入过 {unchanged} 个。",
+  "importCount": "导入 ({count})"
 }

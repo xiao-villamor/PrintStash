@@ -158,4 +158,46 @@ test.describe("Local inventory", () => {
       },
     ]);
   });
+
+  test("a Spoolman snapshot can be retried without duplicating rolls", async ({ site }) => {
+    const installation = await site.install("snapshot", SOURCE_ADMIN);
+    const page = await site.signIn(installation, SOURCE_ADMIN);
+    await collapseNavigationSidebar(page);
+    await page.goto("/materials");
+    const dialog = page.getByRole("dialog", { name: "Import from Spoolman" });
+    const roll = page.getByRole("row", { name: /Coral PETG/ });
+    const snapshot = [
+      {
+        id: 17,
+        archived: false,
+        filament: {
+          name: "Coral PETG",
+          vendor: { name: "Example" },
+          material: "PETG",
+          weight: 750,
+          color_hex: "E7726E",
+          density: 1.27,
+          diameter: 1.75,
+        },
+        remaining_weight: 325,
+      },
+    ];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await page.getByRole("button", { name: "Import from Spoolman" }).click();
+      await dialog
+        .getByLabel("Spoolman JSON file")
+        .setInputFiles({
+          name: "spools.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(snapshot)),
+        });
+      await dialog.getByRole("button", { name: "Import (1)" }).click();
+      await expect(dialog).toBeHidden();
+      await expect(roll).toHaveCount(1);
+      await page.reload();
+      await expect(roll).toContainText(/325\s*g/);
+    }
+    await roll.getByRole("button", { name: "History" }).click();
+    await expect(page.getByRole("dialog")).toContainText("Spoolman #17");
+  });
 });

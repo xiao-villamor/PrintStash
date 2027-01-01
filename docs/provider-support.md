@@ -497,11 +497,10 @@ label. A saved number alone cannot confirm which inventory supplied it.
 
 ## Track spools locally
 
-**Adding the first
-local spool selects local inventory for the installation.** Archiving every
-roll keeps the inventory and its history. Switching inventories and importing
-Spoolman balances are unavailable. A saved Spoolman connection keeps its
-inventory even when you disable it.
+**Adding or importing the first local roll selects local inventory for
+the installation.** Archiving every roll keeps the inventory and its history.
+A saved Spoolman connection keeps its inventory even when you disable it.
+You cannot switch sources here.
 
 As an administrator, open **Materials → Spool database** to browse the
 bundled [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) catalog. Search
@@ -542,6 +541,27 @@ to see remaining meters alongside grams. Use the purchase price of the whole
 roll in your installation’s currency. A completed print using that roll costs
 the fraction of the price corresponding to the grams used. For example, 50 g
 from a 1 kg roll bought for €20 costs €1.
+
+### Import a Spoolman snapshot
+
+On an installation without a saved Spoolman connection, an administrator
+can bring in opening balances from one Spoolman server.
+
+1. Save the JSON response from `/api/v1/spool?allow_archived=true` on your
+   Spoolman server. Keep a backup of the original database. For larger
+   inventories use `limit` and `offset` to save separate pages.
+2. In **Materials → Import from Spoolman**, select a JSON list of up to
+   1,000 rolls and 8 MB. Check the count before importing.
+3. Check **Archived** and a roll’s **History**. Each opening entry carries
+   the original Spoolman number. A retry of the same snapshot skips existing
+   entries, even if a roll has been weighed since. A conflicting source
+   number or invalid roll rejects the entire file.
+
+The import copies current balances rounded to milligrams, physical properties,
+prices, storage locations, lot numbers, comments and compatible custom values.
+The first use date supplies the opening date. Verify the currency matches.
+Old movements, printer assignments, tags and custom field definitions stay in
+Spoolman. The import does not establish a connection or synchronize later edits.
 
 ### Record a print against a roll
 
