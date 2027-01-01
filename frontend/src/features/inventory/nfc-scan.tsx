@@ -8,7 +8,7 @@ export function NfcScan() {
   if (!serialReader()) return null;
   return (
     <Button type="button" size="sm" variant="outline" onClick={toggle}>
-      {text(reading ? "cancelScan" : "scan")}
+      {text(reading ? "cancelScan" : "scanNfc")}
     </Button>
   );
 }
