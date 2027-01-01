@@ -1,4 +1,5 @@
 {
+  "snapshotPreview": "新线轴：{count}（已归档 {archived}）。新增可用库存：{weight} g。已导入：{unchanged}。",
   "printingUsage": "打印中 · 已使用 {grams} g",
   "scanNfc": "扫描 NFC",
   "standardSize": "85 × 40 mm",

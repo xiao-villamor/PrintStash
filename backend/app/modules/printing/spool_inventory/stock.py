@@ -9,6 +9,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from decimal import Decimal
 from hashlib import sha256
+from itertools import batched
 from uuid import UUID, uuid4
 
 from sqlmodel import Session, col, select
@@ -40,7 +41,7 @@ from app.schemas.spool_inventory import (
     SpoolUpdate,
     SpoolWeigh,
 )
-from app.schemas.spoolman_snapshot import ImportReceipt, SpoolmanSnapshot
+from app.schemas.spoolman_snapshot import ImportPreview, ImportReceipt, SpoolmanSnapshot
 
 OPENING_REASON = "Opening balance"
 _MG_PER_GRAM = 1000
@@ -329,6 +330,41 @@ def stage_print_usage(
     )
     job.filament_used_g = float(usage.grams)
     job.filament_g_effective = job.filament_used_g
+
+
+def preview_snapshot(session: Session, snapshot: SpoolmanSnapshot) -> ImportPreview:
+    openings = [(row, row.opening()) for row in snapshot.root]
+    keys = [str(opening.operation_id) for _, opening in openings]
+    previous = {
+        key: digest
+        for batch in batched(keys, 500, strict=False)
+        for key, digest in session.exec(
+            select(
+                LocalSpoolMovement.operation_id, LocalSpoolMovement.request_digest
+            ).where(col(LocalSpoolMovement.operation_id).in_(batch))
+        )
+    }
+    new = unchanged = archived = active_mg = 0
+    conflicts = []
+    for row, opening in openings:
+        digest = previous.get(str(opening.operation_id))
+        if digest is None:
+            new += 1
+            if row.archived:
+                archived += 1
+            else:
+                active_mg += _milligrams(opening.remaining_g)
+        elif digest == _digest(f"spoolman:{row.id}:{row.archived}", opening):
+            unchanged += 1
+        else:
+            conflicts.append(row.id)
+    return ImportPreview(
+        new=new,
+        archived=archived,
+        active_grams=_grams(active_mg),
+        unchanged=unchanged,
+        conflicts=conflicts,
+    )
 
 
 def import_snapshot(

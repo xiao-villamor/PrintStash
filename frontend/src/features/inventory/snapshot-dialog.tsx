@@ -8,7 +8,7 @@ import { isUnknownOutcome, parseApiError, userMessage } from "@/lib/errors";
 import { formatNumber } from "@/lib/format";
 import { uiText } from "@/lib/locale";
 import { toast } from "@/lib/toast";
-import { useSnapshotImport } from "./queries";
+import { useSnapshotImport, useSnapshotPreview } from "./queries";
 import { useInventoryText } from "./text";
 
 export function SnapshotDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -17,6 +17,8 @@ export function SnapshotDialog({ open, onClose }: { open: boolean; onClose: () =
   const [rows, setRows] = useState<unknown[]>([]);
   const [reading, setReading] = useState(false);
   const [problem, setProblem] = useState("");
+  const preview = useSnapshotPreview();
+  const summary = preview.data;
   const write = useSnapshotImport();
   const busy = reading || write.isPending;
 
@@ -24,6 +26,7 @@ export function SnapshotDialog({ open, onClose }: { open: boolean; onClose: () =
     setProblem("");
     setRows([]);
     write.reset();
+    preview.reset();
     if (!file) return;
     setReading(true);
     try {
@@ -36,9 +39,16 @@ export function SnapshotDialog({ open, onClose }: { open: boolean; onClose: () =
         setProblem(text("badFile"));
         return;
       }
-      setRows(data);
-    } catch {
-      setProblem(text("badFile"));
+      const result = await preview.mutateAsync(data);
+      if (result.conflicts.length === 0) setRows(data);
+    } catch (error) {
+      setProblem(
+        error instanceof SyntaxError
+          ? text("badFile")
+          : parseApiError(error).status === 422
+            ? text("badSnapshot")
+            : userMessage(error),
+      );
     } finally {
       setReading(false);
     }
@@ -101,6 +111,23 @@ export function SnapshotDialog({ open, onClose }: { open: boolean; onClose: () =
             onChange={(event) => void read(event.target.files?.[0])}
           />
         </FormField>
+        {summary && (
+          <div role="status" className="space-y-1 text-sm">
+            <p>
+              {text("snapshotPreview", {
+                count: formatNumber(summary.new),
+                archived: formatNumber(summary.archived),
+                weight: formatNumber(summary.active_grams, { maximumFractionDigits: 3 }),
+                unchanged: formatNumber(summary.unchanged),
+              })}
+            </p>
+            {summary.conflicts.length > 0 && (
+              <p className="wrap-anywhere">
+                {text("importConflict")} {summary.conflicts.map((id) => `#${id}`).join(", ")}
+              </p>
+            )}
+          </div>
+        )}
         <p className="text-sm">{text("snapshotNotice")}</p>
         {problem && <ErrorState message={problem} />}
       </div>

@@ -564,7 +564,9 @@ can bring in opening balances from one Spoolman server.
    Spoolman server. Keep a backup of the original database. For larger
    inventories use `limit` and `offset` to save separate pages.
 2. In **Materials → Import from Spoolman**, select a JSON list of up to
-   1,000 rolls and 8 MB. Check the count before importing.
+   1,000 rolls and 8 MB. Review the number of new, archived and previously imported rolls,
+   plus the active grams to add. The preview leaves inventory unchanged.
+   Resolve any listed source ID conflicts before importing.
 3. Check **Archived** and a roll’s **History**. Each opening entry carries
    the original Spoolman number. A retry of the same snapshot skips existing
    entries, even if a roll has been weighed since. A conflicting source

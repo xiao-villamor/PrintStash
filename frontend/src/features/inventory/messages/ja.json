@@ -1,4 +1,5 @@
 {
+  "snapshotPreview": "新規スプール：{count}（アーカイブ済み：{archived}）。追加される使用可能な在庫：{weight} g。インポート済み：{unchanged}。",
   "printingUsage": "印刷中 · {grams} g 使用",
   "scanNfc": "NFC を読み取る",
   "standardSize": "85 × 40 mm",

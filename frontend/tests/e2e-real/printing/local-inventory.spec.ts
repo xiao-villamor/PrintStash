@@ -225,6 +225,12 @@ test.describe("Local inventory", () => {
         mimeType: "application/json",
         buffer: Buffer.from(JSON.stringify(snapshot)),
       });
+      await expect(dialog.getByRole("status")).toContainText(
+        attempt === 0 ? "Active stock added: 325 g" : "Already imported: 1",
+      );
+      expect((await (await page.request.get("/api/v1/inventory")).json()).spools).toHaveLength(
+        attempt,
+      );
       await dialog.getByRole("button", { name: "Import (1)" }).click();
       await expect(dialog).toBeHidden();
       await expect(roll).toHaveCount(1);

@@ -19,7 +19,7 @@ system should charge a physical print.
 covers an offline filament catalog, individual rolls, profiles, custom fields,
 weighing and history, grouped stock, QR labels, an optional USB NFC reader,
 queue reservations, live usage, measured per-roll adjustments, CSV export,
-snapshot import, monitoring and authenticated spool HTTP and WebSocket routes.
+snapshot preview and import, monitoring and authenticated spool HTTP and WebSocket routes.
 
 The remaining goal is to support the workflows people rely on in Spoolman.
 

@@ -11,6 +11,7 @@ import {
 import {
   searchProductCatalog,
   importSpoolmanSnapshot,
+  previewSpoolmanSnapshot,
   createSpool,
   getInventory,
   getSpoolHistory,
@@ -138,6 +139,10 @@ export function useCatalogProducts(query: string) {
     },
     staleTime: Infinity,
   });
+}
+
+export function useSnapshotPreview() {
+  return useMutation({ networkMode: "always", mutationFn: previewSpoolmanSnapshot });
 }
 
 export function useSnapshotImport() {

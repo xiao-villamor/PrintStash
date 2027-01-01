@@ -19716,6 +19716,42 @@
         "title": "ImageCover",
         "type": "object"
       },
+      "ImportPreview": {
+        "properties": {
+          "active_grams": {
+            "title": "Active Grams",
+            "type": "number"
+          },
+          "archived": {
+            "title": "Archived",
+            "type": "integer"
+          },
+          "conflicts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "new",
+          "archived",
+          "active_grams",
+          "unchanged",
+          "conflicts"
+        ],
+        "title": "ImportPreview",
+        "type": "object"
+      },
       "ImportReceipt": {
         "properties": {
           "created": {
@@ -74170,6 +74206,52 @@
           }
         ],
         "summary": "Import Spoolman Snapshot",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/import/spoolman/preview": {
+      "post": {
+        "operationId": "preview_spoolman_snapshot_api_v1_inventory_import_spoolman_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpoolmanSnapshot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Preview Spoolman Snapshot",
         "tags": [
           "inventory"
         ]

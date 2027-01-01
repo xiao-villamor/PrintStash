@@ -122,3 +122,11 @@ class SpoolmanSnapshot(
 class ImportReceipt(BaseModel):
     created: int
     unchanged: int
+
+
+class ImportPreview(BaseModel):
+    new: int
+    archived: int
+    active_grams: float
+    unchanged: int
+    conflicts: list[int]

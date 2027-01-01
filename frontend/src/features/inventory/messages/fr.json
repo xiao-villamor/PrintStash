@@ -1,4 +1,5 @@
 {
+  "snapshotPreview": "Nouvelles bobines : {count} ({archived} archivées). Stock actif ajouté : {weight} g. Déjà importées : {unchanged}.",
   "printingUsage": "Impression · {grams} g utilisés",
   "scanNfc": "Lire le tag NFC",
   "standardSize": "85 × 40 mm",

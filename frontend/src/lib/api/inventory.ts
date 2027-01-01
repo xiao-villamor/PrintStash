@@ -69,3 +69,15 @@ export function importSpoolmanSnapshot(
 ): Promise<{ created: number; unchanged: number }> {
   return sendJson(`${inventoryPath}/import/spoolman`, "POST", rows);
 }
+
+export function previewSpoolmanSnapshot(
+  rows: unknown[],
+): Promise<{
+  new: number;
+  archived: number;
+  active_grams: number;
+  unchanged: number;
+  conflicts: number[];
+}> {
+  return sendJson(`${inventoryPath}/import/spoolman/preview`, "POST", rows);
+}

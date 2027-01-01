@@ -877,6 +877,35 @@ class TestSpoolmanSnapshot:
         "extra": {"finish": '"silk"'},
     }
 
+    def test_previews_new_rolls_without_selecting_inventory(
+        self, client: TestClient, auth_headers
+    ):
+        rows = [self.item, {**self.item, "id": 20, "archived": False}]
+        preview = client.post(self.path + "/preview", headers=auth_headers, json=rows)
+        assert preview.json() == {
+            "new": 2,
+            "archived": 1,
+            "active_grams": 230.123,
+            "unchanged": 0,
+            "conflicts": [],
+        }
+        assert client.get(INVENTORY, headers=auth_headers).json() == {
+            "source": "unconfigured",
+            "spools": [],
+        }
+        assert (
+            client.post(self.path, headers=auth_headers, json=rows).status_code == 200
+        )
+        rows[1]["location"] = "Changed"
+        preview = client.post(self.path + "/preview", headers=auth_headers, json=rows)
+        assert preview.json() == {
+            "new": 0,
+            "archived": 0,
+            "active_grams": 0,
+            "unchanged": 1,
+            "conflicts": [20],
+        }
+
     def test_publishes_once_per_committed_import(
         self, client: TestClient, auth_headers, monkeypatch
     ):

@@ -1,4 +1,5 @@
 {
+  "snapshotPreview": "Neue Spulen: {count} ({archived} archiviert). Zusätzlicher aktiver Bestand: {weight} g. Bereits importiert: {unchanged}.",
   "printingUsage": "Druck läuft · {grams} g verbraucht",
   "scanNfc": "NFC scannen",
   "standardSize": "85 × 40 mm",

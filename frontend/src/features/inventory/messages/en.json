@@ -1,4 +1,5 @@
 {
+  "snapshotPreview": "New rolls: {count} ({archived} archived). Active stock added: {weight} g. Already imported: {unchanged}.",
   "printingUsage": "Printing · {grams} g used",
   "scanNfc": "Scan NFC",
   "standardSize": "85 × 40 mm",
