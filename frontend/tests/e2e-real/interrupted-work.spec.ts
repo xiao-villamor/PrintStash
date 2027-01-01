@@ -9,6 +9,7 @@
  *
  * The moment of the kill is never a guess. `interrupt` holds the database's only write
  * lock from outside while it looks, so what it saw is still true when the process dies.
+ * It asks for a busy lock again at once: SQLite's own wait sleeps past a short step.
  * If the work already ended, the test fails instead of proving nothing. An upload is
  * interrupted while its Model is in the library and its file is not, the worst moment to
  * stop for good; a file to read is long enough to be caught while it is read.
@@ -28,6 +29,7 @@ import type { Page } from "./helpers";
 import { gcodeFor, modelCard, openModelPage, stlFor } from "./util";
 
 const POINT_TIMEOUT_MS = 60_000;
+const SQLITE_BUSY = 5;
 const RECOVERY = { timeout: 90_000 };
 
 type Point = {
@@ -62,6 +64,16 @@ async function killBackend({ home }: Installation) {
   });
 }
 
+function locked(database: DatabaseSync): boolean {
+  try {
+    database.exec("BEGIN IMMEDIATE");
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "errcode" in error && error.errcode === SQLITE_BUSY) return false;
+    throw error;
+  }
+}
+
 async function interrupt(
   installation: Installation,
   { underWay, over }: Point,
@@ -69,15 +81,16 @@ async function interrupt(
 ) {
   const database = openDatabase(installation);
   try {
-    database.exec("PRAGMA busy_timeout = 5000");
+    database.exec("PRAGMA busy_timeout = 0");
     const seen = (query: string) => database.prepare(query).get() !== undefined;
     const deadline = Date.now() + POINT_TIMEOUT_MS;
     for (;;) {
-      database.exec("BEGIN IMMEDIATE");
-      if (seen(underWay)) break;
-      const missed = seen(over);
-      database.exec("ROLLBACK");
-      if (missed) throw new Error("The work ended before it could be interrupted");
+      if (locked(database)) {
+        if (seen(underWay)) break;
+        const missed = seen(over);
+        database.exec("ROLLBACK");
+        if (missed) throw new Error("The work ended before it could be interrupted");
+      }
       if (Date.now() > deadline) throw new Error("The work to interrupt never started");
       await turn();
     }
