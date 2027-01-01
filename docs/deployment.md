@@ -31,6 +31,12 @@ gateway runs as its own reserved user (`10002`), which cannot read `/data`, so
 `PUID` and `PGID` cannot be `10002`, and the container must start as root.
 If any process exits, the container exits and Compose restarts it.
 
+When the entrypoint switches from root to the configured user, it sets Linux
+`no_new_privs` before running migrations and starting the application. This also
+applies to workers. If you start an API or worker container directly as a
+non-root user, set Docker's `--security-opt=no-new-privileges` for the same
+protection.
+
 ## Download through a mirror
 
 The image is published only on `ghcr.io`, which is slow or unreachable from some

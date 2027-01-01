@@ -7,6 +7,10 @@ panels may be unavailable while the rebuild runs. Your print history is preserve
 For older prints without a measured duration or reliable start and finish times,
 the history may now show **Not recorded**. Closed receipts stay unchanged.
 
+### Security
+
+- **Container startup.** When PrintStash drops root privileges, programs it starts can no longer gain extra permissions through setuid or file capabilities. Docker builds now use pinned Python, Node.js and nginx base images.
+
 ### Added
 
 - **Builds.** Restrict automatic routing to a printer group and keep that choice in saved plans and copies. [Builds](docs/multipart-builds.md#queue-pieces-and-confirm-results)
