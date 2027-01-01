@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **Materials.** Track rolls without Spoolman. Register partly used spools,
+  weigh them and review their balance history. Adding the first roll selects
+  [local inventory](docs/provider-support.md#track-spools-locally). Automatic
+  print deductions and queue reservations still require Spoolman.
+
 ## 0.19.0
 
 **Verify a backup before upgrading.** This release migrates the application

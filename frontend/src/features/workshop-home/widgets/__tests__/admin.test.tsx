@@ -9,7 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { StorageInventoryReport } from "@/lib/api/storage-inventory";
 import { SpoolsWidget, StorageWidget } from "@/features/workshop-home/widgets/admin";
-import { aSpool, aSpoolmanStatus } from "@/test-support/factories";
+import { aLocalSpool, aSpool, aSpoolmanStatus } from "@/test-support/factories";
 import { adminSession, json, renderApp } from "@/test-support/render";
 
 const MB = 1024 ** 2;
@@ -147,14 +147,32 @@ describe("StorageWidget", () => {
 });
 
 describe("SpoolsWidget", () => {
-  function shelf(spools: ReturnType<typeof aSpool>[]) {
+  it("shows active local rolls without contacting Spoolman", async () => {
+    const app = renderApp(<SpoolsWidget />, {
+      auth: adminSession({ verified: true }),
+      routes: {
+        "GET /api/v1/inventory": json({
+          source: "local",
+          spools: [aLocalSpool(), aLocalSpool({ id: 8, name: "Old PLA", archived: true })],
+        }),
+      },
+    });
+    expect(await screen.findByText("Ocean PLA")).toBeVisible();
+    expect(screen.queryByText("Old PLA")).not.toBeInTheDocument();
+    expect(app.requests().some(({ url }) => url.startsWith("/api/v1/spoolman"))).toBe(false);
+  });
+
+  async function shelf(spools: ReturnType<typeof aSpool>[]) {
     renderApp(<SpoolsWidget />, {
       auth: adminSession({ verified: true }),
       routes: {
+        "GET /api/v1/inventory": json({ source: "spoolman", spools: [] }),
         "GET /api/v1/spoolman": json(aSpoolmanStatus()),
         "GET /api/v1/spoolman/spools": json(spools),
       },
     });
+    if (spools.length) await screen.findAllByRole("listitem");
+    else await screen.findByText("No spools in Spoolman.");
     return screen.findByRole("region", { name: "Spools" });
   }
 
@@ -215,7 +233,10 @@ describe("SpoolsWidget", () => {
   it("points to Settings when Spoolman is not connected", async () => {
     const { requests } = renderApp(<SpoolsWidget />, {
       auth: adminSession({ verified: true }),
-      routes: { "GET /api/v1/spoolman": json(aSpoolmanStatus({ enabled: false, base_url: null })) },
+      routes: {
+        "GET /api/v1/inventory": json({ source: "spoolman", spools: [] }),
+        "GET /api/v1/spoolman": json(aSpoolmanStatus({ enabled: false, base_url: null })),
+      },
     });
 
     expect(
@@ -227,11 +248,15 @@ describe("SpoolsWidget", () => {
   it("offers a retry when the Spoolman settings cannot be read", async () => {
     const app = renderApp(<SpoolsWidget />, {
       auth: adminSession({ verified: true }),
-      routes: { "GET /api/v1/spoolman": json({ detail: "unavailable" }, 500) },
+      routes: {
+        "GET /api/v1/inventory": json({ source: "spoolman", spools: [] }),
+        "GET /api/v1/spoolman": json({ detail: "unavailable" }, 500),
+      },
     });
     expect(await screen.findByText("Spools are unavailable.")).toBeVisible();
 
     app.route({
+      "GET /api/v1/inventory": json({ source: "spoolman", spools: [] }),
       "GET /api/v1/spoolman": json(aSpoolmanStatus()),
       "GET /api/v1/spoolman/spools": json([aSpool({ name: "PLA Azul" })]),
     });

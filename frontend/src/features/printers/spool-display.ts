@@ -123,8 +123,13 @@ type SpoolSearchRow = {
   colorHex: string | null;
 };
 
+type SearchableSpool = Pick<
+  SpoolRead,
+  "id" | "name" | "filament_name" | "material" | "vendor_name" | "location" | "color_hex"
+>;
+
 export function buildSpoolSearchIndex(
-  rows: readonly SpoolRead[],
+  rows: readonly SearchableSpool[],
   locale: Locale = currentLocale(),
 ): ReadonlyMap<number, SpoolSearchRow> {
   return new Map(

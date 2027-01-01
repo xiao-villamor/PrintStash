@@ -148,23 +148,21 @@ Shipped in 0.8.0:
 
 ### Inventory ownership
 
-[Materials](provider-support.md#find-a-spool) reads physical spools from
-Spoolman. Registration, labels, shelf moves, weighing and retirement stay
-there. The saved printer feed describes where an operator loaded material.
-A filament profile describes a reusable preset. Neither owns a balance.
-Installations without Spoolman can keep using manual feeds and local profiles.
+An installation has one editable inventory. Workshops without Spoolman can
+[track rolls locally](provider-support.md#track-spools-locally). Adding the
+first roll selects local inventory. A saved Spoolman connection keeps its
+inventory even when disabled. This avoids assigning a weight change to the
+wrong roll when two inventories use the same number.
+
+Local inventory supports manual weighing and adjustments. Printer feeds
+describe where material is loaded and filament profiles describe reusable
+settings. Neither owns a balance. Manual feeds and profiles remain available.
 
 [Queue reservations](provider-support.md#reserve-filament-for-the-queue)
-use the selected plate's estimated demand and a fresh inventory reading.
-PrintStash keeps the queue order, stock holds and accounting decisions.
-Only a separate, verified consumption action can change the balance in
-Spoolman.
-
-We are keeping one editable inventory. Before adding a standalone local
-inventory, we need evidence from operators who work without Spoolman that
-the shorter setup justifies maintaining a second implementation. A label
-can identify a spool without conveying what it weighs or which installation
-issued its number.
+and automatic print consumption still require Spoolman. Reservations use the
+selected plate's estimated demand and a fresh inventory reading. PrintStash
+keeps the queue order, stock holds and accounting decisions. Only a separate,
+verified consumption action can change the balance in Spoolman.
 
 Any future transfer would need an export with the source identity, stable
 spool references, net weight, tare, units, observation time and retirement

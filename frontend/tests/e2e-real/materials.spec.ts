@@ -25,10 +25,12 @@ test.describe("Materials", () => {
       const navigation = page.getByRole("navigation", { name: "Navigation", exact: true });
       await expect(navigation.getByRole("link", { name: "Materials" })).toBeVisible();
 
+      const openMaterials = page.getByRole("link", { name: "Open Materials" });
+      await expect(openMaterials).toBeVisible();
       const catalogRead = page.waitForRequest(
         (request) => new URL(request.url()).pathname === inventory && request.method() === "GET",
       );
-      await page.getByRole("link", { name: "Open Materials" }).click();
+      await openMaterials.click();
       const request = await catalogRead;
       expect(await request.headerValue("if-match")).toBe(configured.headers().etag);
 
@@ -83,7 +85,8 @@ test.describe("Materials", () => {
         const inventoryRequests: string[] = [];
         viewer.page.on("request", (request) => {
           const path = new URL(request.url()).pathname;
-          if (path === spoolman || path === inventory) inventoryRequests.push(path);
+          if (path === spoolman || path === inventory || path === "/api/v1/inventory")
+            inventoryRequests.push(path);
         });
         await viewer.page.setViewportSize(DESKTOP_CHROMIUM.viewport);
         await viewer.page.goto(new URL("/materials", baseURL).toString());

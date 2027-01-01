@@ -49,6 +49,7 @@ export const MIGRATION_EXCEPTIONS: readonly MigrationException[] = [];
 export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/auth/entry.ts",
   "src/features/auth/return-destination.ts",
+  "src/features/inventory/index.ts",
   "src/features/workshop-home/entry.ts",
   "src/features/workshop-home/guides.tsx",
   "src/features/workshop-home/home-dashboard.tsx",

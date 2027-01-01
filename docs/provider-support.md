@@ -495,6 +495,29 @@ checks the administrator's access and the connection before saving. Keep
 the recorded name and number on an older feed until you check the physical
 label. A saved number alone cannot confirm which inventory supplied it.
 
+## Track spools locally
+
+If you want automatic deductions or queue reservations, set up
+[Spoolman](#find-a-spool) before adding a local roll. **Adding the first
+local spool selects local inventory for the installation.** Archiving every
+roll keeps the inventory and its history. Switching inventories and importing
+Spoolman balances are unavailable. A saved Spoolman connection keeps its
+inventory even when you disable it.
+
+1. As an administrator, open **Materials** and choose **Add spool**.
+   Enter the roll's name, material and starting filament weight. For a
+   partly used roll, enter the actual amount left as the remaining weight.
+2. Enter the empty spool's weight as the tare if you know it. Save the roll.
+3. After printing, choose **Weigh**. If the scale reads 825 g including
+   the spool and the tare is 200 g, enter 825 g as the gross weight.
+   PrintStash records 625 g of filament. Without a tare, enter the net
+   filament weight directly.
+4. Use **History** to check how the balance changed. To correct a mistake,
+   record a new measurement or adjustment with a reason.
+
+Local balances change manually. Finishing a print does not deduct material
+from a local roll. You can still use manual printer feeds and filament profiles.
+
 ## Find a spool
 
 1. As a vault administrator, save your connection in **Settings → Spoolman**.

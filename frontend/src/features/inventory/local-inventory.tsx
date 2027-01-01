@@ -1,0 +1,326 @@
+import { useRef, useState } from "react";
+
+import { SettingsRowMenu } from "@/components/settings-card";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { FilamentSpool } from "@/components/ui/filament-spool";
+import { PageContainer } from "@/components/ui/page-container";
+import { PageHeader } from "@/components/ui/page-header";
+import { Segmented } from "@/components/ui/segmented";
+import { isLowSpool, spoolFillPercent } from "@/features/printers/spool-display";
+import { userMessage } from "@/lib/errors";
+import { formatNumber } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
+import { Link } from "@/lib/link";
+import { useRouter, useSearchParams } from "@/lib/navigation";
+import { toast } from "@/lib/toast";
+import type { Spool } from "@/types/inventory";
+
+import { SpoolHistoryDialog } from "./history-dialog";
+import { useSpoolWrite, type useInventory } from "./queries";
+import { SpoolCatalog, type CatalogSpool } from "./spool-catalog";
+import { AddSpoolDialog, EditSpoolDialog } from "./spool-editor";
+import {
+  InventoryTextContext,
+  useInventoryText,
+  useLoadedInventoryText,
+  type InventoryText,
+} from "./text";
+import { WeighSpoolDialog } from "./weigh-dialog";
+
+const STOCK_VIEWS = ["all", "low", "archived"] as const;
+type StockView = (typeof STOCK_VIEWS)[number];
+
+function fillOf(spool: Spool): number | null {
+  return spoolFillPercent({
+    remaining_weight: spool.remaining_g,
+    used_weight: spool.initial_g - spool.remaining_g,
+  });
+}
+
+function runsLow(spool: Spool): boolean {
+  const fill = fillOf(spool);
+  return fill !== null && isLowSpool(fill);
+}
+
+function catalogSpool(spool: Spool): CatalogSpool {
+  return {
+    id: spool.id,
+    name: spool.name,
+    filament_name: null,
+    material: spool.material,
+    vendor_name: spool.vendor,
+    color_hex: spool.color_hex,
+    location: spool.location,
+    remaining: spool.remaining_g,
+    fill: fillOf(spool),
+  };
+}
+
+type SpoolDialog = { kind: "add" } | { kind: "edit" | "weigh" | "history"; spool: Spool };
+
+const SPOOL_DIALOGS = {
+  edit: EditSpoolDialog,
+  weigh: WeighSpoolDialog,
+  history: SpoolHistoryDialog,
+};
+
+function useSpoolDialog() {
+  const [state, setState] = useState<{
+    dialog: SpoolDialog | null;
+    open: boolean;
+    opened: number;
+  }>({ dialog: null, open: false, opened: 0 });
+  const show = (dialog: SpoolDialog) =>
+    setState(({ opened }) => ({ dialog, open: true, opened: opened + 1 }));
+  const controls = {
+    open: state.open,
+    onClose: () => setState((current) => ({ ...current, open: false })),
+  };
+  const { dialog, opened } = state;
+  const SpoolDialog = dialog && dialog.kind !== "add" ? SPOOL_DIALOGS[dialog.kind] : null;
+  const element =
+    dialog === null ? null : dialog.kind === "add" ? (
+      <AddSpoolDialog key={opened} {...controls} />
+    ) : (
+      SpoolDialog && <SpoolDialog key={opened} spool={dialog.spool} {...controls} />
+    );
+  return { show, element };
+}
+
+function useArchive(onMoved: () => void) {
+  const text = useInventoryText();
+  const write = useSpoolWrite();
+  async function move(spool: Spool, archived: boolean) {
+    if (write.isPending) return;
+    try {
+      await write.mutateAsync({
+        kind: "archive",
+        id: spool.id,
+        revision: spool.revision,
+        archived,
+      });
+      toast.success(text(archived ? "archived" : "restored"));
+      onMoved();
+    } catch (error) {
+      toast.error(error);
+    }
+  }
+  return { move, pending: write.isPending };
+}
+
+function Stock({
+  spools,
+  problem,
+  onShow,
+}: {
+  spools: readonly Spool[];
+  problem: { message: string; retrying: boolean; retry: () => void } | null;
+  onShow: (dialog: SpoolDialog) => void;
+}) {
+  const { t } = useI18n();
+  const text = useInventoryText();
+  const router = useRouter();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const archive = useArchive(() => heading.current?.focus());
+  const asked = useSearchParams().get("stock");
+  const view: StockView = STOCK_VIEWS.find((known) => known === asked) ?? "all";
+  const sorted = spools.toSorted((a, b) => a.id - b.id);
+  const active = sorted.filter((spool) => !spool.archived);
+  const views = {
+    all: active,
+    low: active.filter(runsLow),
+    archived: sorted.filter((spool) => spool.archived),
+  } satisfies Record<StockView, Spool[]>;
+  const names = {
+    all: t("All"),
+    low: t("materials.runningLow"),
+    archived: t("Archived"),
+  } satisfies Record<StockView, string>;
+  const empty = {
+    all: text("allArchived"),
+    low: t("materials.noneLow"),
+    archived: text("noneArchived"),
+  } satisfies Record<StockView, string>;
+  return (
+    <SpoolCatalog
+      spools={views[view]}
+      total={views[view].length}
+      describe={catalogSpool}
+      scope="local"
+      view={view}
+      loading={false}
+      headingRef={heading}
+      observation={
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span>{text("source")}</span>
+          {problem && <span className="font-medium text-warning">{t("materials.stale")}</span>}
+        </p>
+      }
+      filter={
+        <Segmented
+          label={t("materials.stockLevel")}
+          value={view}
+          options={STOCK_VIEWS.map((value) => ({
+            value,
+            label: `${names[value]} ${formatNumber(views[value].length)}`,
+          }))}
+          onChange={(next) =>
+            router.replace(next === "all" ? "/materials" : `/materials?stock=${next}`)
+          }
+        />
+      }
+      empty={{ title: empty[view] }}
+      last={{
+        label: t("Actions"),
+        headClass: "w-30 @min-[72rem]/page:w-52",
+        cellClass: "col-span-full",
+        render: (spool) => (
+          <div className="flex flex-wrap items-center gap-2 @min-[56rem]/page:justify-end">
+            {spool.archived ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={archive.pending}
+                onClick={() => void archive.move(spool, false)}
+              >
+                {t("Restore")}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => onShow({ kind: "weigh", spool })}
+              >
+                {text("weigh")}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => onShow({ kind: "history", spool })}
+            >
+              {t("History")}
+            </Button>
+            {!spool.archived && (
+              <SettingsRowMenu
+                label={t("More actions for {value1}", { value1: spool.name })}
+                disabled={archive.pending}
+                items={[
+                  { label: t("Edit"), onSelect: () => onShow({ kind: "edit", spool }) },
+                  { label: text("archive"), onSelect: () => void archive.move(spool, true) },
+                ]}
+              />
+            )}
+          </div>
+        ),
+      }}
+    >
+      {problem && (
+        <ErrorState
+          className="m-3"
+          title={text("unavailable")}
+          message={problem.message}
+          retryLabel={t("Retry")}
+          retrying={problem.retrying}
+          onRetry={problem.retry}
+        />
+      )}
+    </SpoolCatalog>
+  );
+}
+
+const nothing = () => null;
+
+/** Keeps the page in place while the source of the stock is still unknown. */
+function LoadingInventory() {
+  const { t } = useI18n();
+  return (
+    <PageContainer className="space-y-4">
+      <PageHeader title={t("nav.materials")} />
+      <SpoolCatalog<Spool>
+        spools={null}
+        total={0}
+        describe={catalogSpool}
+        scope={null}
+        view="all"
+        loading
+        empty={{ title: t("materials.empty") }}
+        last={{ label: t("Actions"), headClass: "", cellClass: "", render: nothing }}
+      />
+    </PageContainer>
+  );
+}
+
+function LoadedInventory({ read }: { read: ReturnType<typeof useInventory> }) {
+  const { t } = useI18n();
+  const text = useInventoryText();
+  const dialog = useSpoolDialog();
+  const problem = read.isError
+    ? {
+        message: userMessage(read.error),
+        retrying: read.isFetching,
+        retry: () => void read.refetch(),
+      }
+    : null;
+  return (
+    <PageContainer className="space-y-4">
+      <PageHeader
+        title={t("nav.materials")}
+        actions={
+          read.data && (
+            <Button type="button" size="sm" onClick={() => dialog.show({ kind: "add" })}>
+              {text("add")}
+            </Button>
+          )
+        }
+      />
+      {read.data && read.data.spools.length > 0 ? (
+        <Stock spools={read.data.spools} problem={problem} onShow={dialog.show} />
+      ) : problem ? (
+        <ErrorState
+          title={text("unavailable")}
+          message={problem.message}
+          retryLabel={t("Retry")}
+          retrying={problem.retrying}
+          onRetry={problem.retry}
+        />
+      ) : (
+        <Card>
+          <EmptyState
+            icon={FilamentSpool}
+            title={t("materials.empty")}
+            description={text(read.data?.source === "unconfigured" ? "startHelp" : "emptyHelp")}
+            action={
+              read.data?.source === "unconfigured" && (
+                <Link
+                  href="/settings?section=spoolman"
+                  className={buttonVariants({ variant: "outline" })}
+                >
+                  {t("materials.connect")}
+                </Link>
+              )
+            }
+          />
+        </Card>
+      )}
+      {dialog.element}
+    </PageContainer>
+  );
+}
+
+/** Materials for an installation that keeps its own spools, or has not chosen yet. */
+export function LocalInventory({ read }: { read: ReturnType<typeof useInventory> }) {
+  const text: InventoryText | null = useLoadedInventoryText();
+  if (!text || read.isPending) return <LoadingInventory />;
+  return (
+    <InventoryTextContext value={text}>
+      <LoadedInventory read={read} />
+    </InventoryTextContext>
+  );
+}

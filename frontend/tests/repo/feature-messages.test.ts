@@ -12,6 +12,7 @@ const DIRECTORIES = [
   "src/components/settings/snapshot-retention/messages",
   "src/components/settings/snapshots/messages",
   "src/components/settings/telegram/messages",
+  "src/features/inventory/messages",
   "src/features/printers/bambu/messages",
   "src/features/printers/bed/messages",
   "src/features/printers/care/messages",
