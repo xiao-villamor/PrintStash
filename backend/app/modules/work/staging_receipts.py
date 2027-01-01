@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 
@@ -39,16 +40,16 @@ def matching_path(lease: StagingLease) -> Path | None:
         current = path.lstat()
     except OSError:
         return None
-    if not stat.S_ISREG(current.st_mode):
-        return None
-    if (current.st_dev, current.st_ino, current.st_ctime_ns, current.st_size) != (
-        lease.device,
-        lease.inode,
-        lease.ctime_ns,
-        lease.size_bytes,
-    ):
-        return None
-    return path
+    return path if matches(lease, current) else None
+
+
+def matches(lease: StagingLease, current: os.stat_result) -> bool:
+    return stat.S_ISREG(current.st_mode) and (
+        current.st_dev,
+        current.st_ino,
+        current.st_ctime_ns,
+        current.st_size,
+    ) == (lease.device, lease.inode, lease.ctime_ns, lease.size_bytes)
 
 
 def releasable(lease: StagingLease) -> bool:

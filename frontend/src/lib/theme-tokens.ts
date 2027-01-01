@@ -51,9 +51,13 @@ function isDarkTheme() {
   return document.documentElement.classList.contains("dark");
 }
 
+export function useDarkTheme() {
+  return useSyncExternalStore(subscribeTheme, isDarkTheme, () => false);
+}
+
 /** The 3D scene roles, read again whenever the page theme flips. */
 export function useSceneColors() {
-  const dark = useSyncExternalStore(subscribeTheme, isDarkTheme, () => false);
+  const dark = useDarkTheme();
   return useMemo(
     () => ({
       dark,
@@ -71,7 +75,7 @@ export function useSceneColors() {
 
 /** The geometry comparison's colours, read again whenever the page theme flips. */
 export function useDeviationColors() {
-  const dark = useSyncExternalStore(subscribeTheme, isDarkTheme, () => false);
+  const dark = useDarkTheme();
   return useMemo(
     () => ({
       dark,

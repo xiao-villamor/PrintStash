@@ -1,5 +1,7 @@
 "use client";
 
+import { lazy, Suspense } from "react";
+import { useSearchParams } from "@/lib/navigation";
 import { uiText } from "@/lib/locale";
 import { useUiLocale } from "@/lib/i18n";
 
@@ -12,6 +14,8 @@ import { ModelRead } from "@/types";
 
 import { ModelDetail } from "./index";
 
+const SlicingWorkspace = lazy(() => import("@/features/slicing/workspace"));
+
 /** Route composition for the authorized Model read and its recovery states. */
 export function ModelDetailClientView({
   id,
@@ -21,10 +25,24 @@ export function ModelDetailClientView({
   initialModel: ModelRead | null;
 }) {
   useUiLocale();
+  const search = useSearchParams();
   const query = useModelDetail(id, initialModel ?? undefined);
   const model = query.data;
   const error = query.error ? parseApiError(query.error) : null;
   const denied = error && [401, 403, 404].includes(error.status);
+
+  if (model && !denied && search.get("slice") === "1")
+    return (
+      <Suspense
+        fallback={
+          <div className="flex h-full items-center justify-center">
+            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+          </div>
+        }
+      >
+        <SlicingWorkspace model={model} />
+      </Suspense>
+    );
 
   if (model && !denied) return <ModelDetail model={model} />;
 

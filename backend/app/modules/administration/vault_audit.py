@@ -574,7 +574,9 @@ def _check_database(session: Session, run: VaultAuditRun) -> None:
             continue
         gcode_by_version: dict[int, list[File]] = {}
         for item in files:
-            if item.file_type == FileType.GCODE:
+            if item.file_type == FileType.GCODE and (
+                item.is_recommended or not item.manual_promotion_only
+            ):
                 gcode_by_version.setdefault(item.design_version_id, []).append(item)
         for version_id, gcode in sorted(gcode_by_version.items()):
             recommended = [item for item in gcode if item.is_recommended]

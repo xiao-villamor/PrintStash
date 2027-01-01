@@ -1,0 +1,318 @@
+import { useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useLocation } from "@tanstack/react-router";
+import { ArrowUpRight, Layers, Loader2, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { SlicerOpenButton } from "@/components/slicer-open-button";
+import { WorkspaceTitle } from "./workspace-title";
+import { ReadFailure } from "@/components/read-failure";
+import { useRouter, useSearchParams } from "@/lib/navigation";
+import { useRequireAuth } from "@/lib/use-require-auth";
+import { uiText } from "@/lib/locale";
+import { ApiError } from "@/lib/errors";
+import type { FileRead, ModelRead } from "@/types";
+import type { SliceSettings, SliceStatus } from "@/types/slicing";
+import { Editor } from "./editor";
+import { modelHref, sliceHref, sliceSource } from "./entry";
+import { History } from "./history";
+import type { PlateBook } from "./plate-book";
+import { catalogOptions, enginesOptions } from "./queries";
+import { loadPlate, sameSource } from "./sources";
+import { useSliceText, type SliceText } from "./text";
+import { useStatus } from "./use-status";
+
+function Loading() {
+  return (
+    <div
+      role="status"
+      className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"
+    >
+      <Loader2 className="size-5 animate-spin" />
+      {uiText("Loading…")}
+    </div>
+  );
+}
+
+interface WorkspaceProps {
+  model: ModelRead;
+  text: SliceText;
+  openSlice: (file: FileRead, id?: string) => void;
+  back: (revision?: number | null) => void;
+}
+interface ProjectProps extends WorkspaceProps {
+  source: FileRead | null;
+  id: string | null;
+  accept: (file: FileRead, id: string | null) => void;
+}
+
+function Frame({
+  model,
+  back,
+  children,
+  actions,
+}: {
+  model: ModelRead;
+  back: WorkspaceProps["back"];
+  children: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="model-detail-page flex h-full flex-col">
+      <header className="flex shrink-0 items-center justify-between gap-3 px-5 pt-4">
+        <WorkspaceTitle name={model.name} back={() => back()} />
+        {actions}
+      </header>
+      <div className="m-auto max-w-lg space-y-3 p-5 text-sm">{children}</div>
+    </div>
+  );
+}
+
+function Setup({
+  model,
+  back,
+  text,
+  openSlice,
+  error,
+  retry,
+  file,
+}: WorkspaceProps & { file: FileRead; error: Error | null; retry: () => void }) {
+  return (
+    <Frame
+      model={model}
+      back={back}
+      actions={
+        <History text={text} model={model} current={null} openSlice={openSlice} disabled={false} />
+      }
+    >
+      {error ? (
+        <ReadFailure title={text("unavailable")} error={error} onRetry={retry} />
+      ) : (
+        <>
+          <Layers aria-hidden className="size-5 text-muted-foreground" />
+          <h2 className="text-xl font-semibold">{text("disabled")}</h2>
+          <p className="leading-relaxed text-muted-foreground">{text("setup")}</p>
+        </>
+      )}
+      <div className="flex flex-wrap items-center gap-2 pt-2">
+        <Button asChild size="sm">
+          <a
+            href="https://github.com/xiao-villamor/PrintStash/blob/main/docs/slicers.md#slice-in-printstash"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {text("guide")}
+            <ArrowUpRight aria-hidden className="size-4" />
+          </a>
+        </Button>
+        <SlicerOpenButton fileId={file.id} fileType={file.file_type} size="sm" outline />
+        {!error && (
+          <Button size="sm" variant="ghost" onClick={retry}>
+            <RefreshCw aria-hidden className="size-4" />
+            {uiText("Retry")}
+          </Button>
+        )}
+      </div>
+    </Frame>
+  );
+}
+
+function Project(props: ProjectProps) {
+  const { model, source, text, back, id, accept } = props;
+  const [opened, setOpened] = useState<number | null>(null);
+  const status = useStatus(model.id, id);
+  const denied = status.error instanceof ApiError && [401, 403, 404].includes(status.error.status);
+  const file = source ?? sliceSource(model, String(opened ?? status.data?.source_file_id));
+  const mismatch =
+    status.data && (status.data.id !== id || !file || !sameSource(file, status.data));
+  if (!file || (id && ((!status.data && !opened) || denied || mismatch))) {
+    if (status.error || mismatch)
+      return (
+        <Frame model={model} back={back}>
+          <ReadFailure
+            title={text("readFailed")}
+            error={status.error ?? new ApiError(409, "slicing_stale", "")}
+            onRetry={() => void status.refetch()}
+          />
+          {file && (
+            <Button size="sm" variant="outline" onClick={() => props.openSlice(file)}>
+              {text("fresh")}
+            </Button>
+          )}
+        </Frame>
+      );
+    return <Loading />;
+  }
+  if (!opened) setOpened(file.id);
+  return (
+    <Opened
+      {...props}
+      file={file}
+      status={status.data ?? null}
+      error={status.error}
+      retry={() => void status.refetch()}
+      onSelect={(next) => {
+        if (next === id) return;
+        accept(file, next);
+      }}
+    />
+  );
+}
+
+function Opened(
+  props: WorkspaceProps & {
+    file: FileRead;
+    status: SliceStatus | null;
+    error: Error | null;
+    retry: () => void;
+    onSelect: (id: string | null) => void;
+  },
+) {
+  const { text, model, file, back, openSlice } = props;
+  const [replay] = useState(props.status);
+  const engines = useQuery(enginesOptions());
+  const [selected, setSelected] = useState<{
+    id: string;
+    book: PlateBook;
+    defaults: SliceSettings;
+  } | null>(null);
+  const installed = engines.data?.enabled ? engines.data.engines : [];
+  const restore = selected ? null : replay;
+  const engine =
+    restore?.plan.engine ??
+    (selected ? installed.find((item) => item.id === selected.id) : installed[0]);
+  const engineId = installed.find((item) => item.id === engine?.id)?.id ?? null;
+  const catalog = useQuery(catalogOptions(engineId));
+  const mesh = useQuery({
+    queryKey: ["slicing", "plate", file.id, file.sha256, replay?.id ?? null],
+    queryFn: ({ signal }) => loadPlate(file, replay, signal),
+    enabled: Boolean(replay || catalog.data?.profiles.length),
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  const setupError = engines.error ?? catalog.error;
+  function refresh() {
+    void engines.refetch();
+    if (engineId) void catalog.refetch();
+  }
+  if (engines.isPending || (engineId && catalog.isPending)) return <Loading />;
+  if (!engine || (!restore && !catalog.data?.profiles.length))
+    return <Setup {...props} error={setupError} retry={refresh} />;
+  if (mesh.isError)
+    return (
+      <Frame model={model} back={back}>
+        <ReadFailure
+          title={text("badMesh")}
+          error={mesh.error}
+          onRetry={() => void mesh.refetch()}
+        />
+        {replay && (
+          <Button variant="outline" size="sm" onClick={() => openSlice(file)}>
+            {text("fresh")}
+          </Button>
+        )}
+      </Frame>
+    );
+  if (!mesh.data) return <Loading />;
+  return (
+    <Editor
+      {...props}
+      key={engine.id}
+      pieces={mesh.data}
+      initialBook={selected ?? undefined}
+      replay={restore}
+      engine={engine}
+      engines={installed}
+      catalog={catalog.data ?? { profiles: [], printers: [], filaments: [] }}
+      onEngine={(id, book, defaults) => setSelected({ id, book, defaults })}
+      fresh={() => openSlice(file)}
+    />
+  );
+}
+
+export default function SlicingWorkspace({ model }: { model: ModelRead }) {
+  const text = useSliceText();
+  const router = useRouter();
+  const search = useSearchParams();
+  const location = useLocation();
+  const auth = useRequireAuth();
+  const requested = search.get("sliceId");
+  const implicit = Boolean(requested) && !search.has("artifact");
+  const file = implicit ? null : sliceSource(model, search.get("artifact"));
+  function address(source: FileRead | null, id: string | null) {
+    return JSON.stringify([model.id, source?.id, source?.design_version_id, source?.sha256, id]);
+  }
+  const current = address(file, requested);
+  const [project, setProject] = useState<{
+    current: string;
+    accepted: string | null;
+    generation: number;
+  }>({
+    current,
+    accepted: null,
+    generation: 0,
+  });
+  if (project.current !== current) {
+    setProject({
+      current,
+      accepted: null,
+      generation: project.accepted === current ? project.generation : project.generation + 1,
+    });
+  }
+  const navigation = { state: location.state, resetScroll: false };
+  function back(revision?: number | null) {
+    router.push(modelHref(model.id, search, revision), navigation);
+  }
+  function openSlice(source: FileRead, id?: string) {
+    if ((id ?? null) === requested && source.id === file?.id) {
+      setProject({ current, accepted: null, generation: project.generation + 1 });
+      return;
+    }
+    router.push(sliceHref(source, search, id), navigation);
+  }
+  if (!text) return <Loading />;
+  if (
+    !auth.isAuthenticated ||
+    (model.effective_role !== "edit" && model.effective_role !== "admin")
+  ) {
+    return (
+      <Frame model={model} back={back}>
+        <p>{text("forbidden")}</p>
+      </Frame>
+    );
+  }
+  if (!file && !implicit) {
+    const choices = model.files.filter((item) => item.file_type === "stl");
+    return (
+      <Frame model={model} back={back}>
+        <p>{text(choices.length ? "chooseSource" : "needSource")}</p>
+        {choices.map((source) => (
+          <Button
+            key={source.id}
+            size="sm"
+            variant="outline"
+            className="block max-w-full truncate"
+            onClick={() => openSlice(source)}
+          >
+            {source.original_filename}
+          </Button>
+        ))}
+      </Frame>
+    );
+  }
+  return (
+    <Project
+      key={project.generation}
+      source={file}
+      id={requested}
+      text={text}
+      model={model}
+      back={back}
+      openSlice={openSlice}
+      accept={(source, id) => {
+        setProject({ ...project, accepted: address(source, id) });
+        router.replace(sliceHref(source, search, id ?? undefined), navigation);
+      }}
+    />
+  );
+}

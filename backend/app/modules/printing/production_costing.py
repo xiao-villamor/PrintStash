@@ -30,6 +30,7 @@ from app.schemas.production_costing import (
     PieceCosts,
     PrinterExpenses,
     ProductionEstimate,
+    ProjectedCost,
     VersionedProductionEstimate,
 )
 
@@ -116,6 +117,43 @@ def piece_costs(estimate: ProductionEstimate) -> PieceCosts:
         profit=_rounded(price - production),
         tax=_rounded(tax),
         final_price=_rounded(price + tax),
+    )
+
+
+def projected_cost(
+    *,
+    currency: str,
+    expenses: PrinterExpenses | None,
+    seconds: float,
+    grams: float,
+    cost_per_kg: float | None,
+) -> ProjectedCost:
+    material = (
+        Decimal(str(grams)) * Decimal(str(cost_per_kg)) / 1000
+        if cost_per_kg is not None
+        else None
+    )
+    electricity = energy = total = machine = allowance = None
+    if expenses is not None:
+        hours = Decimal(str(seconds)) / 3600
+        purchase, maintenance, power, extra = _machine_rates(expenses)
+        machine_expense = hours * (purchase + maintenance + extra)
+        machine = _rounded(machine_expense)
+        electricity = _rounded(hours * power)
+        energy = float(hours * Decimal(str(expenses.power_watts)) / 1000)
+        if material is not None:
+            yield_fraction = 1 - Decimal(str(expenses.failure_rate_percent)) / 100
+            subtotal = material + machine_expense + hours * power
+            allowance = _rounded(subtotal / yield_fraction - subtotal)
+            total = _rounded(subtotal / yield_fraction)
+    return ProjectedCost(
+        currency=currency,
+        material=_rounded(material) if material is not None else None,
+        electricity=electricity,
+        energy_kwh=energy,
+        machine=machine,
+        failure_allowance=allowance,
+        total=total,
     )
 
 

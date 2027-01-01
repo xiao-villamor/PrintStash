@@ -1,0 +1,14 @@
+[Unit]
+Description=PrintStash optional local slicing socket
+
+[Socket]
+ListenStream=/run/printstash-orca/engine.sock
+DirectoryMode=0755
+SocketMode=0600
+SocketUser=10001
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,7 @@
+services:
+  api:
+    extends: &slicing
+      file: ./integrations/orca-engine/client.yml
+      service: client
+  worker:
+    extends: *slicing

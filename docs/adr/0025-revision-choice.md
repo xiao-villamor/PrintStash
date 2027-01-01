@@ -6,9 +6,40 @@ choice. A unique index prevents two live recommendations but cannot prevent
 the loss of the last one.
 
 The choice is scoped to a [Design Version](0026-design-versions.md). Each
-version with live G-code has exactly one recommended Revision. A version's
-first live G-code claims the marker, and promotion after a deletion never
-crosses into another version.
+version originally required exactly one recommendation whenever it had live
+G-code. That would make the first experimental web slice a default for future
+prints, even if the operator only wanted to compare settings. The alternative
+of keeping these files outside the Library would lose the Revision history.
+
+A [saved slice](../slicers.md#slice-in-printstash) therefore carries
+`manual_promotion_only`. An editor can recommend it explicitly. Upload,
+restore, deletion, audit repair and successful print outcomes must never
+promote it automatically. This property travels with the Artifact, independent
+of a temporary Job or the operator's private history. An ordinary Revision
+still takes an unclaimed marker. If every survivor requires manual promotion,
+the version may have no recommendation. A replacement always belongs to the
+same Design Version.
+
+A mounted Library can discover G-code between the write and the database
+commit. Treating a failed Save like a regular upload would let the next scan
+recommend an experiment. Before publishing, Save checks the editor's access
+again and [reserves the source key](../../backend/app/modules/library/source_tombstones.py)
+so scans cannot import it. The Revision and the change from pending to saved
+commit together. Scans still track the linked file, but cannot create a new
+Revision if it disappears and returns.
+
+Moving a Model to Trash and restoring it only changes discovery for live
+Artifacts that follow the Model. A separately deleted Revision stays in
+Trash. [Restoring an experimental Revision](../../backend/tests/integration/modules/slicing/test_revisions.py)
+reopens the original row and preserves its source key reservation. Otherwise
+a scan could register the same G-code as an ordinary first recommendation.
+
+After a failure, [ingestion](../../backend/app/modules/ingestion/ingestion.py)
+can undo only a creation whose reservation is still pending in a fresh
+transaction and whose receipt proves the exact bytes on the original mount.
+A lost commit acknowledgement, a replaced file or a changed mount can defeat
+that proof. In those cases the bytes stay in place and the source key stays
+out of automatic discovery.
 
 [Revision edits](../../backend/app/modules/library/commands.py) and
 [deletions](../../backend/app/modules/library/revisions.py) use the

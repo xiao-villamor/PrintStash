@@ -239,6 +239,7 @@ from tests.factories.similarity import (
     build_similarity_run,
     surface_cloud_blob,
 )
+from tests.factories.slice_requests import build_slice_request
 from tests.factories.storage import (
     build_blocked_backup_deletion,
     build_owned_storage_object,
@@ -337,6 +338,7 @@ __all__ = [
     "build_print_review",
     "build_stored_print_photo",
     "build_revision_project",
+    "build_slice_request",
     "build_stored_revision_project",
     "project_bytes",
     "jpeg_bytes",

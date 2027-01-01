@@ -320,8 +320,15 @@ local-first.
 - Multi-tenant/org routing only if there is real demand
 - Cloud printer/provider adapters only when they do not compromise local-first use
 
+## Web slicing
+
+[Prepare and Preview](slicers.md#slice-in-printstash) start with a single
+material on one STL plate and a separately installed engine. Further work
+includes desktop and browser execution, additional engines and preserving
+project features such as multiple plates, modifiers and material assignments.
+Printing remains a separate operator decision.
+
 ## Not Planned Right Now
 
-- A slicer
 - Hard dependency on Postgres, Redis, S3, or external queues
 - Replacing Moonraker/Bambu firmware as the source of truth for print execution

@@ -19,6 +19,12 @@ interface LayerRange {
   vertexCount: number;
 }
 
+export interface ToolpathBed {
+  x: number;
+  y: number;
+  frontLeft?: { x: number; y: number };
+}
+
 export interface ToolpathData {
   extrudePositions: Float32Array;
   /** Linear RGBA per vertex (opaque); the viewer reads its RGB. */
@@ -162,7 +168,7 @@ export function parseGcode(
   const OTHER = featureIndex("other");
   let feature = OTHER;
   let marked = false;
-  let declaredLayers: number | null = null;
+  const markers = new LayerMarkers();
   // The printed object's extent, without start-up lines such as a purge line
   // (slicers mark those "Custom"), which would push the object off-centre.
   const object = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
@@ -204,8 +210,8 @@ export function parseGcode(
 
   for (const rawLine of lines(text)) {
     if (rawLine.includes(";")) {
-      declaredLayers ??= declaredLayerCount(rawLine);
       const named = featureMarker(rawLine);
+      markers.read(rawLine, named, extrudeSegs.length / 3, layerVertStart, currentZ);
       if (named !== null) {
         feature = featureIndex(named);
         marked = true;
@@ -342,6 +348,7 @@ export function parseGcode(
 
   if (marked && object.minX !== Infinity) {
     ({ minX, maxX, minY, maxY } = object);
+    markers.includeStartup(layerRanges, extrudeSegs.length / 3);
   }
 
   // Center coordinates
@@ -409,7 +416,7 @@ export function parseGcode(
     layerRanges,
     cumulativeVertices: cumulative,
     totalLayers: layerRanges.length,
-    declaredLayers,
+    declaredLayers: markers.declared,
     bounds: {
       sizeX,
       sizeY,
@@ -423,12 +430,83 @@ export function parseGcode(
   };
 }
 
-const LAYER_COUNT =
-  /^\s*;\s*(?:LAYER_COUNT|total layer number|total layers count)\s*[:=]\s*(\d+)\s*$/i;
+const LAYER_MARKER =
+  /^\s*;\s*(?:(LAYER_COUNT|total layer number|total layers count)|(CHANGE_LAYER|LAYER_CHANGE)|Z_HEIGHT|Z)\b(.*)$/is;
 
-function declaredLayerCount(line: string): number | null {
-  const match = LAYER_COUNT.exec(line);
-  return match ? Number(match[1]) : null;
+class LayerMarkers {
+  declared: number | null = null;
+  private phase: "unknown" | "custom" | "model" | "disabled" = "unknown";
+  private count = 0;
+  private markerVertex = 0;
+  private markerHeight: number | null = null;
+
+  read(
+    line: string,
+    feature: ToolpathFeature | null,
+    vertex: number,
+    start: number,
+    z: number | null,
+  ) {
+    if (feature !== null) {
+      if (this.phase === "disabled") return;
+      if (this.count === 0)
+        this.phase =
+          vertex === 0 && /^\s*;\s*(?:TYPE|FEATURE)\s*:\s*Custom\s*$/i.test(line)
+            ? "custom"
+            : "disabled";
+      else if (this.count === 1 && vertex === this.markerVertex)
+        this.phase = feature === "other" ? "custom" : "model";
+      return;
+    }
+    const marker = LAYER_MARKER.exec(line);
+    if (!marker) return;
+    const [, declaration, change, value] = marker;
+    if (declaration) {
+      const count = /^\s*[:=]\s*(\d+)\s*$/.exec(value);
+      if (count) this.declared ??= Number(count[1]);
+      if (!count || this.declared !== Number(count[1])) this.phase = "disabled";
+      return;
+    }
+    if (this.phase === "disabled") return;
+    if (change) {
+      const valid =
+        this.count === 0
+          ? this.declared !== null && this.phase === "custom" && vertex > 0
+          : this.matches(vertex, start, z);
+      if (!valid || value.trim()) this.phase = "disabled";
+      this.count++;
+      this.markerVertex = vertex;
+      this.markerHeight = null;
+    } else if (this.count > 0) {
+      const height = /^\s*:\s*(-?(?:\d+\.?\d*|\.\d+))\s*$/.exec(value);
+      if (!height || this.markerHeight !== null) this.phase = "disabled";
+      else this.markerHeight = Number(height[1]);
+    }
+  }
+
+  private matches(vertex: number, start: number, z: number | null) {
+    return (
+      this.phase === "model" &&
+      vertex > this.markerVertex &&
+      (start === this.markerVertex || (this.count === 1 && start < this.markerVertex)) &&
+      (this.markerHeight === null || (z !== null && Math.abs(z - this.markerHeight) <= 0.001))
+    );
+  }
+
+  includeStartup(ranges: LayerRange[], vertices: number) {
+    const last = ranges.at(-1);
+    if (
+      this.count !== this.declared ||
+      this.count >= ranges.length ||
+      !last ||
+      !this.matches(vertices, last.vertexStart, last.z)
+    )
+      return;
+    ranges.copyWithin(0, ranges.length - this.count);
+    ranges.length = this.count;
+    ranges[0].vertexCount += ranges[0].vertexStart;
+    ranges[0].vertexStart = 0;
+  }
 }
 
 /**
@@ -438,12 +516,13 @@ function declaredLayerCount(line: string): number | null {
  * The print sits nearer whichever centre its machine uses. A purge line just
  * off the bed edge (negative X on many printers) must not decide it.
  */
-export function bedCentre(bounds: ToolpathData["bounds"], bed: { x: number; y: number }) {
+export function bedCentre(bounds: ToolpathData["bounds"], bed: ToolpathBed) {
   const centreOrigin =
+    !bed.frontLeft &&
     Math.hypot(bounds.centerX, bounds.centerY) <
-    Math.hypot(bounds.centerX - bed.x / 2, bounds.centerY - bed.y / 2);
-  const bedX = centreOrigin ? 0 : bed.x / 2;
-  const bedY = centreOrigin ? 0 : bed.y / 2;
+      Math.hypot(bounds.centerX - bed.x / 2, bounds.centerY - bed.y / 2);
+  const bedX = centreOrigin ? 0 : (bed.frontLeft?.x ?? 0) + bed.x / 2;
+  const bedY = centreOrigin ? 0 : (bed.frontLeft?.y ?? 0) + bed.y / 2;
   // Scene x is machine X; scene z is machine -Y; both relative to the toolpath centre.
   return { x: bedX - bounds.centerX, z: bounds.centerY - bedY };
 }

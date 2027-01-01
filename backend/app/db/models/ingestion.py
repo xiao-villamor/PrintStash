@@ -160,11 +160,12 @@ class StagingLease(SQLModel, table=True):
     __tablename__ = "staging_leases"
     __table_args__ = (
         CheckConstraint(
-            "(job_id IS NOT NULL AND inbox_item_id IS NULL AND model_source_cover_id IS NULL AND capture_upload_slot_id IS NULL) OR "
-            "(job_id IS NULL AND inbox_item_id IS NOT NULL AND model_source_cover_id IS NULL AND capture_upload_slot_id IS NULL) OR "
-            "(job_id IS NULL AND inbox_item_id IS NULL AND model_source_cover_id IS NOT NULL AND capture_upload_slot_id IS NULL) OR "
-            "(job_id IS NULL AND inbox_item_id IS NULL AND model_source_cover_id IS NULL AND capture_upload_slot_id IS NOT NULL)",
-            name="ck_staging_leases_exactly_one_owner",
+            "CASE WHEN job_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN inbox_item_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN model_source_cover_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN capture_upload_slot_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN slice_filename IS NULL THEN 0 ELSE 1 END = 1",
+            name="single_owner",
         ),
     )
 
@@ -174,6 +175,7 @@ class StagingLease(SQLModel, table=True):
         default=None, foreign_key="users.id", index=True
     )
     job_id: Optional[str] = Field(default=None, foreign_key="jobs.id", index=True)
+    slice_filename: str | None = Field(default=None, max_length=255)
     inbox_item_id: Optional[int] = Field(
         default=None,
         sa_column=Column(

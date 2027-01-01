@@ -111,6 +111,7 @@ from app.db.models import (
     SimilarityCandidateObservation,
     SimilarityReviewDecision,
     SimilarityRun,
+    SliceRequest,
     SourceArchive,
     StagingLease,
     StorageConnection,
@@ -396,6 +397,10 @@ class MakePrintPhoto(Protocol):
 
 class MakeRevisionProject(Protocol):
     def __call__(self, revision: File, **overrides: Any) -> RevisionProject: ...
+
+
+class MakeSliceRequest(Protocol):
+    def __call__(self, owner: User, source: File, **overrides: Any) -> SliceRequest: ...
 
 
 class MakeFailureDetector(Protocol):
@@ -719,6 +724,7 @@ __all__ = [
     "MakePrintJob",
     "MakePrintPhoto",
     "MakeRevisionProject",
+    "MakeSliceRequest",
     "MakePrintReview",
     "MakeFailureAlert",
     "MakeFailureDetector",

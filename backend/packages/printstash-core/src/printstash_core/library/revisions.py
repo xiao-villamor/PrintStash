@@ -27,6 +27,7 @@ class RevisionSnapshot:
     file_type: str
     is_recommended: bool
     design_version_id: int
+    manual_promotion_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,8 @@ class RevisionState:
                 continue
             if file.is_recommended:
                 return None
+            if file.manual_promotion_only:
+                continue
             if newest is None or file.version > newest.version:
                 newest = file
         return newest.id if newest is not None else None
@@ -101,8 +104,8 @@ def delete_revision(
 ) -> RevisionDeletion:
     """Soft-delete one Revision and promote the newest surviving G-code if needed.
 
-    The successor comes from the deleted Revision's own Design Version: each
-    version keeps exactly one recommended Revision while it has live G-code.
+    The successor comes from the deleted Revision's own Design Version.
+    Experimental G-code waits for an explicit choice.
     """
     with uow:
         deletion = uow.load(model_id).deletion(file_id)

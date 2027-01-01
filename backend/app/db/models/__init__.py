@@ -408,6 +408,7 @@ from .similarity import SimilarityRun as SimilarityRun
 from .similarity import SimilarityRunPair as SimilarityRunPair
 from .slicer_print_requests import SlicerPrintRequest as SlicerPrintRequest
 from .slicer_print_requests import SlicerPrintState as SlicerPrintState
+from .slicing import SliceRequest as SliceRequest
 from .sources import (
     ArchiveIndexSkip as ArchiveIndexSkip,
 )
@@ -624,6 +625,7 @@ from .types import (
     RoutingStrategy as RoutingStrategy,
 )
 from .types import ScheduleHoldReason as ScheduleHoldReason
+from .types import SliceStage as SliceStage
 from .types import StartMode as StartMode
 from .types import (
     StorageConnectionPurpose as StorageConnectionPurpose,

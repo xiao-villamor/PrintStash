@@ -48,6 +48,7 @@ BACKEND_SUITES = {
     "e2e-b": "tests/e2e/test_[in-z]*.py tests/e2e/scripts",
     "integration-domains-b": (
         "tests/integration/modules/notifications tests/integration/modules/printing"
+        " tests/integration/modules/slicing"
         " tests/integration/modules/sources tests/integration/modules/storage"
         " tests/integration/modules/telegram"
         " tests/integration/modules/work"
@@ -148,6 +149,7 @@ RULES: tuple[tuple[str, frozenset[str]], ...] = (
         REPOSITORY
         | {"backend:unit", "backend:contract", "backend:e2e-b", "frontend-tests"},
     ),
+    ("integrations/orca-engine/*", REPOSITORY | {"backend:contract"}),
     ("scripts/install-rustic.sh", BACKEND | {"browser-smoke"}),
     (".agents/*", REPOSITORY),
     (".claude/*", REPOSITORY),

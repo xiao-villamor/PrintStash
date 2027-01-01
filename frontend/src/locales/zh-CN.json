@@ -9798,5 +9798,25 @@
   "printerJobs.sentCount": {
     "other": "{count} 个文件已发送"
   },
-  "shipments.draftShortage": "可以保存此草稿，但库存不足，无法预留这些零件。"
+  "shipments.draftShortage": "可以保存此草稿，但库存不足，无法预留这些零件。",
+  "slicing.action": "切片",
+  "slicing_unavailable": "请检查服务器是否已安装并配置切片引擎。",
+  "slicing_profile_changed": "预设已更改。请先重新加载配置，再进行切片。",
+  "slicing_incompatible": "请检查盘、喷嘴和耗材是否与所选打印机配置兼容。",
+  "slicing_invalid_source": "请选择以毫米为单位的有效 STL 文件，每个文件不超过 50 MiB。",
+  "slicing_unsupported_color": "此 STL 包含单材料切片无法保留的颜色或面属性。请导出不含这些数据的 STL 文件后再继续。",
+  "slicing_invalid_plate": "请检查对象位置、打印范围和间距。",
+  "slicing_needs_support": "请调整悬垂部分的方向或启用支撑。",
+  "slicing_spool_changed": "装入的料盘已更换。请重新选择料盘。",
+  "slicing_stale": "源文件或配置已更改。请重新打开原始 STL 并检查设置。",
+  "slicing_expired": "此切片已过期。请重新切片该盘。",
+  "slicing_failed": "该盘切片失败。请检查网格和配置后重试。",
+  "slicing_busy": "正在运行的切片任务过多。请等待其中一个任务完成后重试。",
+  "slicing_timeout": "切片超时。请减少对象数量或简化网格。",
+  "slicing_not_found": "此切片已不可用。请从切片历史中选择其他结果。",
+  "slicing_cancelled": "已取消切片。",
+  "slicing_mixed_sources": "请将混合盘导出为 G-code，或移除额外的 STL 文件。",
+  "storage_capacity_exceeded": "存储空间不足。请释放空间后重试。",
+  "slicing.job": "切片当前盘",
+  "slicing.cleanup": "清理过期切片"
 }

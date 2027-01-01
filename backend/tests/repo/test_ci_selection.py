@@ -368,6 +368,12 @@ class TestReaders:
 
 
 class TestSelection:
+    def test_checks_the_optional_runner_with_the_backend_contract(self) -> None:
+        assert selection.select(["integrations/orca-engine/printstash-orca"]) == {
+            "backend:repository",
+            "backend:contract",
+        }
+
     def test_a_backend_change_runs_every_backend_suite(self) -> None:
         assert _left_out("backend/app/modules/library/models.py") == {
             "frontend",

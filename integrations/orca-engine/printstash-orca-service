@@ -1,0 +1,12 @@
+#!/usr/bin/python3 -I
+"""Serve one accepted local PrintStash connection."""
+
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from orca_engine.service import main
+
+sys.exit(main())

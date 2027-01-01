@@ -1,0 +1,18 @@
+services:
+  client:
+    environment:
+      VAULT_SLICING_RUNNER: /opt/printstash-orca/printstash-orca-client
+      VAULT_SLICING_CONFIG: /opt/printstash-orca/socket.json
+    volumes:
+      - type: bind
+        source: .
+        target: /opt/printstash-orca
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /run/printstash-orca
+        target: /run/printstash-orca
+        read_only: true
+        bind:
+          create_host_path: false

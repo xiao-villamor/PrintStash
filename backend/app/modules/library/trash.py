@@ -829,8 +829,9 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
         source_tombstones.clear_model_tombstones(session, [resource])
     elif isinstance(resource, File):
         if resource.file_type == FileType.GCODE:
-            resource.is_recommended = not revision_choices.has_recommendation(
-                session, resource
+            resource.is_recommended = (
+                not resource.manual_promotion_only
+                and not revision_choices.has_recommendation(session, resource)
             )
         source_tombstones.clear_file_tombstone(session, resource)
     _stage_restore(session, resource)

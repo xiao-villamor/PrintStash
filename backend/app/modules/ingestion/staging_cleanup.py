@@ -22,6 +22,7 @@ from app.db.models import (
     StagingLease,
     User,
 )
+from app.db.transactions import begin_write
 from app.modules.storage.storage_backend.contracts import (
     StorageBackend,
 )
@@ -31,7 +32,7 @@ from app.modules.work.staging_receipts import (
     releasable,
 )
 
-from .staging_leases import quarantine_owned_file
+from .staging_leases import active_slice_sources, quarantine_owned_file
 
 if TYPE_CHECKING:
     from app.modules.storage.storage_inventory import StorageInventory
@@ -133,7 +134,6 @@ def discard(job_id: str, *, actor: User) -> None:
 
     from app.core.errors import ErrorKind, OperationError
     from app.db.session import get_session_factory
-    from app.db.transactions import begin_write
     from app.modules.work.jobs import status_of
     from app.modules.work.service import visible_to
 
@@ -200,6 +200,24 @@ def prune_expired(
             )
         )
     )
+    if any(lease.slice_filename is not None for lease in rows):
+        begin_write(session, immediate=True)
+        expired_sources = set(
+            session.exec(
+                select(StagingLease.id)
+                .where(
+                    col(StagingLease.slice_filename).is_not(None),
+                    StagingLease.expires_at <= timestamp,
+                )
+                .with_for_update(skip_locked=True)
+            )
+        )
+        expired_sources.difference_update(active_slice_sources(session))
+        rows = [
+            lease
+            for lease in rows
+            if lease.slice_filename is None or lease.id in expired_sources
+        ]
     removed = unlinked = 0
     cover_leases: list[StagingLease] = []
     for lease in rows:

@@ -6,7 +6,11 @@ import pytest
 
 from app.core.time import utcnow
 from app.db.models import PrintJobState
-from app.modules.printing.production_costing import finish_job_cost, piece_costs
+from app.modules.printing.production_costing import (
+    finish_job_cost,
+    piece_costs,
+    projected_cost,
+)
 from app.schemas.production_costing import (
     CostedMaterial,
     CostedPrinter,
@@ -15,6 +19,45 @@ from app.schemas.production_costing import (
     ProductionEstimate,
 )
 from tests.factories import print_job_config
+
+
+class TestProjectedCost:
+    @pytest.mark.parametrize(
+        ("rate", "expected"),
+        [(20.0, (2.0, 5.1, 1.02)), (0.0, (0.0, 2.6, 0.52)), (None, (None, None, None))],
+        ids=["priced", "free", "unknown"],
+    )
+    def test_prices_only_configured_rates(self, rate, expected):
+        expenses = PrinterExpenses(
+            acquisition_cost=500,
+            lifetime_hours=1000,
+            lifetime_maintenance=0,
+            power_watts=200,
+            electricity_per_kwh=0.2,
+            extra_per_hour=0.5,
+            failure_rate_percent=20,
+        )
+
+        cost = projected_cost(
+            currency="EUR", expenses=expenses, seconds=7200, grams=100, cost_per_kg=rate
+        )
+
+        assert (cost.material, cost.total, cost.failure_allowance) == expected
+        assert cost.machine == 2.0
+        assert cost.electricity == 0.08
+        assert cost.energy_kwh == 0.4
+
+    def test_material_only_is_a_partial_estimate(self):
+        cost = projected_cost(
+            currency="USD", expenses=None, seconds=60, grams=50, cost_per_kg=12
+        )
+
+        assert cost.material == 0.6
+        assert cost.electricity is None
+        assert cost.machine is None
+        assert cost.failure_allowance is None
+        assert cost.energy_kwh is None
+        assert cost.total is None
 
 
 class TestPieceCosts:

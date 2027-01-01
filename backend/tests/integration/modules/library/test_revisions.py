@@ -307,6 +307,32 @@ class TestRevisionConcurrency:
 
 
 class TestRemoveRevision:
+    def test_keeps_an_experimental_survivor_unselected(
+        self, db_session, make_user, make_model, make_file
+    ):
+        actor = make_user(superuser=True)
+        model = make_model()
+        current = make_file(model, recommended=True)
+        experiment = make_file(model, manual_promotion_only=True)
+
+        remove_revision(db_session, actor, model.id, current.id)
+
+        db_session.refresh(experiment)
+        assert not experiment.is_recommended
+
+    def test_restoring_an_experimental_revision_requires_a_new_choice(
+        self, db_session, make_model, make_file
+    ):
+        from app.modules.library.trash import restore_resource
+
+        experiment = make_file(make_model(), manual_promotion_only=True, trashed=True)
+
+        restore_resource(db_session, experiment)
+
+        db_session.refresh(experiment)
+        assert experiment.deleted_at is None
+        assert not experiment.is_recommended
+
     def test_promotes_the_newest_surviving_revision(
         self, db_session, make_user, make_model, make_file
     ):

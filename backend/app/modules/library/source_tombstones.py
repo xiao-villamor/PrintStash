@@ -1,8 +1,9 @@
-"""Which linked sources discovery must leave out because the user trashed them."""
+"""Which linked sources discovery must leave out of the catalog."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
 from typing import Iterable
@@ -12,9 +13,64 @@ from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
 from app.db.models import ExternalLibrary, ExternalLibraryTombstone, File, Model
+from app.db.scopes import live
 from app.modules.administration.audit import insert_audited_rows
 
 _BATCH = 500
+_MANUAL_REVISION = "manual_revision"
+_MODEL_TRASHED = "model_trashed"
+
+
+@dataclass(frozen=True)
+class PendingWriteback:
+    """Keep a generated file out of automatic discovery, even if it leaves and returns."""
+
+    library_id: int
+    source_key: str
+    sha256: str
+
+    def _row(self, session: Session) -> ExternalLibraryTombstone | None:
+        return session.exec(
+            select(ExternalLibraryTombstone)
+            .where(
+                ExternalLibraryTombstone.library_id == self.library_id,
+                ExternalLibraryTombstone.source_key == self.source_key,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).one_or_none()
+
+    def _owns(self, row: ExternalLibraryTombstone) -> bool:
+        return (
+            row.reason == "pending_writeback"
+            and row.cleared_at is None
+            and row.sha256 == self.sha256
+        )
+
+    def reserve(self, session: Session) -> None:
+        row = self._row(session)
+        if row is None:
+            session.add(
+                ExternalLibraryTombstone(
+                    library_id=self.library_id,
+                    source_key=self.source_key,
+                    sha256=self.sha256,
+                    reason="pending_writeback",
+                )
+            )
+        elif not self._owns(row):
+            raise FileExistsError(self.source_key)
+
+    def pending(self, session: Session) -> bool:
+        row = self._row(session)
+        return row is not None and self._owns(row)
+
+    def adopt(self, session: Session, file: File) -> None:
+        row = self._row(session)
+        if row is None or not self._owns(row):
+            raise RuntimeError("writeback_claim_changed")
+        file.source_key = self.source_key
+        row.reason = _MANUAL_REVISION
 
 
 def _missing_source_key(file_row: File, library: ExternalLibrary | None) -> str | None:
@@ -106,6 +162,10 @@ def _write_tombstones(
         )
 
 
+def _discovery_follows_model():
+    return and_(live(File), col(File.manual_promotion_only).is_(False))
+
+
 def record_model_tombstones(session: Session, models: Iterable[Model]) -> None:
     ids = [model.id for model in models if model.id is not None]
     for batch in batched(ids, _BATCH, strict=False):
@@ -114,12 +174,13 @@ def record_model_tombstones(session: Session, models: Iterable[Model]) -> None:
             select(File).where(
                 col(File.model_id).in_(batch),
                 col(File.external_library_id).is_not(None),
+                _discovery_follows_model(),
             )
         ).all()
         record_source_tombstones(
             session,
             sorted(files, key=lambda row: (position[row.model_id], row.version)),
-            "model_trashed",
+            _MODEL_TRASHED,
         )
 
 
@@ -134,7 +195,11 @@ def clear_model_tombstones(session: Session, models: Iterable[Model]) -> None:
                 col(File.source_key) == ExternalLibraryTombstone.source_key,
             ),
         )
-        .where(col(File.model_id).in_([model.id for model in models]))
+        .where(
+            col(File.model_id).in_([model.id for model in models]),
+            _discovery_follows_model(),
+            ExternalLibraryTombstone.reason == _MODEL_TRASHED,
+        )
     ):
         if tombstone.cleared_at is None:
             tombstone.cleared_at = now
@@ -152,5 +217,8 @@ def clear_file_tombstone(session: Session, file_row: File) -> None:
         )
     ).first()
     if tombstone is not None:
-        tombstone.cleared_at = utcnow()
+        if file_row.manual_promotion_only:
+            tombstone.reason = _MANUAL_REVISION
+        else:
+            tombstone.cleared_at = utcnow()
         session.add(tombstone)

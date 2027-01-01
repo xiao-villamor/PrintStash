@@ -544,6 +544,9 @@ class Settings(BaseSettings):
     toolpath_timeout_seconds: int = Field(default=30, ge=1)
     toolpath_memory_max_mb: int = Field(default=512, ge=64)
 
+    slicing_runner: str = ""
+    slicing_config: str = ""
+
     mesh_step_timeout_seconds: int = Field(default=90, gt=0)
 
     # Every mesh derivative (geometry, thumbnail, fingerprint) runs in a

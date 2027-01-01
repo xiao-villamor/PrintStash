@@ -9923,5 +9923,25 @@
     "one": "{count} fichier envoyé",
     "other": "{count} fichiers envoyés"
   },
-  "shipments.draftShortage": "Vous pouvez enregistrer ce brouillon, mais le stock est insuffisant pour réserver les pièces."
+  "shipments.draftShortage": "Vous pouvez enregistrer ce brouillon, mais le stock est insuffisant pour réserver les pièces.",
+  "slicing.action": "Découper",
+  "slicing_unavailable": "Vérifiez que le moteur de découpe est installé et configuré sur le serveur.",
+  "slicing_profile_changed": "Le préréglage a changé. Rechargez les profils avant la découpe.",
+  "slicing_incompatible": "Vérifiez la compatibilité du plateau, de la buse et du matériau avec le profil de l’imprimante.",
+  "slicing_invalid_source": "Choisissez un STL valide en millimètres de 50 Mio maximum par fichier.",
+  "slicing_unsupported_color": "Ce STL contient des couleurs ou des attributs de faces que le tranchage avec un seul matériau ne peut pas conserver. Exportez un STL sans ces données pour continuer.",
+  "slicing_invalid_plate": "Vérifiez les positions, le volume d’impression et les espacements.",
+  "slicing_needs_support": "Réorientez les surplombs ou activez les supports.",
+  "slicing_spool_changed": "La bobine chargée a changé. Sélectionnez à nouveau la bobine.",
+  "slicing_stale": "La source ou la configuration a changé. Rouvrez le STL d’origine et vérifiez les réglages.",
+  "slicing_expired": "Cette découpe a expiré. Découpez de nouveau le plateau.",
+  "slicing_failed": "Impossible de découper le plateau. Vérifiez le maillage et le profil, puis réessayez.",
+  "slicing_busy": "Trop de découpes en cours. Attendez la fin de l’une d’elles et réessayez.",
+  "slicing_timeout": "La découpe a dépassé le délai. Essayez avec moins d’objets ou un maillage plus simple.",
+  "slicing_not_found": "Cette découpe est indisponible. Choisissez-en une autre dans l’historique.",
+  "slicing_cancelled": "La découpe a été annulée.",
+  "slicing_mixed_sources": "Exportez le plateau mixte en G-code ou retirez les STL supplémentaires.",
+  "storage_capacity_exceeded": "Stockage insuffisant. Libérez de l’espace et réessayez.",
+  "slicing.job": "Découper le plateau",
+  "slicing.cleanup": "Nettoyage des découpes expirées"
 }

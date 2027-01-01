@@ -1,11 +1,14 @@
 """Pending restore evidence cannot authorize an unknown storage destination."""
 
 import errno
+import hashlib
+import io
 import json
 import os
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -14,13 +17,19 @@ from sqlalchemy import event
 from sqlmodel import Session, col, delete, select
 
 from app.bootstrap import work
+from app.core.time import utcnow
 from app.db.migrate import OrphanSchemaError, schema_is_current
 from app.db.models import (
+    ACTIVE_JOB_STATES,
     AuditLog,
+    Job,
+    JobKind,
+    JobState,
     LibraryRevision,
     Model,
     PrintPhoto,
     RestoreMarker,
+    StagingLease,
 )
 from app.modules.administration import audit
 from app.modules.analytics.telemetry_archive import ARTIFACT
@@ -32,7 +41,9 @@ from app.modules.backups.backup import (
     restore_journal,
     snapshot,
 )
+from app.modules.ingestion import staging_leases
 from app.modules.library.model_views.browse import revision
+from app.modules.slicing import staging
 from app.modules.storage.storage_backend.contracts import UnavailableStorageBackend
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import bind_backend, get_backend
@@ -44,12 +55,18 @@ from app.runtime.maintenance import (
 from tests.factories import (
     build_document,
     build_file,
+    build_job,
     build_model,
     build_multipart_model,
     build_print_job,
+    build_slice_request,
     build_stored_print_photo,
+    build_user,
     publish_source_cover,
 )
+from tests.factories.meshes import box_stl
+from tests.factories.slice_requests import mixed_plate
+from tests.factories.slicing import slice_plan
 from tests.integration._backup_harness import (
     BackupEnv,
     backup_admin_headers,
@@ -58,6 +75,89 @@ from tests.integration._backup_harness import (
     seed_model_with_blob,
 )
 from tests.integration._restore_interruption import Past, a_vault_with_a_past
+
+
+def _stage_job_file(session, actor, path, kind, state):
+    job = build_job(session, owner=actor, kind=kind, state=state)
+    path.write_bytes(b"staged file")
+    staging_leases.create_job_lease(
+        session,
+        job_id=job.id,
+        owner_user_id=actor.id,
+        path=path,
+        size_bytes=path.stat().st_size,
+        sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+    )
+    session.commit()
+
+
+class TestStagedSlices:
+    def test_restores_around_idle_slice_files(self, backup_env):
+        seed_model_with_blob(backup_env, name="Before", content=b"original")
+        archive = creation.create_backup()
+        seed_model_with_blob(backup_env, name="Later", content=b"later")
+        preview = backup_env.root / "preview.gcode"
+        with backup_env.new_session() as session:
+            actor = build_user(session)
+            _stage_job_file(
+                session, actor, preview, JobKind.SLICING_SLICE, JobState.COMPLETED
+            )
+            extra = staging.stage(actor, "body.stl", io.BytesIO(box_stl(5, 6, 8)))
+            source = staging.resolve(actor, extra)
+
+        restore.restore_backup(archive.id)
+
+        assert read_model_names(backup_env) == ["Before"]
+        assert preview.read_bytes() == b"staged file"
+        assert source.read_bytes() == box_stl(5, 6, 8)
+
+    @pytest.mark.parametrize("state", ACTIVE_JOB_STATES, ids=lambda state: state.value)
+    def test_refuses_to_replace_a_claimed_extra(self, backup_env, state):
+        archive = creation.create_backup()
+        with backup_env.new_session() as session:
+            actor = build_user(session)
+            source = build_file(
+                session, build_model(session), filename="plate.stl", size_bytes=684
+            )
+            extra = staging.stage(actor, "part.stl", io.BytesIO(box_stl(5, 6, 8)))
+            path = staging.resolve(actor, extra)
+            plan = slice_plan(
+                source.model_id, source.design_version_id, source.id, source.sha256
+            )
+            request = build_slice_request(
+                session,
+                actor,
+                source,
+                plan_json=mixed_plate(plan, extra).model_dump_json(),
+            )
+            session.get_one(Job, request.job_id).state = state
+            session.get_one(StagingLease, extra.token).expires_at = (
+                utcnow() - timedelta(hours=1)
+            )
+            session.commit()
+
+        with pytest.raises(RestoreConflictError, match="1 staging lease"):
+            restore.restore_backup(archive.id)
+
+        assert path.read_bytes() == box_stl(5, 6, 8)
+
+    def test_retains_upload_protection_alongside_idle_previews(self, backup_env):
+        archive = creation.create_backup()
+        preview = backup_env.root / "preview.gcode"
+        upload = backup_env.root / "upload.stl"
+        with backup_env.new_session() as session:
+            actor = build_user(session)
+            _stage_job_file(
+                session, actor, preview, JobKind.SLICING_SLICE, JobState.COMPLETED
+            )
+            _stage_job_file(
+                session, actor, upload, JobKind.INGESTION_UPLOAD, JobState.QUEUED
+            )
+
+        with pytest.raises(RestoreConflictError, match="1 staging lease"):
+            restore.restore_backup(archive.id)
+
+        assert upload.read_bytes() == b"staged file"
 
 
 class TestRecoveryDestination:

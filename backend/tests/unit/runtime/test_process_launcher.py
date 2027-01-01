@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.modules.backups.rustic import launcher
+from app.runtime import process_launcher as launcher
 
 PARENT = 4321
 

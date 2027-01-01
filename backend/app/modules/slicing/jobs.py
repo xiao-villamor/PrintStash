@@ -1,0 +1,285 @@
+import json
+from datetime import datetime
+from pathlib import Path
+
+from sqlmodel import Session, col, select
+
+from app.core.cancellation import OperationCancelled
+from app.core.errors import ErrorKind, OperationError
+from app.core.time import ensure_utc, utcnow
+from app.db.models import (
+    JobKind,
+    JobState,
+    LaneName,
+    SliceRequest,
+    SliceStage,
+    StagingLease,
+)
+from app.db.session import get_session_factory
+from app.db.transactions import begin_write
+from app.modules.ingestion import staging_cleanup, staging_leases
+from app.modules.storage import artifact_content
+from app.modules.storage.capacity import CapacityManager
+from app.modules.work.contracts import (
+    JobContext,
+    JobDefinition,
+    JobOutcome,
+    RetryPolicy,
+    Step,
+    WorkItem,
+)
+from app.modules.work.jobs import jobs
+from app.schemas.slicing import (
+    MAX_GCODE_BYTES,
+    MAX_SETTINGS_BYTES,
+    SliceOutcome,
+    SlicePlan,
+)
+
+from . import access, provider, repository, staging
+
+_ERRORS = {
+    "slicing_busy",
+    "slicing_cancelled",
+    "slicing_expired",
+    "slicing_failed",
+    "slicing_incompatible",
+    "slicing_invalid_plate",
+    "slicing_invalid_source",
+    "slicing_needs_support",
+    "slicing_profile_changed",
+    "slicing_spool_changed",
+    "slicing_stale",
+    "slicing_timeout",
+    "slicing_unavailable",
+    "slicing_unsupported_color",
+    "storage_capacity_exceeded",
+    "storage_capacity_unavailable",
+    "storage_insufficient_space",
+}
+
+
+class _Unavailable(RuntimeError):
+    pass
+
+
+def _lock(session: Session, ctx: JobContext) -> SliceRequest:
+    job = jobs.lock_execution(
+        session,
+        ctx.job_id,
+        epoch=ctx.execution_epoch,
+        attempt=ctx.attempt,
+        states=(JobState.RUNNING,),
+    )
+    if job is None:
+        raise OperationCancelled()
+    row = repository.request(session, ctx.subject_key, lock=True)
+    if row is None or row.job_id != job.id or row.owner_user_id != job.owner_user_id:
+        raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
+    return row
+
+
+def _prepare(
+    ctx: JobContext,
+) -> tuple[SlicePlan, artifact_content.ArtifactHandle, dict[str, Path]] | None:
+    with get_session_factory().scoped_session() as session:
+        row = _lock(session, ctx)
+        if row.stage not in repository.ACTIVE:
+            return None
+        plan = repository.plan_of(row)
+        user = access.account(session, row.owner_user_id, row.owner_auth_version)
+        source = access.authorize(session, user, plan)
+        extras = staging.retain_sources(
+            session, user, plan.extras, active_job_id=ctx.job_id
+        )
+        session.expunge(source)
+        row.stage = SliceStage.PREPARING
+        session.commit()
+    ctx.update(label=SliceStage.PREPARING.value, progress=5)
+    return plan, artifact_content.resolve(source), extras
+
+
+def _progress(ctx: JobContext, stage: SliceStage) -> None:
+    progress = {SliceStage.SLICING: 25, SliceStage.CHECKING: 90}[stage]
+    with get_session_factory().scoped_session() as session:
+        row = _lock(session, ctx)
+        if row.stage not in repository.ACTIVE:
+            raise OperationCancelled()
+        row.stage = stage
+        session.commit()
+    ctx.update(label=stage.value, progress=progress)
+
+
+def _complete(
+    ctx: JobContext, plan: SlicePlan, outcome: SliceOutcome, item: staging.Incoming
+) -> None:
+    snapshot = json.dumps(
+        outcome.effective_settings, separators=(",", ":"), allow_nan=False
+    )
+    result = outcome.result.model_dump_json()
+    with get_session_factory().scoped_session() as session:
+        row = _lock(session, ctx)
+        if row.stage not in repository.ACTIVE:
+            return
+        if repository.plan_of(row) != plan:
+            raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
+        user = access.account(session, row.owner_user_id, row.owner_auth_version)
+        access.authorize(session, user, plan)
+        CapacityManager.serialize_admission(session)
+        lease = staging_leases.create_job_lease(
+            session,
+            job_id=ctx.job_id,
+            owner_user_id=row.owner_user_id,
+            path=item.path,
+            size_bytes=item.receipt.st_size,
+            sha256=item.sha256,
+        )
+        if (lease.device, lease.inode, lease.ctime_ns) != (
+            item.receipt.st_dev,
+            item.receipt.st_ino,
+            item.receipt.st_ctime_ns,
+        ):
+            raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
+        staging.retain_sources(
+            session, user, plan.extras, lease.expires_at, active_job_id=ctx.job_id
+        )
+        row.result_json = result
+        row.effective_settings_json = snapshot
+        row.expires_at = lease.expires_at
+        row.stage = SliceStage.COMPLETED
+        session.flush()
+        item.retained = True
+        session.commit()
+
+
+def _run(ctx: JobContext) -> None:
+    from . import workspace
+
+    inputs = _prepare(ctx)
+    if inputs is None:
+        return
+    plan, handle, extras = inputs
+    with workspace.prepare(
+        handle,
+        output_bytes=MAX_GCODE_BYTES + MAX_SETTINGS_BYTES,
+        preview_bytes=MAX_GCODE_BYTES,
+    ) as prepared:
+        outcome = provider.slice_plate(
+            plan,
+            prepared.source,
+            extras,
+            prepared.directory,
+            cancelled=ctx.cancelled,
+            progress=lambda stage: _progress(ctx, stage),
+        )
+        if ctx.cancelled():
+            raise OperationCancelled()
+        with staging.gcode(
+            prepared.directory / "plate.gcode", outcome.result.sha256
+        ) as item:
+            _complete(ctx, plan, outcome, item)
+
+
+def _slice(ctx: JobContext) -> None:
+    try:
+        _run(ctx)
+    except OperationError as exc:
+        if ctx.cancelled():
+            raise OperationCancelled() from exc
+        if exc.code == "slicing_unavailable":
+            raise _Unavailable(exc.code) from exc
+        if exc.code == "slicing_cancelled":
+            ctx.finish(JobOutcome.CANCELLED, error=exc.code, retryable=False)
+            return
+        error = exc.code if exc.code in _ERRORS else "slicing_stale"
+        ctx.finish(JobOutcome.FAILED, error=error, retryable=False)
+    except staging_leases.StagingCapacityExceeded:
+        ctx.finish(JobOutcome.FAILED, error="slicing_busy", retryable=False)
+    except artifact_content.ArtifactContentError:
+        ctx.finish(JobOutcome.FAILED, error="slicing_invalid_source", retryable=False)
+    except OSError, staging_leases.StagingLeaseError:
+        ctx.finish(JobOutcome.FAILED, error="slicing_failed", retryable=False)
+
+
+def _cancel(session: Session, subject: str) -> None:
+    row = repository.request(session, subject, lock=True)
+    if row is None:
+        return
+    if row.stage not in repository.ACTIVE:
+        raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
+    row.stage = SliceStage.CANCELLED
+
+
+def _failed(session: Session, subject: str, error: str) -> None:
+    row = repository.request(session, subject, lock=True)
+    if row is None or row.stage not in repository.ACTIVE:
+        return
+    if error in {"slicing_cancelled", "cancelled_by_user"}:
+        row.stage = SliceStage.CANCELLED
+        return
+    row.stage = SliceStage.FAILED
+    row.error = error if error in _ERRORS else "slicing_failed"
+
+
+class ExpirySource:
+    def pending(self, session: Session, *, now: datetime, limit: int) -> list[WorkItem]:
+        due = self.next_due(session, now=now)
+        if limit > 0 and due is not None and due <= ensure_utc(now):
+            return [WorkItem(subject_key="expired")]
+        return []
+
+    def next_due(self, session: Session, *, now: datetime) -> datetime | None:
+        first = session.exec(
+            select(SliceRequest.expires_at)
+            .where(col(SliceRequest.expires_at).is_not(None))
+            .order_by(col(SliceRequest.expires_at))
+            .limit(1)
+        ).first()
+        return ensure_utc(first) if first is not None else None
+
+
+def _expire(ctx: JobContext) -> None:
+    with get_session_factory().scoped_session() as session:
+        begin_write(session, immediate=True)
+        rows = session.exec(
+            select(SliceRequest)
+            .options(repository.defer_snapshot())
+            .where(col(SliceRequest.expires_at) <= utcnow())
+            .order_by(col(SliceRequest.expires_at))
+            .limit(128)
+            .with_for_update()
+        ).all()
+        job_ids = [row.job_id for row in rows if row.job_id is not None]
+        leases = session.exec(
+            select(StagingLease).where(col(StagingLease.job_id).in_(job_ids))
+        ).all()
+        for lease in leases:
+            staging_cleanup.release_lease(session, lease)
+        for row in rows:
+            row.stage = SliceStage.EXPIRED
+            row.expires_at = None
+        session.commit()
+    ctx.update(processed=len(rows))
+
+
+def definitions() -> list[JobDefinition]:
+    retry = RetryPolicy(max_attempts=2, retry_on=(_Unavailable,))
+    return [
+        JobDefinition(
+            name=JobKind.SLICING_SLICE,
+            lane=LaneName.DERIVE_NATIVE,
+            steps=(Step("slicing.slice.run", _slice, retry=retry),),
+            cancel=_cancel,
+            on_failure=_failed,
+            retry=lambda _session, _subject: False,
+            label="Slice a plate",
+        ),
+        JobDefinition(
+            name=JobKind.SLICING_CLEANUP,
+            lane=LaneName.MAINTENANCE,
+            steps=(Step("slicing.cleanup.run", _expire),),
+            source=ExpirySource(),
+            drain=True,
+            label="Expired slicing previews",
+        ),
+    ]

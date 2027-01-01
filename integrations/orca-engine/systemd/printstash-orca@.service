@@ -1,0 +1,35 @@
+[Unit]
+Description=PrintStash local slice request
+
+[Service]
+Type=exec
+User=printstash-orca
+Group=printstash-orca
+CacheDirectory=printstash-orca
+CacheDirectoryMode=0700
+UMask=0077
+StandardInput=socket
+StandardOutput=null
+ExecStart=/opt/printstash-orca/printstash-orca-service --config /etc/printstash-orca/config.json --uid 10001 --spool /var/cache/printstash-orca
+KillMode=control-group
+RuntimeMaxSec=140s
+TimeoutStopSec=5s
+MemoryMax=3G
+TasksMax=160
+CPUQuota=200%
+LimitCORE=0
+LimitFSIZE=268435456
+LimitNOFILE=256
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+LockPersonality=yes
+RestrictRealtime=yes

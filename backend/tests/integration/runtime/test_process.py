@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from app.modules.backups.rustic import process
+from app.runtime import process
 
 DESCENDANT = (
     "import subprocess,sys;"
@@ -153,7 +153,7 @@ class TestSupervise:
                 sys.executable,
                 "-c",
                 "import sys;from pathlib import Path;"
-                "from app.modules.backups.rustic import process;"
+                "from app.runtime import process;"
                 "process.supervise(sys.executable,"
                 "['-c','import os,time;print(os.getpid(),flush=True);time.sleep(600)'],"
                 "environment={},directory=Path.cwd(),timeout=600,"

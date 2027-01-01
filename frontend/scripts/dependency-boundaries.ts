@@ -59,6 +59,8 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/workshop-home/use-home-editor.ts",
   "src/features/setup/entry.ts",
   "src/features/setup/guide.ts",
+  "src/features/slicing/entry.ts",
+  "src/features/slicing/workspace.tsx",
   "src/features/work/queries.ts",
   "src/features/printers/artifact-identity.ts",
   "src/features/printers/camera-catalog.ts",

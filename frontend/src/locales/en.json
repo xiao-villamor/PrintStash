@@ -9923,5 +9923,25 @@
     "one": "{count} file sent",
     "other": "{count} files sent"
   },
-  "shipments.draftShortage": "You can save this draft, but you need more stock to reserve it."
+  "shipments.draftShortage": "You can save this draft, but you need more stock to reserve it.",
+  "slicing.action": "Slice",
+  "slicing_unavailable": "Check that a slicing engine is installed and configured on the server.",
+  "slicing_profile_changed": "The preset changed. Reload the current profiles before slicing.",
+  "slicing_incompatible": "Check the build plate, nozzle and material against the selected printer profile.",
+  "slicing_invalid_source": "Choose a valid STL in millimeters, up to 50 MiB per file.",
+  "slicing_unsupported_color": "This STL has color or face data that single-material slicing cannot preserve. Export a plain STL to continue.",
+  "slicing_invalid_plate": "Check object positions, build volume and clearances.",
+  "slicing_needs_support": "Reorient overhangs or enable supports.",
+  "slicing_spool_changed": "The loaded spool changed. Select the spool again.",
+  "slicing_stale": "The source or configuration changed. Reopen the original STL and review the settings.",
+  "slicing_expired": "This slice expired. Slice the plate again.",
+  "slicing_failed": "Couldn’t slice the plate. Check the mesh and profile, then retry.",
+  "slicing_busy": "Too many slices are running. Wait for one to finish, then retry.",
+  "slicing_timeout": "Slicing timed out. Try fewer objects or a simpler mesh.",
+  "slicing_not_found": "This slice is no longer available. Open slice history to choose another.",
+  "slicing_cancelled": "Slicing was cancelled.",
+  "slicing_mixed_sources": "Export the mixed plate as G-code or remove the additional STL files.",
+  "storage_capacity_exceeded": "There isn’t enough storage for this operation. Free up space and retry.",
+  "slicing.job": "Slice plate",
+  "slicing.cleanup": "Expired slice cleanup"
 }

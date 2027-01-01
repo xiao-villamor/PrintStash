@@ -236,6 +236,10 @@ A local backup only returns to the absolute vault path it came from, so the
 installations of a test share a `vault` path, which needs Linux user and mount
 namespaces and util-linux. Use a checkout without `backend/.env`.
 
+- [Slicing](installations/slicing.spec.ts) opens a Library STL on a default
+  installation and another with a test runner. It checks plate edits, validation,
+  layer preview and the saved Revision after a reload. The runner implements
+  the local protocol with deterministic G-code so CI needs no slicer installation.
 - [Restore](installations/restore.spec.ts) downloads a backup from Settings,
   uploads and restores it in the other installation and restarts the backend.
   It compares the description, revisions and Artifact bytes, and then adds a

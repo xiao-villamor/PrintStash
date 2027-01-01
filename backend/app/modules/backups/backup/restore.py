@@ -12,7 +12,8 @@ from pathlib import Path
 from types import TracebackType
 from typing import ParamSpec, Self
 
-from sqlmodel import select
+from sqlalchemy import and_, func, or_
+from sqlmodel import col, select
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -38,6 +39,7 @@ from app.modules.backups.backup.restore_phases import (
 from app.modules.backups.backup.restore_staging import RESTORE_STAGING_PREFIX
 from app.modules.backups.rustic import exports
 from app.modules.backups.rustic.exports import RecoveryExport
+from app.modules.ingestion.staging_leases import active_slice_sources
 from app.modules.storage import capacity_estimates
 from app.modules.storage.capacity import (
     CapacityManager,
@@ -199,26 +201,36 @@ def _require_no_unfinished_upload(backup_id: str) -> None:
     A completed ZIP inspection keeps its archive for an optional file selection. It is
     idle review state, not an unfinished upload: an inspection in the restored
     snapshot can still hand those bytes to a selection Job, and the fence prevents
-    that handoff from racing the swap.
+    that handoff from racing the swap. A slice preview and its temporary meshes
+    are also idle unless an active Job still needs one of those meshes.
     """
-    completed_inspection = (
+    completed_review = (
         select(Job.id)
         .where(
             Job.id == StagingLease.job_id,
-            Job.kind == JobKind.INGESTION_ARCHIVE_INSPECT,
+            col(Job.kind).in_(
+                (JobKind.INGESTION_ARCHIVE_INSPECT, JobKind.SLICING_SLICE)
+            ),
             Job.state == JobState.COMPLETED,
         )
         .exists()
     )
     with get_session_factory().scoped_session() as session:
-        active = len(
-            session.exec(
-                select(StagingLease).where(
-                    StagingLease.expires_at > utcnow(),
-                    ~completed_inspection,
+        claimed = active_slice_sources(session)
+        active = session.exec(
+            select(func.count())
+            .select_from(StagingLease)
+            .where(
+                or_(
+                    col(StagingLease.id).in_(claimed),
+                    and_(
+                        col(StagingLease.expires_at) > utcnow(),
+                        col(StagingLease.slice_filename).is_(None),
+                        ~completed_review,
+                    ),
                 )
-            ).all()
-        )
+            )
+        ).one()
     if active:
         _audit(
             backup_id, "restore.failed", reason="staging_active", staging_leases=active

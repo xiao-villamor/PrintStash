@@ -9923,5 +9923,25 @@
     "one": "{count} Datei gesendet",
     "other": "{count} Dateien gesendet"
   },
-  "shipments.draftShortage": "Du kannst den Entwurf speichern. Für die Reservierung brauchst du mehr Bestand."
+  "shipments.draftShortage": "Du kannst den Entwurf speichern. Für die Reservierung brauchst du mehr Bestand.",
+  "slicing.action": "Slicen",
+  "slicing_unavailable": "Prüfe, ob auf dem Server eine Slicing-Engine installiert und eingerichtet ist.",
+  "slicing_profile_changed": "Das Profil hat sich geändert. Lade die aktuellen Profile vor dem Slicen neu.",
+  "slicing_incompatible": "Prüfe, ob Druckplatte, Düse und Material zum Druckerprofil passen.",
+  "slicing_invalid_source": "Wähle eine gültige STL in Millimetern mit höchstens 50 MiB pro Datei.",
+  "slicing_unsupported_color": "Diese STL enthält Farben oder Flächendaten, die beim Slicen mit nur einem Material verloren gehen würden. Exportiere eine STL ohne diese Daten, um fortzufahren.",
+  "slicing_invalid_plate": "Prüfe Objektpositionen, Bauraum und Abstände.",
+  "slicing_needs_support": "Richte Überhänge anders aus oder aktiviere Stützen.",
+  "slicing_spool_changed": "Die eingelegte Spule hat sich geändert. Wähle die Spule erneut aus.",
+  "slicing_stale": "Quelle oder Konfiguration wurden geändert. Öffne die ursprüngliche STL erneut und prüfe die Einstellungen.",
+  "slicing_expired": "Dieser Slice ist abgelaufen. Slice die Platte erneut.",
+  "slicing_failed": "Die Platte konnte nicht geslicet werden. Prüfe Netz und Profil und versuche es erneut.",
+  "slicing_busy": "Zu viele Slicing-Aufträge laufen. Warte, bis einer abgeschlossen ist, und versuche es erneut.",
+  "slicing_timeout": "Zeitlimit erreicht. Versuche es mit weniger Objekten oder einem einfacheren Netz.",
+  "slicing_not_found": "Dieser Slice ist nicht mehr verfügbar. Wähle einen anderen im Verlauf.",
+  "slicing_cancelled": "Slicing wurde abgebrochen.",
+  "slicing_mixed_sources": "Exportiere die gemischte Platte als G-Code oder entferne die zusätzlichen STL-Dateien.",
+  "storage_capacity_exceeded": "Nicht genügend Speicherplatz. Gib Speicher frei und versuche es erneut.",
+  "slicing.job": "Platte slicen",
+  "slicing.cleanup": "Abgelaufene Slices entfernen"
 }

@@ -8,7 +8,7 @@ import { ToolpathLayout, type ToolpathControlContainers } from "@/components/too
 import { Button } from "@/components/ui/button";
 
 import React, { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, PerspectiveCamera } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
@@ -32,11 +32,11 @@ import {
   viewerPresetDirection,
   VIEWER_POLE_MARGIN,
 } from "@/lib/thumbnail-camera";
-import { bedCentre, type ToolpathData } from "@/lib/gcode";
+import { bedCentre, type ToolpathBed, type ToolpathData } from "@/lib/gcode";
 import { TOOLPATH_FEATURE_COLOURS, type ToolpathFeature } from "@/lib/gcode-features";
 import { useToolpathResources } from "./gcode-resources";
 import { parseGcodeInWorker, ToolpathParseError } from "@/lib/gcode-worker-client";
-import { useSceneColors } from "@/lib/theme-tokens";
+import { useDarkTheme, useSceneColors } from "@/lib/theme-tokens";
 
 import type { ViewerControls, ViewerCameraPreset } from "@/components/stl-viewer";
 
@@ -61,27 +61,57 @@ function featureSwatch(feature: ToolpathFeature): React.CSSProperties & {
 
 // ---- Three.js Scene ----
 
-function GcodeScene({
+type MountBed = (target: THREE.Group, grid: boolean) => () => void;
+
+function PrinterSurface({
+  mount,
+  grid,
+  floorY,
+  position,
+}: {
+  mount: MountBed;
+  grid: boolean;
+  floorY: number;
+  position: { x: number; z: number };
+}) {
+  const group = useRef<THREE.Group>(null);
+  const dark = useDarkTheme();
+  const invalidate = useThree((state) => state.invalidate);
+  React.useLayoutEffect(() => {
+    if (!group.current) return;
+    const unmount = mount(group.current, grid);
+    invalidate();
+    return unmount;
+  }, [mount, grid, dark, invalidate]);
+  useFrame(({ camera }) => {
+    if (group.current) group.current.visible = camera.position.y >= floorY;
+  });
+  return (
+    <group
+      ref={group}
+      position={[position.x, floorY, position.z]}
+      rotation={[-Math.PI / 2, 0, 0]}
+    />
+  );
+}
+
+type Direction = readonly [number, number, number];
+
+function toolpathDirection(preset: ViewerCameraPreset, isometric?: Direction) {
+  return preset === "isometric" && isometric
+    ? new THREE.Vector3(...isometric).normalize()
+    : viewerPresetDirection(preset);
+}
+
+function ToolpathCamera({
   data,
-  currentLayer,
-  onlyCurrentLayer,
-  hiddenFeatures,
-  showTravel,
-  showBed,
-  printerBedMm,
-  showGrid,
+  isometric,
   onControlsReady,
   onOrbit,
   screenshotName,
 }: {
   data: ToolpathData;
-  currentLayer: number;
-  onlyCurrentLayer: boolean;
-  hiddenFeatures: ReadonlySet<ToolpathFeature>;
-  showTravel: boolean;
-  showBed: boolean;
-  printerBedMm: { x: number; y: number } | null;
-  showGrid: boolean;
+  isometric?: Direction;
   onControlsReady: (controls: ViewerControls | null) => void;
   onOrbit: () => void;
   screenshotName: string;
@@ -91,46 +121,22 @@ function GcodeScene({
   const interactionStart = useRef<THREE.Quaternion | null>(null);
   const presetRef = useRef<ViewerCameraPreset>("isometric");
 
-  const sceneColors = useSceneColors();
-  const { extrusions, travelLines, bed } = useToolpathResources(
-    data,
-    printerBedMm,
-    sceneColors.travel,
-  );
-
-  // Layers are counted in vertices; the tubes are drawn per segment (two vertices).
-  useEffect(() => {
-    const end = data.cumulativeVertices[currentLayer + 1] ?? data.extrudePositions.length / 3;
-    const start = onlyCurrentLayer ? (data.cumulativeVertices[currentLayer] ?? 0) : 0;
-    extrusions.showSegments(start / 2, Math.max(end, start) / 2);
-    invalidate();
-  }, [currentLayer, onlyCurrentLayer, data, extrusions, invalidate]);
-
-  useEffect(() => {
-    invalidate();
-  }, [invalidate, showBed, showGrid, showTravel]);
-
-  useEffect(() => {
-    extrusions.hideFeatures(hiddenFeatures);
-    invalidate();
-  }, [hiddenFeatures, extrusions, invalidate]);
-
   // One array per toolpath: R3F re-applies a changed `position` prop on every
   // render, so a fresh array would snap the camera back to its starting point
   // whenever a control or the layer slider re-rendered the scene.
   const initialCameraPosition = useMemo<[number, number, number]>(
     () =>
-      viewerPresetDirection("isometric")
+      toolpathDirection("isometric", isometric)
         .multiplyScalar(data.bounds.maxDim * 1.75)
         .toArray(),
-    [data],
+    [data, isometric],
   );
 
   useEffect(() => {
     function setView(preset: ViewerCameraPreset) {
       presetRef.current = preset;
       camera.up.set(0, 1, 0);
-      const direction = viewerPresetDirection(preset);
+      const direction = toolpathDirection(preset, isometric);
       const aspect = gl.domElement.clientWidth / Math.max(gl.domElement.clientHeight, 1);
       const fit = fitCameraToBounds(
         new THREE.Vector3(data.bounds.sizeX, data.bounds.sizeZ, data.bounds.sizeY),
@@ -183,17 +189,11 @@ function GcodeScene({
     invalidate,
     scene,
     screenshotName,
+    isometric,
     onControlsReady,
     size.width,
     size.height,
   ]);
-
-  const gridHalfSize =
-    showBed && printerBedMm
-      ? Math.max(printerBedMm.x, printerBedMm.y) * 0.6
-      : (Math.max(data.bounds.sizeX, data.bounds.sizeY) / 2) * 1.1 || 10;
-  const floorY = -(data.bounds.sizeZ / 2);
-  const bedPosition = printerBedMm ? bedCentre(data.bounds, printerBedMm) : null;
 
   return (
     <>
@@ -204,11 +204,114 @@ function GcodeScene({
         far={10000}
         position={initialCameraPosition}
       />
+      <OrbitControls
+        ref={orbitRef}
+        enablePan
+        enableZoom
+        enableRotate
+        minPolarAngle={VIEWER_POLE_MARGIN}
+        maxPolarAngle={Math.PI - VIEWER_POLE_MARGIN}
+        onStart={() => {
+          interactionStart.current = camera.quaternion.clone();
+        }}
+        onEnd={() => {
+          interactionStart.current = null;
+        }}
+        onChange={() => {
+          const start = interactionStart.current;
+          if (start && 1 - Math.abs(start.dot(camera.quaternion)) > 1e-8) {
+            interactionStart.current = null;
+            onOrbit();
+          }
+        }}
+      />
+    </>
+  );
+}
+
+function GcodeScene({
+  data,
+  currentLayer,
+  onlyCurrentLayer,
+  hiddenFeatures,
+  showTravel,
+  showBed,
+  mountBed,
+  isometric,
+  printerBedMm,
+  showGrid,
+  onControlsReady,
+  onOrbit,
+  screenshotName,
+}: {
+  data: ToolpathData;
+  currentLayer: number;
+  onlyCurrentLayer: boolean;
+  hiddenFeatures: ReadonlySet<ToolpathFeature>;
+  showTravel: boolean;
+  showBed: boolean;
+  mountBed?: MountBed;
+  isometric?: Direction;
+  printerBedMm: ToolpathBed | null;
+  showGrid: boolean;
+  onControlsReady: (controls: ViewerControls | null) => void;
+  onOrbit: () => void;
+  screenshotName: string;
+}) {
+  const invalidate = useThree((state) => state.invalidate);
+  const sceneColors = useSceneColors();
+  const { extrusions, travelLines, bed } = useToolpathResources(
+    data,
+    mountBed ? null : printerBedMm,
+    sceneColors.travel,
+  );
+
+  // Layers are counted in vertices; the tubes are drawn per segment (two vertices).
+  useEffect(() => {
+    const end = data.cumulativeVertices[currentLayer + 1] ?? data.extrudePositions.length / 3;
+    const start = onlyCurrentLayer ? (data.cumulativeVertices[currentLayer] ?? 0) : 0;
+    extrusions.showSegments(start / 2, Math.max(end, start) / 2);
+    invalidate();
+  }, [currentLayer, onlyCurrentLayer, data, extrusions, invalidate]);
+
+  useEffect(() => {
+    invalidate();
+  }, [invalidate, showBed, showGrid, showTravel]);
+
+  useEffect(() => {
+    extrusions.hideFeatures(hiddenFeatures);
+    invalidate();
+  }, [hiddenFeatures, extrusions, invalidate]);
+
+  const gridHalfSize =
+    showBed && printerBedMm
+      ? Math.max(printerBedMm.x, printerBedMm.y) * 0.6
+      : (Math.max(data.bounds.sizeX, data.bounds.sizeY) / 2) * 1.1 || 10;
+  const floorY = -(data.bounds.sizeZ / 2);
+  const bedPosition = printerBedMm ? bedCentre(data.bounds, printerBedMm) : null;
+
+  return (
+    <>
+      <ToolpathCamera
+        data={data}
+        isometric={isometric}
+        onControlsReady={onControlsReady}
+        onOrbit={onOrbit}
+        screenshotName={screenshotName}
+      />
       <ambientLight intensity={0.8} />
       <primitive object={extrusions.lines} />
       {showTravel && data.travelPositions.length > 0 && <primitive object={travelLines} />}
 
       {/* Bed platform (only in bed-fit mode) */}
+      {showBed && mountBed && bedPosition && (
+        <PrinterSurface
+          mount={mountBed}
+          grid={showGrid}
+          floorY={floorY - 0.5}
+          position={bedPosition}
+        />
+      )}
       {showBed && bed && printerBedMm && bedPosition && (
         <group
           position={[bedPosition.x, floorY - 0.5, bedPosition.z]}
@@ -246,28 +349,6 @@ function GcodeScene({
           position={[0, floorY - 0.5, 0]}
         />
       )}
-
-      <OrbitControls
-        ref={orbitRef}
-        enablePan
-        enableZoom
-        enableRotate
-        minPolarAngle={VIEWER_POLE_MARGIN}
-        maxPolarAngle={Math.PI - VIEWER_POLE_MARGIN}
-        onStart={() => {
-          interactionStart.current = camera.quaternion.clone();
-        }}
-        onEnd={() => {
-          interactionStart.current = null;
-        }}
-        onChange={() => {
-          const start = interactionStart.current;
-          if (start && 1 - Math.abs(start.dot(camera.quaternion)) > 1e-8) {
-            interactionStart.current = null;
-            onOrbit();
-          }
-        }}
-      />
     </>
   );
 }
@@ -386,7 +467,10 @@ const CAMERA_PRESETS = [
 ] as const satisfies readonly ViewerCameraPreset[];
 export interface GcodeViewerProps {
   url: string;
-  printerBedMm?: { x: number; y: number } | null;
+  printerBedMm?: ToolpathBed | null;
+  mountBed?: MountBed;
+  isometric?: Direction;
+  maxPixelRatio?: number;
   screenshotName?: string;
   showGrid?: boolean;
   showDimensions?: boolean;
@@ -407,6 +491,9 @@ export interface GcodeViewerProps {
 export function GcodeViewer({
   url,
   printerBedMm = null,
+  mountBed,
+  isometric,
+  maxPixelRatio = Infinity,
   screenshotName = "toolpath",
   showGrid: externalGrid,
   showDimensions: externalDimensions,
@@ -616,7 +703,7 @@ export function GcodeViewer({
       <GcodeErrorBoundary renderFailed={renderFailedCopy}>
         <CanvasRenderer
           className="h-full w-full"
-          dpr={previewPixelRatio(previewPreferences.previewQuality)}
+          dpr={Math.min(maxPixelRatio, previewPixelRatio(previewPreferences.previewQuality))}
           gl={{ preserveDrawingBuffer: true }}
         >
           <GcodeScene
@@ -626,6 +713,8 @@ export function GcodeViewer({
             hiddenFeatures={hiddenFeatures}
             showTravel={showTravel}
             showBed={showBed}
+            mountBed={mountBed}
+            isometric={isometric}
             printerBedMm={printerBedMm ?? null}
             showGrid={showGrid}
             onControlsReady={connectControls}
@@ -846,7 +935,7 @@ export function GcodeViewer({
               }),
               showBed,
               setShowBed,
-              uiText("Bed position is illustrative"),
+              printerBedMm.frontLeft ? undefined : uiText("Bed position is illustrative"),
             )}
           {!sharedControls &&
             (externalDimensions === undefined || onShowDimensionsChange) &&

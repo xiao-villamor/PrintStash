@@ -231,6 +231,34 @@ If someone edits a Model after the preview, the batch reports the conflict.
 Dimension search uses the mesh's outer dimensions. Check hole diameters and
 clearance in the CAD file or design notes.
 
+## Prepare a slice for review
+
+An administrator must [connect a slicing engine](slicers.md#slice-in-printstash)
+first. Use an account with Edit access to the Model. Approve
+`printstash:read` and `printstash:upload`. Add `printstash:printers:read`
+to use saved printers, loaded spools or inventory prices. A printer control or
+queue grant is unnecessary.
+
+> Use the loaded PLA on my X1 Carbon to slice this STL for quality. Show me
+> the time, material, cost and preview before I decide whether to print.
+
+1. `list_slicing_engines` discovers installed engines. Use
+   `list_slicing_profiles` to match approved printer, nozzle, filament and
+   process combinations. For loaded material, use the matching `printer_id`,
+   the feed's `id` as `feed_id` and its current `spool_id`. If the spool
+   changes, refresh the list and review the new selection.
+2. Call `validate_slice_configuration` with the Model and STL Artifact IDs,
+   engine, profile and any setting changes. PrintStash resolves the source
+   version, hash and remaining defaults. Check the returned selection and
+   warnings. Pass the unchanged `submission` to `slice_model` within five
+   minutes. Reuse it for retries to avoid duplicate work.
+3. `get_slice_status` returns progress, errors and estimates. Use
+   `cancel_slice` to stop queued or running work. `compare_slices` shows
+   differences between two results, calculated as the second minus the first.
+4. Give the operator the returned `preview_url`. Sign in with the same account
+   to inspect the toolpath and select **Save revision**. The slicing tools
+   cannot save a Revision, queue a print or start a printer.
+
 ## Import a URL
 
 Ask “Save this MakerWorld page to Pending Imports for review.” With

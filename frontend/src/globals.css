@@ -123,6 +123,14 @@
 
     /* 3D scenes (model viewer, toolpath preview). Lights stay white so a
        model's own colour renders true in both themes. */
+    --scene-build-plate: var(--tierra-neutral-750);
+    --scene-build-edge: var(--tierra-neutral-800);
+    --scene-build-ink: var(--tierra-neutral-100);
+    --scene-build-selection: var(--tierra-blue-200);
+    --scene-build-object: var(--tierra-blue-500);
+    --scene-build-x: var(--tierra-terracotta-500);
+    --scene-build-y: var(--tierra-green-500);
+    --scene-build-z: var(--tierra-blue-500);
     --scene-grid: var(--tierra-neutral-400);
     --scene-grid-major: var(--tierra-neutral-500);
     --scene-height-low: var(--tierra-blue-800);
@@ -205,6 +213,8 @@
     --chart-3: var(--tierra-plum-500);
     --chart-4: var(--tierra-green-500);
     --chart-grid: var(--tierra-neutral-700);
+    --scene-build-plate: var(--tierra-neutral-700);
+    --scene-build-edge: var(--tierra-neutral-750);
     --scene-grid: var(--tierra-neutral-700);
     --scene-grid-major: var(--tierra-neutral-600);
     --scene-deviation-same: var(--tierra-neutral-450);

@@ -45,6 +45,7 @@ from app.bootstrap.mcp_organization import (
 )
 from app.bootstrap.mcp_printers import register_printer_tools
 from app.bootstrap.mcp_prompts import PrintStashMCPServer, register_library_prompts
+from app.bootstrap.mcp_slicing import register_slicing_tools
 from app.bootstrap.mcp_uploads import (
     CollectionDestination,
     register_upload_tools,
@@ -81,7 +82,8 @@ See https://www.printstash.org/en/docs/guides/mcp-clients/ for setup and workflo
 - To build a Statistics dashboard, check list_dashboard_metrics, then use create_dashboard. Read a dashboard with get_dashboard before update_dashboard, which replaces its whole list of panels. For Home, read get_home_layout and share the prepare_home_layout link. The user reviews and saves the layout in PrintStash.
 - Use search_models for catalog text and find_models for purpose or outer dimensions. Inspect files with get_model, then request the original with get_download_link. Verify holes and clearance from the source before claiming a fit.
 - Use upload_model for exports up to 2 MiB or prepare_model_upload for a larger file. Wait for get_upload_status to report success before editing metadata, using link_variants, or grouping parts with create_project. Record where a design came from with update_model source_url.
-- After slicing a Model, add the G-code with upload_revision, or prepare_revision_upload above 2 MiB. The revision needs a test print. Only a person can mark it known good in PrintStash.
+- For native slicing, discover approved profiles, validate_slice_configuration, then use slice_model and get_slice_status. Share the private preview_url for operator review. Only an operator may save that result as a Revision. Printing always requires separate approval.
+- For externally sliced files, add the G-code with upload_revision, or prepare_revision_upload above 2 MiB. The revision needs a test print. Only a person can mark it known good in PrintStash.
 - To reorganize a library, inspect its collections and tags before proposing a structure. Use preview_batch_change for bulk moves or tag edits, show the affected models, then call apply_batch_change after the user confirms.
 - Use list_storage_connections to find an existing connection before attaching a remote library. Use check_printstash_update to compare versions and consult the deployment guide for the operator's upgrade steps. Applying an upgrade requires authorized deployment access.
 - Use get_fleet_overview for what is printing and what needs a person. Scheduled checks use list_print_alerts, following every page. Never retry a print with an unknown outcome automatically.
@@ -212,6 +214,7 @@ def build_remote_mcp(api: FastAPI, config: MCPSettings) -> Starlette:
         server, request, config.issuer, lambda: _identity(current_token()).user_id
     )
     register_catalog_tools(server, request, config.issuer)
+    register_slicing_tools(server, request, config.issuer)
     register_discovery_tools(server, request)
 
     async def lookup_collection(path: str) -> CollectionDestination:

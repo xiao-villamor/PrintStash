@@ -51,6 +51,19 @@ class MemoryUnitOfWork:
 
 
 class TestDeleteRevision:
+    def test_keeps_manual_only_experiments_out_of_automatic_choices(self):
+        ordinary = RevisionSnapshot(2, 2, "gcode", False, 1)
+        experiment = RevisionSnapshot(
+            3, 3, "gcode", False, 1, manual_promotion_only=True
+        )
+        state = RevisionState(
+            None, (RevisionSnapshot(1, 1, "gcode", True, 1), ordinary, experiment)
+        )
+
+        deletion = state.deletion(1)
+
+        assert deletion.promote_file_id == ordinary.id
+
     def test_repairs_a_missing_recommendation(self):
         state = RevisionState(
             None,

@@ -1164,6 +1164,24 @@ class TestCheckArtifactCache:
 
 
 class TestCheckDatabase:
+    def test_skips_missing_choice_when_every_revision_requires_operator_review(
+        self, db_session, make_model, make_file, make_user
+    ):
+        from sqlmodel import select
+
+        run = _make_run(db_session, make_user(superuser=True))
+        make_file(make_model(), manual_promotion_only=True)
+
+        vault_audit._check_database(db_session, run)
+
+        missing = db_session.exec(
+            select(VaultAuditFinding).where(
+                VaultAuditFinding.run_id == run.id,
+                VaultAuditFinding.code == "recommended_revision_missing",
+            )
+        ).all()
+        assert not missing
+
     def test_check_database_flags_model_without_live_artifact(
         self, db_session: Session
     ) -> None:

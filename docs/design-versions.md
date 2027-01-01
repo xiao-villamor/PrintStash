@@ -71,10 +71,14 @@ activation is refused and the history reloads.
 
 ## Revisions and printing
 
-Each Revision belongs to one version, and each version with G-code has exactly
-one recommended Revision. Marking a Revision recommended affects only its own
-version. To change the recommendation, mark another Revision; it cannot simply
-be cleared.
+Each Revision belongs to one version. A version can have one recommended
+Revision. To change the recommendation, mark another Revision of that version.
+
+A Revision you [slice in PrintStash](slicers.md#slice-in-printstash) starts as
+**Needs test**. Only an operator can recommend it or mark it known good, even
+if it is the only one. If you delete the recommended Revision, PrintStash
+selects the newest eligible one in the same version. If only experimental
+slices remain, there is no automatic replacement.
 
 When you add a Revision to a Model with several versions, choose the version it
 was sliced from. OrcaSlicer uploads find the version that holds the source

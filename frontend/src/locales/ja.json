@@ -9798,5 +9798,25 @@
   "printerJobs.sentCount": {
     "other": "{count} 件のファイルを送信"
   },
-  "shipments.draftShortage": "下書きは保存できますが、予約するには在庫が足りません。"
+  "shipments.draftShortage": "下書きは保存できますが、予約するには在庫が足りません。",
+  "slicing.action": "スライス",
+  "slicing_unavailable": "サーバーにスライスエンジンがインストールされ、設定されているか確認してください。",
+  "slicing_profile_changed": "プリセットが変更されました。スライスする前にプロファイルを再読み込みしてください。",
+  "slicing_incompatible": "プレート、ノズル、材料がプリンタープロファイルに対応しているか確認してください。",
+  "slicing_invalid_source": "ミリメートル単位で、1ファイル50 MiB以下の有効なSTLを選択してください。",
+  "slicing_unsupported_color": "このSTLには、単一素材のスライスでは保持できない色や面の属性が含まれています。続行するには、これらの情報を除いてSTLをエクスポートしてください。",
+  "slicing_invalid_plate": "オブジェクトの位置、造形範囲、間隔を確認してください。",
+  "slicing_needs_support": "オーバーハングの向きを変えるか、サポートを有効にしてください。",
+  "slicing_spool_changed": "装着中のスプールが変わりました。スプールを選び直してください。",
+  "slicing_stale": "元データまたは設定が変更されました。元のSTLを開き直し、設定を確認してください。",
+  "slicing_expired": "このスライスは期限切れです。プレートを再度スライスしてください。",
+  "slicing_failed": "スライスできませんでした。メッシュとプロファイルを確認して再試行してください。",
+  "slicing_busy": "スライスが混み合っています。いずれかが完了してから再試行してください。",
+  "slicing_timeout": "時間切れです。オブジェクトを減らすか、メッシュを単純化してください。",
+  "slicing_not_found": "このスライスは利用できません。履歴から別のスライスを選択してください。",
+  "slicing_cancelled": "スライスをキャンセルしました。",
+  "slicing_mixed_sources": "G-codeとしてエクスポートするか、追加したSTLを削除してください。",
+  "storage_capacity_exceeded": "空き容量が不足しています。容量を確保して再試行してください。",
+  "slicing.job": "プレートをスライス",
+  "slicing.cleanup": "期限切れスライスの削除"
 }

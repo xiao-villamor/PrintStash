@@ -18,6 +18,95 @@ const command = fc.oneof(
   { weight: 1, arbitrary: fc.constantFrom("G20", "G21", "G90", "G91", "G92", "M82", "M83") },
 );
 
+const STARTUP = [
+  "; total layer number: 2",
+  "M83",
+  "; FEATURE: Custom",
+  "G1 X1 Z.2 E1",
+  "G1 X2 Z.3 E1",
+  "G1 X3 Z.2 E1",
+].join("\n");
+const FIRST = "; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n; FEATURE: Brim\nG1 X4 Z.2 E1";
+const SECOND = "; CHANGE_LAYER\n; Z_HEIGHT: 0.4\n; FEATURE: Outer wall\nG1 X5 Z.4 E1";
+const ORCA = [STARTUP, FIRST, SECOND].join("\n");
+
+describe("Orca startup extrusion", () => {
+  it("indexes every custom startup vertex with the first Orca layer", () => {
+    const result = parseGcode(ORCA, TEST_HEIGHT_RAMP);
+    const physical = parseGcode(ORCA.replaceAll("; CHANGE_LAYER", ""), TEST_HEIGHT_RAMP);
+
+    expect(result.layerRanges).toEqual([
+      { z: 0.2, vertexStart: 0, vertexCount: 8 },
+      { z: 0.4, vertexStart: 8, vertexCount: 2 },
+    ]);
+    expect(Array.from(result.cumulativeVertices)).toEqual([0, 8, 10]);
+    expect(result.extrudePositions).toEqual(physical.extrudePositions);
+    expect(result.extrudeFeatures).toEqual(physical.extrudeFeatures);
+    expect(result.extrudeColors).toEqual(physical.extrudeColors);
+  });
+
+  it("starts the slider at the model height after a distinct Klipper purge", () => {
+    const source = [
+      "; total layer number: 1",
+      ";TYPE:Custom",
+      "G1 X1 Z.15 E1",
+      ";LAYER_CHANGE",
+      ";Z:0.2",
+      ";TYPE:Skirt",
+      "G1 Z.6",
+      "G1 Z.2",
+      "G1 X2 E2",
+      "; total layers count = 1",
+    ].join("\r\n");
+    const result = parseGcode(source, TEST_HEIGHT_RAMP);
+
+    expect(result.layerRanges).toEqual([{ z: 0.2, vertexStart: 0, vertexCount: 4 }]);
+    expect(Array.from(result.cumulativeVertices)).toEqual([0, 4]);
+  });
+
+  it.each([
+    ["no count", ORCA.replace("; total layer number: 2", "")],
+    ["invalid count", ORCA.replace("number: 2", "number: two")],
+    ["mismatched count", ORCA.replace("number: 2", "number: 3")],
+    ["conflicting counts", `${ORCA}\n; total layer number: 3`],
+    ["malformed footer", `${ORCA}\n; total layers count = 2.5`],
+    ["invalid marker", ORCA.replace("; CHANGE_LAYER", "; CHANGE_LAYER ?")],
+    ["extra malformed marker", `${ORCA}\n; CHANGE_LAYER ?`],
+    ["no custom feature", ORCA.replace("; FEATURE: Custom", "")],
+    ["earlier object feature", ORCA.replace("Custom", "Inner wall")],
+    ["unknown feature", ORCA.replace("Custom", "Unrecognised")],
+    ["late custom feature", ORCA.replace("; FEATURE: Custom", "G1 X.1 Z.2 E1\n; FEATURE: Custom")],
+    ["no first model feature", ORCA.replace("; FEATURE: Brim", "")],
+    ["late first model feature", ORCA.replace("; FEATURE: Brim", "G1 X3.5 E1\n; FEATURE: Brim")],
+    ["contradictory height", ORCA.replace("Z_HEIGHT: 0.4", "Z_HEIGHT: 0.3")],
+    ["unreadable height", ORCA.replace("Z_HEIGHT: 0.2", "Z_HEIGHT: ?")],
+    ["malformed height", ORCA.replace("Z_HEIGHT: 0.2", "Z_HEIGHT 0.2")],
+  ])("keeps physical layers for uncertain startup metadata (%s)", (_, source) => {
+    const result = parseGcode(source, TEST_HEIGHT_RAMP);
+    expect(result.layerRanges.map((range) => range.z)).toEqual([0.2, 0.3, 0.2, 0.4]);
+    expect(result.cumulativeVertices.at(-1)).toBe(result.extrudePositions.length / 3);
+  });
+
+  it.each([
+    ["empty first", FIRST.replace("G1 X4 Z.2 E1", ""), SECOND],
+    ["empty last", `${FIRST}\nG1 X5 Z.4 E1`, SECOND.replace("G1 X5 Z.4 E1", "")],
+    ["early", FIRST, SECOND.replace("G1 X5", "G1 X4.5 E1\nG1 X5")],
+    ["late", `${FIRST}\nG1 X4.5 Z.4 E1`, SECOND],
+  ])(
+    "keeps physical layers when a marker misses its extrusion boundary (%s)",
+    (_, first, second) => {
+      const result = parseGcode([STARTUP, first, second].join("\n"), TEST_HEIGHT_RAMP);
+      expect(result.layerRanges.map((range) => range.z)).toEqual([0.2, 0.3, 0.2, 0.4]);
+    },
+  );
+
+  it("preserves an ironing pass above a declared layer", () => {
+    const source = `${ORCA}\n; FEATURE: Ironing\nG1 X6 Z.42 E1`;
+    const result = parseGcode(source, TEST_HEIGHT_RAMP);
+    expect(result.layerRanges.map((range) => range.z)).toEqual([0.2, 0.3, 0.2, 0.4, 0.42]);
+  });
+});
+
 describe("Toolpath geometry", () => {
   it("puts every extruded vertex of any program on a layer", async () => {
     await holds(

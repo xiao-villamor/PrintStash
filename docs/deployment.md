@@ -492,6 +492,25 @@ documents and dynamic client registration. An approved scope grants access only
 within the user's role and collection permissions. See
 [how to connect a client](mcp.md#connect-from-printstash).
 
+### Optional slicing
+
+The default installation includes no engine. Follow the
+[OrcaSlicer adapter guide](../integrations/orca-engine/README.md) to install
+your own engine, approve compatible profiles and test the connection.
+The Docker examples use a restricted local Unix socket. Neither the engine
+nor the host's Docker socket needs to be mounted inside PrintStash.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VAULT_SLICING_RUNNER` | Empty | Absolute path to the executable adapter or Unix socket client in the API and worker environment. |
+| `VAULT_SLICING_CONFIG` | Empty | Absolute path to that adapter's protected configuration or the client's socket configuration. |
+
+Set both variables on the API and any worker handling slices. Clear both and
+restart those processes to disable new slicing. Keep a separate backup of
+the engine and approved presets. The installation's data backup excludes
+external executables and configuration. Temporary previews use the staging
+space and expire after `VAULT_STAGING_IMPORT_LEASE_HOURS` (24 by default).
+
 ### Imports, capacity, and diagnostics
 
 | Variable | Default | Purpose |

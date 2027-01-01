@@ -215,6 +215,29 @@ describe("GcodeViewer", () => {
     expect(screen.getByText("Bed position is illustrative")).toBeVisible();
   });
 
+  it("uses the supplied machine origin for the lightweight build plate", async () => {
+    fetchMock.mockResolvedValue(textResponse(TOOLPATH));
+    function MeasureCanvas({ dpr }: { dpr: number }) {
+      return <output aria-label="Canvas pixel ratio">{dpr}</output>;
+    }
+    render(
+      <GcodeViewer
+        url="/toolpath"
+        printerBedMm={{ x: 256, y: 256, frontLeft: { x: 0, y: -2 } }}
+        canvasRenderer={MeasureCanvas}
+        maxPixelRatio={1}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
+      />,
+    );
+    expect(await screen.findByLabelText("Canvas pixel ratio")).toHaveTextContent("1");
+    fireEvent.click(screen.getByRole("tab", { name: "View" }));
+    const bed = screen.getByRole("button", { name: "Bed 256×256" });
+    expect(bed).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("Bed position is illustrative")).not.toBeInTheDocument();
+    fireEvent.click(bed);
+    expect(bed).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("explains which moves the travel control shows", async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValue(textResponse(TOOLPATH));

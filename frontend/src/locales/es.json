@@ -9923,5 +9923,25 @@
     "one": "{count} archivo enviado",
     "other": "{count} archivos enviados"
   },
-  "shipments.draftShortage": "Puedes guardar el borrador, pero necesitas más existencias para reservar las piezas."
+  "shipments.draftShortage": "Puedes guardar el borrador, pero necesitas más existencias para reservar las piezas.",
+  "slicing.action": "Laminar",
+  "slicing_unavailable": "Comprueba que haya un motor de laminado instalado y configurado en el servidor.",
+  "slicing_profile_changed": "El perfil ha cambiado. Vuelve a cargar los perfiles antes de laminar.",
+  "slicing_incompatible": "Comprueba que la placa, la boquilla y el material sean compatibles con el perfil de impresora.",
+  "slicing_invalid_source": "Elige un STL válido en milímetros de hasta 50 MiB por archivo.",
+  "slicing_unsupported_color": "Este STL contiene colores o datos de las caras que no se pueden conservar al laminar con un solo material. Exporta un STL sin estos datos para continuar.",
+  "slicing_invalid_plate": "Revisa la posición de las piezas, el volumen de impresión y las separaciones.",
+  "slicing_needs_support": "Cambia la orientación de los voladizos o activa los soportes.",
+  "slicing_spool_changed": "La bobina cargada ha cambiado. Vuelve a seleccionarla.",
+  "slicing_stale": "El origen o la configuración ha cambiado. Vuelve a abrir el STL original y revisa los ajustes.",
+  "slicing_expired": "Este laminado ha caducado. Vuelve a laminar la placa.",
+  "slicing_failed": "No se ha podido laminar la placa. Revisa la malla y el perfil y vuelve a intentarlo.",
+  "slicing_busy": "Hay demasiados laminados en curso. Espera a que termine alguno y vuelve a intentarlo.",
+  "slicing_timeout": "Se agotó el tiempo de laminado. Prueba con menos piezas o una malla más sencilla.",
+  "slicing_not_found": "Este laminado ya no está disponible. Elige otro en el historial.",
+  "slicing_cancelled": "Se ha cancelado el laminado.",
+  "slicing_mixed_sources": "Exporta la placa mixta como G-code o retira los STL adicionales.",
+  "storage_capacity_exceeded": "No hay espacio suficiente para esta operación. Libera espacio y vuelve a intentarlo.",
+  "slicing.job": "Laminar placa",
+  "slicing.cleanup": "Limpieza de laminados caducados"
 }

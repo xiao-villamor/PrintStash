@@ -280,6 +280,7 @@ def _create_artifact(
                 else None,
                 notes=artifact_data.revision_notes,
                 is_recommended=artifact_data.is_recommended,
+                manual_promotion_only=artifact_data.manual_promotion_only,
             ),
         ),
     )

@@ -110,15 +110,21 @@ project save, which never creates a Design Version), variant, iteration
 **Revision**:
 A G-code Artifact with test-outcome bookkeeping (label, status, notes,
 recommended marker), belonging to one Design Version. Revision numbers are
-derived from version order within that Design Version, never stored. A Design
-Version with at least one live G-code revision has exactly one recommended
-revision; one with no live G-code — none uploaded, or every revision deleted —
-has none. The first upload claims the marker (enforced in artifact
-persistence), marking another clears it from the rest of that Design Version
-only, clearing it without marking another is refused, and deleting the
-recommended revision promotes the newest surviving revision of the same
-Design Version (or leaves none when it was the last). Nothing ever falls back
-to another Design Version's G-code.
+derived from version order within that Design Version, never stored. At most
+one live Revision is recommended in each Design Version. The first ordinary
+G-code upload takes an unclaimed marker. An editor can move it to another
+Revision in that version. It cannot simply be cleared. Deleting the recommended
+Revision promotes the newest eligible survivor of the same version, if any.
+An experimental Revision saved from a Slice requires manual promotion, even
+after a restore or a successful print. A version containing only these
+Revisions can have no recommendation. Nothing falls back to another version.
+
+**Slice**:
+One request to generate G-code for a plate from an exact source Artifact and
+Design Version. It records the operator's engine, profiles, settings and object
+placements. A completed Slice is a private preview until the operator saves
+a Revision or the preview expires. Saving a Revision never queues a print.
+_Avoid_: print Job, Revision project
 
 **Revision project**:
 The slicer's 3MF project kept with the Revision it was sliced from, so the

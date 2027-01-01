@@ -1,0 +1,125 @@
+"""Rebuild staging and Job checks while preserving pre-existing vault data."""
+
+import hashlib
+
+import pytest
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, select
+
+from alembic import command
+from app.db.migrate import _alembic_config, run_migrations
+from app.db.models import File, Job, JobKind, SliceRequest, StagingLease
+from app.modules.ingestion.staging_leases import create_job_lease
+from tests.containers import fresh_postgres_database
+from tests.factories import build_file, build_job, build_model, build_user
+from tests.factories.migration_rows import orm_writable
+
+BEFORE = "6bdae09f919d"
+AFTER = "b2f1537a9dba"
+
+
+@pytest.fixture(
+    params=["sqlite", pytest.param("postgresql", marks=pytest.mark.postgres)]
+)
+def previous_vault(request, sqlite_at_revision, tmp_path):
+    if request.param == "sqlite":
+        url = sqlite_at_revision(BEFORE)
+    else:
+        url = fresh_postgres_database("slicing")
+        run_migrations(url)
+        command.downgrade(_alembic_config(url), BEFORE)
+    engine = create_engine(url)
+    staged = tmp_path / "intake.stl"
+    staged.write_bytes(b"pending upload")
+    try:
+        with orm_writable(engine), Session(engine) as session:
+            owner = build_user(session)
+            model = build_model(session)
+            revision = build_file(
+                session, model, filename="stored.gcode", recommended=True
+            )
+            job = build_job(session, owner=owner, kind=JobKind.INGESTION_UPLOAD)
+            create_job_lease(
+                session,
+                job_id=job.id,
+                owner_user_id=owner.id,
+                path=staged,
+                size_bytes=staged.stat().st_size,
+                sha256=hashlib.sha256(staged.read_bytes()).hexdigest(),
+                check_capacity=False,
+            )
+            session.commit()
+            ids = owner.id, revision.id, job.id
+        yield _alembic_config(url), engine, ids
+    finally:
+        engine.dispose()
+
+
+class TestSlicingMigration:
+    def test_preserves_earlier_job_inputs_with_their_revision(self, previous_vault):
+        config, engine, (owner, revision_id, job_id) = previous_vault
+
+        command.upgrade(config, AFTER)
+
+        with Session(engine) as session:
+            revision = session.get(File, revision_id)
+            assert revision is not None
+            assert not revision.manual_promotion_only
+            assert revision.is_recommended
+            job = session.get(Job, job_id)
+            assert job is not None
+            assert job.kind == JobKind.INGESTION_UPLOAD
+            lease = session.exec(
+                select(StagingLease).where(StagingLease.job_id == job_id)
+            ).one()
+            assert lease.slice_filename is None
+            assert lease.owner_user_id == owner
+            assert lease.sha256 == hashlib.sha256(b"pending upload").hexdigest()
+            assert not session.exec(select(SliceRequest)).all()
+            assert build_job(session, kind=JobKind.SLICING_SLICE).id
+            assert build_job(session, kind=JobKind.SLICING_CLEANUP).id
+
+    def test_rejects_an_ambiguous_staging_owner(self, previous_vault):
+        config, engine, (_, _, job_id) = previous_vault
+        command.upgrade(config, AFTER)
+
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE staging_leases SET slice_filename='part.stl' WHERE job_id=:job"
+                ),
+                {"job": job_id},
+            )
+
+    def test_refuses_unlinked_completed_results(self, previous_vault):
+        config, engine, (owner, revision_id, _) = previous_vault
+        command.upgrade(config, AFTER)
+
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO slice_requests "
+                    "(id, owner_user_id, owner_auth_version, idempotency_key, model_id, "
+                    "design_version_id, source_file_id, stage, plan_json, created_at) "
+                    "SELECT 'bad', :owner, 1, 'sample', model_id, design_version_id, "
+                    "id, 'completed', '{}', CURRENT_TIMESTAMP FROM files WHERE id=:revision"
+                ),
+                {"owner": owner, "revision": revision_id},
+            )
+
+    def test_roundtrip_keeps_vault_triggers_working(self, previous_vault):
+        config, engine, (_, revision_id, _) = previous_vault
+        command.upgrade(config, AFTER)
+
+        command.downgrade(config, BEFORE)
+        assert "slice_requests" not in inspect(engine).get_table_names()
+        command.upgrade(config, AFTER)
+
+        with Session(engine) as session:
+            revision = session.get(File, revision_id)
+            assert revision is not None
+            revision.revision_label = "Still usable"
+            session.commit()
+            assert revision.is_recommended
+            assert revision.revision_label == "Still usable"

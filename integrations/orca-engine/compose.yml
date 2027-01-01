@@ -1,0 +1,5 @@
+services:
+  printstash:
+    extends:
+      file: ./integrations/orca-engine/client.yml
+      service: client

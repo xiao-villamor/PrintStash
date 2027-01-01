@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **[Slice in PrintStash](docs/slicers.md#slice-in-printstash).** Connect your own OrcaSlicer engine, prepare a single-material STL plate and compare toolpaths and estimates. Save a reviewed slice as a Revision that needs testing. [Assistants](docs/mcp.md#prepare-a-slice-for-review) can prepare the same private preview. Printing requires a separate action.
+
 ## 0.19.0
 
 **Verify a backup before upgrading.** This release migrates the application

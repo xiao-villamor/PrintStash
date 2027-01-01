@@ -45,7 +45,6 @@ from app.db.models import (
     File,
     FileRevisionStatus,
     FileType,
-    LibrarySourceKind,
     Metadata,
     Model,
     OwnedStorageObject,
@@ -59,7 +58,7 @@ from app.db.stored_ids import stored_id
 from app.db.text_bounds import column_length, fits
 from app.db.volume_metadata import apply_volume
 from app.modules.identity import rbac
-from app.modules.ingestion import known_files
+from app.modules.ingestion import external_publication, known_files
 from app.modules.ingestion.commit_outcome import (
     CommitOutcome,
     resumed_outcome,
@@ -77,12 +76,10 @@ from app.modules.library.volume_metadata import incoming_volume
 from app.modules.storage import storage
 from app.modules.storage.hashing import sha256_file
 from app.modules.storage.storage_backend.contracts import (
-    CreationReceipt,
     StagedRemoteObject,
     StorageBackend,
     StorageCollisionError,
 )
-from app.modules.storage.storage_backend.local import LocalStorageBackend
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.modules.storage.storage_ownership import (
     abandon_publication,
@@ -470,6 +467,11 @@ class Revision:
     # A Model's first live G-code claims the recommendation marker unless the
     # caller manages recommendation itself.
     auto_recommend_first_gcode: bool = True
+    manual_promotion_only: bool = False
+
+    @property
+    def can_recommend_first(self) -> bool:
+        return self.auto_recommend_first_gcode and not self.manual_promotion_only
 
 
 @dataclass(frozen=True)
@@ -497,6 +499,7 @@ class ArtifactCommand:
     staged_origin: StagedRemoteObject | None = None
     batch_commit: BatchCommitReference | None = None
     on_reserved: Callable[[], None] | None = None
+    on_recorded: Callable[[Session, File], None] | None = None
     distinct_within: known_files.DistinctWithin | None = None
 
 
@@ -515,10 +518,17 @@ class _Published:
 
     size_bytes: int
     source_mtime: float | None
-    receipt: CreationReceipt | None
+    publication: PendingPublication | external_publication.Writeback | None = None
+
     # Vault bytes carry a pending ownership publication; linked NAS bytes stay
     # user-owned and carry none.
-    publication: PendingPublication | None
+    @property
+    def vault_publications(self) -> tuple[PendingPublication, ...]:
+        return (
+            (self.publication,)
+            if isinstance(self.publication, PendingPublication)
+            else ()
+        )
 
 
 def _serialize_artifact_persistence(
@@ -535,38 +545,6 @@ def _serialize_artifact_persistence(
             return func(session, command, *args, **kwargs)
 
     return serialized
-
-
-def _bound_library(
-    session: Session, destination: Destination
-) -> ExternalLibrary | None:
-    """The external library a destination writes into, proven still bound.
-
-    External roots are independently owned from the active vault backend.
-    A write-back revalidates the durable marker before reserving a version or
-    publishing bytes so a remount/replacement cannot receive a write. Indexing
-    in place writes nothing into the source: its scan pins the root itself.
-    """
-    if isinstance(destination, VaultDestination):
-        return None
-    from app.modules.sources.root_binding import (
-        ExternalRootBindingError,
-        assert_root_binding,
-    )
-
-    library = session.get(ExternalLibrary, destination.library_id)
-    if library is None:
-        raise ExternalRootBindingError("unbound", "external_library_missing")
-    if isinstance(destination, ExternalWriteback):
-        if library.source_kind != LibrarySourceKind.MOUNTED:
-            # Remote sources are intentionally read-only. A future writeback
-            # capability must prove atomic create/replace per protocol before
-            # it can cross this boundary.
-            raise ExternalRootBindingError("read_only", "remote_writeback_disabled")
-        assert_root_binding(library)
-    elif library.writeback_enabled:
-        assert_root_binding(library)
-    return library
 
 
 def _mtime(path: str) -> float | None:
@@ -648,38 +626,33 @@ def _publish(
             destination.source_mtime
             if destination.source_mtime is not None
             else _mtime(reserved.key),
-            None,
-            None,
         )
     if isinstance(destination, ExternalWriteback):
         # A NAS path is independent of the active vault backend. Bind a local
         # adapter to this library root so its ownership proof cannot be
         # interpreted as an S3/WebDAV key.
-        from app.modules.sources.root_binding import expected_root_marker
-
         if library is None:
             raise RuntimeError("external_library_missing")
-        library_root = Path(library.root_path).expanduser().resolve(strict=False)
-        external_backend = LocalStorageBackend(
-            external_roots=(library_root,),
-            external_root_bindings={library_root: expected_root_marker(library)},
-        )
         # ``move_in`` performs the only authoritative collision check using
         # the backend's atomic create-only primitive. Linked NAS bytes remain
         # user-owned: publish add-only and do not create a vault
         # ownership-ledger row or delete intent.
-        receipt = external_backend.move_in(
-            command.staged_path, reserved.key, expected_sha256=command.blob_hash
+        writeback = external_publication.publish(
+            session,
+            library,
+            staged_path=command.staged_path,
+            key=reserved.key,
+            sha256=command.blob_hash,
+            manual_promotion_only=command.revision.manual_promotion_only,
         )
         # Capture the on-disk mtime of the file just written so the next scan
         # recognises it as unchanged (no re-import).
         return _Published(
-            receipt.size,
+            writeback.receipt.size,
             destination.source_mtime
             if destination.source_mtime is not None
             else _mtime(reserved.key),
-            receipt,
-            None,
+            writeback,
         )
     publication = prepare_file(
         session,
@@ -691,7 +664,7 @@ def _publish(
         move=True,
         remote_source=command.staged_origin,
     )
-    return _Published(publication.receipt.size, None, publication.receipt, publication)
+    return _Published(publication.receipt.size, None, publication)
 
 
 def _refuse_present_bytes(
@@ -750,9 +723,7 @@ def _record(
             if recommended_rows:
                 session.flush()
         else:
-            is_recommended = (
-                revision.auto_recommend_first_gcode and not recommended_rows
-            )
+            is_recommended = revision.can_recommend_first and not recommended_rows
 
     file_row = File(
         model_id=model_id,
@@ -767,6 +738,7 @@ def _record(
         revision_status=revision.status,
         revision_notes=revision.notes,
         is_recommended=is_recommended,
+        manual_promotion_only=revision.manual_promotion_only,
         is_external=external,
         external_library_id=None
         if isinstance(destination, VaultDestination)
@@ -831,6 +803,10 @@ def _record(
                 )
             )
     content_changed(session, "model", [model_id])
+    if command.on_recorded is not None:
+        command.on_recorded(session, file_row)
+    if isinstance(published.publication, external_publication.Writeback):
+        published.publication.adopt(session, file_row)
     if command.batch_commit is not None:
         from .batch_store import record_committed
 
@@ -838,9 +814,7 @@ def _record(
     session.flush()
     finish_publication_batch(
         session,
-        publications=(published.publication,)
-        if published.publication is not None
-        else (),
+        publications=published.vault_publications,
         retirements=retirements,
     )
     # Derivatives are not part of the File+Metadata integrity boundary. The
@@ -886,7 +860,17 @@ def persist_artifact(
     # A caller's volume evidence is refused before anything is reserved or moved.
     volume = incoming_volume(command.meta, command.file_type)
     backend = get_backend()
-    library = _bound_library(session, command.destination)
+    destination = command.destination
+    library = None
+    if not isinstance(destination, VaultDestination):
+        # Remote sources are intentionally read-only. A future writeback
+        # capability must prove atomic create/replace per protocol before
+        # it can cross this boundary.
+        library = external_publication.bound_library(
+            session,
+            destination.library_id,
+            writing=isinstance(destination, ExternalWriteback),
+        )
 
     if command.ingestion_key is not None:
         existing_ingestion = session.exec(
@@ -921,11 +905,17 @@ def persist_artifact(
         session.commit()
     except BaseException as exc:
         session.rollback()
+        publication = published.publication if published is not None else None
+        if isinstance(publication, external_publication.Writeback):
+            try:
+                publication.rollback()
+            except Exception as cleanup_exc:
+                exc.add_note(f"pending writeback cleanup failed: {cleanup_exc}")
+            raise
         if commit_started and isinstance(exc, OperationCancelled):
             # A cooperative stop cannot determine whether COMMIT was acknowledged.
             # Keep authoritative bytes and ownership; retry finds any committed File.
             raise
-        publication = published.publication if published is not None else None
         if commit_started and publication is not None:
             key = publication.receipt.key
             try:
