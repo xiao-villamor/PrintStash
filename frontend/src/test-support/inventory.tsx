@@ -5,7 +5,7 @@ import { LocalInventory, useInventory } from "@/features/inventory";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { Spool } from "@/types/inventory";
 
-await import("@/features/inventory/messages/en.json");
+import english from "@/features/inventory/messages/en.json";
 
 export const INVENTORY = "/api/v1/inventory";
 
@@ -17,6 +17,7 @@ export function renderInventory(spools: Spool[], { routes, ...options }: RenderA
   const app = renderApp(<Inventory />, {
     at: "/materials",
     ...options,
+    seed: [[["feature-messages", "inventory", "en"], english], ...(options.seed ?? [])],
     routes: {
       [`GET ${INVENTORY}`]: () =>
         json({ source: stored.length > 0 ? "local" : "unconfigured", spools: stored }),
