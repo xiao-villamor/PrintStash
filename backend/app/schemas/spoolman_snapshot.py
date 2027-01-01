@@ -15,6 +15,7 @@ from app.schemas.spool_inventory import (
     Revision,
     SpoolCreate,
     SpoolSpecifications,
+    scalar_type,
 )
 
 Weight = Annotated[Decimal, Field(ge=0, le=MAX_GRAMS, allow_inf_nan=False)]
@@ -61,7 +62,9 @@ class SnapshotRow(BaseModel):
     location: Label | None = None
     lot_nr: Label | None = None
     comment: str | None = None
-    extra: dict[Label, str] = Field(default_factory=dict, max_length=32)
+    extra: dict[Label, Annotated[str, Field(max_length=1202)]] = Field(
+        default_factory=dict, max_length=32
+    )
 
     def opening(self) -> SpoolCreate:
         filament = self.filament
@@ -102,6 +105,11 @@ class SnapshotRow(BaseModel):
                 opened_on=self.first_used.date() if self.first_used else None,
                 lot=self.lot_nr,
                 notes=self.comment,
+                extra_types={
+                    key: kind
+                    for key, raw in sorted(self.extra.items())
+                    if (kind := scalar_type(raw)) is not None
+                },
                 extra={key: _extra(value) for key, value in sorted(self.extra.items())},
             ),
         )

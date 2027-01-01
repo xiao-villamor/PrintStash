@@ -21,7 +21,7 @@ export function SpecificationFields({
   const update = (patch: Partial<Draft>) => onChange({ ...draft, ...patch });
   const changeField = (
     key: number,
-    patch: Partial<Pick<Draft["extra"][number], "name" | "value">>,
+    patch: Partial<Pick<Draft["extra"][number], "name" | "value" | "kind">>,
   ) =>
     update({
       extra: draft.extra.map((field) => (field.id === key ? { ...field, ...patch } : field)),
@@ -87,12 +87,12 @@ export function SpecificationFields({
             />
           </FormField>
         </div>
-        {draft.extra.map(({ name, value, id: key }, index) => {
+        {draft.extra.map(({ name, value, kind, id: key }, index) => {
           const repeated = draft.extra
             .slice(0, index)
             .some((field) => field.name.trim() === name.trim());
           return (
-            <div key={key} className="grid gap-2 sm:col-span-2 sm:grid-cols-2">
+            <div key={key} className="grid gap-2 border-t pt-3 sm:col-span-2 sm:grid-cols-3">
               <FormField label={text("field")} htmlFor={id + key}>
                 <Input
                   id={id + key}
@@ -111,9 +111,25 @@ export function SpecificationFields({
                   onChange={(event) => changeField(key, { name: event.target.value })}
                 />
               </FormField>
-              <TextField
-                label={text("value")}
-                maxLength={200}
+              <FormField label={text("fieldType")} htmlFor={id + "kind" + key}>
+                <select
+                  id={id + "kind" + key}
+                  className={selectClass}
+                  value={kind}
+                  onChange={(event) => {
+                    const next = kinds.find((option) => option === event.target.value);
+                    if (next) changeField(key, { kind: next, value: "" });
+                  }}
+                >
+                  {kinds.map((option) => (
+                    <option key={option} value={option}>
+                      {text(option)}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+              <CustomValue
+                kind={kind}
                 value={value}
                 onChange={(next) => changeField(key, { value: next })}
               />
@@ -139,7 +155,7 @@ export function SpecificationFields({
             update({
               extra: [
                 ...draft.extra,
-                { name: "", value: "", id: (draft.extra.at(-1)?.id ?? -1) + 1 },
+                { name: "", kind: "text", value: "", id: (draft.extra.at(-1)?.id ?? -1) + 1 },
               ],
             })
           }
@@ -148,5 +164,51 @@ export function SpecificationFields({
         </Button>
       </div>
     </Disclosure>
+  );
+}
+
+const selectClass = "h-9 w-full rounded-md border border-field-edge bg-field-surface px-2 text-sm";
+const kinds = ["text", "number", "date", "boolean"] as const;
+
+function CustomValue({
+  kind,
+  value,
+  onChange,
+}: {
+  kind: Draft["extra"][number]["kind"];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  const text = useInventoryText();
+  if (kind === "text")
+    return <TextField label={text("value")} maxLength={200} value={value} onChange={onChange} />;
+  return (
+    <FormField label={text("value")} htmlFor={id}>
+      {kind === "boolean" ? (
+        <select
+          className={selectClass}
+          required
+          id={id}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          <option value="" disabled>
+            —
+          </option>
+          <option value="true">{text("yes")}</option>
+          <option value="false">{text("no")}</option>
+        </select>
+      ) : (
+        <Input
+          required
+          id={id}
+          type={kind}
+          step={kind === "number" ? "any" : undefined}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      )}
+    </FormField>
   );
 }

@@ -102,5 +102,19 @@
   "imported": "追加 {created} 件。登録済み {unchanged} 件。",
   "importCount": "インポート ({count})",
   "labelSize": "ラベルサイズ",
-  "copies": "枚数"
+  "copies": "枚数",
+  "fieldType": "フィールドの種類",
+  "text": "テキスト",
+  "number": "数値",
+  "date": "日付",
+  "boolean": "はい／いいえ",
+  "yes": "はい",
+  "no": "いいえ",
+  "manufacturers": "メーカー一覧",
+  "newManufacturer": "新しいメーカー",
+  "savedManufacturer": "保存済みのメーカー",
+  "chooseManufacturer": "メーカーを選択",
+  "futureOnly": "変更は今後追加するスプールにのみ適用されます。",
+  "deleteManufacturer": "このメーカーを削除しますか？",
+  "manufacturerConflict": "名前が既に使われているか、保存した情報が変更されました。一覧を確認して再試行してください。"
 }

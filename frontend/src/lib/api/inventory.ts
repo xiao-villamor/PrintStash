@@ -1,6 +1,8 @@
-import { getJson, sendJson, type GetJsonOptions } from "@/lib/api/request";
+import { requestApi, getJson, sendJson, type GetJsonOptions } from "@/lib/api/request";
 import type {
   CatalogPage,
+  Manufacturer,
+  ManufacturerDetails,
   Inventory,
   Spool,
   SpoolDetails,
@@ -78,4 +80,21 @@ export function previewSpoolmanSnapshot(rows: unknown[]): Promise<{
   conflicts: number[];
 }> {
   return sendJson(`${inventoryPath}/import/spoolman/preview`, "POST", rows);
+}
+
+const manufacturers = inventoryPath + "/manufacturers";
+
+export function saveManufacturer(details: ManufacturerDetails, base: Manufacturer | null) {
+  return base
+    ? sendJson<Manufacturer>(manufacturers + "/" + base.id, "PUT", {
+        ...details,
+        revision: base.revision,
+      })
+    : sendJson<Manufacturer>(manufacturers, "POST", details);
+}
+
+export function deleteManufacturer(base: Manufacturer) {
+  return requestApi<void>(manufacturers + "/" + base.id + "?revision=" + base.revision, {
+    method: "DELETE",
+  });
 }

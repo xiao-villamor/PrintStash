@@ -21,6 +21,14 @@ test.describe("Local inventory", () => {
     const dialog = page.getByRole("dialog");
     const roll = page.getByRole("row", { name: /Ocean PLA/ });
     const save = dialog.getByRole("button", { name: "Save", exact: true });
+    await test.step("Save a manufacturer without activating local stock", async () => {
+      await page.getByRole("button", { name: "Manufacturers", exact: true }).click();
+      await dialog.getByLabel("Name", { exact: true }).fill("Workshop");
+      await dialog.getByLabel("Tare (g)").fill("200");
+      await save.click();
+      await expect(dialog).toHaveCount(0);
+      await page.reload();
+    });
     await test.step("Register the roll", async () => {
       await expect(page.getByText(/can’t switch to Spoolman later/)).toBeVisible();
       await page.getByRole("button", { name: "Add spool" }).click();
@@ -28,7 +36,8 @@ test.describe("Local inventory", () => {
       await expect(dialog.getByLabel("Material", { exact: true })).toHaveValue("PLA");
       await dialog.getByLabel("Starting weight (g)").fill("1000");
       await dialog.getByLabel("Remaining weight (g)").fill("1000");
-      await dialog.getByLabel("Tare (g)").fill("200");
+      await dialog.getByLabel("Saved manufacturer").selectOption({ label: "Workshop" });
+      await expect(dialog.getByLabel("Tare (g)")).toHaveValue("200");
       await dialog.getByText("Filament and purchase details").click();
       await dialog.getByLabel("Diameter (mm)").fill("2");
       await dialog.getByLabel("Density (g/cm³)").fill("1.25");
@@ -37,6 +46,10 @@ test.describe("Local inventory", () => {
       await dialog.getByRole("button", { name: "Add custom field" }).click();
       await dialog.getByLabel("Field name").fill("Finish");
       await dialog.getByLabel("Value").fill("Silk");
+      await dialog.getByRole("button", { name: "Add custom field" }).click();
+      await dialog.getByLabel("Field name").last().fill("Cycles");
+      await dialog.getByLabel("Field type").last().selectOption("number");
+      await dialog.getByLabel("Value").last().fill("4");
       await save.click();
       await expect(roll).toBeVisible();
     });
@@ -76,6 +89,8 @@ test.describe("Local inventory", () => {
       const csv = await readFile(await (await download).path(), "utf8");
       expect(csv).toContain("OC-42");
       expect(csv).toContain("Silk");
+      expect(csv).toContain('""Cycles"":""number""');
+      expect(csv).toContain("Workshop");
       expect(csv).toContain("Second PLA");
       expect(csv).toContain("Ocean PLA");
       await location.selectOption("");

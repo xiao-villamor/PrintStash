@@ -16,7 +16,8 @@ Existing Spoolman installations keep their connection and history. Only one
 system should charge a physical print.
 
 [Implementation in progress](https://github.com/xiao-villamor/PrintStash/pull/1134)
-covers an offline filament catalog, individual rolls, profiles, custom fields,
+covers an offline filament catalog, individual rolls, profiles, saved manufacturers
+with default empty-spool weights, text, number, date and yes/no custom fields,
 weighing and history, grouped stock, QR labels, an optional USB NFC reader,
 queue reservations, live usage, measured per-roll adjustments, CSV export,
 snapshot preview and import, monitoring and authenticated spool HTTP and WebSocket routes.
@@ -25,7 +26,8 @@ The remaining goal is to support the workflows people rely on in Spoolman.
 
 - Automatically reconcile multiple feeds when a printer identifies each
   roll’s usage. Keep combined totals available for operator review.
-- Manage reusable manufacturers, filament specifications and typed fields.
+- Reuse custom field definitions across rolls, filaments and manufacturers.
+  Keep each roll’s measurements independent of future changes to defaults.
 - Let existing users preview and verify a migration, including references
   from printers and tags, before changing the inventory owner.
 - Support printer clients that use the Spoolman API. Verify the workflows

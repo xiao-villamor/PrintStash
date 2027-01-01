@@ -1,6 +1,7 @@
 """Filament rolls PrintStash keeps itself: list, register, edit, weigh, history."""
 
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import PlainTextResponse
@@ -16,6 +17,9 @@ from app.schemas.spool_inventory import (
     CatalogPage,
     InventoryRead,
     LocalSpoolRead,
+    ManufacturerCreate,
+    ManufacturerRead,
+    ManufacturerUpdate,
     SpoolCreate,
     SpoolMovementRead,
     SpoolUpdate,
@@ -99,3 +103,31 @@ def import_spoolman_snapshot(
 )
 def read_inventory_metrics(session: Database) -> PlainTextResponse:
     return PlainTextResponse(metrics.render(session), media_type=CONTENT_TYPE_LATEST)
+
+
+@router.post("/manufacturers", status_code=201, dependencies=[Depends(require_auth)])
+def create_manufacturer(
+    payload: ManufacturerCreate, actor: Admin, session: Database
+) -> ManufacturerRead:
+    return stock.save_manufacturer(session, actor, payload)
+
+
+@router.put("/manufacturers/{manufacturer_id}", dependencies=[Depends(require_auth)])
+def update_manufacturer(
+    manufacturer_id: UUID, payload: ManufacturerUpdate, actor: Admin, session: Database
+) -> ManufacturerRead:
+    return stock.save_manufacturer(session, actor, payload, manufacturer_id)
+
+
+@router.delete(
+    "/manufacturers/{manufacturer_id}",
+    status_code=204,
+    dependencies=[Depends(require_auth)],
+)
+def delete_manufacturer(
+    manufacturer_id: UUID,
+    revision: Annotated[int, Query(gt=0, le=MAX_INTEGER)],
+    actor: Admin,
+    session: Database,
+) -> None:
+    stock.delete_manufacturer(session, actor, manufacturer_id, revision)

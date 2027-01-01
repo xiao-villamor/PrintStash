@@ -102,5 +102,19 @@
   "imported": "Ajoutées {created}. Déjà importées {unchanged}.",
   "importCount": "Importer ({count})",
   "labelSize": "Format de l’étiquette",
-  "copies": "Exemplaires"
+  "copies": "Exemplaires",
+  "fieldType": "Type de champ",
+  "text": "Texte",
+  "number": "Nombre",
+  "date": "Date",
+  "boolean": "Oui ou non",
+  "yes": "Oui",
+  "no": "Non",
+  "manufacturers": "Fabricants",
+  "newManufacturer": "Nouveau fabricant",
+  "savedManufacturer": "Fabricant enregistré",
+  "chooseManufacturer": "Choisir un fabricant",
+  "futureOnly": "Les modifications concernent uniquement les futures bobines.",
+  "deleteManufacturer": "Supprimer ce fabricant ?",
+  "manufacturerConflict": "Ce nom existe déjà ou les données ont changé. Vérifiez la liste et réessayez."
 }

@@ -11,6 +11,7 @@ import { requestKey } from "@/lib/request-key";
 import { toast } from "@/lib/toast";
 import type { Spool, SpoolDetails, SpoolOpening } from "@/types/inventory";
 
+import { ManufacturerPicker } from "./manufacturers";
 import { SpecificationFields } from "./specification-fields";
 import { draftSpecifications, serializeSpecifications } from "./specifications";
 import { readWeight } from "./balance";
@@ -26,6 +27,7 @@ interface DetailsDraft {
   location: string;
   specs?: ReturnType<typeof draftSpecifications>;
   tare: string;
+  suggestedTare?: boolean;
 }
 
 const EMPTY: DetailsDraft = {
@@ -157,7 +159,7 @@ function DetailsFields({
           value={draft.tare}
           optional
           check={notNegative}
-          onChange={(tare) => onChange({ tare })}
+          onChange={(tare) => onChange({ tare, suggestedTare: false })}
         />
       </div>
     </div>
@@ -236,6 +238,19 @@ export function AddSpoolDialog({
         void save({ kind: "create", spool, operationId });
       }}
     >
+      <ManufacturerPicker
+        onApply={(row) =>
+          setDraft((current) => ({
+            ...current,
+            vendor: row.name,
+            tare:
+              current.tare.trim() && !current.suggestedTare
+                ? current.tare
+                : String(row.tare_g ?? ""),
+            suggestedTare: !current.tare.trim() || current.suggestedTare === true,
+          }))
+        }
+      />
       {!template && (
         <FilamentTemplate
           onApply={(profile) => {
@@ -245,6 +260,7 @@ export function AddSpoolDialog({
               name: profile.name,
               material: profile.material_type ?? "",
               vendor: profile.material_brand ?? "",
+              tare: current.suggestedTare ? "" : current.tare,
               specs: {
                 ...(current.specs ?? draftSpecifications()),
                 diameter_mm: String(profile.diameter_mm ?? ""),

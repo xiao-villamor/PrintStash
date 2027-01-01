@@ -1,9 +1,10 @@
 """Wire contract of the filament inventory PrintStash keeps itself."""
 
+import json
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
-from math import pi
+from math import isfinite, pi
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
@@ -48,6 +49,26 @@ class InventorySource(StrEnum):
     SPOOLMAN = "spoolman"
 
 
+class CustomFieldType(StrEnum):
+    NUMBER = "number"
+    DATE = "date"
+    BOOLEAN = "boolean"
+
+
+def scalar_type(raw: str) -> CustomFieldType | None:
+    if len(raw.strip()) > 200:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError, RecursionError:
+        return None
+    if isinstance(value, bool):
+        return CustomFieldType.BOOLEAN
+    if isinstance(value, (int, float)) and isfinite(value):
+        return CustomFieldType.NUMBER
+    return None
+
+
 class SpoolSpecifications(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -63,7 +84,11 @@ class SpoolSpecifications(BaseModel):
     notes: str | None = Field(default=None, max_length=4000)
     extra: dict[Label, Label] = Field(default_factory=dict, max_length=32)
 
-    @field_validator("extra", mode="before")
+    extra_types: dict[Label, CustomFieldType] = Field(
+        default_factory=dict, max_length=32, exclude_if=lambda kinds: not kinds
+    )
+
+    @field_validator("extra", "extra_types", mode="before")
     @classmethod
     def unique_names(cls, value: object) -> object:
         if isinstance(value, dict):
@@ -71,6 +96,28 @@ class SpoolSpecifications(BaseModel):
             if len(names) != len(set(names)):
                 raise ValueError("Custom field names must be distinct")
         return value
+
+    @model_validator(mode="after")
+    def validate_custom_values(self) -> Self:
+        for name, kind in self.extra_types.items():
+            raw = self.extra.get(name)
+            if raw is None:
+                raise ValueError("Missing custom field value")
+            if kind == CustomFieldType.DATE:
+                if date.fromisoformat(raw).isoformat() != raw:
+                    raise ValueError("Expected YYYY-MM-DD")
+            elif scalar_type(raw) != kind:
+                raise ValueError(f"Expected a JSON {kind}")
+        return self
+
+    def encoded_fields(self) -> dict[str, str]:
+        return {
+            key: value
+            if self.extra_types.get(key)
+            in (CustomFieldType.BOOLEAN, CustomFieldType.NUMBER)
+            else json.dumps(value)
+            for key, value in self.extra.items()
+        }
 
     def length_m(self, grams: float) -> float | None:
         if self.density_g_cm3 is None or self.diameter_mm is None:
@@ -96,7 +143,29 @@ class LocalSpoolRead(BaseModel):
     archived: bool
 
 
+class ManufacturerCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    name: Label
+    tare_g: Grams | None
+    notes: str | None = Field(max_length=4000)
+
+
+class ManufacturerUpdate(ManufacturerCreate):
+    revision: Revision
+
+
+class ManufacturerRead(BaseModel):
+    id: UUID
+    revision: Revision
+    name: Label
+    tare_g: float | None
+    notes: str | None
+
+
 class InventoryRead(BaseModel):
+    manufacturers: list[ManufacturerRead] = Field(
+        default_factory=list, exclude_if=lambda rows: not rows
+    )
     source: InventorySource
     spools: list[LocalSpoolRead] = Field(
         description="Rolls kept by PrintStash, archived ones included. Empty while "

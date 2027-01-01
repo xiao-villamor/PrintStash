@@ -759,7 +759,13 @@ class TestSpoolSpecifications:
             "price": 24,
             "lot": "F-12",
             "purchased_on": "2026-04-20",
-            "extra": {"Finish": "Satin"},
+            "extra": {
+                "Finish": "Satin",
+                "Dry": "false",
+                "Temp": "65.5",
+                "Due": "2028-02-29",
+            },
+            "extra_types": {"Dry": "boolean", "Temp": "number", "Due": "date"},
         }
         response = client.post(
             SPOOLS, headers=auth_headers, json={**DRAFT, "specifications": specs}
@@ -769,6 +775,13 @@ class TestSpoolSpecifications:
         assert spool["remaining_m"] == 254.648
         saved = client.get(INVENTORY, headers=auth_headers).json()["spools"][0]
         assert {key: saved["specifications"][key] for key in specs} == specs
+        compatible = client.get(f"/api/v1/spool/{spool['id']}", headers=auth_headers)
+        assert compatible.json()["extra"] == {
+            "Finish": '"Satin"',
+            "Dry": "false",
+            "Temp": "65.5",
+            "Due": '"2028-02-29"',
+        }
         unchanged = client.patch(
             f"{SPOOLS}/{spool['id']}",
             headers=auth_headers,
@@ -790,6 +803,13 @@ class TestSpoolSpecifications:
             {"diameter_mm": 0},
             {"extra": {"": "invalid"}},
             {"extra": {"Finish": "Satin", " Finish ": "Matte"}},
+            {"extra_types": {"Dry": "boolean"}},
+            {"extra": {"Dry": "yes"}, "extra_types": {"Dry": "boolean"}},
+            {"extra": {"X": "1"}, "extra_types": {"X": "number", " X ": "date"}},
+            {"extra": {"X": "1e999"}, "extra_types": {"X": "number"}},
+            {"extra": {"X": "NaN"}, "extra_types": {"X": "number"}},
+            {"extra": {"X": "01"}, "extra_types": {"X": "number"}},
+            {"extra": {"X": "2026-02-29"}, "extra_types": {"X": "date"}},
             {"opened_on": "yesterday"},
         ],
     )
@@ -874,7 +894,7 @@ class TestSpoolmanSnapshot:
         "lot_nr": "L7",
         "archived": True,
         "comment": "Last roll",
-        "extra": {"finish": '"silk"'},
+        "extra": {"finish": '"silk"', "dry": "false", "cycles": "3", "code": '"001"'},
     }
 
     def test_previews_new_rolls_without_selecting_inventory(
@@ -956,12 +976,56 @@ class TestSpoolmanSnapshot:
         assert archived["color_hex"] == "112233"
         assert archived["specifications"]["price"] == 0
         assert archived["specifications"]["lot"] == "L7"
-        assert archived["specifications"]["extra"] == {"finish": "silk"}
+        assert archived["specifications"]["extra"] == {
+            "finish": "silk",
+            "dry": "false",
+            "cycles": "3",
+            "code": "001",
+        }
+        assert archived["specifications"]["extra_types"] == {
+            "dry": "boolean",
+            "cycles": "number",
+        }
         history = client.get(
             f"{SPOOLS}/{archived['id']}/history", headers=auth_headers
         ).json()
         assert len(history) == 1
         assert history[0]["reason"] == "Spoolman #18"
+
+    def test_replays_legacy_untyped_snapshot_without_changing_stock(
+        self, client: TestClient, auth_headers, db_session: Session
+    ):
+        legacy = {**self.item, "extra": {"dry": '"false"', "cycles": '"3"'}}
+        typed = {**self.item, "extra": {"dry": "false", "cycles": "3"}}
+        assert (
+            client.post(self.path, headers=auth_headers, json=[legacy]).json()[
+                "created"
+            ]
+            == 1
+        )
+        before = client.get(INVENTORY, headers=auth_headers).json()
+        assert (
+            client.post(self.path, headers=auth_headers, json=[typed]).status_code
+            == 409
+        )
+        movement = db_session.exec(select(LocalSpoolMovement)).one()
+        movement.request_digest = (
+            "d7d09151648f95ac35137829b828f59f62853a72fc4e7ffc225ba281c3470639"
+        )
+        db_session.commit()
+        assert (
+            client.post(
+                self.path + "/preview", headers=auth_headers, json=[typed]
+            ).json()["unchanged"]
+            == 1
+        )
+        assert (
+            client.post(self.path, headers=auth_headers, json=[typed]).json()[
+                "unchanged"
+            ]
+            == 1
+        )
+        assert client.get(INVENTORY, headers=auth_headers).json() == before
 
     def test_conflicting_second_row_rolls_back_first(
         self, client: TestClient, auth_headers
@@ -1052,3 +1116,57 @@ class TestInventoryMetrics:
             ).status_code
             == 403
         )
+
+
+class TestManufacturers:
+    path = INVENTORY + "/manufacturers"
+    draft = {"name": "  Werkstatt  ", "tare_g": 145.125, "notes": "Cardboard"}
+
+    def test_defaults_are_independent_of_physical_rolls(
+        self, client: TestClient, auth_headers
+    ):
+        created = client.post(self.path, headers=auth_headers, json=self.draft)
+        assert created.status_code == 201, created.text
+        row = created.json()
+        assert row == {
+            **self.draft,
+            "name": "Werkstatt",
+            "id": row["id"],
+            "revision": 1,
+        }
+        assert client.get(INVENTORY, headers=auth_headers).json() == {
+            "source": "unconfigured",
+            "manufacturers": [row],
+            "spools": [],
+        }
+        duplicate = client.post(
+            self.path, headers=auth_headers, json={**self.draft, "name": "werkstatt"}
+        )
+        assert duplicate.status_code == 409
+        roll = client.post(
+            SPOOLS,
+            headers=auth_headers,
+            json={**DRAFT, "vendor": row["name"], "tare_g": row["tare_g"]},
+        ).json()
+        path = f"{self.path}/{row['id']}"
+        changes = {**self.draft, "name": "New", "tare_g": 0, "revision": 1}
+        updated = client.put(path, headers=auth_headers, json=changes)
+        assert updated.json() == {**changes, "id": row["id"], "revision": 2}
+        assert client.put(path, headers=auth_headers, json=changes).status_code == 409
+        assert (
+            client.delete(path + "?revision=1", headers=auth_headers).status_code == 409
+        )
+        assert (
+            client.delete(path + "?revision=2", headers=auth_headers).status_code == 204
+        )
+        assert client.get(INVENTORY, headers=auth_headers).json() == {
+            "source": "local",
+            "spools": [roll],
+        }
+        assert client.put(path, headers=auth_headers, json=changes).status_code == 404
+
+    def test_requires_admin(self, client: TestClient, user_headers):
+        response = client.post(
+            self.path, headers=user_headers(scope="write"), json=self.draft
+        )
+        assert response.status_code == 403

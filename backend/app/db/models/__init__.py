@@ -254,6 +254,7 @@ from .library import (
 from .library import (
     Tag as Tag,
 )
+from .local_spools import LocalManufacturer as LocalManufacturer
 from .local_spools import LocalSpool as LocalSpool
 from .local_spools import LocalSpoolMovement as LocalSpoolMovement
 from .local_spools import SpoolMovementKind as SpoolMovementKind

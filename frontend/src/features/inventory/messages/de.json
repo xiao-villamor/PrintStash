@@ -102,5 +102,19 @@
   "imported": "Hinzugefügt {created}. Bereits importiert {unchanged}.",
   "importCount": "Importieren ({count})",
   "labelSize": "Etikettengröße",
-  "copies": "Exemplare"
+  "copies": "Exemplare",
+  "fieldType": "Feldtyp",
+  "text": "Text",
+  "number": "Zahl",
+  "date": "Datum",
+  "boolean": "Ja oder Nein",
+  "yes": "Ja",
+  "no": "Nein",
+  "manufacturers": "Hersteller",
+  "newManufacturer": "Neuer Hersteller",
+  "savedManufacturer": "Gespeicherter Hersteller",
+  "chooseManufacturer": "Hersteller auswählen",
+  "futureOnly": "Änderungen gelten nur für neue Spulen.",
+  "deleteManufacturer": "Diesen Hersteller löschen?",
+  "manufacturerConflict": "Der Name ist vergeben oder die Daten wurden geändert. Prüfe die Liste und versuche es erneut."
 }

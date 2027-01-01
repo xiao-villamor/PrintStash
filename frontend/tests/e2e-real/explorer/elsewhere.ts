@@ -243,6 +243,8 @@ export const ELSEWHERE = {
   inventory: of(
     "materials",
     "createSpool",
+    "saveManufacturer",
+    "deleteManufacturer",
     "importSpoolmanSnapshot",
     "previewSpoolmanSnapshot",
     "updateSpool",

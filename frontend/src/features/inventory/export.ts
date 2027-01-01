@@ -22,11 +22,15 @@ const columns = [
   "lot",
   "notes",
   "extra",
+  "extra_types",
 ] as const satisfies readonly (keyof (Spool & SpoolSpecifications))[];
 
 function cell(spool: Spool, key: (typeof columns)[number]) {
   const row = { ...spool, ...spool.specifications };
-  const value = key === "extra" && row.extra ? JSON.stringify(row.extra) : String(row[key] ?? "");
+  const value =
+    (key === "extra" || key === "extra_types") && row[key]
+      ? JSON.stringify(row[key])
+      : String(row[key] ?? "");
   if (key === "id" || key === "archived" || key.endsWith("_g")) return value;
   const safe = /^\s*[=+@-]/u.test(value) ? "'" + value : value;
   return '"' + safe.replaceAll('"', '""') + '"';

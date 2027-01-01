@@ -1,6 +1,7 @@
 """Filament rolls PrintStash keeps itself, and every change to their balance."""
 
 from enum import StrEnum
+from uuid import UUID, uuid4
 
 from pydantic import NaiveDatetime
 from sqlalchemy import JSON, BigInteger, CheckConstraint, Column, Index, text
@@ -82,3 +83,20 @@ class LocalSpoolMovement(SQLModel, table=True):
         default=None, foreign_key="users.id", ondelete="SET NULL"
     )
     created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class LocalManufacturer(SQLModel, table=True):
+    """Reusable defaults. Each physical spool keeps the values it was opened with."""
+
+    __tablename__ = "local_manufacturers"
+    __table_args__ = (
+        CheckConstraint("revision > 0", name="revision_positive"),
+        CheckConstraint("tare_mg IS NULL OR tare_mg >= 0", name="tare_not_negative"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    revision: int = Field(default=1, sa_column=Column(BigInteger, nullable=False))
+    name: str = Field(max_length=200)
+    name_key: str = Field(max_length=600, unique=True)
+    tare_mg: int | None = Field(default=None, sa_type=BigInteger)
+    notes: str | None = Field(default=None, max_length=4000)

@@ -1,6 +1,5 @@
 """Present the local roll's own filament snapshot to Spoolman clients."""
 
-import json
 from math import pi
 
 from sqlmodel import Session, col, select
@@ -88,9 +87,7 @@ def record(row: LocalSpool) -> SpoolRecord:
         price=props.price if props else None,
         lot_nr=props.lot if props else None,
         comment=props.notes if props else None,
-        extra={key: json.dumps(value) for key, value in props.extra.items()}
-        if props
-        else {},
+        extra=props.encoded_fields() if props else {},
     )
 
 

@@ -10,6 +10,8 @@ import {
 
 import {
   searchProductCatalog,
+  saveManufacturer,
+  deleteManufacturer,
   importSpoolmanSnapshot,
   previewSpoolmanSnapshot,
   createSpool,
@@ -21,6 +23,8 @@ import {
 import { queryKeys } from "@/lib/query-client";
 import type {
   Inventory,
+  Manufacturer,
+  ManufacturerDetails,
   Spool,
   SpoolDetails,
   SpoolMovement,
@@ -153,5 +157,21 @@ export function useSnapshotImport() {
     onSettled: () => {
       void refreshInventory(client);
     },
+  });
+}
+
+type ManufacturerWrite =
+  | { kind: "save"; details: ManufacturerDetails; base: Manufacturer | null }
+  | { kind: "delete"; base: Manufacturer };
+
+export function useManufacturerWrite() {
+  const client = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async (write: ManufacturerWrite) => {
+      if (write.kind === "save") await saveManufacturer(write.details, write.base);
+      else await deleteManufacturer(write.base);
+    },
+    onSettled: () => refreshInventory(client),
   });
 }

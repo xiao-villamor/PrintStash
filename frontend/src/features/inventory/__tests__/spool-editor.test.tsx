@@ -39,6 +39,32 @@ async function fillRequired(dialog: Dialog) {
 }
 
 describe("AddSpoolDialog", () => {
+  it("replaces a suggested tare until the operator supplies a measurement", async () => {
+    renderInventory([], {
+      routes: {
+        [`GET ${INVENTORY}`]: () =>
+          json({
+            source: "unconfigured",
+            spools: [],
+            manufacturers: [
+              { id: "a", name: "A", revision: 1, tare_g: 155, notes: null },
+              { id: "b", name: "B", revision: 1, tare_g: 0, notes: null },
+            ],
+          }),
+      },
+    });
+    const dialog = await openAdd();
+    const picker = dialog.getByLabelText(/Saved manufacturer/);
+    const tare = dialog.getByLabelText(/Tare/);
+    await userEvent.selectOptions(picker, "a");
+    expect(tare).toHaveValue("155");
+    await userEvent.selectOptions(picker, "b");
+    expect(tare).toHaveValue("0");
+    await enter(tare, "201");
+    await userEvent.selectOptions(picker, "a");
+    expect(tare).toHaveValue("201");
+  });
+
   it("prices a partial-size roll from the profile until manually overridden", async () => {
     const app = renderInventory([], {
       routes: {
@@ -86,7 +112,8 @@ describe("AddSpoolDialog", () => {
       purchased_on: null,
       lot: "B12",
       notes: null,
-      extra: { Finish: "Satin" },
+      extra: { Finish: "Satin", Dry: "false", Due: "2028-02-29" },
+      extra_types: { Dry: "boolean", Due: "date" } as const,
     };
     const app = renderInventory([aLocalSpool({ specifications: specs })]);
     app.accept(CREATE, aLocalSpool({ id: 9, name: "New PLA" }));
@@ -94,6 +121,8 @@ describe("AddSpoolDialog", () => {
     const dialog = within(await screen.findByRole("dialog"));
     await userEvent.click(dialog.getByText("Filament and purchase details"));
     expect(dialog.getByDisplayValue("Satin")).toBeVisible();
+    expect(dialog.getByDisplayValue("No")).toHaveValue("false");
+    expect(dialog.getByDisplayValue("2028-02-29")).toHaveAttribute("type", "date");
     await save(dialog);
     await spoolRow(/New PLA/);
     expect(app.sent("POST")[0].body).toMatchObject({

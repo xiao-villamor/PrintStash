@@ -102,5 +102,19 @@
   "imported": "已添加 {created} 个，已导入过 {unchanged} 个。",
   "importCount": "导入 ({count})",
   "labelSize": "标签尺寸",
-  "copies": "份数"
+  "copies": "份数",
+  "fieldType": "字段类型",
+  "text": "文本",
+  "number": "数字",
+  "date": "日期",
+  "boolean": "是或否",
+  "yes": "是",
+  "no": "否",
+  "manufacturers": "制造商列表",
+  "newManufacturer": "新增制造商",
+  "savedManufacturer": "已保存的制造商",
+  "chooseManufacturer": "选择制造商",
+  "futureOnly": "更改仅适用于新线盘。",
+  "deleteManufacturer": "删除此制造商？",
+  "manufacturerConflict": "名称已被占用或数据已更改。请检查列表后重试。"
 }

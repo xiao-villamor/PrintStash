@@ -11594,6 +11594,15 @@
         "title": "CultsConnectRequest",
         "type": "object"
       },
+      "CustomFieldType": {
+        "enum": [
+          "number",
+          "date",
+          "boolean"
+        ],
+        "title": "CustomFieldType",
+        "type": "string"
+      },
       "DashboardCreate": {
         "additionalProperties": false,
         "properties": {
@@ -20867,6 +20876,13 @@
       },
       "InventoryRead": {
         "properties": {
+          "manufacturers": {
+            "items": {
+              "$ref": "#/components/schemas/ManufacturerRead"
+            },
+            "title": "Manufacturers",
+            "type": "array"
+          },
           "source": {
             "$ref": "#/components/schemas/InventorySource"
           },
@@ -25508,6 +25524,160 @@
           "file_id"
         ],
         "title": "ManualPrintJobCreate",
+        "type": "object"
+      },
+      "ManufacturerCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          }
+        },
+        "required": [
+          "name",
+          "tare_g",
+          "notes"
+        ],
+        "title": "ManufacturerCreate",
+        "type": "object"
+      },
+      "ManufacturerRead": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "name",
+          "tare_g",
+          "notes"
+        ],
+        "title": "ManufacturerRead",
+        "type": "object"
+      },
+      "ManufacturerUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "tare_g": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tare G"
+          }
+        },
+        "required": [
+          "name",
+          "tare_g",
+          "notes",
+          "revision"
+        ],
+        "title": "ManufacturerUpdate",
         "type": "object"
       },
       "ManufacturingTotals": {
@@ -49805,6 +49975,7 @@
             "maxProperties": 32,
             "patternProperties": {
               "^[^\\x00-\\x1f\\x7f]+$": {
+                "maxLength": 1202,
                 "type": "string"
               }
             },
@@ -51126,6 +51297,20 @@
               "minLength": 1
             },
             "title": "Extra",
+            "type": "object"
+          },
+          "extra_types": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[^\\x00-\\x1f\\x7f]+$": {
+                "$ref": "#/components/schemas/CustomFieldType"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "title": "Extra Types",
             "type": "object"
           },
           "lot": {
@@ -74252,6 +74437,160 @@
           }
         ],
         "summary": "Preview Spoolman Snapshot",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/manufacturers": {
+      "post": {
+        "operationId": "create_manufacturer_api_v1_inventory_manufacturers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManufacturerCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManufacturerRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create Manufacturer",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/manufacturers/{manufacturer_id}": {
+      "delete": {
+        "operationId": "delete_manufacturer_api_v1_inventory_manufacturers__manufacturer_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manufacturer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Manufacturer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "maximum": 9223372036854775807,
+              "title": "Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete Manufacturer",
+        "tags": [
+          "inventory"
+        ]
+      },
+      "put": {
+        "operationId": "update_manufacturer_api_v1_inventory_manufacturers__manufacturer_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manufacturer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Manufacturer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManufacturerUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManufacturerRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update Manufacturer",
         "tags": [
           "inventory"
         ]

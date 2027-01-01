@@ -102,5 +102,19 @@
   "imported": "Añadidas {created}. Ya importadas {unchanged}.",
   "importCount": "Importar ({count})",
   "labelSize": "Tamaño de etiqueta",
-  "copies": "Copias"
+  "copies": "Copias",
+  "fieldType": "Tipo de campo",
+  "text": "Texto",
+  "number": "Número",
+  "date": "Fecha",
+  "boolean": "Sí o no",
+  "yes": "Sí",
+  "no": "No",
+  "manufacturers": "Fabricantes",
+  "newManufacturer": "Nuevo fabricante",
+  "savedManufacturer": "Fabricante guardado",
+  "chooseManufacturer": "Elige un fabricante",
+  "futureOnly": "Los cambios solo afectan a las bobinas futuras.",
+  "deleteManufacturer": "¿Eliminar este fabricante?",
+  "manufacturerConflict": "El nombre ya existe o los datos han cambiado. Revisa la lista e inténtalo de nuevo."
 }

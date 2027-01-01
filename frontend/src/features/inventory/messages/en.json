@@ -102,5 +102,19 @@
   "imported": "Added {created}. Already imported {unchanged}.",
   "importCount": "Import ({count})",
   "labelSize": "Label size",
-  "copies": "Copies"
+  "copies": "Copies",
+  "fieldType": "Field type",
+  "text": "Text",
+  "number": "Number",
+  "date": "Date",
+  "boolean": "Yes or no",
+  "yes": "Yes",
+  "no": "No",
+  "manufacturers": "Manufacturers",
+  "newManufacturer": "New manufacturer",
+  "savedManufacturer": "Saved manufacturer",
+  "chooseManufacturer": "Choose a manufacturer",
+  "futureOnly": "Changes only affect future rolls.",
+  "deleteManufacturer": "Delete this manufacturer?",
+  "manufacturerConflict": "This name is taken or the saved details changed. Check the list and try again."
 }

@@ -17,6 +17,7 @@ from sqlmodel import Session, col, select
 from app.core.errors import ErrorKind, OperationError
 from app.core.time import ensure_utc
 from app.db.models import (
+    LocalManufacturer,
     LocalSpool,
     LocalSpoolMovement,
     PrintJob,
@@ -33,8 +34,12 @@ from app.schemas.spool_compat import LengthUse, SpoolRecord, WeightUse
 from app.schemas.spool_inventory import (
     MAX_GRAMS,
     InventoryRead,
+    InventorySource,
     LocalPrintUsage,
     LocalSpoolRead,
+    ManufacturerCreate,
+    ManufacturerRead,
+    ManufacturerUpdate,
     SpoolCreate,
     SpoolMovementRead,
     SpoolSpecifications,
@@ -95,6 +100,12 @@ def inventory(session: Session) -> InventoryRead:
     active = ledger.active_usage(session)
     return InventoryRead(
         source=source.selected(config),
+        manufacturers=[
+            _manufacturer(row)
+            for row in session.exec(
+                select(LocalManufacturer).order_by(col(LocalManufacturer.name_key))
+            )
+        ],
         spools=[_read(spool, active.get(stored_id(spool))) for spool in spools],
     )
 
@@ -150,7 +161,7 @@ def _digest(target: str, payload: SpoolCreate | SpoolWeigh) -> str:
 
 
 def _earlier_result(
-    session: Session, operation_id: UUID, digest: str
+    session: Session, operation_id: UUID, digest: str, *legacy: str
 ) -> LocalSpool | None:
     movement = session.exec(
         select(LocalSpoolMovement).where(
@@ -159,7 +170,7 @@ def _earlier_result(
     ).one_or_none()
     if movement is None:
         return None
-    if movement.request_digest != digest:
+    if movement.request_digest not in (digest, *legacy):
         raise OperationError("spool_operation_reused", kind=ErrorKind.CONFLICT)
     return session.get_one(LocalSpool, movement.spool_id, populate_existing=True)
 
@@ -332,6 +343,16 @@ def stage_print_usage(
     job.filament_g_effective = job.filament_used_g
 
 
+def _snapshot_digests(target: str, opening: SpoolCreate) -> tuple[str, ...]:
+    """Only snapshots predating typed fields may match the text-only representation."""
+    current = _digest(f"typed:{target}", opening)
+    specs = opening.specifications
+    if specs and specs.extra_types:
+        legacy = specs.model_copy(update={"extra_types": {}})
+        opening = opening.model_copy(update={"specifications": legacy})
+    return current, _digest(target, opening)
+
+
 def preview_snapshot(session: Session, snapshot: SpoolmanSnapshot) -> ImportPreview:
     openings = [(row, row.opening()) for row in snapshot.root]
     keys = [str(opening.operation_id) for _, opening in openings]
@@ -354,7 +375,7 @@ def preview_snapshot(session: Session, snapshot: SpoolmanSnapshot) -> ImportPrev
                 archived += 1
             else:
                 active_mg += _milligrams(opening.remaining_g)
-        elif digest == _digest(f"spoolman:{row.id}:{row.archived}", opening):
+        elif digest in _snapshot_digests(f"spoolman:{row.id}:{row.archived}", opening):
             unchanged += 1
         else:
             conflicts.append(row.id)
@@ -376,8 +397,13 @@ def import_snapshot(
         source.activate_local(config)
         for row in snapshot.root:
             opening = row.opening()
-            digest = _digest(f"spoolman:{row.id}:{row.archived}", opening)
-            if _earlier_result(session, opening.operation_id, digest) is not None:
+            digest, *legacy = _snapshot_digests(
+                f"spoolman:{row.id}:{row.archived}", opening
+            )
+            if (
+                _earlier_result(session, opening.operation_id, digest, *legacy)
+                is not None
+            ):
                 continue
             spool = _open(session, actor, opening, digest, reason=f"Spoolman #{row.id}")
             spool.archived = row.archived
@@ -414,3 +440,62 @@ def report_usage(
             )
         result = compat.record(row)
     return result
+
+
+def _manufacturer(row: LocalManufacturer) -> ManufacturerRead:
+    return ManufacturerRead(
+        id=row.id,
+        name=row.name,
+        revision=row.revision,
+        notes=row.notes,
+        tare_g=None if row.tare_mg is None else _grams(row.tare_mg),
+    )
+
+
+def _current_manufacturer(
+    session: Session, manufacturer_id: UUID, revision: int
+) -> LocalManufacturer:
+    row = session.get(LocalManufacturer, manufacturer_id, populate_existing=True)
+    if row is None:
+        raise OperationError("manufacturer_not_found", kind=ErrorKind.NOT_FOUND)
+    if row.revision != revision:
+        raise OperationError("manufacturer_changed", kind=ErrorKind.CONFLICT)
+    return row
+
+
+def save_manufacturer(
+    session: Session,
+    actor: User,
+    payload: ManufacturerCreate,
+    manufacturer_id: UUID | None = None,
+) -> ManufacturerRead:
+    with _command(session, actor) as config:
+        if source.selected(config) == InventorySource.SPOOLMAN:
+            raise OperationError("spoolman_inventory_active", kind=ErrorKind.CONFLICT)
+        key = payload.name.casefold()
+        taken = session.exec(
+            select(LocalManufacturer.id).where(col(LocalManufacturer.name_key) == key)
+        ).one_or_none()
+        if taken is not None and taken != manufacturer_id:
+            raise OperationError("manufacturer_exists", kind=ErrorKind.CONFLICT)
+        if isinstance(payload, ManufacturerUpdate):
+            assert manufacturer_id is not None
+            row = _current_manufacturer(session, manufacturer_id, payload.revision)
+            row.revision += 1
+        else:
+            row = LocalManufacturer(name=payload.name, name_key=key)
+        row.name = payload.name
+        row.name_key = key
+        row.tare_mg = _tare_milligrams(payload.tare_g)
+        row.notes = payload.notes
+        session.add(row)
+        session.flush()
+        result = _manufacturer(row)
+    return result
+
+
+def delete_manufacturer(
+    session: Session, actor: User, manufacturer_id: UUID, revision: int
+) -> None:
+    with _command(session, actor):
+        session.delete(_current_manufacturer(session, manufacturer_id, revision))

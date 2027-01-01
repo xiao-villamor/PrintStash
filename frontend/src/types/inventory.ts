@@ -1,6 +1,8 @@
 /** `unconfigured` becomes `local` with the first spool. */
 export type InventorySource = "local" | "unconfigured" | "spoolman";
 
+export type CustomFieldType = "number" | "boolean" | "date";
+
 export interface SpoolSpecifications {
   product_id?: string | null;
   diameter_mm: number | null;
@@ -10,6 +12,7 @@ export interface SpoolSpecifications {
   opened_on: string | null;
   lot: string | null;
   notes: string | null;
+  extra_types?: Record<string, CustomFieldType>;
   extra: Record<string, string>;
 }
 
@@ -37,7 +40,19 @@ export interface Spool extends SpoolOpening {
   archived: boolean;
 }
 
+export interface ManufacturerDetails {
+  name: string;
+  tare_g: number | null;
+  notes: string | null;
+}
+
+export interface Manufacturer extends ManufacturerDetails {
+  id: string;
+  revision: number;
+}
+
 export interface Inventory {
+  manufacturers?: Manufacturer[];
   source: InventorySource;
   spools: Spool[];
 }
