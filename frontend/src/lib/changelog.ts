@@ -23,6 +23,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "0.19.0",
+    date: "Dec 2026",
+    changes: [
+      "Verify a backup before upgrading. This release migrates the application database. Stop all API and worker processes and restart them together on the same image. See UPGRADE.md.",
+      "After updating, print analytics are rebuilt once and some statistics may be unavailable meanwhile. Your print history is preserved. Prints without reliable times may show Not recorded.",
+      "Send G-code from OrcaSlicer, PrusaSlicer, Bambu Studio, SuperSlicer or Cura with their Upload button. OrcaSlicer 2.5.1 and later can also open your library in a plugin.",
+      "Ready to print shows the Models a free printer can start with its loaded filament. You can also queue a print for a set time or for cheaper electricity.",
+      "Get a camera photo when a print ends and an alert when one may be failing. Failure detection is optional and never stops the printer.",
+      "Run your printers from a Telegram bot, or scan a printer's bed label with a phone to say how a print came out and continue the queue.",
+      "Add printer finds printers on your network, and Diagnostics explains why one does not connect. Maintenance counts the print hours left before each service.",
+      "Bambu printers gain light, speed, memory card, timelapse and Spoolman filament support. More printers show their filament slots. Most of these additions have not been tried on a real printer.",
+      "Keep encrypted incremental backups on disk or in S3, verify a date and restore it on another server.",
+      "Share a collection by link and, if you allow it, receive print requests from visitors without an account.",
+      "Save how each part of a build will be printed, export a multipart model as one 3MF, and show shared guides on the Models that need them.",
+      "Text is larger and clearer, empty screens say what to do, and sending and queueing a print use the same window.",
+      "Print results are recorded more reliably after power cuts, lost connections and cancellations, and the queue sends a file only to a printer it was sliced for.",
+    ],
+  },
+  {
     version: "0.18.0",
     date: "Dec 2026",
     changes: [
