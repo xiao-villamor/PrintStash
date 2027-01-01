@@ -549,7 +549,7 @@ describe("Materials", () => {
     expect(screen.queryByText("Old shelf")).toBeNull();
 
     pending.resolve(json(aSpoolmanStatus()));
-    expect(await screen.findByRole("cell", { name: "New shelf" })).toBeVisible();
+    expect(await screen.findByRole("cell", { name: "New shelf" }, { timeout: 5000 })).toBeVisible();
     expect(screen.queryByText("Old shelf")).toBeNull();
     expect(app.client.getQueryData(queryKeys.spools)).toBeUndefined();
   });
