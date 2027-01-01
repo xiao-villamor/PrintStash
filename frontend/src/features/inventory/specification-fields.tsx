@@ -111,23 +111,10 @@ export function SpecificationFields({
                   onChange={(event) => changeField(key, { name: event.target.value })}
                 />
               </FormField>
-              <FormField label={text("fieldType")} htmlFor={id + "kind" + key}>
-                <select
-                  id={id + "kind" + key}
-                  className={selectClass}
-                  value={kind}
-                  onChange={(event) => {
-                    const next = kinds.find((option) => option === event.target.value);
-                    if (next) changeField(key, { kind: next, value: "" });
-                  }}
-                >
-                  {kinds.map((option) => (
-                    <option key={option} value={option}>
-                      {text(option)}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
+              <FieldType
+                kind={kind}
+                onChange={(next) => changeField(key, { kind: next, value: "" })}
+              />
               <CustomValue
                 kind={kind}
                 value={value}
@@ -169,6 +156,36 @@ export function SpecificationFields({
 
 const selectClass = "h-9 w-full rounded-md border border-field-edge bg-field-surface px-2 text-sm";
 const kinds = ["text", "number", "date", "boolean"] as const;
+
+function FieldType({
+  kind,
+  onChange,
+}: {
+  kind: Draft["extra"][number]["kind"];
+  onChange: (kind: Draft["extra"][number]["kind"]) => void;
+}) {
+  const id = useId();
+  const text = useInventoryText();
+  return (
+    <FormField label={text("fieldType")} htmlFor={id}>
+      <select
+        id={id}
+        className={selectClass}
+        value={kind}
+        onChange={(event) => {
+          const next = kinds.find((option) => option === event.target.value);
+          if (next) onChange(next);
+        }}
+      >
+        {kinds.map((option) => (
+          <option key={option} value={option}>
+            {text(option)}
+          </option>
+        ))}
+      </select>
+    </FormField>
+  );
+}
 
 function CustomValue({
   kind,
