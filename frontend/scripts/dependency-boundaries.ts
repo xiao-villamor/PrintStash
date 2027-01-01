@@ -609,12 +609,7 @@ function resourceGlob(argument: Argument | undefined): boolean {
   );
 }
 
-/** Fail closed on imports that cannot participate in the boundary proof. */
-export function inspectDependencies(
-  project: DependencyProject,
-  exceptions: readonly MigrationException[] = MIGRATION_EXCEPTIONS,
-) {
-  const files = [...project.files.keys()].filter(production).sort();
+function readImports(project: DependencyProject, files: readonly string[]) {
   const edges: DependencyEdge[] = [],
     diagnostics: DependencyDiagnostic[] = [];
   for (const from of files) {
@@ -749,6 +744,33 @@ export function inspectDependencies(
       },
     }).visit(parsed.program);
   }
+  return { edges, diagnostics };
+}
+
+export function initialModules(project: DependencyProject, entry: string): Set<string> {
+  const started = new Set([entry]);
+  for (const file of started) {
+    const { edges, diagnostics } = readImports(project, [file]);
+    if (diagnostics.length) throw new Error(`${file}: ${diagnostics[0].message}`);
+    for (const edge of edges)
+      if (
+        !edge.typeOnly &&
+        (edge.kind === "static" || edge.kind === "reexport") &&
+        project.files.has(edge.target) &&
+        production(edge.target)
+      )
+        started.add(edge.target);
+  }
+  return started;
+}
+
+/** Fail closed on imports that cannot participate in the boundary proof. */
+export function inspectDependencies(
+  project: DependencyProject,
+  exceptions: readonly MigrationException[] = MIGRATION_EXCEPTIONS,
+) {
+  const files = [...project.files.keys()].filter(production).sort();
+  const { edges, diagnostics } = readImports(project, files);
   const used = new Set<MigrationException>();
   for (const edge of edges) {
     const violation = boundary(edge, project.packages);

@@ -9,7 +9,14 @@ from sqlmodel import Session, select
 
 from alembic import command
 from app.db.migrate import _alembic_config, run_migrations
-from app.db.models import File, Job, JobKind, SliceRequest, StagingLease
+from app.db.models import (
+    File,
+    Job,
+    JobKind,
+    ReconcileCursor,
+    SliceRequest,
+    StagingLease,
+)
 from app.modules.ingestion.staging_leases import create_job_lease
 from tests.containers import fresh_postgres_database
 from tests.factories import build_file, build_job, build_model, build_user
@@ -107,6 +114,78 @@ class TestSlicingMigration:
                 ),
                 {"owner": owner, "revision": revision_id},
             )
+
+    def test_rollback_removes_only_slicing_cursors(self, previous_vault):
+        config, engine, (_, _, job_id) = previous_vault
+        command.upgrade(config, AFTER)
+        with Session(engine) as session:
+            session.add(ReconcileCursor(source=JobKind.SLICING_CLEANUP))
+            session.add(ReconcileCursor(source=JobKind.SLICING_SLICE))
+            session.add(
+                ReconcileCursor(source=JobKind.INGESTION_UPLOAD, last_pass_submitted=7)
+            )
+            session.commit()
+
+        command.downgrade(config, BEFORE)
+        command.upgrade(config, AFTER)
+
+        with Session(engine) as session:
+            kept = session.exec(select(ReconcileCursor)).one()
+            assert kept.source == JobKind.INGESTION_UPLOAD
+            assert kept.last_pass_submitted == 7
+            assert session.get(Job, job_id) is not None
+
+    @pytest.mark.parametrize(
+        ("seed", "verify"),
+        [
+            pytest.param(
+                "UPDATE files SET manual_promotion_only = TRUE WHERE id = :revision",
+                "SELECT count(*) FROM files WHERE manual_promotion_only",
+                id="experimental-revision",
+            ),
+            pytest.param(
+                "UPDATE staging_leases SET job_id = NULL, slice_filename = 'part.stl' "
+                "WHERE job_id = :job",
+                "SELECT count(*) FROM staging_leases WHERE slice_filename = 'part.stl'",
+                id="staged-input",
+            ),
+            pytest.param(
+                "UPDATE jobs SET kind = 'slicing.slice' WHERE id = :job",
+                "SELECT count(*) FROM jobs WHERE kind = 'slicing.slice'",
+                id="slice-job",
+            ),
+            pytest.param(
+                "INSERT INTO slice_requests "
+                "(id, owner_user_id, owner_auth_version, idempotency_key, model_id, "
+                "design_version_id, source_file_id, stage, plan_json, created_at) "
+                "SELECT 'queued', :owner, 1, 'sample', model_id, design_version_id, "
+                "id, 'queued', '{}', CURRENT_TIMESTAMP FROM files WHERE id=:revision",
+                "SELECT count(*) FROM slice_requests WHERE id = 'queued'",
+                id="request",
+            ),
+        ],
+    )
+    def test_rollback_stops_before_losing_slicing_data(
+        self, previous_vault, seed, verify
+    ):
+        config, engine, (owner, revision_id, job_id) = previous_vault
+        command.upgrade(config, AFTER)
+        with engine.begin() as connection:
+            connection.execute(
+                text(seed), {"revision": revision_id, "owner": owner, "job": job_id}
+            )
+
+        with pytest.raises(
+            RuntimeError, match="Cannot downgrade while slicing data exists"
+        ):
+            command.downgrade(config, BEFORE)
+
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(text("SELECT version_num FROM alembic_version"))
+                == AFTER
+            )
+            assert connection.scalar(text(verify)) == 1
 
     def test_roundtrip_keeps_vault_triggers_working(self, previous_vault):
         config, engine, (_, revision_id, _) = previous_vault

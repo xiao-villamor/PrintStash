@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from sqlmodel import select
 
-from app.core.config import _overlay
+from app.core.config import _overlay, settings
 from app.db.models import (
     CollectionRole,
     File,
@@ -16,6 +16,7 @@ from app.db.models import (
     JobKind,
     Model,
     SliceRequest,
+    StagingLease,
 )
 from app.modules.storage.storage_backend.runtime import get_backend
 from tests.factories.meshes import box_stl
@@ -103,6 +104,22 @@ class TestSlicingDiscovery:
     def test_requires_authentication_for_slicing(self, client, method, path):
         assert client.request(method, f"{_ROOT}/{path}").status_code == 401
 
+    def test_classifies_missing_profiles_when_disabled(self, client, auth_headers):
+        reply = client.get(
+            f"{_ROOT}/profiles", params={"engine_id": "0"}, headers=auth_headers
+        )
+
+        assert reply.status_code == 409, reply.text
+        assert reply.json() == {"detail": "slicing_unavailable"}
+
+    def test_reports_an_unknown_engine(self, client, auth_headers, plate):
+        reply = client.get(
+            f"{_ROOT}/profiles", params={"engine_id": "other"}, headers=auth_headers
+        )
+
+        assert reply.status_code == 404, reply.text
+        assert reply.json() == {"detail": "slicing_unavailable"}
+
     def test_reports_a_partial_installation(self, client, auth_headers):
         _overlay.update(slicing_runner="relative/path")
         reply = client.get(f"{_ROOT}/engines", headers=auth_headers)
@@ -147,6 +164,19 @@ def _stage_extra(client, headers, plate, mesh):
 
 
 class TestSlicePermissions:
+    def test_declines_extra_parts_when_disabled(
+        self, client, auth_headers, plate, db_session
+    ):
+        _overlay.update(slicing_runner="", slicing_config="")
+        before = set(settings.incoming_dir.iterdir())
+
+        reply = _stage_extra(client, auth_headers, plate, box_stl(6, 8, 10))
+
+        assert reply.status_code == 409, reply.text
+        assert reply.json() == {"detail": "slicing_unavailable"}
+        assert db_session.exec(select(StagingLease)).all() == []
+        assert set(settings.incoming_dir.iterdir()) == before
+
     def test_requires_edit_access_to_stage_extra_parts(
         self, client, plate, editing_operator
     ):
@@ -223,6 +253,17 @@ class TestSlicePermissions:
 
 
 class TestSliceValidation:
+    def test_rejects_validation_when_disabled(
+        self, client, auth_headers, plate, db_session
+    ):
+        _overlay.update(slicing_runner="", slicing_config="")
+
+        reply = _validate(client, auth_headers, plate)
+
+        assert reply.status_code == 409, reply.text
+        assert reply.json() == {"detail": "slicing_unavailable"}
+        assert db_session.exec(select(SliceRequest)).all() == []
+
     def test_rejects_a_read_only_credential(self, client, user_headers, plate):
         assert (
             _validate(

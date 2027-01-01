@@ -162,7 +162,13 @@ def enabled() -> bool:
     return bool(settings.slicing_runner or settings.slicing_config)
 
 
+def require_enabled() -> None:
+    if not enabled():
+        raise OperationError("slicing_unavailable", kind=ErrorKind.CONFLICT)
+
+
 def _paths() -> tuple[Path, Path]:
+    require_enabled()
     runner = Path(settings.slicing_runner)
     config = Path(settings.slicing_config)
     if (

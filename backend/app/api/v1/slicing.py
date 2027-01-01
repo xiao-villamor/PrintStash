@@ -102,7 +102,7 @@ def list_slicing_engines(actor: Reader) -> SlicingEngines:
 def list_slicing_profiles(engine_id: Identifier, actor: Reader) -> SlicingProfiles:
     catalog = provider.discovery()
     if engine_id != catalog.identity.id:
-        raise OperationError("slicing_unavailable", kind=ErrorKind.UNAVAILABLE)
+        raise OperationError("slicing_unavailable", kind=ErrorKind.NOT_FOUND)
     with command_session(actor) as (session, user):
         return configuration.profiles(
             session, user, catalog, include_printers=_inventory_allowed()
@@ -114,8 +114,7 @@ def list_slicing_profiles(engine_id: Identifier, actor: Reader) -> SlicingProfil
 def stage_slice_source(
     model_id: Annotated[int, Form(gt=0)], file: UploadFile, actor: Writer
 ) -> StagedSource:
-    if not provider.enabled():
-        raise OperationError("slicing_unavailable", kind=ErrorKind.UNAVAILABLE)
+    provider.require_enabled()
     with command_session(actor) as (session, user):
         access.model(session, user, model_id)
         session.expunge(user)

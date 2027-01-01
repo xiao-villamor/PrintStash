@@ -4,6 +4,8 @@ PrintStash can slice a plate using a local installation of OrcaSlicer 2.5.3. You
 
 Choose a non-root Linux host with unprivileged user namespaces. A native PrintStash installation can call the runner directly. For Docker, a small client sends one request over a Unix socket to the same host runner. The stock container lacks Bubblewrap and may prohibit nested namespaces. Mounting the executable alone is insufficient. Keep the container's existing security controls and leave the Docker socket inaccessible.
 
+Back up the library before upgrading PrintStash. You can turn slicing off and continue to review saved results. Downgrading to a release before web slicing would lose slice history and the safeguards on experimental Revisions. If the database contains slicing data, the migration stops and asks you to use your pre-upgrade backup.
+
 ## 1. Prepare the host
 
 The tested host is Debian 13 on x86-64 with Python 3.13, Bubblewrap 0.12 and a readable `/proc`. Python 3.11 or newer must be available at `/usr/bin/python3`. The adapter uses only its standard library. The OrcaSlicer executable links desktop libraries even in headless mode. It needs no display server or desktop session.

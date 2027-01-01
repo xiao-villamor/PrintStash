@@ -3,8 +3,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { inspectDependencies, readDependencyProject } from "../../scripts/dependency-boundaries";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { initialModules, readDependencyProject } from "../../scripts/dependency-boundaries";
 import { documentAssets, startupCosts } from "../../scripts/startup-budget";
 import { readStartupManifest, startupPreloadScript } from "../../scripts/startup-preload";
 
@@ -82,19 +82,10 @@ describe("startup budget", () => {
 });
 
 describe("Model startup", () => {
-  const started = new Set(["src/components/model-detail/client-view.tsx"]);
-
-  beforeAll(() => {
-    const { edges } = inspectDependencies(readDependencyProject(resolve(__dirname, "../..")));
-    for (const file of started)
-      for (const edge of edges)
-        if (
-          edge.from === file &&
-          !edge.typeOnly &&
-          (edge.kind === "static" || edge.kind === "reexport")
-        )
-          started.add(edge.target);
-  });
+  const started = initialModules(
+    readDependencyProject(resolve(__dirname, "../..")),
+    "src/components/model-detail/client-view.tsx",
+  );
 
   it("keeps the plate editor off the initial Model route", () => {
     expect(started).toContain("src/components/model-detail/slice-action.tsx");

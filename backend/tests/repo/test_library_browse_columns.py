@@ -20,6 +20,7 @@ POST_V2_IGNORED_FIELDS = {
         "canonical_3mf_requested_at",
         "project_conversion_requested_at",
         "design_version_id",
+        "manual_promotion_only",
     },
     "models": {
         "active_design_version_id",

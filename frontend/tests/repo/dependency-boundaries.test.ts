@@ -7,6 +7,7 @@ import { RuleTester } from "oxlint/plugins-dev";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   workerGlobals,
+  initialModules,
   inspectDependencies,
   readDependencyProject,
   MIGRATION_EXCEPTIONS,
@@ -49,6 +50,23 @@ function workspaceFixture(packages: string[], declaration: string) {
   }
   return root;
 }
+
+describe("initialModules", () => {
+  it("follows only the entry's synchronous module graph", () => {
+    const source = project({
+      "src/entry.ts":
+        'import "./actions"; import type { Spec } from "./spec"; void import("./editor");',
+      "src/actions.ts": 'export { action } from "./runtime";',
+      "src/runtime.ts": 'import "./entry"; export const action = 1;',
+      "src/spec.ts": "export type Spec = string;",
+      "src/editor.ts": 'import "./runtime";',
+    });
+
+    expect(initialModules(source, "src/entry.ts")).toEqual(
+      new Set(["src/entry.ts", "src/actions.ts", "src/runtime.ts"]),
+    );
+  });
+});
 
 describe("inspectDependencies", () => {
   it("accepts permitted dependency directions", () => {
