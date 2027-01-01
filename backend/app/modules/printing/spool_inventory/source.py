@@ -8,6 +8,7 @@ from sqlmodel import Session, col, select
 
 from app.core.errors import ErrorKind, OperationError
 from app.db.models import Printer, PrinterMaterialSlot, SystemConfig
+from app.db.scopes import live
 from app.modules.administration import config_repository
 from app.modules.printing import spoolman_editing
 from app.schemas.editing import EditingBase
@@ -73,7 +74,7 @@ def compare_feeds(
         select(Printer.name, slot.label, slot.spool_id, slot.spool_filament_id)
         .select_from(slot)
         .join(Printer, col(Printer.id) == col(slot.printer_id))
-        .where(col(Printer.deleted_at).is_(None), col(slot.spool_id).is_not(None))
+        .where(live(Printer), col(slot.spool_id).is_not(None))
         .order_by(col(Printer.name), col(Printer.id), col(slot.label), col(slot.id))
     )
     comparisons = []
