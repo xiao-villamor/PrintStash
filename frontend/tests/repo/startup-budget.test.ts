@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { inspectDependencies, readDependencyProject } from "../../scripts/dependency-boundaries";
 import { documentAssets, startupCosts } from "../../scripts/startup-budget";
 import { readStartupManifest, startupPreloadScript } from "../../scripts/startup-preload";
@@ -79,10 +79,13 @@ describe("startup budget", () => {
       "startup_budget_without_route: /printers",
     );
   });
+});
 
-  it("leaves the send dialog out of the code a Model's page starts with", () => {
+describe("Model startup", () => {
+  const started = new Set(["src/components/model-detail/client-view.tsx"]);
+
+  beforeAll(() => {
     const { edges } = inspectDependencies(readDependencyProject(resolve(__dirname, "../..")));
-    const started = new Set(["src/components/model-detail/index.tsx"]);
     for (const file of started)
       for (const edge of edges)
         if (
@@ -91,7 +94,15 @@ describe("startup budget", () => {
           (edge.kind === "static" || edge.kind === "reexport")
         )
           started.add(edge.target);
+  });
 
+  it("keeps the plate editor off the initial Model route", () => {
+    expect(started).toContain("src/components/model-detail/slice-action.tsx");
+    expect(started).not.toContain("src/features/slicing/workspace.tsx");
+    expect(started).not.toContain("src/features/slicing/plate.ts");
+  });
+
+  it("leaves the send dialog out of the code a Model's page starts with", () => {
     expect(started).toContain("src/components/model-detail/revision-delivery-actions.tsx");
     expect(started).not.toContain("src/components/model-detail/send-to-buttons.tsx");
   });
