@@ -5446,7 +5446,7 @@
   "Get a camera photo when a print ends and an alert when one may be failing. Failure detection is optional and never stops the printer.": "打印结束时可收到摄像头照片，打印可能失败时可收到提醒。失败检测是可选功能，绝不会停止打印机。",
   "Run your printers from a Telegram bot, or scan a printer's bed label with a phone to say how a print came out and continue the queue.": "通过 Telegram 机器人控制打印机，或用手机扫描打印机的热床标签，记录打印结果并继续队列。",
   "Add printer finds printers on your network, and Diagnostics explains why one does not connect. Maintenance counts the print hours left before each service.": "“添加打印机”可以查找网络中的打印机，诊断功能会说明无法连接的原因。“维护”会显示距离每次保养还剩多少打印小时。",
-  "Bambu printers gain light, speed, memory card, timelapse and Spoolman filament support. More printers show their filament slots. Most of these additions have not been tried on a real printer.": "Bambu 打印机新增灯光、速度、存储卡、延时摄影和 Spoolman 耗材支持。更多打印机可以显示耗材槽位。这些新增功能大多尚未在真实打印机上试用。",
+  "Bambu printers gain light, speed, memory card, timelapse and Spoolman filament support. More printers show their filament slots. Most of these additions have not been tried on a real printer.": "Bambu 打印机新增灯光、速度、存储卡、延时摄影和 Spoolman 耗材支持。更多打印机可以显示耗材料槽。这些新增功能大多尚未在真实打印机上试用。",
   "Keep encrypted incremental backups on disk or in S3, verify a date and restore it on another server.": "将加密的增量备份保存到磁盘或 S3，验证某个日期的备份，并在另一台服务器上恢复。",
   "Share a collection by link and, if you allow it, receive print requests from visitors without an account.": "通过链接共享合集，并可选择允许没有账户的访客提交打印请求。",
   "Save how each part of a build will be printed, export a multipart model as one 3MF, and show shared guides on the Models that need them.": "保存套件中每个部件的打印方式，将多部件模型导出为一个 3MF，并在需要的模型上显示共享指南。",
