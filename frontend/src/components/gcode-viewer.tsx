@@ -36,7 +36,8 @@ import { bedCentre, type ToolpathBed, type ToolpathData } from "@/lib/gcode";
 import { TOOLPATH_FEATURE_COLOURS, type ToolpathFeature } from "@/lib/gcode-features";
 import { useToolpathResources } from "./gcode-resources";
 import { parseGcodeInWorker, ToolpathParseError } from "@/lib/gcode-worker-client";
-import { useDarkTheme, useSceneColors } from "@/lib/theme-tokens";
+import { useSceneColors } from "@/lib/theme-tokens";
+import { useToolpathBed, type MountBed } from "./use-toolpath-bed";
 
 import type { ViewerControls, ViewerCameraPreset } from "@/components/stl-viewer";
 
@@ -61,8 +62,6 @@ function featureSwatch(feature: ToolpathFeature): React.CSSProperties & {
 
 // ---- Three.js Scene ----
 
-type MountBed = (target: THREE.Group, grid: boolean) => () => void;
-
 function PrinterSurface({
   mount,
   grid,
@@ -75,14 +74,8 @@ function PrinterSurface({
   position: { x: number; z: number };
 }) {
   const group = useRef<THREE.Group>(null);
-  const dark = useDarkTheme();
   const invalidate = useThree((state) => state.invalidate);
-  React.useLayoutEffect(() => {
-    if (!group.current) return;
-    const unmount = mount(group.current, grid);
-    invalidate();
-    return unmount;
-  }, [mount, grid, dark, invalidate]);
+  useToolpathBed(group, mount, grid, invalidate);
   useFrame(({ camera }) => {
     if (group.current) group.current.visible = camera.position.y >= floorY;
   });

@@ -255,5 +255,6 @@
   "heightNotAvailable": "{value} mm · nicht verfügbar",
   "supportMode": "Stützen",
   "enableTree": "Baumstützen aktivieren",
-  "enableNormal": "Normale Stützen aktivieren"
+  "enableNormal": "Normale Stützen aktivieren",
+  "movement": "X {x} mm · Y {y} mm"
 }

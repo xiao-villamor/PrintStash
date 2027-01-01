@@ -327,7 +327,7 @@ export function Prepare({
           movement.ry === pose.ry &&
           movement.rz === pose.rz && (
             <output className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border bg-card px-3 py-2 font-mono text-xs">
-              X {formatNumber(movement.x)} mm · Y {formatNumber(movement.y)} mm
+              {text("movement", { x: formatNumber(movement.x), y: formatNumber(movement.y) })}
             </output>
           )}
         {issue && !movement && (

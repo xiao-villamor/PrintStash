@@ -20,6 +20,9 @@ const BUCKET = left("only an installation with S3 storage asks for it");
 const SIMILAR = left("the observer does not hold which Models are similar yet");
 const PROVENANCE = left("only a Model that was imported from a site has one");
 const UNUSED: Entry = { unused: "no screen calls it" };
+const SLICING = left(
+  "the explorer has no engine. installations/slicing.spec.ts covers the optional runner",
+);
 const SINGLE_VERSION = left("the explorer keeps each Model at one Design Version");
 
 /**
@@ -150,6 +153,13 @@ export const WRITES = {
     findModelSimilar: SIMILAR,
     searchSimilarModels: { asks: "it looks for Models like a file" },
     previewSimilaritySelection: { asks: "it counts what a comparison would cover" },
+  },
+  slicing: {
+    stageSliceSource: SLICING,
+    validateSlice: { asks: "it checks the plate before submission" },
+    startSlice: SLICING,
+    cancelSlice: SLICING,
+    saveSlice: SLICING,
   },
   taxonomy: {
     createCollection: by("create-collection"),

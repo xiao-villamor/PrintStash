@@ -34,7 +34,9 @@ import { parseGcode } from "@/lib/gcode";
 import { ToolpathParseError, type parseGcodeInWorker } from "@/lib/gcode-worker-client";
 import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";
 
+import { Group } from "three";
 import { GcodeViewer } from "@/components/gcode-viewer";
+import { useToolpathBed, type MountBed } from "@/components/use-toolpath-bed";
 import { useToolpathResources } from "@/components/gcode-resources";
 import { I18nProvider } from "@/lib/i18n";
 
@@ -926,6 +928,51 @@ describe("toolpath request lifetime", () => {
 });
 
 describe("toolpath scene resources", () => {
+  function surface() {
+    const group = { current: new Group() };
+    const invalidate = vi.fn<() => void>();
+    const mount: MountBed = (scene, grid) => {
+      const bed = new Group();
+      bed.name = grid ? "grid" : "plain";
+      scene.add(bed);
+      return () => scene.remove(bed);
+    };
+    const hook = renderHook((grid: boolean) => useToolpathBed(group, mount, grid, invalidate), {
+      initialProps: true,
+    });
+    return { ...hook, scene: group.current, invalidate };
+  }
+
+  it("releases the previous plate only when its grid changes or the viewer closes", () => {
+    const { scene, rerender, unmount, invalidate } = surface();
+    const [original] = scene.children;
+    rerender(true);
+    expect(scene.children[0]).toBe(original);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    rerender(false);
+    expect(original.parent).toBeNull();
+    expect(scene.children.map((item) => item.name)).toEqual(["plain"]);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(scene.children).toHaveLength(0);
+  });
+
+  it("rebuilds the plate markings on a theme change", async () => {
+    const { scene, invalidate, unmount } = surface();
+    const [original] = scene.children;
+    const classes = document.documentElement.classList;
+    const dark = classes.contains("dark");
+    try {
+      classes.toggle("dark", !dark);
+      await waitFor(() => expect(original.parent).toBeNull());
+      expect(scene.children).toHaveLength(1);
+      expect(invalidate).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      classes.toggle("dark", dark);
+    }
+  });
+
   it("retains travel geometry across a theme change", () => {
     const data = parseGcode(THREE_LAYERS, TEST_HEIGHT_RAMP);
     const { result, rerender } = renderHook((color) => useToolpathResources(data, null, color), {

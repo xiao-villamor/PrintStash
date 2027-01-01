@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { uiText } from "@/lib/locale";
 import type { Pose } from "@/types/slicing";
 import type { Piece } from "./placement";
 import type { Tool } from "./plate";
@@ -92,7 +93,7 @@ export function TransformFields({ tool, piece, pose, text, onChange }: Props) {
             />
           );
         })}
-        <span className="pe-1 text-muted-foreground">mm</span>
+        <span className="pe-1 text-muted-foreground">{uiText("mm")}</span>
       </>
     );
   if (tool === "translate")
@@ -109,7 +110,7 @@ export function TransformFields({ tool, piece, pose, text, onChange }: Props) {
             commit={(value) => onChange({ ...pose, [key]: value })}
           />
         ))}
-        <span className="pe-1 text-muted-foreground">mm</span>
+        <span className="pe-1 text-muted-foreground">{uiText("mm")}</span>
       </>
     );
   return (

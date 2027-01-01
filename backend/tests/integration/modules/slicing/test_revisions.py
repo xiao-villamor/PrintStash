@@ -76,7 +76,7 @@ def mounted_preview(
     return actor, preview, library, root
 
 
-def _gcode(session):
+def _external_toolpaths(session):
     return session.exec(
         select(File).where(
             File.file_type == FileType.GCODE, col(File.is_external).is_(True)
@@ -96,7 +96,7 @@ def _rescan_after_failure(session, library, actor, preview):
     session.commit()
     _rescan(library_id)
     session.expire_all()
-    assert not _gcode(session)
+    assert not _external_toolpaths(session)
     chunks, _ = service.open_download(session, actor, preview.id)
     assert hashlib.sha256(b"".join(chunks)).hexdigest() == preview.result.sha256
 
@@ -128,7 +128,7 @@ def _guard(session, file):
 
 def _assert_only_removed_experiment(session, saved):
     session.expire_all()
-    (row,) = _gcode(session)
+    (row,) = _external_toolpaths(session)
     assert row.id == saved.revision_file_id
     assert row.deleted_at is not None
     assert not row.is_recommended
@@ -223,7 +223,7 @@ class TestSave:
             revisions.save(db_session, actor, preview.id)
 
         assert not list(root.rglob("*.gcode"))
-        assert not _gcode(db_session)
+        assert not _external_toolpaths(db_session)
 
     def test_refuses_an_existing_source_tombstone(self, db_session, mounted_preview):
         actor, preview, library, root = mounted_preview
@@ -259,7 +259,7 @@ class TestSave:
                 )
 
         def refuse(session):
-            if _gcode(session):
+            if _external_toolpaths(session):
                 raise RuntimeError("refused")
 
         def retarget(session, context):
@@ -325,7 +325,7 @@ class TestSave:
         actor, preview, _, root = mounted_preview
 
         def replace(session):
-            if _gcode(session):
+            if _external_toolpaths(session):
                 (path,) = root.rglob("*.gcode")
                 path.unlink()
                 path.write_bytes(b"belongs to someone else")
@@ -339,7 +339,7 @@ class TestSave:
         event.remove(db_session, "before_commit", replace)
         (path,) = root.rglob("*.gcode")
         assert path.read_bytes() == b"belongs to someone else"
-        assert not _gcode(db_session)
+        assert not _external_toolpaths(db_session)
 
     def test_a_lost_commit_confirmation_preserves_the_saved_revision(
         self, db_session, mounted_preview, monkeypatch
@@ -348,7 +348,7 @@ class TestSave:
         commit = db_session.commit
 
         def lose_ack():
-            adopted = bool(_gcode(db_session))
+            adopted = bool(_external_toolpaths(db_session))
             commit()
             if adopted:
                 raise ConnectionError("lost acknowledgement")
@@ -359,7 +359,7 @@ class TestSave:
             revisions.save(db_session, actor, preview.id)
 
         saved = revisions.save(db_session, actor, preview.id)
-        (row,) = _gcode(db_session)
+        (row,) = _external_toolpaths(db_session)
         assert saved.revision_file_id == row.id
         assert row.manual_promotion_only
         assert not row.is_recommended

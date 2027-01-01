@@ -255,5 +255,6 @@
   "heightNotAvailable": "{value} mm · 使用不可",
   "supportMode": "サポート",
   "enableTree": "ツリーサポートを有効にする",
-  "enableNormal": "通常のサポートを有効にする"
+  "enableNormal": "通常のサポートを有効にする",
+  "movement": "X {x} mm · Y {y} mm"
 }

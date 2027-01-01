@@ -255,5 +255,6 @@
   "heightNotAvailable": "{value} mm · indisponible",
   "supportMode": "Supports",
   "enableTree": "Activer les supports arborescents",
-  "enableNormal": "Activer les supports normaux"
+  "enableNormal": "Activer les supports normaux",
+  "movement": "X {x} mm · Y {y} mm"
 }

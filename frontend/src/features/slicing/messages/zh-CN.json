@@ -255,5 +255,6 @@
   "heightNotAvailable": "{value} mm · 不可用",
   "supportMode": "支撑",
   "enableTree": "启用树状支撑",
-  "enableNormal": "启用普通支撑"
+  "enableNormal": "启用普通支撑",
+  "movement": "X {x} 毫米 · Y {y} 毫米"
 }
