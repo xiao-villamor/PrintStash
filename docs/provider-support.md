@@ -557,6 +557,13 @@ applies all shares together. If a balance changed, recheck stock first.
 
 ### Reuse inventory fields
 
+In **Materials → Custom fields**, save a name and a type before registering
+any stock. For example, define **Drying cycles** as a number, then select it
+under **Reuse field** when entering a roll. The value starts blank.
+Removing a definition leaves saved values intact. Fields still used on a
+record remain available as suggestions. To change a definition, remove it
+and save the new type. This leaves earlier records in their original type.
+
 In **Profiles → Filaments**, select a local profile and choose **Filament
 properties**. Administrators can set diameter, density and custom fields.
 Anyone signed in can read the profile. New rolls take their initial diameter

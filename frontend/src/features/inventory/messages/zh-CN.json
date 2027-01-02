@@ -138,5 +138,7 @@
   "tagLabel": "此标签已包含 PrintStash 地址。",
   "reuseField": "复用字段",
   "filamentProperties": "耗材属性",
-  "sharedProfileFields": "工作区中的所有人都能查看这些字段。更改仅适用于新线盘。"
+  "sharedProfileFields": "工作区中的所有人都能查看这些字段。更改仅适用于新线盘。",
+  "fieldDefinitions": "自定义字段",
+  "definitionHelp": "保存名称和类型，供线盘、制造商和耗材配置使用。删除定义会保留已有值，使用中的字段仍会出现在建议中。"
 }

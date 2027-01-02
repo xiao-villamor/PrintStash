@@ -138,5 +138,7 @@
   "tagLabel": "Dieser Tag enthält bereits eine PrintStash-Adresse.",
   "reuseField": "Feld wiederverwenden",
   "filamentProperties": "Filamenteigenschaften",
-  "sharedProfileFields": "Alle im Arbeitsbereich können diese Felder sehen. Änderungen gelten nur für neue Spulen."
+  "sharedProfileFields": "Alle im Arbeitsbereich können diese Felder sehen. Änderungen gelten nur für neue Spulen.",
+  "fieldDefinitions": "Eigene Felder",
+  "definitionHelp": "Name und Typ für Spulen, Hersteller und Filamentprofile speichern. Beim Entfernen bleiben vorhandene Werte erhalten. Verwendete Felder werden weiter vorgeschlagen."
 }

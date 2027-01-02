@@ -15,6 +15,8 @@ from app.db.session import get_session
 from app.modules.printing.spool_inventory import catalog, metrics, stock
 from app.schemas.spool_inventory import (
     CatalogPage,
+    FieldDefinitionCreate,
+    FieldDefinitionRead,
     InventoryRead,
     LocalSpoolRead,
     ManufacturerCreate,
@@ -131,3 +133,17 @@ def delete_manufacturer(
     session: Database,
 ) -> None:
     stock.delete_manufacturer(session, actor, manufacturer_id, revision)
+
+
+@router.post("/fields", status_code=201, dependencies=[Depends(require_auth)])
+def define_field(
+    payload: FieldDefinitionCreate, actor: Admin, session: Database
+) -> FieldDefinitionRead:
+    return stock.define_field(session, actor, payload)
+
+
+@router.delete(
+    "/fields/{field_id}", status_code=204, dependencies=[Depends(require_auth)]
+)
+def remove_field(field_id: UUID, actor: Admin, session: Database) -> None:
+    stock.remove_field(session, actor, field_id)

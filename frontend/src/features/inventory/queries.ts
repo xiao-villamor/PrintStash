@@ -10,6 +10,8 @@ import {
 
 import {
   searchProductCatalog,
+  defineField,
+  removeField,
   saveManufacturer,
   deleteManufacturer,
   importSpoolmanSnapshot,
@@ -23,6 +25,7 @@ import {
 import { queryKeys } from "@/lib/query-client";
 import type {
   Inventory,
+  FieldDefinition,
   Manufacturer,
   ManufacturerDetails,
   Spool,
@@ -188,4 +191,16 @@ export function useTagLookup() {
     const { spools } = await client.fetchQuery(inventoryOptions);
     return spools.find((row) => row.nfc_uid === uid)?.label_ref;
   };
+}
+
+export function useFieldWrite() {
+  const client = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async (field: Omit<FieldDefinition, "id"> | Pick<FieldDefinition, "id">) => {
+      if ("id" in field) await removeField(field.id);
+      else await defineField(field);
+    },
+    onSettled: () => refreshInventory(client),
+  });
 }

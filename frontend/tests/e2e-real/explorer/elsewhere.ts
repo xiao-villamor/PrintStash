@@ -244,6 +244,8 @@ export const ELSEWHERE = {
     "materials",
     "createSpool",
     "saveManufacturer",
+    "defineField",
+    "removeField",
     "deleteManufacturer",
     "importSpoolmanSnapshot",
     "previewSpoolmanSnapshot",

@@ -33,14 +33,14 @@ with local rolls without rewriting the tags.
 Rolls, manufacturers and local filament profiles can reuse saved field names
 and types. Profiles also supply diameter and density for new rolls. Editing a
 profile leaves existing rolls unchanged.
-Each record keeps its own value. Removing the last use of a field removes it
-from the suggestions.
+Each record keeps its own value. **Materials → Custom fields** lets operators
+define fields before registering stock. Suggestions remain available while a
+definition or a saved value exists.
 
 The remaining goal is to support the workflows people rely on in Spoolman.
 
 - Automatically reconcile multiple feeds when a printer identifies each
   roll’s usage. Keep combined totals available for operator review.
-- Let operators define reusable fields before adding their first record.
 - Transfer printer and queue assignments and verify imported tag mappings when
   an existing installation switches inventory owners.
 - Support printer clients that use the Spoolman API. Verify the workflows

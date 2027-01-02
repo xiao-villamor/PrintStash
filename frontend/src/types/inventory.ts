@@ -56,7 +56,14 @@ export interface Manufacturer extends ManufacturerDetails {
   revision: number;
 }
 
+export interface FieldDefinition {
+  id: string;
+  name: string;
+  kind: CustomFieldType | "text";
+}
+
 export interface Inventory {
+  field_definitions?: FieldDefinition[];
   manufacturers?: Manufacturer[];
   source: InventorySource;
   spools: Spool[];

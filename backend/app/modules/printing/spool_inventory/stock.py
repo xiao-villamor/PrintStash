@@ -25,6 +25,7 @@ from app.db.models import (
     SystemConfig,
     User,
 )
+from app.db.models.local_spools import InventoryField
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write, rollback_on_failure
 from app.modules.printing import print_spools, spoolman_editing
@@ -34,6 +35,8 @@ from app.schemas.spool_compat import LengthUse, SpoolRecord, WeightUse
 from app.schemas.spool_inventory import (
     MAX_GRAMS,
     CustomFields,
+    FieldDefinitionCreate,
+    FieldDefinitionRead,
     InventoryRead,
     InventorySource,
     LocalPrintUsage,
@@ -102,6 +105,12 @@ def inventory(session: Session) -> InventoryRead:
     active = ledger.active_usage(session)
     return InventoryRead(
         source=source.selected(config),
+        field_definitions=[
+            FieldDefinitionRead.model_validate(row, from_attributes=True)
+            for row in session.exec(
+                select(InventoryField).order_by(col(InventoryField.name_key))
+            )
+        ],
         manufacturers=[
             _manufacturer(row)
             for row in session.exec(
@@ -518,3 +527,29 @@ def delete_manufacturer(
 ) -> None:
     with _command(session, actor):
         session.delete(_current_manufacturer(session, manufacturer_id, revision))
+
+
+def define_field(
+    session: Session, actor: User, payload: FieldDefinitionCreate
+) -> FieldDefinitionRead:
+    with _command(session, actor) as config:
+        if source.selected(config) == InventorySource.SPOOLMAN:
+            raise OperationError("spoolman_inventory_active", kind=ErrorKind.CONFLICT)
+        key = payload.name.casefold()
+        taken = session.exec(
+            select(InventoryField.id).where(col(InventoryField.name_key) == key)
+        ).one_or_none()
+        if taken is not None:
+            raise OperationError("inventory_field_exists", kind=ErrorKind.CONFLICT)
+        row = InventoryField(name=payload.name, name_key=key, kind=payload.kind)
+        session.add(row)
+        result = FieldDefinitionRead.model_validate(row, from_attributes=True)
+    return result
+
+
+def remove_field(session: Session, actor: User, field_id: UUID) -> None:
+    with _command(session, actor):
+        row = session.get(InventoryField, field_id)
+        if row is None:
+            raise OperationError("inventory_field_not_found", kind=ErrorKind.NOT_FOUND)
+        session.delete(row)

@@ -104,3 +104,24 @@ class LocalManufacturer(SQLModel, table=True):
     custom_fields: dict | None = Field(
         default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
     )
+
+
+class InventoryFieldKind(StrEnum):
+    TEXT = "text"
+    NUMBER = "number"
+    DATE = "date"
+    BOOLEAN = "boolean"
+
+
+class InventoryField(SQLModel, table=True):
+    """Reusable suggestions independent of values already recorded on stock."""
+
+    __tablename__ = "inventory_fields"
+    __table_args__ = (enum_check("kind", InventoryFieldKind),)
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    name: str = Field(max_length=200)
+    name_key: str = Field(max_length=600, unique=True)
+    kind: InventoryFieldKind = Field(
+        sa_column=Column(EnumText(InventoryFieldKind), nullable=False)
+    )

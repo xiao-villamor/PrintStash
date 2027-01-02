@@ -92,7 +92,7 @@ export function SpecificationFields({
 const selectClass = "h-9 w-full rounded-md border border-field-edge bg-field-surface px-2 text-sm";
 const kinds = ["text", "number", "date", "boolean"] as const;
 
-function FieldType({
+export function FieldType({
   kind,
   onChange,
 }: {
@@ -181,6 +181,8 @@ export function CustomFieldEditor({
   const profiles = useQuery(filamentProfilesOptions()).data;
   const definitions = useMemo(() => {
     const saved = new Map<string, Definition>();
+    for (const { name, kind } of inventory?.field_definitions ?? [])
+      saved.set(kind + ":" + name, { name, kind });
     for (const source of [
       ...(inventory?.spools ?? []).map((row) => row.specifications),
       ...(inventory?.manufacturers ?? []).map((row) => row.custom_fields),

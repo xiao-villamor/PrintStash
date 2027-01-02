@@ -16631,6 +16631,54 @@
         "title": "FidelityStatus",
         "type": "string"
       },
+      "FieldDefinitionCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/InventoryFieldKind"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "FieldDefinitionCreate",
+        "type": "object"
+      },
+      "FieldDefinitionRead": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InventoryFieldKind"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "id"
+        ],
+        "title": "FieldDefinitionRead",
+        "type": "object"
+      },
       "FigurePanel": {
         "additionalProperties": false,
         "description": "One measure over the whole period, against the period before.",
@@ -21004,6 +21052,16 @@
         "title": "InventoryBucket",
         "type": "object"
       },
+      "InventoryFieldKind": {
+        "enum": [
+          "text",
+          "number",
+          "date",
+          "boolean"
+        ],
+        "title": "InventoryFieldKind",
+        "type": "string"
+      },
       "InventoryLocation": {
         "description": "Where bytes live: the vault itself, or one library source read in place.",
         "properties": {
@@ -21072,6 +21130,13 @@
       },
       "InventoryRead": {
         "properties": {
+          "field_definitions": {
+            "items": {
+              "$ref": "#/components/schemas/FieldDefinitionRead"
+            },
+            "title": "Field Definitions",
+            "type": "array"
+          },
           "manufacturers": {
             "items": {
               "$ref": "#/components/schemas/ManufacturerRead"
@@ -74646,6 +74711,93 @@
           }
         ],
         "summary": "Search Catalog",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/fields": {
+      "post": {
+        "operationId": "define_field_api_v1_inventory_fields_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldDefinitionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldDefinitionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Define Field",
+        "tags": [
+          "inventory"
+        ]
+      }
+    },
+    "/api/v1/inventory/fields/{field_id}": {
+      "delete": {
+        "operationId": "remove_field_api_v1_inventory_fields__field_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "field_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Field Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove Field",
         "tags": [
           "inventory"
         ]

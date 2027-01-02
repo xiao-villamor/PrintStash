@@ -84,6 +84,38 @@ test.describe("Local inventory", () => {
     expect(await read(page, "inventory")).toEqual({ source: "spoolman", spools: [] });
   });
 
+  test("a standalone field supplies a type before any stock exists", async ({ site }) => {
+    const installation = await site.install("fields", SOURCE_ADMIN);
+    const page = await site.signIn(installation, SOURCE_ADMIN);
+    await collapseNavigationSidebar(page);
+    await page.goto("/materials");
+    const dialog = page.getByRole("dialog");
+    const manage = page.getByRole("button", { name: "Custom fields", exact: true });
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    await manage.click();
+    await dialog.getByLabel("Field name").fill("Cycles");
+    await dialog.getByLabel("Field type").selectOption("number");
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await page.reload();
+    await page.getByRole("button", { name: "Manufacturers", exact: true }).click();
+    await dialog.getByLabel("Name", { exact: true }).fill("Workshop");
+    await dialog.getByLabel("Reuse field").selectOption({ label: "Cycles · Number" });
+    await expect(dialog.getByLabel("Field type")).toHaveValue("number");
+    await dialog.getByLabel("Value").fill("12");
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await manage.click();
+    const remove = dialog.getByRole("button", { name: "Remove field Cycles" });
+    await expect(remove).toBeVisible();
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    const stock = await (await page.request.get("/api/v1/inventory")).json();
+    expect(stock.source).toBe("unconfigured");
+    expect(stock.field_definitions).toBeUndefined();
+    expect(stock.manufacturers[0].custom_fields.extra.Cycles).toBe("12");
+  });
+
   test("a weighed roll retains its movement history after reload", async ({ site }) => {
     const installation = await site.install("materials", SOURCE_ADMIN);
     const page = await site.signIn(installation, SOURCE_ADMIN);

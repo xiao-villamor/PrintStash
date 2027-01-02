@@ -138,5 +138,7 @@
   "tagLabel": "Ce tag contient déjà une adresse PrintStash.",
   "reuseField": "Réutiliser un champ",
   "filamentProperties": "Propriétés du filament",
-  "sharedProfileFields": "Ces champs sont visibles par tous les membres de cet espace. Les modifications concernent uniquement les nouvelles bobines."
+  "sharedProfileFields": "Ces champs sont visibles par tous les membres de cet espace. Les modifications concernent uniquement les nouvelles bobines.",
+  "fieldDefinitions": "Champs personnalisés",
+  "definitionHelp": "Enregistrez un nom et un type pour les bobines, fabricants et profils de filament. Supprimer la définition conserve les valeurs et les suggestions des champs utilisés."
 }

@@ -1365,3 +1365,53 @@ class TestManufacturers:
             self.path, headers=user_headers(scope="write"), json=self.draft
         )
         assert response.status_code == 403
+
+
+class TestFieldDefinitions:
+    path = INVENTORY + "/fields"
+
+    def test_definitions_exist_before_stock(self, client: TestClient, auth_headers):
+        payload = {"name": "  Dry by  ", "kind": "date"}
+        created = client.post(self.path, headers=auth_headers, json=payload)
+        assert created.status_code == 201, created.text
+        field = created.json()
+        assert field["name"] == "Dry by"
+        assert client.get(INVENTORY, headers=auth_headers).json() == {
+            "source": "unconfigured",
+            "spools": [],
+            "field_definitions": [field],
+        }
+        duplicate = client.post(
+            self.path, headers=auth_headers, json={"name": "DRY BY", "kind": "number"}
+        )
+        assert duplicate.status_code == 409
+        path = f"{self.path}/{field['id']}"
+        assert client.delete(path, headers=auth_headers).status_code == 204
+        replacement = client.post(self.path, headers=auth_headers, json=payload)
+        assert replacement.status_code == 201
+        assert client.delete(path, headers=auth_headers).status_code == 404
+        assert client.get(INVENTORY, headers=auth_headers).json()[
+            "field_definitions"
+        ] == [replacement.json()]
+
+    def test_definitions_reject_invalid_writes(
+        self,
+        client: TestClient,
+        auth_headers,
+        make_user: MakeUser,
+        headers_for: HeadersFor,
+    ):
+        payload = {"name": "Lot", "kind": "text"}
+        reader = headers_for(make_user(superuser=True), scope="read")
+        assert client.post(self.path, headers=reader, json=payload).status_code == 401
+        for invalid in [{"name": " "}, {"kind": "unknown"}, {"value": "hidden"}]:
+            assert (
+                client.post(
+                    self.path, headers=auth_headers, json={**payload, **invalid}
+                ).status_code
+                == 422
+            )
+        assert (
+            "field_definitions"
+            not in client.get(INVENTORY, headers=auth_headers).json()
+        )

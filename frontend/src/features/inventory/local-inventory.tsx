@@ -17,6 +17,7 @@ import { Link } from "@/lib/link";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { toast } from "@/lib/toast";
 import { ManufacturersDialog } from "./manufacturers";
+import { FieldDefinitionsDialog } from "./field-definitions";
 import { NfcScan } from "./nfc-scan";
 import { SnapshotDialog } from "./snapshot-dialog";
 import { ProductCatalog } from "./product-catalog";
@@ -81,6 +82,7 @@ type SpoolDialog =
   | { kind: "add"; template?: SpoolOpening }
   | { kind: "database" }
   | { kind: "manufacturers" }
+  | { kind: "fields" }
   | { kind: "snapshot" }
   | { kind: "label" | "edit" | "weigh" | "history"; spool: Spool };
 
@@ -110,6 +112,8 @@ function useSpoolDialog() {
       <SnapshotDialog key={opened} {...controls} />
     ) : dialog.kind === "manufacturers" ? (
       <ManufacturersDialog key={opened} {...controls} />
+    ) : dialog.kind === "fields" ? (
+      <FieldDefinitionsDialog key={opened} {...controls} />
     ) : dialog.kind === "database" ? (
       <ProductCatalog
         key={opened}
@@ -358,6 +362,15 @@ function LoadedInventory({ read }: { read: ReturnType<typeof useInventory> }) {
           read.data && (
             <>
               {read.data.spools.length > 0 && <NfcScan />}
+              <Button
+                variant="outline"
+                type="button"
+                size="sm"
+                disabled={read.isError}
+                onClick={() => dialog.show({ kind: "fields" })}
+              >
+                {text("fieldDefinitions")}
+              </Button>
               <Button
                 variant="outline"
                 type="button"

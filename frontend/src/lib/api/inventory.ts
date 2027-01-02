@@ -1,6 +1,7 @@
 import { requestApi, getJson, sendJson, type GetJsonOptions } from "@/lib/api/request";
 import type {
   CatalogPage,
+  FieldDefinition,
   Manufacturer,
   ManufacturerDetails,
   Inventory,
@@ -111,4 +112,12 @@ export function deleteManufacturer(base: Manufacturer) {
   return requestApi<void>(manufacturers + "/" + base.id + "?revision=" + base.revision, {
     method: "DELETE",
   });
+}
+
+export function defineField(field: Omit<FieldDefinition, "id">) {
+  return sendJson<FieldDefinition>(inventoryPath + "/fields", "POST", field);
+}
+
+export function removeField(id: string) {
+  return requestApi<void>(inventoryPath + "/fields/" + id, { method: "DELETE" });
 }

@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from app.db.integer_range import MAX_INTEGER
-from app.db.models.local_spools import SpoolMovementKind
+from app.db.models.local_spools import InventoryFieldKind, SpoolMovementKind
 from app.schemas.instants import StoredUtcInstant
 
 MAX_GRAMS = 1_000_000
@@ -177,7 +177,20 @@ class ManufacturerRead(BaseModel):
     notes: str | None
 
 
+class FieldDefinitionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Label
+    kind: InventoryFieldKind
+
+
+class FieldDefinitionRead(FieldDefinitionCreate):
+    id: UUID
+
+
 class InventoryRead(BaseModel):
+    field_definitions: list[FieldDefinitionRead] = Field(
+        default_factory=list, exclude_if=lambda rows: not rows
+    )
     manufacturers: list[ManufacturerRead] = Field(
         default_factory=list, exclude_if=lambda rows: not rows
     )
