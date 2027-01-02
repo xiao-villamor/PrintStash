@@ -235,8 +235,8 @@ function AttemptPicker({
                           {names.printer ?? lotText("noPrinter")}
                         </span>
                         <span className="text-muted-foreground">{date(item.finished_at)}</span>
-                        <Chip className="justify-self-start" tone={stateTone(item.state)}>
-                          {stateText(item.state)}
+                        <Chip className="justify-self-start" tone={stateTone(item)}>
+                          {stateText(item)}
                         </Chip>
                       </span>
                     </label>
@@ -294,7 +294,7 @@ function AttemptPicker({
                     <span className="font-medium">{title}</span>
                     {item && (
                       <p className="text-muted-foreground">
-                        {[names?.printer, date(item.finished_at), stateText(item.state)]
+                        {[names?.printer, date(item.finished_at), stateText(item)]
                           .filter(Boolean)
                           .join(" · ")}
                       </p>

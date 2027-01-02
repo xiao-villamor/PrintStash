@@ -143,16 +143,17 @@ export function valueAxis(
   };
 }
 
-export type Outcome = "completed" | "failed" | "cancelled";
+export type Outcome = "completed" | "failed" | "cancelled" | "unknown";
 
 /**
  * Print outcomes in one colour each wherever they are drawn: completed in the
  * series blue, failed in the destructive terracotta, cancelled in the quiet
- * chart neutral. `fill` paints
- * chart marks, `swatch` paints a key or a bar segment.
+ * chart neutral, unknown in the ochre slot. `fill` paints chart marks, `swatch`
+ * paints a key or a bar segment.
  */
 export const OUTCOME_STYLE = {
   completed: { fill: "var(--chart-1)", swatch: "bg-chart-1" },
   failed: { fill: "var(--chart-5)", swatch: "bg-chart-5" },
   cancelled: { fill: "var(--chart-neutral)", swatch: "bg-chart-neutral" },
+  unknown: { fill: "var(--chart-2)", swatch: "bg-chart-2" },
 } as const satisfies Record<Outcome, { fill: string; swatch: string }>;

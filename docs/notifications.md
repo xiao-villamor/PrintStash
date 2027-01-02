@@ -33,7 +33,7 @@ the message has the error's code. It adds the cause, and for Bambu Lab the part
 that reported a failure, when PrintStash knows them.
 
 "Print outcome unknown" means that PrintStash did not see how a print ended, for
-example after a power cut. Look at the printer: the part may be fine. The message
+example after a power cut, or that the printer did not say how it ended. Look at the printer: the part may be fine. The message
 comes with the **Print failed** event, so there is nothing else to turn on.
 
 ## Webhook fields
@@ -45,7 +45,7 @@ The body is `{"event": …, "data": {…}}`. For a print, `data` includes:
 | `display_name` | The name PrintStash shows for the print |
 | `filename` | The name of the file on the printer |
 | `error` | The error as the printer or PrintStash recorded it |
-| `outcome_unknown` | With `print_failed`: `true` when nobody saw the print end |
+| `outcome_unknown` | With `print_failed`: `true` when nobody saw the print end, or the printer did not say how it ended |
 | `fault_code` | The printer's code, written as its maker writes it |
 | `cause` | What the code means, in words, or `null` |
 | `fault` | The same cause as a fixed identifier, or `null` |

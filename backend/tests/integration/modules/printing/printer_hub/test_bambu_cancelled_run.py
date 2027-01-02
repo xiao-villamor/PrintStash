@@ -15,6 +15,7 @@ from app.db.models import (
     NotificationDelivery,
     NotificationEventType,
     PrinterProvider,
+    PrintFailure,
     PrintJobState,
 )
 from app.modules.administration.runtime_config import set_notifications_enabled
@@ -105,6 +106,11 @@ class TestHandleStatus:
                 PrintJobState.FAILED,
                 id="failed-without-a-code",
             ),
+            pytest.param(
+                [*UNEXPLAINED, {"gcode_state": "FINISH", **RUN}],
+                PrintJobState.COMPLETED,
+                id="finished-after-a-failure-without-a-code",
+            ),
         ],
     )
     @pytest.mark.asyncio
@@ -119,6 +125,35 @@ class TestHandleStatus:
 
         db_session.refresh(printing_job)
         assert printing_job.state is state
+
+    @pytest.mark.parametrize(
+        ("reports", "error", "categories"),
+        [
+            pytest.param(UNEXPLAINED, "print_end_unexplained", 0, id="no-code"),
+            pytest.param(
+                [
+                    {"gcode_state": "RUNNING", **RUN},
+                    {"gcode_state": "FAILED", "print_error": 0x03008004, **RUN},
+                ],
+                str(0x03008004),
+                1,
+                id="its-own-code",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_tells_an_unexplained_end_from_a_failure(
+        self, db_session, printing_job, reports, error, categories
+    ):
+        hub = build_hub()
+        for status in await _reported(reports):
+            await hub._handle_status(
+                printing_job.printer_id, status, provider=PrinterProvider.BAMBU_LAN
+            )
+
+        db_session.refresh(printing_job)
+        assert printing_job.error == error
+        assert len(db_session.exec(select(PrintFailure)).all()) == categories
 
     @pytest.mark.asyncio
     async def test_a_late_cancellation_sends_no_failure_notice(

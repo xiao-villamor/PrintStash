@@ -93,10 +93,27 @@ class TestOutcome:
         assert notice["outcome_unknown"] is True
         assert notice["error"] == "provider_job_disappeared"
 
+    def test_an_end_the_printer_does_not_explain_says_so(
+        self, hub, printer, running, notices
+    ) -> None:
+        hub._sync_active_job_db(
+            printer.id, "error", running.remote_filename, 0.4, {"message": ""}
+        )
+
+        [notice] = notices()
+        assert notice["outcome_unknown"] is True
+        assert notice["error"] == "print_end_unexplained"
+
     def test_a_failure_the_printer_reports_is_a_known_outcome(
         self, hub, printer, running, notices
     ) -> None:
-        hub._sync_active_job_db(printer.id, "error", running.remote_filename, 0.4, {})
+        hub._sync_active_job_db(
+            printer.id,
+            "error",
+            running.remote_filename,
+            0.4,
+            {"message": 0x03008004},
+        )
 
         [notice] = notices()
         assert notice["outcome_unknown"] is False
@@ -229,7 +246,9 @@ class TestReason:
     @pytest.mark.parametrize(
         ("provider", "message", "error"),
         [
-            pytest.param(PrinterProvider.BAMBU_LAN, "", None, id="no-code"),
+            pytest.param(
+                PrinterProvider.BAMBU_LAN, "", "print_end_unexplained", id="no-code"
+            ),
             pytest.param(
                 PrinterProvider.MOONRAKER, "MCU shutdown", "MCU shutdown", id="words"
             ),

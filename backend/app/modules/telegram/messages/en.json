@@ -225,6 +225,7 @@
   "state.free": "Free",
   "error.operator_marked_failed": "An operator marked this print as failed.",
   "error.provider_job_disappeared": "The printer stopped reporting this print job.",
+  "error.print_end_unexplained": "The printer did not say how this print ended.",
   "error.provider_error": "The printer integration reported an error.",
   "error.file_blob_missing": "The print file is missing from storage.",
   "error.artifact_format_not_supported": "The printer does not support this file format.",

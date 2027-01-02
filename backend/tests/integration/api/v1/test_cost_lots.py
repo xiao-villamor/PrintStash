@@ -338,6 +338,24 @@ class TestCostLots:
         ).json()
         assert [row["id"] for row in filtered["items"]] == [other.id]
 
+    @pytest.mark.parametrize(
+        ("error", "unknown"), [("print_end_unexplained", True), ("Nozzle clog", False)]
+    )
+    def test_candidates_tell_an_unexplained_end_from_a_failure(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        db_session: Session,
+        error: str,
+        unknown: bool,
+    ) -> None:
+        recorded_attempt(db_session, failed=True).error = error
+        db_session.commit()
+
+        [row] = client.get(f"{BASE}/candidates", headers=auth_headers).json()["items"]
+
+        assert row["outcome_unknown"] is unknown
+
     def test_candidates_search_file_names_outside_ascii(
         self, client: TestClient, auth_headers: dict[str, str], db_session: Session
     ) -> None:

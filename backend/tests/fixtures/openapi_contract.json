@@ -1898,6 +1898,17 @@
         "title": "AttemptAccountingReceipt",
         "type": "object"
       },
+      "AttemptOutcome": {
+        "description": "What is known of how a run ended, which its state alone does not say.",
+        "enum": [
+          "completed",
+          "failed",
+          "cancelled",
+          "unknown"
+        ],
+        "title": "AttemptOutcome",
+        "type": "string"
+      },
       "AttemptPage": {
         "properties": {
           "items": {
@@ -2275,7 +2286,7 @@
             "title": "Started At"
           },
           "state": {
-            "$ref": "#/components/schemas/PrintJobState"
+            "$ref": "#/components/schemas/AttemptOutcome"
           },
           "tariff_version": {
             "anyOf": [
@@ -22266,6 +22277,11 @@
             "title": "Ordinal",
             "type": "integer"
           },
+          "outcome_unknown": {
+            "default": false,
+            "title": "Outcome Unknown",
+            "type": "boolean"
+          },
           "plate_index": {
             "anyOf": [
               {
@@ -22456,6 +22472,11 @@
           "ordinal": {
             "title": "Ordinal",
             "type": "integer"
+          },
+          "outcome_unknown": {
+            "default": false,
+            "title": "Outcome Unknown",
+            "type": "boolean"
           },
           "printer_id": {
             "anyOf": [
@@ -42069,7 +42090,7 @@
               "$ref": "#/components/schemas/AttemptTotals"
             },
             "propertyNames": {
-              "$ref": "#/components/schemas/PrintJobState"
+              "$ref": "#/components/schemas/AttemptOutcome"
             },
             "title": "By Outcome",
             "type": "object"
@@ -42177,7 +42198,7 @@
               "$ref": "#/components/schemas/AttemptTotals"
             },
             "propertyNames": {
-              "$ref": "#/components/schemas/PrintJobState"
+              "$ref": "#/components/schemas/AttemptOutcome"
             },
             "title": "By Outcome",
             "type": "object"

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import NamedTuple
 
-from sqlalchemy import ColumnElement, case, func, inspect, literal, or_, select
+from sqlalchemy import ColumnElement, case, func, inspect, literal, null, or_, select
 from sqlmodel import col
 
 from app.db.models import (
@@ -21,7 +21,11 @@ from app.db.models import (
     PrintVerdict,
     ProductionAttempt,
 )
-from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
+from app.db.models.types import (
+    MONITORING_PROVIDERS,
+    PRINT_END_UNEXPLAINED,
+    PROVIDER_JOB_DISAPPEARED,
+)
 from app.db.scopes import live
 from app.modules.printing.print_durations import elapsed_seconds
 from app.modules.printing.sent_files import is_print
@@ -109,16 +113,27 @@ def _came_out_good(*reported: PrintJobState) -> ColumnElement[bool]:
     return col(PrintJob.state).in_(reported) & _judged(PrintVerdict.GOOD)
 
 
-def print_outcome() -> ColumnElement[PrintJobState]:
+def _unexplained() -> ColumnElement[bool]:
+    """The printer said the print is over and not how, and nobody has answered."""
+    return (
+        (col(PrintJob.state) == PrintJobState.FAILED)
+        & col(PrintJob.error).is_not_distinct_from(PRINT_END_UNEXPLAINED)
+        & ~_judged(*PrintVerdict)
+    )
+
+
+def print_outcome() -> ColumnElement[PrintJobState | None]:
     """The result a print counts as, which a person may correct.
 
-    A print that ended counts as the verdict someone gave it.
-    ``PrintJob.state`` keeps what the printer reported.
+    A print that ended counts as the verdict someone gave it, and as nothing
+    while only its end is known. ``PrintJob.state`` keeps what the printer
+    reported.
     """
     state = inspect(PrintJob).columns["state"].type
     return case(
         (_came_out_bad(*_OVERRULED_BY_BAD), literal(PrintJobState.FAILED, state)),
         (_came_out_good(*_OVERRULED_BY_GOOD), literal(PrintJobState.COMPLETED, state)),
+        (_unexplained(), null()),
         else_=col(PrintJob.state),
     )
 
@@ -138,7 +153,7 @@ def counts_as(outcomes: Sequence[PrintJobState]) -> ColumnElement[bool]:
     if moved:
         good = _came_out_good(*moved)
         counted = counted | good if completed else counted & ~good
-    return counted
+    return counted & ~_unexplained() if failed else counted
 
 
 def projected_failure_category():
@@ -166,8 +181,8 @@ def projected_failure_category():
 def confirmed_terminal_print() -> ColumnElement[bool]:
     """A read-only monitor losing a live job does not establish a failed print.
 
-    Someone saying how that print came out does. Nor does a file that was only
-    sent, or could not be, establish a print.
+    Nor does a printer that says the print is over and not how. Someone saying
+    how it came out does. A file that was only sent, or could not be, is no print.
     """
     recorded_provider = (
         select(col(ProductionAttempt.provider))
@@ -180,9 +195,12 @@ def confirmed_terminal_print() -> ColumnElement[bool]:
     )
     provider = func.coalesce(recorded_provider, col(Printer.provider))
     known_end = or_(
-        col(PrintJob.error).is_distinct_from(PROVIDER_JOB_DISAPPEARED),
-        col(PrintJob.source) != "external",
-        provider.in_(MONITORING_PROVIDERS).is_not(True),
+        col(PrintJob.error).is_distinct_from(PRINT_END_UNEXPLAINED)
+        & or_(
+            col(PrintJob.error).is_distinct_from(PROVIDER_JOB_DISAPPEARED),
+            col(PrintJob.source) != "external",
+            provider.in_(MONITORING_PROVIDERS).is_not(True),
+        ),
         _judged(*PrintVerdict),
     )
     return col(PrintJob.state).in_(TERMINAL_STATES) & is_print() & known_end

@@ -225,6 +225,7 @@
   "state.free": "Libre",
   "error.operator_marked_failed": "Un operador marcó esta impresión como fallida.",
   "error.provider_job_disappeared": "La impresora dejó de informar sobre este trabajo de impresión.",
+  "error.print_end_unexplained": "La impresora no indicó cómo terminó esta impresión.",
   "error.provider_error": "La integración con la impresora notificó un error.",
   "error.file_blob_missing": "El archivo de impresión no está en el almacenamiento.",
   "error.artifact_format_not_supported": "La impresora no admite este formato de archivo.",

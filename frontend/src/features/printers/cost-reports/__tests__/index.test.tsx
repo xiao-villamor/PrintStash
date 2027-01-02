@@ -61,6 +61,7 @@ const totals: ReportTotals = {
     completed: attempts,
     failed: { ...attempts, known_cost: null },
     cancelled: { ...attempts, known_cost: null },
+    unknown: { ...attempts, cost_coverage: { n: 0, eligible: 0 } },
   },
   manufacturing: {
     lot_count: 2,
@@ -510,6 +511,38 @@ describe("CostReportsPanel", () => {
       "href",
       "/printers",
     );
+  });
+
+  describe("prints with an unknown outcome", () => {
+    async function outcomesWith(count: number) {
+      const unknown = {
+        ...attempts,
+        known_cost: "3.000000",
+        cost_coverage: { n: count, eligible: count },
+      };
+      const app = renderCostReportsPanel({
+        view: "prints",
+        routes: {
+          [`GET ${path}?`]: (url) =>
+            json({
+              ...payload(url),
+              totals: { ...totals, by_outcome: { ...totals.by_outcome, unknown } },
+            }),
+        },
+      });
+      await app.ready();
+      return within(await screen.findByRole("region", { name: "Print outcomes" }));
+    }
+
+    it("lists their cost apart from the failed ones", async () => {
+      const outcomes = await outcomesWith(1);
+      expect(outcomes.getByRole("row", { name: /^Unknown/ })).toHaveTextContent(/3\.00/);
+    });
+
+    it("leaves the row out when there are none", async () => {
+      const outcomes = await outcomesWith(0);
+      expect(outcomes.queryByRole("row", { name: /^Unknown/ })).toBeNull();
+    });
   });
 
   it("applies the local filter scope", async () => {

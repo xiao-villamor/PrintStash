@@ -18,6 +18,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { Input, inputClasses } from "@/components/ui/input";
 import {
   COST_REPORT_MAX_DAYS,
+  listedOutcomes,
   lossCost,
   readCostReport,
   type CostReport,
@@ -115,7 +116,6 @@ interface CostReading {
   empty: CostEmpty | null;
 }
 
-const outcomes = ["completed", "failed", "cancelled"] as const;
 const costsView = (view: "lots" | "shipments" | "expenses") => `/statistics?tab=costs&view=${view}`;
 
 function energyAmount(amount: string | null) {
@@ -297,7 +297,7 @@ function CoverageMeter({ label, coverage }: { label: string; coverage: TimeCover
  */
 function EnergySplit({ totals }: { totals: CostReport["totals"] }) {
   const entrance = useChartEntrance("chart-grow");
-  const parts = outcomes.map((outcome) => {
+  const parts = listedOutcomes(totals).map((outcome) => {
     const kwh = totals.by_outcome[outcome].energy.known_kwh;
     return { outcome, kwh, amount: kwh === null ? 0 : Number(kwh) };
   });

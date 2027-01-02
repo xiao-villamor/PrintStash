@@ -101,5 +101,8 @@ class RunEnding:
             return held
 
     def leaves_failure(self, reported: object) -> bool:
-        """Settle a held failure when the printer already shows another state."""
-        return _run_state(reported) not in (None, "failed") and self.settle()
+        """Settle a held failure when the printer already shows another state.
+
+        A finish is the result of the same run, so it takes the failure's place.
+        """
+        return _run_state(reported) not in (None, "failed", "finish") and self.settle()

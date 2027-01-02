@@ -136,6 +136,19 @@ class ScheduleHoldReason(StrEnum):
 
 DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
 PROVIDER_JOB_DISAPPEARED = "provider_job_disappeared"
+PRINT_END_UNEXPLAINED = "print_end_unexplained"
+UNKNOWN_OUTCOMES = frozenset(
+    {DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED, PRINT_END_UNEXPLAINED}
+)
+
+
+class AttemptOutcome(StrEnum):
+    """What is known of how a run ended, which its state alone does not say."""
+
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    UNKNOWN = "unknown"
 
 
 class DispatchResolution(StrEnum):

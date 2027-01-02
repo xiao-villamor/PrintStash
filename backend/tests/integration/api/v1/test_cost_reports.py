@@ -595,6 +595,59 @@ class TestCostReports:
                 ("1", "2", "true")
             ]
 
+    def test_an_unexplained_end_is_reported_as_unknown(
+        self,
+        client: TestClient,
+        headers: dict[str, str],
+        make_attempt: MakeAttempt,
+        save_receipt: SaveReceipt,
+    ) -> None:
+        failed = make_attempt(state=PrintJobState.FAILED)
+        unexplained = make_attempt(
+            state=PrintJobState.FAILED, error="print_end_unexplained"
+        )
+        save_receipt(failed, material="2")
+        save_receipt(unexplained, material="3")
+
+        report = client.get(BASE, params=PARAMS, headers=headers).json()
+        with _archive(client, headers) as archive:
+            exported = {
+                int(row["attempt_id"]): row["state"]
+                for row in _table(archive, "attempts.csv")
+            }
+
+        groups = report["totals"]["by_outcome"]
+        assert Decimal(groups["failed"]["known_cost"]) == 2
+        assert Decimal(groups["unknown"]["known_cost"]) == 3
+        assert Decimal(report["totals"]["attempts"]["known_cost"]) == 5
+        assert exported == {failed: "failed", unexplained: "unknown"}
+
+    def test_an_unexplained_end_is_no_loss_of_its_lot(
+        self,
+        client: TestClient,
+        headers: dict[str, str],
+        db_session: Session,
+        admin: User,
+        make_attempt: MakeAttempt,
+        save_receipt: SaveReceipt,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(lots, "utcnow", lambda: START.replace(tzinfo=None))
+        failed = make_attempt(state=PrintJobState.FAILED)
+        unexplained = make_attempt(
+            state=PrintJobState.FAILED, error="print_end_unexplained"
+        )
+        save_receipt(failed, material="2")
+        save_receipt(unexplained, material="3")
+        _close_lot(db_session, admin, (failed, unexplained), 1)
+
+        totals = client.get(BASE, params=PARAMS, headers=headers).json()["totals"]
+
+        manufacturing = totals["manufacturing"]
+        assert manufacturing["failed_attempt_count"] == 1
+        assert Decimal(manufacturing["failed_attempt_cost"]) == 2
+        assert Decimal(manufacturing["technical_cost"]) == 6
+
     def test_empty_loss_lot_keeps_its_cost(
         self,
         client: TestClient,

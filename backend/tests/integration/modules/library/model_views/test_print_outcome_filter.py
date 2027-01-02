@@ -53,6 +53,7 @@ COMPLETED = PrintJobState.COMPLETED
 FAILED = PrintJobState.FAILED
 CANCELLED = PrintJobState.CANCELLED
 QUEUED = PrintJobState.QUEUED
+UNEXPLAINED = {"error": "print_end_unexplained"}
 AUGUST = datetime(2026, 8, 10)
 JULY = datetime(2026, 7, 10)
 
@@ -69,17 +70,35 @@ PRINTED = {
     "stopped-good",
     "failed-good",
     "failed-bad",
+    "unexplained",
+    "unexplained-good",
+    "unexplained-bad",
 }
 
 FILTERED = [
     pytest.param(
         {"print_outcome": [COMPLETED]},
-        {"completed", "mixed", "twice", "private", "stopped-good", "failed-good"},
+        {
+            "completed",
+            "mixed",
+            "twice",
+            "private",
+            "stopped-good",
+            "failed-good",
+            "unexplained-good",
+        },
         id="completed",
     ),
     pytest.param(
         {"print_outcome": [FAILED]},
-        {"failed", "mixed", "came-out-bad", "stopped-bad", "failed-bad"},
+        {
+            "failed",
+            "mixed",
+            "came-out-bad",
+            "stopped-bad",
+            "failed-bad",
+            "unexplained-bad",
+        },
         id="failed",
     ),
     pytest.param({"print_outcome": [CANCELLED]}, {"cancelled"}, id="cancelled"),
@@ -89,32 +108,56 @@ FILTERED = [
     ),
     pytest.param(
         {"print_outcome": [COMPLETED, FAILED]},
-        PRINTED - {"cancelled", "queued"},
+        PRINTED - {"cancelled", "queued", "unexplained"},
         id="two-outcomes",
     ),
     pytest.param(
         {"print_outcome": [COMPLETED, CANCELLED]},
-        PRINTED - {"failed", "came-out-bad", "stopped-bad", "failed-bad", "queued"},
+        PRINTED
+        - {
+            "failed",
+            "came-out-bad",
+            "stopped-bad",
+            "failed-bad",
+            "queued",
+            "unexplained",
+            "unexplained-bad",
+        },
         id="all-but-failed",
     ),
     pytest.param(
         {"print_outcome": [FAILED, CANCELLED]},
-        {"failed", "mixed", "came-out-bad", "stopped-bad", "failed-bad", "cancelled"},
+        {
+            "failed",
+            "mixed",
+            "came-out-bad",
+            "stopped-bad",
+            "failed-bad",
+            "cancelled",
+            "unexplained-bad",
+        },
         id="all-but-completed",
     ),
     pytest.param(
         {"print_outcome": [COMPLETED, FAILED, CANCELLED]},
-        PRINTED - {"queued"},
+        PRINTED - {"queued", "unexplained"},
         id="every-ending",
     ),
     pytest.param(
         {"print_outcome": list(PrintJobState)},
-        PRINTED,
+        PRINTED - {"unexplained"},
         id="every-state",
     ),
     pytest.param(
         {"print_outcome": [FAILED], "printed": True},
-        {"failed", "mixed", "came-out-bad", "stopped-bad", "failed-bad"},
+        {
+            "failed",
+            "mixed",
+            "came-out-bad",
+            "stopped-bad",
+            "failed-bad",
+            "unexplained-bad",
+        },
         id="printed-with-an-outcome",
     ),
     pytest.param(
@@ -124,7 +167,14 @@ FILTERED = [
     ),
     pytest.param(
         {"print_outcome": [COMPLETED], "printed_after": datetime(2026, 8, 1)},
-        {"completed", "twice", "private", "stopped-good", "failed-good"},
+        {
+            "completed",
+            "twice",
+            "private",
+            "stopped-good",
+            "failed-good",
+            "unexplained-good",
+        },
         id="outcome-inside-a-date-range",
     ),
     pytest.param(
@@ -166,6 +216,7 @@ def workshop(db_session: Session, shared: Collection) -> None:
     printed("completed", (COMPLETED, {}))
     printed("failed", (FAILED, {}))
     printed("cancelled", (CANCELLED, {}))
+    printed("unexplained", (FAILED, UNEXPLAINED))
     printed("queued", (QUEUED, {"finished_at": None, "actual_duration_s": None}))
     printed("sent", (COMPLETED, {"start_requested_at": None}))
     printed("refused", (FAILED, {"start_requested_at": None}))
@@ -175,19 +226,22 @@ def workshop(db_session: Session, shared: Collection) -> None:
     printed("job-absorbed", (FAILED, {"dedupe_absorbed_at": utcnow()}))
     printed("never")
     judged = {
-        "came-out-bad": (COMPLETED, PrintVerdict.BAD),
-        "stopped-bad": (CANCELLED, PrintVerdict.BAD),
-        "stopped-good": (CANCELLED, PrintVerdict.GOOD),
-        "failed-good": (FAILED, PrintVerdict.GOOD),
-        "failed-bad": (FAILED, PrintVerdict.BAD),
+        "came-out-bad": (COMPLETED, PrintVerdict.BAD, {}),
+        "stopped-bad": (CANCELLED, PrintVerdict.BAD, {}),
+        "stopped-good": (CANCELLED, PrintVerdict.GOOD, {}),
+        "failed-good": (FAILED, PrintVerdict.GOOD, {}),
+        "failed-bad": (FAILED, PrintVerdict.BAD, {}),
+        "unexplained-good": (FAILED, PrintVerdict.GOOD, UNEXPLAINED),
+        "unexplained-bad": (FAILED, PrintVerdict.BAD, UNEXPLAINED),
     }
-    for name, (state, verdict) in judged.items():
+    for name, (state, verdict, overrides) in judged.items():
         job = build_print_job(
             db_session,
             build_file(db_session, build_model(db_session, name, collection=shared)),
             state=state,
             finished_at=AUGUST,
             actual_duration_s=60,
+            **overrides,
         )
         build_print_review(db_session, job, verdict=verdict)
     printed("private", (COMPLETED, {}), collection=private)
@@ -241,8 +295,8 @@ class TestPrintOutcomeFacet:
         counted = facets.facets(db_session, admin, ModelFilters()).print_outcome
 
         assert {item.value: item.count for item in counted} == {
-            "completed": 6,
-            "failed": 5,
+            "completed": 7,
+            "failed": 6,
             "cancelled": 1,
         }
 

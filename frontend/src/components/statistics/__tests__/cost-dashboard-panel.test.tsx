@@ -67,6 +67,7 @@ function readings(url: string) {
         completed: { energy: { known_kwh: "8.1234" } },
         failed: { energy: { known_kwh: "5.1766" } },
         cancelled: { energy: { known_kwh: "1.00" } },
+        unknown: { energy: { known_kwh: null }, cost_coverage: { n: 0, eligible: 0 } },
       },
     },
   });

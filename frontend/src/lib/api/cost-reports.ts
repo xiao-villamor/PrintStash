@@ -79,9 +79,19 @@ export interface LedgerTotal {
 
 export type LedgerKind = "attempt" | "lot" | "piece" | "shipment" | "period" | "credit";
 
+const OUTCOMES = ["completed", "failed", "cancelled", "unknown"] as const;
+export type ReportOutcome = (typeof OUTCOMES)[number];
+
+/** The outcomes a report lists. An unknown one is an exception, shown when it happened. */
+export function listedOutcomes({ by_outcome }: Pick<ReportTotals, "by_outcome">) {
+  return OUTCOMES.filter(
+    (outcome) => outcome !== "unknown" || by_outcome.unknown.cost_coverage.eligible > 0,
+  );
+}
+
 export interface ReportTotals {
   attempts: AttemptTotals;
-  by_outcome: Record<"completed" | "failed" | "cancelled", AttemptTotals>;
+  by_outcome: Record<ReportOutcome, AttemptTotals>;
   manufacturing: ManufacturingTotals;
   delivered: DeliveredTotals;
   adjustments: LedgerTotal;
@@ -105,7 +115,7 @@ export interface AttemptReference {
 
 export interface AttemptReport extends AttemptReference {
   printer_id: number | null;
-  state: "completed" | "failed" | "cancelled";
+  state: ReportOutcome;
   started_at: string | null;
   finished_at: string;
   receipt_state: "provisional" | "closed" | "incomplete" | null;

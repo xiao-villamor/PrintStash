@@ -32,6 +32,7 @@ from app.db.models.cost_lots import (
 )
 from app.db.models.production_attempts import ProductionAttempt
 from app.db.models.shipments import ShipmentClaim
+from app.db.models.types import AttemptOutcome
 from app.db.scopes import live
 from app.db.text_search import contains_text
 from app.db.transactions import begin_write, read_snapshot, rollback_on_failure
@@ -51,7 +52,7 @@ from app.modules.printing.expenses.charges import AttemptCharge
 from app.modules.printing.expenses.currencies import currency_for
 from app.modules.printing.expenses.lot_output import output_evidence
 from app.modules.printing.expenses.money import Money
-from app.modules.printing.production_attempts import TERMINAL
+from app.modules.printing.production_attempts import TERMINAL, attempt_outcome
 from app.schemas.cost_lots import (
     CandidatePage,
     LotAttemptCharge,
@@ -815,6 +816,8 @@ def candidates(
                     printer_id=attempt.printer_id,
                     printer_name=printer_name,
                     state=attempt.state,
+                    outcome_unknown=attempt_outcome(attempt.state, attempt.error)
+                    is AttemptOutcome.UNKNOWN,
                     finished_at=ensure_utc(attempt.finished_at)
                     if attempt.finished_at
                     else None,

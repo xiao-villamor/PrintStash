@@ -329,6 +329,15 @@ class TestSubscribeStatus:
         assert states == ["printing", "error", "printing"]
 
     @pytest.mark.asyncio
+    async def test_a_finish_takes_the_place_of_the_held_failure(self) -> None:
+        finished = {"print": {"gcode_state": "FINISH", "mc_percent": 100}}
+        reports = [PRINTING_REPORT, FAILED_REPORT, finished]
+
+        states = await _states_until(2, reports, grace=60)
+
+        assert states == ["printing", "complete"]
+
+    @pytest.mark.asyncio
     async def test_a_lost_connection_tells_the_held_failure(self) -> None:
         wire = ScriptedMqttClient(messages=[PRINTING_REPORT, FAILED_REPORT])
         client = make_client(mqtt_client_factory=lambda: wire, failure_grace=60)

@@ -11,6 +11,7 @@ failure that is never told would leave its job printing for ever.
 
 import pytest
 
+from printstash_core.printers.bambu_answers import ACTIVE_STATES, IDLE_STATES
 from printstash_core.printers.bambu_run_state import FAILURE_GRACE_S, RunEnding
 
 from .conftest import make_client
@@ -19,6 +20,9 @@ CANCELLED = 0x0300400C
 CANCELLED_ON_NEW_FIRMWARE = 0x0500400E
 CLOG = 0x03008004
 UNREADABLE = 0x05004003
+
+ANOTHER_RUN = ("PREPARE", "SLICING", "RUNNING", "PAUSE", "IDLE")
+SAME_RUN = ("FAILED", "FINISH")
 
 
 def _states(*reports):
@@ -182,12 +186,25 @@ class TestHeldFor:
 
 
 class TestLeavesFailure:
-    @pytest.mark.parametrize("state", ["PREPARE", "RUNNING", "IDLE"])
+    def test_every_state_bambu_reports_has_a_decided_effect(self):
+        """A state nobody thought about is how a finished print became a failure."""
+        assert IDLE_STATES | ACTIVE_STATES == {
+            state.lower() for state in (*ANOTHER_RUN, *SAME_RUN)
+        }
+
+    @pytest.mark.parametrize("state", ANOTHER_RUN)
     def test_another_state_settles_the_held_failure(self, state):
         ending, _ = _watched_failure()
 
         assert ending.leaves_failure(state)
         assert ending.follow(state, CANCELLED, now=101) == state.lower()
+
+    def test_a_finish_withdraws_the_held_failure(self):
+        ending, _ = _watched_failure()
+
+        assert not ending.leaves_failure("FINISH")
+        assert ending.follow("FINISH", 0, now=101) == "finish"
+        assert ending.held_for(101) is None
 
     @pytest.mark.parametrize("state", ["FAILED", None, ""])
     def test_the_same_run_keeps_it_held(self, state):

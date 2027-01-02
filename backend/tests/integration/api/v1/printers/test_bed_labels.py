@@ -181,6 +181,7 @@ class TestReadBed:
             (PrintJobState.FAILED, "http://bench.local refused", "failed"),
             (PrintJobState.FAILED, "provider_job_disappeared", "unknown"),
             (PrintJobState.FAILED, "dispatch_outcome_unknown", "unknown"),
+            (PrintJobState.FAILED, "print_end_unexplained", "unknown"),
         ],
     )
     def test_says_how_a_print_ended_without_its_error_text(

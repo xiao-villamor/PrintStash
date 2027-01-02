@@ -63,6 +63,39 @@ class TestMonthlyPrinterTotals:
 
     @pytest.mark.parametrize(
         ("verdict", "totals"),
+        [(None, (0, 0)), (PrintVerdict.GOOD, (1, 0)), (PrintVerdict.BAD, (0, 1))],
+    )
+    def test_counts_an_end_the_printer_did_not_explain_once_answered(
+        self,
+        db_session,
+        make_file,
+        make_model,
+        make_printer,
+        make_print_job,
+        make_print_review,
+        verdict,
+        totals,
+    ):
+        job = make_print_job(
+            make_file(make_model()),
+            printer=make_printer(provider=PrinterProvider.BAMBU_LAN),
+            state=PrintJobState.FAILED,
+            source="vault",
+            started_at=JANUARY,
+            finished_at=FEBRUARY,
+            error="print_end_unexplained",
+        )
+        if verdict is not None:
+            make_print_review(job, verdict=verdict)
+
+        rows = monthly_printer_totals(db_session)
+        assert (
+            sum(row.completed for row in rows),
+            sum(row.failed for row in rows),
+        ) == totals
+
+    @pytest.mark.parametrize(
+        ("verdict", "totals"),
         [(PrintVerdict.GOOD, (1, 0)), (PrintVerdict.BAD, (0, 1))],
     )
     def test_an_answer_settles_a_result_the_monitor_lost(

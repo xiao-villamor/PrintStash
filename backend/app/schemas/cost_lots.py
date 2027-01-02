@@ -94,6 +94,7 @@ class LotAttemptEvidence(BaseModel):
     printer_id: int | None
     plate_index: int | None
     state: PrintJobState
+    outcome_unknown: bool = False
     started_at: AwareDatetime | None
     finished_at: AwareDatetime | None
 
@@ -254,6 +255,7 @@ class LotCandidate(BaseModel):
     printer_id: int | None
     printer_name: str | None
     state: PrintJobState
+    outcome_unknown: bool = False
     finished_at: AwareDatetime | None
     build_id: int | None
 

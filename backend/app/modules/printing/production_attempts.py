@@ -29,13 +29,19 @@ from app.db.models.production_attempts import (
     ProductionAttempt,
     ProductionAttemptSource,
 )
-from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED
+from app.db.models.types import (
+    DISPATCH_OUTCOME_UNKNOWN,
+    PRINT_END_UNEXPLAINED,
+    PROVIDER_JOB_DISAPPEARED,
+    AttemptOutcome,
+)
 from app.db.scopes import trashed
 from app.db.transactions import begin_write
 from app.modules.administration.audit import insert_audited_rows
 from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing import (
     attempt_shares,
+    failure_categories,
     feed_changes,
     spool_receipts,
     spool_reservations,
@@ -53,6 +59,13 @@ _CLOCK_CHANGE = timedelta(minutes=1)
 
 def _naive_utc(moment: datetime | None) -> datetime | None:
     return ensure_utc(moment).replace(tzinfo=None) if moment is not None else None
+
+
+def attempt_outcome(state: PrintJobState, error: str | None) -> AttemptOutcome:
+    """What an ended run counts as, which is no failure when nobody knows."""
+    if state is PrintJobState.FAILED and error == PRINT_END_UNEXPLAINED:
+        return AttemptOutcome.UNKNOWN
+    return AttemptOutcome(state.value)
 
 
 def lock_printer(session: Session, printer_id: int) -> None:
@@ -428,7 +441,7 @@ def reconcile_history(
     fields = attempt.model_dump()
     if attempt.error == PROVIDER_JOB_DISAPPEARED:
         attempt.state = state
-        attempt.error = None
+        attempt.error = failure_categories.history_error(attempt.provider, run.status)
         if state is PrintJobState.COMPLETED:
             attempt.progress = 1.0
     energy = attempt.energy_kwh

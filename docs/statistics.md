@@ -211,7 +211,12 @@ success rate and the completed and failed counts of a Model, a Design Version
 and a G-code comparison follow the same rule. The print history still shows
 what the printer reported next to your answer, and cost receipts do not change.
 A print marked **Yes** counts as completed, also when it failed or was cancelled.
-Without an answer, a print counts as the printer reported it.
+Without an answer, a print counts as the printer reported it. A print whose
+printer says that it is over and not how counts only after you answer. That is a
+print that a Bambu Lab printer ended without an error code, one that Moonraker's
+history closed because Moonraker stopped, and one that did not finish in the
+history of OctoPrint or a Creality printer. Cost reports list these prints under
+**Unknown**. Their cost stays in the totals and is not counted as a loss.
 For a print that belongs to a multipart build, the pieces you confirm are the
 answer: a print without a single valid piece counts as failed.
 

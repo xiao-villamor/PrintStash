@@ -41,6 +41,7 @@ async function serveReport(page: Page, recordCount = 0, withEnergy = false) {
         completed: group(3, "9.000000"),
         failed: group(1, "1.000000"),
         cancelled: group(0, null),
+        unknown: group(0, null),
       },
       manufacturing: { lot_count: 0, by_category: {} },
       delivered: { shipments: 0 },

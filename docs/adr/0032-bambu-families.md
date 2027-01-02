@@ -34,6 +34,8 @@ Closing the job first and correcting it later would mean undoing a sent notice, 
 
 The timer belongs to the connection and only tells what the printer already said. It is not background work: a session that ends tells the failure immediately, and a restarted server reads it again from the printer's full report. A job already closed as failed is not reopened when a code arrives after the wait.
 
+When the wait ends without a code, the job closes with the reason `print_end_unexplained` and shows an unknown outcome. `FAILED` covers a cancellation too, so without a code it only proves that the print is over. Calling it a failure would count it against the printer and the model. The state stays `failed` in the database, like the two other unknown outcomes, so that nothing has to migrate. A `FINISH` that follows within the wait is the result of the same run, and the job closes as completed.
+
 A code that is already there when PrintStash connects may be left over from the run before. It counts only if the run ends with it. If the printer clears or replaces it while the run goes on, it is forgotten.
 
 ## Tell an accepted run from the one on show

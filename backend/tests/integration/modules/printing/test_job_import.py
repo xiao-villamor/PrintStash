@@ -325,6 +325,22 @@ class TestOutcomes:
 
         assert [job.state for job in _attempts(db_session, gcode)] == [state]
 
+    @pytest.mark.parametrize(
+        ("status", "error", "categories"),
+        [
+            ("server_exit", "print_end_unexplained", 0),
+            ("interrupted", None, 1),
+            ("error", None, 1),
+        ],
+    )
+    def test_tells_an_end_nobody_saw_from_a_failure(
+        self, db_session, gcode, printer, status, error, categories
+    ):
+        _import(db_session, gcode, printer, [_run(status=status)])
+
+        assert [job.error for job in _attempts(db_session, gcode)] == [error]
+        assert len(db_session.exec(select(PrintFailure)).all()) == categories
+
     def test_waits_for_a_terminal_result(self, db_session, gcode, printer):
         active = _import(
             db_session, gcode, printer, [_run(end=None, status="in_progress")]
@@ -1879,6 +1895,64 @@ class TestRecordedRunCompletion:
         assert job.state is PrintJobState.FAILED
         assert job.finished_at == _instant(FIRST_END)
         assert _failure(db_session, job) is FailureCategory.POWER_LOSS
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            pytest.param({"state": PrintJobState.PRINTING}, id="left-open"),
+            pytest.param(
+                {
+                    "state": PrintJobState.FAILED,
+                    "error": "provider_job_disappeared",
+                    "finished_at": _instant(FIRST_START + 300),
+                },
+                id="vanished",
+            ),
+        ],
+    )
+    def test_a_record_moonraker_left_does_not_make_a_failure(
+        self, db_session, gcode, printer, make_print_job, fields
+    ):
+        job = make_print_job(
+            gcode,
+            printer=printer,
+            source="vault",
+            started_at=_instant(FIRST_START + 3),
+            **fields,
+        )
+        run = _provider_run(
+            outcome=RunOutcome.FAILED, status="server_exit", cut_short=True
+        )
+
+        _sync(db_session, printer, [run])
+
+        db_session.refresh(job)
+        assert (job.state, job.error) == (PrintJobState.FAILED, "print_end_unexplained")
+        assert _failure(db_session, job) is None
+
+    def test_a_record_moonraker_left_does_not_fail_an_earlier_try(
+        self, db_session, gcode, printer, make_print_job
+    ):
+        job = make_print_job(
+            gcode,
+            printer=printer,
+            state=PrintJobState.FAILED,
+            source="vault",
+            error="provider_job_disappeared",
+            started_at=_instant(FIRST_START + 3),
+            finished_at=_instant(FIRST_START + 300),
+        )
+        production_attempts.retire_for_retry(db_session, job)
+        job.state = PrintJobState.QUEUED
+        db_session.commit()
+
+        run = _provider_run(
+            outcome=RunOutcome.FAILED, status="server_exit", cut_short=True
+        )
+        _sync(db_session, printer, [run])
+
+        attempt = db_session.exec(select(ProductionAttempt)).one()
+        assert attempt.error == "print_end_unexplained"
 
     def test_corrects_a_run_live_tracking_lost(
         self, db_session, gcode, printer, make_print_job

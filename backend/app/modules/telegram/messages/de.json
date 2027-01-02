@@ -225,6 +225,7 @@
   "state.free": "Frei",
   "error.operator_marked_failed": "Eine Bedienperson hat diesen Druck als fehlgeschlagen markiert.",
   "error.provider_job_disappeared": "Der Drucker meldet diesen Druckauftrag nicht mehr.",
+  "error.print_end_unexplained": "Der Drucker hat nicht gemeldet, wie dieser Druck endete.",
   "error.provider_error": "Die Druckerintegration hat einen Fehler gemeldet.",
   "error.file_blob_missing": "Die Druckdatei fehlt im Speicher.",
   "error.artifact_format_not_supported": "Der Drucker unterstützt dieses Dateiformat nicht.",

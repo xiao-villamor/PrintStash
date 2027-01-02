@@ -81,7 +81,7 @@ you added the printer. Other older jobs require a separate history import.
   cancel is confirmed when the printer has stopped.
   The [printer's own history](#printer-history) supplies the prints that
   PrintStash did not see. It does not tell a cancelled print from a failed one,
-  so both are recorded as failed.
+  so both show **Print outcome unknown** until you say how they came out.
 - **Duet 3 SBC** uses the active tool's heater and fan mappings, job byte
   counts and remaining time estimates. Simulations stay out of print totals.
   A print stays under way while the board cancels it or runs its closing macro,
@@ -1496,8 +1496,11 @@ Safety rules:
   them, [send the file and start it at the printer](#send-a-file-and-start-it-at-the-printer).
 - A print cancelled at the printer is recorded as cancelled. The printer can report
   a failure first and name the cancellation seconds later, so PrintStash waits up
-  to 20 seconds before it records a failure that has no error code. A failure with
-  a code is recorded at once.
+  to 20 seconds for it. A failure with a code is recorded at once.
+- When the printer says that a print is over and gives no code, the print shows
+  **Print outcome unknown**, because Bambu uses the same state for a failed and a
+  cancelled print. Say whether it came out well to settle it. Until then it does
+  not count in Statistics.
 - If the start outcome is unknown, the job retains the lease. A matching
   subtask report from the same printer within 30 minutes can recover a project
   print. Otherwise use **Resolve print outcome** in the queue's Recent view.

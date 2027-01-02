@@ -8,7 +8,7 @@ from typing import Literal
 
 from app.db.models.attempt_receipts import ReceiptState
 from app.db.models.energy import EnergyProvider, Quantity
-from app.db.models.types import PrintJobState
+from app.db.models.types import AttemptOutcome
 from app.modules.printing.energy.attribution import Source
 from app.schemas.cost_reports import AttemptReference, LedgerKind
 
@@ -38,7 +38,7 @@ class Energy:
 class Attempt:
     ref: AttemptReference
     printer_id: int | None
-    state: PrintJobState
+    state: AttemptOutcome
     started_at: datetime | None
     finished_at: datetime
     currency: str | None
