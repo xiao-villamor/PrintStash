@@ -339,6 +339,9 @@ class SliceProfile(SliceValue):
         default=None, exclude_if=lambda value: value is None
     )
     multicolor: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    palette_compatibility_sha256: Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     id: Identifier
     sha256: Digest
     machine: Name
@@ -368,6 +371,10 @@ class SliceProfile(SliceValue):
 
     @model_validator(mode="after")
     def compatible_heights(self) -> Self:
+        if self.palette_compatibility_sha256 is not None and not self.multicolor:
+            raise ValueError(
+                "Only multicolor profiles can declare palette compatibility"
+            )
         if self.expert_defaults and any(
             key in self.expert_defaults
             and (not self.multicolor or self.expert_defaults[key] != 0)
@@ -421,6 +428,9 @@ class StagedSource(SliceValue):
 
 class SliceConfiguration(SliceValue):
     engine_id: Identifier
+    provider_sha256: Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     profile_id: Identifier
     profile_sha256: Digest
     settings: SliceSettings
@@ -642,6 +652,10 @@ class SlicePlan(SliceInput):
             )
         if (
             self.configuration.engine_id != self.engine.id
+            or (
+                self.configuration.provider_sha256 is not None
+                and self.configuration.provider_sha256 != self.engine.provider_sha256
+            )
             or self.configuration.profile_id != self.profile.id
             or self.configuration.profile_sha256 != self.profile.sha256
         ):
@@ -711,6 +725,9 @@ class ObjectField(StrEnum):
 
 
 class ObjectChange(SliceValue):
+    previous_number: StrictInt | None = Field(
+        default=None, ge=1, le=MAX_OBJECTS, exclude_if=lambda value: value is None
+    )
     number: StrictInt = Field(ge=1, le=MAX_OBJECTS)
     fields: tuple[ObjectField, ...] = Field(min_length=1)
 

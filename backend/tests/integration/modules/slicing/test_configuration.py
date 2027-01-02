@@ -252,7 +252,33 @@ def _multicolor(catalog, **secondary_fields):
     return provider.Catalog.model_validate(data), request
 
 
+def _matched_catalog(catalog, fingerprints):
+    options, item = _multicolor(catalog)
+    data = options.model_dump(mode="json")
+    for profile, digest in zip(
+        [data["profiles"][0], data["profiles"][-1]], fingerprints, strict=True
+    ):
+        if digest:
+            profile["palette_compatibility_sha256"] = digest
+    return provider.Catalog.model_validate(data), SliceInput.model_validate(item)
+
+
 class TestPalette:
+    def test_accepts_a_shared_palette_fingerprint(self, db_session, make_user, catalog):
+        options, item = _matched_catalog(catalog, ["a" * 64, "a" * 64])
+        result = configuration.plan(db_session, make_user(), item, options)
+        assert result.profile.palette_compatibility_sha256 == "a" * 64
+
+    @pytest.mark.parametrize(
+        "fingerprints", [("a" * 64, "b" * 64), (None, "b" * 64), ("a" * 64, None)]
+    )
+    def test_declines_different_palette_fingerprints(
+        self, db_session, make_user, catalog, fingerprints
+    ):
+        options, item = _matched_catalog(catalog, fingerprints)
+        with pytest.raises(OperationError, match="slicing_incompatible"):
+            configuration.plan(db_session, make_user(), item, options)
+
     def test_freezes_all_assigned_prices(
         self, db_session, make_user, make_printer, make_filament_profile, catalog
     ):

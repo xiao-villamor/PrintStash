@@ -144,23 +144,30 @@ export function conflictingFans(values: ExpertSettings) {
   return (values.fan_min_speed ?? 0) > (values.fan_max_speed ?? 100);
 }
 
-export function validateExpert(
+export function supportedExpert(
   raw: PresetValue | ExpertSettings | undefined,
   profile: SliceProfile,
-): ExpertSettings | null {
+) {
   const defaults = profile.expert_defaults;
   if (!(raw instanceof Object) || Array.isArray(raw) || !defaults) return null;
   const fields: [string, PresetValue][] = Object.entries(raw);
   const options = expertOptions(profile);
   const recognized = (key: string): key is Key => Object.hasOwn(options, key);
-  if (
-    !fields.length ||
-    fields.some(
-      ([key, value]) =>
-        !recognized(key) || !Object.hasOwn(defaults, key) || !validExpertValue(options[key], value),
-    )
-  )
+  const supported = fields.filter(
+    ([key, value]) =>
+      recognized(key) && Object.hasOwn(defaults, key) && validExpertValue(options[key], value),
+  );
+  if (!supported.length) return null;
+  const edits: ExpertSettings = Object.fromEntries(supported);
+  return { edits, complete: supported.length === fields.length };
+}
+
+export function validateExpert(
+  raw: PresetValue | ExpertSettings | undefined,
+  profile: SliceProfile,
+): ExpertSettings | null {
+  const checked = supportedExpert(raw, profile);
+  if (!checked?.complete || conflictingFans({ ...profile.expert_defaults, ...checked.edits }))
     return null;
-  const edits: ExpertSettings = Object.fromEntries(fields);
-  return conflictingFans({ ...profile.expert_defaults, ...edits }) ? null : edits;
+  return checked.edits;
 }

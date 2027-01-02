@@ -428,5 +428,6 @@
   "manageSlots": "管理耗材 · {count}",
   "plateDefault": "{value} · 打印板默认值",
   "objectCoordinates": "X {x} · Y {y} · Z {z} 毫米",
-  "attributedStl": "此 STL 包含颜色或面属性"
+  "attributedStl": "此 STL 包含颜色或面属性",
+  "reviewAssignMaterial": "将未分配的槽位（{slots}）设为 {filament}（{material}）。"
 }

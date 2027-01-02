@@ -86,4 +86,9 @@ describe("validateExpert", () => {
   ])("prevents a machine change from widening the allowed range", (edits) => {
     expect(validateExpert(edits, profile)).toBeNull();
   });
+  it("rejects partial preset overrides outside project imports", () => {
+    expect(
+      validateExpert({ initial_layer_print_height: 0.24, support_filament: 0 }, profile),
+    ).toBeNull();
+  });
 });

@@ -53,13 +53,22 @@ import { usePlateJobs } from "./use-plate-jobs";
 import { WorkspaceTitle } from "./workspace-title";
 import { useWorkspaceShortcuts } from "./use-shortcuts";
 
+export interface EditorDraft {
+  engine: SlicingEngine;
+  profile: SliceProfile;
+  book: PlateBook;
+  target: SliceTarget;
+  spoolId: number | null;
+}
+
 interface Props {
   text: SliceText;
   file: FileRead;
   model: ModelRead;
   pieces: LoadedPlate[];
   initialProfile?: SliceProfile;
-  initialBook?: { book: PlateBook; defaults: SliceSettings; profile?: SliceProfile };
+  initialBook?: Pick<EditorDraft, "book" | "profile">;
+  previous?: EditorDraft;
   imported?: boolean;
   project?: ProjectSource;
   replay: SliceStatus | null;
@@ -71,7 +80,7 @@ interface Props {
   offline?: string[];
   catalog: SliceCatalog;
   onSelect: (id: string | null) => void;
-  onEngine: (id: string, book: PlateBook, defaults: SliceSettings) => void;
+  onEngine: (id: string, draft: EditorDraft) => void;
   openSlice: (file: FileRead, id: string) => void;
   back: (revision?: number | null) => void;
   fresh: () => void;
@@ -117,21 +126,39 @@ function siblingIssue(book: PlateBook, profile: SliceProfile, text: SliceText) {
   return null;
 }
 
-function useProjectDraft({ pieces, initialBook, replay, catalog, initialProfile }: Props) {
+function useProjectDraft({
+  pieces,
+  initialBook,
+  replay,
+  catalog,
+  initialProfile,
+  previous,
+  engine,
+}: Props) {
+  const recover = previous && installedEngine([engine], previous.engine) ? previous : null;
   const [profile, setProfile] = useState(
-    replay?.plan.profile ?? initialBook?.profile ?? initialProfile ?? catalog.profiles[0],
+    recover?.profile ??
+      replay?.plan.profile ??
+      initialBook?.profile ??
+      initialProfile ??
+      catalog.profiles[0],
   );
-  const [target, setTarget] = useState(() => restoredTarget(replay));
+  const [target, setTarget] = useState(() => recover?.target ?? restoredTarget(replay));
   const [spoolId, setSpoolId] = useState(
-    replay?.plan.configuration.spool_id ?? replay?.plan.target?.feed?.spool_id ?? null,
+    recover
+      ? recover.spoolId
+      : (replay?.plan.configuration.spool_id ?? replay?.plan.target?.feed?.spool_id ?? null),
   );
-  const [book, setBook] = useState(() =>
-    initialBook
-      ? initialBook.profile
-        ? initialBook.book
-        : changeProcess(initialBook.book, initialBook.defaults, profile.defaults)
-      : createBook(pieces, profile.defaults, replay),
-  );
+  const [book, setBook] = useState(() => {
+    if (recover) return recover.book;
+    if (previous)
+      return changeProcess(
+        clearPrinterSupplies(previous.book),
+        previous.profile.defaults,
+        profile.defaults,
+      );
+    return initialBook?.book ?? createBook(pieces, profile.defaults, replay);
+  });
   return { profile, setProfile, target, setTarget, spoolId, setSpoolId, book, setBook };
 }
 
@@ -510,7 +537,9 @@ function SettingsInspector({ props, editor }: InspectorProps) {
                 profile={profile}
                 target={target}
                 spoolId={editor.spoolId}
-                onEngine={(id) => onEngine(id, book, profile.defaults)}
+                onEngine={(id) =>
+                  onEngine(id, { engine, profile, book, target, spoolId: editor.spoolId })
+                }
                 imported={imported}
                 restore={
                   <RevisionSettings

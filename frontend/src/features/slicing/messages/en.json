@@ -428,5 +428,6 @@
   "manageSlots": "Manage filaments · {count}",
   "plateDefault": "{value} · Plate default",
   "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
-  "attributedStl": "This STL contains color or face data"
+  "attributedStl": "This STL contains color or face data",
+  "reviewAssignMaterial": "Use {filament} ({material}) for unassigned slots {slots}."
 }

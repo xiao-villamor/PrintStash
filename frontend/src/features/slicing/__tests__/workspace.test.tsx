@@ -1872,6 +1872,105 @@ describe("A pinned engine", () => {
   function editWalls(value: string) {
     fireEvent.change(input("Wall loops"), { target: { value } });
   }
+  it("restores the original spool after an unsuccessful switch", async () => {
+    const view = open({
+      [providers]: json({ enabled: true, engines: [sliceEngine, browser] }),
+      "GET /api/v1/slicing/profiles?engine_id=browser": json(
+        { detail: "slicing_unavailable" },
+        503,
+      ),
+    });
+    await userEvent.selectOptions(await screen.findByLabelText("Printer"), "printer:7");
+    await userEvent.selectOptions(screen.getByLabelText("Loaded spool"), "external:1");
+    await userEvent.selectOptions(screen.getByLabelText("Engine"), "browser");
+    await screen.findByRole("button", { name: "Retry" });
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Engine" }), "orca");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Validate" }));
+    await screen.findByText("Configuration validated");
+
+    const checked: SliceInput = JSON.parse(view.requestsWithMethod("POST")[0].body);
+    expect(checked.configuration).toMatchObject({
+      engine_id: "orca",
+      printer_id: 7,
+      feed_id: "external:1",
+      spool_id: 4,
+    });
+  });
+  it("recovers edited plates after switching to an unavailable catalog", async () => {
+    const view = open({
+      [providers]: json({ enabled: true, engines: [sliceEngine, browser] }),
+      "GET /api/v1/slicing/profiles?engine_id=browser": json(
+        { detail: "slicing_unavailable" },
+        503,
+      ),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "Add plate" }));
+    editWalls("5");
+    await userEvent.selectOptions(screen.getByLabelText("Engine"), "browser");
+    await screen.findByRole("button", { name: "Retry" });
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Engine" }), "orca");
+
+    expect(await screen.findByRole("button", { name: "Slice plate" })).toBeEnabled();
+    expect(tab("Plate 2")).toHaveAttribute("aria-selected", "true");
+    expect(input("Wall loops")).toHaveValue(5);
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("offers a healthy engine for an STL after a profile outage", async () => {
+    const view = open({
+      [providers]: json({ enabled: true, engines: [browser, sliceEngine] }),
+      "GET /api/v1/slicing/profiles?engine_id=browser": json(
+        { detail: "slicing_unavailable" },
+        503,
+      ),
+    });
+    await screen.findByRole("button", { name: "Retry" });
+    const picker = screen.getByRole("combobox", { name: "Engine" });
+    expect(picker).toHaveValue("browser");
+    expect(view.requestsWithMethod("GET").some((r) => r.url.endsWith("engine_id=orca"))).toBe(
+      false,
+    );
+
+    await userEvent.selectOptions(picker, "orca");
+
+    expect(await screen.findByRole("button", { name: "Slice plate" })).toBeEnabled();
+    expect(screen.getByLabelText("Engine")).toHaveValue("orca");
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("keeps an explicit STL handoff on the requested installation", async () => {
+    const view = open(
+      {
+        [providers]: json({ enabled: true, engines: [sliceEngine, browser] }),
+        "GET /api/v1/slicing/profiles?engine_id=browser": json(
+          { detail: "slicing_unavailable" },
+          503,
+        ),
+      },
+      null,
+      "/models/1?slice=1&artifact=9&sliceEngine=browser&sliceProfile=bbl-x1c-0.4",
+    );
+
+    await screen.findByRole("button", { name: "Retry" });
+
+    expect(screen.queryByRole("combobox", { name: "Engine" })).toBeNull();
+    expect(view.requestsWithMethod("GET").some((r) => r.url.endsWith("engine_id=orca"))).toBe(
+      false,
+    );
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("includes the chosen installation fingerprint in validation", async () => {
+    const engine = { ...sliceEngine, execution: "desktop", provider_sha256: "d".repeat(64) };
+    const view = open({ [providers]: json({ enabled: true, engines: [engine] }) });
+    await screen.findByText("Ready to slice");
+    await userEvent.click(button("Validate"));
+    await screen.findByText("Configuration validated");
+    const checked: SliceInput = JSON.parse(view.requestsWithMethod("POST")[0].body);
+    expect(checked.configuration).toMatchObject({
+      engine_id: engine.id,
+      provider_sha256: engine.provider_sha256,
+    });
+  });
   it("keeps the active engine when a preferred provider reconnects", async () => {
     const preference = await import("../engine-preference");
     const preferred = vi.spyOn(preference, "readPreferredEngine").mockReturnValue("browser");
@@ -1943,7 +2042,11 @@ describe("Project provider review", () => {
   const colored = { ...sliceProfile, multicolor: true };
   const nativeCatalog = { ...sliceCatalog, profiles: [colored] };
   const native = "GET /api/v1/slicing/profiles?engine_id=orca";
-  function painting(routes: RouteTable = {}) {
+  function painting(
+    routes: RouteTable = {},
+    configure?: (data: LoadedProject) => void,
+    at?: string,
+  ) {
     const data = loadedProject();
     data.manifest.filaments = ["#223344", "#EEEEDD"].map((color, index) => ({
       slot: index + 1,
@@ -1954,6 +2057,7 @@ describe("Project provider review", () => {
     const colors = [{ first: 0, last: 0, filament: 2 }];
     data.manifest.plates[0].objects[0].colors = colors;
     data.pieces[0].items[0] = { ...data.pieces[0].items[0], pose: { ...origin, colors } };
+    configure?.(data);
     return open(
       {
         "GET /api/v1/slicing/engines": json({ enabled: true, engines: [machine, browser] }),
@@ -1965,7 +2069,7 @@ describe("Project provider review", () => {
         ...routes,
       },
       null,
-      undefined,
+      at,
       importedModel,
       data,
     );
@@ -2048,6 +2152,130 @@ describe("Project provider review", () => {
     expect(picker).toHaveDisplayValue("Unavailable");
     await userEvent.selectOptions(picker, "browser");
     expect(await dialog.findByRole("button", { name: "Open geometry only" })).toBeEnabled();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("requires a material choice for untyped 3MF colors", async () => {
+    const profiles = ["smooth", "textured"].map((id) => ({ ...colored, id }));
+    const view = painting({ [native]: json({ ...nativeCatalog, profiles }) }, (data) => {
+      for (const slot of data.manifest.filaments) {
+        slot.material = null;
+        slot.name = null;
+      }
+      const colors = [{ first: 0, last: 0, filament: 1 }];
+      data.manifest.plates[0].objects[0] = { source: 0, ...origin, colors, filament: 2 };
+      data.pieces[0].items[0].pose = { ...origin, colors, filament: 2 };
+    });
+    const dialog = await review();
+    const accept = dialog.getByRole("button", { name: "Open project" });
+    const mapping = dialog.getByRole("checkbox", { name: /PLA Basic.*PLA.*1.*2/ });
+    expect(accept).toBeDisabled();
+    await userEvent.click(mapping);
+    expect(accept).toBeEnabled();
+    await userEvent.selectOptions(
+      dialog.getByRole("combobox", { name: "Slicing profile" }),
+      "textured",
+    );
+    expect(mapping).not.toBeChecked();
+    expect(accept).toBeDisabled();
+    await userEvent.click(mapping);
+    await userEvent.click(accept);
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    const input = await validated(view);
+    expect(input.project?.acknowledged).toBe(true);
+    expect(input.configuration).toMatchObject({
+      profile_id: "textured",
+      filaments: [
+        { color: "#223344", profile_id: "textured" },
+        { color: "#EEEEDD", profile_id: "textured" },
+      ],
+      objects: [{ source: 0, filament: 2, colors: [{ first: 0, last: 0, filament: 1 }] }],
+    });
+  });
+  it("blocks mismatched declared materials during color assignment", async () => {
+    const view = painting({}, (data) => {
+      data.manifest.filaments[0].material = null;
+      data.manifest.filaments[1].material = "PETG";
+    });
+    const dialog = await review();
+    expect(dialog.getByRole("alert")).toBeVisible();
+    expect(dialog.queryByRole("checkbox")).toBeNull();
+    expect(dialog.queryByRole("button", { name: "Open project" })).toBeNull();
+    expect(dialog.getByRole("button", { name: "Open geometry only" })).toBeEnabled();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("offers another engine after the preferred catalog fails on entry", async () => {
+    const preference = await import("../engine-preference");
+    const preferred = vi.spyOn(preference, "readPreferredEngine").mockReturnValue("browser");
+    try {
+      const view = painting({
+        "GET /api/v1/slicing/profiles?engine_id=browser": json(
+          { detail: "slicing_unavailable" },
+          503,
+        ),
+      });
+      const dialog = await review();
+      const picker = dialog.getByRole("combobox", { name: "Engine" });
+      expect(picker).toHaveValue("browser");
+      expect(await dialog.findByRole("button", { name: "Retry" })).toBeEnabled();
+      expect(dialog.queryByRole("button", { name: "Open project" })).toBeNull();
+      expect(
+        view.requestsWithMethod("GET").filter((row) => row.url.includes("engine_id=")),
+      ).toHaveLength(1);
+      await userEvent.selectOptions(picker, "orca");
+      await userEvent.click(await dialog.findByRole("button", { name: "Open project" }));
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+      expect((await validated(view)).configuration).toMatchObject({
+        engine_id: "orca",
+        objects: [{ source: 0, colors: [{ first: 0, last: 0, filament: 2 }] }],
+      });
+    } finally {
+      preferred.mockRestore();
+    }
+  });
+  it("keeps a failed explicit project handoff on its requested engine", async () => {
+    const view = painting(
+      {
+        "GET /api/v1/slicing/profiles?engine_id=browser": json(
+          { detail: "slicing_unavailable" },
+          503,
+        ),
+      },
+      undefined,
+      "/models/1?slice=1&artifact=9&sliceEngine=browser&sliceProfile=bbl-x1c-0.4",
+    );
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(view.requestsWithMethod("GET").some((row) => row.url.endsWith("engine_id=orca"))).toBe(
+      false,
+    );
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("keeps an accepted project intact through catalog recovery", async () => {
+    const view = painting();
+    const dialog = await review();
+    await userEvent.click(dialog.getByRole("button", { name: "Open project" }));
+    fireEvent.change(input("Wall loops"), { target: { value: "6" } });
+    const queryKey = ["slicing", "profiles", "orca"];
+    view.route({ [native]: json({ detail: "slicing_unavailable" }, 503) });
+    await act(async () => view.client.invalidateQueries({ queryKey }));
+    expect(view.client.getQueryState(queryKey)?.status).toBe("error");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(input("Wall loops")).toHaveValue(6);
+    view.route({ [native]: json(nativeCatalog) });
+    await act(async () => view.client.invalidateQueries({ queryKey }));
+    expect(view.client.getQueryState(queryKey)?.status).toBe("success");
+    expect(screen.getByLabelText("Engine")).toHaveValue("orca");
+    expect(input("Wall loops")).toHaveValue(6);
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("recovers the initial catalog through an explicit retry", async () => {
+    const view = painting({ [native]: json({ detail: "slicing_unavailable" }, 503) });
+    const dialog = await review();
+    view.route({ [native]: json(nativeCatalog) });
+    await userEvent.click(await dialog.findByRole("button", { name: "Retry" }));
+    await userEvent.click(await dialog.findByRole("button", { name: "Open project" }));
+    expect(screen.getByLabelText("Engine")).toHaveValue("orca");
+    expect(input("Wall loops")).toHaveValue(4);
     expect(view.requestsWithMethod("POST")).toHaveLength(0);
   });
 });

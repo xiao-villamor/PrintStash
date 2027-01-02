@@ -56,7 +56,9 @@ export function paletteProfiles(primary: SliceProfile, profiles: SliceProfile[])
       candidate.nozzle_mm === primary.nozzle_mm &&
       candidate.process === primary.process &&
       candidate.filament_diameter_mm === primary.filament_diameter_mm &&
-      candidate.material === primary.material,
+      candidate.material === primary.material &&
+      ((candidate.id === primary.id && candidate.sha256 === primary.sha256) ||
+        candidate.palette_compatibility_sha256 === primary.palette_compatibility_sha256),
   );
 }
 

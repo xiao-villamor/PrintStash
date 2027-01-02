@@ -428,5 +428,6 @@
   "manageSlots": "Gestionar filamentos · {count}",
   "plateDefault": "{value} · Valor de la placa",
   "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
-  "attributedStl": "El STL incluye colores o datos de las caras"
+  "attributedStl": "El STL incluye colores o datos de las caras",
+  "reviewAssignMaterial": "Usar {filament} ({material}) en las ranuras sin asignar ({slots})."
 }

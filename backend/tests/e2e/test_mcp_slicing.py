@@ -213,6 +213,22 @@ async def _enqueue(tool, plate, **choices):
 
 @pytest.mark.asyncio
 class TestMcpSlicing:
+    async def test_rejects_an_unpinned_browser_selection(
+        self, tool, plate, tmp_path, monkeypatch, e2e_db
+    ):
+        browser_bundle(tmp_path, monkeypatch)
+        request = plate.request(
+            engine_id="browser", profile_id=PRESET.removesuffix(".json")
+        )
+
+        result = await tool(
+            "validate_slice_configuration", user=plate.user, scopes=_WORKSHOP, **request
+        )
+
+        assert result["isError"]
+        assert "editor_url" not in json.dumps(result)
+        assert not e2e_db.exec(select(SliceRequest)).all()
+
     @pytest.mark.parametrize("remote", [False, True])
     async def test_keeps_browser_execution_in_the_interactive_editor(
         self, tool, plate, e2e_db, tmp_path, monkeypatch, remote
@@ -221,8 +237,11 @@ class TestMcpSlicing:
         if not remote:
             _overlay.update(slicing_runner="", slicing_config="")
         profile_id = PRESET.removesuffix(".json")
+        engines = await _ok(tool, "list_slicing_engines", plate)
+        browser = next(row for row in engines["engines"] if row["id"] == "browser")
         choices = plate.request(
             engine_id="browser",
+            provider_sha256=browser["provider_sha256"],
             profile_id=profile_id,
             settings={"wall_loops": 4},
         )
@@ -505,14 +524,21 @@ class TestMcpSlicing:
 
         available = await _ok(tool, "list_slicing_engines", plate)
         assert {item["id"] for item in available["engines"]} == {"desk", "boxed"}
-        accepted = await _enqueue(tool, plate, engine_id="desk")
+        desk = next(row for row in available["engines"] if row["id"] == "desk")
+        accepted = await _enqueue(
+            tool, plate, engine_id="desk", provider_sha256=desk["provider_sha256"]
+        )
         work_engine.drain()
         status = await _ok(tool, "get_slice_status", plate, slice_id=accepted["id"])
 
         assert status["stage"] == "completed"
         assert status["plan"]["engine"]["id"] == "desk"
         assert status["plan"]["engine"]["execution"] == "desktop"
-        assert status["plan"]["engine"]["provider_sha256"]
+        assert status["plan"]["engine"]["provider_sha256"] == desk["provider_sha256"]
+        assert (
+            status["plan"]["configuration"]["provider_sha256"]
+            == desk["provider_sha256"]
+        )
 
     async def test_presents_a_native_preview_for_operator_review(
         self, tool, plate, work_engine, e2e_db

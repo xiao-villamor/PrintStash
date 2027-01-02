@@ -21,6 +21,20 @@ _MANUAL_REVISION = "manual_revision"
 _MODEL_TRASHED = "model_trashed"
 
 
+def _lock_key(
+    session: Session, library_id: int, source_key: str
+) -> ExternalLibraryTombstone | None:
+    return session.exec(
+        select(ExternalLibraryTombstone)
+        .where(
+            ExternalLibraryTombstone.library_id == library_id,
+            ExternalLibraryTombstone.source_key == source_key,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+
+
 @dataclass(frozen=True)
 class PendingWriteback:
     """Keep a generated file out of automatic discovery, even if it leaves and returns."""
@@ -28,17 +42,6 @@ class PendingWriteback:
     library_id: int
     source_key: str
     sha256: str
-
-    def _row(self, session: Session) -> ExternalLibraryTombstone | None:
-        return session.exec(
-            select(ExternalLibraryTombstone)
-            .where(
-                ExternalLibraryTombstone.library_id == self.library_id,
-                ExternalLibraryTombstone.source_key == self.source_key,
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        ).one_or_none()
 
     def _owns(self, row: ExternalLibraryTombstone) -> bool:
         return (
@@ -48,7 +51,7 @@ class PendingWriteback:
         )
 
     def reserve(self, session: Session) -> None:
-        row = self._row(session)
+        row = _lock_key(session, self.library_id, self.source_key)
         if row is None:
             session.add(
                 ExternalLibraryTombstone(
@@ -62,15 +65,35 @@ class PendingWriteback:
             raise FileExistsError(self.source_key)
 
     def pending(self, session: Session) -> bool:
-        row = self._row(session)
+        row = _lock_key(session, self.library_id, self.source_key)
         return row is not None and self._owns(row)
 
     def adopt(self, session: Session, file: File) -> None:
-        row = self._row(session)
+        row = _lock_key(session, self.library_id, self.source_key)
         if row is None or not self._owns(row):
             raise RuntimeError("writeback_claim_changed")
         file.source_key = self.source_key
         row.reason = _MANUAL_REVISION
+
+
+def reserve_moved_revision(session: Session, file: File, source_key: str) -> None:
+    """Keep both names out of automatic discovery when a trial moves."""
+    if not file.manual_promotion_only:
+        return
+    library_id = file.external_library_id
+    if library_id is None:
+        raise ValueError("external_library_missing")
+    row = _lock_key(session, library_id, source_key)
+    if row is None:
+        row = ExternalLibraryTombstone(library_id=library_id, source_key=source_key)
+    elif row.cleared_at is None:
+        if row.reason == _MANUAL_REVISION and row.sha256 == file.sha256:
+            return
+        raise FileExistsError(source_key)
+    row.reason = _MANUAL_REVISION
+    row.sha256 = file.sha256
+    row.cleared_at = None
+    session.add(row)
 
 
 def _missing_source_key(file_row: File, library: ExternalLibrary | None) -> str | None:

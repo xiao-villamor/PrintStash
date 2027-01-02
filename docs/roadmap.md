@@ -322,11 +322,12 @@ local-first.
 
 ## Web slicing
 
-[Prepare and Preview](slicers.md#slice-in-printstash) start with a single
-material on one STL plate and a separately installed engine. Further work
-includes desktop and browser execution, additional engines and preserving
-project features such as multiple plates, modifiers and material assignments.
-Printing remains a separate operator decision.
+[Prepare and Preview](slicers.md#slice-in-printstash) support multiple plates,
+per-object settings, paint and modifiers with compatible profiles. Operators
+can connect a server engine, a desktop companion or a local browser runtime.
+Next steps include support for more engines, printers and material combinations
+and closer preservation of 3MF settings. Printing remains a separate operator
+decision.
 
 ## Not Planned Right Now
 

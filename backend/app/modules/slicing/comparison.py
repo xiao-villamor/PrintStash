@@ -1,3 +1,5 @@
+from collections import Counter
+
 from app.core.errors import ErrorKind, OperationError
 from app.schemas.slicing import (
     ObjectChange,
@@ -38,6 +40,28 @@ def _assignments(plan: SlicePlan) -> tuple[_Placement, ...]:
         )
         for obj in plan.configuration.objects
     )
+
+
+def _matches(
+    before: tuple[_Placement, ...], after: tuple[_Placement, ...]
+) -> dict[int, int]:
+    remaining = dict(enumerate(before))
+    pairs: dict[int, int] = {}
+    for current, placement in enumerate(after):
+        for previous, candidate in remaining.items():
+            if candidate == placement:
+                pairs[current] = previous
+                del remaining[previous]
+                break
+    for current, (source, _) in enumerate(after):
+        if current in pairs:
+            continue
+        candidates = [i for i, (original, _) in remaining.items() if original == source]
+        if candidates:
+            previous = current if current in candidates else candidates[0]
+            pairs[current] = previous
+            del remaining[previous]
+    return pairs
 
 
 def _changed_fields(left: PlateObject, right: PlateObject) -> tuple[ObjectField, ...]:
@@ -109,12 +133,19 @@ def compare(left: SliceStatus, right: SliceStatus) -> SliceComparison:
             if initial.get(key) != final.get(key)
         ),
         changed_objects=tuple(
-            ObjectChange(number=index + 1, fields=fields)
-            for index, (a, b) in enumerate(
-                zip(first.objects, second.objects, strict=False)
+            ObjectChange(
+                number=current + 1,
+                previous_number=previous + 1 if previous != current else None,
+                fields=fields,
             )
-            if left_objects[index][0] == right_objects[index][0]
-            and (fields := _changed_fields(a, b))
+            for current, previous in sorted(
+                _matches(left_objects, right_objects).items()
+            )
+            if (
+                fields := _changed_fields(
+                    first.objects[previous], second.objects[current]
+                )
+            )
         ),
         source_changed={source for source, _ in left_objects}
         != {source for source, _ in right_objects},
@@ -123,7 +154,7 @@ def compare(left: SliceStatus, right: SliceStatus) -> SliceComparison:
             or left.plan.profile != right.plan.profile
             or not same_materials
         ),
-        placement_changed=left_objects != right_objects,
+        placement_changed=Counter(left_objects) != Counter(right_objects),
         seconds_delta=after.seconds - before.seconds,
         grams_delta=round(after.grams - before.grams, 6),
         cost_delta=cost_delta,

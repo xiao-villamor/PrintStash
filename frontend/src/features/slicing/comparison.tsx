@@ -267,10 +267,14 @@ function modifierValue(text: SliceText, status: SliceStatus, box?: SliceModifier
 function objectRows(text: SliceText, { changed_objects, left, right }: SliceComparison) {
   const rows: Row[] = [];
   for (const change of changed_objects) {
-    const index = change.number - 1;
-    const name = text("objectNumber", { number: change.number }) + " · ";
-    const a = left.plan.configuration.objects[index];
-    const b = right.plan.configuration.objects[index];
+    const previous = change.previous_number ?? change.number;
+    const currentLabel = text("objectNumber", { number: change.number });
+    const name =
+      (previous === change.number
+        ? currentLabel
+        : text("objectNumber", { number: previous }) + " → " + currentLabel) + " · ";
+    const a = left.plan.configuration.objects[previous - 1];
+    const b = right.plan.configuration.objects[change.number - 1];
     for (const key of change.fields) {
       switch (key) {
         case "filament":

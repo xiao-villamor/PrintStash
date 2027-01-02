@@ -14,6 +14,7 @@ function open(
     fields: SliceComparison["changed_objects"][number]["fields"];
     before: ObjectOptions;
     after: ObjectOptions;
+    removedFirst?: boolean;
   },
 ) {
   const left = aSlice(),
@@ -50,7 +51,9 @@ function open(
     source_changed: false,
     profile_changed: swapped,
     placement_changed: false,
-    changed_objects: change ? [{ number: 1, fields: change.fields }] : [],
+    changed_objects: change
+      ? [{ number: 1, ...(change.removedFirst && { previous_number: 2 }), fields: change.fields }]
+      : [],
     seconds_delta: 0,
     grams_delta: 0,
     filament_grams_delta: swapped ? null : [-4, 4],
@@ -59,6 +62,10 @@ function open(
   if (change) {
     Object.assign(left.plan.configuration.objects[0], change.before);
     Object.assign(right.plan.configuration.objects[0], change.after);
+    if (change.removedFirst) {
+      const objects = left.plan.configuration.objects;
+      objects.unshift({ ...objects[0], x: 65, overrides: { wall_loops: 9 } });
+    }
   }
   if (compareSupport) {
     left.plan.configuration.settings = {
@@ -82,6 +89,17 @@ function open(
   );
 }
 describe("Differences", () => {
+  it("shows both object numbers after a deletion", () => {
+    open(false, false, {
+      fields: ["wall_loops"],
+      before: { overrides: { wall_loops: 2 } },
+      after: { overrides: { wall_loops: 5 } },
+      removedFirst: true,
+    });
+    const row = screen.getByRole("row", { name: /Object 2.*Object 1.*Wall loops/ });
+    expect(row).toHaveTextContent(/2.*5.*\+3/);
+    expect(row).not.toHaveTextContent(/9/);
+  });
   it("shows object walls without repeating unchanged poses", () => {
     open(false, false, {
       fields: ["wall_loops"],

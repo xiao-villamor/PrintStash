@@ -11,8 +11,9 @@ import { useRequireAuth } from "@/lib/use-require-auth";
 import { uiText } from "@/lib/locale";
 import { ApiError } from "@/lib/errors";
 import type { FileRead, ModelRead } from "@/types";
-import type { SliceSettings, SliceStatus, SlicingEngine } from "@/types/slicing";
-import { Editor } from "./editor";
+import type { SliceCatalog, SliceProfile, SliceStatus, SlicingEngine } from "@/types/slicing";
+import { Editor, type EditorDraft } from "./editor";
+import { EnginePicker } from "./engine-picker";
 import {
   engineDisplayLabel,
   installedEngine,
@@ -23,9 +24,8 @@ import { chooseImportProfile, prepareProject } from "./project";
 import { ProjectReview, type AcceptedProject } from "./project-review";
 import { canSlice, modelHref, sliceHref, sliceSource } from "./entry";
 import { History } from "./history";
-import { clearPrinterSupplies, type PlateBook } from "./plate-book";
 import { catalogOptions, enginesOptions } from "./queries";
-import { loadPlate, loadProject, sameSource } from "./sources";
+import { loadPlate, loadProject, sameSource, type LoadedProject } from "./sources";
 import { useSliceText, type SliceText } from "./text";
 import { useStatus } from "./use-status";
 
@@ -85,7 +85,9 @@ function Setup({
   file,
   offline,
   missing,
+  children,
 }: WorkspaceProps & {
+  children?: ReactNode;
   file: FileRead;
   error: Error | null;
   retry: () => void;
@@ -100,6 +102,7 @@ function Setup({
         <History text={text} model={model} current={null} openSlice={openSlice} disabled={false} />
       }
     >
+      {children}
       {error ? (
         <ReadFailure title={text("unavailable")} error={error} onRetry={retry} />
       ) : missing ? (
@@ -183,6 +186,56 @@ function Project(props: ProjectProps) {
   );
 }
 
+function reviewSeed(
+  data: LoadedProject,
+  engine: SlicingEngine,
+  catalog: SliceCatalog,
+  initialProfile?: SliceProfile,
+) {
+  if (!catalog.profiles.length) return;
+  const profile = initialProfile ?? chooseImportProfile(data.manifest, catalog.profiles);
+  const prepared = prepareProject(data, profile, catalog, engine, "project");
+  const { book } = prepared.incompatible
+    ? prepareProject(data, profile, catalog, engine, "geometry")
+    : prepared;
+  return { book, profile };
+}
+
+function useEngineCatalog(
+  text: SliceText,
+  pinned: SlicingEngine | undefined,
+  wanted: string | null,
+) {
+  const [preferred, setPreferred] = useState(readPreferredEngine);
+  const engines = useQuery(enginesOptions());
+  const installed = engines.data?.enabled ? engines.data.engines : [];
+  const unavailable = engines.data?.unavailable ?? [];
+  const offline = unavailable.map((row) =>
+    text("engineOffline", { name: engineDisplayLabel([...installed, ...unavailable], row) }),
+  );
+  const engine =
+    pinned ??
+    (wanted === null
+      ? (installed.find((item) => item.id === preferred) ?? installed[0])
+      : installed.find((item) => item.id === wanted));
+  const engineId = engine ? (installedEngine(installed, engine)?.id ?? null) : null;
+  const catalog = useQuery(catalogOptions(engineId));
+  function refresh() {
+    void engines.refetch();
+    if (engineId) void catalog.refetch();
+  }
+  return {
+    installed,
+    engine,
+    offline,
+    catalog,
+    setPreferred,
+    refresh,
+    setupError: engines.error ?? catalog.error,
+    loading: engines.isPending || (engineId && catalog.isPending),
+  };
+}
+
 function Opened(
   props: WorkspaceProps & {
     file: FileRead;
@@ -194,7 +247,6 @@ function Opened(
 ) {
   const { text, model, file, back, openSlice } = props;
   const search = useSearchParams();
-  const [preferred] = useState(readPreferredEngine);
   const [handoff] = useState(() => ({
     engine: search.get("sliceEngine"),
     profile: search.get("sliceProfile"),
@@ -203,29 +255,16 @@ function Opened(
   const [accepted, setAccepted] = useState<AcceptedProject | null>(null);
   const [pinned, setPinned] = useState<{
     engine: SlicingEngine;
-    backdrop?: Pick<AcceptedProject, "book" | "defaults" | "profile">;
+    backdrop?: Pick<AcceptedProject, "book" | "profile">;
   } | null>(null);
-  const engines = useQuery(enginesOptions());
   const [selected, setSelected] = useState<{
     id: string;
-    book: PlateBook;
-    defaults: SliceSettings;
+    draft: EditorDraft;
   } | null>(null);
-  const installed = engines.data?.enabled ? engines.data.engines : [];
   const restore = selected ? null : replay;
-  const unavailable = engines.data?.unavailable ?? [];
-  const offline = unavailable.map((row) =>
-    text("engineOffline", { name: engineDisplayLabel([...installed, ...unavailable], row) }),
-  );
   const wanted = selected?.id ?? handoff.engine;
-  const engine =
-    pinned?.engine ??
-    restore?.plan.engine ??
-    (wanted === null
-      ? (installed.find((item) => item.id === preferred) ?? installed[0])
-      : installed.find((item) => item.id === wanted));
-  const engineId = engine ? (installedEngine(installed, engine)?.id ?? null) : null;
-  const catalog = useQuery(catalogOptions(engineId));
+  const { installed, engine, offline, catalog, setPreferred, refresh, setupError, loading } =
+    useEngineCatalog(text, pinned?.engine ?? restore?.plan.engine, wanted);
   const requestedProfile = selected || restore || accepted ? null : handoff.profile;
   const initialProfile = catalog.data?.profiles.find((p) => p.id === requestedProfile);
   const missing =
@@ -233,26 +272,36 @@ function Opened(
     !restore &&
     ((wanted !== null && !engine) ||
       (requestedProfile !== null && (!initialProfile || wanted === null)));
+  const canChooseEngine =
+    file.file_type !== "stl" && wanted === null && installed.length > 1 && !catalog.isPending;
+  const ready = Boolean(pinned || restore || catalog.data?.profiles.length || canChooseEngine);
   const mesh = useQuery({
     queryKey: ["slicing", "plate", file.id, file.sha256, replay?.id ?? null],
     queryFn: async ({ signal }) =>
       file.file_type === "stl"
         ? loadPlate(file, replay, signal)
         : loadProject(file, replay, signal),
-    enabled: !missing && Boolean(pinned || replay || catalog.data?.profiles.length),
+    enabled: !missing && ready,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
   });
-  const setupError = engines.error ?? catalog.error;
-  function refresh() {
-    void engines.refetch();
-    if (engineId) void catalog.refetch();
-  }
-  if (!pinned && (engines.isPending || (engineId && catalog.isPending))) return <Loading />;
-  if (missing || !engine || (!pinned && !restore && !catalog.data?.profiles.length))
+  if (!pinned && loading) return <Loading />;
+  if (missing || !engine || !ready)
     return (
-      <Setup {...props} error={setupError} retry={refresh} missing={missing} offline={offline} />
+      <Setup {...props} error={setupError} retry={refresh} missing={missing} offline={offline}>
+        {(selected || !handoff.engine) && installed.length > 1 && (
+          <EnginePicker
+            text={text}
+            engines={installed}
+            current={engine}
+            onSelect={(next) => {
+              if (selected) setSelected({ ...selected, id: next.id });
+              else setPreferred(next.id);
+            }}
+          />
+        )}
+      </Setup>
     );
   if (mesh.isError) {
     const attributed =
@@ -277,18 +326,33 @@ function Opened(
   const imported = Array.isArray(mesh.data) ? null : mesh.data;
   const needsReview = imported && !replay && !accepted;
   const catalogData = catalog.data ?? { profiles: [], printers: [], filaments: [] };
-  function reviewSeed(data: NonNullable<typeof imported>, active: NonNullable<typeof engine>) {
-    const profile = initialProfile ?? chooseImportProfile(data.manifest, catalogData.profiles);
-    const prepared = prepareProject(data, profile, catalogData, active, "project");
-    const { book } = prepared.incompatible
-      ? prepareProject(data, profile, catalogData, active, "geometry")
-      : prepared;
-    return { book, defaults: profile.defaults, profile };
-  }
   if (!pinned) {
-    setPinned({ engine, backdrop: needsReview ? reviewSeed(imported, engine) : undefined });
+    setPinned({
+      engine,
+      backdrop: needsReview ? reviewSeed(imported, engine, catalogData, initialProfile) : undefined,
+    });
     return <Loading />;
   }
+  const review = needsReview && (
+    <ProjectReview
+      initialProfile={initialProfile}
+      text={text}
+      data={imported}
+      engines={installed}
+      engine={engine}
+      back={() => back()}
+      onAccept={(value) => {
+        setAccepted(value);
+        setPinned({ engine: value.engine });
+      }}
+    />
+  );
+  if (review && !pinned.backdrop)
+    return (
+      <Frame model={model} back={back}>
+        {review}
+      </Frame>
+    );
   return (
     <>
       <Editor
@@ -297,33 +361,21 @@ function Opened(
         pieces={Array.isArray(mesh.data) ? mesh.data : mesh.data.pieces}
         imported={Boolean(imported)}
         project={replay?.plan.project ?? accepted?.project ?? imported?.project}
-        initialBook={selected ?? accepted ?? pinned.backdrop}
+        initialBook={selected ? undefined : (accepted ?? pinned.backdrop)}
+        previous={selected?.draft}
         replay={restore}
         engine={engine}
         initialProfile={initialProfile}
         offline={offline}
         engines={installed}
         catalog={catalogData}
-        onEngine={(id, book, defaults) => {
+        onEngine={(id, draft) => {
           setPinned(null);
-          setSelected({ id, book: clearPrinterSupplies(book), defaults });
+          setSelected({ id, draft });
         }}
         fresh={() => openSlice(file)}
       />
-      {needsReview && (
-        <ProjectReview
-          initialProfile={initialProfile}
-          text={text}
-          data={imported}
-          engines={installed}
-          engine={engine}
-          back={() => back()}
-          onAccept={(value) => {
-            setAccepted(value);
-            setPinned({ engine: value.engine });
-          }}
-        />
-      )}
+      {review}
     </>
   );
 }

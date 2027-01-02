@@ -85,7 +85,64 @@ def _object_change(base, *, plate=1, **edits):
     return base.model_copy(update={"plan": SlicePlan.model_validate(data)})
 
 
+def _reordered(base, indices, *, walls=None):
+    data = base.plan.model_dump(mode="json")
+    config = data["configuration"]
+    objects = config["objects"]
+    config["objects"] = [objects[i] for i in indices]
+    config["other_plates"][0]["objects"].extend(
+        obj for i, obj in enumerate(objects) if i not in indices
+    )
+    if walls is not None:
+        config["objects"][-1]["overrides"] = {"wall_loops": walls}
+    return base.model_copy(update={"plan": SlicePlan.model_validate(data)})
+
+
 class TestCompare:
+    def test_tracks_the_survivor_after_removing_an_earlier_part(self):
+        left = _reordered(_snapshot(), (0, 1, 2), walls=2)
+        right = _reordered(left, (0, 2), walls=5)
+
+        result = comparison.compare(left, right)
+
+        assert result.source_changed
+        assert result.placement_changed
+        assert [
+            change.model_dump(mode="json") for change in result.changed_objects
+        ] == [{"number": 2, "previous_number": 3, "fields": ["wall_loops"]}]
+
+    def test_prefers_the_matching_copy_at_its_original_position(self):
+        left = _object_change(
+            _snapshot(active=(0, 1, 1, 2)), overrides={"wall_loops": 6}
+        )
+        right = _reordered(left, (0, 2, 3))
+
+        result = comparison.compare(left, right)
+
+        assert result.placement_changed
+        assert not result.source_changed
+        assert not result.changed_objects
+
+    def test_ignores_pure_list_reordering(self):
+        left = _object_change(_snapshot(), overrides={"wall_loops": 7})
+        right = _reordered(left, (0, 2, 1))
+
+        result = comparison.compare(left, right)
+
+        assert not result.placement_changed
+        assert not result.source_changed
+        assert not result.changed_objects
+
+    def test_skips_unrelated_replacement_settings(self):
+        left = _object_change(_snapshot(), overrides={"wall_loops": 2})
+        right = _object_change(_snapshot(digests="dbc"), overrides={"wall_loops": 6})
+
+        result = comparison.compare(left, right)
+
+        assert result.placement_changed
+        assert result.source_changed
+        assert not result.changed_objects
+
     def test_compares_object_overrides_separately_from_placement(self):
         left = _object_change(_snapshot(), overrides={"wall_loops": 2})
         right = _object_change(left, overrides={"wall_loops": 4})

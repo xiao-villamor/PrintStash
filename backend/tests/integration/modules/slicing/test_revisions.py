@@ -10,6 +10,7 @@ from sqlmodel import col, select
 
 from app.core.config import _overlay
 from app.core.errors import OperationError
+from app.core.time import utcnow
 from app.db.models import (
     ExternalLibrary,
     ExternalLibraryCollectionMode,
@@ -21,11 +22,11 @@ from app.db.models import (
     User,
 )
 from app.modules.administration import runtime_config
-from app.modules.ingestion import ingestion
+from app.modules.ingestion import ingestion, staging_cleanup
 from app.modules.library import revisions as library_revisions
 from app.modules.library import trash
 from app.modules.slicing import revisions, service
-from app.modules.sources import external_library
+from app.modules.sources import external_library, linked_files
 from app.modules.sources.root_binding import ExternalRootBindingError
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from tests.factories.meshes import box_stl
@@ -141,6 +142,16 @@ def _remove_then_return(root, library_id):
     assert external_library.scan_library(library_id)["removed"] == 1
     away.rename(path)
     return path
+
+
+def _move_to_root(session, revision, path):
+    linked_files.move_linked_file(
+        session,
+        revision,
+        path=str(path),
+        source_key=path.name,
+        source_mtime=path.stat().st_mtime,
+    )
 
 
 class TestSave:
@@ -341,6 +352,56 @@ class TestSave:
         assert path.read_bytes() == b"belongs to someone else"
         assert not _external_toolpaths(db_session)
 
+    @pytest.mark.parametrize("change", ["missing", "replacement", "identical_copy"])
+    def test_refuses_a_lost_publication_before_adoption(
+        self, db_session, mounted_preview, change
+    ):
+        actor, preview, library, root = mounted_preview
+        published = []
+
+        def displace(session, context):
+            for row in session.new:
+                if not isinstance(row, File):
+                    continue
+                path = Path(row.path)
+                published.append(path)
+                if change == "missing":
+                    path.unlink()
+                else:
+                    replacement = root.parent / "other.gcode"
+                    replacement.write_bytes(
+                        path.read_bytes()
+                        if change == "identical_copy"
+                        else b"other toolpath"
+                    )
+                    replacement.replace(path)
+
+        event.listen(db_session, "after_flush", displace)
+        try:
+            with pytest.raises(OperationError, match="slicing_stale"):
+                revisions.save(db_session, actor, preview.id)
+        finally:
+            event.remove(db_session, "after_flush", displace)
+
+        (path,) = published
+        assert service.get(db_session, actor, preview.id).stage == SliceStage.COMPLETED
+        staging_cleanup.prune_expired(db_session)
+        _rescan_after_failure(db_session, library, actor, preview)
+
+        saved = revisions.save(db_session, actor, preview.id)
+        assert saved.stage == SliceStage.SAVED
+        (row,) = _external_toolpaths(db_session)
+        assert row.id == saved.revision_file_id
+        assert row.manual_promotion_only and not row.is_recommended
+        if change != "missing":
+            assert Path(row.path) != path
+            if change == "identical_copy":
+                assert path.read_bytes() == Path(row.path).read_bytes()
+            else:
+                assert path.read_bytes() == b"other toolpath"
+        chunks, _ = service.open_download(db_session, actor, preview.id)
+        assert hashlib.sha256(b"".join(chunks)).hexdigest() == preview.result.sha256
+
     def test_a_lost_commit_confirmation_preserves_the_saved_revision(
         self, db_session, mounted_preview, monkeypatch
     ):
@@ -448,3 +509,112 @@ class TestSave:
 
         _assert_only_removed_experiment(db_session, saved)
         assert hashlib.sha256(path.read_bytes()).hexdigest() == preview.result.sha256
+
+    @pytest.mark.parametrize("cleared", [False, True])
+    def test_a_moved_experiment_stays_out_of_discovery(
+        self, db_session, mounted_preview, cleared
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        revision = db_session.get_one(File, saved.revision_file_id)
+        original = Path(revision.path)
+        moved = original.with_name("renamed.gcode")
+        key = moved.relative_to(root).as_posix()
+        if cleared:
+            db_session.add(
+                ExternalLibraryTombstone(
+                    library_id=library.id,
+                    source_key=key,
+                    reason="model_trashed",
+                    cleared_at=utcnow(),
+                )
+            )
+        db_session.commit()
+        original.rename(moved)
+
+        assert external_library.scan_library(library.id)["moved"] == 1
+        db_session.refresh(revision)
+        assert revision.source_key == key
+        assert revision.manual_promotion_only and not revision.is_recommended
+        assert _remove_then_return(root, library.id) == moved
+        _rescan(library.id)
+
+        row = _assert_only_removed_experiment(db_session, saved)
+        guard = _guard(db_session, row)
+        assert guard.reason == "manual_revision"
+        assert guard.sha256 == preview.result.sha256
+        assert guard.cleared_at is None
+        shutil.copyfile(moved, original)
+        _rescan(library.id)
+        _assert_only_removed_experiment(db_session, saved)
+
+    def test_move_rollback_keeps_the_original_reservation(
+        self, db_session, mounted_preview
+    ):
+        actor, preview, _, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        revision = db_session.get_one(File, saved.revision_file_id)
+        original = revision.source_key
+        moved = Path(revision.path).rename(root / "moved.gcode")
+
+        def refuse(session):
+            session.flush()
+            assert _guard(session, revision).reason == "manual_revision"
+            raise RuntimeError("move refused")
+
+        event.listen(db_session, "before_commit", refuse)
+        try:
+            with pytest.raises(RuntimeError, match="move refused"):
+                _move_to_root(db_session, revision, moved)
+        finally:
+            event.remove(db_session, "before_commit", refuse)
+            db_session.rollback()
+
+        assert revision.source_key == original
+        guard = db_session.exec(select(ExternalLibraryTombstone)).one()
+        assert guard.source_key == original
+        assert guard.cleared_at is None
+        assert hashlib.sha256(moved.read_bytes()).hexdigest() == preview.result.sha256
+
+    def test_an_ordinary_move_keeps_discovery_enabled(
+        self, db_session, mounted_preview
+    ):
+        _, preview, library, root = mounted_preview
+        design = db_session.get_one(File, preview.source_file_id)
+        moved = Path(design.path).rename(root / "renamed.stl")
+
+        assert external_library.scan_library(library.id)["moved"] == 1
+
+        db_session.refresh(design)
+        assert design.source_key == moved.name
+        assert not db_session.exec(select(ExternalLibraryTombstone)).all()
+
+    @pytest.mark.parametrize(
+        "reason", ["pending_writeback", "revision_trashed", "manual_revision"]
+    )
+    def test_a_move_respects_a_new_reservation(
+        self, db_session, mounted_preview, reason
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        revision = db_session.get_one(File, saved.revision_file_id)
+        original = revision.source_key
+        moved = Path(revision.path).rename(root / "claimed.gcode")
+        other = ExternalLibraryTombstone(
+            library_id=library.id,
+            source_key=moved.name,
+            reason=reason,
+            sha256="d" * 64,
+        )
+        db_session.add(other)
+        db_session.commit()
+
+        with pytest.raises(FileExistsError):
+            _move_to_root(db_session, revision, moved)
+        db_session.rollback()
+
+        assert revision.source_key == original
+        assert _guard(db_session, revision).sha256 == preview.result.sha256
+        assert other.reason == reason
+        assert other.sha256 == "d" * 64
+        assert other.cleared_at is None

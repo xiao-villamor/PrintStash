@@ -167,4 +167,120 @@ describe("Project import", () => {
     const choices = [{ ...profile, process: "Other" }, { ...profile, nozzle_mm: 0.6 }, profile];
     expect(chooseImportProfile(imported().manifest, choices)).toBe(profile);
   });
+
+  it("pins every same-name slot to the chosen surface", () => {
+    const textured = { ...profile, id: "textured", sha256: "d".repeat(64) };
+    const profiles = [profile, textured];
+    const result = prepareProject(
+      imported(),
+      textured,
+      { ...catalog, profiles },
+      engine,
+      "project",
+    );
+    expect(result.incompatible).toBe(false);
+    expect(result.book.filaments).toEqual(
+      colors.map((color) => ({
+        color,
+        profile_id: textured.id,
+        profile_sha256: textured.sha256,
+      })),
+    );
+  });
+  it("chooses a matching verified variant for a named secondary filament", () => {
+    const data = imported();
+    const primary = { ...profile, palette_compatibility_sha256: "1".repeat(64) };
+    const secondary = { ...primary, id: "silk", filament: "PLA Silk", sha256: "2".repeat(64) };
+    data.manifest.filaments[1].name = secondary.filament;
+    const profiles = [
+      { ...secondary, id: "other", palette_compatibility_sha256: "3".repeat(64) },
+      primary,
+      secondary,
+    ];
+    const result = prepareProject(data, primary, { ...catalog, profiles }, engine, "project");
+    expect(result.book.filaments?.[1]).toEqual({
+      color: colors[1],
+      profile_id: secondary.id,
+      profile_sha256: secondary.sha256,
+    });
+    expect(result.notices).not.toContain("import_materials");
+  });
+  it("flags ambiguous secondary presets in legacy catalogs", () => {
+    const data = imported();
+    data.manifest.filaments[1].name = "PLA Silk";
+    const choices = ["smooth", "textured"].map((id) => ({ ...profile, id, filament: "PLA Silk" }));
+    const profiles = [profile, ...choices];
+    const result = prepareProject(data, profile, { ...catalog, profiles }, engine, "project");
+    expect(result.book.filaments?.[1]).toEqual({
+      color: colors[1],
+      profile_id: profile.id,
+      profile_sha256: profile.sha256,
+    });
+    expect(result.notices).toContain("import_materials");
+  });
+  it("keeps a supported first layer beside an unavailable support selector", () => {
+    const data = imported();
+    data.manifest.filaments = [];
+    data.manifest.plates = data.manifest.plates.slice(0, 1);
+    data.pieces = data.pieces.slice(0, 1);
+    data.pieces[0].items[0].pose = origin;
+    data.manifest.settings = {
+      expert: { initial_layer_print_height: 0.24, support_filament: 0 },
+    };
+    const single = { ...sliceProfile, expert_defaults: { initial_layer_print_height: 0.2 } };
+    const result = prepareProject(
+      data,
+      single,
+      { ...catalog, profiles: [single] },
+      sliceEngine,
+      "project",
+    );
+    expect(result.incompatible).toBe(false);
+    expect(snapshot(result.book).settings.expert).toEqual({ initial_layer_print_height: 0.24 });
+    expect(result.notices).toContain("import_settings");
+  });
+  it("keeps independent plate overrides when a fan range conflicts", () => {
+    const data = imported();
+    const defaults = { fan_min_speed: 20, fan_max_speed: 60, top_surface_speed: 100 };
+    data.manifest.settings.expert = { fan_min_speed: 30, fan_max_speed: 50 };
+    data.manifest.plates[1].settings.expert = { fan_min_speed: 55, top_surface_speed: 130 };
+    const result = prepareProject(
+      data,
+      { ...profile, expert_defaults: defaults },
+      catalog,
+      engine,
+      "project",
+    );
+    expect(snapshot(result.book).other_plates[0].settings.expert).toEqual({
+      fan_min_speed: 30,
+      fan_max_speed: 50,
+      top_surface_speed: 130,
+    });
+    expect(result.notices).toContain("import_settings");
+  });
+  it("keeps a valid paired fan range beside an invalid acceleration", () => {
+    const data = imported();
+    const defaults = { fan_min_speed: 20, fan_max_speed: 60, outer_wall_acceleration: 500 };
+    data.manifest.settings.expert = {
+      fan_min_speed: 70,
+      fan_max_speed: 85,
+      outer_wall_acceleration: 30000,
+    };
+    const result = prepareProject(
+      data,
+      { ...profile, expert_defaults: defaults },
+      catalog,
+      engine,
+      "project",
+    );
+    expect(snapshot(result.book).settings.expert).toEqual({ fan_min_speed: 70, fan_max_speed: 85 });
+    expect(result.notices).toContain("import_settings");
+  });
+  it("uses a declared secondary material to guide an untyped first slot", () => {
+    const { manifest } = imported();
+    manifest.filaments[0].material = null;
+    manifest.filaments[1].material = "PETG";
+    const petg = { ...profile, id: "petg", material: "PETG", filament: "PETG Black" };
+    expect(chooseImportProfile(manifest, [profile, petg])).toBe(petg);
+  });
 });

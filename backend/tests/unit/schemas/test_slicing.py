@@ -89,6 +89,26 @@ class TestPrintBed:
 
 
 class TestSliceProfile:
+    def test_keeps_the_approved_multicolor_compatibility_digest(self):
+        data = PROFILE.model_dump(mode="json")
+        data.update(multicolor=True, palette_compatibility_sha256="b" * 64)
+
+        profile = SliceProfile.model_validate(data)
+
+        assert (
+            profile.model_dump(mode="json")["palette_compatibility_sha256"] == "b" * 64
+        )
+
+    @pytest.mark.parametrize(
+        ("multicolor", "value"),
+        [(False, "a" * 64), (True, "B" * 64), (True, "g" * 64), (True, "a" * 63)],
+    )
+    def test_rejects_an_invalid_palette_fingerprint(self, multicolor, value):
+        data = PROFILE.model_dump(mode="json")
+        data.update(multicolor=multicolor, palette_compatibility_sha256=value)
+        with pytest.raises(ValidationError):
+            SliceProfile.model_validate(data)
+
     def test_reopens_a_profile_without_footprints(self):
         data = slice_plan(1, 2, 3, "a" * 64).model_dump(mode="json")
         profile = data["profile"]
@@ -166,6 +186,21 @@ def _project(active=(0,), sibling=(0,), extras=0):
 
 
 class TestSliceInput:
+    def test_rejects_mismatched_selection_in_a_saved_plan(self):
+        plan = slice_plan(1, 2, 3, "c" * 64).model_dump(mode="json")
+        plan["engine"]["provider_sha256"] = "b" * 64
+        plan["configuration"]["provider_sha256"] = "a" * 64
+
+        with pytest.raises(ValidationError, match="Plan differs from selected engine"):
+            SlicePlan.model_validate(plan)
+
+    def test_reads_a_plan_from_before_selection_pinning(self):
+        plan = slice_plan(1, 2, 3, "c" * 64).model_dump(mode="json")
+        plan["engine"]["provider_sha256"] = "b" * 64
+        assert "provider_sha256" not in plan["configuration"]
+
+        assert SlicePlan.model_validate(plan).model_dump(mode="json") == plan
+
     def test_accepts_a_full_project_with_copies(self):
         project = _project(active=range(16), sibling=(0,) * 16, extras=15)
         config = project["configuration"]

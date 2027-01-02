@@ -445,10 +445,14 @@ for published builds.
   polish.
 - v0.10.0 added broader bulk editing, saved views, and richer Artifact
   comparison; earlier releases had limited bulk editing and no saved views.
-- [Web slicing](slicers.md#slice-in-printstash) needs an independently installed
-  OrcaSlicer engine on Linux AMD64. It accepts a single-material STL plate.
-  STEP and 3MF projects, multicolor data and per-object modifiers still need
-  a desktop slicer. The firmware remains responsible for printer execution.
+- [Web slicing](slicers.md#slice-in-printstash) needs an optional engine.
+  The Linux AMD64 OrcaSlicer adapter accepts plain STL geometry, supported 3MF
+  project features and tessellated STEP solids. It supports up to four colors
+  of the same material on approved X1 Carbon profiles. Review import warnings
+  for settings or modifiers kept only in the source file. STEP needs the
+  optional converter. The [browser engine](slicers.md#slice-in-the-browser)
+  has two single-material presets and requires the tab to stay open while
+  slicing. Review the toolpath before separately authorizing a print.
 
 ## Vault Audit And Recovery
 

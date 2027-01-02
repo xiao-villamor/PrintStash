@@ -245,7 +245,9 @@ queue grant is unnecessary.
 1. Choose an available `engine_id` from `list_slicing_engines`. Call
    `list_slicing_profiles` with that ID to find approved printer, nozzle,
    filament and process combinations. A desktop engine needs a connected
-   companion. Use the provider's current IDs and hashes.
+   companion. If discovery returns `provider_sha256`, include that exact value
+   in validation. If the installation changes, show the new choice to the
+   operator before sending the model.
 2. For an STL, call `validate_slice_configuration` with the Model and Artifact
    IDs, engine, profile and any changes to `settings`. PrintStash resolves the
    exact Design Version, source hash and remaining defaults. Supply expert

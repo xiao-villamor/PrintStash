@@ -428,5 +428,6 @@
   "manageSlots": "Gérer les filaments · {count}",
   "plateDefault": "{value} · Valeur du plateau",
   "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
-  "attributedStl": "Ce STL contient des couleurs ou des attributs de faces"
+  "attributedStl": "Ce STL contient des couleurs ou des attributs de faces",
+  "reviewAssignMaterial": "Affecter {filament} ({material}) aux emplacements libres ({slots})."
 }

@@ -66,6 +66,7 @@ function configuration(book: PlateBook, { target, spoolId, engine, profile }: Op
       ...target,
       spool_id: target.feed_id ? spoolId : null,
       engine_id: engine.id,
+      provider_sha256: engine.provider_sha256,
       profile_id: profile.id,
       profile_sha256: profile.sha256,
       ...plates,
@@ -81,6 +82,7 @@ function matches(options: Options, number: number, status: SliceStatus) {
     sameSource(file, status) &&
     received.plate_number === number &&
     received.engine_id === engine.id &&
+    received.provider_sha256 === engine.provider_sha256 &&
     received.profile_id === profile.id &&
     received.profile_sha256 === profile.sha256 &&
     received.printer_id === target.printer_id &&

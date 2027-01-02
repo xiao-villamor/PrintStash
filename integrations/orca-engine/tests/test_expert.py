@@ -2,11 +2,14 @@
 
 import hashlib
 import json
+import re
 
 import pytest
 
 from orca_engine import profiles
+from orca_engine.errors import Code, Refusal
 from orca_engine.output import _snapshot
+from orca_engine.palette import resolve_palette
 from orca_engine.profiles import load_profile
 
 DEFAULTS = {
@@ -385,3 +388,166 @@ class TestSupportFilaments:
         assert json.loads(_snapshot(effective, profile))["process"][key] == "1"
         with pytest.raises(ValueError):
             _snapshot(effective | {key: changed}, profile)
+
+
+def _pair(primary, other, **claims):
+    slots = [
+        {"profile_id": "first", "profile_sha256": primary.sha256, "color": "#223344"},
+        {
+            "profile_id": "next",
+            "profile_sha256": other.sha256,
+            "color": "#CCEEFF",
+            **claims,
+        },
+    ]
+    return resolve_palette(slots, "first", primary, lambda _: other)
+
+
+class TestPaletteFingerprint:
+    def test_advertises_opaque_palette_identity(self, colored):
+        update(colored, "filament", filament_start_gcode=["private test template"])
+        approved = load_profile(colored)
+        record = approved.describe("first")
+
+        assert record["multicolor"] is True
+        assert record["sha256"] == approved.sha256
+        digest = record["palette_compatibility_sha256"]
+        assert re.fullmatch(r"[a-f0-9]{64}", digest)
+        assert digest != record["sha256"]
+        assert approved.describe("next")["palette_compatibility_sha256"] == digest
+        assert "synthetic test marker" not in json.dumps(record)
+        assert "private test template" not in json.dumps(record)
+
+    def test_omits_identity_for_unqualified_machines(self, colored):
+        update(colored, "machine", change_filament_gcode="unverified")
+        record = load_profile(colored).describe("first")
+
+        assert "multicolor" not in record
+        assert "palette_compatibility_sha256" not in record
+
+    def test_shares_identity_after_equivalent_inheritance(self, colored):
+        primary = load_profile(colored)
+        process = colored / "process.json"
+        settings = json.loads(process.read_bytes())
+        base = {
+            "type": "process",
+            "name": "Base",
+            "wall_loops": settings.pop("wall_loops"),
+        }
+        (colored / "parents").mkdir()
+        (colored / "parents/process-1.json").write_text(json.dumps(base))
+        process.write_text(
+            json.dumps({**settings, "inherits": "Base"}, sort_keys=True, indent=4)
+        )
+        other = load_profile(colored)
+
+        assert primary.sha256 != other.sha256
+        assert len(_pair(primary, other)) == 2
+        assert (
+            primary.describe("first")["palette_compatibility_sha256"]
+            == other.describe("next")["palette_compatibility_sha256"]
+        )
+
+    def test_keeps_interchangeable_filament_profiles_together(self, colored):
+        primary = load_profile(colored)
+        update(
+            colored,
+            "filament",
+            name="Another reel",
+            default_filament_colour=["#CCEEFF"],
+            filament_cost=["11.25"],
+            textured_plate_temp=["55"],
+            textured_plate_temp_initial_layer=["60"],
+        )
+        other = load_profile(colored)
+
+        assert primary.sha256 != other.sha256
+        assert [slot.profile_id for slot in _pair(primary, other)] == ["first", "next"]
+        assert (
+            primary.describe("first")["palette_compatibility_sha256"]
+            == other.describe("next")["palette_compatibility_sha256"]
+        )
+
+    @pytest.mark.parametrize(
+        ("kind", "fields"),
+        [
+            ("machine", {"machine_max_acceleration_x": ["13000", "8900"]}),
+            ("process", {"wall_loops": "4"}),
+            ("process", {"curr_bed_type": "Textured PEI Plate"}),
+            (
+                "filament",
+                {
+                    "filament_type": ["PETG"],
+                    "nozzle_temperature": ["255"],
+                    "nozzle_temperature_range_high": ["270"],
+                    "filament_max_volumetric_speed": ["15"],
+                },
+            ),
+            ("filament", {"filament_diameter": ["1.750"]}),
+            ("filament", {"nozzle_temperature": ["220", "219"]}),
+            ("filament", {"nozzle_temperature_initial_layer": ["219"]}),
+            ("filament", {"cool_plate_temp": ["36"]}),
+            ("filament", {"cool_plate_temp_initial_layer": ["36"]}),
+            ("filament", {"textured_plate_temp": ["36"]}),
+            ("filament", {"textured_plate_temp_initial_layer": ["36"]}),
+            ("filament", {"filament_start_gcode": ["different start"]}),
+            ("filament", {"filament_end_gcode": ["different end"]}),
+            ("filament", {"filament_retraction_length": ["0.8"]}),
+            ("filament", {"filament_retract_length_toolchange": ["1.8"]}),
+            ("filament", {"filament_retract_restart_extra_toolchange": ["0.1"]}),
+        ],
+        ids=[
+            "machine",
+            "process",
+            "surface",
+            "material",
+            "diameter",
+            "nozzle",
+            "nozzle-initial",
+            "cool",
+            "cool-initial",
+            "textured",
+            "textured-initial",
+            "start",
+            "end",
+            "retraction",
+            "change",
+            "restart",
+        ],
+    )
+    def test_distinguishes_incompatible_profiles_with_identical_labels(
+        self, colored, kind, fields
+    ):
+        update(
+            colored,
+            "filament",
+            textured_plate_temp=["35"],
+            textured_plate_temp_initial_layer=["35"],
+        )
+        surface = (
+            "Textured PEI Plate"
+            if any(k.startswith("textured_plate_temp") for k in fields)
+            else "Cool Plate"
+        )
+        update(colored, "process", curr_bed_type=surface)
+        primary = load_profile(colored)
+        update(colored, kind, **fields)
+        other = load_profile(colored)
+
+        left, right = primary.describe("first"), other.describe("next")
+        assert left["multicolor"] and right["multicolor"]
+        for key in ("machine", "process", "filament"):
+            assert left[key] == right[key]
+        with pytest.raises(Refusal, match="matching machine") as error:
+            _pair(primary, other)
+        assert error.value.code == Code.INCOMPATIBLE
+        assert (
+            left["palette_compatibility_sha256"]
+            != right["palette_compatibility_sha256"]
+        )
+
+    def test_rejects_client_asserted_compatibility(self, colored):
+        primary = load_profile(colored)
+        with pytest.raises(Refusal, match="approved profile") as error:
+            _pair(primary, primary, palette_compatibility_sha256="b" * 64)
+        assert error.value.code == Code.INCOMPATIBLE

@@ -59,6 +59,7 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/workshop-home/use-home-editor.ts",
   "src/features/setup/entry.ts",
   "src/features/setup/guide.ts",
+  "src/features/slicing/engine-settings.tsx",
   "src/features/slicing/entry.ts",
   "src/features/slicing/workspace.tsx",
   "src/features/work/queries.ts",
@@ -723,6 +724,15 @@ function readImports(project: DependencyProject, files: readonly string[]) {
         )
           return;
         const url = node.arguments[0];
+        if (
+          node.callee.name === "Worker" &&
+          from === "src/features/slicing/wasm/client.ts" &&
+          url?.type === "Literal" &&
+          url.value === "/api/v1/slicing/browser/runtime/host.0f3228fe296b95e5.js"
+        ) {
+          add(url, node.start, "worker", false, ["*"]);
+          return;
+        }
         if (
           url?.type === "NewExpression" &&
           url.callee.type === "Identifier" &&

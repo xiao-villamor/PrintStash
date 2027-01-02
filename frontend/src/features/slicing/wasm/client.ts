@@ -114,7 +114,7 @@ async function runWorker(
   progress: BrowserRequest["progress"],
 ) {
   signal.throwIfAborted();
-  const worker = new Worker(root + "host.0f3228fe296b95e5.js", {
+  const worker = new Worker("/api/v1/slicing/browser/runtime/host.0f3228fe296b95e5.js", {
     type: "module",
     credentials: "same-origin",
   });

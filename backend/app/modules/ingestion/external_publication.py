@@ -16,7 +16,10 @@ from app.modules.sources.root_binding import (
     assert_root_binding,
     expected_root_marker,
 )
-from app.modules.storage.storage_backend.contracts import CreationReceipt
+from app.modules.storage.storage_backend.contracts import (
+    CreationReceipt,
+    StorageCollisionError,
+)
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 
 
@@ -55,6 +58,12 @@ class Writeback:
         root = Path(library.root_path).expanduser().resolve(strict=False)
         if root / self._claim.source_key != Path(file.path):
             raise ExternalRootBindingError("mismatch", "path_outside_library_root")
+        if (
+            self.receipt.key != file.path
+            or not self.receipt.proves_local_digest(file.sha256)
+            or not self._backend.creation_matches(self.receipt)
+        ):
+            raise StorageCollisionError("writeback_destination_changed")
         self._claim.adopt(session, file)
 
     def rollback(self) -> None:

@@ -25,7 +25,7 @@ from app.db.models import (
     StagingLease,
 )
 from app.modules.ingestion import staging_cleanup
-from app.modules.slicing import projects
+from app.modules.slicing import projects, provider
 from app.modules.storage.storage_backend.runtime import get_backend
 from app.runtime import preparation_runtime
 from app.schemas.slicing import ProjectIdentity
@@ -98,8 +98,13 @@ def _submit(client, headers, plate):
     return submitted.json()["id"]
 
 
+def _fingerprint(client, headers, engine_id):
+    available = client.get(f"{_ROOT}/engines", headers=headers).json()["engines"]
+    return next(row["provider_sha256"] for row in available if row["id"] == engine_id)
+
+
 @pytest.fixture
-def registered(tmp_path, plate):
+def registered(tmp_path, plate, client, auth_headers):
     registry = tmp_path / "providers.json"
     registry.write_text(
         json.dumps(
@@ -119,7 +124,9 @@ def registered(tmp_path, plate):
         )
     )
     _overlay.update(slicing_providers=str(registry))
-    plate["configuration"]["engine_id"] = "desk"
+    plate["configuration"].update(
+        engine_id="desk", provider_sha256=_fingerprint(client, auth_headers, "desk")
+    )
     return registry
 
 
@@ -144,6 +151,39 @@ class TestSlicingDiscovery:
         draft = client.get(f"{_REQUESTS}/{slice_id}", headers=auth_headers).json()
         assert draft["plan"]["engine"] == engine
         assert draft["plan"]["configuration"]["engine_id"] == "desk"
+
+    def test_refuses_provider_replacement_before_validation(
+        self, client, auth_headers, plate, registered, db_session, monkeypatch
+    ):
+        changed = json.loads(registered.read_bytes())
+        changed["providers"][1]["execution"] = "server"
+        registered.write_text(json.dumps(changed))
+        received = []
+        monkeypatch.setattr(
+            provider, "validate_plate", lambda *args: received.append(args)
+        )
+
+        reply = _validate(client, auth_headers, plate)
+
+        assert reply.status_code == 409, reply.text
+        assert reply.json()["detail"] == "slicing_stale"
+        assert not received
+        assert db_session.exec(select(SliceRequest)).first() is None
+
+    def test_requires_the_selected_installation_fingerprint(
+        self, client, auth_headers, plate, registered, monkeypatch
+    ):
+        del plate["configuration"]["provider_sha256"]
+        received = []
+        monkeypatch.setattr(
+            provider, "validate_plate", lambda *args: received.append(args)
+        )
+
+        reply = _validate(client, auth_headers, plate)
+
+        assert reply.status_code == 409, reply.text
+        assert reply.json()["detail"] == "slicing_stale"
+        assert not received
 
     def test_refuses_provider_replacement_after_validation(
         self, client, auth_headers, plate, registered, db_session
@@ -1163,6 +1203,7 @@ def browser_plate(plate, client, auth_headers, tmp_path, monkeypatch):
     profile = catalog.json()["profiles"][0]
     plate["configuration"].update(
         engine_id="browser",
+        provider_sha256=_fingerprint(client, auth_headers, "browser"),
         profile_id=profile["id"],
         profile_sha256=profile["sha256"],
         settings=profile["defaults"],
@@ -1192,6 +1233,7 @@ def client_program(plate, client, auth_headers, tmp_path, monkeypatch):
     plan = plate["configuration"]
     plan.update(
         engine_id="browser",
+        provider_sha256=_fingerprint(client, auth_headers, "browser"),
         profile_id=Path(PRESET).stem,
         profile_sha256=hashlib.sha256(content[PRESET]).hexdigest(),
     )

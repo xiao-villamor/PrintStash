@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .errors import Code, Refusal
-from .profiles import Profile, bed_temperature_keys, supports_multicolor
+from .profiles import Profile, supports_multicolor
 
 PURGE_MM3 = 400
 
@@ -30,25 +30,7 @@ Palette = tuple[Slot, ...]
 
 
 def _compatible(primary: Profile, other: Profile) -> bool:
-    return (
-        primary.machine == other.machine
-        and primary.process == other.process
-        and all(
-            primary.filament.get(k) == other.filament.get(k)
-            for k in (
-                "filament_type",
-                "filament_diameter",
-                "nozzle_temperature",
-                "nozzle_temperature_initial_layer",
-                *bed_temperature_keys(primary.process),
-                "filament_start_gcode",
-                "filament_end_gcode",
-                "filament_retraction_length",
-                "filament_retract_length_toolchange",
-                "filament_retract_restart_extra_toolchange",
-            )
-        )
-    )
+    return primary.palette_settings() == other.palette_settings()
 
 
 def resolve_palette(

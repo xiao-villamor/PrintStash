@@ -105,6 +105,7 @@ export interface SliceProfile {
   initial_layer_height_range_mm?: [number, number];
   max_acceleration_mm_s2?: number;
   multicolor?: boolean;
+  palette_compatibility_sha256?: string;
   id: string;
   sha256: string;
   machine: string;
@@ -245,6 +246,7 @@ export interface SliceConfiguration extends SliceTarget {
   other_plates: PlateLayout[];
   spool_id: number | null;
   engine_id: string;
+  provider_sha256?: string;
   profile_id: string;
   profile_sha256: string;
   settings: SliceSettings;
@@ -388,6 +390,7 @@ export interface SliceStatus extends SliceSummary {
 }
 
 export interface ObjectChange {
+  previous_number?: number;
   number: number;
   fields: (keyof SliceOverrides | Exclude<keyof ObjectOptions, "overrides">)[];
 }

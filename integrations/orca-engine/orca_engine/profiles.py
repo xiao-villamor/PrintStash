@@ -384,10 +384,28 @@ class Profile:
     sha256: str
     expert_keys: frozenset[str] = frozenset()
 
+    def palette_settings(self) -> dict:
+        keys = (
+            "filament_type",
+            "filament_diameter",
+            "nozzle_temperature",
+            "nozzle_temperature_initial_layer",
+            *bed_temperature_keys(self.process),
+            "filament_start_gcode",
+            "filament_end_gcode",
+            "filament_retraction_length",
+            "filament_retract_length_toolchange",
+            "filament_retract_restart_extra_toolchange",
+        )
+        return {
+            "machine": self.machine,
+            "process": self.process,
+            "filament": {key: self.filament.get(key) for key in keys},
+        }
+
     def describe(self, profile_id: str) -> dict:
         multicolor = supports_multicolor(self)
-        return {
-            **({"multicolor": True} if multicolor else {}),
+        record = {
             "id": profile_id,
             "sha256": self.sha256,
             "machine": self.machine["name"],
@@ -408,6 +426,17 @@ class Profile:
                 self.machine, self.process, self.filament, multicolor=multicolor
             ),
         }
+        if multicolor:
+            settings = json.dumps(
+                self.palette_settings(), sort_keys=True, separators=(",", ":")
+            )
+            record.update(
+                multicolor=True,
+                palette_compatibility_sha256=hashlib.sha256(
+                    settings.encode()
+                ).hexdigest(),
+            )
+        return record
 
     def apply(self, settings: dict, *, slots: int = 1) -> "Profile":
         if type(slots) is not int or not 1 <= slots <= 4:

@@ -294,6 +294,8 @@ def _check_features(
             raise OperationError("slicing_profile_changed", kind=ErrorKind.CONFLICT)
         if (
             not material.multicolor
+            or material.palette_compatibility_sha256
+            != profile.palette_compatibility_sha256
             or any(
                 not material.supports_expert(plate.settings.expert)
                 for plate in config.layouts()
@@ -311,6 +313,8 @@ def _check_features(
 
 def plan(session: Session, user: User, item: SliceInput, catalog: Catalog) -> SlicePlan:
     config = item.configuration
+    if config.provider_sha256 != catalog.identity.provider_sha256:
+        raise OperationError("slicing_stale", kind=ErrorKind.CONFLICT)
     profile = next(
         (row for row in catalog.profiles if row.id == config.profile_id), None
     )

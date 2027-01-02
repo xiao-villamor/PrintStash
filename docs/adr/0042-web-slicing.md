@@ -23,7 +23,9 @@ The [registry](../../backend/app/modules/slicing/registry.py) binds each
 installation to its adapter and configuration. Identical slicer binaries
 can sit behind different trust boundaries. A request accepted for the
 desktop must fail if that desktop disappears, even when a server runs the
-same version. A [companion](../../integrations/orca-companion/README.md)
+same version. The editor and MCP send the selected installation digest
+before validation, when the engine first needs the mesh. The service
+checks it again when it accepts the job. A [companion](../../integrations/orca-companion/README.md)
 connects through a private socket so it can go offline without requiring a
 permanent service. [Settings](../../backend/app/modules/slicing/policy.py)
 can disable provisioned identities. Letting a browser supply an executable
@@ -40,6 +42,10 @@ bytes before releasing a preview. The digest makes a retried delivery
 identifiable. Neither a digest nor those checks prove shape equivalence.
 The browser origin and the need for review stay visible. A sessionless MCP
 caller can prepare that configuration and hand it to the editor.
+
+The operator supplies the runtime separately. The dependency checker tracks
+its pinned, same-origin worker URL in the slicing client. A relative workspace
+URL would ask Vite to bundle the runtime into every installation.
 
 ## Check calibration and changes of filament
 
@@ -76,8 +82,9 @@ import result requires fresh review.
 
 A [print goal](../../frontend/src/features/slicing/simple-settings.tsx) edits
 three fields on the current plate. All settings views work on the same
-values. A local preset stores overrides with the digest of its base profile. The engine advertises supported
-layer heights for each nozzle. The browser narrows the controls to that list
+values. A local preset stores overrides with the digest of its base profile.
+The engine advertises supported layer heights for each nozzle. The browser
+narrows the controls to that list
 and [validation](../../backend/app/modules/slicing/configuration.py) checks
 it again for every plate. Preview and history describe the settings
 recorded in the result. A later change to the installed preset cannot
@@ -88,6 +95,15 @@ approved profile and optional material source. Actual grams per slot drive
 inventory costs, so using one price for the whole plate would be misleading.
 [Comparison](../../backend/app/modules/slicing/comparison.py) only subtracts
 slot weights directly when both results use the same assignments.
+Profile names alone cannot prove palette compatibility. The adapter
+fingerprints the machine, surface, process and material settings that
+must match across a palette and compares those values at execution.
+An imported color without a material needs an explicit assignment.
+
+Removing a part can change every subsequent object number. A comparison
+uses the source identity and placement to match surviving copies before
+matching moved parts from the same source. It reports both numbers when
+a part moves in the list.
 
 ## Keep the plate and the toolpath together
 

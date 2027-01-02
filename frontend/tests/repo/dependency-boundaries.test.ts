@@ -69,6 +69,47 @@ describe("initialModules", () => {
 });
 
 describe("inspectDependencies", () => {
+  it("tracks the authenticated slicer worker as a runtime dependency", () => {
+    const from = "src/features/slicing/wasm/client.ts";
+    const target = "/api/v1/slicing/browser/runtime/host.0f3228fe296b95e5.js";
+    const result = inspect({
+      [from]: `new Worker("${target}", { type: "module", credentials: "same-origin" });`,
+    });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.edges).toMatchObject([{ from, target, kind: "worker", typeOnly: false }]);
+  });
+
+  it("rejects a worker outside the pinned runtime contract", () => {
+    const from = "src/features/slicing/wasm/client.ts";
+    const target = "/api/v1/slicing/browser/runtime/host.0f3228fe296b95e5.js";
+    for (const [module, source] of [
+      [from, `new Worker("${target.replace("0f32", "0f31")}");`],
+      [from, `new Worker("${target}?code=other");`],
+      [from, `new Worker("https://example.org${target}");`],
+      [from, `new SharedWorker("${target}");`],
+      ["src/features/slicing/other.ts", `new Worker("${target}");`],
+    ]) {
+      expect(inspect({ [module]: source }).diagnostics).toMatchObject([{ code: "computed" }]);
+    }
+  });
+
+  it("exposes the engine settings card without exporting the editor internals", () => {
+    const from = "src/components/settings/api-settings.tsx";
+    const card = "src/features/slicing/engine-settings.tsx";
+    const internal = "src/features/slicing/engine-preference.ts";
+    expect(
+      edge(from, card, 'import { EngineSettingsCard } from "@/features/slicing/engine-settings";')
+        .diagnostics,
+    ).toEqual([]);
+    expect(
+      edge(
+        from,
+        internal,
+        'import { installedEngine } from "@/features/slicing/engine-preference";',
+      ).diagnostics,
+    ).toMatchObject([{ code: "boundary" }]);
+  });
+
   it("accepts permitted dependency directions", () => {
     const result = inspect({
       "src/pages/setup.tsx": 'import { setupEntryOptions } from "@/features/setup/entry";',

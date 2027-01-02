@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ReadFailure } from "@/components/read-failure";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { inputClasses } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { formatNumber } from "@/lib/format";
@@ -11,7 +12,8 @@ import type { SliceProfile, SliceCatalog, SlicingEngine, ProjectSource } from "@
 import type { PlateBook } from "./plate-book";
 import { noticeText } from "./notices";
 import { catalogOptions } from "./queries";
-import { engineDisplayLabel, installedEngine } from "./engine-preference";
+import { installedEngine } from "./engine-preference";
+import { EnginePicker } from "./engine-picker";
 import { chooseImportProfile, prepareProject } from "./project";
 import type { LoadedProject } from "./sources";
 import type { SliceText } from "./text";
@@ -20,7 +22,6 @@ export interface AcceptedProject {
   engine: SlicingEngine;
   book: PlateBook;
   profile: SliceProfile;
-  defaults: SliceProfile["defaults"];
   project: ProjectSource;
 }
 
@@ -102,10 +103,24 @@ function ReviewSettings({
   const profile = catalog.profiles.find(
     (row) => row.id === picked.id && row.sha256 === picked.sha256,
   );
-  const prepared = profile ? prepareProject(data, profile, catalog, engine, "project") : null;
+  const prepared = useMemo(
+    () => (profile ? prepareProject(data, profile, catalog, engine, "project") : null),
+    [data, profile, catalog, engine],
+  );
+  const [assigned, setAssigned] = useState(false);
+  const unknown = manifest.filaments.filter((slot) => slot.material === null);
+  const assignment =
+    profile && !prepared?.incompatible && unknown.length
+      ? text("reviewAssignMaterial", {
+          filament: profile.filament,
+          material: profile.material,
+          slots: unknown.map(({ slot }) => slot).join(", "),
+        })
+      : null;
+  const canOpen = prepared && !prepared.incompatible && (!unknown.length || assigned);
   const isStep = manifest.format === "step";
   function open(geometry = false) {
-    if (!profile || !prepared || (!geometry && prepared.incompatible)) return;
+    if (!profile || !prepared || (!geometry && !canOpen)) return;
     const { book } = geometry
       ? prepareProject(data, profile, catalog, engine, "geometry")
       : prepared;
@@ -113,7 +128,6 @@ function ReviewSettings({
       engine,
       book,
       profile,
-      defaults: profile.defaults,
       project: { ...data.project, acknowledged: true },
     });
   }
@@ -127,7 +141,10 @@ function ReviewSettings({
           value={profile?.id ?? ""}
           onChange={(event) => {
             const next = catalog.profiles.find((row) => row.id === event.currentTarget.value);
-            if (next) setPicked(next);
+            if (next) {
+              setPicked(next);
+              setAssigned(false);
+            }
           }}
         >
           {!profile && (
@@ -153,6 +170,17 @@ function ReviewSettings({
           ))}
         </div>
       )}
+      {assignment && (
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox
+            className="shrink-0"
+            checked={assigned}
+            onChange={setAssigned}
+            ariaLabel={assignment}
+          />
+          <span className="text-pretty">{assignment}</span>
+        </label>
+      )}
       {prepared && prepared.notices.length > 0 && (
         <ul className="list-disc space-y-1 ps-4 text-sm text-muted-foreground">
           {prepared.notices.map((item) => (
@@ -176,7 +204,7 @@ function ReviewSettings({
           </Button>
         )}
         {prepared && !prepared.incompatible && (
-          <Button size="sm" onClick={() => open()}>
+          <Button size="sm" disabled={!canOpen} onClick={() => open()}>
             {text("openProject")}
           </Button>
         )}
@@ -189,7 +217,7 @@ export function ProjectReview(props: Props) {
   const { text, data, engines, engine: initial, back, initialProfile } = props;
   const [selected, setSelected] = useState(initial);
   const current = installedEngine(engines, selected);
-  const catalog = useQuery(catalogOptions(current?.id ?? null));
+  const catalog = useQuery({ ...catalogOptions(current?.id ?? null), retryOnMount: false });
   const ready = current && !catalog.error && catalog.data?.profiles.length ? catalog.data : null;
   return (
     <Modal
@@ -201,32 +229,7 @@ export function ProjectReview(props: Props) {
     >
       <div className="space-y-4 text-sm">
         <ProjectContents data={data} text={text} />
-        {(engines.length > 1 || !current) && (
-          <label className="field-label block space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">{text("engine")}</span>
-            <select
-              aria-label={text("engine")}
-              className={cn(inputClasses, "h-9 w-full truncate")}
-              value={current?.id ?? ""}
-              onChange={(event) => {
-                const next = engines.find((row) => row.id === event.currentTarget.value);
-                if (next) setSelected(next);
-              }}
-            >
-              {!current && (
-                <option disabled value="">
-                  {uiText("Unavailable")}
-                </option>
-              )}
-              {engines.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {engineDisplayLabel(engines, row)} ·{" "}
-                  {row.execution ? text(row.execution) : row.version}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        <EnginePicker text={text} current={current} engines={engines} onSelect={setSelected} />
         {current && ready ? (
           <ReviewSettings
             {...props}

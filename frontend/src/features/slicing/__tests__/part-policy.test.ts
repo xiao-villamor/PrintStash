@@ -110,4 +110,23 @@ describe("Part compatibility", () => {
         ?.kind,
     ).toBe("boxOutside");
   });
+
+  it("filters secondary filaments by verified palette compatibility", () => {
+    const active = { ...profile, palette_compatibility_sha256: "1".repeat(64) };
+    const other = { ...active, id: "silk", filament: "PLA Silk" };
+    const choices = paletteProfiles(active, [
+      active,
+      other,
+      { ...active, id: "smooth", palette_compatibility_sha256: "2".repeat(64) },
+      { ...other, id: "wrong-material", material: "PETG" },
+      { ...profile, id: "unverified" },
+    ]);
+    expect(choices.map((item) => item.id)).toEqual([active.id, other.id]);
+  });
+  it("keeps legacy palette choices isolated from verified profiles", () => {
+    const silk = { ...profile, id: "silk", filament: "PLA Silk" };
+    const verified = { ...profile, id: "other", palette_compatibility_sha256: "3".repeat(64) };
+    const choices = paletteProfiles(profile, [profile, silk, verified]);
+    expect(choices.map((item) => item.id)).toEqual([profile.id, silk.id]);
+  });
 });
