@@ -235,6 +235,31 @@ def _walk(
     return broken
 
 
+class TestDurableSteps:
+    @pytest.mark.parametrize(
+        ("die_before", "expected"),
+        [
+            pytest.param(None, b"blob", id="flushed"),
+            pytest.param(0, b"", id="interrupted"),
+        ],
+    )
+    def test_keeps_the_staging_descriptor_open(
+        self, tmp_path: Path, die_before: int | None, expected: bytes
+    ) -> None:
+        steps = DurableSteps(tmp_path, die_before=die_before)
+        with (tmp_path / "staged").open("w+b", buffering=0) as owner:
+            with (
+                steps.watch(),
+                suppress(ProcessDied),
+                os.fdopen(owner.fileno(), "wb", closefd=False) as staged,
+            ):
+                staged.write(b"blob")
+
+            assert steps.dead is (die_before is not None)
+            owner.seek(0)
+            assert owner.read() == expected
+
+
 class TestInterruptedRestore:
     def test_every_disk_a_death_leaves_recovers(self, backup_env: BackupEnv) -> None:
         restores = _Restores(a_vault_with_a_past(backup_env, Past.BLOBS_LOST))

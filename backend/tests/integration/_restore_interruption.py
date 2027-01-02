@@ -29,7 +29,7 @@ import os
 import shutil
 import sqlite3
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -180,7 +180,7 @@ class DurableSteps:
         return Path(os.path.abspath(path))
 
     @contextmanager
-    def watch(self) -> Iterator[DurableSteps]:
+    def watch(self) -> Generator[DurableSteps]:
         """Route every durable call of this thread through ``reach``."""
         with (
             self._files(),
@@ -191,7 +191,7 @@ class DurableSteps:
             yield self
 
     @contextmanager
-    def _files(self) -> Iterator[None]:
+    def _files(self) -> Generator[None]:
         real_open, real_write, real_mkdir = os.open, os.write, os.mkdir
         real_io_open = io.open
 
@@ -215,7 +215,8 @@ class DurableSteps:
                 self.reach("create", target)
             if set(mode) != {"w", "b"} or buffering == 0:
                 return real_io_open(file, mode, buffering, *args, **kwargs)
-            return _WatchedFile(self, target, io.FileIO(file, "wb"))
+            raw = real_io_open(file, mode, 0, *args, **kwargs)
+            return _WatchedFile(self, target, raw)
 
         def mkdir(path, mode=0o777, *, dir_fd=None):
             target = self._path(path, dir_fd)
