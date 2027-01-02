@@ -222,6 +222,12 @@ function vertexColors(
   return { colArr, features };
 }
 
+function usesMarlinPositioning(text: string): boolean {
+  const profile = /^[ \t]*;[ \t]*gcode_flavor[ \t]*=[ \t]*(\S+)[ \t]*$/im.exec(text);
+  if (profile) return /^marlin2?$/i.test(profile[1]);
+  return /^[ \t]*;[ \t]*flavor[ \t]*:[ \t]*marlin2?[ \t]*$/im.test(text);
+}
+
 /**
  * Unmarked G-code shades by height in one hue, lighter towards the top. The
  * caller passes the ramp because the parser runs in a worker, away from CSS.
@@ -232,9 +238,7 @@ export function parseGcode(
   segmentLimit = DEFAULT_SEGMENT_LIMIT,
   trackFilaments = false,
 ): ToolpathData {
-  const marlin = /^[ \t]*;[ \t]*(?:gcode_flavor[ \t]*=|flavor[ \t]*:)[ \t]*marlin2?[ \t]*$/im.test(
-    text,
-  );
+  const marlin = usesMarlinPositioning(text);
   let position: Point = [0, 0, 0];
   const offset: Point = [0, 0, 0];
   let ce = 0,

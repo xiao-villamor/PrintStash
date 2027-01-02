@@ -82,7 +82,7 @@ export function sizePlateTool(
   if (Math.abs(transform.size - size) > 0.001) transform.setSize(size);
 }
 
-function frameView(
+export function frameView(
   camera: T.OrthographicCamera,
   controls: OrbitControls,
   name: View,

@@ -6,7 +6,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { describe, expect, it } from "vitest";
 import { boxSoup } from "@/test-support/meshes";
 import { atPose, origin, type Piece } from "../placement";
-import { plateFraming, sizePlateTool } from "../plate";
+import { frameView, plateFraming, sizePlateTool } from "../plate";
+import { positionBox } from "../modifier-boxes";
 
 const source = { name: "Panel.stl", positions: boxSoup([-6, -5, 0], [6, 5, 8]), file: null };
 const part = (x: number, y: number, scale = 100) =>
@@ -35,32 +36,58 @@ function corners(piece: Piece) {
   return result;
 }
 
+function cubeWithModifier(raised: boolean) {
+  const block = { ...source, positions: boxSoup([-10, -10, 0], [10, 10, 20]) };
+  const value = { kind: "modifier", width: 4, depth: 4, height: 4, x: 0, y: 0, z: 18 } as const;
+  const piece = atPose(block, { ...origin, x: -80, modifiers: raised ? [value] : [] });
+  const group = new Group();
+  group.position.set(piece.pose.x, piece.pose.y, piece.height / 2);
+  const modifier = raised ? { group: new Group(), piece, box: { index: 0, value } } : null;
+  if (modifier) {
+    group.add(modifier.group);
+    positionBox(modifier);
+  }
+  return { piece, group, radius: Math.sqrt(300), modifier };
+}
+
 describe("Build plate tools", () => {
   it.each([
-    { mode: "rotate", target: "a model", z: 0 },
-    { mode: "translate", target: "a model", z: 0 },
-    { mode: "scale", target: "a model", z: 0 },
-    { mode: "translate", target: "a raised modifier", z: 8 },
-    { mode: "scale", target: "a raised modifier", z: 8 },
-  ] as const)("keeps the complete $mode control in view for $target", ({ mode, z }) => {
+    { mode: "rotate", target: "a model" },
+    { mode: "translate", target: "a model" },
+    { mode: "scale", target: "a model" },
+    { mode: "translate", target: "a raised modifier" },
+    { mode: "scale", target: "a raised modifier" },
+  ] as const)("keeps the complete $mode control in view for $target", ({ mode, target }) => {
     const { camera, controls } = stage();
     const tool = new TransformControls(camera);
     const helper = tool.getHelper();
-    const model = new Group();
-    model.position.copy(controls.target);
-    const selection = new Group();
-    selection.position.z = z;
-    model.add(selection);
+    const active = cubeWithModifier(target === "a raised modifier");
+    const selection = active.modifier?.group ?? active.group;
     const scene = new Scene();
-    scene.add(model, helper);
+    scene.add(active.group, helper);
     tool.attach(selection);
     tool.setMode(mode);
     try {
-      for (const elevation of [0, 300]) {
+      for (const [elevation, fit] of [
+        [0, false],
+        [300, false],
+        [0, true],
+        [300, true],
+      ] as const) {
+        controls.target.copy(active.group.position);
         camera.position.set(0, -400, elevation).add(controls.target);
         controls.update();
+        if (fit) frameView(camera, controls, "fit", active);
         camera.updateMatrixWorld();
-        sizePlateTool(tool, camera, 12);
+        const focus = fit ? selection : active.group;
+        expect(controls.target.distanceTo(focus.getWorldPosition(new Vector3()))).toBeLessThan(
+          1e-6,
+        );
+        for (const corner of corners(active.piece)) {
+          const { x, y } = corner.project(camera);
+          expect(Math.max(Math.abs(x), Math.abs(y))).toBeLessThan(fit ? 0.9 : 1);
+        }
+        sizePlateTool(tool, camera, active.radius);
         scene.updateMatrixWorld(true);
         let extent = 0;
         const point = new Vector3();

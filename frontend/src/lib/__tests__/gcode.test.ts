@@ -106,6 +106,10 @@ describe("Orca startup extrusion", () => {
     ["T7 recovery", "T7\nG1 E-.3\nG1 Z.6 E.3"],
     ["T7 reselected", "T7\nG1 E-.3\nT1\nG1 E.3\nT7\nG1 Z.6 E.3"],
     ["Marlin absolute", "; gcode_flavor = marlin\nG90\nG92 E5\nG1 E4.7\nG1 Z.6 E5"],
+    [
+      "explicit Marlin profile",
+      ";FLAVOR:Klipper\r\n; gcode_flavor = marlin2\r\nG90\nG92 E5\nG1 E4.7\nG1 Z.6 E5",
+    ],
     ["Marlin relative", ";FLAVOR:Marlin\nM82\nG91\nG92 E-.3\nG1 E-.6\nG1 Z.2 E.6"],
     ["absolute", "M82\nG92 E5\nG1 E4.7\nG1 Z.6 E5"],
     ["reset", "G1 E-.3\nG92 E0\nM82\nG1 Z.6 E.3"],
@@ -267,6 +271,14 @@ describe("Toolpath geometry", () => {
   it.each([
     ["surplus", "G1 Z.6 E.4"],
     ["Klipper absolute positioning", "; gcode_flavor = klipper\nG90\nG92 E5\nG1 E4.7\nG1 Z.6 E5"],
+    [
+      "Marlin header with Klipper profile",
+      ";FLAVOR:Marlin\n; gcode_flavor = klipper\nG90\nG92 E5\nG1 E4.7\nG1 Z.6 E5",
+    ],
+    [
+      "Klipper profile at the end",
+      ";FLAVOR:Marlin\nG90\nG92 E5\nG1 E4.7\nG1 Z.6 E5\n; gcode_flavor = klipper",
+    ],
     ["unknown dialect", "G90\nG92 E5\nG1 E4.7\nG1 Z.6 E5"],
     ["moving in XY", "G1 X12 Z.6 E.3"],
     ["new tool", "T1\nG1 Z.6 E.3"],
