@@ -397,6 +397,7 @@ class TestSliceJob:
             "slicing_timeout",
             "slicing_invalid_plate",
             "slicing_needs_support",
+            "slicing_layer_mismatch",
             "slicing_unsupported_color",
             "slicing_spool_changed",
         ],

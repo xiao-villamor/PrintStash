@@ -432,5 +432,6 @@
   "reviewAssignMaterial": "Use {filament} ({material}) for unassigned slots {slots}.",
   "partsChanged": "The parts on this plate changed.",
   "refreshFailed": "Couldn’t refresh engines and profiles. You can keep editing.",
-  "engineOfflineDraft": "{name} is offline. You can keep editing."
+  "engineOfflineDraft": "{name} is offline. You can keep editing.",
+  "travel_only_last_layer": "The last layer has no extrusion on the model. Check thin features in Preview or try a finer profile."
 }

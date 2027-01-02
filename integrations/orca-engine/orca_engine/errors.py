@@ -8,6 +8,7 @@ class Code(StrEnum):
     INVALID_PLATE = "invalid_plate"
     UNSUPPORTED_COLOR = "unsupported_color"
     NEEDS_SUPPORT = "needs_support"
+    LAYER_MISMATCH = "layer_mismatch"
     INCOMPATIBLE = "incompatible"
     FAILED = "failed"
     UNAVAILABLE = "unavailable"

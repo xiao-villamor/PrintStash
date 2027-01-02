@@ -206,6 +206,33 @@ def _materials(summary: dict, profile: Profile, palette: Palette) -> list[dict]:
     ]
 
 
+def _layer_heights(details: list, profile: Profile) -> tuple[tuple[float, ...], bool]:
+    heights: list[float] = []
+    final_travel = False
+    for index, layer in enumerate(details):
+        if not isinstance(layer, dict) or "z" not in layer:
+            raise ValueError("Invalid layer statistics")
+        height = _number(layer["z"])
+        duration = _number(layer.get("time"))
+        weight = _number(layer.get("weight"))
+        previous = heights[-1] if heights else 0.0
+        if (
+            height == 0
+            and previous > 0
+            and index == len(details) - 1
+            and weight == 0
+            and _number(layer.get("volume")) == 0
+            and layer.get("features") == {}
+            and 0 < _number(layer.get("travel_time")) <= duration
+        ):
+            height = previous + float(profile.process["layer_height"])
+            final_travel = True
+        if not previous < height <= profile.bed.height:
+            raise ValueError("Layer beyond printable height or out of sequence")
+        heights.append(height)
+    return tuple(heights), final_travel
+
+
 def _metrics(
     stats: dict, count: int, profile: Profile, *, palette: Palette = ()
 ) -> dict:
@@ -234,16 +261,7 @@ def _metrics(
         or len(details) != layers
     ):
         raise ValueError("Inconsistent layer statistics")
-    previous = 0.0
-    for layer in details:
-        if (
-            not isinstance(layer, dict)
-            or not previous < _number(layer.get("z")) <= profile.bed.height
-        ):
-            raise ValueError("Layer beyond printable height or out of sequence")
-        previous = layer["z"]
-        _number(layer.get("time"))
-        _number(layer.get("weight"))
+    heights, final_travel = _layer_heights(details, profile)
     materials = _materials(summary, profile, palette)
     objects = stats.get("objects")
     if not isinstance(objects, list) or len(objects) != count:
@@ -262,7 +280,8 @@ def _metrics(
         names.remove(entry["name"])
     return summary | {
         "filaments": materials,
-        "layer_z": tuple(layer["z"] for layer in details),
+        "layer_z": heights,
+        "travel_only_last_layer": final_travel,
     }
 
 
@@ -377,6 +396,11 @@ def validate_output(
         "filament_cost": summary["filament_cost"],
         "layers": summary["layer_count"],
         "sha256": checksum,
+        **(
+            {"warnings": ["travel_only_last_layer"]}
+            if summary["travel_only_last_layer"]
+            else {}
+        ),
         **(
             {"filament_grams": [f["weight"] for f in summary["filaments"]]}
             if palette

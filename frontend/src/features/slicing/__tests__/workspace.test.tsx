@@ -377,6 +377,23 @@ describe("SlicingWorkspace", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/source or configuration changed/);
     expect(view.requestsWithMethod("POST")).toHaveLength(1);
   });
+  it("suggests recovery after a layer count mismatch", async () => {
+    const status = aSlice({ stage: "failed", error: "slicing_layer_mismatch", result: null });
+    const view = open({}, status);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /The G-code reports conflicting layer counts.*finer profile/,
+    );
+    expect(screen.queryByRole("button", { name: "Save revision" })).not.toBeInTheDocument();
+    expect(view.requestsWithMethod("POST")).toHaveLength(0);
+  });
+  it("explains a travel-only final layer in preview", async () => {
+    const saved = aSlice({ revision_file_id: 123, stage: "saved" });
+    if (!saved.result) throw new Error("Missing saved toolpath");
+    saved.result.warnings = ["travel_only_last_layer"];
+    open({}, saved);
+    expect(await screen.findByText(/The last layer has no extrusion/)).toBeVisible();
+    expect(screen.queryByText("travel_only_last_layer")).not.toBeInTheDocument();
+  });
   it("explains why browser drafts require review", async () => {
     const draft = browserSlice();
     draft.plan.warnings = ["browser_generated"];

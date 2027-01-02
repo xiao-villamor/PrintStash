@@ -7,6 +7,7 @@ from typing import BinaryIO
 
 from . import GENERATOR
 from .changes import AREA_MM2, Action, ToolChanges
+from .errors import Code, Refusal
 from .palette import Palette
 from .profiles import Bed
 from .startup import Startup
@@ -100,6 +101,7 @@ class _Motion:
         self.relative_e = False
         self.extruder: float | None = None
         self.parked = False
+        self.traveled = False
 
     def _reset(self, move: dict[bytes, float]) -> None:
         if not move or move.keys() - {b"X", b"Y", b"Z", b"E"}:
@@ -150,6 +152,8 @@ class _Motion:
                 raise ValueError(
                     "Extrusion crosses an unknown or out-of-bounds position"
                 )
+        if not extruding and (arc or start != self.position):
+            self.traveled = True
         moving = extruding and (
             arc
             or start.get(b"X") != self.position.get(b"X")
@@ -254,9 +258,13 @@ def _check_footer(footer: list[bytes], summary: dict) -> None:
             [
                 (b"total filament used [g]", [summary["weight"]]),
                 (b"total filament cost", [summary["filament_cost"]]),
-                (b"total layers count", [summary["layer_count"]]),
             ]
         )
+        if footer[6] != f"; total layers count = {summary['layer_count']}".encode():
+            raise Refusal(
+                Code.LAYER_MISMATCH,
+                "The G-code reports conflicting layer counts. Review fine details or reorient the model.",
+            )
         for label, line in zip(
             (b"printing", b"first layer printing"), footer[7:], strict=True
         ):
@@ -276,6 +284,15 @@ def _check_footer(footer: list[bytes], summary: dict) -> None:
                 raise ValueError("G-code footer disagrees with statistics")
 
 
+def _layer_height(raw: bytes, expected: float, limit: float) -> float:
+    if not re.fullmatch(rb"[0-9]{1,3}(?:\.[0-9]{1,7})?", raw):
+        raise ValueError("Unexpected layer height")
+    z = float(raw)
+    if not 0 < z <= limit or abs(z - expected) > 0.000501:
+        raise ValueError("Layer height differs from statistics")
+    return z
+
+
 def digest(
     stream: BinaryIO,
     summary: dict,
@@ -288,6 +305,9 @@ def digest(
     motion = _Motion(bed, flavor, summary, palette)
     checksum = hashlib.sha256()
     layers = 0
+    height_markers = 0
+    final_travel = summary["travel_only_last_layer"]
+    height_prefix = b";Z:" if flavor == "klipper" else b"; Z_HEIGHT: "
     generated = announced = active = printed = finished = config = False
     footer = []
     role = b""
@@ -331,8 +351,20 @@ def digest(
             if motion.tools is not None:
                 motion.tools.check_layer()
             layers += 1
-        elif motion.tools is not None and line.startswith(b"; Z_HEIGHT: "):
-            motion.tools.record_height(layers, line.removeprefix(b"; Z_HEIGHT: "))
+            motion.traveled = False
+        elif (motion.tools is not None or final_travel) and line.startswith(
+            height_prefix
+        ):
+            if layers != height_markers + 1 or layers > summary["layer_count"]:
+                raise ValueError("Missing or repeated layer height")
+            z = _layer_height(
+                line.removeprefix(height_prefix),
+                summary["layer_z"][layers - 1],
+                bed.height,
+            )
+            height_markers += 1
+            if motion.tools is not None:
+                motion.tools.record_height(z)
         elif motion.tools is not None and line.startswith(b"; FEATURE: "):
             role = line.removeprefix(b"; FEATURE: ")
         elif line == b"; EXECUTABLE_BLOCK_END":
@@ -343,9 +375,13 @@ def digest(
             and motion.deposits(command, startup, layers)
             and layers > 0
         ):
+            if final_travel and layers == summary["layer_count"]:
+                raise ValueError("Unexpected deposition on a travel-only layer")
             if motion.tools is not None:
                 motion.tools.check_role(role)
             printed = True
+    if final_travel and (height_markers != layers or not motion.traveled):
+        raise ValueError("Missing height or movement on a travel-only layer")
     if not finished or config or not printed or layers != summary["layer_count"]:
         raise ValueError(
             "Incomplete G-code, missing extrusion or inconsistent layer count"

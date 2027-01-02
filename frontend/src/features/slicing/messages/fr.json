@@ -432,5 +432,6 @@
   "reviewAssignMaterial": "Affecter {filament} ({material}) aux emplacements libres ({slots}).",
   "partsChanged": "Les pièces de ce plateau ont changé.",
   "refreshFailed": "Impossible d’actualiser les moteurs et les profils. Vous pouvez continuer vos modifications.",
-  "engineOfflineDraft": "{name} est hors ligne. Vous pouvez continuer vos modifications."
+  "engineOfflineDraft": "{name} est hors ligne. Vous pouvez continuer vos modifications.",
+  "travel_only_last_layer": "La dernière couche ne dépose aucune matière sur le modèle. Vérifiez les détails fins dans l’aperçu ou essayez un profil plus fin."
 }

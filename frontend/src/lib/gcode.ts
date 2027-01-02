@@ -553,15 +553,18 @@ class LayerMarkers {
 
   includeStartup(ranges: LayerRange[], vertices: number) {
     const last = ranges.at(-1);
-    if (
-      this.count !== this.declared ||
-      this.count >= ranges.length ||
-      !last ||
-      !this.matches(vertices, last.vertexStart, last.z)
-    )
-      return;
-    ranges.copyWithin(0, ranges.length - this.count);
-    ranges.length = this.count;
+    if (!last || this.count !== this.declared || this.phase !== "model") return;
+    const finalTravel =
+      this.count > 1 &&
+      vertices === this.markerVertex &&
+      this.markerHeight !== null &&
+      Number.isFinite(this.markerHeight) &&
+      this.markerHeight > last.z;
+    if (!finalTravel && !this.matches(vertices, last.vertexStart, last.z)) return;
+    const printed = finalTravel ? this.count - 1 : this.count;
+    if (printed >= ranges.length) return;
+    ranges.copyWithin(0, ranges.length - printed);
+    ranges.length = printed;
     ranges[0].vertexCount += ranges[0].vertexStart;
     ranges[0].vertexStart = 0;
   }

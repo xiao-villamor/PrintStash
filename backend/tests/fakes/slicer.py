@@ -18,6 +18,8 @@ def result(catalog: dict, request: dict, fault: str | None) -> None:
     if fault == "hang":
         Path("start").write_text(str(os.getpid()))
         time.sleep(600)
+    if fault == "layer_mismatch":
+        refused("layer_mismatch")
     if fault == "failed":
         refused("failed")
     settings = request["settings"]
@@ -90,6 +92,12 @@ def result(catalog: dict, request: dict, fault: str | None) -> None:
             if len(palette) > 1
             else [weight],
         )
+    if fault == "terminal_travel":
+        receipt["warnings"] = ["travel_only_last_layer"]
+    if fault == "private_warning":
+        receipt["warnings"] = ["private runner diagnostic"]
+    if fault == "no_printed_layer":
+        receipt.update(warnings=["travel_only_last_layer"], layers=1)
     if fault in receipt:
         receipt[fault] = None if fault == "grams" else "0" * 64
     print(json.dumps(receipt))

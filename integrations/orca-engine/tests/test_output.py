@@ -5,7 +5,6 @@ import json
 import os
 
 import pytest
-
 from orca_engine.errors import Code, Refusal
 from orca_engine.gcode import _check_footer
 from orca_engine.output import _metrics, engine_failure, validate_output
@@ -64,6 +63,32 @@ STATISTICS = {
     "layers": [{"z": 0.2, "time": 15, "weight": 1.234}],
     "objects": [{"name": "object-0.stl", "instance": 0, "weight": 1.234}],
 }
+
+
+def _use_klipper(output, bundle):
+    machine = bundle / "machine.json"
+    machine.write_text(
+        json.dumps(json.loads(machine.read_bytes()) | {"gcode_flavor": "klipper"})
+    )
+    effective = output / "effective.json"
+    effective.write_text(
+        json.dumps(json.loads(effective.read_bytes()) | {"gcode_flavor": "klipper"})
+    )
+
+
+def _klipper_gcode():
+    return (
+        GCODE.replace(b"; CHANGE_LAYER", b";LAYER_CHANGE").replace(
+            b"; filament used [mm]",
+            b"; CONFIG_BLOCK_START\n; sample = 1\n; CONFIG_BLOCK_END\n; filament used [mm]",
+        )
+        + b"""; total filament used [g] = 1.23
+; total filament cost = 0.03
+; total layers count = 1
+; estimated printing time (normal mode) = 1m 0s
+; estimated first layer printing time (normal mode) = 20s
+"""
+    )
 
 
 @pytest.fixture
@@ -191,29 +216,25 @@ class TestValidateOutput:
         assert verify()["filament_cost"] == 0
 
     def test_accepts_klipper_footer(self, output, verify, bundle):
-        machine = bundle / "machine.json"
-        machine.write_text(
-            json.dumps(json.loads(machine.read_bytes()) | {"gcode_flavor": "klipper"})
-        )
-        effective = output / "effective.json"
-        effective.write_text(
-            json.dumps(json.loads(effective.read_bytes()) | {"gcode_flavor": "klipper"})
-        )
-        data = (
-            GCODE.replace(b"; CHANGE_LAYER", b";LAYER_CHANGE").replace(
-                b"; filament used [mm]",
-                b"; CONFIG_BLOCK_START\n; sample = 1\n; CONFIG_BLOCK_END\n; filament used [mm]",
-            )
-            + b"""; total filament used [g] = 1.23
-; total filament cost = 0.03
-; total layers count = 1
-; estimated printing time (normal mode) = 1m 0s
-; estimated first layer printing time (normal mode) = 20s
-"""
-        )
+        _use_klipper(output, bundle)
+        data = _klipper_gcode()
         (output / "plate_1.gcode").write_bytes(data)
 
         assert verify()["sha256"] == hashlib.sha256(data).hexdigest()
+
+    @pytest.mark.parametrize("count", [b"6", b"1.001"])
+    def test_explains_a_layer_count_conflict(
+        self, output, verify, tmp_path, count, bundle
+    ):
+        _use_klipper(output, bundle)
+        data = _klipper_gcode().replace(b"layers count = 1", b"layers count = " + count)
+        (output / "plate_1.gcode").write_bytes(data)
+
+        with pytest.raises(Refusal) as failure:
+            verify()
+
+        assert failure.value.code == Code.LAYER_MISMATCH
+        assert not (tmp_path / "result.gcode").exists()
 
     def test_accounts_for_machine_offset(self, output, verify, bundle):
         machine = bundle / "machine.json"
@@ -942,6 +963,107 @@ class TestValidateOutput:
 
         with pytest.raises(Refusal):
             verify()
+
+
+_EMPTY_LAST = {
+    "z": 0.0,
+    "time": 15.697,
+    "travel_time": 15.615,
+    "volume": 0.0,
+    "weight": 0.0,
+    "features": {},
+}
+_TERMINAL_MARKER = b"; CHANGE_LAYER\n; Z_HEIGHT: 0.4\n"
+
+
+def tapered_tip(
+    output,
+    *,
+    first=0.2,
+    last=None,
+    marker=_TERMINAL_MARKER,
+    extra=b"",
+    travel=b"G0 Z0.8\n",
+):
+    body = (
+        GCODE.replace(b"number: 1", b"number: 2")
+        .replace(b"; CHANGE_LAYER\n", b"; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n")
+        .replace(
+            b"; EXECUTABLE_BLOCK_END",
+            marker + extra + b"G1 E-.3\n" + travel + b"; EXECUTABLE_BLOCK_END",
+        )
+    )
+    layers = [STATISTICS["layers"][0] | {"z": first}, _EMPTY_LAST | (last or {})]
+    stats = STATISTICS | {"layers": layers, "summary": SUMMARY | {"layer_count": 2}}
+    (output / "plate_1.gcode").write_bytes(body)
+    (output / "plate_1.statistics.json").write_text(json.dumps(stats))
+    return body
+
+
+class TestTerminalTravel:
+    @pytest.mark.parametrize("flavor", ["marlin", "klipper"])
+    def test_preserves_verified_travel_at_a_tapered_tip(
+        self, output, verify, tmp_path, bundle, flavor
+    ):
+        body = tapered_tip(output)
+        if flavor == "klipper":
+            _use_klipper(output, bundle)
+            body = body.replace(b"; CHANGE_LAYER", b";LAYER_CHANGE").replace(
+                b"; Z_HEIGHT: ", b";Z:"
+            )
+            (output / "plate_1.gcode").write_bytes(body)
+
+        result = verify()
+
+        assert result["warnings"] == ["travel_only_last_layer"]
+        assert result["layers"] == 2
+        assert result["sha256"] == hashlib.sha256(body).hexdigest()
+        assert (tmp_path / "result.gcode").read_bytes() == body
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"first": 0},
+            {"first": 140},
+            {"last": {"z": False}},
+            {"last": {"weight": 0.0001}},
+            {"last": {"volume": 0.01}},
+            {"last": {"travel_time": 16}},
+            {"last": {"features": {"Outer wall": {}}}},
+            {"marker": b"; CHANGE_LAYER\n"},
+            {"marker": _TERMINAL_MARKER + b"; Z_HEIGHT: 0.4\n"},
+            {"marker": b"; CHANGE_LAYER\n; Z_HEIGHT: 0.45\n"},
+            {"marker": b"; CHANGE_LAYER\n; Z_HEIGHT: 0.2\n"},
+            {"marker": b"; CHANGE_LAYER\n; Z_HEIGHT: 0.4mm\n"},
+            {"extra": b"G1 X13 E.0001\n"},
+            {"travel": b""},
+        ],
+        ids=[
+            "zero-first",
+            "above-bed",
+            "boolean",
+            "weight",
+            "volume",
+            "time",
+            "feature",
+            "missing",
+            "duplicate",
+            "mismatch",
+            "reversed",
+            "units",
+            "tiny-deposit",
+            "no-movement",
+        ],
+    )
+    def test_rejects_an_unverified_empty_layer(self, output, verify, tmp_path, options):
+        tapered_tip(output, **options)
+
+        with pytest.raises(Refusal) as failure:
+            verify()
+
+        assert failure.value.code == Code.FAILED
+        assert not (tmp_path / "result.gcode").exists()
+        assert not (tmp_path / "settings.json").exists()
 
 
 class TestEngineFailure:

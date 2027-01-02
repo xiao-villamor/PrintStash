@@ -225,11 +225,34 @@ class TestSlicePlate:
 
         assert not (config.parent / "validate.json").exists()
 
+    def test_identifies_conflicting_layer_counts(self, runner, plate):
+        runner("layer_mismatch")
+
+        with pytest.raises(OperationError, match="slicing_layer_mismatch"):
+            provider.slice_plate(
+                *plate, cancelled=lambda: False, progress=lambda _: None
+            )
+
+        assert not (plate[-1] / "plate.gcode").exists()
+
     def test_identifies_unsupported_stl_color(self, runner, plate):
         runner("unsupported_color")
 
         with pytest.raises(OperationError, match="slicing_unsupported_color"):
             provider.validate_plate(*plate)
+
+    @pytest.mark.usefixtures("publication_method")
+    def test_preserves_the_terminal_travel_warning(self, runner, plate):
+        runner("terminal_travel")
+        plan, *inputs = plate
+        approved = plan.model_copy(update={"warnings": ("import_settings",)})
+
+        outcome = provider.slice_plate(
+            approved, *inputs, cancelled=lambda: False, progress=lambda _: None
+        )
+
+        assert outcome.result.warnings == ("import_settings", "travel_only_last_layer")
+        assert approved.warnings == ("import_settings",)
 
     @pytest.mark.usefixtures("publication_method")
     def test_returns_matching_output(self, runner, plate, monkeypatch):
@@ -283,6 +306,8 @@ class TestSlicePlate:
             "sha256",
             "version",
             "grams",
+            "private_warning",
+            "no_printed_layer",
         ],
     )
     def test_refuses_unreliable_output(self, runner, plate, fault):

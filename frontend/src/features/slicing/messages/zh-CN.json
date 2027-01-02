@@ -432,5 +432,6 @@
   "reviewAssignMaterial": "将未分配的料槽（{slots}）设为 {filament}（{material}）。",
   "partsChanged": "该盘上的零件已更改。",
   "refreshFailed": "无法刷新引擎和配置。你仍可继续编辑。",
-  "engineOfflineDraft": "{name} 已离线。你仍可继续编辑。"
+  "engineOfflineDraft": "{name} 已离线。你仍可继续编辑。",
+  "travel_only_last_layer": "最后一层未在模型上挤出材料。请在预览中检查细节，或尝试更精细的工艺预设。"
 }

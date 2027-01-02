@@ -432,5 +432,6 @@
   "reviewAssignMaterial": "{filament} ({material}) den freien Plätzen {slots} zuweisen.",
   "partsChanged": "Die Teile auf dieser Platte haben sich geändert.",
   "refreshFailed": "Motoren und Profile konnten nicht aktualisiert werden. Du kannst weiter bearbeiten.",
-  "engineOfflineDraft": "{name} ist offline. Du kannst weiter bearbeiten."
+  "engineOfflineDraft": "{name} ist offline. Du kannst weiter bearbeiten.",
+  "travel_only_last_layer": "In der letzten Schicht wird kein Material auf das Modell aufgetragen. Prüfe feine Details in der Vorschau oder verwende ein feineres Profil."
 }

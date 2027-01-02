@@ -432,5 +432,6 @@
   "reviewAssignMaterial": "Usar {filament} ({material}) en las ranuras sin asignar ({slots}).",
   "partsChanged": "Han cambiado las piezas de esta placa.",
   "refreshFailed": "No se pudieron actualizar los motores y perfiles. Puedes seguir editando.",
-  "engineOfflineDraft": "{name} está sin conexión. Puedes seguir editando."
+  "engineOfflineDraft": "{name} está sin conexión. Puedes seguir editando.",
+  "travel_only_last_layer": "La última capa no deposita material en el modelo. Revisa los detalles finos en Vista previa o prueba un perfil más fino."
 }

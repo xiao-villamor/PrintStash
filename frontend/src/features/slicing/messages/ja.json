@@ -432,5 +432,6 @@
   "reviewAssignMaterial": "未割り当てのスロット（{slots}）に {filament}（{material}）を使用する。",
   "partsChanged": "このプレート上のパーツが変更されました。",
   "refreshFailed": "エンジンとプロファイルを更新できませんでした。編集は続けられます。",
-  "engineOfflineDraft": "{name} はオフラインです。編集は続けられます。"
+  "engineOfflineDraft": "{name} はオフラインです。編集は続けられます。",
+  "travel_only_last_layer": "最終レイヤーではモデルに材料が押し出されません。プレビューで細部を確認するか、より細かいプロファイルを試してください。"
 }

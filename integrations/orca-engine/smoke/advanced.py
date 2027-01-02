@@ -10,7 +10,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
 from orca_engine import gcode, sandbox
 from orca_engine.files import MIB, regular
 from orca_engine.inputs import prepare_inputs
@@ -39,6 +38,10 @@ def prism(overhang=False):
     for i in range(n):
         j = (i + 1) % n
         triangles.extend([(i, i + n, j + n), (i, j + n, j)])
+    return _stl(points, triangles)
+
+
+def _stl(points, triangles):
     return struct.pack("<80sI", b"PrintStash Synthetic", len(triangles)) + b"".join(
         struct.pack("<12fH", 0, 0, 0, *points[i], *points[j], *points[k], 0)
         for i, j, k in triangles
@@ -60,9 +63,9 @@ def machine():
 
 @pytest.fixture(scope="module")
 def render(machine, tmp_path_factory):
-    def run(*edits, overhang=False, count=0, expert=None):
+    def run(*edits, overhang=False, count=0, expert=None, mesh=None, process=None):
         work = tmp_path_factory.mktemp("plate")
-        model = prism(overhang)
+        model = prism(overhang) if mesh is None else mesh
         (work / "model.stl").write_bytes(model)
         slots = [
             {
@@ -73,6 +76,8 @@ def render(machine, tmp_path_factory):
             for color in COLORS[:count]
         ]
         settings = {"brim_type": "no_brim", "skirt_loops": 0}
+        if process:
+            settings.update(process)
         if expert:
             settings["expert"] = expert
         if overhang:
@@ -111,6 +116,32 @@ def cantilever(render):
 
 
 class TestAdvancedNative:
+    @pytest.mark.parametrize("count", [0, 2], ids=["single", "two-slots"])
+    def test_reports_terminal_travel_at_a_sharp_tip(self, render, count):
+        tip = _stl(
+            [(0, 0, 0), (10, 0, 0), (1, 20, 0), (2, 3, 30)],
+            [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)],
+        )
+        pieces = (
+            [{"x": -15, "filament": 1}, {"x": 15, "filament": 2}] if count else [{}]
+        )
+
+        result, data, _ = render(
+            *pieces,
+            count=count,
+            mesh=tip,
+            process={"layer_height": 0.2, "wall_loops": 4, "wall_generator": "classic"},
+        )
+
+        assert result["warnings"] == ["travel_only_last_layer"]
+        assert data.count(b"; CHANGE_LAYER\n") == result["layers"]
+        if count:
+            assert len(result["filament_grams"]) == count
+            assert sum(result["filament_grams"]) == pytest.approx(
+                result["grams"], abs=0.00025
+            )
+            assert b"M620 S1A" in data.rsplit(b"; CHANGE_LAYER\n", 1)[1]
+
     def test_applies_object_settings(self, render, standard):
         walls, _, _ = render({"overrides": {"wall_loops": 5}})
         slow, _, _ = render(

@@ -100,6 +100,42 @@ describe("Orca startup extrusion", () => {
     },
   );
 
+  it("groups startup moves when the last marker has only travel", () => {
+    const source = [
+      ORCA.replace("number: 2", "number: 3"),
+      "; CHANGE_LAYER",
+      "; Z_HEIGHT: 0.6",
+      "G1 E-.3",
+      "G0 Z1.2",
+      "; FEATURE: Custom",
+    ].join("\n");
+    const result = parseGcode(source, TEST_HEIGHT_RAMP);
+    const printed = parseGcode(ORCA, TEST_HEIGHT_RAMP);
+
+    expect(result.declaredLayers).toBe(3);
+    expect(result.totalLayers).toBe(2);
+    expect(result.layerRanges).toEqual(printed.layerRanges);
+    expect(result.cumulativeVertices).toEqual(printed.cumulativeVertices);
+    expect(result.extrudePositions).toEqual(printed.extrudePositions);
+  });
+
+  it.each([
+    ["missing", ""],
+    ["invalid", "; Z_HEIGHT: ?"],
+    ["lower", "; Z_HEIGHT: 0.3"],
+    ["same", "; Z_HEIGHT: 0.4"],
+    ["duplicate", "; Z_HEIGHT: 0.6\n; Z_HEIGHT: 0.6"],
+  ])("keeps physical ranges for an ambiguous empty last marker (%s)", (_, height) => {
+    const source = [ORCA.replace("number: 2", "number: 3"), "; CHANGE_LAYER", height, "G0 Z1"].join(
+      "\n",
+    );
+
+    const result = parseGcode(source, TEST_HEIGHT_RAMP);
+
+    expect(result.layerRanges.map((range) => range.z)).toEqual([0.2, 0.3, 0.2, 0.4]);
+    expect(result.cumulativeVertices.at(-1)).toBe(result.extrudePositions.length / 3);
+  });
+
   it("preserves an ironing pass above a declared layer", () => {
     const source = `${ORCA}\n; FEATURE: Ironing\nG1 X6 Z.42 E1`;
     const result = parseGcode(source, TEST_HEIGHT_RAMP);

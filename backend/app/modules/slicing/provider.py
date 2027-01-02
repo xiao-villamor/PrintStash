@@ -70,6 +70,7 @@ class _Problem(StrEnum):
     UNSUPPORTED_COLOR = "unsupported_color"
     INVALID_PLATE = "invalid_plate"
     NEEDS_SUPPORT = "needs_support"
+    LAYER_MISMATCH = "layer_mismatch"
     INCOMPATIBLE = "incompatible"
     FAILED = "failed"
     UNAVAILABLE = "unavailable"
@@ -80,6 +81,7 @@ _FAILURES = {
     _Problem.INVALID_SOURCE: ("slicing_invalid_source", ErrorKind.UNPROCESSABLE),
     _Problem.UNSUPPORTED_COLOR: ("slicing_unsupported_color", ErrorKind.UNPROCESSABLE),
     _Problem.INVALID_PLATE: ("slicing_invalid_plate", ErrorKind.UNPROCESSABLE),
+    _Problem.LAYER_MISMATCH: ("slicing_layer_mismatch", ErrorKind.UNPROCESSABLE),
     _Problem.NEEDS_SUPPORT: ("slicing_needs_support", ErrorKind.UNPROCESSABLE),
     _Problem.INCOMPATIBLE: ("slicing_incompatible", ErrorKind.UNPROCESSABLE),
     _Problem.FAILED: ("slicing_failed", ErrorKind.UPSTREAM),
@@ -125,6 +127,9 @@ class Catalog(_CatalogReply):
 
 
 class Receipt(SliceValue):
+    warnings: tuple[Literal["travel_only_last_layer"], ...] = Field(
+        default=(), max_length=1
+    )
     filament_grams: FilamentWeights = ()
     engine: Name
     version: Name
@@ -138,7 +143,8 @@ class Receipt(SliceValue):
 
     def result(self, plan: SlicePlan) -> SliceResult:
         if (
-            len(self.filament_grams) != len(plan.configuration.filaments)
+            (self.warnings and self.layers < 2)
+            or len(self.filament_grams) != len(plan.configuration.filaments)
             or (
                 self.filament_grams
                 and abs(sum(self.filament_grams) - self.grams) > 0.00025
@@ -172,7 +178,7 @@ class Receipt(SliceValue):
                     )
                 ),
             ),
-            warnings=plan.warnings,
+            warnings=(*plan.warnings, *self.warnings),
         )
 
 

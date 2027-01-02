@@ -101,7 +101,7 @@ class ToolChanges:
             raise ValueError("No approved filament change sequence")
         self.material = palette[0].profile.filament["filament_type"][0]
         self.height = palette[0].profile.bed.height
-        self.layers = summary["layer_z"]
+        self.total_layers = summary["layer_count"]
         self.process = palette[0].profile.process
         self.park_z: float | None = None
         self.expected = summary["filament_changes"]
@@ -147,7 +147,7 @@ class ToolChanges:
             self.active is None
             or self.initial is not None
             or target == self.active
-            or not 1 <= layer <= len(self.layers)
+            or not 1 <= layer <= self.total_layers
             or self.changed >= self.expected
         ):
             raise ValueError("Unexpected filament change")
@@ -196,7 +196,11 @@ class ToolChanges:
             ):
                 self.initial = None
                 return Action.CONSUMED
-        if command == b"M620 S255" and layer == len(self.layers) and not self.unloading:
+        if (
+            command == b"M620 S255"
+            and layer == self.total_layers
+            and not self.unloading
+        ):
             self.unloading = True
             return Action.CONSUMED
         if command == b"T255" and self.unloading and not self.unloaded:
@@ -213,16 +217,7 @@ class ToolChanges:
             raise ValueError("Unverified tool selection")
         return Action.ORDINARY
 
-    def record_height(self, layer: int, raw: bytes) -> None:
-        if (
-            not 1 <= layer <= len(self.layers)
-            or self.park_z is not None
-            or not re.fullmatch(rb"[0-9]{1,3}(?:\.[0-9]{1,7})?", raw)
-        ):
-            raise ValueError("Unexpected layer height")
-        z = float(raw)
-        if not 0 < z <= self.height or abs(z - self.layers[layer - 1]) > 0.000501:
-            raise ValueError("Layer height differs from statistics")
+    def record_height(self, z: float) -> None:
         self.park_z = float(f"{z + 3:.6g}")
 
     def check_role(self, role: bytes) -> None:

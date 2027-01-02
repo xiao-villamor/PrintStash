@@ -53,6 +53,7 @@ _ERRORS = {
     "slicing_project_review",
     "slicing_invalid_plate",
     "slicing_invalid_source",
+    "slicing_layer_mismatch",
     "slicing_needs_support",
     "slicing_profile_changed",
     "slicing_policy_invalid",
