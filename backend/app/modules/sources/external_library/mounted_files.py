@@ -17,13 +17,14 @@ from app.db.models import (
     ExternalLibraryCollectionMode,
     File,
 )
-from app.db.scopes import live
+from app.db.transactions import begin_write
 from app.modules.ingestion.ingestion import (
     ArtifactCommand,
     ExternalIndexed,
     SourceDesign,
     persist_artifact,
 )
+from app.modules.library.source_tombstones import reserve_trashed_trial_move
 from app.modules.storage.hashing import sha256_file
 
 from ..linked_files import follow_moved_models, move_linked_file
@@ -139,16 +140,23 @@ def find_moves(
 
 
 def _moving_file(
-    session: Session, library: ExternalLibrary, record: IndexedFile
+    session: Session,
+    library: ExternalLibrary,
+    record: IndexedFile,
+    tree: PinnedTree,
+    entry: PinnedFile,
 ) -> File | None:
     if not record.manual_promotion_only:
         return session.get(File, record.id)
-    return session.exec(
+    begin_write(session, immediate=True)
+    row = session.exec(
         select(File)
         .where(
             File.id == record.id,
+            File.model_id == record.model_id,
             File.external_library_id == library.id,
-            live(File),
+            File.path == record.path,
+            col(File.is_external).is_(True),
             col(File.manual_promotion_only).is_(True),
             File.ingestion_key == record.ingestion_key,
             File.source_key == record.source_key,
@@ -157,6 +165,20 @@ def _moving_file(
         .with_for_update()
         .execution_options(populate_existing=True)
     ).one_or_none()
+    if row is not None and row.deleted_at is None:
+        return row
+    if row is not None and _still_present(tree, entry):
+        reserve_trashed_trial_move(session, row, entry.key, entry.path)
+    session.commit()
+    return None
+
+
+def _still_present(tree: PinnedTree, entry: PinnedFile) -> bool:
+    try:
+        with open_pinned_file(tree, entry):
+            return True
+    except OSError, ExternalRootBindingError:
+        return False
 
 
 def apply_moves(
@@ -176,7 +198,7 @@ def apply_moves(
     for path, record in moves.files.items():
         entry = tree.files[path]
         del indexed[record.path]
-        row = _moving_file(session, library, record)
+        row = _moving_file(session, library, record, tree, entry)
         if row is None:
             continue
         move_linked_file(

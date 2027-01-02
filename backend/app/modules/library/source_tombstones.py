@@ -10,7 +10,7 @@ from itertools import batched
 from pathlib import Path
 from typing import Iterable
 
-from sqlalchemy import and_, tuple_
+from sqlalchemy import and_, or_, tuple_
 from sqlmodel import Session, col, select
 
 from app.core.time import utcnow
@@ -84,6 +84,36 @@ def former_trial_reason(ingestion_key: str | None) -> str | None:
     if not match:
         return None
     return "moved:" + urlsafe_b64encode(bytes.fromhex(match[1])).decode("ascii")
+
+
+def reserve_trashed_trial_move(
+    session: Session, file: File, source_key: str, path: str
+) -> None:
+    """Keep the observed name private until its trial is explicitly restored."""
+    library_id = file.external_library_id
+    former = former_trial_reason(file.ingestion_key)
+    if library_id is None or former is None:
+        return
+    row = _lock_key(session, library_id, source_key)
+    if row is not None and row.cleared_at is None:
+        return
+    occupied = session.exec(
+        select(File.id)
+        .where(
+            File.external_library_id == library_id,
+            live(File),
+            or_(col(File.source_key) == source_key, col(File.path) == path),
+        )
+        .limit(1)
+    ).first()
+    if occupied is not None:
+        return
+    if row is None:
+        row = ExternalLibraryTombstone(library_id=library_id, source_key=source_key)
+    row.reason = former
+    row.sha256 = file.sha256
+    row.cleared_at = None
+    session.add(row)
 
 
 def reserve_moved_revision(session: Session, file: File, source_key: str) -> None:

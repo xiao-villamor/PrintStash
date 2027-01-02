@@ -152,11 +152,12 @@ Recreate the affected containers with those settings. To disable slicing, unset 
 
 Open a small single-material STL in PrintStash, confirm its dimensions in millimetres, choose an approved profile and compare Prepare with Preview. Review the real toolpath, settings and estimates. Slicing never connects to a printer or authorizes printing.
 
-Developers with a prepared backend test environment can run the optional native contracts from `integrations/orca-engine/`. Point `TMPDIR` at a private scratch directory on disk. The native test checks the repository's 3DBenchy against each configured bundle. The container test also needs a locally available PrintStash image, a non-root host user, Docker with ordinary UID mapping, and a short scratch path for Unix socket names. It creates a temporary network-disabled client and an unprivileged host process, without installing units.
+Developers with a prepared backend test environment can run the optional native contracts from `integrations/orca-engine/`. Point `TMPDIR` at a private scratch directory on disk. The native test checks the repository's 3DBenchy against each configured bundle. Run the advanced tests with an approved multicolor X1 Carbon profile. The container test also needs a locally available PrintStash image, a non-root host user, Docker with ordinary UID mapping, and a short scratch path for Unix socket names. It creates a temporary network-disabled client and an unprivileged host process, without installing units.
 
 ```sh
 export PRINTSTASH_ORCA_TEST_CONFIG=/etc/printstash-orca/config.json
-../../backend/.venv/bin/python -m pytest -q smoke/native.py smoke/advanced.py
+../../backend/.venv/bin/python -m pytest -q smoke/native.py
+../../backend/.venv/bin/python -m pytest -q smoke/advanced.py
 export PRINTSTASH_ORCA_TEST_IMAGE=your-local-printstash-image
 ../../backend/.venv/bin/python -m pytest -q smoke/bridge.py
 ```

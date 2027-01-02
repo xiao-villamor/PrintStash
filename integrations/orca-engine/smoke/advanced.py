@@ -50,7 +50,7 @@ def machine():
     catalog = json.loads(subprocess.check_output([*COMMAND, "catalog"], timeout=15))
     row = next((p for p in catalog["profiles"] if p.get("multicolor")), None)
     if row is None:
-        pytest.skip("This operator installation has no supported multi-color machine")
+        pytest.fail("The advanced smoke tests require an approved multicolor profile")
     return {
         "binary_sha256": catalog["binary_sha256"],
         "profile_id": row["id"],

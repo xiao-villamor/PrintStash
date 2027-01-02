@@ -4,12 +4,14 @@ import errno
 import hashlib
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import event, update
-from sqlmodel import col, select
+from sqlalchemy.exc import OperationalError
+from sqlmodel import col, create_engine, select
 
 from app.core.config import _overlay
 from app.core.errors import OperationError
@@ -24,13 +26,14 @@ from app.db.models import (
     SliceStage,
     User,
 )
+from app.db.session import SQLiteSessionFactory
 from app.modules.administration import runtime_config
 from app.modules.ingestion import ingestion, staging_cleanup
 from app.modules.library import revisions as library_revisions
 from app.modules.library import trash
 from app.modules.slicing import revisions, service
 from app.modules.sources import external_library, linked_files
-from app.modules.sources.external_library import mounted_scan
+from app.modules.sources.external_library import mounted_files, mounted_scan
 from app.modules.sources.root_binding import ExternalRootBindingError
 from app.modules.storage.storage_backend import local as storage_local
 from app.modules.storage.storage_backend.local import LocalStorageBackend
@@ -119,6 +122,24 @@ def _rescan(library_id):
     assert not summary["aborted"]
     assert not summary["errors"]
     assert summary["added"] == 0
+
+
+def _interrupt_move(monkeypatch, library_id, interrupt):
+    compare = mounted_scan.compare_with_catalog
+
+    def compare_then_interrupt(*args, **kwargs):
+        changes = compare(*args, **kwargs)
+        assert len(changes.moves.files) == 1
+        interrupt()
+        return changes
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mounted_scan, "compare_with_catalog", compare_then_interrupt)
+        summary = external_library.scan_library(library_id)
+
+    assert not summary["aborted"]
+    assert not summary["errors"]
+    assert summary["moved"] == summary["added"] == 0
 
 
 def _rescan_after_failure(session, library, actor, preview):
@@ -748,6 +769,49 @@ class TestSave:
         _rescan(library.id)
         assert reserved.read_bytes() == data
 
+    @pytest.mark.parametrize("cleared", [False, True])
+    def test_removal_during_a_move_cannot_publish_the_trial(
+        self, db_session, mounted_preview, monkeypatch, cleared
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        original = Path(trial.path)
+        moved = original.rename(root / "new.gcode")
+        if cleared:
+            db_session.add(
+                ExternalLibraryTombstone(
+                    library_id=library.id,
+                    source_key=moved.name,
+                    reason="model_trashed",
+                    cleared_at=utcnow(),
+                )
+            )
+            db_session.commit()
+
+        def remove():
+            library_revisions.remove_revision(
+                db_session, actor, saved.model_id, trial.id
+            )
+
+        _interrupt_move(monkeypatch, library.id, remove)
+        summary = external_library.scan_library(library.id)
+
+        assert not [
+            row.id for row in _external_toolpaths(db_session) if row.is_recommended
+        ]
+        assert summary["added"] == summary["moved"] == 0
+        assert not summary["errors"] and not summary["aborted"]
+        row = _assert_only_removed_experiment(db_session, saved)
+        assert Path(row.path) == original
+        assert _guard(db_session, row).reason == "revision_trashed"
+        trash.restore_resource(db_session, row)
+        assert external_library.scan_library(library.id)["moved"] == 1
+        db_session.refresh(row)
+        assert Path(row.path) == moved
+        assert row.deleted_at is None and not row.is_recommended
+        assert _guard(db_session, row).reason == "manual_revision"
+
     def test_removal_during_a_return_keeps_the_last_known_location(
         self, db_session, mounted_preview, monkeypatch
     ):
@@ -759,25 +823,194 @@ class TestSave:
         assert external_library.scan_library(library.id)["moved"] == 1
         db_session.refresh(trial)
         last.rename(reserved)
-        compare = mounted_scan.compare_with_catalog
 
-        def compare_then_remove(*args, **kwargs):
-            changes = compare(*args, **kwargs)
+        def remove():
             library_revisions.remove_revision(
                 db_session, actor, saved.model_id, trial.id
             )
-            return changes
 
-        with monkeypatch.context() as patch:
-            patch.setattr(mounted_scan, "compare_with_catalog", compare_then_remove)
-            summary = external_library.scan_library(library.id)
-
-        assert not summary["errors"]
-        assert summary["moved"] == summary["added"] == 0
+        _interrupt_move(monkeypatch, library.id, remove)
         row = _assert_only_removed_experiment(db_session, saved)
         assert Path(row.path) == last
         assert _guard(db_session, row).reason == "revision_trashed"
         _rescan(library.id)
+
+    @pytest.mark.parametrize(
+        "reason", ["pending_writeback", "revision_trashed", "manual_revision"]
+    )
+    def test_a_concurrent_reservation_survives_an_interrupted_move(
+        self, db_session, mounted_preview, monkeypatch, reason
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        moved = Path(trial.path).rename(root / "reserved.gcode")
+        other = ExternalLibraryTombstone(
+            library_id=library.id, source_key=moved.name, reason=reason, sha256="d" * 64
+        )
+
+        def claim_then_remove():
+            db_session.add(other)
+            db_session.commit()
+            library_revisions.remove_revision(
+                db_session, actor, saved.model_id, trial.id
+            )
+
+        _interrupt_move(monkeypatch, library.id, claim_then_remove)
+        _rescan(library.id)
+
+        _assert_only_removed_experiment(db_session, saved)
+        assert other.reason == reason
+        assert other.sha256 == "d" * 64
+        assert other.cleared_at is None
+
+    @pytest.mark.parametrize("owner", ["catalog", "replacement"])
+    def test_removal_cannot_reserve_a_destination_now_owned_by_someone_else(
+        self, db_session, mounted_preview, monkeypatch, owner, make_file, make_model
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        original = Path(trial.path)
+        moved = original.rename(root / "claimed.gcode")
+
+        def claim_then_remove():
+            library_revisions.remove_revision(
+                db_session, actor, saved.model_id, trial.id
+            )
+            if owner == "catalog":
+                make_file(
+                    make_model(),
+                    external=True,
+                    external_library_id=library.id,
+                    path=str(moved),
+                    source_key=moved.name,
+                    filename=moved.name,
+                    size_bytes=trial.size_bytes,
+                    sha256=trial.sha256,
+                )
+            else:
+                replacement = root.parent / "other.gcode"
+                replacement.write_bytes(b"belongs to someone else")
+                replacement.replace(moved)
+
+        _interrupt_move(monkeypatch, library.id, claim_then_remove)
+
+        db_session.refresh(trial)
+        assert trial.deleted_at is not None
+        assert Path(trial.path) == original
+        assert not db_session.exec(
+            select(ExternalLibraryTombstone).where(
+                ExternalLibraryTombstone.source_key == moved.name
+            )
+        ).all()
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            "path",
+            "source_key",
+            "is_external",
+            "manual_promotion_only",
+            "ingestion_key",
+            "sha256",
+        ],
+    )
+    def test_a_stale_move_cannot_claim_changed_ownership(
+        self, db_session, mounted_preview, monkeypatch, change
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        moved = Path(trial.path).rename(root / "unclaimed.gcode")
+        value = {
+            "path": str(root / "different.gcode"),
+            "source_key": "different.gcode",
+            "is_external": False,
+            "manual_promotion_only": False,
+            "ingestion_key": "slice:" + "f" * 32,
+            "sha256": "a" * 64,
+        }[change]
+
+        def replace_owner():
+            setattr(trial, change, value)
+            db_session.commit()
+
+        _interrupt_move(monkeypatch, library.id, replace_owner)
+
+        db_session.refresh(trial)
+        assert getattr(trial, change) == value
+        assert Path(trial.path) != moved
+        assert not db_session.exec(
+            select(ExternalLibraryTombstone).where(
+                ExternalLibraryTombstone.source_key == moved.name
+            )
+        ).all()
+
+    def test_a_move_serializes_with_removal_before_updating_the_path(
+        self, db_session, mounted_preview, monkeypatch, tmp_path
+    ):
+        actor, preview, library, root = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        actor_id, library_id, trial_id = actor.id, library.id, saved.revision_file_id
+        assert trial_id is not None
+        original = Path(db_session.get_one(File, trial_id).path)
+        moved = original.rename(root / "contended.gcode")
+        db_session.commit()
+        engine = create_engine(
+            f"sqlite:///{tmp_path / 'moves.sqlite'}", connect_args={"timeout": 0}
+        )
+        catalog = SQLiteSessionFactory(engine)
+        attempts = []
+        move = mounted_files.move_linked_file
+
+        def remove(session):
+            user = session.get_one(User, actor_id)
+            library_revisions.remove_revision(session, user, saved.model_id, trial_id)
+
+        def contested(scanner, row, **kwargs):
+            with catalog.scoped_session() as deleter:
+                assert (
+                    deleter.connection().connection.driver_connection
+                    is not scanner.connection().connection.driver_connection
+                )
+                try:
+                    remove(deleter)
+                except OperationalError as error:
+                    assert isinstance(error.orig, sqlite3.OperationalError)
+                    assert error.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                    attempts.append("blocked")
+                else:
+                    attempts.append("committed")
+            return move(scanner, row, **kwargs)
+
+        try:
+            with engine.connect() as connection:
+                source = db_session.connection().connection.driver_connection
+                source.backup(connection.connection.driver_connection)
+                connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+            with monkeypatch.context() as patch:
+                patch.setattr(mounted_files, "move_linked_file", contested)
+                summary = external_library.scan_library(
+                    library_id, session_factory=catalog
+                )
+            assert summary["moved"] == 1
+            with catalog.scoped_session() as operator:
+                if attempts == ["blocked"]:
+                    remove(operator)
+                trial = operator.get_one(File, trial_id)
+                assert trial.deleted_at is not None
+                trash.restore_resource(operator, trial)
+            moved.rename(original)
+            summary = external_library.scan_library(library_id, session_factory=catalog)
+            assert summary["moved"] == 1
+            assert attempts == ["blocked"]
+            with catalog.scoped_session() as check:
+                row = check.get_one(File, trial_id)
+                assert row.deleted_at is None and not row.is_recommended
+                assert Path(row.path) == original
+        finally:
+            catalog.dispose()
 
     def test_another_trial_cannot_claim_a_reserved_name_with_the_same_bytes(
         self, db_session, equal_trials

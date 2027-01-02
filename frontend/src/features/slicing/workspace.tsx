@@ -213,7 +213,7 @@ function useEngineCatalog(
 ) {
   const [preferred] = useState(readPreferredEngine);
   const engines = useQuery(enginesOptions());
-  const installed = engines.data?.enabled ? engines.data.engines : [];
+  const installed = engines.isSuccess && engines.data.enabled ? engines.data.engines : [];
   const unavailable = engines.data?.unavailable ?? [];
   const offline = unavailable.map((row) =>
     text("engineOffline", { name: engineDisplayLabel([...installed, ...unavailable], row) }),
@@ -242,7 +242,9 @@ function useEngineCatalog(
     refresh,
     setupError: engines.error ?? catalog.error,
     loading:
-      engines.isPending || (engineId && (catalog.isPending || (!pinned && catalog.isFetching))),
+      engines.isPending ||
+      (!pinned && engines.isFetching) ||
+      Boolean(engineId && (catalog.isPending || (!pinned && catalog.isFetching))),
   };
 }
 

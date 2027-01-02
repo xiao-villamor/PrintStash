@@ -1874,6 +1874,79 @@ describe("A pinned engine", () => {
   function editWalls(value: string) {
     fireEvent.change(input("Wall loops"), { target: { value } });
   }
+  async function retryAheadOfDiscovery(list: Promise<Response>) {
+    const route = "GET /api/v1/slicing/profiles?engine_id=browser";
+    const view = open({
+      [providers]: json({ enabled: true, engines: [sliceEngine, browser] }),
+      [route]: json({ detail: "slicing_unavailable" }, 503),
+    });
+    await userEvent.selectOptions(await screen.findByLabelText("Printer"), "printer:7");
+    await userEvent.selectOptions(screen.getByLabelText("Loaded spool"), "external:1");
+    editWalls("5");
+    await userEvent.selectOptions(screen.getByLabelText("Engine"), "browser");
+    await screen.findByRole("button", { name: "Retry" });
+    view.route({
+      [providers]: () => list,
+      [route]: json({ ...sliceCatalog, profiles: [browserProfile] }),
+    });
+    await userEvent.click(button("Retry"));
+    await waitFor(() =>
+      expect(view.client.getQueryState(["slicing", "profiles", "browser"])).toMatchObject({
+        status: "success",
+        fetchStatus: "idle",
+      }),
+    );
+    expect(view.client.getQueryState(engineKey)?.fetchStatus).toBe("fetching");
+    return view;
+  }
+  it("waits for replacement discovery when profiles recover first", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const swapped = { ...browser, provider_sha256: "b".repeat(64) };
+    const reply = json({ enabled: true, engines: [sliceEngine, swapped] });
+    try {
+      const view = await retryAheadOfDiscovery(pending.promise);
+      await act(async () => {
+        pending.resolve(reply);
+        await pending.promise;
+      });
+      await waitFor(() =>
+        expect(view.client.getQueryData(engineKey)).toMatchObject({
+          engines: [sliceEngine, swapped],
+        }),
+      );
+
+      await waitFor(() => expect(screen.getByLabelText("Engine")).toHaveValue(""));
+      expect(screen.queryByRole("button", { name: "Slice plate" })).toBeNull();
+      await userEvent.selectOptions(screen.getByLabelText("Engine"), "orca");
+      expect(await screen.findByLabelText("Loaded spool")).toHaveValue("external:1");
+      expect(input("Wall loops")).toHaveValue(5);
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    } finally {
+      pending.resolve(reply);
+    }
+  });
+  it("keeps the previous draft after discovery fails during a retry", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const reply = json({ detail: "slicing_unavailable" }, 503);
+    try {
+      const view = await retryAheadOfDiscovery(pending.promise);
+      await act(async () => {
+        pending.resolve(reply);
+        await pending.promise;
+      });
+      await waitFor(() => expect(view.client.getQueryState(engineKey)?.status).toBe("error"));
+      expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+      expect(screen.queryByRole("button", { name: "Slice plate" })).toBeNull();
+      view.route({ [providers]: json({ enabled: true, engines: [sliceEngine] }) });
+      await userEvent.click(button("Retry"));
+      await userEvent.selectOptions(await screen.findByLabelText("Engine"), "orca");
+      expect(await screen.findByLabelText("Loaded spool")).toHaveValue("external:1");
+      expect(input("Wall loops")).toHaveValue(5);
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+    } finally {
+      pending.resolve(reply);
+    }
+  });
   it("blocks a replacement discovered while an engine switch is loading", async () => {
     const chosen = {
       ...sliceEngine,
