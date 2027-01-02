@@ -15,6 +15,8 @@ from printstash_core.mesh.similarity.components import (
 
 from app.modules.media import three_mf_plates as layout
 from app.modules.media import three_mf_scene
+from app.modules.media.array_measurements import geometry_from_arrays
+from app.modules.media.visual_loading import VisualMesh
 from app.modules.slicing import imports_package, imports_settings
 from app.modules.slicing.imports import (
     ImportManifest,
@@ -97,16 +99,17 @@ def _box(
     vertices, faces = compose_scene(
         ExpandedScene(scene.resources, (component.instance,))
     )
+    if len(faces) != 12 or len(np.unique(faces)) != 8:
+        return None
     envelope = bounds(vertices, faces)
-    if len(faces) != 12 or not np.all(
+    if not np.all(
         np.isclose(vertices, envelope.low, atol=1e-5, rtol=0)
         | np.isclose(vertices, envelope.high, atol=1e-5, rtol=0)
     ):
         return None
-    from trimesh import Trimesh
-
-    mesh = Trimesh(vertices, faces, process=False)
-    if not mesh.is_volume or not np.isclose(mesh.volume, np.prod(envelope.size)):
+    measured = geometry_from_arrays(VisualMesh(vertices, faces))
+    volume = measured.geometry["volume_mm3"]
+    if volume is None or not np.isclose(volume, np.prod(envelope.size)):
         return None
     x, y = (envelope.center - extent.center)[:2]
     width, depth, height = envelope.size

@@ -15,7 +15,7 @@ from printstash_core.mesh.similarity.fingerprint import (
     validate_mesh_arrays,
 )
 
-from app.modules.media import step_geometry
+from app.modules.media import step_worker
 from app.modules.slicing.imports import (
     ImportManifest,
     ImportPart,
@@ -133,10 +133,10 @@ def step_project(source: Path, sha256: str, parts: Parts) -> ImportManifest:
         ):
             raise Refusal.UNSUPPORTED.error()
         del payload
-    vertices, faces, evidence = step_geometry.tessellate(
+    solid = step_worker.read_solid(
         source, triangle_limit=min(MAX_PLATE_TRIANGLES, (MAX_SOURCE_BYTES - 84) // 50)
     )
-    labels = {unit.lower() for unit in evidence["source_units"]}
+    labels = {unit.lower() for unit in solid.source_units}
     if len(labels) != 1 or not labels <= {
         "millimetre",
         "millimeter",
@@ -150,10 +150,8 @@ def step_project(source: Path, sha256: str, parts: Parts) -> ImportManifest:
         "micrometer",
     }:
         raise Refusal.UNSUPPORTED.error()
-    if not evidence["valid"] or not evidence["volume_mm3"]:
-        raise Refusal.INVALID.error()
-    validate_mesh_arrays(vertices, faces, FingerprintBudget())
-    index, _ = parts.write("STEP", vertices, faces)
+    validate_mesh_arrays(solid.vertices, solid.faces, FingerprintBudget())
+    index, _ = parts.write("STEP", solid.vertices, solid.faces)
     item = PlateObject(source=index, x=0, y=0, rx=0, ry=0, rz=0, scale=100)
     return ImportManifest(
         format="step",

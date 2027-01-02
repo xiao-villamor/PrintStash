@@ -237,6 +237,39 @@ class TestInspectSource:
             if volume.kind == "modifier":
                 assert volume.overrides == {"wall_loops": 4}
 
+    @pytest.mark.parametrize("defect", ["open", "split", "inverted", "winding"])
+    def test_warns_about_a_broken_box(self, tmp_path, defect):
+        from trimesh.creation import box
+
+        modifier = box((2, 4, 6))
+        if defect == "open":
+            modifier.faces[0] = modifier.faces[1]
+        elif defect == "split":
+            modifier.unmerge_vertices()
+        elif defect == "inverted":
+            modifier.invert()
+        else:
+            modifier.faces[0] = modifier.faces[0, ::-1]
+        layout = (
+            b'<config><object id="3"><part id="1" subtype="normal_part"/>'
+            b'<part id="2" subtype="negative_part"/></object></config>'
+        )
+        source = _project(
+            tmp_path,
+            three_mf(
+                meshes={1: box((20, 20, 20)), 2: modifier},
+                assemblies={3: [(1, None), (2, None)]},
+                build=((3, None),),
+                extras={LAYOUT: layout},
+            ),
+        )
+
+        manifest = _inspect(source, tmp_path).manifest
+
+        assert not manifest.plates[0].objects[0].modifiers
+        assert "import_modifiers" in manifest.warnings
+        assert manifest.requires_confirmation
+
     @pytest.mark.parametrize("detail", ["custom", "unreferenced", "paint", "bed"])
     def test_reports_ignored_project_metadata(self, tmp_path, detail):
         entries = _entries()
@@ -463,6 +496,41 @@ class TestInspectSource:
         (path,) = result.parts
         assert path.stat().st_size == part.size_bytes == 84 + 50 * 4
         assert struct.unpack_from("<I", path.read_bytes(), 80) == (4,)
+
+    def test_honors_the_step_face_budget(self, tmp_path, monkeypatch):
+        from app.core.config import _overlay
+
+        monkeypatch.setitem(_overlay, "mesh_max_render_triangles", 1)
+        source = FIXTURES_DIR / "cascadio_material.stp"
+
+        with pytest.raises(OperationError, match="slicing_import_limit"):
+            _inspect(source, tmp_path, FileType.STEP)
+
+        assert list(tmp_path.iterdir()) == []
+
+    def test_rejects_a_step_surface(self, tmp_path):
+        solid = (FIXTURES_DIR / "cascadio_material.stp").read_bytes()
+        surface = (
+            solid.replace(
+                b"ADVANCED_BREP_SHAPE_REPRESENTATION",
+                b"MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
+            )
+            .replace(
+                b"MANIFOLD_SOLID_BREP('Part 1',#104)",
+                b"SHELL_BASED_SURFACE_MODEL('Part 1',(#104))",
+            )
+            .replace(
+                b"CLOSED_SHELL('',(#98,#99,#100,#101,#102,#103))",
+                b"OPEN_SHELL('',(#98,#99,#100,#101,#102))",
+            )
+        )
+        source = tmp_path / "surface.step"
+        source.write_bytes(surface)
+
+        with pytest.raises(OperationError, match="slicing_invalid_source"):
+            _inspect(source, tmp_path, FileType.STEP)
+
+        assert list(tmp_path.iterdir()) == [source]
 
     def test_tessellates_a_step_solid_in_millimetres(self, tmp_path):
         source = FIXTURES_DIR / "cascadio_material.stp"

@@ -111,6 +111,20 @@ class TestMain:
         assert not destination.exists()
 
 
+class TestReadSolid:
+    @pytest.mark.parametrize("marker", [None, "0"])
+    def test_refuses_an_unsupervised_step_solid(self, tmp_path, monkeypatch, marker):
+        from app.modules.media.worker_bootstrap import WORKER_MARKER
+
+        if marker is None:
+            monkeypatch.delenv(WORKER_MARKER, raising=False)
+        else:
+            monkeypatch.setenv(WORKER_MARKER, marker)
+
+        with pytest.raises(RuntimeError, match="isolated mesh worker"):
+            step_worker.read_solid(tmp_path / "absent.step", triangle_limit=12)
+
+
 class TestBrepFailureProtocol:
     @pytest.mark.parametrize(
         "failure,expected",

@@ -10,7 +10,38 @@ import errno
 import os
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+
+
+@dataclass(frozen=True)
+class StepSolid:
+    vertices: NDArray[np.float64]
+    faces: NDArray[np.int64]
+    source_units: tuple[str, ...]
+
+
+def read_solid(source: Path, *, triangle_limit: int) -> StepSolid:
+    """Read a solid in millimetres inside an already supervised mesh worker."""
+    from app.modules.media.worker_bootstrap import WORKER_MARKER
+
+    if os.environ.get(WORKER_MARKER) != str(os.getpid()):
+        raise RuntimeError("STEP solids require an isolated mesh worker")
+
+    from app.modules.media.mesh_policy import load_face_budget
+    from app.modules.media.step_geometry import StepGeometryError, tessellate
+
+    vertices, faces, evidence = tessellate(
+        source, triangle_limit=min(triangle_limit, load_face_budget(".step"))
+    )
+    if not evidence["valid"] or not evidence["volume_mm3"]:
+        raise StepGeometryError("invalid_step")
+    return StepSolid(vertices, faces, tuple(evidence["source_units"]))
 
 
 def main() -> int:
