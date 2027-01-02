@@ -222,12 +222,21 @@ class TestValidateOutput:
 
         assert verify()["sha256"] == hashlib.sha256(data).hexdigest()
 
-    @pytest.mark.parametrize("count", [b"6", b"1.001"])
+    @pytest.mark.parametrize(
+        ("existing", "reported"),
+        [
+            (b"layers count = 1", b"layers count = 6"),
+            (b"layers count = 1", b"layers count = 1.001"),
+            (b"layer number: 1", b"layer number: 2"),
+            (b"layer number: 1", b"layer number: 2\n; total layer number: 1"),
+        ],
+        ids=["footer", "fractional", "header", "conflicting-headers"],
+    )
     def test_explains_a_layer_count_conflict(
-        self, output, verify, tmp_path, count, bundle
+        self, output, verify, tmp_path, existing, reported, bundle
     ):
         _use_klipper(output, bundle)
-        data = _klipper_gcode().replace(b"layers count = 1", b"layers count = " + count)
+        data = _klipper_gcode().replace(existing, reported)
         (output / "plate_1.gcode").write_bytes(data)
 
         with pytest.raises(Refusal) as failure:

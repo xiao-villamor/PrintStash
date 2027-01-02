@@ -1,11 +1,12 @@
 /** Plate changes keep every object in view without resetting the chosen inspection angle. */
 // @vitest-environment node
-import { OrthographicCamera, Vector3 } from "three";
+import { Group, Mesh, OrthographicCamera, Scene, Vector3 } from "three";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { describe, expect, it } from "vitest";
 import { boxSoup } from "@/test-support/meshes";
 import { atPose, origin, type Piece } from "../placement";
-import { plateFraming } from "../plate";
+import { plateFraming, sizePlateTool } from "../plate";
 
 const source = { name: "Panel.stl", positions: boxSoup([-6, -5, 0], [6, 5, 8]), file: null };
 const part = (x: number, y: number, scale = 100) =>
@@ -33,6 +34,47 @@ function corners(piece: Piece) {
         result.push(new Vector3(x + piece.pose.x, y + piece.pose.y, z));
   return result;
 }
+
+describe("Build plate tools", () => {
+  it.each(["rotate", "translate", "scale"] as const)(
+    "keeps the complete %s control inside a fitted view",
+    (mode) => {
+      const { camera, controls } = stage();
+      const tool = new TransformControls(camera);
+      const helper = tool.getHelper();
+      const selection = new Group();
+      selection.position.copy(controls.target);
+      const scene = new Scene();
+      scene.add(selection, helper);
+      tool.attach(selection);
+      tool.setMode(mode);
+      try {
+        for (const elevation of [0, 300]) {
+          camera.position.set(0, -400, elevation).add(controls.target);
+          controls.update();
+          camera.updateMatrixWorld();
+          sizePlateTool(tool, camera, 12);
+          scene.updateMatrixWorld(true);
+          let extent = 0;
+          const point = new Vector3();
+          helper.traverseVisible((part) => {
+            if (!(part instanceof Mesh) || !part.material.visible) return;
+            const vertices = part.geometry.getAttribute("position");
+            for (let i = 0; i < vertices.count; i++) {
+              point.fromBufferAttribute(vertices, i).applyMatrix4(part.matrixWorld).project(camera);
+              extent = Math.max(extent, Math.abs(point.x), Math.abs(point.y));
+            }
+          });
+          expect(extent).toBeGreaterThan(0.55);
+          expect(extent).toBeLessThan(0.9);
+        }
+      } finally {
+        tool.detach();
+        helper.dispose();
+      }
+    },
+  );
+});
 
 describe("Switching build plates", () => {
   it("keeps the incoming part under a fitted camera", () => {

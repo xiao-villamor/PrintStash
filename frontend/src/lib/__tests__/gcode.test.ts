@@ -100,12 +100,19 @@ describe("Orca startup extrusion", () => {
     },
   );
 
-  it("groups startup moves when the last marker has only travel", () => {
+  it.each([
+    ["retraction", "G1 E-.3"],
+    ["relative", "G1 E-.3\nG1 Z.6 E.3"],
+    ["absolute", "M82\nG92 E5\nG1 E4.7\nG1 Z.6 E5"],
+    ["reset", "G1 E-.3\nG92 E0\nM82\nG1 Z.6 E.3"],
+    ["partial recovery", "G1 E-.3\nG1 E.15\nG1 Z.6 E.15"],
+    ["return to slot", "T0\nG1 E-.3\nT1\nG1 E.3\nT0\nG1 Z.6 E.3"],
+  ])("groups startup moves when the last marker has only travel (%s)", (_, recovery) => {
     const source = [
       ORCA.replace("number: 2", "number: 3"),
       "; CHANGE_LAYER",
       "; Z_HEIGHT: 0.6",
-      "G1 E-.3",
+      recovery,
       "G0 Z1.2",
       "; FEATURE: Custom",
     ].join("\n");
@@ -253,6 +260,18 @@ describe("Toolpath geometry", () => {
     expect(result.layerRanges[0].vertexCount).toBe(result.extrudePositions.length / 3);
     expect(result.layerRanges[0].vertexCount).toBeGreaterThan(4);
   });
+  it.each([
+    ["surplus", "G1 Z.6 E.4"],
+    ["moving in XY", "G1 X12 Z.6 E.3"],
+    ["new tool", "T1\nG1 Z.6 E.3"],
+    ["already recovered", "G1 E.3\nG1 Z.6 E.3"],
+  ])("retains deposition after a retraction (%s)", (_, command) => {
+    const source = ["M83", "T0", "G1 X10 Z.2 E1", "G1 E-.3", command].join("\n");
+    const result = parseGcode(source, TEST_HEIGHT_RAMP, undefined, true);
+    expect(result.layerRanges.map((range) => range.z)).toEqual([0.2, 0.6]);
+    expect(result.extrudePositions).toHaveLength(12);
+  });
+
   it("ignores travel lifts when defining printable layers", () => {
     const result = parseGcode(
       "G1 Z5\nG1 Z.2\nG1 X10 E1\nG1 Z1\nG1 X20\nG1 Z.2\nG1 X30 E2\nG1 Z.4\nG1 X40 E3",

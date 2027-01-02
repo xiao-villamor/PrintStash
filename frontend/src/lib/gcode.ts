@@ -124,7 +124,19 @@ class FeatureBuffer {
 class FilamentTracker {
   private slot = 0;
   private mask = 0;
-  private tags: FeatureBuffer | null = new FeatureBuffer();
+  private tags: FeatureBuffer | null;
+  private readonly retracted = new Float64Array(4);
+
+  constructor(trackFilaments: boolean) {
+    this.tags = trackFilaments ? new FeatureBuffer() : null;
+  }
+
+  deposits(delta: number, verticalOnly: boolean) {
+    const retracted = this.retracted[this.slot];
+    if (retracted === undefined) return delta > 0.0001;
+    this.retracted[this.slot] = Math.max(0, retracted - delta);
+    return delta > 0.0001 && (!verticalOnly || delta > retracted + 0.0001);
+  }
 
   select(line: string) {
     const selector = /^\s*(?:N\d+\s*)?T\s*(\d+)\s*$/.exec(line);
@@ -232,7 +244,7 @@ export function parseGcode(
   const extrudeSegs = new PositionBuffer();
   const travelSegs = new PositionBuffer();
   const featureSegs = new FeatureBuffer();
-  const tools = trackFilaments ? new FilamentTracker() : null;
+  const tools = new FilamentTracker(trackFilaments);
   const OTHER = featureIndex("other");
   let feature = OTHER;
   let marked = false;
@@ -259,7 +271,7 @@ export function parseGcode(
       if (extruding) {
         featureSegs.push(feature);
         featureSegs.push(feature);
-        tools?.append();
+        if (trackFilaments) tools.append();
         minX = Math.min(minX, x, nx);
         maxX = Math.max(maxX, x, nx);
         minY = Math.min(minY, y, ny);
@@ -294,7 +306,7 @@ export function parseGcode(
     const tokens = [...line.matchAll(/([A-Z])([+-]?(?:\d+\.?\d*|\.\d+))/g)];
     const command = tokens.find((token) => token[1] === "G" || token[1] === "M");
     if (!command) {
-      tools?.select(line);
+      if (line) tools.select(line);
       continue;
     }
     const op = command[1] + Number(command[2]);
@@ -366,7 +378,12 @@ export function parseGcode(
         next[index] = values[axis] * scale + (relXYZ ? position[index] : offset[index]);
     });
     const ne = values.E === undefined ? ce : values.E * scale + (relE ? ce : 0);
-    const extruding = values.E !== undefined && ne > ce + 0.0001;
+    const extruding =
+      values.E !== undefined &&
+      tools.deposits(
+        ne - ce,
+        (op === "G0" || op === "G1") && next[0] === position[0] && next[1] === position[1],
+      );
     ce = ne;
     const nz = next[2];
     // Travel lifts and unretraction do not create printable layers. Start a
@@ -468,7 +485,7 @@ export function parseGcode(
     extrudePositions: extArr,
     extrudeColors: colArr,
     extrudeFeatures,
-    ...tools?.take(),
+    ...tools.take(),
     features,
     travelPositions: travArr,
     layerRanges,

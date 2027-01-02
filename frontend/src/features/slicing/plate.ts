@@ -63,6 +63,19 @@ function createStage(el: HTMLElement, bed: PrintableBed) {
 
 const fitFraction = 0.84;
 
+export function sizePlateTool(
+  transform: TransformControls,
+  camera: T.OrthographicCamera,
+  radius: number,
+) {
+  const height = camera.top - camera.bottom;
+  const shortestSide = Math.min(height, camera.right - camera.left);
+  const reach = transform.mode === "rotate" ? 0.75 : 0.6;
+  const limit = (2 * fitFraction * shortestSide) / (height * reach);
+  const size = Math.min(limit, Math.max(0.82, (8.6 * radius * camera.zoom) / height));
+  if (Math.abs(transform.size - size) > 0.001) transform.setSize(size);
+}
+
 function frameView(
   camera: T.OrthographicCamera,
   controls: OrbitControls,
@@ -149,13 +162,7 @@ export function plate(
   function draw() {
     gestures.flush();
     objects.refresh();
-    if (active && !transform.dragging) {
-      const size = Math.max(
-        0.82,
-        Math.min(3.35, (8.6 * active.radius * camera.zoom) / (camera.top - camera.bottom)),
-      );
-      if (Math.abs(transform.size - size) > 0.001) transform.setSize(size);
-    }
+    if (active && !transform.dragging) sizePlateTool(transform, camera, active.radius);
     stage.surface.visible = camera.position.z >= -0.5;
     orientCamera(camera);
     renderer.render(scene, camera);
