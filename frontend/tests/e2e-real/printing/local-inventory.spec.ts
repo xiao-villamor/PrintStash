@@ -51,6 +51,12 @@ test.describe("Local inventory", () => {
       },
     });
     expect(saved.ok(), await saved.text()).toBeTruthy();
+    await drain(shop, true);
+    const plate = await importPlate(page, "queued-transfer", 10);
+    const queued = await enqueue(shop, plate, {
+      spool_id: roll.id,
+      spool_selection_target: roll.selection_target,
+    });
     await page.goto("/materials");
     await page.getByRole("button", { name: "Preview migration" }).click();
     const dialog = page.getByRole("dialog", { name: "Preview migration" });
@@ -83,6 +89,7 @@ test.describe("Local inventory", () => {
     await expect(commit).toBeDisabled();
     await dialog.getByRole("checkbox").click();
     await expect(commit).toBeEnabled();
+    await expect(dialog).toContainText(`Print #${queued.id}`);
     await commit.click();
     await expect(page.getByRole("row", { name: /Verified blue/ })).toBeVisible();
     await page.reload();
@@ -93,6 +100,21 @@ test.describe("Local inventory", () => {
     const feed = material.slots.find((row) => row.slot_key === "slot0");
     expect(feed?.spool_name).toBe("Verified blue");
     expect(feed?.spool_id).not.toBe(roll.id);
+    const base = "spoolman/reservations/queue";
+    const review = await read<{
+      jobs: { etag: string; held: boolean; planned: { spool_id: number }[] }[];
+    }>(page, `${base}?job_id=${queued.id}`);
+    const [transferred] = review.jobs;
+    expect(transferred.held).toBe(true);
+    expect(transferred.planned).toMatchObject([
+      { spool_id: feed?.spool_id, spool_filament_id: null },
+    ]);
+    const released = await page.request.post(`/api/v1/${base}/${queued.id}/decision`, {
+      headers: { "If-Match": transferred.etag },
+      data: { action: "release" },
+    });
+    expect(released.ok(), await released.text()).toBeTruthy();
+    expect((await released.json()).held).toBe(false);
     expect(await read(page, "spoolman")).toMatchObject({
       enabled: false,
       local_inventory: true,

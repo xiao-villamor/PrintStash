@@ -614,19 +614,28 @@ values. Archived rolls also supply suggestions.
 
 ### Switch from a connected Spoolman server
 
-Back up PrintStash and Spoolman. Finish queued and active prints and settle
+Back up PrintStash and Spoolman. Finish active prints and settle
 pending stock reviews. Pause any external writers before exporting current
 balances. In **Materials → Preview migration**, open the JSON export described
-below. Include every manually assigned roll in the first file. Each must be
+below. Include all rolls assigned to manual feeds or queued jobs in the
+first file. Each must be
 active and match both the saved spool ID and the filament ID. Clear any
 unverified links or unsupported assignments first. Printer-reported numbers
 from other inventories stay external.
+
+Queued jobs can move if dispatch has never started and every planned tool
+or whole-print assignment has a verified roll on this server. The exported
+material and color must match the saved reservation. Jobs without a verified
+plan block the switch. Finish or remove those jobs first.
 
 Check the printer names, feeds, balances and source server. The export does
 not prove which server produced it. Confirm the backup and choose **Switch
 to local inventory**. PrintStash checks the file and assignments again, clears
 the saved Spoolman URL and API key, disables write-back, imports balances and
-updates manual feeds to the new roll IDs in one transaction. A conflict leaves
+updates manual feeds and queued plans to the new roll IDs in one transaction.
+Transferred jobs stay on hold. In **Review stock**, check the new balances
+and printer setup before choosing **Release hold** for each job. Old mismatch
+approvals do not carry over. A conflict during the switch leaves
 the connection and stock unchanged. Preview again after resolving it.
 
 The switch is permanent for this installation. It leaves Spoolman itself

@@ -142,7 +142,7 @@
   "fieldDefinitions": "Eigene Felder",
   "definitionHelp": "Name und Typ für Spulen, Hersteller und Filamentprofile speichern. Beim Entfernen bleiben vorhandene Werte erhalten. Verwendete Felder werden weiter vorgeschlagen.",
   "switchLocal": "Zum lokalen Bestand wechseln",
-  "switchConsent": "Ich habe Spoolman gesichert und den Export geprüft. Dauerhaft zu PrintStash wechseln, die Verbindung löschen und passende manuelle Zuordnungen übertragen.",
-  "switchBlocked": "Aufträge abschließen, Bestandsprüfungen klären und manuelle Zuordnungen mit aktiven Spulen abgleichen. Nicht unterstützte Zuordnungen entfernen.",
+  "switchConsent": "Ich habe Spoolman gesichert und den Export geprüft. Dauerhaft zu PrintStash wechseln, die Verbindung löschen und passende Zuordnungen und Druckpläne übertragen. Aufträge bleiben bis zur Bestandsprüfung gesperrt.",
+  "switchBlocked": "Laufende Drucke und Bestandsprüfungen abschließen. Manuelle Zuordnungen und Druckpläne mit aktiven Spulen, Material und Farbe abgleichen.",
   "switchChanged": "Bestand oder Zuordnungen wurden geändert. Export erneut prüfen."
 }

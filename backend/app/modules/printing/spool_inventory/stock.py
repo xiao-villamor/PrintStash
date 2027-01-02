@@ -157,7 +157,7 @@ def _command(
     with rollback_on_failure(session):
         begin_write(session, immediate=True)
         if switching:
-            migration.lock_printers(session)
+            migration.lock_assignments(session)
         config = source.lock(session)
         require_current_admin(session, actor_id, auth_version, lock=True)
         yield config
@@ -425,8 +425,11 @@ def import_snapshot(
     """Apply one source's opening balances without overwriting subsequent local work."""
     opened: dict[int, LocalSpool] = {}
     with _command(session, actor, switching=switch_token is not None) as config:
-        if switch_token is not None:
+        plan = (
             migration.disconnect(session, actor, config, snapshot, switch_token)
+            if switch_token is not None
+            else None
+        )
         source.activate_local(config)
         for row in snapshot.root:
             opening = row.opening()
@@ -441,8 +444,8 @@ def import_snapshot(
             spool = _open(session, actor, opening, digest, reason=f"Spoolman #{row.id}")
             spool.archived = row.archived
             opened[row.id] = spool
-        if switch_token is not None:
-            migration.transfer(session, actor, opened)
+        if plan is not None:
+            migration.transfer(session, actor, opened, plan)
     return ImportReceipt(
         created=len(opened), unchanged=len(snapshot.root) - len(opened)
     )

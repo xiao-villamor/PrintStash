@@ -1168,6 +1168,86 @@ class TestSpoolmanSnapshot:
         assert config.local_inventory_enabled and not config.spoolman_enabled
         assert not config.spoolman_write_enabled and config.spoolman_base_url is None
 
+    def test_switch_holds_verified_tool_plans_for_local_review(
+        self,
+        client: TestClient,
+        auth_headers,
+        db_session: Session,
+        make_system_config,
+        make_print_job,
+        make_file,
+        make_model,
+    ):
+        from app.db.models import SpoolReservationPlan, StockReason
+
+        make_system_config(spoolman_base_url=SPOOLMAN_URL, spoolman_enabled=True)
+        target = spoolman_editing.inventory_target(*spoolman_editing.read(db_session))
+        assert target
+        job = make_print_job(make_file(make_model(), filename="pending.gcode"))
+        plan = [
+            print_spools.PlannedSpool(tool, print_spools.SpoolSnapshot(key, None, 7))
+            for tool, key in [(0, 18), (1, 19), (2, 18)]
+        ]
+        print_spools.stage_plan(
+            db_session,
+            job,
+            plan,
+            selection_target=print_spools.VerifiedSpoolTarget(target),
+        )
+        stored = SpoolReservationPlan(
+            job_id=job.id,
+            identities={str(key): [7, "pla", "#112233"] for key in [18, 19]},
+            compatibility_confirmation="prior",
+        )
+        db_session.add(stored)
+        db_session.commit()
+        rows = [{**self.item, "id": key, "archived": False} for key in [19, 18]]
+
+        def preview():
+            return client.post(
+                self.path + "/preview", headers=auth_headers, json=rows
+            ).json()
+
+        def switch(token):
+            return client.post(
+                self.path + "/switch",
+                headers=auth_headers,
+                json={"snapshot": rows, "preview": token},
+            )
+
+        first = preview()["switch_token"]
+        job.state = PrintJobState.UPLOADING
+        db_session.add(job)
+        db_session.commit()
+        assert switch(first).status_code == 409
+        assert not db_session.exec(select(LocalSpool)).all()
+        job.state = PrintJobState.QUEUED
+        db_session.add(job)
+        db_session.commit()
+        assert isinstance(self.item["filament"], dict)
+        for change in ({"material": "PETG"}, {"color_hex": "00FF00"}, {"id": 8}):
+            rows[0]["filament"] = {**self.item["filament"], **change}
+            assert "switch_token" not in preview()
+        rows[0]["filament"] = self.item["filament"]
+        result = switch(preview()["switch_token"])
+        assert result.status_code == 200, result.text
+        db_session.expire_all()
+        saved = print_spools.spools_for_jobs(db_session, [job.id])[job.id].planned
+        assert [(entry.tool_index, entry.spool.spool_id) for entry in saved] == [
+            (0, 2),
+            (1, 1),
+            (2, 2),
+        ]
+        assert all(entry.spool.spool_filament_id is None for entry in saved)
+        assert job.spool_id is None and job.spool_selection_target.startswith(
+            "local-target-"
+        )
+        assert stored.hold_reason == StockReason.REVIEW_REQUIRED
+        assert stored.compatibility_confirmation is None
+        assert stored.identities == {
+            str(key): [None, "pla", "#112233"] for key in [1, 2]
+        }
+
     def test_new_print_blocks_a_previously_previewed_switch(
         self,
         client: TestClient,

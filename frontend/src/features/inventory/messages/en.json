@@ -142,7 +142,7 @@
   "fieldDefinitions": "Custom fields",
   "definitionHelp": "Save a name and type to reuse on rolls, manufacturers and filament profiles. Removing a definition keeps existing values. Fields in use still appear in suggestions.",
   "switchLocal": "Switch to local inventory",
-  "switchConsent": "I backed up Spoolman and verified this export. Permanently switch to PrintStash, clear the connection and move matching manual feeds.",
-  "switchBlocked": "Finish active jobs, resolve stock reviews and verify all manual feeds against active rolls. Clear unsupported assignments before switching.",
+  "switchConsent": "I backed up Spoolman and verified this export. Permanently switch to PrintStash, clear the connection and move matching feeds and queued plans. Transferred jobs stay on hold for stock review.",
+  "switchBlocked": "Finish active prints and resolve stock reviews. Check that every manual feed and queued plan matches active rolls in the file, including material and color.",
   "switchChanged": "The inventory or assignments changed. Preview the export again."
 }

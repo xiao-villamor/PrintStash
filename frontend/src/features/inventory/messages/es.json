@@ -142,7 +142,7 @@
   "fieldDefinitions": "Campos personalizados",
   "definitionHelp": "Guarda un nombre y un tipo para bobinas, fabricantes y perfiles de filamento. Al eliminar la definición se conservan los valores y se siguen sugiriendo los campos en uso.",
   "switchLocal": "Usar inventario local",
-  "switchConsent": "Hice una copia de Spoolman y comprobé la exportación. Cambiar definitivamente a PrintStash, borrar la conexión y mover las asignaciones manuales coincidentes.",
-  "switchBlocked": "Finaliza los trabajos, resuelve las revisiones y verifica las asignaciones manuales con bobinas activas. Elimina las asignaciones incompatibles.",
+  "switchConsent": "Hice una copia de Spoolman y comprobé la exportación. Cambiar definitivamente a PrintStash, borrar la conexión y transferir asignaciones y planes en cola. Los trabajos quedarán en espera hasta revisar las existencias.",
+  "switchBlocked": "Finaliza las impresiones activas y las revisiones. Comprueba las asignaciones manuales y los planes en cola con las bobinas activas, el material y el color del archivo.",
   "switchChanged": "El inventario o las asignaciones cambiaron. Revisa la exportación de nuevo."
 }

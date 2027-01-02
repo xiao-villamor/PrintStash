@@ -142,7 +142,7 @@
   "fieldDefinitions": "Champs personnalisés",
   "definitionHelp": "Enregistrez un nom et un type pour les bobines, fabricants et profils de filament. Supprimer la définition conserve les valeurs et les suggestions des champs utilisés.",
   "switchLocal": "Passer au stock local",
-  "switchConsent": "J’ai sauvegardé Spoolman et vérifié cet export. Passer définitivement à PrintStash, effacer la connexion et transférer les affectations manuelles correspondantes.",
-  "switchBlocked": "Terminez les travaux, résolvez les contrôles de stock et vérifiez les affectations manuelles aux bobines actives. Retirez les affectations incompatibles.",
+  "switchConsent": "J’ai sauvegardé Spoolman et vérifié cet export. Passer définitivement à PrintStash, effacer la connexion et transférer les affectations et travaux en attente. Ils resteront bloqués jusqu’au contrôle du stock.",
+  "switchBlocked": "Terminez les impressions et contrôles en cours. Vérifiez les affectations et les travaux en attente avec les bobines actives, les matériaux et les couleurs du fichier.",
   "switchChanged": "Le stock ou les affectations ont changé. Vérifiez à nouveau l’export."
 }
