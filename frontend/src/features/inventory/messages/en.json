@@ -144,5 +144,13 @@
   "switchLocal": "Switch to local inventory",
   "switchConsent": "I backed up Spoolman and verified this export. Permanently switch to PrintStash, clear the connection and move matching feeds and queued plans. Transferred jobs stay on hold for stock review.",
   "switchBlocked": "Finish active prints and resolve stock reviews. Check that every manual feed and queued plan matches active rolls in the file, including material and color.",
-  "switchChanged": "The inventory or assignments changed. Preview the export again."
+  "switchChanged": "The inventory or assignments changed. Preview the export again.",
+  "tagHints": "NFC tags to verify after import: {count}",
+  "verifyTag": "Verify NFC tag",
+  "tagMatched": "Tag matches. Save to pair.",
+  "tagMismatch": "This tag does not match the imported UID.",
+  "tagAmbiguous": "Another spool suggests this tag. Discard the incorrect suggestion first.",
+  "discardTag": "Discard suggestion",
+  "tagDiscarded": "Save to discard the imported tag suggestion.",
+  "undoDiscard": "Undo discard"
 }

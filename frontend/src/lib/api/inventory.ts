@@ -85,6 +85,7 @@ export function previewSpoolmanSnapshot(rows: unknown[]): Promise<{
   switch_token?: string;
   new: number;
   archived: number;
+  tag_hints?: number;
   active_grams: number;
   unchanged: number;
   conflicts: number[];

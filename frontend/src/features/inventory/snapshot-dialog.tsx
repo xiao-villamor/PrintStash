@@ -205,6 +205,7 @@ function SnapshotSummary({
           unchanged: formatNumber(summary.unchanged),
         })}
       </p>
+      {!!summary.tag_hints && <p>{text("tagHints", { count: formatNumber(summary.tag_hints) })}</p>}
       {summary.feeds && (
         <ul className="divide-y">
           {summary.feeds.length === 0 && <li>{text("noFeedLinks")}</li>}

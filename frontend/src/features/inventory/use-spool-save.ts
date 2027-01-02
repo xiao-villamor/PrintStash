@@ -20,8 +20,10 @@ export function useSpoolSave(text: InventoryText, onSaved: () => void) {
   const [problem, setProblem] = useState<SaveProblem | null>(null);
 
   async function explain(write: SpoolWrite, error: Error): Promise<SaveProblem> {
-    if (parseApiError(error).code === "spool_tag_in_use")
-      return { kind: "refused", message: text("tagTaken") };
+    const { code } = parseApiError(error);
+    if (code === "spool_tag_ambiguous") return { kind: "refused", message: text("tagAmbiguous") };
+    if (code === "spool_tag_mismatch") return { kind: "refused", message: text("tagMismatch") };
+    if (code === "spool_tag_in_use") return { kind: "refused", message: text("tagTaken") };
     if (isUnknownOutcome(error)) return { kind: "refused", message: text("unconfirmed") };
     if (parseApiError(error).status === 409 && write.kind !== "create") {
       const latest = await readLatest(write.id).catch(() => null);

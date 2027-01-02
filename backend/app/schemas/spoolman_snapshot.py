@@ -1,6 +1,7 @@
 """Read Spoolman's GET /api/v1/spool JSON as a one-time balance snapshot."""
 
 import json
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Self
@@ -66,6 +67,12 @@ class SnapshotRow(BaseModel):
     extra: dict[Label, Annotated[str, Field(max_length=1202)]] = Field(
         default_factory=dict, max_length=32
     )
+
+    def tag_hint(self) -> str | None:
+        uid = _extra(self.extra.get("nfc_uid", "")).lower()
+        if re.fullmatch(r"[0-9a-f]{14}|[0-9a-f]{2}(?::[0-9a-f]{2}){6}", uid):
+            return uid.replace(":", "")
+        return None
 
     def opening(self) -> SpoolCreate:
         filament = self.filament
@@ -162,6 +169,7 @@ class ImportPreview(BaseModel):
     )
     new: int
     archived: int
+    tag_hints: int = Field(default=0, exclude_if=lambda count: count == 0)
     active_grams: float
     unchanged: int
     conflicts: list[int]

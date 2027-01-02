@@ -144,5 +144,13 @@
   "switchLocal": "切换到本地库存",
   "switchConsent": "我已备份 Spoolman 并核实导出文件。永久切换到 PrintStash，清除连接并迁移匹配的分配和排队计划。迁移的任务将暂停，等待库存审核。",
   "switchBlocked": "完成正在进行的打印和库存审核。核实手动分配和排队计划与文件中的在用线盘、材料和颜色一致。",
-  "switchChanged": "库存或分配已更改。请重新预览导出文件。"
+  "switchChanged": "库存或分配已更改。请重新预览导出文件。",
+  "tagHints": "导入后待验证的 NFC 标签：{count}",
+  "verifyTag": "验证 NFC 标签",
+  "tagMatched": "标签匹配。保存以配对。",
+  "tagMismatch": "此标签与导入的 UID 不匹配。",
+  "tagAmbiguous": "另一个线盘也有此候选标签。请先舍弃错误的候选标签。",
+  "discardTag": "舍弃建议",
+  "tagDiscarded": "保存以舍弃导入的候选标签。",
+  "undoDiscard": "撤销舍弃"
 }

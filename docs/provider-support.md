@@ -666,7 +666,13 @@ The first use date supplies the opening date. Verify the currency matches.
 Old movements, printer assignments and custom field definitions stay in
 Spoolman. To reuse an existing NFC tag, [pair its UID with the imported
 roll](../integrations/esp32-nfc/README.md#reuse-an-existing-tag) in Materials.
-The JSON import does not assign physical tags. The import does not establish a connection or synchronize later edits.
+Importing a file leaves tags unpaired and does not synchronize later edits.
+
+To suggest a tag during import, use a spool custom text field named
+`nfc_uid` with seven hexadecimal byte pairs, such as `040001aa0bff55` or
+`04:00:01:AA:0B:FF:55`. The preview counts valid suggestions on new rolls.
+Other formats remain ordinary custom values. Retrying an import preserves
+pairing decisions. For rolls imported before this feature, pair manually.
 
 ### Read local rolls from a printer client
 

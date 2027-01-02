@@ -452,6 +452,7 @@ test.describe("Local inventory", () => {
           diameter: 1.75,
         },
         remaining_weight: 325,
+        extra: { nfc_uid: JSON.stringify("04:00:01:AA:0B:FF:55") },
       },
     ];
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -464,6 +465,10 @@ test.describe("Local inventory", () => {
       await expect(dialog.getByRole("status")).toContainText(
         attempt === 0 ? "Active stock added: 325 g" : "Already imported: 1",
       );
+      if (attempt === 0)
+        await expect(dialog.getByRole("status")).toContainText(
+          "NFC tags to verify after import: 1",
+        );
       expect((await (await page.request.get("/api/v1/inventory")).json()).spools).toHaveLength(
         attempt,
       );
@@ -481,7 +486,11 @@ test.describe("Local inventory", () => {
     await roll.getByRole("button", { name: /More actions/ }).click();
     await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "Edit spool" });
-    await editor.getByRole("button", { name: "Pair NFC tag" }).click();
+    await editor.getByRole("button", { name: "Discard suggestion" }).click();
+    await expect(editor).toContainText("Save to discard the imported tag suggestion.");
+    await editor.getByRole("button", { name: "Undo discard" }).click();
+    await editor.getByRole("button", { name: "Verify NFC tag" }).click();
+    await expect(editor).toContainText("Tag matches. Save to pair.");
     await expect(editor).toContainText("040001aa0bff55");
     await editor.getByRole("button", { name: "Save", exact: true }).click();
     await expect(editor).toBeHidden();

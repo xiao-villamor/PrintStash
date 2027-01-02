@@ -930,6 +930,60 @@ class TestSpoolmanSnapshot:
         "extra": {"finish": '"silk"', "dry": "false", "cycles": "3", "code": '"001"'},
     }
 
+    def test_tag_hint_requires_matching_uid(self, client: TestClient, auth_headers):
+        row = {
+            **self.item,
+            "archived": False,
+            "extra": {"nfc_uid": '"04:00:01:AA:0B:FF:55"'},
+        }
+        malformed = {**row, "id": 19, "extra": {"nfc_uid": "04::0001aa0bff55"}}
+        preview = client.post(
+            self.path + "/preview", headers=auth_headers, json=[row, malformed]
+        )
+        assert preview.json()["tag_hints"] == 1
+        client.post(self.path, headers=auth_headers, json=[row]).raise_for_status()
+        [roll] = client.get(INVENTORY, headers=auth_headers).json()["spools"]
+        assert "nfc_uid" not in roll
+        assert roll["pending_nfc_uid"] == "040001aa0bff55"
+        path = f"{SPOOLS}/{roll['id']}"
+        wrong = client.patch(
+            path,
+            headers=auth_headers,
+            json={"revision": 1, "nfc_uid": "040001aa0bff56"},
+        )
+        assert wrong.status_code == 409
+        paired = client.patch(
+            path,
+            headers=auth_headers,
+            json={"revision": 1, "nfc_uid": roll["pending_nfc_uid"]},
+        )
+        assert paired.json()["nfc_uid"] == roll["pending_nfc_uid"]
+        assert "pending_nfc_uid" not in paired.json()
+
+    def test_duplicate_tag_hint_requires_discard(
+        self, client: TestClient, auth_headers
+    ):
+        uid = "040001aa0bff55"
+        rows = [
+            {**self.item, "archived": False, "id": i, "extra": {"nfc_uid": uid}}
+            for i in (18, 19)
+        ]
+        client.post(self.path, headers=auth_headers, json=rows).raise_for_status()
+        a, b = client.get(INVENTORY, headers=auth_headers).json()["spools"]
+        pair = {"revision": 1, "nfc_uid": uid}
+        path = f"{SPOOLS}/{a['id']}"
+        assert client.patch(path, headers=auth_headers, json=pair).status_code == 409
+        cleared = client.patch(
+            f"{SPOOLS}/{b['id']}",
+            headers=auth_headers,
+            json={"revision": 1, "nfc_uid": None},
+        )
+        assert cleared.json()["revision"] == 2
+        client.post(self.path, headers=auth_headers, json=rows).raise_for_status()
+        assert (
+            client.patch(path, headers=auth_headers, json=pair).json()["nfc_uid"] == uid
+        )
+
     def test_previews_new_rolls_without_selecting_inventory(
         self, client: TestClient, auth_headers
     ):

@@ -35,6 +35,7 @@ export interface SpoolOpening extends SpoolDetails {
 }
 
 export interface Spool extends SpoolOpening {
+  pending_nfc_uid?: string;
   nfc_uid?: string;
   in_progress_g?: number | null;
   remaining_m: number | null;

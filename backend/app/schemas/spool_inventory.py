@@ -136,6 +136,9 @@ class SpoolSpecifications(CustomFields, RollProperties):
 
 
 class LocalSpoolRead(BaseModel):
+    pending_nfc_uid: NfcUid | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     nfc_uid: NfcUid | None = Field(default=None, exclude_if=lambda value: value is None)
     in_progress_g: float | None = None
     label_ref: str

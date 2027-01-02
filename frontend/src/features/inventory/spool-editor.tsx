@@ -327,7 +327,7 @@ export function EditSpoolDialog({
 }) {
   const text = useInventoryText();
   const [base, setBase] = useState(spool);
-  const [uid, setUid] = useState(spool.nfc_uid ?? null);
+  const [tagChange, setTagChange] = useState<string | null>();
   const [draft, setDraft] = useState(() => draftOf(spool));
   const { save, saving, problem, dismissProblem } = useSpoolSave(text, () => {
     toast.success(uiText("Saved."));
@@ -343,7 +343,7 @@ export function EditSpoolDialog({
       useLatestLabel={text("loadLatest")}
       onUseLatest={(latest) => {
         setBase(latest);
-        setUid(latest.nfc_uid ?? null);
+        setTagChange(undefined);
         setDraft(draftOf(latest));
         dismissProblem();
       }}
@@ -354,7 +354,7 @@ export function EditSpoolDialog({
           revision: base.revision,
           details: {
             ...detailsOf(draft),
-            nfc_uid: uid === (base.nfc_uid ?? null) ? undefined : uid,
+            nfc_uid: tagChange,
           },
         })
       }
@@ -363,7 +363,12 @@ export function EditSpoolDialog({
         draft={draft}
         onChange={(change) => setDraft((current) => ({ ...current, ...change }))}
       />
-      <NfcBinding uid={uid} onChange={setUid} />
+      <NfcBinding
+        uid={tagChange === undefined ? (base.nfc_uid ?? null) : tagChange}
+        pending={base.pending_nfc_uid}
+        onChange={setTagChange}
+        discarded={tagChange === null}
+      />
       <SpecificationFields
         draft={draft.specs}
         onChange={(specs) => setDraft((current) => ({ ...current, specs }))}

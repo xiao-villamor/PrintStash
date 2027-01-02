@@ -144,5 +144,13 @@
   "switchLocal": "Zum lokalen Bestand wechseln",
   "switchConsent": "Ich habe Spoolman gesichert und den Export geprüft. Dauerhaft zu PrintStash wechseln, die Verbindung löschen und passende Zuordnungen und Druckpläne übertragen. Aufträge bleiben bis zur Bestandsprüfung gesperrt.",
   "switchBlocked": "Laufende Drucke und Bestandsprüfungen abschließen. Manuelle Zuordnungen und Druckpläne mit aktiven Spulen, Material und Farbe abgleichen.",
-  "switchChanged": "Bestand oder Zuordnungen wurden geändert. Export erneut prüfen."
+  "switchChanged": "Bestand oder Zuordnungen wurden geändert. Export erneut prüfen.",
+  "tagHints": "Nach dem Import zu prüfende NFC-Tags: {count}",
+  "verifyTag": "NFC-Tag prüfen",
+  "tagMatched": "Tag stimmt überein. Zum Koppeln speichern.",
+  "tagMismatch": "Dieser Tag stimmt nicht mit der importierten UID überein.",
+  "tagAmbiguous": "Eine weitere Spule schlägt diesen Tag vor. Verwirf zuerst den falschen Vorschlag.",
+  "discardTag": "Vorschlag verwerfen",
+  "tagDiscarded": "Speichern, um den importierten Vorschlag zu verwerfen.",
+  "undoDiscard": "Verwerfen rückgängig machen"
 }

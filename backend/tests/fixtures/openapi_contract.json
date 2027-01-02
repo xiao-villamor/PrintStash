@@ -20012,6 +20012,11 @@
             ],
             "title": "Switch Token"
           },
+          "tag_hints": {
+            "default": 0,
+            "title": "Tag Hints",
+            "type": "integer"
+          },
           "unchanged": {
             "title": "Unchanged",
             "type": "integer"
@@ -22966,6 +22971,18 @@
               }
             ],
             "title": "Nfc Uid"
+          },
+          "pending_nfc_uid": {
+            "anyOf": [
+              {
+                "pattern": "^[a-fA-F0-9]{14}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Nfc Uid"
           },
           "remaining_g": {
             "title": "Remaining G",

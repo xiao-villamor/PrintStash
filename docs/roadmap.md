@@ -29,9 +29,10 @@ different filament IDs and assignments that cannot be verified. Previewing leave
 Once active prints finish and stock reviews are settled, an administrator can
 [switch to local inventory](provider-support.md#switch-from-a-connected-spoolman-server)
 and transfer verified manual feeds and queued spool plans in one transaction.
-Transferred jobs stay on hold for review against local stock. After importing,
-operators can [pair existing NFC tags](../integrations/esp32-nfc/README.md#reuse-an-existing-tag)
-with local rolls without rewriting the tags.
+Transferred jobs stay on hold for review against local stock. The preview counts new rolls
+with a seven-byte UID in the Spoolman custom field `nfc_uid`. Operators can
+[verify the tag](../integrations/esp32-nfc/README.md#reuse-an-existing-tag)
+by scanning it before pairing. Duplicate suggestions need manual resolution.
 
 Rolls, manufacturers and local filament profiles can reuse saved field names
 and types. Profiles also supply diameter and density for new rolls. Editing a
@@ -48,7 +49,8 @@ The remaining goal is to support the workflows people rely on in Spoolman.
 
 - Connect printer adapters that expose measured per-tool lengths directly
   to multi-feed accounting. Verify real feed changes on hardware.
-- Verify imported NFC tag mappings when switching inventory owners.
+- Check imported tag verification with a physical ESP32 and PN532 reader.
+  Browser tests currently simulate the USB reader.
 - Support printer clients that use the Spoolman API. Verify the workflows
   with Moonraker and OctoPrint, including reconnects and repeated reports.
 

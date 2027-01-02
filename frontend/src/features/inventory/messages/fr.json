@@ -144,5 +144,13 @@
   "switchLocal": "Passer au stock local",
   "switchConsent": "J’ai sauvegardé Spoolman et vérifié cet export. Passer définitivement à PrintStash, effacer la connexion et transférer les affectations et travaux en attente. Ils resteront bloqués jusqu’au contrôle du stock.",
   "switchBlocked": "Terminez les impressions et contrôles en cours. Vérifiez les affectations et les travaux en attente avec les bobines actives, les matériaux et les couleurs du fichier.",
-  "switchChanged": "Le stock ou les affectations ont changé. Vérifiez à nouveau l’export."
+  "switchChanged": "Le stock ou les affectations ont changé. Vérifiez à nouveau l’export.",
+  "tagHints": "Tags NFC à vérifier après importation : {count}",
+  "verifyTag": "Vérifier le tag NFC",
+  "tagMatched": "Le tag correspond. Enregistrez pour l’associer.",
+  "tagMismatch": "Ce tag ne correspond pas à l’UID importé.",
+  "tagAmbiguous": "Ce tag est proposé pour une autre bobine. Écartez d’abord la suggestion incorrecte.",
+  "discardTag": "Écarter la suggestion",
+  "tagDiscarded": "Enregistrez pour écarter la suggestion importée.",
+  "undoDiscard": "Annuler le rejet"
 }

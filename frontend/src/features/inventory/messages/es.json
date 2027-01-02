@@ -144,5 +144,13 @@
   "switchLocal": "Usar inventario local",
   "switchConsent": "Hice una copia de Spoolman y comprobé la exportación. Cambiar definitivamente a PrintStash, borrar la conexión y transferir asignaciones y planes en cola. Los trabajos quedarán en espera hasta revisar las existencias.",
   "switchBlocked": "Finaliza las impresiones activas y las revisiones. Comprueba las asignaciones manuales y los planes en cola con las bobinas activas, el material y el color del archivo.",
-  "switchChanged": "El inventario o las asignaciones cambiaron. Revisa la exportación de nuevo."
+  "switchChanged": "El inventario o las asignaciones cambiaron. Revisa la exportación de nuevo.",
+  "tagHints": "Etiquetas NFC por verificar tras importar: {count}",
+  "verifyTag": "Verificar etiqueta NFC",
+  "tagMatched": "La etiqueta coincide. Guarda para vincularla.",
+  "tagMismatch": "Esta etiqueta no coincide con el UID importado.",
+  "tagAmbiguous": "Otra bobina sugiere esta etiqueta. Descarta primero la sugerencia incorrecta.",
+  "discardTag": "Descartar sugerencia",
+  "tagDiscarded": "Guarda para descartar la etiqueta sugerida.",
+  "undoDiscard": "Deshacer descarte"
 }

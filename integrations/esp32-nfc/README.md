@@ -50,8 +50,13 @@ the contents intact. This also works for a blank tag or a tag that points
 to your old Spoolman server. Flash the updated firmware, connect the reader
 and use a Web Serial browser as above.
 
-1. In **Materials**, open the roll menu, choose **Edit → Pair NFC tag** and
-   select the USB port. Present only the intended tag.
+1. In **Materials**, open the roll menu and choose **Edit**. If the
+   [import](../../docs/provider-support.md#import-a-spoolman-snapshot) suggested
+   a UID, choose **Verify NFC tag**. Otherwise choose **Pair NFC tag**.
+   Select the USB port and present only the intended tag. If the UID differs,
+   check the roll. To correct a duplicate or wrong suggestion, choose
+   **Discard suggestion** on the incorrect roll and save. Check archived
+   rolls too. The original custom field remains available for reference.
 2. Check the 14 hexadecimal digits and choose **Save**. PrintStash stores
    the UID on the roll. No data is written to the tag.
 3. Choose **Scan NFC** to reopen the roll. A phone reading an existing URL

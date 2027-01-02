@@ -76,6 +76,7 @@ def _read(spool: LocalSpool, in_progress_g: float | None = None) -> LocalSpoolRe
         else None
     )
     return LocalSpoolRead(
+        pending_nfc_uid=spool.pending_nfc_uid,
         nfc_uid=spool.nfc_uid,
         in_progress_g=in_progress_g,
         specifications=specs,
@@ -263,6 +264,21 @@ def update(
         changes["tare_mg"] = _tare_milligrams(payload.tare_g)
     with _command(session, actor):
         spool = _at_revision(session, spool_id, payload.revision)
+        if spool.pending_nfc_uid is not None and "nfc_uid" in payload.model_fields_set:
+            if payload.nfc_uid is not None:
+                if payload.nfc_uid != spool.pending_nfc_uid:
+                    raise OperationError("spool_tag_mismatch", kind=ErrorKind.CONFLICT)
+                duplicate = session.exec(
+                    select(LocalSpool.id)
+                    .where(
+                        col(LocalSpool.pending_nfc_uid) == payload.nfc_uid,
+                        col(LocalSpool.id) != spool_id,
+                    )
+                    .limit(1)
+                ).first()
+                if duplicate is not None:
+                    raise OperationError("spool_tag_ambiguous", kind=ErrorKind.CONFLICT)
+            changes["pending_nfc_uid"] = None
         if payload.nfc_uid is not None and payload.nfc_uid != spool.nfc_uid:
             owner = session.exec(
                 select(LocalSpool.id).where(col(LocalSpool.nfc_uid) == payload.nfc_uid)
@@ -386,12 +402,14 @@ def preview_snapshot(session: Session, snapshot: SpoolmanSnapshot) -> ImportPrev
             ).where(col(LocalSpoolMovement.operation_id).in_(batch))
         )
     }
-    new = unchanged = archived = active_mg = 0
+    new = unchanged = archived = active_mg = tag_hints = 0
     conflicts = []
     for row, opening in openings:
         digest = previous.get(str(opening.operation_id))
         if digest is None:
             new += 1
+            if row.tag_hint() is not None:
+                tag_hints += 1
             if row.archived:
                 archived += 1
             else:
@@ -408,6 +426,7 @@ def preview_snapshot(session: Session, snapshot: SpoolmanSnapshot) -> ImportPrev
         feeds=feeds,
         prints=prints,
         new=new,
+        tag_hints=tag_hints,
         archived=archived,
         active_grams=_grams(active_mg),
         unchanged=unchanged,
@@ -443,6 +462,7 @@ def import_snapshot(
                 continue
             spool = _open(session, actor, opening, digest, reason=f"Spoolman #{row.id}")
             spool.archived = row.archived
+            spool.pending_nfc_uid = row.tag_hint()
             opened[row.id] = spool
         if plan is not None:
             migration.transfer(session, actor, opened, plan)
