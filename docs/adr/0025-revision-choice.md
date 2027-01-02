@@ -73,7 +73,9 @@ reopens the original row and restores its reservation even if an administrator
 allowed rediscovery while it was in Trash. A live or pending publication keeps
 its name. If another Revision has already claimed the path, [restore returns a
 conflict](../../backend/tests/integration/modules/slicing/test_mounted_trials.py)
-and leaves the earlier Revision in Trash.
+and leaves the earlier Revision in Trash. Purging a Model can leave its mounted
+file on disk. An administrator can then release the unused name for discovery.
+The digest still requires manual review.
 
 After a failure, [ingestion](../../backend/app/modules/ingestion/ingestion.py)
 can undo only a creation whose reservation is still pending in a fresh

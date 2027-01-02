@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from sqlmodel import select
 
-from app.db.models import ExternalLibraryTombstone, File, FileRevisionStatus
+from app.db.models import ExternalLibraryTombstone, File, FileRevisionStatus, Model
 from app.modules.library import revisions as library_revisions
 from app.modules.library import trash
 from app.modules.library.source_tombstones import PendingWriteback
@@ -142,3 +142,35 @@ class TestMountedTrials:
         live = [row for row in owners if row.deleted_at is None]
         assert len(live) == 1 and live[0].id != trial.id
         assert live[0].manual_promotion_only and not live[0].is_recommended
+
+    def test_rediscovery_after_model_purge_keeps_the_surviving_gcode_under_review(
+        self, db_session, mounted_preview, client, auth_headers
+    ):
+        actor, preview, library, _ = mounted_preview
+        saved = revisions.save(db_session, actor, preview.id)
+        trial = db_session.get_one(File, saved.revision_file_id)
+        key, path = trial.source_key, Path(trial.path)
+        model = db_session.get_one(Model, saved.model_id)
+        trash.soft_delete_model(db_session, model)
+        trash.hard_delete_model(db_session, model)
+        db_session.commit()
+        db_session.expire_all()
+        assert path.is_file()
+        assert db_session.get(File, saved.revision_file_id) is None
+        before = external_library.scan_library(library.id)
+        assert not before["errors"] and before["added"] == 0
+
+        cleared = client.post(
+            f"/api/v1/libraries/{library.id}/rediscover",
+            json={"source_key": key},
+            headers=auth_headers,
+        )
+
+        assert cleared.json() == {"cleared": True}
+        result = external_library.scan_library(library.id)
+        assert not result["errors"] and result["added"] == 1
+        found = db_session.exec(select(File).where(File.path == str(path))).one()
+        assert found.ingestion_key != f"slice:{preview.id}"
+        assert found.sha256 == preview.result.sha256
+        assert found.revision_status == FileRevisionStatus.NEEDS_TEST
+        assert found.manual_promotion_only and not found.is_recommended

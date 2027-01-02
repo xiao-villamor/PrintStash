@@ -217,14 +217,18 @@ def _reserved_by_another(
     )
 
 
-def _occupied(session: Session, library_id: int, source_key: str, path: str) -> bool:
+def _occupied(
+    session: Session, library_id: int, source_key: str, path: str | None = None
+) -> bool:
+    key = col(File.source_key) == source_key
+    location = key if path is None else or_(key, col(File.path) == path)
     return (
         session.exec(
             select(File.id)
             .where(
                 File.external_library_id == library_id,
                 live(File),
-                or_(col(File.source_key) == source_key, col(File.path) == path),
+                location,
             )
             .limit(1)
         ).first()
@@ -422,13 +426,17 @@ def clear_model_tombstones(session: Session, models: Iterable[Model]) -> None:
 
 
 def release_for_rediscovery(session: Session, library_id: int, source_key: str) -> bool:
-    """Only removed sources can be reopened while a publication owns its name."""
+    """Release an unused path without forgetting which bytes require review."""
     begin_write(session, immediate=True)
     row = _lock_key(session, library_id, source_key)
     if (
         row is None
         or row.cleared_at is not None
-        or row.reason in (_MANUAL_REVISION, "pending_writeback")
+        or row.reason == "pending_writeback"
+        or (
+            row.reason == _MANUAL_REVISION
+            and _occupied(session, library_id, source_key)
+        )
     ):
         return False
     row.cleared_at = utcnow()

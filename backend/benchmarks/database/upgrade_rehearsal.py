@@ -18,6 +18,7 @@ from alembic import command
 from app.core.time import utcnow
 from app.db.migrate import _alembic_config, run_migrations, schema_is_current
 from app.db.models import PrintJob, ProvenanceCapture
+from app.db.stored_ids import stored_id
 from app.db.url import normalize_database_url
 from tests.containers import fresh_postgres_database, shutdown_containers
 from tests.factories import (
@@ -119,20 +120,23 @@ def measure(url, dbfile, engine, size):
     config = _alembic_config(url)
     run_migrations(url)
     command.downgrade(config, "1abdc2e1a5b7")
-    with orm_writable(engine), Session(engine) as session:
+    with orm_writable(engine, seed_printers=True), Session(engine) as session:
         models = [build_model(session, f"Part {i}") for i in range(10)]
         files = [build_file(session, m) for m in models]
-        printers = [build_printer(session, name=f"Printer {i}").id for i in range(10)]
-        source = build_provenance_source(session, models[0]).id
+        printers = [
+            stored_id(build_printer(session, name=f"Printer {i}")) for i in range(10)
+        ]
+        source = stored_id(build_provenance_source(session, models[0]))
+        connection = session.connection()
         start = utcnow() - timedelta(minutes=size)
         for offset in range(0, size, 1000):
             indices = range(offset, min(offset + 1000, size))
-            session.execute(
-                insert(PrintJob.__table__),
+            connection.execute(
+                insert(PrintJob),
                 list(print_history_rows(files, printers, indices, start)),
             )
-            session.execute(
-                insert(ProvenanceCapture.__table__),
+            connection.execute(
+                insert(ProvenanceCapture),
                 [
                     dict(
                         provenance_source_id=source,
