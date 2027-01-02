@@ -5,11 +5,15 @@ import { describe, expect, it } from "vitest";
 
 const CATALOGS = [
   "src/locales/zh-CN.json",
+  "src/features/slicing/messages/zh-CN.json",
   "src/features/printers/observed/messages/zh-CN.json",
   "src/components/settings/notification-targets/messages/zh-CN.json",
 ];
 const BUILD_PLATE = new Set([
   "Build plate grid",
+  "chooseFace",
+  "support_on_build_plate_only",
+  "volumeHint",
   "fault.wrong_build_plate",
   "viewer.showBed",
   "viewer.hideBed",

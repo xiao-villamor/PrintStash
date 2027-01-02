@@ -9804,7 +9804,7 @@
   "slicing_profile_changed": "预设已更改。请先重新加载配置，再进行切片。",
   "slicing_incompatible": "请检查盘、喷嘴和耗材是否与所选打印机配置兼容。",
   "slicing_project_review": "切片前请检查项目导入限制。",
-  "slicing_import_limit": "项目超出导入限制。请减少打印板或简化模型。",
+  "slicing_import_limit": "项目超出导入限制。请减少盘数或简化模型。",
   "slicing_import_unavailable": "项目读取器不可用。请检查服务器安装后重试。",
   "slicing_import_unsupported": "此项目无法安全转换，请导出受支持的 3MF 或 STL 后重试。",
   "slicing_registry_invalid": "请检查服务器的切片引擎配置文件并重新加载。",
