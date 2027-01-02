@@ -1,15 +1,17 @@
 """Rebuild staging and Job checks while preserving pre-existing vault data."""
 
 import hashlib
+from datetime import datetime
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from alembic import command
 from app.db.migrate import _alembic_config, run_migrations
 from app.db.models import (
+    ExternalLibraryTombstone,
     File,
     Job,
     JobKind,
@@ -17,13 +19,16 @@ from app.db.models import (
     SliceRequest,
     StagingLease,
 )
+from app.db.stored_ids import stored_id
 from app.modules.ingestion.staging_leases import create_job_lease
 from tests.containers import fresh_postgres_database
 from tests.factories import build_file, build_job, build_model, build_user
 from tests.factories.migration_rows import orm_writable
+from tests.factories.ops import build_external_library
 
 BEFORE = "6bdae09f919d"
 AFTER = "b2f1537a9dba"
+WITH_DIGEST_INDEX = "87b961fd5125"
 
 
 @pytest.fixture(
@@ -64,6 +69,54 @@ def previous_vault(request, sqlite_at_revision, tmp_path):
 
 
 class TestSlicingMigration:
+    def test_index_roundtrip_preserves_mounted_trial_history(
+        self, previous_vault, tmp_path
+    ):
+        config, engine, _ = previous_vault
+        command.upgrade(config, AFTER)
+        with orm_writable(engine), Session(engine) as session:
+            library = build_external_library(session, tmp_path / "mount")
+            for name, cleared in (("current", None), ("earlier", datetime(2026, 1, 2))):
+                session.add(
+                    ExternalLibraryTombstone(
+                        library_id=stored_id(library),
+                        source_key=f"{name}.gcode",
+                        reason="manual_revision",
+                        sha256="d" * 64,
+                        cleared_at=cleared,
+                    )
+                )
+            session.commit()
+
+        def history():
+            table = ExternalLibraryTombstone
+            with Session(engine) as session:
+                reservations = session.exec(
+                    select(table).order_by(col(table.source_key))
+                )
+                return [row.model_dump() for row in reservations]
+
+        def indexed():
+            return any(
+                index["name"] == "ix_external_tombstones_active_digest"
+                and index["column_names"] == ["library_id", "sha256"]
+                for index in inspect(engine).get_indexes("external_library_tombstones")
+            )
+
+        original = history()
+        assert len(original) == 2
+        assert not indexed()
+
+        command.upgrade(config, WITH_DIGEST_INDEX)
+        assert indexed()
+        assert history() == original
+        command.downgrade(config, AFTER)
+        assert not indexed()
+        assert history() == original
+        command.upgrade(config, WITH_DIGEST_INDEX)
+        assert indexed()
+        assert history() == original
+
     def test_preserves_earlier_job_inputs_with_their_revision(self, previous_vault):
         config, engine, (owner, revision_id, job_id) = previous_vault
 

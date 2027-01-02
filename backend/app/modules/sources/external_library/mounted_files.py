@@ -31,7 +31,11 @@ from app.modules.ingestion.ingestion import (
     persist_artifact,
 )
 from app.modules.ingestion.unused_models import withdrawn_on_failure
-from app.modules.library.source_tombstones import prepare_trial_move, reserve_trial_copy
+from app.modules.library.source_tombstones import (
+    prepare_trial_move,
+    refresh_trial_reservation,
+    reserve_trial_copy,
+)
 from app.modules.storage.hashing import sha256_stream
 
 from ..linked_files import follow_moved_models, move_linked_file
@@ -137,10 +141,14 @@ def prepare_gcode_refresh(
         or file.file_type != FileType.GCODE
     ):
         return False
-    if not file.manual_promotion_only:
-        if library_id is None or source_key not in (None, entry.key):
-            raise ValueError("external_source_key_mismatch")
-        key = reserve_trial_copy(session, library_id, entry.key, digest)
+    if library_id is None or source_key not in (None, entry.key):
+        raise ValueError("external_source_key_mismatch")
+    if file.manual_promotion_only:
+        refresh_trial_reservation(session, file, digest)
+    else:
+        key = reserve_trial_copy(
+            session, library_id, entry.key, digest, ingestion_key=file.ingestion_key
+        )
         if key is not None:
             file.source_key = entry.key
             file.ingestion_key = key

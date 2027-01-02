@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from base64 import urlsafe_b64encode
 from collections.abc import Mapping
@@ -114,15 +115,21 @@ def _has_trial(session: Session, library_id: int, digest: str) -> bool:
             reason.in_(("pending_writeback", _MANUAL_REVISION)),
             reason.like("moved:%"),
             reason.like("copy:%"),
+            reason.like("ingest:%"),
         ),
     )
     return session.exec(select(or_(saved.exists(), reserved.exists()))).one()
 
 
 def reserve_trial_copy(
-    session: Session, library_id: int, source_key: str, digest: str
+    session: Session,
+    library_id: int,
+    source_key: str,
+    digest: str,
+    *,
+    ingestion_key: str | None = None,
 ) -> str | None:
-    """Allocate a copy's own identity and path inside its catalog transaction."""
+    """Keep the original import key when the edited file already belongs to a Job."""
     if _lock_library(session, library_id) != LibrarySourceKind.MOUNTED:
         return None
     row = _lock_key(session, library_id, source_key)
@@ -136,16 +143,53 @@ def reserve_trial_copy(
     row.sha256 = digest
     row.cleared_at = None
     session.add(row)
-    return f"trial-copy:{uuid4().hex}"
+    return ingestion_key if ingestion_key is not None else f"trial-copy:{uuid4().hex}"
 
 
 def former_trial_reason(ingestion_key: str | None) -> str | None:
-    """Keep the original slice or independent copy UUID in the 32-character reason."""
-    match = re.fullmatch(r"(slice|trial-copy):([0-9a-f]{32})", ingestion_key or "")
-    if not match:
+    """Fit a stable marker for the owning slice, independent copy or import in 32 characters."""
+    if not ingestion_key:
         return None
+    match = re.fullmatch(r"(slice|trial-copy):([0-9a-f]{32})", ingestion_key)
+    if not match:
+        identity = hashlib.sha256(ingestion_key.encode()).digest()[:16]
+        return "ingest:" + urlsafe_b64encode(identity).decode("ascii")
     prefix = "moved:" if match[1] == "slice" else "copy:"
     return prefix + urlsafe_b64encode(bytes.fromhex(match[2])).decode("ascii")
+
+
+def refresh_trial_reservation(session: Session, file: File, digest: str) -> None:
+    """A changed trial keeps its current name and the earlier names it owns."""
+    library_id, source_key = file.external_library_id, file.source_key
+    if library_id is None or not source_key or not file.manual_promotion_only:
+        raise ValueError("external_source_key_missing")
+    if _lock_library(session, library_id) != LibrarySourceKind.MOUNTED:
+        raise ValueError("remote_writeback_disabled")
+    row = _lock_key(session, library_id, source_key)
+    if (
+        row is None
+        or row.reason != _MANUAL_REVISION
+        or row.cleared_at is not None
+        or row.sha256 != file.sha256
+    ):
+        raise RuntimeError("writeback_claim_changed")
+    row.sha256 = digest
+    former = former_trial_reason(file.ingestion_key)
+    if former is None:
+        return
+    earlier = session.exec(
+        select(ExternalLibraryTombstone)
+        .where(
+            ExternalLibraryTombstone.library_id == library_id,
+            ExternalLibraryTombstone.sha256 == file.sha256,
+            col(ExternalLibraryTombstone.cleared_at).is_(None),
+            ExternalLibraryTombstone.reason == former,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    for reservation in earlier:
+        reservation.sha256 = digest
 
 
 def _reserved_by_another(

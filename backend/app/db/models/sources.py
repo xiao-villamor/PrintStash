@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, column_property
 from sqlmodel import Field, select
@@ -130,6 +131,13 @@ class ExternalLibraryTombstone(SQLModel, table=True):
     __table_args__ = (
         UniqueConstraint(
             "library_id", "source_key", name="uq_external_tombstone_source_key"
+        ),
+        Index(
+            "ix_external_tombstones_active_digest",
+            "library_id",
+            "sha256",
+            sqlite_where=text("cleared_at IS NULL AND sha256 IS NOT NULL"),
+            postgresql_where=text("cleared_at IS NULL AND sha256 IS NOT NULL"),
         ),
     )
 

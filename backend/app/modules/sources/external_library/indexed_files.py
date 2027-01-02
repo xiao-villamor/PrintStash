@@ -46,7 +46,7 @@ def read_indexed_files(
     Models inside archives are left out: they are reconciled per archive.
     """
     prefix = str(root.joinpath(*scope)) + os.sep if scope else ""
-    rows = session.execute(
+    rows = session.exec(
         select(
             *(col(getattr(File, name)) for name in IndexedFile._fields),
         )

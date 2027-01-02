@@ -300,7 +300,7 @@ def _reserve_next_version(session: Session, model_id: int) -> int:
         .values(next_file_version=reserved + 1)
         .returning(col(Model.next_file_version))
     )
-    next_value = session.execute(statement).scalar_one_or_none()
+    next_value = session.exec(statement).scalar_one_or_none()
     if next_value is None:
         raise RuntimeError("artifact_model_not_found")
     return int(next_value) - 1
@@ -682,6 +682,32 @@ def _refuse_present_bytes(
         )
 
 
+def _review_discovery(session: Session, command: ArtifactCommand) -> ArtifactCommand:
+    destination = command.destination
+    if (
+        command.file_type != FileType.GCODE
+        or not isinstance(destination, ExternalIndexed)
+        or isinstance(destination, ExternalArchived)
+    ):
+        return command
+    key = reserve_trial_copy(
+        session,
+        destination.library_id,
+        destination.source_key,
+        command.blob_hash,
+        ingestion_key=command.ingestion_key,
+    )
+    if key is None:
+        return command
+    return replace(
+        command,
+        ingestion_key=key,
+        revision=Revision(
+            status=FileRevisionStatus.NEEDS_TEST, manual_promotion_only=True
+        ),
+    )
+
+
 def _record(
     session: Session,
     command: ArtifactCommand,
@@ -700,21 +726,8 @@ def _record(
     assert model_id is not None
     destination = command.destination
     external = not isinstance(destination, VaultDestination)
+    command = _review_discovery(session, command)
     revision = command.revision
-    ingestion_key = command.ingestion_key
-    if (
-        command.file_type == FileType.GCODE
-        and isinstance(destination, ExternalIndexed)
-        and not isinstance(destination, ExternalArchived)
-    ):
-        copy_key = reserve_trial_copy(
-            session, destination.library_id, destination.source_key, command.blob_hash
-        )
-        if copy_key is not None:
-            revision = Revision(
-                status=FileRevisionStatus.NEEDS_TEST, manual_promotion_only=True
-            )
-            ingestion_key = copy_key
     design_version = design_versions.place_artifact(
         session, model_id, command.design, command.file_type
     )
@@ -739,7 +752,7 @@ def _record(
         if isinstance(destination, VaultDestination)
         else destination.library_id,
         source_mtime=published.source_mtime,
-        ingestion_key=ingestion_key,
+        ingestion_key=command.ingestion_key,
     )
     if command.file_type == FileType.GCODE:
         if revision.is_recommended:

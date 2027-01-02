@@ -46,12 +46,18 @@ lock on the Library with the operation that reserves a pending write. A scan
 that began earlier can then see a trial saved during comparison. The check,
 the copy's independent identity and the reservation for its first name commit
 with the **Needs test** Revision. Other mounts have independent review histories.
+A partial index on Library and digest covers active reservations with known
+bytes. A new G-code path can then look up matching trials without reading
+the entire history of the mount.
 
 [Refreshing an existing path](../../backend/app/modules/sources/external_library/mounted_files.py)
 can also reveal trial bytes. Under the Model lock, the scan withdraws any
 recommendation for the previous contents before recording the new digest.
 A rename can carry a recommendation only while the file still matches the
-bytes compared by the scan.
+bytes compared by the scan. Updating a trial also updates the reservations for
+its current name and its own earlier names in the same transaction. The scan
+keeps the original ingestion key so a Job interrupted after committing the
+upload can still find the Revision.
 
 Moving a Model to Trash and restoring it only changes discovery for live
 Artifacts that follow the Model. A separately deleted Revision stays in

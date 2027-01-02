@@ -155,7 +155,7 @@ def claim_scan(
     """
     token = uuid.uuid4().hex
     now = utcnow()
-    claimed = session.execute(
+    claimed = session.exec(
         update(ExternalLibrary)
         .execution_options(synchronize_session=False)
         .where(
