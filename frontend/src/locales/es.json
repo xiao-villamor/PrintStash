@@ -9937,6 +9937,7 @@
   "slicing_browser_invalid": "Comprueba el paquete de laminado en navegador del servidor. Falta un archivo o ha cambiado.",
   "slicing_browser_output": "El G-code no coincide con la configuración revisada en el navegador. Vuelve a laminar la placa.",
   "slicing_browser_spacing": "El motor del navegador no pudo calcular el espaciado de las líneas para este modelo. Prueba una altura de capa de 0,20 mm o menos.",
+  "slicing_trial_path_in_use": "Otra laminación ocupa esta ruta de la biblioteca. Revisa el archivo actual antes de restaurar la revisión.",
   "slicing_invalid_source": "Comprueba el STL, 3MF o STEP y sus dimensiones. El límite es de 50 MiB por archivo.",
   "slicing_unsupported_color": "Exporta un STL sin atributos para continuar. Para conservar las asignaciones de material compatibles, abre el proyecto 3MF original.",
   "slicing_invalid_plate": "Revisa la posición de las piezas, el volumen de impresión y las separaciones.",

@@ -58,7 +58,11 @@ or removed between slices.
 On a mounted library, an extra copy of an experimental G-code file can appear
 under a different name. PrintStash keeps the copy as **Needs test** when
 its bytes match a trial on that mount. This also applies if the copy replaces
-a recommended file. Review the new contents before recommending them.
+a recommended file or shows up after the original changed. Review the new
+contents before recommending them. If you rediscover a removed file before
+restoring its Revision, a scan can register a new Revision at the same path.
+Check the current file first. Restore leaves the older Revision in Trash when
+another slice already owns the path.
 
 If the current engine goes offline, keep the tab open. You can still edit the
 plate or review an open 3MF project. Choose **Retry** when the engine is back.

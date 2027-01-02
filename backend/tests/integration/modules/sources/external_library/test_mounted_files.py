@@ -22,6 +22,7 @@ from app.db.models import (
 from app.db.session import get_session_factory
 from app.modules.ingestion.commit_outcome import settle_if_committed
 from app.modules.ingestion.ingestion import StagedArtifact, commit_staged_artifact
+from app.modules.library import revisions, trash
 from app.modules.library.source_tombstones import PendingWriteback
 from app.modules.sources import external_library
 from app.modules.sources.external_library import mounted_scan
@@ -173,6 +174,50 @@ class TestPrepareGcodeRefresh:
 
 
 class TestApplyMoves:
+    def test_trashing_a_moving_upload_never_claims_an_experimental_name(
+        self, db_session, trials, make_job, make_user, monkeypatch
+    ):
+        library_id, root, _, _ = trials
+        job = make_job(kind=JobKind.INGESTION_UPLOAD)
+        actor = make_user(superuser=True)
+        name = "initial.gcode"
+        committed = commit_staged_artifact(
+            StagedArtifact(
+                staged_path=stage(name, gcode_bytes("ordinary")),
+                original_filename=name,
+                model_name="Independent upload",
+                file_type=FileType.GCODE,
+                target_library_id=library_id,
+            ),
+            ingestion_key=job.id,
+        )
+        file = db_session.get_one(File, committed.file_id)
+        renamed = Path(file.path).rename(root / "renamed.gcode")
+        assert _scan(library_id)["moved"] == 1
+        db_session.refresh(file)
+        assert file.ingestion_key == job.id and not file.manual_promotion_only
+        target = renamed.rename(root / "again.gcode")
+        compare = mounted_scan.compare_with_catalog
+
+        def trash_after_comparison(*args, **kwargs):
+            changes = compare(*args, **kwargs)
+            assert changes.moves.files[str(target)].id == file.id
+            revisions.remove_revision(db_session, actor, file.model_id, file.id)
+            return changes
+
+        with monkeypatch.context() as patch:
+            patch.setattr(mounted_scan, "compare_with_catalog", trash_after_comparison)
+            assert _scan(library_id)["moved"] == 0
+        trash.restore_resource(db_session, file)
+
+        result = _scan(library_id)
+
+        assert result["moved"] == 1
+        assert result["added"] == result["removed"] == 0
+        db_session.refresh(file)
+        assert file.path == str(target) and file.deleted_at is None
+        assert file.is_recommended and not file.manual_promotion_only
+
     def test_a_changed_move_cannot_carry_a_recommendation_to_trial_bytes(
         self, db_session, trials, monkeypatch
     ) -> None:

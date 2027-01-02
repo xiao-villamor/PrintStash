@@ -9812,6 +9812,7 @@
   "slicing_browser_invalid": "请检查服务器上的浏览器切片包。有文件丢失或发生更改。",
   "slicing_browser_output": "G-code 与确认的浏览器配置不一致。请重新切片。",
   "slicing_browser_spacing": "浏览器切片引擎无法计算该模型的线间距。请尝试将层高设为 0.20 毫米或更低。",
+  "slicing_trial_path_in_use": "此库路径已被其他切片结果占用。请先检查当前文件，再恢复此修订版。",
   "slicing_invalid_source": "请检查 STL、3MF 或 STEP 文件和尺寸，每个文件不超过 50 MiB。",
   "slicing_unsupported_color": "请导出不带属性的 STL 文件后继续。要保留受支持的材料分配，请打开原始 3MF 项目。",
   "slicing_invalid_plate": "请检查对象位置、打印范围和间距。",

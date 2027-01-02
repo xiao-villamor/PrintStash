@@ -311,6 +311,7 @@ const ERROR_MESSAGES = {
   slicing_browser_invalid: "slicing_browser_invalid",
   slicing_browser_output: "slicing_browser_output",
   slicing_browser_spacing: "slicing_browser_spacing",
+  slicing_trial_path_in_use: "slicing_trial_path_in_use",
   slicing_invalid_source: "slicing_invalid_source",
   slicing_unsupported_color: "slicing_unsupported_color",
   slicing_invalid_plate: "slicing_invalid_plate",

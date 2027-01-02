@@ -12,6 +12,7 @@ from alembic import command
 from app.db.migrate import _alembic_config, run_migrations
 from app.db.models import (
     ExternalLibraryTombstone,
+    ExternalLibraryTrialDigest,
     File,
     Job,
     JobKind,
@@ -29,6 +30,7 @@ from tests.factories.ops import build_external_library
 BEFORE = "6bdae09f919d"
 AFTER = "b2f1537a9dba"
 WITH_DIGEST_INDEX = "87b961fd5125"
+WITH_DIGEST_HISTORY = "59bde10d0060"
 
 
 @pytest.fixture(
@@ -69,6 +71,65 @@ def previous_vault(request, sqlite_at_revision, tmp_path):
 
 
 class TestSlicingMigration:
+    def test_history_includes_existing_trial_bytes_once_per_mount(
+        self, previous_vault, tmp_path
+    ):
+        config, engine, _ = previous_vault
+        command.upgrade(config, WITH_DIGEST_INDEX)
+        with orm_writable(engine), Session(engine) as session:
+            first = stored_id(build_external_library(session, tmp_path / "mount"))
+            other = stored_id(build_external_library(session, tmp_path / "other"))
+            for library in (first, other):
+                build_file(
+                    session,
+                    build_model(session),
+                    filename="saved.gcode",
+                    external=True,
+                    external_library_id=library,
+                    manual_promotion_only=True,
+                    trashed=True,
+                    sha256="d" * 64,
+                )
+            for reason, digest in (
+                ("manual_revision", "d" * 64),
+                ("pending_writeback", "e" * 64),
+                ("revision_trashed", "f" * 64),
+            ):
+                session.add(
+                    ExternalLibraryTombstone(
+                        library_id=first,
+                        source_key=f"{reason}.gcode",
+                        reason=reason,
+                        sha256=digest,
+                    )
+                )
+            session.commit()
+
+        command.upgrade(config, WITH_DIGEST_HISTORY)
+
+        def history():
+            with Session(engine) as session:
+                rows = session.exec(select(ExternalLibraryTrialDigest))
+                return {(row.library_id, row.sha256) for row in rows}
+
+        expected = {(first, "d" * 64), (other, "d" * 64), (first, "e" * 64)}
+        assert history() == expected
+        with pytest.raises(RuntimeError, match="Cannot discard mounted trial history"):
+            command.downgrade(config, WITH_DIGEST_INDEX)
+        assert history() == expected
+
+    def test_empty_trial_history_can_be_rolled_back(self, previous_vault):
+        config, engine, (_, revision, _) = previous_vault
+        command.upgrade(config, WITH_DIGEST_HISTORY)
+        command.downgrade(config, WITH_DIGEST_INDEX)
+        assert "external_library_trial_digests" not in inspect(engine).get_table_names()
+
+        command.upgrade(config, WITH_DIGEST_HISTORY)
+
+        with Session(engine) as session:
+            assert session.get_one(File, revision).is_recommended
+            assert not session.exec(select(ExternalLibraryTrialDigest)).all()
+
     def test_index_roundtrip_preserves_mounted_trial_history(
         self, previous_vault, tmp_path
     ):

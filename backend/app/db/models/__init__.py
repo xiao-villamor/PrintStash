@@ -428,6 +428,9 @@ from .sources import (
     ExternalLibraryTombstone as ExternalLibraryTombstone,
 )
 from .sources import (
+    ExternalLibraryTrialDigest as ExternalLibraryTrialDigest,
+)
+from .sources import (
     RemoteDiscoveryDirectory as RemoteDiscoveryDirectory,
 )
 from .sources import (

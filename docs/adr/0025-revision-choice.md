@@ -50,6 +50,13 @@ A partial index on Library and digest covers active reservations with known
 bytes. A new G-code path can then look up matching trials without reading
 the entire history of the mount.
 
+A name can change hands, and a scoped scan can miss a copy in a sibling
+folder. [Trial digests](../../backend/app/db/models/sources.py) therefore
+belong to the Library independently of its paths. Reserving a generated file
+records its digest before publication. Replacing a trial keeps both digests
+under review. Removing the Library removes that history. A digest says that a
+copy needs review. Only the original Revision can identify its source slice.
+
 [Refreshing an existing path](../../backend/app/modules/sources/external_library/mounted_files.py)
 can also reveal trial bytes. Under the Model lock, the scan withdraws any
 recommendation for the previous contents before recording the new digest.
@@ -62,8 +69,11 @@ upload can still find the Revision.
 Moving a Model to Trash and restoring it only changes discovery for live
 Artifacts that follow the Model. A separately deleted Revision stays in
 Trash. [Restoring an experimental Revision](../../backend/tests/integration/modules/slicing/test_revisions.py)
-reopens the original row and preserves its source key reservation. Otherwise
-a scan could register the same G-code as an ordinary first recommendation.
+reopens the original row and restores its reservation even if an administrator
+allowed rediscovery while it was in Trash. A live or pending publication keeps
+its name. If another Revision has already claimed the path, [restore returns a
+conflict](../../backend/tests/integration/modules/slicing/test_mounted_trials.py)
+and leaves the earlier Revision in Trash.
 
 After a failure, [ingestion](../../backend/app/modules/ingestion/ingestion.py)
 can undo only a creation whose reservation is still pending in a fresh

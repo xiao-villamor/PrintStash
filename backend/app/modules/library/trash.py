@@ -833,7 +833,8 @@ def restore_resource(session: Session, resource, *, commit: bool = True) -> None
                 not resource.manual_promotion_only
                 and not revision_choices.has_recommendation(session, resource)
             )
-        source_tombstones.clear_file_tombstone(session, resource)
+        if not source_tombstones.restore_file_source(session, resource):
+            raise PurgeConflictError("slicing_trial_path_in_use")
     _stage_restore(session, resource)
     if isinstance(resource, File):
         session.flush()

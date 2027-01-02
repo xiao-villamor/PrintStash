@@ -7,6 +7,7 @@ from pydantic import NaiveDatetime
 from sqlalchemy import (
     JSON,
     BigInteger,
+    CheckConstraint,
     Column,
     Index,
     Text,
@@ -122,6 +123,18 @@ class ExternalLibrary(SQLModel, table=True):
 
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class ExternalLibraryTrialDigest(SQLModel, table=True):
+    """Bytes that require review even after a mounted file changes or disappears."""
+
+    __tablename__ = "external_library_trial_digests"
+    __table_args__ = (CheckConstraint("length(sha256) = 64", name="sha256_length"),)
+
+    library_id: int = Field(
+        foreign_key="external_libraries.id", ondelete="CASCADE", primary_key=True
+    )
+    sha256: str = Field(primary_key=True, max_length=64)
 
 
 class ExternalLibraryTombstone(SQLModel, table=True):

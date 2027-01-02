@@ -477,6 +477,16 @@ describe("getErrorMessage", () => {
 });
 
 describe("localized error recovery", () => {
+  it("explains why a mounted slice cannot reclaim its previous name", () => {
+    localStorage.setItem("printstash.locale", "es");
+    try {
+      const error = new ApiError(409, "slicing_trial_path_in_use", "");
+      expect(userMessage(error)).toContain("Revisa el archivo actual");
+    } finally {
+      localStorage.removeItem("printstash.locale");
+    }
+  });
+
   it("localizes error recovery", () => {
     localStorage.setItem("printstash.locale", "es");
     try {

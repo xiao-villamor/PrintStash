@@ -13,12 +13,10 @@ from sqlalchemy import event, update
 from sqlalchemy.exc import OperationalError
 from sqlmodel import col, create_engine, select
 
-from app.core.config import _overlay
 from app.core.errors import OperationError
 from app.core.time import utcnow
 from app.db.models import (
     ExternalLibrary,
-    ExternalLibraryCollectionMode,
     ExternalLibraryTombstone,
     File,
     FileRevisionStatus,
@@ -28,7 +26,6 @@ from app.db.models import (
     User,
 )
 from app.db.session import SQLiteSessionFactory, _set_sqlite_pragmas
-from app.modules.administration import runtime_config
 from app.modules.ingestion import ingestion, staging_cleanup
 from app.modules.library import revisions as library_revisions
 from app.modules.library import trash
@@ -39,7 +36,7 @@ from app.modules.sources.root_binding import ExternalRootBindingError
 from app.modules.storage.storage_backend import local as storage_local
 from app.modules.storage.storage_backend.local import LocalStorageBackend
 from tests.factories.meshes import box_stl
-from tests.factories.slicing import CONFIG, RUNNER, slice_plan
+from tests.factories.slicing import slice_plan
 
 
 def _mount_method(monkeypatch, method):
@@ -64,50 +61,6 @@ def _mount_method(monkeypatch, method):
 @pytest.fixture(params=["link", "copy", "mount_link"])
 def publication_method(request, monkeypatch):
     _mount_method(monkeypatch, request.param)
-
-
-@pytest.fixture
-def mounted_preview(
-    db_session,
-    make_user,
-    make_model,
-    make_file,
-    make_external_library,
-    make_collection,
-    work_engine,
-    tmp_path,
-):
-    _overlay.update(slicing_runner=str(RUNNER), slicing_config=str(CONFIG))
-    runtime_config.set_external_libraries_enabled(db_session, True)
-    root = tmp_path / "mount"
-    root.mkdir()
-    library = make_external_library(
-        root,
-        writeback_enabled=True,
-        collection_mode=ExternalLibraryCollectionMode.MIRROR,
-    )
-    collection = make_collection("Clamps", parent=make_collection("Parts"))
-    model = make_model(collection=collection)
-    mesh = root / "Parts" / "Clamps" / "clip.stl"
-    mesh.parent.mkdir(parents=True)
-    data = box_stl(10, 12, 14)
-    mesh.write_bytes(data)
-    source = make_file(
-        model,
-        filename=mesh.name,
-        path=str(mesh),
-        external=True,
-        external_library_id=library.id,
-        size_bytes=len(data),
-        sha256=hashlib.sha256(data).hexdigest(),
-    )
-    actor = make_user(superuser=True)
-    plan = slice_plan(model.id, source.design_version_id, source.id, source.sha256)
-    queued = service.create(db_session, actor, plan, "nas")
-    work_engine.drain()
-    preview = service.get(db_session, actor, queued.id)
-    assert preview.stage == SliceStage.COMPLETED
-    return actor, preview, library, root
 
 
 def _external_toolpaths(session):

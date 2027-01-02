@@ -19,6 +19,7 @@ from app.core.time import utcnow
 from app.db.models import (
     ExternalLibrary,
     ExternalLibraryTombstone,
+    ExternalLibraryTrialDigest,
     File,
     LibrarySourceKind,
     Model,
@@ -76,6 +77,7 @@ class PendingWriteback:
             )
         elif not self._owns(row):
             raise FileExistsError(self.source_key)
+        _remember_trial(session, self.library_id, self.sha256)
 
     def pending(self, session: Session) -> bool:
         row = _lock_key(session, self.library_id, self.source_key)
@@ -100,7 +102,17 @@ def _lock_library(session: Session, library_id: int) -> LibrarySourceKind:
     return LibrarySourceKind(kind)
 
 
+def _remember_trial(session: Session, library_id: int, digest: str) -> None:
+    """The Library lock serializes the first reservation of each digest."""
+    if session.get(ExternalLibraryTrialDigest, (library_id, digest)) is None:
+        session.add(ExternalLibraryTrialDigest(library_id=library_id, sha256=digest))
+
+
 def _has_trial(session: Session, library_id: int, digest: str) -> bool:
+    history = select(ExternalLibraryTrialDigest.library_id).where(
+        ExternalLibraryTrialDigest.library_id == library_id,
+        ExternalLibraryTrialDigest.sha256 == digest,
+    )
     saved = select(File.id).where(
         File.external_library_id == library_id,
         File.sha256 == digest,
@@ -118,7 +130,9 @@ def _has_trial(session: Session, library_id: int, digest: str) -> bool:
             reason.like("ingest:%"),
         ),
     )
-    return session.exec(select(or_(saved.exists(), reserved.exists()))).one()
+    return session.exec(
+        select(or_(history.exists(), saved.exists(), reserved.exists()))
+    ).one()
 
 
 def reserve_trial_copy(
@@ -170,9 +184,12 @@ def refresh_trial_reservation(session: Session, file: File, digest: str) -> None
         row is None
         or row.reason != _MANUAL_REVISION
         or row.cleared_at is not None
+        or file.sha256 is None
         or row.sha256 != file.sha256
     ):
         raise RuntimeError("writeback_claim_changed")
+    _remember_trial(session, library_id, file.sha256)
+    _remember_trial(session, library_id, digest)
     row.sha256 = digest
     former = former_trial_reason(file.ingestion_key)
     if former is None:
@@ -200,27 +217,35 @@ def _reserved_by_another(
     )
 
 
+def _occupied(session: Session, library_id: int, source_key: str, path: str) -> bool:
+    return (
+        session.exec(
+            select(File.id)
+            .where(
+                File.external_library_id == library_id,
+                live(File),
+                or_(col(File.source_key) == source_key, col(File.path) == path),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
 def prepare_trial_move(
     session: Session, file: File, source_key: str, path: str
 ) -> bool:
     """Allow a live move or keep the new name private for a trashed trial."""
     library_id = file.external_library_id
-    former = former_trial_reason(file.ingestion_key)
+    former = (
+        former_trial_reason(file.ingestion_key) if file.manual_promotion_only else None
+    )
     if library_id is None:
         return False
     row = _lock_key(session, library_id, source_key)
     if row is not None and _reserved_by_another(row, former, file):
         return False
-    occupied = session.exec(
-        select(File.id)
-        .where(
-            File.external_library_id == library_id,
-            live(File),
-            or_(col(File.source_key) == source_key, col(File.path) == path),
-        )
-        .limit(1)
-    ).first()
-    if occupied is not None:
+    if _occupied(session, library_id, source_key, path):
         return False
     if file.deleted_at is None:
         return True
@@ -396,19 +421,43 @@ def clear_model_tombstones(session: Session, models: Iterable[Model]) -> None:
             session.add(tombstone)
 
 
-def clear_file_tombstone(session: Session, file_row: File) -> None:
-    if file_row.external_library_id is None or not file_row.source_key:
-        return
-    tombstone = session.exec(
-        select(ExternalLibraryTombstone).where(
-            ExternalLibraryTombstone.library_id == file_row.external_library_id,
-            ExternalLibraryTombstone.source_key == file_row.source_key,
-            ExternalLibraryTombstone.cleared_at == None,  # noqa: E711
-        )
-    ).first()
-    if tombstone is not None:
-        if file_row.manual_promotion_only:
-            tombstone.reason = _MANUAL_REVISION
-        else:
-            tombstone.cleared_at = utcnow()
-        session.add(tombstone)
+def release_for_rediscovery(session: Session, library_id: int, source_key: str) -> bool:
+    """Only removed sources can be reopened while a publication owns its name."""
+    begin_write(session, immediate=True)
+    row = _lock_key(session, library_id, source_key)
+    if (
+        row is None
+        or row.cleared_at is not None
+        or row.reason in (_MANUAL_REVISION, "pending_writeback")
+    ):
+        return False
+    row.cleared_at = utcnow()
+    return True
+
+
+def restore_file_source(session: Session, file: File) -> bool:
+    """Reclaim a trial's path after Trash only while that same source is free."""
+    library_id, source_key = file.external_library_id, file.source_key
+    if library_id is None or not source_key:
+        return True
+    if (
+        file.manual_promotion_only
+        and _lock_library(session, library_id) != LibrarySourceKind.MOUNTED
+    ):
+        return False
+    row = _lock_key(session, library_id, source_key)
+    if file.manual_promotion_only:
+        if (
+            row is None
+            or row.reason not in ("revision_trashed", _MANUAL_REVISION)
+            or row.sha256 != file.sha256
+            or _occupied(session, library_id, source_key, file.path)
+        ):
+            return False
+        row.reason = _MANUAL_REVISION
+        row.cleared_at = None
+    elif row is not None and row.cleared_at is None:
+        if row.reason in (_MANUAL_REVISION, "pending_writeback"):
+            return False
+        row.cleared_at = utcnow()
+    return True
