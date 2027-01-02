@@ -110,6 +110,10 @@ describe("Orca startup extrusion", () => {
       "explicit Marlin profile",
       ";FLAVOR:Klipper\r\n; gcode_flavor = marlin2\r\nG90\nG92 E5\nG1 E4.7\nG1 Z.6 E5",
     ],
+    [
+      "Marlin profile before Klipper header",
+      "; gcode_flavor = marlin2\n;FLAVOR:Klipper\nG90\nG92 E5\nG1 E4.7\nG1 Z.6 E5",
+    ],
     ["Marlin relative", ";FLAVOR:Marlin\nM82\nG91\nG92 E-.3\nG1 E-.6\nG1 Z.2 E.6"],
     ["absolute", "M82\nG92 E5\nG1 E4.7\nG1 Z.6 E5"],
     ["reset", "G1 E-.3\nG92 E0\nM82\nG1 Z.6 E.3"],
@@ -274,6 +278,10 @@ describe("Toolpath geometry", () => {
     [
       "Marlin header with Klipper profile",
       ";FLAVOR:Marlin\n; gcode_flavor = klipper\nG90\nG92 E5\nG1 E4.7\nG1 Z.6 E5",
+    ],
+    [
+      "Klipper profile before Marlin header",
+      "; gcode_flavor = klipper\n;FLAVOR:Marlin\nG90\nG92 E5\nG1 E4.7\nG1 Z.6 E5",
     ],
     [
       "Klipper profile at the end",
