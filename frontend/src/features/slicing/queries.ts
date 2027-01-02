@@ -1,4 +1,9 @@
-import { infiniteQueryOptions, queryOptions, type InfiniteData } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  queryOptions,
+  type InfiniteData,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import {
   getSlice,
   sliceHistory,
@@ -22,6 +27,19 @@ export function running(slice: SliceSummary | null | undefined) {
 
 export function previewable(slice: SliceSummary | null | undefined) {
   return Boolean(slice?.result && (slice.stage === "completed" || slice.stage === "saved"));
+}
+
+export interface CatalogFailure {
+  error: Error;
+  retrying: boolean;
+  onRetry: () => void;
+}
+
+export function catalogFailure(
+  query: Pick<UseQueryResult, "error" | "isFetching" | "refetch">,
+): CatalogFailure | null {
+  if (!query.error) return null;
+  return { error: query.error, retrying: query.isFetching, onRetry: () => void query.refetch() };
 }
 
 export function enginesOptions() {

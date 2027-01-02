@@ -24,8 +24,8 @@ from app.modules.ingestion.ingestion import (
     SourceDesign,
     persist_artifact,
 )
-from app.modules.library.source_tombstones import reserve_trashed_trial_move
-from app.modules.storage.hashing import sha256_file
+from app.modules.library.source_tombstones import prepare_trial_move
+from app.modules.storage.hashing import sha256_file, sha256_stream
 
 from ..linked_files import follow_moved_models, move_linked_file
 from ..root_binding import ExternalRootBindingError
@@ -102,6 +102,16 @@ class Moves:
     hashes: dict[str, str] = field(default_factory=dict)
 
 
+def _move_digest(tree: PinnedTree, entry: PinnedFile) -> str:
+    with open_pinned_file(tree, entry) as path, path.open("rb") as stream:
+
+        def check_size() -> None:
+            if stream.tell() > entry.size:
+                raise ExternalRootBindingError("mismatch", "external_file_changed")
+
+        return sha256_stream(stream, on_chunk=check_size)
+
+
 def find_moves(
     tree: PinnedTree,
     new_paths: Iterable[str],
@@ -126,8 +136,7 @@ def find_moves(
         if not candidates or (owner is not None and owner not in candidates):
             continue
         try:
-            with open_pinned_file(tree, entry) as read_path:
-                digest = sha256_file(read_path)
+            digest = _move_digest(tree, entry)
         except OSError, ExternalRootBindingError:
             continue
         moves.hashes[path] = digest
@@ -165,20 +174,27 @@ def _moving_file(
         .with_for_update()
         .execution_options(populate_existing=True)
     ).one_or_none()
-    if row is not None and row.deleted_at is None:
+    if (
+        row is not None
+        and tree.current_file(entry) == entry
+        and prepare_trial_move(session, row, entry.key, entry.path)
+    ):
         return row
-    if row is not None and _still_present(tree, entry):
-        reserve_trashed_trial_move(session, row, entry.key, entry.path)
     session.commit()
     return None
 
 
-def _still_present(tree: PinnedTree, entry: PinnedFile) -> bool:
+def _verified_trial(
+    tree: PinnedTree, entry: PinnedFile, digest: str
+) -> PinnedFile | None:
+    """Rehash a touched candidate once, before taking the database writer."""
+    current = tree.current_file(entry)
+    if current is None or current == entry:
+        return current
     try:
-        with open_pinned_file(tree, entry):
-            return True
+        return current if _move_digest(tree, current) == digest else None
     except OSError, ExternalRootBindingError:
-        return False
+        return None
 
 
 def apply_moves(
@@ -198,6 +214,11 @@ def apply_moves(
     for path, record in moves.files.items():
         entry = tree.files[path]
         del indexed[record.path]
+        if record.manual_promotion_only:
+            verified = _verified_trial(tree, entry, record.sha256)
+            if verified is None:
+                continue
+            entry = verified
         row = _moving_file(session, library, record, tree, entry)
         if row is None:
             continue

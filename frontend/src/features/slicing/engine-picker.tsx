@@ -1,9 +1,30 @@
+import { ErrorState } from "@/components/ui/error-state";
 import { inputClasses } from "@/components/ui/input";
+import { ApiError, userMessage } from "@/lib/errors";
 import { uiText } from "@/lib/locale";
 import { cn } from "@/lib/utils";
 import type { SlicingEngine } from "@/types/slicing";
 import { engineDisplayLabel } from "./engine-preference";
+import type { CatalogFailure } from "./queries";
 import type { SliceText } from "./text";
+
+export function EngineRefreshFailure({
+  text,
+  failure: { error, onRetry, retrying },
+}: {
+  text: SliceText;
+  failure: CatalogFailure;
+}) {
+  const denied = error instanceof ApiError && (error.status === 401 || error.status === 403);
+  return (
+    <ErrorState
+      layout="inline"
+      message={denied ? userMessage(error) : text("refreshFailed")}
+      onRetry={onRetry}
+      retrying={retrying}
+    />
+  );
+}
 
 interface Props {
   text: SliceText;

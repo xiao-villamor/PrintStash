@@ -45,12 +45,13 @@ import {
 } from "./plate-book";
 import { PlateBar } from "./plate-bar";
 import { inspectPlate, printableBed, type PrintableBed } from "./placement";
-import { previewable } from "./queries";
+import { previewable, type CatalogFailure } from "./queries";
 import { fields, validSetting } from "./settings";
 import { invalidSupportSlot, validateExpert } from "./expert";
 import type { SliceText } from "./text";
 import { usePlateJobs } from "./use-plate-jobs";
 import { WorkspaceTitle } from "./workspace-title";
+import { EngineRefreshFailure } from "./engine-picker";
 import { useWorkspaceShortcuts } from "./use-shortcuts";
 
 export interface EditorDraft {
@@ -79,6 +80,7 @@ interface Props {
   engines: SlicingEngine[];
   offline?: string[];
   catalog: SliceCatalog;
+  catalogFailure: CatalogFailure | null;
   onSelect: (id: string | null) => void;
   onEngine: (id: string, draft: EditorDraft) => void;
   openSlice: (file: FileRead, id: string) => void;
@@ -189,6 +191,7 @@ function useEditor(props: Props) {
     !!currentEngine &&
     catalog.profiles.some((item) => item.id === profile.id && item.sha256 === profile.sha256);
   const { stale: staleTarget } = materialOptions(catalog, profile, target, spoolId);
+  const profileReady = live && !props.catalogFailure && !staleTarget;
   const jobs = usePlateJobs({
     file,
     project,
@@ -203,7 +206,7 @@ function useEditor(props: Props) {
     onSelect,
     result,
     error,
-    ready: !reviewing && live && !staleTarget && !invalid && !issue && !parts.issue && !error,
+    ready: !reviewing && profileReady && !invalid && !issue && !parts.issue && !error,
     problem: siblingIssue(book, profile, text),
   });
   const { commands, submit, available } = jobs;
@@ -440,6 +443,12 @@ interface InspectorProps {
 function ProfileNotice({ props, editor }: InspectorProps) {
   const { engines, text, fresh } = props;
   const { live, notice, locked, selectTarget } = editor;
+  if (props.catalogFailure)
+    return (
+      <div className="mb-3">
+        <EngineRefreshFailure text={text} failure={props.catalogFailure} />
+      </div>
+    );
   if (!notice) return null;
   return (
     <div className="mb-3 space-y-2">

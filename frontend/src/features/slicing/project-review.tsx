@@ -11,9 +11,9 @@ import { cn } from "@/lib/utils";
 import type { SliceProfile, SliceCatalog, SlicingEngine, ProjectSource } from "@/types/slicing";
 import type { PlateBook } from "./plate-book";
 import { noticeText } from "./notices";
-import { catalogOptions } from "./queries";
+import { catalogFailure, catalogOptions, type CatalogFailure } from "./queries";
 import { installedEngine } from "./engine-preference";
-import { EnginePicker } from "./engine-picker";
+import { EnginePicker, EngineRefreshFailure } from "./engine-picker";
 import { chooseImportProfile, prepareProject } from "./project";
 import type { LoadedProject } from "./sources";
 import type { SliceText } from "./text";
@@ -26,6 +26,7 @@ export interface AcceptedProject {
 }
 
 interface Props {
+  discoveryFailure: CatalogFailure | null;
   initialProfile?: SliceProfile;
   text: SliceText;
   data: LoadedProject;
@@ -95,7 +96,8 @@ function ReviewSettings({
   catalog,
   onAccept,
   back,
-}: Omit<Props, "engines"> & { catalog: SliceCatalog }) {
+  blocked,
+}: Omit<Props, "engines" | "discoveryFailure"> & { catalog: SliceCatalog; blocked: boolean }) {
   const { manifest } = data;
   const [picked, setPicked] = useState(
     () => initialProfile ?? chooseImportProfile(manifest, catalog.profiles),
@@ -117,10 +119,10 @@ function ReviewSettings({
           slots: unknown.map(({ slot }) => slot).join(", "),
         })
       : null;
-  const canOpen = prepared && !prepared.incompatible && (!unknown.length || assigned);
+  const canOpen = !blocked && prepared && !prepared.incompatible && (!unknown.length || assigned);
   const isStep = manifest.format === "step";
   function open(geometry = false) {
-    if (!profile || !prepared || (!geometry && !canOpen)) return;
+    if (blocked || !profile || !prepared || (!geometry && !canOpen)) return;
     const { book } = geometry
       ? prepareProject(data, profile, catalog, engine, "geometry")
       : prepared;
@@ -199,7 +201,7 @@ function ReviewSettings({
           {uiText("Cancel")}
         </Button>
         {!isStep && prepared && (
-          <Button size="sm" variant="outline" onClick={() => open(true)}>
+          <Button size="sm" variant="outline" disabled={blocked} onClick={() => open(true)}>
             {text("openGeometry")}
           </Button>
         )}
@@ -218,7 +220,8 @@ export function ProjectReview(props: Props) {
   const [selected, setSelected] = useState(initial);
   const current = installedEngine(engines, selected);
   const catalog = useQuery({ ...catalogOptions(current?.id ?? null), retryOnMount: false });
-  const ready = current && !catalog.error && catalog.data?.profiles.length ? catalog.data : null;
+  const ready = current && catalog.data?.profiles.length ? catalog.data : null;
+  const failure = props.discoveryFailure ?? catalogFailure(catalog);
   return (
     <Modal
       open
@@ -230,6 +233,12 @@ export function ProjectReview(props: Props) {
       <div className="space-y-4 text-sm">
         <ProjectContents data={data} text={text} />
         <EnginePicker text={text} current={current} engines={engines} onSelect={setSelected} />
+        {failure &&
+          (ready ? (
+            <EngineRefreshFailure text={text} failure={failure} />
+          ) : (
+            <ReadFailure title={text("unavailable")} {...failure} />
+          ))}
         {current && ready ? (
           <ReviewSettings
             {...props}
@@ -237,16 +246,11 @@ export function ProjectReview(props: Props) {
             engine={current}
             initialProfile={current.id === initial.id ? initialProfile : undefined}
             catalog={ready}
+            blocked={Boolean(failure)}
           />
         ) : (
           <>
-            {catalog.error ? (
-              <ReadFailure
-                title={text("unavailable")}
-                error={catalog.error}
-                onRetry={() => void catalog.refetch()}
-              />
-            ) : current && catalog.isPending ? (
+            {failure ? null : current && catalog.isPending ? (
               <p role="status">{uiText("Loading…")}</p>
             ) : (
               <p role="alert">{text("engineMissing")}</p>

@@ -430,5 +430,6 @@
   "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
   "attributedStl": "This STL contains color or face data",
   "reviewAssignMaterial": "Use {filament} ({material}) for unassigned slots {slots}.",
-  "partsChanged": "The parts on this plate changed."
+  "partsChanged": "The parts on this plate changed.",
+  "refreshFailed": "Couldn’t refresh engines and profiles. You can keep editing."
 }

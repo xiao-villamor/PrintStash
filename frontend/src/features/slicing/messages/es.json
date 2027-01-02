@@ -430,5 +430,6 @@
   "objectCoordinates": "X {x} · Y {y} · Z {z} mm",
   "attributedStl": "El STL incluye colores o datos de las caras",
   "reviewAssignMaterial": "Usar {filament} ({material}) en las ranuras sin asignar ({slots}).",
-  "partsChanged": "Han cambiado las piezas de esta placa."
+  "partsChanged": "Han cambiado las piezas de esta placa.",
+  "refreshFailed": "No se pudieron actualizar los motores y perfiles. Puedes seguir editando."
 }

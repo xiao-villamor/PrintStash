@@ -56,7 +56,10 @@ def _reservations(
             col(ExternalLibraryTombstone.cleared_at).is_(None),
         )
     )
-    return {key: owners.get((reason, digest)) for key, reason, digest in reservations}
+    return {
+        key: owners.get((reason, digest)) if digest is not None else None
+        for key, reason, digest in reservations
+    }
 
 
 def compare_with_catalog(

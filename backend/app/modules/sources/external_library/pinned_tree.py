@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from app.db.models import SUFFIX_TO_FILE_TYPE
@@ -32,6 +32,7 @@ class PinnedFile:
     parent: tuple[str, ...]
     size: int
     mtime: float
+    ctime_ns: int
     device: int
     inode: int
 
@@ -39,6 +40,14 @@ class PinnedFile:
     def key(self) -> str:
         """The file's path below the source's root, as the catalog keys it."""
         return "/".join((*self.parent, self.name))
+
+    def matches_file(self, info: os.stat_result) -> bool:
+        return (
+            stat.S_ISREG(info.st_mode)
+            and info.st_dev == self.device
+            and info.st_ino == self.inode
+            and info.st_size == self.size
+        )
 
 
 @dataclass
@@ -58,6 +67,7 @@ class PinnedTree:
     root_fd: int
     root_device: int
     root_inode: int
+    root_path: Path
     files: dict[str, PinnedFile] = field(default_factory=dict)
     archives: dict[str, PinnedFile] = field(default_factory=dict)
     directories: dict[tuple[str, ...], tuple[int, int]] = field(default_factory=dict)
@@ -91,6 +101,20 @@ class PinnedTree:
         if self._parent is not None:
             os.close(self._parent[1])
             self._parent = None
+
+    def current_file(self, entry: PinnedFile) -> PinnedFile | None:
+        """Check the name again from the root, never through a detached parent."""
+        self._release_parent()
+        try:
+            self.assert_root_unchanged(self.root_path)
+            info = os.stat(
+                entry.name, dir_fd=self.parent_fd(entry.parent), follow_symlinks=False
+            )
+        except OSError, ExternalRootBindingError:
+            return None
+        if not entry.matches_file(info):
+            return None
+        return replace(entry, mtime=info.st_mtime, ctime_ns=info.st_ctime_ns)
 
     def assert_root_unchanged(self, root: Path) -> None:
         """Refuse a root path that no longer names the directory walked.
@@ -134,7 +158,7 @@ def walk_pinned(
     """
     root_fd = os.open(root, _DIRECTORY_FLAGS)
     info = os.fstat(root_fd)
-    tree = PinnedTree(root_fd, info.st_dev, info.st_ino)
+    tree = PinnedTree(root_fd, info.st_dev, info.st_ino, root)
     tree.directories[()] = (info.st_dev, info.st_ino)
     opened: list[int] = []
     try:
@@ -178,6 +202,7 @@ def walk_pinned(
                         parent=parts,
                         size=stat_result.st_size,
                         mtime=stat_result.st_mtime,
+                        ctime_ns=stat_result.st_ctime_ns,
                         device=stat_result.st_dev,
                         inode=stat_result.st_ino,
                     )
@@ -210,22 +235,16 @@ def _descriptor_path(fd: int) -> Path:
 
 
 @contextmanager
-def open_pinned_file(tree: PinnedTree, entry: PinnedFile) -> Iterator[Path]:
+def open_pinned_file(tree: PinnedTree, entry: PinnedFile) -> Generator[Path]:
     """Pin the walked file, refusing one that changed; yields a path to it."""
     fd = os.open(
         entry.name,
-        os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+        os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
         dir_fd=tree.parent_fd(entry.parent),
     )
     try:
         stat_result = os.fstat(fd)
-        if (
-            not stat.S_ISREG(stat_result.st_mode)
-            or stat_result.st_dev != entry.device
-            or stat_result.st_ino != entry.inode
-            or stat_result.st_size != entry.size
-            or stat_result.st_mtime != entry.mtime
-        ):
+        if not entry.matches_file(stat_result) or stat_result.st_mtime != entry.mtime:
             raise ExternalRootBindingError("mismatch", "external_file_changed")
         yield _descriptor_path(fd)
     finally:

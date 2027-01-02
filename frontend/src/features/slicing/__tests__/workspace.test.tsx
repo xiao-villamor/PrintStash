@@ -2171,6 +2171,49 @@ describe("A pinned engine", () => {
       preferred.mockRestore();
     }
   });
+  it.each(["engines", "profiles"])(
+    "keeps edits recoverable after a background refresh fails",
+    async (resource) => {
+      const view = open();
+      await userEvent.selectOptions(await screen.findByLabelText("Printer"), "printer:7");
+      await userEvent.selectOptions(screen.getByLabelText("Loaded spool"), "external:1");
+      await userEvent.click(button("Add plate"));
+      editWalls("5");
+      const profiles = "GET /api/v1/slicing/profiles?engine_id=orca";
+      const route = resource === "engines" ? providers : profiles;
+      const queryKey = ["slicing", resource];
+      view.route({ [route]: json({ detail: "slicing_unavailable" }, 503) });
+      await act(async () => view.client.invalidateQueries({ queryKey }));
+
+      await waitFor(() => expect(button("Slice plate")).toBeDisabled());
+      expect(
+        screen.getByText("Couldn’t refresh engines and profiles. You can keep editing."),
+      ).toBeVisible();
+      expect(input("Wall loops")).toBeEnabled();
+      expect(input("Wall loops")).toHaveValue(5);
+      editWalls("6");
+      expect(button("Validate")).toBeDisabled();
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+      view.route({
+        [providers]: json({ enabled: true, engines: [sliceEngine] }),
+        [profiles]: json(sliceCatalog),
+      });
+      await userEvent.click(button("Retry"));
+
+      await waitFor(() => expect(button("Slice plate")).toBeEnabled());
+      expect(tab("Plate 2")).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByLabelText("Loaded spool")).toHaveValue("external:1");
+      await userEvent.click(button("Validate"));
+      await screen.findByText("Configuration validated");
+      expect(JSON.parse(view.requestsWithMethod("POST")[0].body).configuration).toMatchObject({
+        engine_id: "orca",
+        plate_number: 2,
+        settings: { wall_loops: 6 },
+        other_plates: [{ number: 1 }],
+        feed_id: "external:1",
+      });
+    },
+  );
   it("retains plate edits across a temporary provider outage", async () => {
     const view = open();
     await userEvent.click(await screen.findByRole("button", { name: "Add plate" }));
@@ -2328,6 +2371,55 @@ describe("Project provider review", () => {
     expect(await dialog.findByRole("button", { name: "Open geometry only" })).toBeEnabled();
     expect(view.requestsWithMethod("POST")).toHaveLength(0);
   });
+  it.each(["engines", "profiles"])(
+    "retains an approved material mapping through a failed refresh",
+    async (resource) => {
+      const providers = "GET /api/v1/slicing/engines";
+      const profiles = ["smooth", "textured"].map((id) => ({ ...colored, id }));
+      const available = { ...nativeCatalog, profiles };
+      const view = painting({ [native]: json(available) }, (data) => {
+        for (const slot of data.manifest.filaments) {
+          slot.material = null;
+          slot.name = null;
+        }
+      });
+      const dialog = await review();
+      const profile = () => dialog.getByRole("combobox", { name: "Slicing profile" });
+      const mapping = () => dialog.getByRole("checkbox", { name: /PLA Basic.*PLA.*1.*2/ });
+      const accept = () => dialog.getByRole("button", { name: "Open project" });
+      await userEvent.selectOptions(profile(), "textured");
+      await userEvent.click(mapping());
+      expect(accept()).toBeEnabled();
+      const queryKey = ["slicing", resource];
+      const route = resource === "engines" ? providers : native;
+      view.route({ [route]: json({ detail: "slicing_unavailable" }, 503) });
+      await act(async () => view.client.invalidateQueries({ queryKey }));
+
+      const retry = await dialog.findByRole("button", { name: "Retry" });
+      expect(
+        dialog.getByText("Couldn’t refresh engines and profiles. You can keep editing."),
+      ).toBeVisible();
+      expect(accept()).toBeDisabled();
+      expect(dialog.getByRole("button", { name: "Open geometry only" })).toBeDisabled();
+      view.route({
+        [providers]: json({ enabled: true, engines: [machine, browser] }),
+        [native]: json(available),
+      });
+      await userEvent.click(retry);
+
+      await waitFor(() => expect(accept()).toBeEnabled());
+      expect(profile()).toHaveValue("textured");
+      expect(mapping()).toBeChecked();
+      await userEvent.click(accept());
+      expect(view.requestsWithMethod("POST")).toHaveLength(0);
+      const input = await validated(view);
+      expect(input.configuration.profile_id).toBe("textured");
+      expect(input.configuration.filaments).toMatchObject([
+        { profile_id: "textured", color: "#223344" },
+        { profile_id: "textured", color: "#EEEEDD" },
+      ]);
+    },
+  );
   it("requires a material choice for untyped 3MF colors", async () => {
     const profiles = ["smooth", "textured"].map((id) => ({ ...colored, id }));
     const view = painting({ [native]: json({ ...nativeCatalog, profiles }) }, (data) => {

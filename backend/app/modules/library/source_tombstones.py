@@ -86,17 +86,25 @@ def former_trial_reason(ingestion_key: str | None) -> str | None:
     return "moved:" + urlsafe_b64encode(bytes.fromhex(match[1])).decode("ascii")
 
 
-def reserve_trashed_trial_move(
+def _reserved_by_another(
+    row: ExternalLibraryTombstone, former: str | None, file: File
+) -> bool:
+    return row.cleared_at is None and (
+        row.reason != former or row.sha256 != file.sha256
+    )
+
+
+def prepare_trial_move(
     session: Session, file: File, source_key: str, path: str
-) -> None:
-    """Keep the observed name private until its trial is explicitly restored."""
+) -> bool:
+    """Allow a live move or keep the new name private for a trashed trial."""
     library_id = file.external_library_id
     former = former_trial_reason(file.ingestion_key)
-    if library_id is None or former is None:
-        return
+    if library_id is None:
+        return False
     row = _lock_key(session, library_id, source_key)
-    if row is not None and row.cleared_at is None:
-        return
+    if row is not None and _reserved_by_another(row, former, file):
+        return False
     occupied = session.exec(
         select(File.id)
         .where(
@@ -107,13 +115,18 @@ def reserve_trashed_trial_move(
         .limit(1)
     ).first()
     if occupied is not None:
-        return
+        return False
+    if file.deleted_at is None:
+        return True
+    if former is None:
+        return False
     if row is None:
         row = ExternalLibraryTombstone(library_id=library_id, source_key=source_key)
     row.reason = former
     row.sha256 = file.sha256
     row.cleared_at = None
     session.add(row)
+    return False
 
 
 def reserve_moved_revision(session: Session, file: File, source_key: str) -> None:
@@ -127,7 +140,7 @@ def reserve_moved_revision(session: Session, file: File, source_key: str) -> Non
     row = _lock_key(session, library_id, source_key)
     if row is None:
         row = ExternalLibraryTombstone(library_id=library_id, source_key=source_key)
-    elif row.cleared_at is None and (row.reason != former or row.sha256 != file.sha256):
+    elif _reserved_by_another(row, former, file):
         raise FileExistsError(source_key)
     if former and file.source_key:
         previous = _lock_key(session, library_id, file.source_key)

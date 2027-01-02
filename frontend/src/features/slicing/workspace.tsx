@@ -24,7 +24,7 @@ import { chooseImportProfile, prepareProject } from "./project";
 import { ProjectReview, type AcceptedProject } from "./project-review";
 import { canSlice, modelHref, sliceHref, sliceSource } from "./entry";
 import { History } from "./history";
-import { catalogOptions, enginesOptions } from "./queries";
+import { catalogFailure, catalogOptions, enginesOptions } from "./queries";
 import { loadPlate, loadProject, sameSource, type LoadedProject } from "./sources";
 import { useSliceText, type SliceText } from "./text";
 import { useStatus } from "./use-status";
@@ -213,7 +213,8 @@ function useEngineCatalog(
 ) {
   const [preferred] = useState(readPreferredEngine);
   const engines = useQuery(enginesOptions());
-  const installed = engines.isSuccess && engines.data.enabled ? engines.data.engines : [];
+  const installed =
+    (pinned || engines.isSuccess) && engines.data?.enabled ? engines.data.engines : [];
   const unavailable = engines.data?.unavailable ?? [];
   const offline = unavailable.map((row) =>
     text("engineOffline", { name: engineDisplayLabel([...installed, ...unavailable], row) }),
@@ -241,6 +242,7 @@ function useEngineCatalog(
     catalog,
     refresh,
     setupError: engines.error ?? catalog.error,
+    discoveryFailure: catalogFailure(engines),
     loading:
       engines.isPending ||
       (!pinned && engines.isFetching) ||
@@ -289,12 +291,8 @@ function Opened(
   } | null>(null);
   const restore = selected ? null : replay;
   const wanted = selected?.engine.id ?? handoff.engine;
-  const { installed, engine, offline, catalog, refresh, setupError, loading } = useEngineCatalog(
-    text,
-    pinned?.engine ?? restore?.plan.engine,
-    selected?.engine,
-    wanted,
-  );
+  const { installed, engine, offline, catalog, refresh, setupError, discoveryFailure, loading } =
+    useEngineCatalog(text, pinned?.engine ?? restore?.plan.engine, selected?.engine, wanted);
   const requestedProfile = selected || restore || accepted ? null : handoff.profile;
   const initialProfile = catalog.data?.profiles.find((p) => p.id === requestedProfile);
   const missing =
@@ -365,6 +363,7 @@ function Opened(
   }
   const review = needsReview && (
     <ProjectReview
+      discoveryFailure={discoveryFailure}
       initialProfile={initialProfile}
       text={text}
       data={imported}
@@ -399,6 +398,7 @@ function Opened(
         offline={offline}
         engines={installed}
         catalog={catalogData}
+        catalogFailure={needsReview ? null : (discoveryFailure ?? catalogFailure(catalog))}
         onEngine={(id, draft) => {
           const next = installed.find((item) => item.id === id);
           if (!next) return;
