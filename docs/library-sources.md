@@ -251,8 +251,16 @@ mount implementation, filesystem cache, antivirus scanner or another client.
 
 Trashing a linked Artifact creates a discovery tombstone. If its source object
 still exists, later scans skip it instead of immediately importing it again.
-Restoring that Artifact clears its tombstone. The explicit Rediscover action is
-the other way to clear suppression when the operator wants a fresh catalog row.
+Restoring an ordinary Artifact clears its tombstone. A restored experimental
+Revision keeps its name reserved to prevent a duplicate import. If another
+Revision already owns the path, restore leaves the earlier one in Trash.
+
+To allow a fresh catalog entry, an administrator can call
+`POST /api/v1/libraries/{library_id}/rediscover` with the relative `source_key`.
+A live slice or pending publication keeps its name. If the Model has been
+permanently removed, rediscovery can release the name. The next scan still
+requires manual review for [experimental G-code](slicers.md#slice-in-printstash)
+that matches a trial from this library.
 
 Permanent catalog deletion still never deletes the source object. Back up the
 source independently because PrintStash full backups contain managed Vault

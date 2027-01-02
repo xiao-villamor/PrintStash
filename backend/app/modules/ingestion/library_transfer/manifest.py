@@ -36,6 +36,7 @@ class PortableArtifact(BaseModel):
     ) = None
     revision_notes: str | None = None
     is_recommended: bool = False
+    manual_promotion_only: bool = False
     metadata: dict[str, Any] = PydanticField(default_factory=dict)
     tags: list[str] = PydanticField(default_factory=list)
     design_version_source_id: int | None = None

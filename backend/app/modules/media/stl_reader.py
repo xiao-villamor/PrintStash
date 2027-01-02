@@ -44,6 +44,10 @@ class InvalidSTL(Exception):
     reason = STLReadFailure.INVALID_SOURCE
 
 
+class STLAttributes(InvalidSTL):
+    pass
+
+
 class STLBudgetExceeded(InvalidSTL):
     reason = STLReadFailure.RESOURCE_LIMIT
 
@@ -277,10 +281,15 @@ def iter_stl_blocks(
     *,
     source_format: STLFormat | None = None,
     snapshot: STLSourceSnapshot | None = None,
+    require_plain: bool = False,
 ) -> Iterator[NDArray[np.float64]]:
     """Yield bounded float64 source facets; certify the snapshot only at EOF."""
     for block in _source_chunks(
-        path, limits, source_format=source_format, snapshot=snapshot
+        path,
+        limits,
+        source_format=source_format,
+        snapshot=snapshot,
+        require_plain=require_plain,
     ):
         yield binary_vertices(block) if isinstance(block, bytes) else block
 
@@ -319,6 +328,7 @@ def _source_chunks(
     *,
     source_format: STLFormat | None,
     snapshot: STLSourceSnapshot | None,
+    require_plain: bool = False,
 ) -> Iterator[bytes | NDArray[np.float64]]:
     """One owner for grammar selection, budgets and source identity at EOF."""
 
@@ -345,6 +355,9 @@ def _source_chunks(
         if source_format is STLFormat.ASCII:
             binary = False
         if binary:
+            metadata = header[:80].upper()
+            if require_plain and (b"COLOR=" in metadata or b"MATERIAL=" in metadata):
+                raise STLAttributes("STL material metadata")
             if count > limits.max_triangles:
                 raise STLBudgetExceeded("triangle budget")
 
@@ -355,6 +368,11 @@ def _source_chunks(
                 raw = stream.read(chunk_count * _BINARY_RECORD_BYTES)
                 if len(raw) != chunk_count * _BINARY_RECORD_BYTES:
                     raise InvalidSTL("truncated record")
+                if require_plain and (
+                    any(raw[48::_BINARY_RECORD_BYTES])
+                    or any(raw[49::_BINARY_RECORD_BYTES])
+                ):
+                    raise STLAttributes("STL facet attributes")
                 parsed += chunk_count
                 yield raw
 

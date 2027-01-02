@@ -315,6 +315,18 @@ class JobState(StrEnum):
     CANCELLED = "cancelled"
 
 
+class SliceStage(StrEnum):
+    QUEUED = "queued"
+    PREPARING = "preparing"
+    SLICING = "slicing"
+    CHECKING = "checking"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+    SAVED = "saved"
+
+
 class JobKind(StrEnum):
     """Every Job Definition, named ``<owner>.<verb>`` after the owning module.
 
@@ -388,6 +400,8 @@ class JobKind(StrEnum):
     SHARING_REQUEST_RETENTION = "sharing.request_retention"
     SIMILARITY_ANALYZE = "similarity.analyze"
     SIMILARITY_VERIFY = "similarity.verify"
+    SLICING_CLEANUP = "slicing.cleanup"
+    SLICING_SLICE = "slicing.slice"
     SOURCES_SCAN = "sources.scan"
     STORAGE_INVENTORY = "storage.inventory"
     STORAGE_MIGRATE = "storage.migrate"

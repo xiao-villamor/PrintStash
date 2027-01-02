@@ -691,6 +691,8 @@ export type JobKind =
   | "sharing.request_retention"
   | "similarity.analyze"
   | "similarity.verify"
+  | "slicing.cleanup"
+  | "slicing.slice"
   | "sources.scan"
   | "storage.inventory"
   | "storage.migrate"

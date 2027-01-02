@@ -7,10 +7,12 @@ from pydantic import NaiveDatetime
 from sqlalchemy import (
     JSON,
     BigInteger,
+    CheckConstraint,
     Column,
     Index,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, column_property
 from sqlmodel import Field, select
@@ -123,6 +125,18 @@ class ExternalLibrary(SQLModel, table=True):
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
+class ExternalLibraryTrialDigest(SQLModel, table=True):
+    """Bytes that require review even after a mounted file changes or disappears."""
+
+    __tablename__ = "external_library_trial_digests"
+    __table_args__ = (CheckConstraint("length(sha256) = 64", name="sha256_length"),)
+
+    library_id: int = Field(
+        foreign_key="external_libraries.id", ondelete="CASCADE", primary_key=True
+    )
+    sha256: str = Field(primary_key=True, max_length=64)
+
+
 class ExternalLibraryTombstone(SQLModel, table=True):
     """Suppress automatic re-import after a source-backed Artifact is trashed."""
 
@@ -130,6 +144,13 @@ class ExternalLibraryTombstone(SQLModel, table=True):
     __table_args__ = (
         UniqueConstraint(
             "library_id", "source_key", name="uq_external_tombstone_source_key"
+        ),
+        Index(
+            "ix_external_tombstones_active_digest",
+            "library_id",
+            "sha256",
+            sqlite_where=text("cleared_at IS NULL AND sha256 IS NOT NULL"),
+            postgresql_where=text("cleared_at IS NULL AND sha256 IS NOT NULL"),
         ),
     )
 

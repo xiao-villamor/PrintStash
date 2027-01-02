@@ -59,6 +59,9 @@ export const FEATURE_PUBLIC_MODULES = new Set([
   "src/features/workshop-home/use-home-editor.ts",
   "src/features/setup/entry.ts",
   "src/features/setup/guide.ts",
+  "src/features/slicing/engine-settings.tsx",
+  "src/features/slicing/entry.ts",
+  "src/features/slicing/workspace.tsx",
   "src/features/work/queries.ts",
   "src/features/printers/artifact-identity.ts",
   "src/features/printers/camera-catalog.ts",
@@ -607,12 +610,7 @@ function resourceGlob(argument: Argument | undefined): boolean {
   );
 }
 
-/** Fail closed on imports that cannot participate in the boundary proof. */
-export function inspectDependencies(
-  project: DependencyProject,
-  exceptions: readonly MigrationException[] = MIGRATION_EXCEPTIONS,
-) {
-  const files = [...project.files.keys()].filter(production).sort();
+function readImports(project: DependencyProject, files: readonly string[]) {
   const edges: DependencyEdge[] = [],
     diagnostics: DependencyDiagnostic[] = [];
   for (const from of files) {
@@ -727,6 +725,15 @@ export function inspectDependencies(
           return;
         const url = node.arguments[0];
         if (
+          node.callee.name === "Worker" &&
+          from === "src/features/slicing/wasm/client.ts" &&
+          url?.type === "Literal" &&
+          url.value === "/api/v1/slicing/browser/runtime/host.0f3228fe296b95e5.js"
+        ) {
+          add(url, node.start, "worker", false, ["*"]);
+          return;
+        }
+        if (
           url?.type === "NewExpression" &&
           url.callee.type === "Identifier" &&
           url.callee.name === "URL"
@@ -747,6 +754,33 @@ export function inspectDependencies(
       },
     }).visit(parsed.program);
   }
+  return { edges, diagnostics };
+}
+
+export function initialModules(project: DependencyProject, entry: string): Set<string> {
+  const started = new Set([entry]);
+  for (const file of started) {
+    const { edges, diagnostics } = readImports(project, [file]);
+    if (diagnostics.length) throw new Error(`${file}: ${diagnostics[0].message}`);
+    for (const edge of edges)
+      if (
+        !edge.typeOnly &&
+        (edge.kind === "static" || edge.kind === "reexport") &&
+        project.files.has(edge.target) &&
+        production(edge.target)
+      )
+        started.add(edge.target);
+  }
+  return started;
+}
+
+/** Fail closed on imports that cannot participate in the boundary proof. */
+export function inspectDependencies(
+  project: DependencyProject,
+  exceptions: readonly MigrationException[] = MIGRATION_EXCEPTIONS,
+) {
+  const files = [...project.files.keys()].filter(production).sort();
+  const { edges, diagnostics } = readImports(project, files);
   const used = new Set<MigrationException>();
   for (const edge of edges) {
     const violation = boundary(edge, project.packages);

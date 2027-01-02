@@ -132,6 +132,18 @@ describe("toolpath placement", () => {
     expect(bedCentre(bounds, { x: 220, y: 220 })).toEqual({ x: 0, z: 0 });
   });
 
+  it.each([
+    { origin: { x: 0, y: 0 }, expected: { x: 108, z: -108 } },
+    { origin: { x: 0, y: -2 }, expected: { x: 108, z: -106 } },
+    { origin: { x: -2, y: 3 }, expected: { x: 106, z: -111 } },
+  ])("uses the declared bed origin for a corner print ($origin)", ({ origin, expected }) => {
+    const { bounds } = parseGcode(
+      ["M83", "G1 Z0.2", "G1 X10 Y20", "G1 X30 Y20 E1"].join("\n"),
+      TEST_HEIGHT_RAMP,
+    );
+    expect(bedCentre(bounds, { x: 256, y: 256, frontLeft: origin })).toEqual(expected);
+  });
+
   it("centres a centre-origin bed on the machine origin", () => {
     const { bounds } = parseGcode(
       ["M83", "G1 Z0.2", "G1 X-20 Y-10", "G1 X10 Y-10 E1"].join("\n"),

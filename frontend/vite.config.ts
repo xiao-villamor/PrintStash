@@ -93,6 +93,7 @@ export default defineConfig(({ mode }) => ({
             },
             {
               name: "icons",
+              minShareCount: 2,
               test: /node_modules[\\/].*lucide-react/,
               includeDependenciesRecursively: false,
             },

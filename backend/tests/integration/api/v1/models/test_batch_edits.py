@@ -634,7 +634,10 @@ class TestBatchTrash:
 
         [files] = [plan for plan in plans if " files " in f"{plan} "]
         [tombstones] = [plan for plan in plans if "external_library_tombstones" in plan]
-        assert files.startswith("SEARCH files") and "(model_id=?)" in files
+        assert (
+            files.startswith("SEARCH files")
+            and "(model_id=? AND deleted_at=?)" in files
+        )
         assert "(library_id=? AND source_key=?)" in tombstones
 
 

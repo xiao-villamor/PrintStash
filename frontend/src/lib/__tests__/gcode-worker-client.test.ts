@@ -29,6 +29,19 @@ beforeEach(() => {
 });
 
 describe("Cancelable toolpath parsing", () => {
+  it("requests filament tracking through the worker", async () => {
+    const boundary = workerBoundary();
+    const text = "M83\nT1\nG1 X10 E1";
+    const result = parseGcodeInWorker(text, new AbortController().signal, boundary.create, true);
+    expect(boundary.worker.postMessage).toHaveBeenCalledWith({
+      text,
+      heightRamp: TEST_HEIGHT_RAMP,
+      trackFilaments: true,
+    });
+    boundary.send({ kind: "ready", data: parseGcode(text, TEST_HEIGHT_RAMP, undefined, true) });
+    expect((await result).filaments?.slots).toEqual(new Uint8Array([1]));
+    expect(boundary.worker.terminate).toHaveBeenCalledTimes(1);
+  });
   it("resolves geometry through the worker", async () => {
     const boundary = workerBoundary();
     const signal = new AbortController().signal;

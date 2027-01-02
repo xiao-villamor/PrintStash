@@ -58,6 +58,9 @@ read the [upgrade notes](#project-status--roadmap) first.
   with collections, tags, favorites, and saved views. Optional
   [AI search](https://www.printstash.org/en/docs/guides/ai-search/) supports local
   models and compatible inference servers.
+- **[Slice in PrintStash](docs/slicers.md#slice-in-printstash).** Connect your own
+  OrcaSlicer installation to prepare an STL, preview its toolpath and save a
+  Revision against the original Design Version. Slicing is optional.
 - **Keep track of what works.** Preview meshes and G-code layers, compare slicer
   settings, and mark known-good revisions for the next print.
 - **Plan and run prints.** Estimate per-piece material and machine costs, reuse
@@ -67,7 +70,8 @@ read the [upgrade notes](#project-status--roadmap) first.
   API keys, and OIDC. Use verified backups, file audits, and trash recovery.
   Keep separate backups of originals on Library sources.
 
-**PrintStash does not slice models or verify that G-code is safe for your printer.**
+**Review G-code for your printer before you print.** A successful slice cannot
+verify the safety of a machine's macros or physical setup.
 STL, 3MF, OBJ, GLB/glTF, PLY, Rhino 3DM, FBX, STEP/STP, DXF, G-code, and `.bgcode` are accepted; DXF has no preview,
 and BGCODE conversion has [limits](https://www.printstash.org/en/docs/reference/known-limitations/#files-and-previews).
 Print queues use plain-text G-code. Material or nozzle mismatches block

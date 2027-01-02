@@ -7,6 +7,7 @@ const FEATURE_CATALOGS = [
   "src/features/printers/bambu/messages",
   "src/features/printers/objects/messages",
   "src/features/printers/observed/messages",
+  "src/features/slicing/messages",
 ];
 
 function canonicalLocale(value) {

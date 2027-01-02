@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from starlette.types import Message
 
 from .printer_traces import CREALITY_TRACES
 
@@ -318,52 +319,60 @@ def create_app(trace: str = "finish") -> tuple[FastAPI, CrealityDevice]:
         if trace == "hi":
             await socket.send_json({"connectionCount": 1})
         await socket.send_json(device.greeting(sent))
-        while True:
-            while heard < len(device.broadcasts):
-                heard += 1
-                message = device.broadcasts[heard - 1]
-                await socket.send_text(
-                    message if isinstance(message, str) else json.dumps(message)
-                )
-            while sent < device.position:
-                sent += 1
-                await socket.send_json(device.frames[sent])
-            now = asyncio.get_running_loop().time()
-            if not answered and now >= patience_ends:
-                device.dropped += 1
-                await socket.close(code=1001)
-                return
-            if (
-                device.heartbeat_seconds is not None
-                and answered
-                and now >= next_heartbeat
-            ):
-                await socket.send_json({"ModeCode": "heart_beat"})
-                answered = False
-                next_heartbeat = now + device.heartbeat_seconds
-                patience_ends = now + device.heartbeat_patience_seconds
-            try:
-                async with asyncio.timeout(0.05):
-                    message = await socket.receive()
-            except TimeoutError:
-                continue
-            if message["type"] == "websocket.disconnect":
-                return
-            text = message.get("text")
-            if text == "ok":
-                answered = True
-                device.heartbeats_answered += 1
-                continue
-            if text is None or (path := device.take(text)) is None:
-                continue
-            if device.drops_hurried_starts and await _left_at_once(socket):
-                return
-            job = asyncio.create_task(device.begin(path))
-            prints.add(job)
-            job.add_done_callback(prints.discard)
-            if path.startswith(_ROOT_THAT_CLOSES):
-                await socket.close(code=1000)
-                return
+        pending: asyncio.Task[Message] | None = None
+        try:
+            while True:
+                while heard < len(device.broadcasts):
+                    heard += 1
+                    message = device.broadcasts[heard - 1]
+                    await socket.send_text(
+                        message if isinstance(message, str) else json.dumps(message)
+                    )
+                while sent < device.position:
+                    sent += 1
+                    await socket.send_json(device.frames[sent])
+                now = asyncio.get_running_loop().time()
+                if not answered and now >= patience_ends:
+                    device.dropped += 1
+                    await socket.close(code=1001)
+                    return
+                if (
+                    device.heartbeat_seconds is not None
+                    and answered
+                    and now >= next_heartbeat
+                ):
+                    await socket.send_json({"ModeCode": "heart_beat"})
+                    answered = False
+                    next_heartbeat = now + device.heartbeat_seconds
+                    patience_ends = now + device.heartbeat_patience_seconds
+                if pending is None:
+                    pending = asyncio.create_task(socket.receive())
+                ready, _ = await asyncio.wait((pending,), timeout=0.05)
+                if not ready:
+                    continue
+                message = pending.result()
+                pending = None
+                if message["type"] == "websocket.disconnect":
+                    return
+                text = message.get("text")
+                if text == "ok":
+                    answered = True
+                    device.heartbeats_answered += 1
+                    continue
+                if text is None or (path := device.take(text)) is None:
+                    continue
+                if device.drops_hurried_starts and await _left_at_once(socket):
+                    return
+                job = asyncio.create_task(device.begin(path))
+                prints.add(job)
+                job.add_done_callback(prints.discard)
+                if path.startswith(_ROOT_THAT_CLOSES):
+                    await socket.close(code=1000)
+                    return
+        finally:
+            if pending is not None:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
 
     return app, device
 

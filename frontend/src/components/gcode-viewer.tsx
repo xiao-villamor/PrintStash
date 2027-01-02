@@ -8,7 +8,7 @@ import { ToolpathLayout, type ToolpathControlContainers } from "@/components/too
 import { Button } from "@/components/ui/button";
 
 import React, { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, PerspectiveCamera } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
@@ -32,56 +32,76 @@ import {
   viewerPresetDirection,
   VIEWER_POLE_MARGIN,
 } from "@/lib/thumbnail-camera";
-import { bedCentre, type ToolpathData } from "@/lib/gcode";
-import { TOOLPATH_FEATURE_COLOURS, type ToolpathFeature } from "@/lib/gcode-features";
+import { bedCentre, type ToolpathBed, type ToolpathData } from "@/lib/gcode";
+import type { ToolpathFeature } from "@/lib/gcode-features";
+import { ToolpathLegend, type LegendFilters } from "./toolpath-legend";
 import { useToolpathResources } from "./gcode-resources";
 import { parseGcodeInWorker, ToolpathParseError } from "@/lib/gcode-worker-client";
 import { useSceneColors } from "@/lib/theme-tokens";
+import { useToolpathBed, type MountBed } from "./use-toolpath-bed";
 
 import type { ViewerControls, ViewerCameraPreset } from "@/components/stl-viewer";
 
-const FEATURE_LABELS = {
-  outer_wall: "Outer wall",
-  inner_wall: "Inner wall",
-  overhang_wall: "Overhang wall",
-  top_bottom: "Top and bottom",
-  solid_infill: "Solid infill",
-  sparse_infill: "Sparse infill",
-  bridge: "Bridge",
-  support: "Support",
-  skirt_brim: "Skirt and brim",
-  other: "Other",
-} as const satisfies Record<ToolpathFeature, string>;
+const initialFilters: LegendFilters = {
+  byFilament: true,
+  hiddenFilaments: 0,
+  hiddenFeatures: new Set(),
+};
 
-function featureSwatch(feature: ToolpathFeature): React.CSSProperties & {
-  "--toolpath-feature": string;
-} {
-  return { "--toolpath-feature": TOOLPATH_FEATURE_COLOURS[feature] };
+function paletteKey(colors: readonly string[] | undefined) {
+  return colors &&
+    colors.length >= 2 &&
+    colors.length <= 4 &&
+    colors.every((color) => /^#[0-9a-f]{6}$/i.test(color))
+    ? colors.join(",")
+    : "";
 }
 
 // ---- Three.js Scene ----
 
-function GcodeScene({
+function PrinterSurface({
+  mount,
+  grid,
+  floorY,
+  position,
+}: {
+  mount: MountBed;
+  grid: boolean;
+  floorY: number;
+  position: { x: number; z: number };
+}) {
+  const group = useRef<THREE.Group>(null);
+  const invalidate = useThree((state) => state.invalidate);
+  useToolpathBed(group, mount, grid, invalidate);
+  useFrame(({ camera }) => {
+    if (group.current) group.current.visible = camera.position.y >= floorY;
+  });
+  return (
+    <group
+      ref={group}
+      position={[position.x, floorY, position.z]}
+      rotation={[-Math.PI / 2, 0, 0]}
+    />
+  );
+}
+
+type Direction = readonly [number, number, number];
+
+function toolpathDirection(preset: ViewerCameraPreset, isometric?: Direction) {
+  return preset === "isometric" && isometric
+    ? new THREE.Vector3(...isometric).normalize()
+    : viewerPresetDirection(preset);
+}
+
+function ToolpathCamera({
   data,
-  currentLayer,
-  onlyCurrentLayer,
-  hiddenFeatures,
-  showTravel,
-  showBed,
-  printerBedMm,
-  showGrid,
+  isometric,
   onControlsReady,
   onOrbit,
   screenshotName,
 }: {
   data: ToolpathData;
-  currentLayer: number;
-  onlyCurrentLayer: boolean;
-  hiddenFeatures: ReadonlySet<ToolpathFeature>;
-  showTravel: boolean;
-  showBed: boolean;
-  printerBedMm: { x: number; y: number } | null;
-  showGrid: boolean;
+  isometric?: Direction;
   onControlsReady: (controls: ViewerControls | null) => void;
   onOrbit: () => void;
   screenshotName: string;
@@ -91,46 +111,22 @@ function GcodeScene({
   const interactionStart = useRef<THREE.Quaternion | null>(null);
   const presetRef = useRef<ViewerCameraPreset>("isometric");
 
-  const sceneColors = useSceneColors();
-  const { extrusions, travelLines, bed } = useToolpathResources(
-    data,
-    printerBedMm,
-    sceneColors.travel,
-  );
-
-  // Layers are counted in vertices; the tubes are drawn per segment (two vertices).
-  useEffect(() => {
-    const end = data.cumulativeVertices[currentLayer + 1] ?? data.extrudePositions.length / 3;
-    const start = onlyCurrentLayer ? (data.cumulativeVertices[currentLayer] ?? 0) : 0;
-    extrusions.showSegments(start / 2, Math.max(end, start) / 2);
-    invalidate();
-  }, [currentLayer, onlyCurrentLayer, data, extrusions, invalidate]);
-
-  useEffect(() => {
-    invalidate();
-  }, [invalidate, showBed, showGrid, showTravel]);
-
-  useEffect(() => {
-    extrusions.hideFeatures(hiddenFeatures);
-    invalidate();
-  }, [hiddenFeatures, extrusions, invalidate]);
-
   // One array per toolpath: R3F re-applies a changed `position` prop on every
   // render, so a fresh array would snap the camera back to its starting point
   // whenever a control or the layer slider re-rendered the scene.
   const initialCameraPosition = useMemo<[number, number, number]>(
     () =>
-      viewerPresetDirection("isometric")
+      toolpathDirection("isometric", isometric)
         .multiplyScalar(data.bounds.maxDim * 1.75)
         .toArray(),
-    [data],
+    [data, isometric],
   );
 
   useEffect(() => {
     function setView(preset: ViewerCameraPreset) {
       presetRef.current = preset;
       camera.up.set(0, 1, 0);
-      const direction = viewerPresetDirection(preset);
+      const direction = toolpathDirection(preset, isometric);
       const aspect = gl.domElement.clientWidth / Math.max(gl.domElement.clientHeight, 1);
       const fit = fitCameraToBounds(
         new THREE.Vector3(data.bounds.sizeX, data.bounds.sizeZ, data.bounds.sizeY),
@@ -183,17 +179,11 @@ function GcodeScene({
     invalidate,
     scene,
     screenshotName,
+    isometric,
     onControlsReady,
     size.width,
     size.height,
   ]);
-
-  const gridHalfSize =
-    showBed && printerBedMm
-      ? Math.max(printerBedMm.x, printerBedMm.y) * 0.6
-      : (Math.max(data.bounds.sizeX, data.bounds.sizeY) / 2) * 1.1 || 10;
-  const floorY = -(data.bounds.sizeZ / 2);
-  const bedPosition = printerBedMm ? bedCentre(data.bounds, printerBedMm) : null;
 
   return (
     <>
@@ -204,11 +194,120 @@ function GcodeScene({
         far={10000}
         position={initialCameraPosition}
       />
+      <OrbitControls
+        ref={orbitRef}
+        enableDamping={false}
+        enablePan
+        enableZoom
+        enableRotate
+        minPolarAngle={VIEWER_POLE_MARGIN}
+        maxPolarAngle={Math.PI - VIEWER_POLE_MARGIN}
+        onStart={() => {
+          interactionStart.current = camera.quaternion.clone();
+        }}
+        onEnd={() => {
+          interactionStart.current = null;
+        }}
+        onChange={() => {
+          const start = interactionStart.current;
+          if (start && 1 - Math.abs(start.dot(camera.quaternion)) > 1e-8) {
+            interactionStart.current = null;
+            onOrbit();
+          }
+        }}
+      />
+    </>
+  );
+}
+
+function GcodeScene({
+  data,
+  currentLayer,
+  onlyCurrentLayer,
+  hiddenFeatures,
+  filamentColors,
+  hiddenFilaments,
+  showTravel,
+  showBed,
+  mountBed,
+  isometric,
+  printerBedMm,
+  showGrid,
+  onControlsReady,
+  onOrbit,
+  screenshotName,
+}: {
+  data: ToolpathData;
+  currentLayer: number;
+  onlyCurrentLayer: boolean;
+  hiddenFeatures: ReadonlySet<ToolpathFeature>;
+  filamentColors: readonly string[] | null;
+  hiddenFilaments: number;
+  showTravel: boolean;
+  showBed: boolean;
+  mountBed?: MountBed;
+  isometric?: Direction;
+  printerBedMm: ToolpathBed | null;
+  showGrid: boolean;
+  onControlsReady: (controls: ViewerControls | null) => void;
+  onOrbit: () => void;
+  screenshotName: string;
+}) {
+  const invalidate = useThree((state) => state.invalidate);
+  const sceneColors = useSceneColors();
+  const { extrusions, travelLines, bed } = useToolpathResources(
+    data,
+    mountBed ? null : printerBedMm,
+    sceneColors.travel,
+  );
+
+  // Layers are counted in vertices; the tubes are drawn per segment (two vertices).
+  useEffect(() => {
+    const end = data.cumulativeVertices[currentLayer + 1] ?? data.extrudePositions.length / 3;
+    const start = onlyCurrentLayer ? (data.cumulativeVertices[currentLayer] ?? 0) : 0;
+    extrusions.showSegments(start / 2, Math.max(end, start) / 2);
+    invalidate();
+  }, [currentLayer, onlyCurrentLayer, data, extrusions, invalidate]);
+
+  useEffect(() => {
+    invalidate();
+  }, [invalidate, showBed, showGrid, showTravel]);
+
+  useEffect(() => {
+    extrusions.hideFeatures(hiddenFeatures);
+    extrusions.showFilaments(filamentColors, hiddenFilaments);
+    invalidate();
+  }, [hiddenFeatures, filamentColors, hiddenFilaments, extrusions, invalidate]);
+
+  const gridHalfSize =
+    showBed && printerBedMm
+      ? Math.max(printerBedMm.x, printerBedMm.y) * 0.6
+      : (Math.max(data.bounds.sizeX, data.bounds.sizeY) / 2) * 1.1 || 10;
+  const floorY = -(data.bounds.sizeZ / 2);
+  const bedPosition = printerBedMm ? bedCentre(data.bounds, printerBedMm) : null;
+
+  return (
+    <>
+      <ToolpathCamera
+        data={data}
+        isometric={isometric}
+        onControlsReady={onControlsReady}
+        onOrbit={onOrbit}
+        screenshotName={screenshotName}
+      />
       <ambientLight intensity={0.8} />
       <primitive object={extrusions.lines} />
       {showTravel && data.travelPositions.length > 0 && <primitive object={travelLines} />}
 
       {/* Bed platform (only in bed-fit mode) */}
+      {showBed && mountBed && bedPosition && (
+        <PrinterSurface
+          mount={mountBed}
+          grid={showGrid}
+          floorY={floorY - 0.5}
+          position={bedPosition}
+        />
+      )}
       {showBed && bed && printerBedMm && bedPosition && (
         <group
           position={[bedPosition.x, floorY - 0.5, bedPosition.z]}
@@ -246,28 +345,6 @@ function GcodeScene({
           position={[0, floorY - 0.5, 0]}
         />
       )}
-
-      <OrbitControls
-        ref={orbitRef}
-        enablePan
-        enableZoom
-        enableRotate
-        minPolarAngle={VIEWER_POLE_MARGIN}
-        maxPolarAngle={Math.PI - VIEWER_POLE_MARGIN}
-        onStart={() => {
-          interactionStart.current = camera.quaternion.clone();
-        }}
-        onEnd={() => {
-          interactionStart.current = null;
-        }}
-        onChange={() => {
-          const start = interactionStart.current;
-          if (start && 1 - Math.abs(start.dot(camera.quaternion)) > 1e-8) {
-            interactionStart.current = null;
-            onOrbit();
-          }
-        }}
-      />
     </>
   );
 }
@@ -315,7 +392,7 @@ interface CanvasRendererProps {
   children: React.ReactNode;
   className: string;
   dpr: number;
-  gl: { preserveDrawingBuffer: boolean };
+  gl: { preserveDrawingBuffer: boolean; antialias: boolean };
 }
 
 function DefaultCanvasRenderer({ children, className, dpr, gl }: CanvasRendererProps) {
@@ -331,6 +408,7 @@ interface ToolpathRequest {
   fetcher: typeof getDerivedText;
   parser: typeof parseGcodeInWorker;
   privateEventsEnabled: boolean;
+  trackFilaments: boolean;
 }
 
 const FAILURE_MESSAGES = {
@@ -386,7 +464,10 @@ const CAMERA_PRESETS = [
 ] as const satisfies readonly ViewerCameraPreset[];
 export interface GcodeViewerProps {
   url: string;
-  printerBedMm?: { x: number; y: number } | null;
+  printerBedMm?: ToolpathBed | null;
+  mountBed?: MountBed;
+  isometric?: Direction;
+  maxPixelRatio?: number;
   screenshotName?: string;
   showGrid?: boolean;
   showDimensions?: boolean;
@@ -402,11 +483,15 @@ export interface GcodeViewerProps {
   toolpathParser?: typeof parseGcodeInWorker;
   toolpathFetcher?: typeof getDerivedText;
   privateEventsEnabled?: boolean;
+  filamentColors?: readonly string[];
 }
 
 export function GcodeViewer({
   url,
   printerBedMm = null,
+  mountBed,
+  isometric,
+  maxPixelRatio = Infinity,
   screenshotName = "toolpath",
   showGrid: externalGrid,
   showDimensions: externalDimensions,
@@ -420,6 +505,7 @@ export function GcodeViewer({
   toolpathParser = parseGcodeInWorker,
   toolpathFetcher = getDerivedText,
   privateEventsEnabled = true,
+  filamentColors,
 }: GcodeViewerProps) {
   const i18n = useOptionalI18n();
   const previewPreferences = usePreviewPreferences();
@@ -428,22 +514,30 @@ export function GcodeViewer({
   const [dimensions, setDimensions] = useState(externalDimensions ?? true);
   const showGrid = externalGrid ?? grid;
   const showDimensions = externalDimensions ?? dimensions;
-  const source = { url, fetcher: toolpathFetcher, parser: toolpathParser, privateEventsEnabled };
+  const paletteId = paletteKey(filamentColors);
+  const palette = useMemo(() => (paletteId ? paletteId.split(",") : null), [paletteId]);
+  const [filters, setFilters] = useState(initialFilters);
+  const source = {
+    url,
+    fetcher: toolpathFetcher,
+    parser: toolpathParser,
+    privateEventsEnabled,
+    trackFilaments: Boolean(palette),
+  };
   const [{ request, load }, setAttempt] = useState(() => newAttempt(source, "loading"));
   if (
     request.url !== url ||
     request.fetcher !== toolpathFetcher ||
     request.parser !== toolpathParser ||
-    request.privateEventsEnabled !== privateEventsEnabled
+    request.privateEventsEnabled !== privateEventsEnabled ||
+    request.trackFilaments !== source.trackFilaments
   ) {
+    setFilters(initialFilters);
     setAttempt(newAttempt(source, "loading"));
   }
   const [currentLayer, setCurrentLayer] = useState(0);
   const [layerEntry, setLayerEntry] = useState<string | null>(null);
   const [onlyCurrentLayer, setOnlyCurrentLayer] = useState(false);
-  const [hiddenFeatures, setHiddenFeatures] = useState<ReadonlySet<ToolpathFeature>>(
-    () => new Set(),
-  );
   const [showTravel, setShowTravel] = useState(false);
   const [showBed, setShowBed] = useState(true);
   const localControls = useRef<ViewerControls | null>(null);
@@ -483,7 +577,9 @@ export function GcodeViewer({
           recheck = setTimeout(read, PREPARING_POLL_MS);
           return;
         }
-        const data = await request.parser(derived.text, signal);
+        const data = request.trackFilaments
+          ? await request.parser(derived.text, signal, undefined, true)
+          : await request.parser(derived.text, signal);
         if (signal.aborted) return;
         setAttempt({ request, load: { status: "ready", data } });
         if (data.totalLayers > 0) setCurrentLayer(data.totalLayers - 1);
@@ -572,6 +668,9 @@ export function GcodeViewer({
     );
   }
 
+  const used = data.filaments?.mask ?? 0;
+  const colors = palette && used > 0 && used < 1 << palette.length ? palette : null;
+  const activeColors = filters.byFilament ? colors : null;
   const selectLayer = (layer: number) => {
     setCurrentLayer(layer);
     setLayerEntry(null);
@@ -616,16 +715,23 @@ export function GcodeViewer({
       <GcodeErrorBoundary renderFailed={renderFailedCopy}>
         <CanvasRenderer
           className="h-full w-full"
-          dpr={previewPixelRatio(previewPreferences.previewQuality)}
-          gl={{ preserveDrawingBuffer: true }}
+          dpr={Math.min(maxPixelRatio, previewPixelRatio(previewPreferences.previewQuality))}
+          gl={{
+            preserveDrawingBuffer: false,
+            antialias: maxPixelRatio > 1 && previewPreferences.previewQuality !== "performance",
+          }}
         >
           <GcodeScene
             data={data}
             currentLayer={currentLayer}
             onlyCurrentLayer={onlyCurrentLayer}
-            hiddenFeatures={hiddenFeatures}
+            hiddenFeatures={activeColors ? initialFilters.hiddenFeatures : filters.hiddenFeatures}
+            filamentColors={activeColors}
+            hiddenFilaments={filters.hiddenFilaments}
             showTravel={showTravel}
             showBed={showBed}
+            mountBed={mountBed}
+            isometric={isometric}
             printerBedMm={printerBedMm ?? null}
             showGrid={showGrid}
             onControlsReady={connectControls}
@@ -719,52 +825,13 @@ export function GcodeViewer({
         </p>
         {toggle(uiText("This layer"), onlyCurrentLayer, setOnlyCurrentLayer)}
       </section>
-      {data.features.length > 0 && (
-        <section className="toolpath-section" aria-label={uiText("Features")}>
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="toolpath-section-title">{uiText("Features")}</h3>
-            {hiddenFeatures.size > 0 && (
-              <Button
-                variant="link"
-                size="sm"
-                className="h-auto p-0 text-xs"
-                onClick={() => setHiddenFeatures(new Set())}
-              >
-                {uiText("Show all")}
-              </Button>
-            )}
-          </div>
-          <ul className="toolpath-feature-list">
-            {data.features.map((feature) => {
-              const shown = !hiddenFeatures.has(feature);
-              return (
-                <li key={feature}>
-                  <button
-                    type="button"
-                    aria-pressed={shown}
-                    className="toolpath-feature"
-                    onClick={() =>
-                      setHiddenFeatures((previous) => {
-                        const next = new Set(previous);
-                        if (shown) next.add(feature);
-                        else next.delete(feature);
-                        return next;
-                      })
-                    }
-                  >
-                    <span
-                      aria-hidden
-                      className="toolpath-feature-swatch"
-                      style={featureSwatch(feature)}
-                    />
-                    <span>{uiText(FEATURE_LABELS[feature])}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+      <ToolpathLegend
+        features={data.features}
+        used={used}
+        colors={colors}
+        filters={filters}
+        change={setFilters}
+      />
     </>,
     <>
       {!sharedControls && (
@@ -846,7 +913,7 @@ export function GcodeViewer({
               }),
               showBed,
               setShowBed,
-              uiText("Bed position is illustrative"),
+              printerBedMm.frontLeft ? undefined : uiText("Bed position is illustrative"),
             )}
           {!sharedControls &&
             (externalDimensions === undefined || onShowDimensionsChange) &&

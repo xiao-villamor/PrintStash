@@ -2751,6 +2751,14 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     sendJson(res, { url: null });
     return;
   }
+  if (url.pathname === "/api/v1/slicing/engines" && req.method === "GET") {
+    sendJson(res, { enabled: false, engines: [] });
+    return;
+  }
+  if (url.pathname === "/api/v1/slicing/settings" && req.method === "GET") {
+    sendJson(res, { engines: [], edit_epoch: "d".repeat(32), edit_version: 1 });
+    return;
+  }
   if (url.pathname === "/api/v1/config/mcp/access" && req.method === "GET") {
     sendJson(res, {
       enabled: false,

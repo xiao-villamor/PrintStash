@@ -8,6 +8,7 @@ from pathlib import Path
 from sqlmodel import Session, col, select
 
 from app.db.models import ExternalLibraryTombstone
+from app.modules.library.source_tombstones import former_trial_reason
 
 from .. import archived_models
 from .indexed_files import IndexedFile, read_indexed_files
@@ -35,16 +36,30 @@ class MountedChanges:
     proposal: RetirementProposal
 
 
-def _tombstones(session: Session, library_id: int) -> frozenset[str]:
-    """Source keys a person removed from the catalog and has not restored."""
-    return frozenset(
-        session.exec(
-            select(ExternalLibraryTombstone.source_key).where(
-                ExternalLibraryTombstone.library_id == library_id,
-                col(ExternalLibraryTombstone.cleared_at).is_(None),
-            )
-        ).all()
+def _reservations(
+    session: Session, library_id: int, absent: list[IndexedFile]
+) -> dict[str, IndexedFile | None]:
+    """Only a live trial missing at its current location may return to a former name."""
+    owners = {
+        (reason, row.sha256): row
+        for row in absent
+        if row.manual_promotion_only
+        and (reason := former_trial_reason(row.ingestion_key)) is not None
+    }
+    reservations = session.exec(
+        select(
+            ExternalLibraryTombstone.source_key,
+            ExternalLibraryTombstone.reason,
+            ExternalLibraryTombstone.sha256,
+        ).where(
+            ExternalLibraryTombstone.library_id == library_id,
+            col(ExternalLibraryTombstone.cleared_at).is_(None),
+        )
     )
+    return {
+        key: owners.get((reason, digest)) if digest is not None else None
+        for key, reason, digest in reservations
+    }
 
 
 def compare_with_catalog(
@@ -61,22 +76,20 @@ def compare_with_catalog(
     Reads files only to recognise a move, and writes nothing.
     """
     indexed = read_indexed_files(session, library_id, root, scope)
-    tombstones = _tombstones(session, library_id)
-    moves = find_moves(
-        tree,
-        [
-            path
-            for path, entry in tree.files.items()
-            if path not in indexed and entry.key not in tombstones
-        ],
-        [row for path, row in indexed.items() if path not in tree.files],
-    )
+    absent = [row for path, row in indexed.items() if path not in tree.files]
+    reserved = _reservations(session, library_id, absent)
+    new_paths: list[str] = []
+    returning: dict[str, IndexedFile] = {}
+    for path, entry in tree.files.items():
+        if path in indexed:
+            continue
+        if entry.key not in reserved:
+            new_paths.append(path)
+        elif (owner := reserved[entry.key]) is not None:
+            returning[path] = owner
+    moves = find_moves(tree, new_paths, absent, returning)
     moved_ids = {row.id for row in moves.files.values()}
-    missing = [
-        row
-        for path, row in indexed.items()
-        if path not in tree.files and row.id not in moved_ids
-    ]
+    missing = [row for row in absent if row.id not in moved_ids]
     listed = {entry.key: entry for entry in tree.archives.values()}
     archives = archived_models.indexed_archive_keys(
         session, library_id, under="/".join(scope) if scope else None
@@ -93,7 +106,7 @@ def compare_with_catalog(
     )
     return MountedChanges(
         indexed=indexed,
-        tombstones=tombstones,
+        tombstones=frozenset(reserved),
         moves=moves,
         missing=missing,
         vanished_archives=vanished,

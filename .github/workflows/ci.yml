@@ -251,6 +251,14 @@ jobs:
           targets=$(python3 ../scripts/ci_selection.py --backend-paths "$SUITE")
           mapfile -t paths <<< "$targets"
           ./scripts/test.sh pr "${paths[@]}" -q --durations=20 --critical-suite="$SUITE"
+      - name: Exercise the optional slicing runner without an OrcaSlicer installation
+        if: matrix.suite == 'contract'
+        working-directory: integrations/orca-engine
+        run: ../../backend/.venv/bin/python -m pytest -q tests
+      - name: Check the optional desktop companion on a local socket
+        if: matrix.suite == 'contract'
+        working-directory: integrations/orca-companion
+        run: ../../backend/.venv/bin/python -m pytest -q tests
       - name: Keep the native module for pull requests
         if: >-
           github.ref == 'refs/heads/main' && matrix.suite == 'unit'
@@ -593,7 +601,7 @@ jobs:
           python-version: "3.14.10"
       - name: Install backend
         working-directory: backend
-        run: uv sync --extra dev --frozen
+        run: uv sync --extra dev --extra step --frozen
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10

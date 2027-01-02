@@ -63,15 +63,16 @@ def index_remote_file(
         if previous is not None:
             _follow_key(session, library, previous, content.entry, entry.key)
             return previous, True
+        model, _ = model_for(
+            session,
+            blob_hash=digest,
+            name=name.stem,
+            home=lambda: remote_collection(session, library, entry.key),
+        )
         row = persist_artifact(
             session,
             ArtifactCommand(
-                model=model_for(
-                    session,
-                    blob_hash=digest,
-                    name=name.stem,
-                    home=lambda: remote_collection(session, library, entry.key),
-                ),
+                model=model,
                 staged_path=content.path,
                 original_filename=name.name,
                 file_type=SUFFIX_TO_FILE_TYPE[name.suffix.lower()],

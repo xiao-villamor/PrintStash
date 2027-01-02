@@ -13,6 +13,7 @@ from pydantic import NaiveDatetime
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     ForeignKey,
@@ -305,6 +306,9 @@ class File(SQLModel, table=True):
         default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
     )
     is_recommended: bool = Field(default=False, index=True)
+    manual_promotion_only: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default="0")
+    )
 
     # External libraries (NAS folder mirroring). When ``is_external`` is true the
     # blob lives on a user-managed external root (``path`` is its absolute path on

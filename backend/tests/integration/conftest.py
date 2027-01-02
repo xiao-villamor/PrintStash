@@ -110,6 +110,7 @@ from tests.factories.protocols import (
     MakeSimilarityDecision,
     MakeSimilarityObservation,
     MakeSimilarityRun,
+    MakeSliceRequest,
     MakeSourceArchive,
     MakeStorageConnection,
     MakeStoragePublicationLocator,
@@ -359,6 +360,12 @@ def make_print_photo(db_session: Session) -> MakePrintPhoto:
 def make_revision_project(db_session: Session) -> MakeRevisionProject:
     """The record of a Revision's slicer project, without its bytes."""
     return _bound(factories.build_revision_project, db_session)
+
+
+@pytest.fixture
+def make_slice_request(db_session: Session) -> MakeSliceRequest:
+    """A queued plate scoped to an owner and an STL Artifact."""
+    return _bound(factories.build_slice_request, db_session)
 
 
 @pytest.fixture
@@ -759,6 +766,7 @@ __all__ = [
     "make_print_job",
     "make_print_photo",
     "make_revision_project",
+    "make_slice_request",
     "make_printer_camera",
     "make_printer",
     "make_printer_dispatch_grant",

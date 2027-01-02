@@ -27,6 +27,29 @@ def captured_file(make_model, make_file, make_derivative):
 
 
 class TestListSlicerProfiles:
+    def test_filters_captures_to_the_selected_model(
+        self,
+        client,
+        auth_headers,
+        captured_file,
+        make_model,
+        make_file,
+        make_derivative,
+    ):
+        other = make_file(make_model(), filename="other.gcode", metadata={})
+        make_derivative(other, DerivativeKind.METADATA, output_json=OUTPUT)
+
+        response = client.get(
+            "/api/v1/slicer-profiles",
+            headers=auth_headers,
+            params={"model_id": captured_file.model_id, "limit": 1},
+        )
+
+        assert [item["file_id"] for item in response.json()["items"]] == [
+            captured_file.id
+        ]
+        assert response.json()["next_before_id"] is None
+
     def test_lists_one_capture_after_reprocessing(
         self,
         client,

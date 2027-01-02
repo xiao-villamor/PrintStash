@@ -1,5 +1,7 @@
 "use client";
 
+import { sliceHref } from "@/features/slicing/entry";
+import { createSliceAction } from "./slice-action";
 import { PrintInsights } from "@/components/print-insights";
 import { useQueryClient } from "@tanstack/react-query";
 import { libraryWrite } from "@/lib/library-changes";
@@ -573,6 +575,9 @@ function ModelDetailPresentation({
       : versionView.requestedRevisionId,
   );
   const overviewRevision = recommendedGcode ?? inspectedGcode;
+  const sliceAction = createSliceAction(auth.isAuthenticated && canEditModel, (file) => {
+    router.push(sliceHref(file, searchParams), { resetScroll: false, state: location.state });
+  });
   const requestedArtifact = Number(searchParams.get("artifact"));
   const meshCandidates = versionView.files.filter(
     (f) =>
@@ -946,6 +951,7 @@ function ModelDetailPresentation({
               </div>
               <div className="model-detail-actions ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 <>
+                  {meshFile && sliceAction(meshFile)}
                   <VersionActions view={versionView} />
                   <Button
                     data-menu-trigger
@@ -1546,6 +1552,7 @@ function ModelDetailPresentation({
                               : null
                           }
                           sourceFiles={sourceFiles}
+                          sliceAction={(file) => sliceAction(file, true)}
                           previewFailure={
                             meshFile &&
                             previewFeedback?.url ===

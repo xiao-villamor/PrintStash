@@ -10,6 +10,7 @@ import { queryKeys } from "@/lib/query-client";
 import { ModelDetailClientView } from "@/components/model-detail/client-view";
 import { json, renderApp, type RenderAppOptions } from "@/test-support/render";
 import type { ModelRead } from "@/types";
+import { sliceModel, sliceFile, sliceCatalog, sliceEngine } from "@/test-support/slicing";
 
 const FROZEN_NOW = "2026-01-01T00:00:00Z";
 
@@ -76,6 +77,60 @@ afterEach(() => {
 });
 
 describe("ModelDetailClientView", () => {
+  it("exposes slicing from model detail", async () => {
+    const user = userEvent.setup();
+    const view = renderView({
+      at: "/models/1",
+      initialModel: sliceModel,
+      routes: {
+        "GET /api/v1/slicing/engines": json({ enabled: false, engines: [] }),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Slice" }));
+    expect(await screen.findByText("Slicing is optional", {}, { timeout: 10_000 })).toBeVisible();
+    expect(view.requestsWithMethod("GET").map((item) => item.url)).toContain(
+      "/api/v1/slicing/engines",
+    );
+  });
+  it.each(["3mf", "step"] as const)("opens a saved project for slicing", async (file_type) => {
+    const source = { ...sliceFile, file_type, original_filename: `Support.${file_type}` };
+    const user = userEvent.setup();
+    renderView({
+      at: "/models/1?tab=files",
+      initialModel: { ...sliceModel, files: [source] },
+      routes: { "GET /api/v1/slicing/engines": json({ enabled: false, engines: [] }) },
+    });
+    const row = await screen.findByRole("article", { name: source.original_filename });
+    await user.click(within(row).getByRole("button", { name: /^Slice/ }));
+    expect(await screen.findByText("Slicing is optional")).toBeVisible();
+  });
+  it("slices the selected source from Files", async () => {
+    const user = userEvent.setup();
+    const cover = { ...sliceFile, id: 19, original_filename: "Cover.stl", sha256: "4".repeat(64) };
+    const view = renderView({
+      at: "/models/1?tab=files",
+      initialModel: { ...sliceModel, files: [sliceFile, cover] },
+      routes: {
+        "GET /api/v1/slicing/engines": json({ enabled: true, engines: [sliceEngine] }),
+        "GET /api/v1/slicing/profiles": json(sliceCatalog),
+        "GET /api/v1/files/19/download": json({ detail: "slicing_invalid_source" }, 422),
+      },
+    });
+    const row = await screen.findByRole("article", { name: "Cover.stl" });
+    await user.click(within(row).getByRole("button", { name: /^Slice/ }));
+    await screen.findByText(/Check the STL geometry/);
+    const calls = view.requestsWithMethod("GET").map((item) => item.url);
+    expect(calls).toContain("/api/v1/files/19/download");
+    expect(calls).not.toContain("/api/v1/files/9/download");
+  });
+  it("withholds source slicing from read-only viewers", async () => {
+    renderView({
+      at: "/models/1?tab=files",
+      initialModel: { ...sliceModel, effective_role: "view" },
+    });
+    await screen.findByRole("article", { name: "Bracket.stl" });
+    expect(screen.queryByRole("button", { name: /^Slice/ })).not.toBeInTheDocument();
+  });
   it("retries a failed initial read without navigation", async () => {
     const user = userEvent.setup();
     const view = renderView({ routes: { "GET /api/v1/models/1": json({ detail: "boom" }, 500) } });

@@ -30,7 +30,6 @@ from app.db.models import (
     ExternalLibraryArchiveMode,
     ExternalLibraryCheckpoint,
     ExternalLibraryCollectionMode,
-    ExternalLibraryTombstone,
     ExternalLibraryWatchMode,
     File,
     JobKind,
@@ -42,6 +41,7 @@ from app.db.models import (
 from app.db.scopes import live
 from app.db.session import get_session
 from app.db.setup_state import external_libraries_enabled
+from app.modules.library import source_tombstones
 from app.modules.sources import archived_models, external_library, source_archives
 from app.modules.sources import edits as source_edits
 from app.modules.storage.filesystem import detect_fs_kind
@@ -698,17 +698,9 @@ def rediscover_source(
     session: Session = Depends(get_session),
 ) -> dict[str, bool]:
     get_or_404(session, ExternalLibrary, library_id, "library_not_found")
-    row = session.exec(
-        select(ExternalLibraryTombstone).where(
-            ExternalLibraryTombstone.library_id == library_id,
-            ExternalLibraryTombstone.source_key == body.source_key.strip("/"),
-            ExternalLibraryTombstone.cleared_at == None,  # noqa: E711
-        )
-    ).first()
-    if row is None:
+    key = body.source_key.strip("/")
+    if not source_tombstones.release_for_rediscovery(session, library_id, key):
         return {"cleared": False}
-    row.cleared_at = utcnow()
-    session.add(row)
-    archived_models.reread_archive_holding(session, library_id, row.source_key)
+    archived_models.reread_archive_holding(session, library_id, key)
     session.commit()
     return {"cleared": True}

@@ -367,6 +367,26 @@ class TestGrantCollectionRole:
         assert accessible_collection_ids(db_session, target) == {root.id}
 
 
+class TestBuildSliceRequest:
+    def test_binds_the_job_to_the_selected_stl(self, db_session):
+        from app.db.models import Job, JobKind
+        from app.modules.slicing import repository
+
+        actor = factories.build_user(db_session, superuser=True)
+        model = factories.build_model(db_session)
+        source = factories.build_file(
+            db_session, model, filename="cube.stl", size_bytes=134
+        )
+
+        row = factories.build_slice_request(db_session, actor, source)
+
+        job = db_session.get(Job, row.job_id)
+        assert job.kind == JobKind.SLICING_SLICE
+        assert job.subject_key == row.id
+        assert job.owner_user_id == actor.id
+        assert repository.plan_of(row).source_sha256 == source.sha256
+
+
 class TestBuildFile:
     def test_unopened_artifact_has_no_viewer_demand(self, db_session):
         artifact = factories.build_file(db_session, factories.build_model(db_session))

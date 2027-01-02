@@ -63,6 +63,7 @@ function newestFirst(files: readonly FileRead[]): FileRead[] {
 export function FilesTab({
   modelId,
   sourceFiles,
+  sliceAction,
   previewFailure = null,
   trashedSourceFiles = [],
   canEdit,
@@ -74,6 +75,7 @@ export function FilesTab({
 }: {
   modelId: number;
   sourceFiles: FileRead[];
+  sliceAction?: (file: FileRead) => ReactNode;
   previewFailure?: { fileId: number; reason: StlPreviewFailure } | null;
   trashedSourceFiles?: TrashedSourceFileRead[];
   canEdit: boolean;
@@ -376,6 +378,7 @@ export function FilesTab({
                       </DropdownMenu>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 ps-[30px]">
+                      {sliceAction?.(f)}
                       {SLICEABLE_TYPES.has(f.file_type) && (
                         <SlicerOpenButton
                           fileId={f.id}

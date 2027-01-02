@@ -410,6 +410,7 @@ def _portable_artifact(
         "revision_status": _json_value(artifact.revision_status),
         "revision_notes": artifact.revision_notes,
         "is_recommended": artifact.is_recommended,
+        **({"manual_promotion_only": True} if artifact.manual_promotion_only else {}),
         "tags": tags,
         "metadata": {
             **{

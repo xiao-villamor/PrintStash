@@ -356,7 +356,11 @@ class TestBatchRestore:
         with query_plans(db_session) as plans:
             _restore(client, auth_headers, *ids)
 
-        [files] = [plan for plan in plans if "(model_id=?)" in plan and "files" in plan]
+        [files] = [
+            plan
+            for plan in plans
+            if "(model_id=? AND deleted_at=?)" in plan and "files" in plan
+        ]
         [tombstones] = [plan for plan in plans if "external_library_tombstones" in plan]
         assert files.startswith("SEARCH files")
         assert "(library_id=? AND source_key=?)" in tombstones

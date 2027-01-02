@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import launcher
+from . import process_launcher as launcher
 
 POLL_SECONDS = 0.25
 CHUNK_BYTES = 1024 * 1024

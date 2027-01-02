@@ -1,0 +1,12 @@
+#!/usr/bin/python3 -I
+"""Start the opt-in desktop bridge in the foreground."""
+
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from companion import main
+
+sys.exit(main())

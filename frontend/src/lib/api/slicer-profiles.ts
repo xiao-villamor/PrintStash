@@ -14,3 +14,9 @@ export function listProfileSettings(
     options,
   );
 }
+
+export function listModelSettings(modelId: number, beforeId: number, options: GetJsonOptions) {
+  const params = new URLSearchParams({ model_id: String(modelId), limit: "50" });
+  if (beforeId) params.set("before_id", String(beforeId));
+  return getJson<SlicerProfilePage>(`/api/v1/slicer-profiles?${params}`, options);
+}

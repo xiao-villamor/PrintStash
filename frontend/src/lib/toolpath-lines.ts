@@ -1,4 +1,5 @@
 import {
+  Color,
   InstancedInterleavedBuffer,
   InterleavedBufferAttribute,
   Vector2,
@@ -11,6 +12,29 @@ import { featureIndex, type ToolpathFeature } from "@/lib/gcode-features";
 import type { ToolpathData } from "@/lib/gcode";
 
 const FALLBACK_WIDTH_MM = 0.4;
+
+function layerWindow(geometry: LineSegmentsGeometry) {
+  const sources = Object.entries(geometry.attributes).filter(
+    (entry): entry is [string, InterleavedBufferAttribute] =>
+      entry[1] instanceof InterleavedBufferAttribute,
+  );
+  let base = 0;
+  return (start: number) => {
+    const next = start >= 1024 ? Math.floor(start) : 0;
+    if (base === next) return base;
+    for (const [name, source] of sources) {
+      const { data, itemSize, offset, normalized } = source;
+      geometry.setAttribute(
+        name,
+        next === 0
+          ? source
+          : new InterleavedBufferAttribute(data, itemSize, next * data.stride + offset, normalized),
+      );
+    }
+    base = next;
+    return base;
+  };
+}
 
 /**
  * Printed lines are about twice as wide as a layer is tall, so neighbouring
@@ -51,6 +75,24 @@ const VERTEX_CULL = /* glsl */ `
   }
 `;
 
+const FILAMENT_PARS = `
+attribute float instanceFilament;
+uniform int hiddenFilaments;
+uniform bool useFilaments;
+uniform vec3 filamentColors[4];
+`;
+
+const FILAMENT_COLOR = `
+  if (useFilaments) {
+    int slot = clamp(int(instanceFilament + 0.5), 0, 3);
+    if (((hiddenFilaments >> slot) & 1) != 0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    vColor.xyz = filamentColors[slot];
+  }
+`;
+
 // World-unit lines already find how far the view ray passes from the segment's
 // axis; that offset gives a round tube's surface normal, lit by a key and a fill
 // light fixed to the camera so the print reads the same from every side. A tube
@@ -78,6 +120,7 @@ export type ToolpathLines = {
   /** Draw only segments `[start, end)`, as the layer controls choose. */
   showSegments(start: number, end: number): void;
   hideFeatures(hidden: Iterable<ToolpathFeature>): void;
+  showFilaments(colors: readonly string[] | null, hidden: number): void;
   dispose(): void;
 };
 
@@ -105,6 +148,24 @@ export function createToolpathLines(data: ToolpathData): ToolpathLines {
     worldUnits: true,
     linewidth: toolpathLineWidth(data.layerRanges),
   });
+  const palette = data.filaments
+    ? {
+        hiddenFilaments: { value: 0 },
+        useFilaments: { value: false },
+        filamentColors: { value: [new Color(), new Color(), new Color(), new Color()] },
+      }
+    : null;
+  if (data.filaments) {
+    geometry.setAttribute(
+      "instanceFilament",
+      new InterleavedBufferAttribute(
+        new InstancedInterleavedBuffer(data.filaments.slots, 1, 1),
+        1,
+        0,
+      ),
+    );
+    material.customProgramCacheKey = () => "toolpath-filaments";
+  }
   material.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
     shader.uniforms.hiddenFeatures = uniforms.hiddenFeatures;
     shader.uniforms.segmentRange = uniforms.segmentRange;
@@ -112,6 +173,12 @@ export function createToolpathLines(data: ToolpathData): ToolpathLines {
       "void main() {",
       `${VERTEX_PARS}\nvoid main() {\n${VERTEX_CULL}`,
     );
+    if (palette) {
+      Object.assign(shader.uniforms, palette);
+      shader.vertexShader =
+        FILAMENT_PARS +
+        shader.vertexShader.replace(/vColor\.xyz\s*=[^;]+;/, `$&\n${FILAMENT_COLOR}`);
+    }
     shader.fragmentShader = shader.fragmentShader.replace(
       "gl_FragColor = vec4( diffuseColor.rgb, alpha );",
       FRAGMENT_SHADE,
@@ -119,15 +186,23 @@ export function createToolpathLines(data: ToolpathData): ToolpathLines {
   };
 
   const lines = new LineSegments2(geometry, material);
+  const bindStart = layerWindow(geometry);
   return {
     lines,
     showSegments(start, end) {
       const drawEnd = Math.min(end, segments);
-      geometry.instanceCount = Math.max(0, start) < drawEnd ? Math.ceil(drawEnd) : 0;
-      uniforms.segmentRange.value.set(start, end);
+      const base = bindStart(start < drawEnd ? start : 0);
+      geometry.instanceCount = Math.max(0, start) < drawEnd ? Math.ceil(drawEnd) - base : 0;
+      uniforms.segmentRange.value.set(start - base, end - base);
     },
     hideFeatures(hidden) {
       uniforms.hiddenFeatures.value = hiddenFeatureMask(hidden);
+    },
+    showFilaments(colors, hidden) {
+      if (!palette) return;
+      palette.useFilaments.value = Boolean(colors);
+      palette.hiddenFilaments.value = hidden;
+      colors?.forEach((color, index) => palette.filamentColors.value[index]?.set(color));
     },
     dispose() {
       geometry.dispose();

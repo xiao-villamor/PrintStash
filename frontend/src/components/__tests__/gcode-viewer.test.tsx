@@ -34,7 +34,9 @@ import { parseGcode } from "@/lib/gcode";
 import { ToolpathParseError, type parseGcodeInWorker } from "@/lib/gcode-worker-client";
 import { TEST_HEIGHT_RAMP } from "@/test-support/toolpath";
 
+import { Group } from "three";
 import { GcodeViewer } from "@/components/gcode-viewer";
+import { useToolpathBed, type MountBed } from "@/components/use-toolpath-bed";
 import { useToolpathResources } from "@/components/gcode-resources";
 import { I18nProvider } from "@/lib/i18n";
 
@@ -66,6 +68,23 @@ beforeEach(() => {
 });
 
 describe("GcodeViewer", () => {
+  it("keeps slicing previews within the single-pixel renderer budget", async () => {
+    fetchMock.mockResolvedValue(textResponse(THREE_LAYERS));
+    const canvas = vi.fn<typeof TestCanvas>(TestCanvas);
+    render(
+      <GcodeViewer
+        url="/toolpath"
+        maxPixelRatio={1}
+        canvasRenderer={canvas}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
+      />,
+    );
+    await screen.findByTestId("canvas");
+    expect(canvas.mock.calls[0][0]).toMatchObject({
+      dpr: 1,
+      gl: { antialias: false, preserveDrawingBuffer: false },
+    });
+  });
   it("toggles one slicer feature from its legend", async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValue(
@@ -213,6 +232,29 @@ describe("GcodeViewer", () => {
     await user.click(await screen.findByRole("tab", { name: "View" }));
     expect(screen.getByRole("button", { name: "Bed 256×256" })).toBeVisible();
     expect(screen.getByText("Bed position is illustrative")).toBeVisible();
+  });
+
+  it("uses the supplied machine origin for the lightweight build plate", async () => {
+    fetchMock.mockResolvedValue(textResponse(TOOLPATH));
+    function MeasureCanvas({ dpr }: { dpr: number }) {
+      return <output aria-label="Canvas pixel ratio">{dpr}</output>;
+    }
+    render(
+      <GcodeViewer
+        url="/toolpath"
+        printerBedMm={{ x: 256, y: 256, frontLeft: { x: 0, y: -2 } }}
+        canvasRenderer={MeasureCanvas}
+        maxPixelRatio={1}
+        toolpathParser={async (text) => parseGcode(text, TEST_HEIGHT_RAMP)}
+      />,
+    );
+    expect(await screen.findByLabelText("Canvas pixel ratio")).toHaveTextContent("1");
+    fireEvent.click(screen.getByRole("tab", { name: "View" }));
+    const bed = screen.getByRole("button", { name: "Bed 256×256" });
+    expect(bed).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("Bed position is illustrative")).not.toBeInTheDocument();
+    fireEvent.click(bed);
+    expect(bed).toHaveAttribute("aria-pressed", "false");
   });
 
   it("explains which moves the travel control shows", async () => {
@@ -903,6 +945,51 @@ describe("toolpath request lifetime", () => {
 });
 
 describe("toolpath scene resources", () => {
+  function surface() {
+    const group = { current: new Group() };
+    const invalidate = vi.fn<() => void>();
+    const mount: MountBed = (scene, grid) => {
+      const bed = new Group();
+      bed.name = grid ? "grid" : "plain";
+      scene.add(bed);
+      return () => scene.remove(bed);
+    };
+    const hook = renderHook((grid: boolean) => useToolpathBed(group, mount, grid, invalidate), {
+      initialProps: true,
+    });
+    return { ...hook, scene: group.current, invalidate };
+  }
+
+  it("releases the previous plate only when its grid changes or the viewer closes", () => {
+    const { scene, rerender, unmount, invalidate } = surface();
+    const [original] = scene.children;
+    rerender(true);
+    expect(scene.children[0]).toBe(original);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    rerender(false);
+    expect(original.parent).toBeNull();
+    expect(scene.children.map((item) => item.name)).toEqual(["plain"]);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(scene.children).toHaveLength(0);
+  });
+
+  it("rebuilds the plate markings on a theme change", async () => {
+    const { scene, invalidate, unmount } = surface();
+    const [original] = scene.children;
+    const classes = document.documentElement.classList;
+    const dark = classes.contains("dark");
+    try {
+      classes.toggle("dark", !dark);
+      await waitFor(() => expect(original.parent).toBeNull());
+      expect(scene.children).toHaveLength(1);
+      expect(invalidate).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      classes.toggle("dark", dark);
+    }
+  });
+
   it("retains travel geometry across a theme change", () => {
     const data = parseGcode(THREE_LAYERS, TEST_HEIGHT_RAMP);
     const { result, rerender } = renderHook((color) => useToolpathResources(data, null, color), {

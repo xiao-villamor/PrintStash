@@ -129,6 +129,8 @@ const JOB_LABELS = {
   "sources.scan": "Library scans",
   "storage.inventory": "Storage inventory",
   "storage.migrate": "Moving your files",
+  "slicing.slice": "slicing.job",
+  "slicing.cleanup": "slicing.cleanup",
   "work.housekeeping": "Background work upkeep",
 } satisfies Record<JobStatus["kind"], MessageKey>;
 

@@ -277,6 +277,23 @@ class TestLinkedProfileForSpool:
 
 
 class TestMarkKnownGoodIfEligible:
+    def test_requires_operator_verdict_for_experimental_revision(
+        self, db_session, make_file, make_model
+    ):
+        from app.db.models import FileRevisionStatus
+
+        row = make_file(
+            make_model(),
+            manual_promotion_only=True,
+            status=FileRevisionStatus.NEEDS_TEST,
+        )
+
+        changed = print_results.mark_known_good_if_eligible(db_session, row.id)
+
+        assert not changed
+        db_session.refresh(row)
+        assert row.revision_status == FileRevisionStatus.NEEDS_TEST
+
     def test_promotes_a_revision_that_has_never_been_judged(
         self, db_session: Session
     ) -> None:

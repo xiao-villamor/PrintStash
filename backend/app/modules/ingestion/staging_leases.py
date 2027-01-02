@@ -38,6 +38,8 @@ from app.db.models import (
     CaptureUploadSlotState,
     InboxItem,
     Job,
+    JobKind,
+    SliceRequest,
     StagingLease,
 )
 from app.modules.storage.storage_backend.contracts import (
@@ -46,11 +48,13 @@ from app.modules.storage.storage_backend.contracts import (
 )
 from app.modules.storage.storage_backend.io import fsync_directory
 from app.modules.storage.storage_ownership import provider_ref_for_backend
+from app.modules.work.jobs import active_job_predicate
 from app.modules.work.staging_receipts import (
     entry_present,
     matching_path,
     quarantine_entry_path,
 )
+from app.schemas.slicing import SlicePlan
 
 _JOB_INPUT_ACQUIRE_TIMEOUT_SECONDS = 10.0
 _CAPTURE_MARKER = b"user.printstash.capture-slot"
@@ -952,6 +956,7 @@ def holds_a_slot() -> ColumnElement[bool]:
     """
     return and_(
         col(StagingLease.inbox_item_id).is_(None),
+        col(StagingLease.slice_filename).is_(None),
         or_(
             col(StagingLease.job_id).is_(None),
             col(StagingLease.job_id).in_(
@@ -1079,6 +1084,66 @@ def transfer_inbox_to_job(
     lease.inbox_item_id = None
     lease.job_id = job_id
     lease.expires_at = timestamp + timedelta(hours=settings.staging_import_lease_hours)
+    session.flush()
+    return lease
+
+
+def active_slice_sources(session: Session, *, job_id: str | None = None) -> set[str]:
+    """Temporary source receipts still owned by an admitted slicing Job."""
+    statement = (
+        select(SliceRequest.plan_json)
+        .join(Job, col(Job.id) == col(SliceRequest.job_id))
+        .where(Job.kind == JobKind.SLICING_SLICE, active_job_predicate())
+    )
+    if job_id is not None:
+        statement = statement.where(Job.id == job_id)
+    return {
+        extra.token
+        for encoded in session.exec(statement)
+        for extra in SlicePlan.model_validate_json(encoded).extras
+    }
+
+
+def create_slice_source(
+    session: Session,
+    *,
+    owner_user_id: int,
+    filename: str,
+    path: Path,
+    receipt: os.stat_result,
+    sha256: str,
+) -> StagingLease:
+    count = session.exec(
+        select(func.count())
+        .select_from(StagingLease)
+        .where(
+            StagingLease.owner_user_id == owner_user_id,
+            col(StagingLease.slice_filename).is_not(None),
+        )
+    ).one()
+    if count >= settings.staging_max_pending:
+        raise StagingCapacityExceeded("staging_capacity_exceeded")
+    _ensure_capacity(
+        session,
+        owner_user_id=owner_user_id,
+        size_bytes=receipt.st_size,
+        capacity_path=path.parent,
+    )
+    lease = StagingLease(
+        id=uuid.uuid4().hex,
+        path=str(path),
+        owner_user_id=owner_user_id,
+        slice_filename=filename,
+        size_bytes=receipt.st_size,
+        sha256=sha256,
+        device=receipt.st_dev,
+        inode=receipt.st_ino,
+        ctime_ns=receipt.st_ctime_ns,
+        expires_at=utcnow() + timedelta(hours=1),
+    )
+    if not still_received(lease):
+        raise StagingLeaseError("staged input changed")
+    session.add(lease)
     session.flush()
     return lease
 

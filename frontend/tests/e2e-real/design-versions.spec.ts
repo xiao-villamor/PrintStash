@@ -9,7 +9,14 @@
  */
 import type { Page } from "@playwright/test";
 import { test, expect } from "./helpers";
-import { collapseNavigationSidebar, gcodeFor, modelCard, stlFor, uploadModel } from "./util";
+import {
+  boxStl,
+  collapseNavigationSidebar,
+  gcodeFor,
+  modelCard,
+  stlFor,
+  uploadModel,
+} from "./util";
 
 const MESH_ACCEPT = 'input[accept=".stl,.3mf,.obj,.glb,.gltf,.ply,.3dm,.fbx,.step,.stp,.dxf"]';
 
@@ -37,40 +44,6 @@ async function modelRead(page: Page, modelId: number) {
     active_design_version_id: number;
     files: { id: number; file_type: string; design_version_id: number; is_recommended: boolean }[];
   }>;
-}
-
-function boxStl(name: string, [x0, y0, z0]: number[], [x1, y1, z1]: number[]): string {
-  const v = [
-    [x0, y0, z0],
-    [x1, y0, z0],
-    [x1, y1, z0],
-    [x0, y1, z0],
-    [x0, y0, z1],
-    [x1, y0, z1],
-    [x1, y1, z1],
-    [x0, y1, z1],
-  ];
-  const faces = [
-    [0, 2, 1],
-    [0, 3, 2],
-    [4, 5, 6],
-    [4, 6, 7],
-    [0, 1, 5],
-    [0, 5, 4],
-    [1, 2, 6],
-    [1, 6, 5],
-    [2, 3, 7],
-    [2, 7, 6],
-    [3, 0, 4],
-    [3, 4, 7],
-  ];
-  const facets = faces.map((face) =>
-    ["facet normal 0 0 0", " outer loop"]
-      .concat(face.map((corner) => `  vertex ${v[corner].join(" ")}`))
-      .concat([" endloop", "endfacet"])
-      .join("\n"),
-  );
-  return [`solid ${name}`, ...facets, `endsolid ${name}`].join("\n");
 }
 
 async function newVersion(page: Page, name: string, label: string, stl = stlFor(name)) {

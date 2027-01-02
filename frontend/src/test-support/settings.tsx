@@ -55,6 +55,12 @@ export function renderSettings(options: RenderAppOptions = {}, ui = <SettingsPan
       }),
       "GET /api/v1/config": json(VAULT_CONFIG),
       "GET /api/v1/auth/api-keys": json([]),
+      "GET /api/v1/slicing/engines": json({ enabled: false, engines: [] }),
+      "GET /api/v1/slicing/settings": json({
+        edit_epoch: "d".repeat(32),
+        edit_version: 1,
+        engines: [],
+      }),
       "GET /api/v1/browser-pairings": json([]),
       "GET /api/v1/config/mcp": json({ url: null }),
       "GET /api/v1/config/mcp/access": json({

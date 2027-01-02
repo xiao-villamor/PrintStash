@@ -15,12 +15,15 @@ router = APIRouter(prefix="/slicer-profiles", tags=["slicer-profiles"])
 
 @router.get("", response_model=SlicerProfilePage)
 def list_slicer_profiles(
+    model_id: int | None = Query(default=None, gt=0),
     before_id: int | None = Query(default=None, gt=0),
     limit: int = Query(default=20, ge=1, le=50),
     user: User = Depends(require_user),
     session: Session = Depends(get_session),
 ) -> SlicerProfilePage:
-    return list_captured_profiles(session, user, before_id=before_id, limit=limit)
+    return list_captured_profiles(
+        session, user, before_id=before_id, limit=limit, model_id=model_id
+    )
 
 
 @router.get("/{kind}/{profile_id}", response_model=SlicerProfilePage)

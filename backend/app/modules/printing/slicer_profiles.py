@@ -35,6 +35,7 @@ def list_captured_profiles(
     before_id: int | None,
     limit: int,
     profile: FilamentProfile | PrinterProfile | None = None,
+    model_id: int | None = None,
 ) -> SlicerProfilePage:
     candidate = aliased(ArtifactDerivative)
     # Recipe upgrades retain previous receipts. Choose one completed capture
@@ -95,6 +96,8 @@ def list_captured_profiles(
             func.lower(func.trim(Metadata.printer_model))
             == profile.printer_model.strip().lower()
         )
+    if model_id is not None:
+        stmt = stmt.where(col(File.model_id) == model_id)
     if before_id is not None:
         stmt = stmt.where(col(File.id) < before_id)
     rows = session.execute(stmt).all()

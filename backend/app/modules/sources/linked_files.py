@@ -24,6 +24,7 @@ from app.db.models import (
 )
 from app.db.projections import content_changed
 from app.db.scopes import live
+from app.modules.library.source_tombstones import reserve_moved_revision
 
 
 def invalidate_derivatives(session: Session, file_row: File) -> None:
@@ -58,6 +59,7 @@ def move_linked_file(
     derivatives (a function of the bytes, which are the same) and every link
     to it. Only the location changes.
     """
+    reserve_moved_revision(session, file_row, source_key)
     file_row.path = path
     file_row.source_key = source_key
     file_row.original_filename = PurePosixPath(source_key).name

@@ -192,6 +192,17 @@ class ArtifactCostingRead(EditingBase):
     other_estimate_file_ids: list[int]
 
 
+class ProjectedCost(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+    currency: str = Field(pattern="^[A-Z]{3}$")
+    material: float | None = Field(ge=0)
+    electricity: float | None = Field(ge=0)
+    energy_kwh: float | None = Field(ge=0)
+    machine: float | None = Field(default=None, ge=0)
+    failure_allowance: float | None = Field(default=None, ge=0)
+    total: float | None = Field(ge=0)
+
+
 class JobCostRates(BaseModel):
     currency: str
     machine_per_hour: float

@@ -140,6 +140,19 @@ def _withdraw_link(
     os.unlink(name, dir_fd=parent_fd)
 
 
+def _published_entry(
+    parent_fd: int, dest: Path, expected: os.stat_result | None = None
+) -> os.stat_result:
+    """Read a pinned name, checking the original inode before issuing its proof."""
+    try:
+        current = os.stat(dest.name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError as exc:
+        raise StorageCollisionError(str(dest)) from exc
+    if expected is not None and not os.path.samestat(expected, current):
+        raise StorageCollisionError(str(dest))
+    return current
+
+
 class _RootIdentityChanged(StorageConfigurationError):
     """The root's device/inode disagreed between checks while it was pinned."""
 
@@ -715,6 +728,23 @@ class LocalStorageBackend(StorageBackend):
     def write_bytes(self, data: bytes, key: str) -> int:
         return self.create_bytes(data, key).size
 
+    def _receipt(
+        self, dest: Path, size: int, digest: str, proof: os.stat_result | None
+    ) -> CreationReceipt:
+        return CreationReceipt(
+            key=str(dest),
+            size=size,
+            token=local_generation_token(digest, *_identity(proof))
+            if proof is not None
+            else uuid.uuid4().hex,
+            backend="local",
+            namespace=self._owned_namespace(dest)
+            or f"external:{dest.parent.resolve(strict=False)}",
+            device=proof.st_dev if proof is not None else None,
+            inode=proof.st_ino if proof is not None else None,
+            ctime_ns=proof.st_ctime_ns if proof is not None else None,
+        )
+
     def _create_stream_pinned(
         self, src: ByteSource, dest: Path
     ) -> CreationReceipt | None:
@@ -731,6 +761,7 @@ class LocalStorageBackend(StorageBackend):
         root_fd, parent_fd, dest_name, root, role = pinned
         temp_name = f"{_CREATE_PREFIX}{uuid.uuid4().hex}"
         temp_created = False
+        temp_fd = None
         try:
             temp_fd = os.open(
                 temp_name,
@@ -739,8 +770,9 @@ class LocalStorageBackend(StorageBackend):
                 dir_fd=parent_fd,
             )
             temp_created = True
-            with os.fdopen(temp_fd, "wb") as staged:
+            with os.fdopen(temp_fd, "wb", closefd=False) as staged:
                 written, digest = _stage_stream(src, staged)
+                staged_identity = os.fstat(temp_fd)
 
             # Check both the durable marker and the directory identity just
             # before publication.  The final check below handles a remount or
@@ -749,6 +781,7 @@ class LocalStorageBackend(StorageBackend):
             self._assert_pinned_root_current(root_fd, root)
             if role == "external":
                 self._assert_external_binding_pinned(root_fd, root)
+            copied: list[os.stat_result] = []
             try:
                 method = publish_staged_file(
                     Path(temp_name),
@@ -756,10 +789,10 @@ class LocalStorageBackend(StorageBackend):
                     src_dir_fd=parent_fd,
                     dst_dir_fd=parent_fd,
                     strategy=self._publication_strategy(dest),
+                    on_copied=copied.append if role == "external" else None,
                 )
             except FileExistsError as exc:
                 raise StorageCollisionError(str(dest)) from exc
-            verified_identity = method is PublicationStrategy.LINK
             os.unlink(temp_name, dir_fd=parent_fd)
             temp_created = False
             os.fsync(parent_fd)
@@ -768,21 +801,15 @@ class LocalStorageBackend(StorageBackend):
                 self._assert_external_binding_pinned(root_fd, root)
             if role != "external" and not self._bind_root(role, root):
                 raise StorageConfigurationError("storage_root_changed")
-            stat_result = os.stat(dest_name, dir_fd=parent_fd, follow_symlinks=False)
-            return CreationReceipt(
-                key=str(dest),
-                size=written,
-                token=local_generation_token(digest, *_identity(stat_result))
-                if verified_identity
-                else uuid.uuid4().hex,
-                backend="local",
-                namespace=self._owned_namespace(dest)
-                or f"external:{dest.parent.resolve(strict=False)}",
-                device=stat_result.st_dev if verified_identity else None,
-                inode=stat_result.st_ino if verified_identity else None,
-                ctime_ns=stat_result.st_ctime_ns if verified_identity else None,
-            )
+            proof = copied[0] if copied else None
+            if method is PublicationStrategy.LINK:
+                proof = _published_entry(parent_fd, dest, staged_identity)
+            else:
+                _published_entry(parent_fd, dest, proof)
+            return self._receipt(dest, written, digest, proof)
         finally:
+            if temp_fd is not None:
+                os.close(temp_fd)
             if temp_created:
                 try:
                     os.unlink(temp_name, dir_fd=parent_fd)
@@ -846,29 +873,12 @@ class LocalStorageBackend(StorageBackend):
                         "guarded local publication directory fsync failed",
                         extra={"path": str(dest)},
                     )
-                return CreationReceipt(
-                    key=str(dest),
-                    size=written,
-                    token=uuid.uuid4().hex,
-                    backend="local",
-                    namespace=self._owned_namespace(dest)
-                    or f"external:{dest.parent.resolve(strict=False)}",
-                )
+                return self._receipt(dest, written, digest, None)
             # Dropping the temporary hard link changes ctime/link-count.
             temp.unlink()
             fsync_directory(dest.parent)
             stat = dest.stat(follow_symlinks=False)
-            return CreationReceipt(
-                key=str(dest),
-                size=written,
-                token=local_generation_token(digest, *_identity(stat)),
-                backend="local",
-                namespace=self._owned_namespace(dest)
-                or f"external:{dest.parent.resolve(strict=False)}",
-                device=stat.st_dev,
-                inode=stat.st_ino,
-                ctime_ns=stat.st_ctime_ns,
-            )
+            return self._receipt(dest, written, digest, stat)
         finally:
             try:
                 temp.unlink(missing_ok=True)
@@ -987,11 +997,10 @@ class LocalStorageBackend(StorageBackend):
             if exc.errno in _LINK_UNAVAILABLE:
                 return None
             raise
-        linked = os.stat(dest_name, dir_fd=parent_fd, follow_symlinks=False)
-        if not stat_module.S_ISREG(linked.st_mode) or (
-            linked.st_dev,
-            linked.st_ino,
-        ) != (staged.st_dev, staged.st_ino):
+        linked = _published_entry(parent_fd, dest)
+        if not os.path.samestat(staged, linked):
+            if not os.path.samestat(src.lstat(), linked):
+                raise StorageCollisionError(str(dest))
             # The staged path was replaced after it was inspected, so the new
             # name holds an inode nobody hashed. Withdraw it and copy instead.
             _withdraw_link(parent_fd, dest_name, linked, dest)
@@ -1020,18 +1029,8 @@ class LocalStorageBackend(StorageBackend):
                 "staging directory fsync failed after publication",
                 extra={"source": str(src)},
             )
-        published = os.stat(dest_name, dir_fd=parent_fd, follow_symlinks=False)
-        return CreationReceipt(
-            key=str(dest),
-            size=published.st_size,
-            token=local_generation_token(digest, *_identity(published)),
-            backend="local",
-            namespace=self._owned_namespace(dest)
-            or f"external:{dest.parent.resolve(strict=False)}",
-            device=published.st_dev,
-            inode=published.st_ino,
-            ctime_ns=published.st_ctime_ns,
-        )
+        published = _published_entry(parent_fd, dest, staged)
+        return self._receipt(dest, published.st_size, digest, published)
 
     def _quarantine_owned(self, receipt: CreationReceipt) -> Path | None:
         """Move the current exact inode aside before any unlink or replacement.

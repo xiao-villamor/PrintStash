@@ -1,12 +1,12 @@
 """Serialize the choice of a live G-code Revision across writers.
 
-The choice belongs to a Design Version: each version with live G-code has exactly
-one recommended Revision, and another version's G-code never takes it over.
+Each Design Version keeps its own choice. A version containing exclusively
+experimental G-code waits for an operator to choose a Revision.
 """
 
 from collections.abc import Sequence
 
-from sqlalchemy import update
+from sqlalchemy import or_, update
 from sqlmodel import Session, col, select
 
 from app.db.models import File, FileType, Model, User
@@ -79,9 +79,9 @@ def recommend(session: Session, revision: File) -> None:
 
 
 def repair_recommendation(session: Session, model_id: int) -> bool:
-    """Give every Design Version with live G-code exactly one choice.
+    """Give every Design Version with eligible live G-code exactly one choice.
 
-    A version that has a single choice keeps it; otherwise its newest Revision on
+    A version that has a single choice keeps it; otherwise its newest eligible Revision on
     the locked Model takes the marker.
     """
     revisions = session.exec(
@@ -94,11 +94,12 @@ def repair_recommendation(session: Session, model_id: int) -> bool:
         return False
     by_version: dict[int, list[File]] = {}
     for row in revisions:
-        by_version.setdefault(row.design_version_id, []).append(row)
+        if row.is_recommended or not row.manual_promotion_only:
+            by_version.setdefault(row.design_version_id, []).append(row)
     for rows in by_version.values():
         if sum(row.is_recommended for row in rows) != 1:
             recommend(session, rows[0])
-    return True
+    return bool(by_version)
 
 
 def lock_model(session: Session, model_id: int, *, skip_locked: bool) -> bool:
@@ -140,6 +141,10 @@ def promote_after_purge(session: Session, file_row: File) -> None:
             File.design_version_id == file_row.design_version_id,
             File.id != file_row.id,
             File.file_type == FileType.GCODE,
+            or_(
+                col(File.is_recommended).is_(True),
+                col(File.manual_promotion_only).is_(False),
+            ),
             live(File),
         )
         .order_by(col(File.is_recommended).desc(), col(File.version).desc())

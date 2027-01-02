@@ -1,7 +1,11 @@
 /** Canceling a preview terminates its parser, including an in-progress long arc. */
-import type { HeightRamp, ToolpathData } from "./gcode";
+import type { ToolpathData } from "./gcode";
 import { readHeightRamp } from "./theme-tokens";
-import { isToolpathWorkerReply, type ToolpathErrorCode } from "./gcode-worker-protocol";
+import {
+  isToolpathWorkerReply,
+  type ToolpathErrorCode,
+  type ToolpathWorkerRequest,
+} from "./gcode-worker-protocol";
 
 export type { ToolpathWorkerReply } from "./gcode-worker-protocol";
 /** The parser refused the G-code; a malformed reply is a worker failure instead. */
@@ -14,7 +18,7 @@ export interface ToolpathWorker {
   onmessage: ((event: MessageEvent<unknown>) => void) | null;
   onmessageerror: ((event: MessageEvent<unknown>) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
-  postMessage(message: { text: string; heightRamp: HeightRamp }): void;
+  postMessage(message: ToolpathWorkerRequest): void;
   terminate(): void;
 }
 export function createToolpathWorker(): ToolpathWorker {
@@ -25,6 +29,7 @@ export function parseGcodeInWorker(
   text: string,
   signal: AbortSignal,
   createWorker = createToolpathWorker,
+  trackFilaments = false,
 ): Promise<ToolpathData> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -56,7 +61,8 @@ export function parseGcodeInWorker(
     };
     signal.addEventListener("abort", abort, { once: true });
     try {
-      worker.postMessage({ text, heightRamp: readHeightRamp() });
+      const request = { text, heightRamp: readHeightRamp() };
+      worker.postMessage(trackFilaments ? { ...request, trackFilaments: true } : request);
     } catch (error) {
       clean();
       reject(error);

@@ -153,9 +153,14 @@ def filament_mass_basis(session: Session, job: PrintJob) -> FilamentMassBasis | 
 
 
 def promote_if_eligible(file: File) -> bool:
-    if file.deleted_at is not None or file.revision_status not in (
-        None,
-        FileRevisionStatus.NEEDS_TEST,
+    if (
+        file.manual_promotion_only
+        or file.deleted_at is not None
+        or file.revision_status
+        not in (
+            None,
+            FileRevisionStatus.NEEDS_TEST,
+        )
     ):
         return False
     file.revision_status = FileRevisionStatus.KNOWN_GOOD

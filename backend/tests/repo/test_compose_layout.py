@@ -184,6 +184,84 @@ class TestAdvancedCompose:
         ] == [("8080", 3000)]
 
 
+class TestOptionalSlicer:
+    def test_forwards_provisioning_to_every_job_process(self) -> None:
+        settings = {
+            "VAULT_SLICING_PROVIDERS": "/etc/printstash/providers.json",
+            "VAULT_SLICING_BROWSER_RUNTIME": "/opt/printstash/wasm",
+        }
+        services = _render("-f", str(ADVANCED), "--profile", "workers", **settings)[
+            "services"
+        ]
+
+        for name in ("api", "worker"):
+            env = services[name]["environment"]
+            assert {key: env[key] for key in settings} == settings
+
+    @pytest.mark.parametrize(
+        ("compose", "service"),
+        [
+            ("docker-compose.yml", "printstash"),
+            (str(ADVANCED), "api"),
+            (str(ADVANCED), "worker"),
+        ],
+    )
+    def test_keeps_optional_engines_out_of_the_default_stack(
+        self, compose, service
+    ) -> None:
+        services = _render("-f", compose, "--profile", "workers")["services"]
+
+        assert not any(
+            value
+            for key, value in services[service]["environment"].items()
+            if key.startswith("VAULT_SLICING_")
+        )
+
+    @pytest.mark.parametrize(
+        ("base", "overlay", "service"),
+        [
+            ("docker-compose.yml", "compose.yml", "printstash"),
+            ("docker-compose.advanced.yml", "compose.advanced.yml", "api"),
+            ("docker-compose.advanced.yml", "compose.advanced.yml", "worker"),
+        ],
+    )
+    def test_mounts_only_the_local_runner_client(
+        self, base: str, overlay: str, service: str
+    ) -> None:
+        args = ("-f", base, "--profile", "workers")
+        ordinary = _render(*args)["services"]
+        enabled = _render(*args, "-f", f"integrations/orca-engine/{overlay}")[
+            "services"
+        ]
+
+        assert set(enabled) == set(ordinary)
+        target = enabled[service]
+        assert target.get("ports") == ordinary[service].get("ports")
+        assert not target.get("privileged")
+        assert not target.get("cap_add")
+        assert (
+            target["environment"]["VAULT_SLICING_RUNNER"]
+            == "/opt/printstash-orca/printstash-orca-client"
+        )
+        assert (
+            target["environment"]["VAULT_SLICING_CONFIG"]
+            == "/opt/printstash-orca/socket.json"
+        )
+        assert [mount["source"] for mount in target["volumes"]] == [
+            "printstash",
+            str(REPO_ROOT / "integrations/orca-engine"),
+            "/run/printstash-orca",
+        ]
+        assert [
+            (mount["type"], mount["target"], mount.get("read_only", False))
+            for mount in target["volumes"]
+        ] == [
+            ("volume", "/data", False),
+            ("bind", "/opt/printstash-orca", True),
+            ("bind", "/run/printstash-orca", True),
+        ]
+
+
 class TestAdvancedCameraGateway:
     """The advanced stack runs, as its own service, the gateway the image bundles.
 

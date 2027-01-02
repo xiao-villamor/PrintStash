@@ -320,8 +320,16 @@ local-first.
 - Multi-tenant/org routing only if there is real demand
 - Cloud printer/provider adapters only when they do not compromise local-first use
 
+## Web slicing
+
+[Prepare and Preview](slicers.md#slice-in-printstash) support multiple plates,
+per-object settings, paint and modifiers with compatible profiles. Operators
+can connect a server engine, a desktop companion or a local browser runtime.
+Next steps include support for more engines, printers and material combinations
+and closer preservation of 3MF settings. Printing remains a separate operator
+decision.
+
 ## Not Planned Right Now
 
-- A slicer
 - Hard dependency on Postgres, Redis, S3, or external queues
 - Replacing Moonraker/Bambu firmware as the source of truth for print execution

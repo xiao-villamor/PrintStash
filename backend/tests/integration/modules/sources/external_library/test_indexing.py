@@ -21,26 +21,32 @@ class TestModelFor:
     def test_files_a_known_model_without_a_collection(
         self, db_session: Session
     ) -> None:
-        model = _found(db_session, None)
+        model, created = _found(db_session, None)
+        assert created
         home = build_collection(db_session, "NAS")
 
-        found = _found(db_session, home)
+        found, created = _found(db_session, home)
 
+        assert not created
         assert (found.id, found.collection_id) == (model.id, home.id)
 
     def test_leaves_it_unfiled_when_the_scan_has_no_home(
         self, db_session: Session
     ) -> None:
-        model = _found(db_session, None)
+        model, created = _found(db_session, None)
+        assert created
 
-        found = _found(db_session, None)
+        found, created = _found(db_session, None)
 
+        assert not created
         assert (found.id, found.collection_id) == (model.id, None)
 
     def test_a_filed_model_stays_where_it_is(self, db_session: Session) -> None:
         chosen = build_collection(db_session, "Chosen")
-        model = _found(db_session, chosen)
+        model, created = _found(db_session, chosen)
+        assert created
 
-        found = _found(db_session, build_collection(db_session, "NAS"))
+        found, created = _found(db_session, build_collection(db_session, "NAS"))
 
+        assert not created
         assert (found.id, found.collection_id) == (model.id, chosen.id)

@@ -48,6 +48,43 @@ from tests.integration.modules.ingestion.library_transfer._archives import (
 
 
 class TestImportArchive:
+    def test_preserves_operator_review_on_transferred_gcode(
+        self, db_session, auth_headers, tmp_path
+    ):
+        user, model, _ = seed_library(db_session, tmp_path)
+        path = tmp_path / "files" / model.slug / "v2" / "cube.gcode"
+        path.parent.mkdir(parents=True)
+        data = b"G1 X1 Y2\n"
+        path.write_bytes(data)
+        build_file(
+            db_session,
+            model,
+            path=str(path),
+            filename=path.name,
+            size_bytes=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+            manual_promotion_only=True,
+        )
+        archive = library_export.create_archive(db_session, user)
+
+        def new_identity(manifest):
+            manifest["models"][0].update(hash="d" * 64, slug="imported-cube")
+
+        rewrite_manifest(archive, new_identity)
+        try:
+            library_import.import_archive(db_session, archive, user)
+        finally:
+            archive.unlink(missing_ok=True)
+
+        revision = db_session.exec(
+            select(File).where(
+                File.model_id != model.id,
+                File.sha256 == hashlib.sha256(data).hexdigest(),
+            )
+        ).one()
+        assert revision.manual_promotion_only
+        assert not revision.is_recommended
+
     def test_a_library_import_recreates_everything_attached_to_the_model(
         self, db_session: Session, auth_headers: dict[str, str], tmp_path: Path
     ) -> None:

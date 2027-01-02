@@ -445,8 +445,14 @@ for published builds.
   polish.
 - v0.10.0 added broader bulk editing, saved views, and richer Artifact
   comparison; earlier releases had limited bulk editing and no saved views.
-- The app is not a slicer, not a firmware replacement, and not a full queue
-  manager.
+- [Web slicing](slicers.md#slice-in-printstash) needs an optional engine.
+  The Linux AMD64 OrcaSlicer adapter accepts plain STL geometry, supported 3MF
+  project features and tessellated STEP solids. It supports up to four colors
+  of the same material on approved X1 Carbon profiles. Review import warnings
+  for settings or modifiers kept only in the source file. STEP needs the
+  optional converter. The [browser engine](slicers.md#slice-in-the-browser)
+  has two single-material presets and requires the tab to stay open while
+  slicing. Review the toolpath before separately authorizing a print.
 
 ## Vault Audit And Recovery
 
@@ -509,7 +515,7 @@ for published builds.
 - Fleet scheduling is limited to Vault-backed plain-text G-code. Users with a
   printer's `print` role can manually queue work to that printer; automatic
   default/least-busy routing remains administrator-managed because it can select
-  another printer. PrintStash does not slice, modify, or validate G-code.
+  another printer. Scheduling uses the selected G-code as supplied.
 - Automatic dispatch requires a provider that advertises both upload and start
   capabilities. Status/control-only integrations remain visible but are not
   eligible routing targets.
@@ -588,8 +594,8 @@ for published builds.
 - On other printers, automatic write-back needs a live, identified Moonraker run.
   Reconnects, incomplete controller information or a lost response may require
   [manual reconciliation](provider-support.md#review-a-consumption-record).
-- Color differences are advisory. PrintStash does not slice files, purchase
-  material, or account for consumption across multiple spools in one print,
+- Color differences are advisory. PrintStash does not purchase material
+  or account for consumption across multiple spools in one print,
   except on Bambu Lab printers.
 - A multi-material G-code needs a distinct loaded feed per material it uses.
   On a printer whose feeds share one tool (a Bambu AMS) any feed will do, so

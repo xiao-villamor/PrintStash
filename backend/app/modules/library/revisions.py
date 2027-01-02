@@ -80,6 +80,7 @@ class SQLRevisionUnitOfWork:
                     version=file.version,
                     file_type=file.file_type.value,
                     is_recommended=file.is_recommended,
+                    manual_promotion_only=file.manual_promotion_only,
                     design_version_id=file.design_version_id,
                 )
             )

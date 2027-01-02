@@ -18,6 +18,7 @@ const DIRECTORIES = [
   "src/features/printers/failure-alerts/messages",
   "src/features/printers/objects/messages",
   "src/features/printers/observed/messages",
+  "src/features/slicing/messages",
 ];
 const CATALOGS = DIRECTORIES.flatMap((directory) =>
   SUPPORTED_LOCALES.map((locale) => ({ directory, locale })),

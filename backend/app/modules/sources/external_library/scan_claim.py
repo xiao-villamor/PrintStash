@@ -19,6 +19,7 @@ from sqlmodel import Session, col, or_
 from app.core.logging import get_logger
 from app.core.time import utcnow
 from app.db.models import ExternalLibrary, ExternalLibraryScanStatus
+from app.db.session import SessionFactory
 from app.modules.work.contracts import JobContext, JobOutcome
 from app.modules.work.jobs import failure_of
 
@@ -46,6 +47,7 @@ class ScanClaim:
     """The right to write one library's scan result, while *token* is current."""
 
     session: Session
+    session_factory: SessionFactory
     library_id: int
     library: ExternalLibrary
     token: str
@@ -98,6 +100,7 @@ class ScanClaim:
         if error is not None:
             summary.error = error
         summary.aborted = True
+        self.session.rollback()
         self.finish(summary, judgement=judgement)
         if self.job_context is not None:
             if summary.pending_removals is not None:
@@ -140,7 +143,11 @@ def refuse_unusable_root(
 
 
 def claim_scan(
-    session: Session, library_id: int, job_context: JobContext | None
+    session: Session,
+    library_id: int,
+    job_context: JobContext | None,
+    *,
+    session_factory: SessionFactory,
 ) -> ScanClaim | None:
     """Take a library's scan and mark it RUNNING; ``None`` if another holds it.
 
@@ -149,7 +156,7 @@ def claim_scan(
     """
     token = uuid.uuid4().hex
     now = utcnow()
-    claimed = session.execute(
+    claimed = session.exec(
         update(ExternalLibrary)
         .execution_options(synchronize_session=False)
         .where(
@@ -175,7 +182,7 @@ def claim_scan(
     library.last_scan_status = ExternalLibraryScanStatus.RUNNING
     session.add(library)
     session.commit()
-    return ScanClaim(session, library_id, library, token, job_context)
+    return ScanClaim(session, session_factory, library_id, library, token, job_context)
 
 
 def coalesce(

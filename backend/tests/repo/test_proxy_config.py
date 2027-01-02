@@ -325,6 +325,16 @@ class TestFrontendNginxConf:
         assert shipped is not None and advised is not None
         assert COMMAND_DEADLINE_S < min(int(shipped[1]), int(advised[1]))
 
+    def test_keeps_browser_engine_modules_behind_the_authenticated_proxy(self) -> None:
+        conf = (_root() / "frontend" / "nginx.conf").read_text()
+        block = conf.split("location ^~ /api/v1/slicing/browser/runtime/ {", 1)[
+            1
+        ].split("}", 1)[0]
+        assert "proxy_pass http://api:8000;" in block
+        assert "proxy_set_header X-Forwarded-Proto $ps_forwarded_proto;" in block
+        assert "try_files" not in block
+        assert "gzip off;" in block
+
     def test_pdf_worker_modules_revalidate_their_response_headers(self) -> None:
         """A corrected module MIME type must not stay stale in browser caches."""
         conf = (_root() / "frontend" / "nginx.conf").read_text()

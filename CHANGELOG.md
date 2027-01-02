@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **[Slice in PrintStash](docs/slicers.md#slice-in-printstash).** Prepare STL, 3MF and STEP files, assign colors, paint supports and slice one plate or the whole project. Connect your own OrcaSlicer on the server or desktop, or configure the optional browser engine. Compare toolpaths and costs before saving a Revision that needs testing. [Assistants](docs/mcp.md#prepare-a-slice-for-review) can prepare the same private preview. Printing requires a separate action.
+
 ## 0.19.0
 
 **Verify a backup before upgrading.** This release migrates the application

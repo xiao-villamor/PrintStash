@@ -1,0 +1,45 @@
+{
+  "engine": "OrcaSlicer",
+  "version": "2.5.3",
+  "binary_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "profiles": [
+    {
+      "id": "bench-04",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "machine": "Test printer 0.4 nozzle",
+      "machine_model": "Test printer",
+      "nozzle_mm": 0.4,
+      "initial_layer_height_mm": 0.2,
+      "filament": "Test PLA",
+      "filament_diameter_mm": 1.75,
+      "material": "PLA",
+      "process": "0.20mm Standard",
+      "bed": {
+        "width": 256,
+        "depth": 256,
+        "height": 250
+      },
+      "defaults": {
+        "layer_height": 0.2,
+        "seam_position": "aligned",
+        "wall_generator": "classic",
+        "enable_arc_fitting": true,
+        "wall_loops": 2,
+        "top_shell_layers": 5,
+        "bottom_shell_layers": 3,
+        "sparse_infill_density": 15,
+        "sparse_infill_pattern": "crosshatch",
+        "initial_layer_speed": 50,
+        "outer_wall_speed": 200,
+        "inner_wall_speed": 300,
+        "sparse_infill_speed": 270,
+        "enable_support": false,
+        "support_type": "tree(auto)",
+        "support_threshold_angle": 30,
+        "brim_type": "auto_brim",
+        "brim_width": 5,
+        "skirt_loops": 0
+      }
+    }
+  ]
+}
