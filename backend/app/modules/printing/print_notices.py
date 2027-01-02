@@ -23,14 +23,13 @@ from app.db.models import (
     PrintJobState,
     User,
 )
-from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED
+from app.db.models.types import UNKNOWN_OUTCOMES
 from app.db.scopes import live
 from app.modules.identity.printer_rbac import accessible_printer_ids
 from app.modules.notifications.notifications import enqueue_for_event
 from app.modules.printing import job_names, printer_faults
 from app.schemas.print_alerts import PrintAlert, PrintAlertPage
 
-_UNSEEN_ENDS = frozenset({DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED})
 _FAULTS: Mapping[FaultCause, str] = MappingProxyType(
     {
         FaultCause.BED_TEMPERATURE_SENSOR: "the bed temperature sensor reads wrong",
@@ -86,7 +85,7 @@ def fault_details(fault: printer_faults.StoppingFault) -> dict[str, object]:
 
 def _ending(session: Session, job: PrintJob) -> dict[str, object]:
     fault = printer_faults.recorded_fault(session.get(Printer, job.printer_id), job)
-    details: dict[str, object] = {"outcome_unknown": job.error in _UNSEEN_ENDS}
+    details: dict[str, object] = {"outcome_unknown": job.error in UNKNOWN_OUTCOMES}
     if fault is not None:
         part = None if fault.part is None else _PARTS[fault.part]
         details |= {**fault_details(fault), "fault_part": part}
@@ -133,7 +132,7 @@ def alerts_since(
                 col(Printer.name).label("printer_name"),
                 finished,
                 col(PrintJob.state),
-                func.coalesce(col(PrintJob.error).in_(_UNSEEN_ENDS), False).label(
+                func.coalesce(col(PrintJob.error).in_(UNKNOWN_OUTCOMES), False).label(
                     "outcome_unknown"
                 ),
             )

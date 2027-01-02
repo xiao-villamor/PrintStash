@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Bambu Lab results.** A print that the printer ends without an error code now shows **Print outcome unknown** instead of a failure, and counts in Statistics only after you say how it came out. A print that the printer reports as finished seconds after such a failure is recorded as completed. Prints already recorded do not change. [Printer guide](docs/provider-support.md#bambu-lab-printers)
+- **Klipper history.** A print whose history entry Moonraker closed because Moonraker itself stopped shows **Print outcome unknown** instead of a failure.
+
 ## 0.19.0
 
 **Verify a backup before upgrading.** This release migrates the application

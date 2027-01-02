@@ -807,7 +807,8 @@ def _complete_recorded(
     if unresolved:
         assert job.id is not None
         vanished = job.error == _DISAPPEARED
-        if run.state is PrintJobState.FAILED:
+        job.error = failure_categories.history_error(printer.provider, reported.status)
+        if run.state is PrintJobState.FAILED and job.error is None:
             failure_categories.set_failure_category(
                 session,
                 job.id,
@@ -818,7 +819,6 @@ def _complete_recorded(
         else:
             failure_categories.clear_failure_category(session, job.id)
         PRINT_JOB.enter(job, run.state)
-        job.error = None
         if (
             unknown_dispatch
             or job.finished_at is None
@@ -1283,6 +1283,7 @@ def import_runs(
             model_id=job_model_id,
             remote_filename=reported.filename,
             state=run.state,
+            error=failure_categories.history_error(printer.provider, reported.status),
             source="printer_history",
             provider_job_id=reported.run_id,
             provider_started_at=run.started_at,
@@ -1318,7 +1319,7 @@ def import_runs(
     )
     for job, reported in new_jobs:
         job.id = identities[job.started_at, reported.run_id]
-        if job.state is PrintJobState.FAILED:
+        if job.state is PrintJobState.FAILED and job.error is None:
             failure_categories.set_failure_category(
                 session,
                 job.id,

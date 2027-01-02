@@ -1496,8 +1496,11 @@ Safety rules:
   them, [send the file and start it at the printer](#send-a-file-and-start-it-at-the-printer).
 - A print cancelled at the printer is recorded as cancelled. The printer can report
   a failure first and name the cancellation seconds later, so PrintStash waits up
-  to 20 seconds before it records a failure that has no error code. A failure with
-  a code is recorded at once.
+  to 20 seconds for it. A failure with a code is recorded at once.
+- When the printer says that a print is over and gives no code, the print shows
+  **Print outcome unknown**, because Bambu uses the same state for a failed and a
+  cancelled print. Say whether it came out well to settle it. Until then it does
+  not count in Statistics.
 - If the start outcome is unknown, the job retains the lease. A matching
   subtask report from the same printer within 30 minutes can recover a project
   print. Otherwise use **Resolve print outcome** in the queue's Recent view.

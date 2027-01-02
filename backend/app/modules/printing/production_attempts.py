@@ -36,6 +36,7 @@ from app.modules.administration.audit import insert_audited_rows
 from app.modules.analytics.outbox import record_cost_changes
 from app.modules.printing import (
     attempt_shares,
+    failure_categories,
     feed_changes,
     spool_receipts,
     spool_reservations,
@@ -428,7 +429,7 @@ def reconcile_history(
     fields = attempt.model_dump()
     if attempt.error == PROVIDER_JOB_DISAPPEARED:
         attempt.state = state
-        attempt.error = None
+        attempt.error = failure_categories.history_error(attempt.provider, run.status)
         if state is PrintJobState.COMPLETED:
             attempt.progress = 1.0
     energy = attempt.energy_kwh

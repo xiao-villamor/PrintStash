@@ -225,6 +225,7 @@
   "state.free": "空き",
   "error.operator_marked_failed": "オペレーターがこのプリントを失敗として記録しました。",
   "error.provider_job_disappeared": "プリンターからこのプリントジョブの報告がなくなりました。",
+  "error.print_end_unexplained": "このプリントがどのように終了したか、プリンターから報告がありませんでした。",
   "error.provider_error": "プリンター連携でエラーが報告されました。",
   "error.file_blob_missing": "プリントファイルがストレージにありません。",
   "error.artifact_format_not_supported": "このファイル形式はプリンターに対応していません。",

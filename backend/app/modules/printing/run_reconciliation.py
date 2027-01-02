@@ -38,7 +38,11 @@ from app.db.models import (
     ProductionAttempt,
 )
 from app.db.models.printing import ACTIVE_PRINT_STATE_PREDICATE
-from app.db.models.types import MONITORING_PROVIDERS, PROVIDER_JOB_DISAPPEARED
+from app.db.models.types import (
+    MONITORING_PROVIDERS,
+    PRINT_END_UNEXPLAINED,
+    PROVIDER_JOB_DISAPPEARED,
+)
 from app.db.scopes import live
 from app.db.session import SessionFactory
 from app.db.transactions import begin_write
@@ -1197,10 +1201,16 @@ def _enter_state(
         return False
     assert job.id is not None
     if new_state == PrintJobState.FAILED:
-        category = failure_categories.from_provider(
-            printer.provider if printer is not None else None, print_stats
-        )
-        failure_categories.set_failure_category(session, job.id, category)
+        provider = printer.provider if printer is not None else None
+        if (
+            failure_categories.reported_error(provider, print_stats)
+            != PRINT_END_UNEXPLAINED
+        ):
+            failure_categories.set_failure_category(
+                session,
+                job.id,
+                failure_categories.from_provider(provider, print_stats),
+            )
     elif job.state == PrintJobState.FAILED:
         failure_categories.clear_failure_category(session, job.id)
     PRINT_JOB.enter(job, new_state)
@@ -1347,7 +1357,9 @@ def _record_change(
     """Stage the attempt, the history request and the notice of a changed job."""
     job.updated_at = utcnow()
     if new_state == PrintJobState.FAILED:
-        job.error = reported_text(print_stats.get("message"))
+        job.error = failure_categories.reported_error(
+            printer.provider if printer is not None else None, print_stats
+        )
     session.add(job)
     production = production_attempts.record(
         session,

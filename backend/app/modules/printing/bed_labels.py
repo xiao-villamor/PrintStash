@@ -28,7 +28,7 @@ from app.db.models import (
     PrintPhotoKind,
     User,
 )
-from app.db.models.types import DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED
+from app.db.models.types import UNKNOWN_OUTCOMES
 from app.db.scopes import live
 from app.db.stored_ids import stored_id
 from app.db.transactions import begin_write
@@ -62,7 +62,6 @@ from app.schemas.bed_labels import (
 from app.schemas.fleet import FleetPrinterBoardRead, FleetSummary
 
 _TOKEN_BYTES = 16
-_UNSEEN_ENDS = frozenset({DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED})
 
 
 def _not_found() -> OperationError:
@@ -264,7 +263,7 @@ def _ended(job: PrintJob) -> BedPrintEnd:
         return BedPrintEnd.COMPLETED
     if job.state is PrintJobState.CANCELLED:
         return BedPrintEnd.CANCELLED
-    return BedPrintEnd.UNKNOWN if job.error in _UNSEEN_ENDS else BedPrintEnd.FAILED
+    return BedPrintEnd.UNKNOWN if job.error in UNKNOWN_OUTCOMES else BedPrintEnd.FAILED
 
 
 def _images(

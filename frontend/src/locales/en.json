@@ -7290,6 +7290,7 @@
   "drag.cancelled": "Dragging cancelled.",
   "printHistory.error.operator_marked_failed": "An operator marked this print as failed.",
   "printHistory.error.provider_job_disappeared": "The printer stopped reporting this print job.",
+  "printHistory.error.print_end_unexplained": "The printer did not say how this print ended.",
   "printHistory.error.provider_error": "The printer integration reported an error.",
   "printHistory.error.file_blob_missing": "The print file is missing from storage.",
   "printHistory.error.artifact_format_not_supported": "The printer does not support this file format.",

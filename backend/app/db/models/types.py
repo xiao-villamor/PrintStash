@@ -136,6 +136,10 @@ class ScheduleHoldReason(StrEnum):
 
 DISPATCH_OUTCOME_UNKNOWN = "dispatch_outcome_unknown"
 PROVIDER_JOB_DISAPPEARED = "provider_job_disappeared"
+PRINT_END_UNEXPLAINED = "print_end_unexplained"
+UNKNOWN_OUTCOMES = frozenset(
+    {DISPATCH_OUTCOME_UNKNOWN, PROVIDER_JOB_DISAPPEARED, PRINT_END_UNEXPLAINED}
+)
 
 
 class DispatchResolution(StrEnum):

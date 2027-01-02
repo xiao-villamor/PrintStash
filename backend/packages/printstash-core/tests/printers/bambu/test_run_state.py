@@ -189,6 +189,13 @@ class TestLeavesFailure:
         assert ending.leaves_failure(state)
         assert ending.follow(state, CANCELLED, now=101) == state.lower()
 
+    def test_a_finish_withdraws_the_held_failure(self):
+        ending, _ = _watched_failure()
+
+        assert not ending.leaves_failure("FINISH")
+        assert ending.follow("FINISH", 0, now=101) == "finish"
+        assert ending.held_for(101) is None
+
     @pytest.mark.parametrize("state", ["FAILED", None, ""])
     def test_the_same_run_keeps_it_held(self, state):
         ending, _ = _watched_failure()

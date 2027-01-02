@@ -7,6 +7,8 @@ from sqlalchemy import delete
 from sqlmodel import Session, col
 
 from app.db.models import FailureCategory, PrinterProvider, PrintFailure
+from app.db.models.types import PRINT_END_UNEXPLAINED
+from app.modules.printing.printer_reports import reported_text
 
 # The provider reports these Bambu Studio print_error codes as decimal integers.
 _BAMBU_RUNOUT = frozenset(
@@ -17,6 +19,20 @@ _KLIPPER_MCU_FAULT = re.compile(
     r"(?:Previous )?MCU '[^']+' shutdown: (?!Command request).+"
     r"|Lost communication with MCU '[^']+'"
 )
+
+
+def reported_error(
+    provider: PrinterProvider | None, print_stats: Mapping[str, object]
+) -> str | None:
+    """What a printer said of a print it reports as failed.
+
+    Bambu has no state of its own for a cancelled print, so its failed state
+    without a code only says that the print is over.
+    """
+    message = reported_text(print_stats.get("message"))
+    if message is None and provider is PrinterProvider.BAMBU_LAN:
+        return PRINT_END_UNEXPLAINED
+    return message
 
 
 def from_provider(
@@ -55,6 +71,13 @@ def from_history_status(
     if provider is PrinterProvider.MOONRAKER:
         return _MOONRAKER_HISTORY_STATUS.get(status, FailureCategory.UNKNOWN)
     return FailureCategory.UNKNOWN
+
+
+def history_error(provider: PrinterProvider | None, status: str) -> str | None:
+    """The error of a run whose history does not say how the print itself ended."""
+    if provider is PrinterProvider.MOONRAKER and status == "server_exit":
+        return PRINT_END_UNEXPLAINED
+    return None
 
 
 def set_failure_category(

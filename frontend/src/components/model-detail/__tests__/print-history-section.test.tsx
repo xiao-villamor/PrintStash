@@ -168,6 +168,7 @@ describe("PrintHistorySection", () => {
   it.each([
     ["operator_marked_failed", "Eine Bedienperson hat diesen Druck als fehlgeschlagen markiert"],
     ["provider_job_disappeared", "Der Drucker meldet diesen Druckauftrag nicht mehr"],
+    ["print_end_unexplained", "Der Drucker hat nicht gemeldet, wie dieser Druck endete"],
     ["printer_not_ready", "Der Drucker ist nicht bereit. Prüfe seinen aktuellen Status"],
   ])("localizes the recorded failure code %s", (error, label) => {
     renderHistory({ locale: "de", jobs: [aPrintJob({ state: "failed", error })] });
@@ -198,7 +199,7 @@ describe("PrintHistorySection", () => {
     expect(screen.queryByText(/50364419/)).toBeNull();
   });
 
-  it.each(["provider_job_disappeared", "dispatch_outcome_unknown"])(
+  it.each(["provider_job_disappeared", "dispatch_outcome_unknown", "print_end_unexplained"])(
     "does not call a print failed when it ended with %s",
     (error) => {
       renderHistory({ jobs: [aPrintJob({ state: "failed", error })] });
