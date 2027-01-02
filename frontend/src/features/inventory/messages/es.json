@@ -155,5 +155,6 @@
   "undoDiscard": "Deshacer descarte",
   "readServer": "Leer de Spoolman",
   "connectedHelp": "Pausa los cambios de inventario. Lee hasta 1000 bobinas del servidor, incluidas las archivadas. Se comprobarán los saldos antes de cambiar.",
-  "liveSummary": "Servidor conectado · Bobinas: {count} ({archived} archivadas) · {weight} g activos"
+  "liveSummary": "Servidor conectado · Bobinas: {count} ({archived} archivadas) · {weight} g activos",
+  "manage": "Gestionar"
 }

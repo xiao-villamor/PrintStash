@@ -155,5 +155,6 @@
   "undoDiscard": "Undo discard",
   "readServer": "Read from Spoolman",
   "connectedHelp": "Pause all stock updates. Read up to 1,000 rolls from the connected server, including archived rolls. PrintStash checks the balances again before switching.",
-  "liveSummary": "Connected server · Rolls: {count} ({archived} archived) · {weight} g of active stock"
+  "liveSummary": "Connected server · Rolls: {count} ({archived} archived) · {weight} g of active stock",
+  "manage": "Manage"
 }

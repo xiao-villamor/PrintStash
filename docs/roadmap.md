@@ -39,7 +39,7 @@ by scanning it before pairing. Duplicate suggestions need manual resolution.
 Rolls, manufacturers and local filament profiles can reuse saved field names
 and types. Profiles also supply diameter and density for new rolls. Editing a
 profile leaves existing rolls unchanged.
-Each record keeps its own value. **Materials → Custom fields** lets operators
+Each record keeps its own value. **Materials → Manage → Custom fields** lets operators
 define fields before registering stock. Suggestions remain available while a
 definition or a saved value exists.
 

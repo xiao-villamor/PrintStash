@@ -1,6 +1,19 @@
 import { useRef, useState } from "react";
 
-import { SettingsRowMenu } from "@/components/settings-card";
+import {
+  Archive,
+  Building2,
+  Copy,
+  Download,
+  FileInput,
+  History,
+  ListPlus,
+  Pencil,
+  Plus,
+  Printer,
+  Scale,
+} from "lucide-react";
+import { InventoryMenu } from "./inventory-menu";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -176,6 +189,83 @@ function useStockView(spools: readonly Spool[]) {
   return { view, views, visible, filters, setFilters, narrowed, selected, ref };
 }
 
+function RollActions({
+  spool,
+  archive,
+  onShow,
+}: {
+  spool: Spool;
+  archive: ReturnType<typeof useArchive>;
+  onShow: (dialog: SpoolDialog) => void;
+}) {
+  const { t } = useI18n();
+  const text = useInventoryText();
+  return (
+    <div className="flex flex-wrap items-center gap-1 @min-[56rem]/page:justify-end">
+      {spool.archived ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          disabled={archive.pending}
+          onClick={() => void archive.move(spool, false)}
+        >
+          {t("Restore")}
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => onShow({ kind: "weigh", spool })}
+        >
+          <Scale aria-hidden className="size-4" />
+          {text("weigh")}
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={() => onShow({ kind: "history", spool })}
+      >
+        <History aria-hidden className="size-4" />
+        {t("History")}
+      </Button>
+      {!spool.archived && (
+        <InventoryMenu
+          compact
+          label={t("More actions for {value1}", { value1: spool.name })}
+          disabled={archive.pending}
+          items={[
+            {
+              icon: Pencil,
+              label: t("Edit"),
+              onSelect: () => onShow({ kind: "edit", spool }),
+            },
+            {
+              icon: Copy,
+              label: t("Duplicate"),
+              onSelect: () => onShow({ kind: "add", template: spool }),
+            },
+            {
+              icon: Printer,
+              label: text("label"),
+              onSelect: () => onShow({ kind: "label", spool }),
+            },
+            {
+              icon: Archive,
+              separate: true,
+              label: text("archive"),
+              onSelect: () => void archive.move(spool, true),
+            },
+          ]}
+        />
+      )}
+    </div>
+  );
+}
+
 function Stock({
   spools,
   problem,
@@ -206,7 +296,9 @@ function Stock({
   return (
     <SpoolCatalog
       spools={visible}
-      total={visible.length}
+      total={selected ? visible.length : views[view].length}
+      resetFilters={selected ? undefined : () => setFilters({})}
+      filtersActive={!selected && (narrowed || Boolean(group))}
       describe={(roll) => ({
         ...catalogSpool(roll),
         liveUsage:
@@ -256,55 +348,9 @@ function Stock({
       }}
       last={{
         label: t("Actions"),
-        headClass: "w-30 @min-[72rem]/page:w-52",
+        headClass: "w-40 @min-[72rem]/page:w-64",
         cellClass: "col-span-full",
-        render: (spool) => (
-          <div className="flex flex-wrap items-center gap-2 @min-[56rem]/page:justify-end">
-            {spool.archived ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={archive.pending}
-                onClick={() => void archive.move(spool, false)}
-              >
-                {t("Restore")}
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => onShow({ kind: "weigh", spool })}
-              >
-                {text("weigh")}
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => onShow({ kind: "history", spool })}
-            >
-              {t("History")}
-            </Button>
-            {!spool.archived && (
-              <SettingsRowMenu
-                label={t("More actions for {value1}", { value1: spool.name })}
-                disabled={archive.pending}
-                items={[
-                  { label: t("Edit"), onSelect: () => onShow({ kind: "edit", spool }) },
-                  {
-                    label: t("Duplicate"),
-                    onSelect: () => onShow({ kind: "add", template: spool }),
-                  },
-                  { label: text("label"), onSelect: () => onShow({ kind: "label", spool }) },
-                  { label: text("archive"), onSelect: () => void archive.move(spool, true) },
-                ]}
-              />
-            )}
-          </div>
-        ),
+        render: (spool) => <RollActions spool={spool} archive={archive} onShow={onShow} />,
       }}
     >
       {problem && (
@@ -362,44 +408,37 @@ function LoadedInventory({ read }: { read: ReturnType<typeof useInventory> }) {
           read.data && (
             <>
               {read.data.spools.length > 0 && <NfcScan />}
-              <Button
-                variant="outline"
-                type="button"
-                size="sm"
+              <InventoryMenu
+                label={text("manage")}
                 disabled={read.isError}
-                onClick={() => dialog.show({ kind: "fields" })}
-              >
-                {text("fieldDefinitions")}
-              </Button>
-              <Button
-                variant="outline"
-                type="button"
-                size="sm"
-                disabled={read.isError}
-                onClick={() => dialog.show({ kind: "manufacturers" })}
-              >
-                {text("manufacturers")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={read.isError}
-                onClick={() => dialog.show({ kind: "snapshot" })}
-              >
-                {text("importTitle")}
-              </Button>
-              {read.data.spools.length > 0 && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={read.isError}
-                  onClick={() => exportInventory(read.data.spools)}
-                >
-                  {text("exportCsv")}
-                </Button>
-              )}
+                items={[
+                  {
+                    icon: Building2,
+                    label: text("manufacturers"),
+                    onSelect: () => dialog.show({ kind: "manufacturers" }),
+                  },
+                  {
+                    icon: ListPlus,
+                    label: text("fieldDefinitions"),
+                    onSelect: () => dialog.show({ kind: "fields" }),
+                  },
+                  {
+                    icon: FileInput,
+                    label: text("importTitle"),
+                    separate: true,
+                    onSelect: () => dialog.show({ kind: "snapshot" }),
+                  },
+                  ...(read.data.spools.length
+                    ? [
+                        {
+                          icon: Download,
+                          label: text("exportCsv"),
+                          onSelect: () => exportInventory(read.data.spools),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
               <Button
                 variant="outline"
                 type="button"
@@ -410,6 +449,7 @@ function LoadedInventory({ read }: { read: ReturnType<typeof useInventory> }) {
                 {text("database")}
               </Button>
               <Button type="button" size="sm" onClick={() => dialog.show({ kind: "add" })}>
+                <Plus aria-hidden className="size-4" />
                 {text("add")}
               </Button>
             </>
@@ -434,12 +474,21 @@ function LoadedInventory({ read }: { read: ReturnType<typeof useInventory> }) {
             description={text(read.data?.source === "unconfigured" ? "startHelp" : "emptyHelp")}
             action={
               read.data?.source === "unconfigured" && (
-                <Link
-                  href="/settings?section=spoolman"
-                  className={buttonVariants({ variant: "outline" })}
-                >
-                  {t("materials.connect")}
-                </Link>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => dialog.show({ kind: "snapshot" })}
+                  >
+                    {text("importTitle")}
+                  </Button>
+                  <Link
+                    href="/settings?section=spoolman"
+                    className={buttonVariants({ variant: "outline" })}
+                  >
+                    {t("materials.connect")}
+                  </Link>
+                </div>
               )
             }
           />

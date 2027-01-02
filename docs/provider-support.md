@@ -592,7 +592,7 @@ Do not also send individual usage deductions for the same print.
 
 ### Reuse inventory fields
 
-In **Materials → Custom fields**, save a name and a type before registering
+In **Materials → Manage → Custom fields**, save a name and a type before registering
 any stock. For example, define **Drying cycles** as a number, then select it
 under **Reuse field** when entering a roll. The value starts blank.
 Removing a definition leaves saved values intact. Fields still used on a
@@ -645,7 +645,7 @@ the connection and stock unchanged. Preview again after resolving it.
 
 The switch is permanent for this installation. It leaves Spoolman itself
 untouched. To revert, restore the PrintStash backup. Import any remaining
-pages through **Import from Spoolman**. Do not resume external writers
+pages through **Manage → Import from Spoolman**. Do not resume external writers
 against the old server if PrintStash now owns the stock.
 
 ### Import a Spoolman snapshot
@@ -656,7 +656,7 @@ can bring in opening balances from one Spoolman server.
 1. Save the JSON response from `/api/v1/spool?allow_archived=true` on your
    Spoolman server. Keep a backup of the original database. For larger
    inventories use `limit` and `offset` to save separate pages.
-2. In **Materials → Import from Spoolman**, select a JSON list of up to
+2. In **Materials → Manage → Import from Spoolman**, select a JSON list of up to
    1,000 rolls and 8 MB. Review the number of new, archived and previously imported rolls,
    plus the active grams to add. The preview leaves inventory unchanged.
    Resolve any listed source ID conflicts before importing.
@@ -806,7 +806,7 @@ Open the roll’s **More actions** menu in Materials.
   archiving. Reprint it if the server address changes.
 - **All spools** returns from a label to the catalog.
 
-Choose **Export CSV** in the page header for all local rolls, including
+Choose **Manage → Export CSV** in the page header for all local rolls, including
 archived rolls and those outside the current filter. Weights are in grams.
 This file is a stock snapshot. Use a vault backup to retain movement history.
 

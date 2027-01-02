@@ -155,5 +155,6 @@
   "undoDiscard": "Verwerfen rückgängig machen",
   "readServer": "Aus Spoolman lesen",
   "connectedHelp": "Bestandsänderungen pausieren. Bis zu 1.000 Spulen einschließlich Archiv vom Server lesen. Vor dem Wechsel wird der Bestand erneut geprüft.",
-  "liveSummary": "Verbundener Server · Spulen: {count} ({archived} archiviert) · {weight} g aktiver Bestand"
+  "liveSummary": "Verbundener Server · Spulen: {count} ({archived} archiviert) · {weight} g aktiver Bestand",
+  "manage": "Verwalten"
 }

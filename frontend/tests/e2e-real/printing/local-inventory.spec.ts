@@ -26,6 +26,11 @@ async function attachReader(page: Page, frame: string) {
   }, frame);
 }
 
+async function manageStock(page: Page, name: string) {
+  await page.getByRole("button", { name: "Manage", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
 test.describe("Local inventory", () => {
   test("a live migration rejects consumption after preview", async ({ site }) => {
     const shop = await openWorkshop(site, []);
@@ -217,22 +222,29 @@ test.describe("Local inventory", () => {
     await collapseNavigationSidebar(page);
     await page.goto("/materials");
     const dialog = page.getByRole("dialog");
-    const manage = page.getByRole("button", { name: "Custom fields", exact: true });
     const save = dialog.getByRole("button", { name: "Save", exact: true });
-    await manage.click();
+    const trigger = page.getByRole("button", { name: "Manage", exact: true });
+    await trigger.click();
+    await expect(page.getByRole("menuitem", { name: "Manufacturers" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(dialog.getByLabel("Field name")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await manageStock(page, "Custom fields");
     await dialog.getByLabel("Field name").fill("Cycles");
     await dialog.getByLabel("Field type").selectOption("number");
     await save.click();
     await expect(dialog).toHaveCount(0);
     await page.reload();
-    await page.getByRole("button", { name: "Manufacturers", exact: true }).click();
+    await manageStock(page, "Manufacturers");
     await dialog.getByLabel("Name", { exact: true }).fill("Workshop");
     await dialog.getByLabel("Reuse field").selectOption({ label: "Cycles · Number" });
     await expect(dialog.getByLabel("Field type")).toHaveValue("number");
     await dialog.getByLabel("Value").fill("12");
     await save.click();
     await expect(dialog).toHaveCount(0);
-    await manage.click();
+    await manageStock(page, "Custom fields");
     const remove = dialog.getByRole("button", { name: "Remove field Cycles" });
     await expect(remove).toBeVisible();
     await remove.click();
@@ -272,7 +284,7 @@ test.describe("Local inventory", () => {
     });
     await page.goto("/materials");
     await test.step("Save a manufacturer without activating local stock", async () => {
-      await page.getByRole("button", { name: "Manufacturers", exact: true }).click();
+      await manageStock(page, "Manufacturers");
       await dialog.getByLabel("Name", { exact: true }).fill("Workshop");
       await dialog.getByLabel("Tare (g)").fill("200");
       await dialog.getByRole("button", { name: "Add custom field" }).click();
@@ -355,7 +367,7 @@ test.describe("Local inventory", () => {
       await location.selectOption("Dry box");
       await expect(roll).toHaveCount(0);
       const download = page.waitForEvent("download");
-      await page.getByRole("button", { name: "Export CSV" }).click();
+      await manageStock(page, "Export CSV");
       const csv = await readFile(await (await download).path(), "utf8");
       expect(csv).toContain("OC-42");
       expect(csv).toContain("Silk");
@@ -488,7 +500,8 @@ test.describe("Local inventory", () => {
       },
     ];
     for (let attempt = 0; attempt < 2; attempt++) {
-      await page.getByRole("button", { name: "Import from Spoolman" }).click();
+      if (attempt === 0) await page.getByRole("button", { name: "Import from Spoolman" }).click();
+      else await manageStock(page, "Import from Spoolman");
       await dialog.getByLabel("Spoolman JSON file").setInputFiles({
         name: "spools.json",
         mimeType: "application/json",

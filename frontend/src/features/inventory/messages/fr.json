@@ -155,5 +155,6 @@
   "undoDiscard": "Annuler le rejet",
   "readServer": "Lire depuis Spoolman",
   "connectedHelp": "Suspendez les changements de stock. Lisez jusqu’à 1 000 bobines du serveur, archives comprises. Les quantités seront revérifiées avant la migration.",
-  "liveSummary": "Serveur connecté · Bobines : {count} ({archived} archivées) · {weight} g en stock actif"
+  "liveSummary": "Serveur connecté · Bobines : {count} ({archived} archivées) · {weight} g en stock actif",
+  "manage": "Gérer"
 }

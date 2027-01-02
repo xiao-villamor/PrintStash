@@ -1,5 +1,5 @@
 import { Search, SearchX } from "lucide-react";
-import { useId, useMemo, useState, type ReactNode, type RefObject } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { FilamentSpool as ColorSpool } from "@/components/filament-spool";
 import { Button } from "@/components/ui/button";
@@ -17,10 +17,12 @@ import {
 } from "@/features/printers/spool-display";
 import { SpoolFillMeter } from "@/features/printers/spool-fill-meter";
 import { formatNumber, formatPercent } from "@/lib/format";
+import { uiText } from "@/lib/locale";
 import { useI18n } from "@/lib/i18n";
 
 const PAGE_SIZE = 50;
-const cellClass = "min-w-0 align-top wrap-anywhere @min-[56rem]/page:px-3 @min-[56rem]/page:py-2";
+const cellClass =
+  "min-w-0 align-middle wrap-anywhere @min-[56rem]/page:px-3 @min-[56rem]/page:py-2";
 
 /** One physical spool as the catalog lists it, whichever inventory it comes from. */
 export interface CatalogSpool {
@@ -80,13 +82,10 @@ function SpoolRow({ spool, children }: { spool: CatalogSpool; children: ReactNod
   const name = spool.name?.trim();
   const filament = spool.filament_name?.trim();
   return (
-    <tr className="border-t border-border @max-[56rem]/page:grid @max-[56rem]/page:grid-cols-2 @max-[56rem]/page:gap-3 @max-[56rem]/page:p-4">
-      <th
-        scope="row"
-        className={`${cellClass} col-span-full text-start font-medium @min-[56rem]/page:font-normal`}
-      >
-        <span className="block font-mono text-xs text-muted-foreground">#{spool.id}</span>
+    <tr className="border-t border-border hover:bg-muted/40 focus-within:bg-muted/40 @max-[56rem]/page:grid @max-[56rem]/page:grid-cols-2 @max-[56rem]/page:gap-3 @max-[56rem]/page:p-4">
+      <th scope="row" className={`${cellClass} col-span-full text-start font-medium`}>
         <span>{name || filament || t("Spool")}</span>
+        <span className="block text-xs tabular-nums text-muted-foreground">#{spool.id}</span>
         {name && filament && name !== filament && (
           <span className="block text-xs text-muted-foreground">{filament}</span>
         )}
@@ -192,6 +191,38 @@ function LoadingRows() {
   ));
 }
 
+function SpoolSearch({
+  input,
+  value,
+  disabled,
+  onChange,
+}: {
+  input: RefObject<HTMLInputElement | null>;
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="relative w-full sm:max-w-sm">
+      <Search
+        aria-hidden
+        className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+      />
+      <Input
+        type="search"
+        ref={input}
+        className="ps-9"
+        value={value}
+        disabled={disabled}
+        aria-label={t("materials.search")}
+        placeholder={t("materials.search")}
+        onChange={(event) => onChange(event.currentTarget.value)}
+      />
+    </div>
+  );
+}
+
 interface SpoolCatalogProps<T extends { id: number }> {
   spools: readonly T[] | null;
   total: number;
@@ -201,6 +232,8 @@ interface SpoolCatalogProps<T extends { id: number }> {
   loading: boolean;
   observation?: ReactNode;
   filter?: ReactNode;
+  resetFilters?: () => void;
+  filtersActive?: boolean;
   controls?: ReactNode;
   groupBy?: (spool: T) => string | null;
   empty: { title: string; description?: string };
@@ -219,6 +252,8 @@ export function SpoolCatalog<T extends { id: number }>({
   loading,
   observation,
   filter,
+  resetFilters,
+  filtersActive,
   controls,
   groupBy,
   empty,
@@ -228,7 +263,12 @@ export function SpoolCatalog<T extends { id: number }>({
 }: SpoolCatalogProps<T>) {
   const { t, locale } = useI18n();
   const titleId = useId();
+  const input = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
+  function changeSearch(value: string) {
+    setSearch(value);
+    setVisible(PAGE_SIZE);
+  }
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [shown, setShown] = useState({ scope, view });
   if (shown.scope !== scope || shown.view !== view) {
@@ -273,31 +313,33 @@ export function SpoolCatalog<T extends { id: number }>({
         </div>
         {filter}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/30 p-3">
-        <div className="relative w-full sm:max-w-sm">
-          <Search
-            aria-hidden
-            className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            type="search"
-            className="ps-9"
-            value={spools ? search : ""}
-            disabled={!spools}
-            aria-label={t("materials.search")}
-            placeholder={t("materials.search")}
-            onChange={(event) => {
-              setSearch(event.currentTarget.value);
-              setVisible(PAGE_SIZE);
-            }}
-          />
-        </div>
+      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 p-3">
+        <SpoolSearch
+          input={input}
+          value={spools ? search : ""}
+          disabled={!spools}
+          onChange={changeSearch}
+        />
         {controls}
+        {resetFilters && (filtersActive || search) && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              changeSearch("");
+              resetFilters();
+              input.current?.focus();
+            }}
+          >
+            {uiText("Clear filters")}
+          </Button>
+        )}
         {spools && (
-          <p role="status" className="text-sm text-muted-foreground">
+          <p role="status" className="ms-auto text-sm tabular-nums text-muted-foreground">
             {t("materials.shownCount", {
               shown: formatNumber(Math.min(visible, filtered.length)),
-              count: formatNumber(filtered.length),
+              count: formatNumber(resetFilters ? total : filtered.length),
             })}
           </p>
         )}

@@ -155,5 +155,6 @@
   "undoDiscard": "撤销舍弃",
   "readServer": "从 Spoolman 读取",
   "connectedHelp": "请暂停库存更新。从已连接的服务器读取最多 1,000 个线盘，包括已归档的线盘。切换前将再次检查余量。",
-  "liveSummary": "已连接的服务器 · {count} 个线盘（已归档 {archived} 个）· 可用库存 {weight} g"
+  "liveSummary": "已连接的服务器 · {count} 个线盘（已归档 {archived} 个）· 可用库存 {weight} g",
+  "manage": "管理"
 }

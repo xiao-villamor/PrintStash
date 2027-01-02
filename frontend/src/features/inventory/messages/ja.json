@@ -155,5 +155,6 @@
   "undoDiscard": "削除を取り消す",
   "readServer": "Spoolman から読み込む",
   "connectedHelp": "在庫の更新を停止してください。接続先からアーカイブを含め最大 1,000 件を読み込み、切り替え前に残量を再確認します。",
-  "liveSummary": "接続先 · {count} 件（アーカイブ {archived} 件）· 有効在庫 {weight} g"
+  "liveSummary": "接続先 · {count} 件（アーカイブ {archived} 件）· 有効在庫 {weight} g",
+  "manage": "管理"
 }

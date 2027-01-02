@@ -80,6 +80,31 @@ describe("LocalInventory", () => {
     await enter(screen.getByRole("searchbox"), "Ocean");
     expect(screen.queryByRole("rowheader")).toBeNull();
   });
+  it("clears a filtered search", async () => {
+    renderInventory([aLocalSpool(), aLocalSpool({ id: 9, name: "Satin", material: "PETG" })]);
+    await spoolRow(/Ocean PLA/);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Material" }), "PETG");
+    await enter(screen.getByRole("searchbox"), "Satin");
+    expect(screen.getByRole("status")).toHaveTextContent("Showing 1 of 2");
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    expect(screen.getByRole("searchbox")).toHaveFocus();
+    expect(await spoolRow(/Ocean PLA/)).toBeVisible();
+  });
+
+  it("returns keyboard focus to Manage on Escape", async () => {
+    renderInventory([aLocalSpool()]);
+    const manage = await screen.findByRole("button", { name: "Manage" });
+    await userEvent.click(manage);
+    await waitFor(() =>
+      expect(screen.getByRole("menuitem", { name: "Manufacturers" })).toHaveFocus(),
+    );
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Custom fields" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(manage).toHaveFocus());
+  });
+
   it("shows what is left on each spool", async () => {
     renderInventory([aLocalSpool({ remaining_g: 625 })]);
 
