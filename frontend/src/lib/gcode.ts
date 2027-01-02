@@ -125,7 +125,7 @@ class FilamentTracker {
   private slot = 0;
   private mask = 0;
   private tags: FeatureBuffer | null;
-  private readonly retracted = new Float64Array(4);
+  private readonly retracted = new Float64Array(256);
 
   constructor(trackFilaments: boolean) {
     this.tags = trackFilaments ? new FeatureBuffer() : null;
@@ -232,6 +232,9 @@ export function parseGcode(
   segmentLimit = DEFAULT_SEGMENT_LIMIT,
   trackFilaments = false,
 ): ToolpathData {
+  const marlin = /^[ \t]*;[ \t]*(?:gcode_flavor[ \t]*=|flavor[ \t]*:)[ \t]*marlin2?[ \t]*$/im.test(
+    text,
+  );
   let position: Point = [0, 0, 0];
   const offset: Point = [0, 0, 0];
   let ce = 0,
@@ -318,12 +321,9 @@ export function parseGcode(
         values[token[1]] = value;
       }
     }
-    if (op === "G90") {
-      relXYZ = false;
-      continue;
-    }
-    if (op === "G91") {
-      relXYZ = true;
+    if (op === "G90" || op === "G91") {
+      relXYZ = op === "G91";
+      if (marlin) relE = relXYZ;
       continue;
     }
     if (op === "G90.1") {

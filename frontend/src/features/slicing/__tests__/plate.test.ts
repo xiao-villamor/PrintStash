@@ -36,44 +36,50 @@ function corners(piece: Piece) {
 }
 
 describe("Build plate tools", () => {
-  it.each(["rotate", "translate", "scale"] as const)(
-    "keeps the complete %s control inside a fitted view",
-    (mode) => {
-      const { camera, controls } = stage();
-      const tool = new TransformControls(camera);
-      const helper = tool.getHelper();
-      const selection = new Group();
-      selection.position.copy(controls.target);
-      const scene = new Scene();
-      scene.add(selection, helper);
-      tool.attach(selection);
-      tool.setMode(mode);
-      try {
-        for (const elevation of [0, 300]) {
-          camera.position.set(0, -400, elevation).add(controls.target);
-          controls.update();
-          camera.updateMatrixWorld();
-          sizePlateTool(tool, camera, 12);
-          scene.updateMatrixWorld(true);
-          let extent = 0;
-          const point = new Vector3();
-          helper.traverseVisible((part) => {
-            if (!(part instanceof Mesh) || !part.material.visible) return;
-            const vertices = part.geometry.getAttribute("position");
-            for (let i = 0; i < vertices.count; i++) {
-              point.fromBufferAttribute(vertices, i).applyMatrix4(part.matrixWorld).project(camera);
-              extent = Math.max(extent, Math.abs(point.x), Math.abs(point.y));
-            }
-          });
-          expect(extent).toBeGreaterThan(0.55);
-          expect(extent).toBeLessThan(0.9);
-        }
-      } finally {
-        tool.detach();
-        helper.dispose();
+  it.each([
+    { mode: "rotate", target: "a model", z: 0 },
+    { mode: "translate", target: "a model", z: 0 },
+    { mode: "scale", target: "a model", z: 0 },
+    { mode: "translate", target: "a raised modifier", z: 8 },
+    { mode: "scale", target: "a raised modifier", z: 8 },
+  ] as const)("keeps the complete $mode control in view for $target", ({ mode, z }) => {
+    const { camera, controls } = stage();
+    const tool = new TransformControls(camera);
+    const helper = tool.getHelper();
+    const model = new Group();
+    model.position.copy(controls.target);
+    const selection = new Group();
+    selection.position.z = z;
+    model.add(selection);
+    const scene = new Scene();
+    scene.add(model, helper);
+    tool.attach(selection);
+    tool.setMode(mode);
+    try {
+      for (const elevation of [0, 300]) {
+        camera.position.set(0, -400, elevation).add(controls.target);
+        controls.update();
+        camera.updateMatrixWorld();
+        sizePlateTool(tool, camera, 12);
+        scene.updateMatrixWorld(true);
+        let extent = 0;
+        const point = new Vector3();
+        helper.traverseVisible((part) => {
+          if (!(part instanceof Mesh) || !part.material.visible) return;
+          const vertices = part.geometry.getAttribute("position");
+          for (let i = 0; i < vertices.count; i++) {
+            point.fromBufferAttribute(vertices, i).applyMatrix4(part.matrixWorld).project(camera);
+            extent = Math.max(extent, Math.abs(point.x), Math.abs(point.y));
+          }
+        });
+        expect(extent).toBeGreaterThan(0.55);
+        expect(extent).toBeLessThan(0.9);
       }
-    },
-  );
+    } finally {
+      tool.detach();
+      helper.dispose();
+    }
+  });
 });
 
 describe("Switching build plates", () => {

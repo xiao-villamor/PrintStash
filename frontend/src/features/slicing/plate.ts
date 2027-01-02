@@ -68,11 +68,17 @@ export function sizePlateTool(
   camera: T.OrthographicCamera,
   radius: number,
 ) {
+  if (!transform.object) return;
+  camera.updateWorldMatrix(true, false);
+  const center = transform.object.getWorldPosition(new T.Vector3()).project(camera);
   const height = camera.top - camera.bottom;
-  const shortestSide = Math.min(height, camera.right - camera.left);
+  const room = Math.min(
+    (fitFraction - Math.abs(center.x)) * (camera.right - camera.left),
+    (fitFraction - Math.abs(center.y)) * height,
+  );
   const reach = transform.mode === "rotate" ? 0.75 : 0.6;
-  const limit = (2 * fitFraction * shortestSide) / (height * reach);
-  const size = Math.min(limit, Math.max(0.82, (8.6 * radius * camera.zoom) / height));
+  const limit = (2 * room) / (height * reach);
+  const size = Math.max(0.82, Math.min(limit, (8.6 * radius * camera.zoom) / height));
   if (Math.abs(transform.size - size) > 0.001) transform.setSize(size);
 }
 
@@ -97,8 +103,17 @@ function frameView(
     camera.zoom = active ? Math.min(2.5, (camera.top * 1.7) / active.piece.height) : 1;
   } else if (name === "fit" && active) {
     target.copy(active.group.position);
+    let radius = active.radius;
+    if (active.modifier) {
+      const { group } = active.modifier;
+      group.getWorldPosition(target);
+      radius = Math.max(
+        radius + target.distanceTo(active.group.position),
+        group.scale.length() / 2,
+      );
+    }
     camera.position.copy(offset).add(target);
-    camera.zoom = (Math.min(camera.right, camera.top) * fitFraction) / active.radius;
+    camera.zoom = (Math.min(camera.right, camera.top) * fitFraction) / radius;
   }
   camera.updateProjectionMatrix();
   controls.update();
